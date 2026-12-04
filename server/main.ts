@@ -50,6 +50,7 @@ import { PushHub, setupVapid, shouldNotify, pushPayload as basePayload, waitingC
 import { addWorktree, dropWorktree, WorktreeError } from "./worktree.ts";
 import { handoffCommand } from "./handoff.ts";
 import { listDir, searchFiles, readFile, rawFile, rawHeaders, parseRange, saveFile, rootOf, dropFileCache, FileError } from "./files.ts";
+import { collectZip, zipStream, zipName } from "./zip.ts";
 import { gitInfo, fileDiff, push as gitPush, commit as gitCommit, discard as gitDiscard, GitError, type Exec } from "./git.ts";
 import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
 import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, previewCookie, proxyPreview, upstreamOf, type Preview } from "./preview.ts";
@@ -740,6 +741,8 @@ const fail = (status: number, error: string) => json({ error }, status === 502 ?
 const agentOf = (pane: string) => poller.snapshot.agents.find(a => a.id === pane);
 const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".webmanifest": "application/manifest+json", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".json": "application/json", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8" };
 
+// Einmal-Links für ZIP-Downloads: Ticket -> Agent und Auswahl, zehn Minuten gültig
+const zipTickets = new Map<string, { at: number; agent: string; paths: string[] }>();
 async function route(req: Request, url: URL): Promise<Response> {
   const p = url.pathname;
   const m = (re: RegExp) => matchRoute(p, re);
@@ -1442,7 +1445,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     return json({ ok: true, subject });
   }
   // Dateien im Agent-Ordner (Tab Dateien): Ordner, Suche nach Namen, Lesen, ansehen oder herunterladen, Speichern
-  if ((r = m(/^\/api\/agents\/([^/]+)\/fs\/(list|search|read|raw|save)$/))) {
+  if ((r = m(/^\/api\/agents\/([^/]+)\/fs\/(list|search|read|raw|save|zip)$/))) {
     const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
     const op = r[2], q = url.searchParams;
     try {
@@ -1459,6 +1462,27 @@ async function route(req: Request, url: URL): Promise<Response> {
         const head = { ...h, "content-length": String(Math.max(0, b - a + 1)), ...(rg ? { "content-range": `bytes ${a}-${b}/${f.size}` } : {}) };
         const data = req.method === "HEAD" || f.size === 0 ? null : rg ? Bun.file(f.path).slice(a, b + 1) : Bun.file(f.path);
         return new Response(data, { status: rg ? 206 : 200, headers: head });
+      }
+      // ZIP: erst die Auswahl prüfen und einen kurzlebigen Link holen (POST), dann lädt der Browser ihn wie eine Datei
+      if (req.method === "POST" && op === "zip") {
+        const b = await body();
+        const paths = Array.isArray(b.paths) ? b.paths.map(String) : [];
+        const z = collectZip(root, paths);
+        for (const [k, v] of zipTickets) if (Date.now() - v.at > 600_000) zipTickets.delete(k);
+        if (zipTickets.size > 50) zipTickets.delete(zipTickets.keys().next().value!);
+        const t = crypto.randomUUID();
+        zipTickets.set(t, { at: Date.now(), agent: a.id, paths });
+        return json({ url: "/api/agents/" + encodeURIComponent(a.id) + "/fs/zip?t=" + t, files: z.items.filter(i => !i.dir).length, bytes: z.bytes });
+      }
+      if (req.method === "GET" && op === "zip") {
+        const tk = zipTickets.get(q.get("t") || "");
+        if (!tk || tk.agent !== a.id || Date.now() - tk.at > 600_000) return fail(404, "Download-Link abgelaufen, bitte neu auswählen");
+        const z = collectZip(root, tk.paths);
+        const name = zipName(a.project || "", tk.paths, z.base);
+        return new Response(zipStream(z.items), { headers: {
+          "content-type": "application/zip", "cache-control": "no-store", "x-content-type-options": "nosniff",
+          "content-disposition": "attachment; filename=\"" + name.replace(/[^\x20-\x7e]|["\\]/g, "_") + "\"; filename*=UTF-8''" + encodeURIComponent(name),
+        } });
       }
       if (req.method === "POST" && op === "save") {
         const b = await body();

@@ -191,6 +191,7 @@ function fsApi(u: URL, body: any) {
     FSF[body.path] = { text: body.text, hash, writable: true, eol: "lf" };
     return Response.json({ path: body.path, hash, size: body.text.length, mtime: 2, created: !!body.create });
   }
+  if (op === "zip") return Response.json({ url: "/api/agents/w1%3Ap2/fs/zip?t=abc", files: body.paths.length + 1, bytes: 100 });
   return Response.json({ error: "Nicht gefunden" }, { status: 404 });
 }
 const COSTS = { days: 7, from: 0, total: 120.5, prevTotal: 100, msgs: 4200,
@@ -5229,6 +5230,51 @@ test("Dateien: vierter Tab, Ordner durchblättern, Git-Markierung, Datei öffnen
   expect(links[0].getAttribute("target")).toBe("_blank");
   expect(links[1].getAttribute("download")).toBe("plan.pdf");
   expect(d.querySelector("textarea.fcode")).toBeNull();
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Dateien: Auswählen mit Häkchen, eine Datei direkt, mehrere als ZIP", async () => {
+  const { w, d } = await openFiles();
+  const clicked: string[] = [];
+  (w as any).HTMLAnchorElement.prototype.click = function () { clicked.push(this.getAttribute("href") + "|" + (this.getAttribute("download") || "")); };
+  expect(d.querySelector(".fselbar")!.hasAttribute("hidden")).toBe(true);
+  (d.querySelector(".fbar [data-fselmode]") as any).click();
+  await tick(20);
+  expect(d.querySelector(".fpane")!.classList.contains("picking")).toBe(true);
+  expect(d.querySelectorAll(".flist [data-fsel]").length).toBe(3);
+  expect(d.querySelector("[data-fseldl]")!.hasAttribute("disabled")).toBe(true);
+  // Tippen auf eine Datei hakt sie an statt sie zu öffnen
+  (d.querySelector('.flist [data-fopen="README.md"]') as any).click();
+  await tick(20);
+  expect(d.querySelector(".fpane")!.classList.contains("open")).toBe(false);
+  expect(d.querySelector('[data-fsel="README.md"]')!.getAttribute("aria-checked")).toBe("true");
+  expect(d.querySelector(".fseln")!.textContent).toBe("1 ausgewählt");
+  (d.querySelector("[data-fseldl]") as any).click();
+  await tick(20);
+  expect(clicked).toEqual(["/api/agents/w1%3Ap2/fs/raw?path=README.md&dl=1|README.md"]);
+  // Ordner per Häkchen dazu, dann in einen Ordner wechseln: Auswahl bleibt, "Alle" nimmt die sichtbaren dazu
+  (d.querySelector('[data-fsel="src"]') as any).click();
+  await tick(20);
+  (d.querySelector('.flist [data-fdir="src"]') as any).click();
+  await tick(60);
+  expect(rowNames(d)).toEqual(["a.ts", "bild.png", "plan.pdf"]);
+  (d.querySelector("[data-fselall]") as any).click();
+  await tick(20);
+  expect(d.querySelector(".fseln")!.textContent).toBe("5 ausgewählt");
+  expect(d.querySelector("[data-fselall]")!.textContent).toBe("Keine");
+  calls.length = 0; clicked.length = 0;
+  (d.querySelector("[data-fseldl]") as any).click();
+  await tick(60);
+  expect(calls.find(c => c.p === "/api/agents/w1:p2/fs/zip")!.body).toEqual({ paths: ["README.md", "src", "src/a.ts", "src/bild.png", "src/plan.pdf"] });
+  expect(clicked).toEqual(["/api/agents/w1%3Ap2/fs/zip?t=abc|"]);
+  // Beenden: Häkchen weg, Tippen öffnet wieder
+  (d.querySelector(".fselbar [data-fselmode]") as any).click();
+  await tick(20);
+  expect(d.querySelector(".flist [data-fsel]")).toBeNull();
+  expect(d.querySelector(".fselbar")!.hasAttribute("hidden")).toBe(true);
+  (d.querySelector('.flist [data-fopen="src/a.ts"]') as any).click();
+  await tick(60);
+  expect(d.querySelector("textarea.fcode")).not.toBeNull();
   await w.happyDOM.abort(); w.close();
 });
 
