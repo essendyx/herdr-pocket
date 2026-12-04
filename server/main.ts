@@ -8,7 +8,7 @@ import { parseTip, tipInfo, tipStoreFile } from "./tip.ts";
 import { createProject, ProjectError } from "./projects.ts";
 import { faviconSvg, versionPage } from "./assets.ts";
 import { AppIcons, IconError, iconLetter, manifestFor, ICON_SIZES, type IconSize } from "./appicon.ts";
-import { statSync, statfsSync, mkdirSync, readFileSync, readdirSync } from "fs";
+import { existsSync, statSync, statfsSync, mkdirSync, readFileSync, readdirSync } from "fs";
 import { homedir } from "os";
 import { join, extname, normalize } from "path";
 import { Poller } from "./poller.ts";
@@ -156,6 +156,8 @@ let update: UpdateInfo | null = null, updateErr = "", updateBusy = false, update
 let appSt: AppState | null = null;   // Zustand des App-Ordners aus der letzten Prüfung (nur ohne Docker)
 // Gesundmeldung im PR-Test: eine Minute Laufzeit und einmal fertig geladene Oberfläche, was zuletzt eintritt, meldet
 const STARTED_AT = Date.now();
+// Wegwerf-PR B (wird nicht gemergt): stürzt nach 45 s ab, wenn im Zustandsordner pr-crash-test liegt. Prüft den Wächter.
+if (existsSync(join(STATE_DIR, "pr-crash-test"))) setTimeout(() => { console.error("Wegwerf-PR B: absichtlicher Absturz"); process.exit(1); }, 45_000);
 const BOOT_ID = crypto.randomUUID();   // Startkennung dieses Prozesses, geht mit /api/update an die Seite
 let uiAlive = false;
 // Während eines Wechsels oder Zurück (updateBusy) nie gesund melden: der Marker gehört dann schon dem neuen Stand.
