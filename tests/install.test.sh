@@ -57,6 +57,20 @@ for v in "" "~/src" "Qwen 3.5 9B" "it's" 'a"b$c`d\e' "http://127.0.0.1:11434/v1"
   check "conf_quote [$v] liest die Shell gleich" bash -c 'eval "x=$1"; [ "$x" = "$2" ]' _ "$q" "$v"
 done
 check "conf_quote einfache Werte ohne Anführungszeichen" test "$(conf_quote n)$(conf_quote 7683)" = n7683
+# Speichergrenze des Browsers aus dem RAM
+mi() { printf 'MemTotal:       %s kB\nMemFree:         1 kB\n' "$1" > "$T/meminfo"; MEMINFO="$T/meminfo" browser_mem "${2:-}"; }
+check "Browser-Speicher: 40 % von 3,5 GB" test "$(mi 3670016)" = 1433
+check "Browser-Speicher: mindestens 1 GB" test "$(mi 1048576)" = 1024
+check "Browser-Speicher: höchstens 4 GB" test "$(mi 33554432)" = 4096
+check "Browser-Speicher: eigener Wert geht vor" test "$(mi 3670016 2048)" = 2048
+check "Browser-Speicher: ohne meminfo 4 GB" test "$(MEMINFO="$T/fehlt" browser_mem)" = 4096
+check "BROWSER_MEM: Zahl ab 256" conf_valid BROWSER_MEM 1536
+check "BROWSER_MEM: leer heißt automatisch" conf_valid BROWSER_MEM ""
+check "BROWSER_MEM: zu klein" not conf_valid BROWSER_MEM 100
+check "BROWSER_MEM: mit Einheit ungültig" not conf_valid BROWSER_MEM 2g
+check "BROWSER_MEM: riesige Zahl ungültig" not conf_valid BROWSER_MEM 99999999999999999999
+check "compose.yaml: Grenze aus .env, ohne Swap" grep -q 'memswap_limit: ${BROWSER_MEM:-4g}' "$REPO/docker/compose.yaml"
+
 # docker/pocket-setup.sh liest install.conf mit derselben Liste
 check "pocket-setup.sh hat dieselbe Schlüsselliste" grep -qxF "CONF_KEYS=\"$CONF_KEYS\"" "$REPO/docker/pocket-setup.sh"
 check "pocket-setup.sh sourct install.conf nicht" not grep -qE '^[[:space:]]*\. "\$CONF"' "$REPO/docker/pocket-setup.sh"
@@ -179,6 +193,7 @@ check "Lauf endet mit 0" test $c = 0
 check "Lauf: Compose-Dateien aus dem Image" out "compose.yaml aktualisiert (aus dem Image)"
 check "Lauf: ctl.sh aus dem Image" cmp -s "$D/ctl.sh" "$REPO/docker/ctl.sh"
 check "Lauf: TZ des Hosts in .env" grep -qx 'TZ=Europe/Berlin' "$D/.env"
+check "Lauf: Speichergrenze des Browsers in .env" grep -qE '^BROWSER_MEM=[0-9]+m$' "$D/.env"
 POCKET_TZ=America/Argentina/Cordoba inst --yes
 check "POCKET_TZ: in .env" grep -qx 'TZ=America/Argentina/Cordoba' "$D/.env"
 check "POCKET_TZ: gemerkt" grep -qx 'ZONE=America/Argentina/Cordoba' "$S/install.conf"
