@@ -1428,6 +1428,58 @@ async function openSettings() {
   return w;
 }
 
+test("Einstellungen in Bereichen: Übersicht am Handy, Bereich öffnen und zurück, Suche über alle Bereiche", async () => {
+  const w = await boot(w => { try { w.sessionStorage.removeItem("herdr-setsec"); } catch (_) {} });
+  const d = w.document;
+  (d.querySelector('[data-tab="settings"]') as any).click();
+  await new Promise(r => setTimeout(r, 150));
+  const wrap = d.querySelector(".setwrap")!;
+  const on = () => [...d.querySelectorAll(".ssec.on")].map((x: any) => x.dataset.sec);
+  // Übersicht: acht Bereiche, keiner offen, Titel "Einstellungen"
+  expect([...d.querySelectorAll(".snav")].map((b: any) => b.dataset.sset)).toEqual(["general", "notify", "agents", "voice", "features", "data", "system", "help"]);
+  expect(on()).toEqual([]);
+  expect(wrap.classList.contains("insec")).toBe(false);
+  // Jede Gruppe steckt in genau einem Bereich
+  for (const id of ["pushGroup", "tgGroup", "mailGroup", "aiGroup", "modelDefaultsGroup", "trustGroup", "sleepGroup", "voiceGroup", "ttsGroup", "featGroup", "bkGroup", "storeGroup", "doctorGroup", "updGroup"])
+    expect(d.getElementById(id)?.closest(".ssec")).not.toBeNull();
+  expect(d.getElementById("aiGroup")!.closest(".ssec")!.getAttribute("data-sec")).toBe("agents");
+  expect(d.querySelector('[data-clock="24"]')!.closest(".ssec")!.getAttribute("data-sec")).toBe("general");
+  // Bereich öffnen: Titel wechselt, Zurück führt zur Übersicht
+  (d.querySelector('[data-sset="notify"]') as any).click();
+  await new Promise(r => setTimeout(r, 20));
+  expect(on()).toEqual(["notify"]);
+  expect(wrap.classList.contains("insec")).toBe(true);
+  expect(d.querySelector(".stitle")!.textContent).toBe("Benachrichtigungen");
+  expect(w.sessionStorage.getItem("herdr-setsec")).toBe("notify");
+  (d.querySelector(".sback") as any).click();
+  await new Promise(r => setTimeout(r, 20));
+  expect(on()).toEqual([]);
+  expect(d.querySelector(".stitle")!.textContent).toBe("Einstellungen");
+  // Suche: Treffer aus allen Bereichen, nur passende Gruppen und Zeilen
+  const q = d.getElementById("sSearch") as any;
+  q.value = "telegram"; q.dispatchEvent(new w.Event("input", { bubbles: true }));
+  expect(wrap.classList.contains("searching")).toBe(true);
+  expect([...d.querySelectorAll(".ssec.shit")].map((x: any) => x.dataset.sec)).toEqual(["notify", "features"]);
+  const tgBlock = d.getElementById("tgGroup")!.closest(".sblock")!;
+  expect(tgBlock.classList.contains("snomatch")).toBe(false);
+  expect(d.getElementById("mailGroup")!.closest(".sblock")!.classList.contains("snomatch")).toBe(true);
+  const featRows = [...d.querySelectorAll("#featGroup .row")].filter((r: any) => !r.classList.contains("snomatch"));
+  expect(featRows.length).toBe(1);
+  expect(featRows[0].textContent).toContain("Telegram");
+  q.value = "gibtsnichtxyz"; q.dispatchEvent(new w.Event("input", { bubbles: true }));
+  expect((d.querySelector(".snone") as any).hidden).toBe(false);
+  q.value = ""; q.dispatchEvent(new w.Event("input", { bubbles: true }));
+  expect(wrap.classList.contains("searching")).toBe(false);
+  expect(d.querySelectorAll(".snomatch").length).toBe(0);
+  // Breit genug: Leiste links und immer ein Bereich offen (ohne Wahl der erste)
+  Object.defineProperty(d.getElementById("p-main"), "clientWidth", { configurable: true, value: 1100 });
+  w.dispatchEvent(new w.Event("resize"));
+  expect(wrap.classList.contains("wide")).toBe(true);
+  expect(on()).toEqual(["general"]);
+  expect(d.querySelector('.snav[aria-current="page"]')!.getAttribute("data-sset")).toBe("general");
+  await w.happyDOM.abort(); w.close();
+});
+
 test("Einstellungen bleiben stehen, wenn ein Agent arbeitet: kein Neuaufbau, Eingabe und Scrollstand bleiben", async () => {
   const w = await boot();
   const d = w.document;
