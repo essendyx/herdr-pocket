@@ -62,3 +62,19 @@ test("ein fehlgeschlagener Abruf verschluckt keinen Statuswechsel und setzt sinc
   down = true; await p.tick(); down = false; await Bun.sleep(5); await p.tick();
   expect(p.snapshot.agents[0].since).toBe(s2);
 });
+
+test("Worktree-Agent zählt zum Hauptprojekt", async () => {
+  const pane: any = { pane_id: "w1:p1", workspace_id: "w1", tab_id: "w1:t1", cwd: "/s/app-agent-1", agent: "claude", agent_status: "idle" };
+  const p = new Poller(async (m: string) => m === "pane.list" ? { panes: [pane] } : { workspaces: [{ workspace_id: "w1", number: 1 }] });
+  p.projectOf = () => ({ main: "/s/app", branch: "agent/1" });
+  await p.tick();
+  const a = p.snapshot.agents[0];
+  expect(a.project).toBe("app");
+  expect(a.proj).toBe("/s/app");
+  expect(a.branch).toBe("agent/1");
+  expect(a.cwd).toBe("/s/app-agent-1");
+  expect(a.home).toBe("/s/app-agent-1");
+  p.projectOf = () => { throw new Error("kaputt"); };
+  await p.tick();
+  expect(p.snapshot.ok).toBe(true);
+});
