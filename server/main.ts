@@ -8,9 +8,9 @@ import { parseTip, tipInfo, tipStoreFile } from "./tip.ts";
 import { createProject, ProjectError } from "./projects.ts";
 import { faviconSvg, versionPage } from "./assets.ts";
 import { AppIcons, IconError, iconLetter, manifestFor, pngToIco, ICON_SIZES, type IconSize } from "./appicon.ts";
-import { statSync, statfsSync, mkdirSync, readFileSync, readdirSync } from "fs";
+import { statSync, statfsSync, mkdirSync, readFileSync, readdirSync, existsSync } from "fs";
 import { homedir } from "os";
-import { join, extname, normalize } from "path";
+import { join, extname, normalize, basename } from "path";
 import { Poller } from "./poller.ts";
 import { Actions, ActionError } from "./actions.ts";
 import { PromptQueue } from "./queue.ts";
@@ -47,10 +47,11 @@ import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Setti
 import { call } from "./herdr.ts";
 import { browserHealth, subPath, proxyHttp, isUpgrade, protocolsOf, targetUrl, openBridge, type Bridge } from "./browser.ts";
 import { PushHub, setupVapid, shouldNotify, pushPayload as basePayload, waitingCount } from "./push.ts";
-import { addWorktree, dropWorktree, WorktreeError } from "./worktree.ts";
+import { addWorktree, dropWorktree, copyIncluded, checkSaved, removeWorktree, WorktreeError } from "./worktree.ts";
+import { ownerOf, mainOf, usedDirs, markFree, sweep, prune, type WtEntry } from "./wtstore.ts";
 import { handoffCommand } from "./handoff.ts";
 import { listDir, searchFiles, readFile, rawImage, saveFile, rootOf, dropFileCache, FileError } from "./files.ts";
-import { gitInfo, fileDiff, push as gitPush, commit as gitCommit, discard as gitDiscard, GitError, type Exec } from "./git.ts";
+import { gitInfo, fileDiff, push as gitPush, commit as gitCommit, discard as gitDiscard, GitError, SAFE, type Exec } from "./git.ts";
 import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
 import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, previewCookie, proxyPreview, upstreamOf, type Preview } from "./preview.ts";
 import { activitySince, commitsSince, briefSince, summarize, summaryKey, cachedSummary, mapLimit, type BriefItem, type BriefSource } from "./brief.ts";
@@ -292,6 +293,14 @@ const poller = new Poller();
 // Codex mit Hintergrunddienst meldet seine Sitzung ans falsche Fenster: dann selbst zuordnen (agentlogs.ts)
 poller.sessionCheck = a => a.kind !== "codex" || codexSessionFits(a.sessionId!, [a.cwd, a.home]);
 poller.sessionFallback = (a, all) => (a.kind === "codex" && (FEATURES.kinds || []).includes("codex") ? codexSessionFallback(a, all) : null);
+// Register der Worktrees, die die App für weitere Agents angelegt hat (wtstore.ts). Nur diese räumt sie auf oder blendet sie
+// aus; immer an Ort und Stelle ändern, damit ein laufender Aufräum-Durchlauf dieselben Einträge sieht.
+const wtLoaded = readJson<WtEntry[]>("worktrees.json", []);
+const wts: WtEntry[] = prune(Array.isArray(wtLoaded) ? wtLoaded : [], Date.now());
+const saveWts = () => writeJson("worktrees.json", wts);
+const dropWt = (dir: string) => { for (let i = wts.length - 1; i >= 0; i--) if (wts[i].dir === dir) wts.splice(i, 1); };
+// Agents im Worktree gehören zum Hauptprojekt
+poller.projectOf = a => { const e = ownerOf(wts, a.home || a.cwd); return e ? { main: e.main, branch: e.branch } : null; };
 const actions = new Actions(undefined as any, () => poller.snapshot);
 let settings: Settings = { ...DEFAULT_SETTINGS, ...readJson<Partial<Settings>>("settings.json", {}) };
 actions.beforeClaude = () => { prepareClaude(homedir(), PROJECTS_ROOT); };
@@ -536,7 +545,10 @@ async function stateJson() {
     const usage = tp ? await sessionUsage(tp, tp.replace(/\.jsonl$/, "") + "/subagents").catch(() => null) : null;
     return { ...a, title: plainTitle(a.title), welcome, usage, pinned: isPinned(pins, a), muted: isPinned(mutes, a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: cfgOf(a.sessionId, i, "effort") ?? i?.effort ?? welcome?.effort ?? null, mode: i?.mode ?? null, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId) };
   }));
-  return { ...s, agents, sleeping: sleeping.map(x => ({ ...x, pinned: pins.includes(x.sessionId) })), browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: usageView(readJson("usage.json", null)), usageCodex: (FEATURES.kinds || []).includes("codex") ? codexUsage() : null };
+  // Schläfer im Worktree wie laufende Agents dem Hauptprojekt zuordnen; blockierte Worktrees zeigt die App mit Grund
+  const sleepers = sleeping.map(x => { const e = ownerOf(wts, x.cwd); return { ...x, pinned: pins.includes(x.sessionId), ...(e ? { proj: e.main, project: basename(e.main), branch: e.branch } : {}) }; });
+  const worktrees = wts.filter(e => e.blocked && !e.removedAt).map(e => ({ name: e.name, main: e.main, branch: e.branch, blocked: e.blocked! }));
+  return { ...s, agents, sleeping: sleepers, worktrees, browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: usageView(readJson("usage.json", null)), usageCodex: (FEATURES.kinds || []).includes("codex") ? codexUsage() : null };
 }
 
 // WebSocket-Verteilung
@@ -695,6 +707,80 @@ async function sweepIdle() {
 }
 setInterval(sweepIdle, 5 * 60_000);
 setTimeout(sweepIdle, 60_000);
+
+// App-Worktrees aufräumen: belegt ist ein Worktree durch Agents, Shells, Schläfer und offene Rückgängig-Token darin.
+// Ist er UNDO_MS lang frei und alles gesichert (checkSaved), wird er entfernt, sonst bleibt er mit Grund stehen.
+const wtGit = (dir: string, ...a: string[]) => exec(["git", "-C", dir, ...SAFE, ...a], { timeoutMs: 30_000, env: { GIT_TERMINAL_PROMPT: "0" } });
+function wtUsed(): Set<string> {
+  const s = poller.snapshot, now = Date.now();
+  return usedDirs([
+    ...s.agents.flatMap(a => [a.home || a.cwd, a.cwd]),
+    ...s.shells.map(x => x.cwd),
+    ...sleeping.map(x => x.cwd),
+    ...[...undo.values()].filter(u => u.exp >= now).map(u => String(u.info?.cwd || "")),
+  ], wts);
+}
+let tidying = false;
+async function tidyWorktrees() {
+  // Ohne aktuellen Stand von herdr sähe jeder Worktree frei aus
+  if (tidying || !poller.snapshot.ok) return;
+  tidying = true;
+  try {
+    const now = Date.now();
+    let changed = false;
+    // Von Hand gelöscht: als entfernt merken, git vergisst den verwaisten Worktree (sonst bleibt der Branch belegt)
+    for (const e of wts) {
+      if (e.removedAt || existsSync(e.dir)) continue;
+      e.removedAt = now; e.blocked = null; changed = true;
+      if (existsSync(e.main)) await wtGit(e.main, "worktree", "prune");
+    }
+    changed = markFree(wts, wtUsed(), now) || changed;
+    const retaken = new Set<WtEntry>();
+    changed = await sweep(wts, now, {
+      check: e => checkSaved(exec, e.dir, e.branch).catch(err => { console.error("Worktree aufräumen:", e.name, err?.message || err); throw err; }),
+      remove: async (e, n) => {
+        // Während der Prüfung wieder belegt: stehen lassen; sweep merkt sich das über die Ausnahme nicht als entfernt
+        if (wtUsed().has(e.dir)) { retaken.add(e); throw new Error("wieder belegt"); }
+        try { await removeWorktree(exec, e.main, e, n); }
+        catch (err: any) { console.error("Worktree aufräumen:", e.name, err?.message || err); throw err; }
+        console.log("Worktree aufgeräumt: " + e.name);
+      },
+    }) || changed;
+    // Wieder belegt ist kein Fehler: nicht als blockiert melden, die Frist beginnt neu, sobald er wieder frei ist
+    for (const e of retaken) e.blocked = null;
+    if (retaken.size) markFree(wts, wtUsed(), Date.now());
+    const kept = prune(wts, now);
+    if (kept.length !== wts.length) { wts.splice(0, wts.length, ...kept); changed = true; }
+    if (changed) { saveWts(); scheduleState(); }
+  } finally { tidying = false; }
+}
+const tidySoon = () => { tidyWorktrees().catch(e => console.error("Worktree aufräumen:", e?.message || e)); };
+poller.addEventListener("snapshot", tidySoon);
+setInterval(tidySoon, 60_000);
+
+// Sitzung in einem schon aufgeräumten Worktree fortsetzen: Worktree auf demselben Branch neu anlegen. Claude findet eine
+// Sitzung nur im Ordner, in dem sie lief, im Hauptordner fortzusetzen ginge also ohnehin nicht.
+const reviving = new Map<string, Promise<string>>();
+async function ensureWorktree(cwd: string): Promise<string> {
+  const e = wts.find(x => cwd === x.dir || cwd.startsWith(x.dir + "/"));
+  if (!e || existsSync(e.dir)) return cwd;
+  const old = e.dir;
+  let p = reviving.get(old);
+  if (!p) {
+    p = (async () => {
+      const has = async (ref: string) => (await wtGit(e.main, "show-ref", "--verify", "--quiet", ref)).code === 0;
+      if (!(await has("refs/heads/" + e.branch)) && !(await has("refs/remotes/origin/" + e.branch))) throw new ActionError(410, "Der Worktree und sein Branch sind schon aufgeräumt");
+      await wtGit(e.main, "worktree", "prune"); // von Hand gelöschter Ordner: git hält ihn sonst noch für belegt
+      const wt = await addWorktree(exec, e.main, PROJECTS_ROOT, e.branch);
+      await copyIncluded(exec, e.main, wt.dir).catch(() => []);
+      Object.assign(e, { name: wt.name, dir: wt.dir, removedAt: null, freeSince: null, blocked: null, checkedAt: 0 });
+      saveWts(); scheduleState();
+      return wt.dir;
+    })().finally(() => reviving.delete(old));
+    reviving.set(old, p);
+  }
+  return (await p) + cwd.slice(old.length);
+}
 
 // Dev-Server der Agents für die Vorschau: alle 5 s nachsehen, wer im Projektordner eines Agents einen Port öffnet
 let previews: Preview[] = [];
@@ -904,7 +990,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (waking.has(sid)) return fail(409, "Wird schon aufgeweckt");
     waking.add(sid);
     try {
-      const pane = await actions.resume({ cwd: sl.cwd, sessionId: sid, kind: sl.kind, pane: null, ws: sl.ws, wsLabel: sl.wsLabel }, sl);
+      const pane = await actions.resume({ cwd: await ensureWorktree(sl.cwd), sessionId: sid, kind: sl.kind, pane: null, ws: sl.ws, wsLabel: sl.wsLabel }, sl);
       // Aufwecken zählt als Aktivität, sonst legt der nächste Durchlauf ihn gleich wieder schlafen
       viewed.set(pane, Date.now());
       saveSleeping(sleeping.filter(x => x.sessionId !== sid));
@@ -918,7 +1004,7 @@ async function route(req: Request, url: URL): Promise<Response> {
   if (req.method === "POST" && (r = m(/^\/api\/undo\/([\w-]+)$/))) {
     const u = undo.get(r[1]); undo.delete(r[1]);
     if (!u || u.exp < Date.now()) return fail(410, "Rückgängig ist nicht mehr möglich");
-    return json({ pane: await actions.resume(u.info) });
+    return json({ pane: await actions.resume({ ...u.info, cwd: await ensureWorktree(u.info.cwd) }) });
   }
   // Agent in der Shell starten; /claude bleibt für ältere Oberflächen
   if (req.method === "POST" && (r = m(/^\/api\/shells\/([^/]+)\/(claude|agent)$/))) {
@@ -934,7 +1020,24 @@ async function route(req: Request, url: URL): Promise<Response> {
     const b = await body();
     const dir = typeof b.dir === "string" ? b.dir.replace(/\/+$/, "") : "";
     if (!dir.startsWith("/") || dir.length < 2) return fail(400, "Ordner ungültig");
-    return json({ closed: await actions.closeProject(dir) });
+    // Die Worktrees des Projekts gehören dazu (die App zeigt sie unter dem Hauptprojekt)
+    let closed = await actions.closeProject(dir);
+    for (const d of wts.filter(e => e.main === dir && !e.removedAt).map(e => e.dir)) closed += await actions.closeProject(d);
+    return json({ closed });
+  }
+  // Blockierten App-Worktree trotzdem entfernen: verwirft Änderungen im Ordner, der Branch bleibt
+  if (req.method === "DELETE" && (r = m(/^\/api\/worktrees\/([^/]+)$/))) {
+    if ((await body()).force !== true) return fail(400, "Löschen verwirft Änderungen, bitte bestätigen");
+    const e = wts.find(x => x.name === r![1] && !x.removedAt);
+    if (!e) return fail(404, "Worktree nicht gefunden");
+    if (wtUsed().has(e.dir)) return fail(409, "Der Worktree ist noch belegt");
+    if (existsSync(e.dir)) {
+      const rm = await wtGit(e.main, "worktree", "remove", "--force", e.dir);
+      if (rm.code !== 0) return fail(500, "Worktree ließ sich nicht entfernen: " + rm.err.trim().split("\n").slice(-2).join(" ").slice(0, 300));
+    } else await wtGit(e.main, "worktree", "prune");
+    e.removedAt = Date.now(); e.blocked = null;
+    saveWts(); scheduleState();
+    return json({ ok: true });
   }
   if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/image$/))) {
     const form = await req.formData().catch(() => null);
@@ -1371,8 +1474,11 @@ async function route(req: Request, url: URL): Promise<Response> {
   if (req.method === "GET" && p === "/api/projects") {
     const root = PROJECTS_ROOT;
     try { mkdirSync(root, { recursive: true }); } catch {}
-    const dirs = readdirSync(root, { withFileTypes: true }).filter(d => d.isDirectory() && !d.name.startsWith(".")).map(d => d.name).sort((x, y) => x.localeCompare(y, "de"));
-    return json({ root, shown: root.startsWith(homedir() + "/") ? "~" + root.slice(homedir().length) : root, projects: dirs });
+    // App-Worktrees nicht als eigene Projekte zeigen, sie gehören zum Hauptprojekt
+    const dirs = readdirSync(root, { withFileTypes: true }).filter(d => d.isDirectory() && !d.name.startsWith(".") && !ownerOf(wts, join(root, d.name))).map(d => d.name).sort((x, y) => x.localeCompare(y, "de"));
+    // Projekte mit Git (.git als Ordner oder als Datei bei Worktrees und Submodulen): nur dort geht ein eigener Worktree
+    const repos = dirs.filter(d => existsSync(join(root, d, ".git")));
+    return json({ root, shown: root.startsWith(homedir() + "/") ? "~" + root.slice(homedir().length) : root, projects: dirs, repos });
   }
   // Im Container: herdr samt Agent-Werkzeugen neu starten (über ctl, nur wenn kein Agent arbeitet)
   if (req.method === "POST" && p === "/api/agents/restart-all") {
@@ -1396,7 +1502,14 @@ async function route(req: Request, url: URL): Promise<Response> {
     // Eigener Worktree: neuer Ordner <projekt>-<branch> neben dem Projekt, der Agent startet dort
     let worktree: string | undefined, wt: Awaited<ReturnType<typeof addWorktree>> | undefined;
     const repoDir = cwd;
-    if (typeof b.worktree === "string" && b.worktree.trim()) { wt = await addWorktree(exec, cwd, PROJECTS_ROOT, b.worktree); cwd = wt.dir; worktree = wt.name; }
+    if (typeof b.worktree === "string" && b.worktree.trim()) {
+      wt = await addWorktree(exec, cwd, PROJECTS_ROOT, b.worktree); cwd = wt.dir; worktree = wt.name;
+      await copyIncluded(exec, repoDir, wt.dir).catch(() => []);
+      // Ins Register: die App räumt ihn auf, sobald alles gesichert ist. Ein alter Eintrag zum selben Ordner ist überholt.
+      dropWt(wt.dir);
+      wts.push({ name: wt.name, dir: wt.dir, branch: wt.branch, main: repoDir, created: wt.created, at: Date.now(), freeSince: null, blocked: null, checkedAt: 0, removedAt: null });
+      saveWts();
+    }
     const agent = b.agent ? String(b.agent) : "claude";
     // Modell und Effort gelten für den gewählten Agent und werden gegen seinen Katalog geprüft (Actions.startAgent).
     // Ältere Oberflächen schicken immer Claudes Modell mit und Codex in eigenen Feldern: das hier abfangen.
@@ -1408,7 +1521,10 @@ async function route(req: Request, url: URL): Promise<Response> {
     ({ model, effort } = agentPick(agent, model, effort));
     let pane;
     try { pane = await actions.startAgent({ ws: b.ws || undefined, newSpace: b.newSpace || undefined, cwd, mode: b.mode, model, effort, prompt: b.prompt, shell: !!b.shell, agent }); }
-    catch (e) { if (wt) await dropWorktree(exec, repoDir, wt).catch(() => {}); throw e; }
+    catch (e) {
+      if (wt) { await dropWorktree(exec, repoDir, wt).catch(() => {}); dropWt(wt.dir); saveWts(); }
+      throw e;
+    }
     return json({ pane, worktree });
   }
   // Git-Stand des Agent-Ordners, Diff einer Datei, Push
@@ -1511,13 +1627,17 @@ async function route(req: Request, url: URL): Promise<Response> {
     const b = await body();
     const cwd = String(b.cwd || ""), kind = ["codex", "opencode"].includes(b.kind) ? b.kind : "claude";
     if (!cwd.startsWith("/") || normalize(cwd) !== cwd) return fail(400, "Ordner ungültig");
-    try { if (!statSync(cwd).isDirectory() || !(kind === "claude" ? statSync(transcriptPath(cwd, sid)).isFile() : agentSessionExists(kind, sid))) throw 0; } catch { return fail(404, "Sitzung oder Ordner nicht gefunden"); }
+    // Ein schon aufgeräumter App-Worktree darf fehlen, er wird unten neu angelegt
+    const appWt = !!mainOf(wts, cwd);
+    try { if (!(appWt || statSync(cwd).isDirectory()) || !(kind === "claude" ? statSync(transcriptPath(cwd, sid)).isFile() : agentSessionExists(kind, sid))) throw 0; } catch { return fail(404, "Sitzung oder Ordner nicht gefunden"); }
     if (waking.has(sid)) return fail(409, "Wird schon fortgesetzt");
     waking.add(sid);
     try {
       const i = kind === "claude" ? await readSession(cwd, sid) : null;
-      const name = cwd.split("/").filter(Boolean).pop() || "Agent";
-      const pane = await actions.resume({ cwd, sessionId: sid, kind, pane: null, ws: "", wsLabel: poller.snapshot.spaces.find(s => s.label === name)?.label ?? name }, { model: i?.model, effort: i?.effort, mode: i?.mode });
+      const dir = await ensureWorktree(cwd);
+      try { if (!statSync(dir).isDirectory()) throw 0; } catch { return fail(404, "Sitzung oder Ordner nicht gefunden"); }
+      const name = dir.split("/").filter(Boolean).pop() || "Agent";
+      const pane = await actions.resume({ cwd: dir, sessionId: sid, kind, pane: null, ws: "", wsLabel: poller.snapshot.spaces.find(s => s.label === name)?.label ?? name }, { model: i?.model, effort: i?.effort, mode: i?.mode });
       viewed.set(pane, Date.now());
       return json({ pane });
     } finally { waking.delete(sid); }
@@ -1527,6 +1647,17 @@ async function route(req: Request, url: URL): Promise<Response> {
     const days = [7, 30, 90].includes(Number(url.searchParams.get("days"))) ? Number(url.searchParams.get("days")) : 30;
     await costIndex.refresh();
     const r2 = costIndex.report(days);
+    // App-Worktrees zählen zum Hauptprojekt, auch schon aufgeräumte (die Verläufe liegen weiter unter dem alten Ordner)
+    const merged = new Map<string, (typeof r2.byProject)[number]>();
+    for (const x of r2.byProject) {
+      const mn = mainOf(wts, x.cwd);
+      const y = mn ? { ...x, project: basename(mn), cwd: mn } : x;
+      const cur = merged.get(y.project);
+      if (cur) { cur.cost += y.cost; cur.msgs += y.msgs; if (!cur.cwd) cur.cwd = y.cwd; } else merged.set(y.project, { ...y });
+    }
+    r2.byProject = [...merged.values()].sort((a, b) => b.cost - a.cost);
+    // Sitzungen behalten ihren Ordner (Fortsetzen braucht ihn), nur der Projektname wechselt
+    r2.bySession = r2.bySession.map(x => { const mn = mainOf(wts, x.cwd); return mn ? { ...x, project: basename(mn) } : x; });
     return json({ ...r2, bySession: r2.bySession.map(s => ({ ...s, pane: poller.snapshot.agents.find(a => a.sessionId === s.sessionId)?.id ?? null, sleeping: sleeping.some(x => x.sessionId === s.sessionId) })) });
   }
   if (req.method === "GET" && p === "/api/doctor") {
