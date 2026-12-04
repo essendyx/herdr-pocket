@@ -1,15 +1,15 @@
 # Telegram-Meldungen, damit kein Agent auf GitHub warten muss:
 # rote Läufe von CI, Image und Release, dazu jeder neue PR von außen (er wird nie automatisch gemergt und
 # wartet auf eine Bewertung). Braucht die Repo-Secrets TELEGRAM_BOT_TOKEN und TELEGRAM_CHAT_ID, ohne sie still.
-# Sicherheit: pull_request_target läuft mit Secrets, deshalb hier kein Checkout und fremde Texte nur über env.
+# Fremde PRs erkennt der Workflow am ersten CI-Lauf aus einem Fork, nicht über pull_request_target: das sperrt
+# GitHub in öffentlichen Repos inzwischen, jeder neue PR ergab dann einen Fehlstart samt Mail.
+# Sicherheit: workflow_run läuft mit Secrets, deshalb hier kein Checkout und fremde Texte nur über env.
 name: Meldungen
 
 on:
   workflow_run:
     workflows: [CI, Image, Release]
     types: [completed]
-  pull_request_target:
-    types: [opened, reopened]
 
 permissions: {}
 
@@ -38,24 +38,38 @@ jobs:
 
   fremd:
     name: PR von außen
+    # CI eines Pull Requests aus einem Fork; die Meldung kommt nur beim ersten Lauf dieses Branches
     if: >-
-      github.event_name == 'pull_request_target' &&
-      !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+      github.event_name == 'workflow_run' &&
+      github.event.workflow_run.name == 'CI' &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name != github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
+    permissions:
+      actions: read
+      pull-requests: read
     steps:
       - name: Telegram
         env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
           TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
-          NR: ${{ github.event.pull_request.number }}
-          VON: ${{ github.event.pull_request.user.login }}
-          TITEL: ${{ github.event.pull_request.title }}
-          URL: ${{ github.event.pull_request.html_url }}
+          FORK: ${{ github.event.workflow_run.head_repository.full_name }}
+          OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          ZWEIG: ${{ github.event.workflow_run.head_branch }}
+          TITEL: ${{ github.event.workflow_run.display_title }}
+          LAUF: ${{ github.event.workflow_run.id }}
         run: |
           [ -n "$TOKEN" ] && [ -n "$CHAT" ] || { echo "Keine Telegram-Secrets, keine Meldung."; exit 0; }
+          # Gab es für diesen Fork-Branch schon einen älteren CI-Lauf, wurde der PR bereits gemeldet
+          FRUEHER=$(gh api -X GET "repos/$REPO/actions/workflows/ci.yml/runs" -f event=pull_request -f branch="$ZWEIG" -f per_page=100 \
+            --jq "[.workflow_runs[] | select(.head_repository.full_name == \"$FORK\" and .id < $LAUF)] | length")
+          [ "$FRUEHER" = "0" ] || { echo "Schon gemeldet ($FRUEHER frühere Läufe)."; exit 0; }
+          PR=$(gh api -X GET "repos/$REPO/pulls" -f state=open -f head="$OWNER:$ZWEIG" --jq '.[0] | "#\(.number) \(.html_url)"' || true)
           curl -fsS -o /dev/null "https://api.telegram.org/bot$TOKEN/sendMessage" \
             --data-urlencode "chat_id=$CHAT" --data-urlencode "disable_web_page_preview=true" \
-            --data-urlencode "text=herdr-pocket: neuer PR #$NR von $VON, wartet auf Bewertung
+            --data-urlencode "text=herdr-pocket: neuer PR ${PR%% *} von $OWNER, wartet auf Bewertung
           $TITEL
-          $URL"
+          ${PR#* }"
