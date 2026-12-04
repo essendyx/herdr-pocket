@@ -3212,6 +3212,20 @@
   }
   // Tippen auf Code im Text (Befehle, Codes) kopiert ihn
   // „Zu {datei}: “ an den Entwurf des Agents hängen (nicht ersetzen) und in den Chat wechseln
+  // Wartende Nachricht verwerfen: aus der Warteschlange nehmen und ihren Text zum Anpassen ins Eingabefeld holen
+  // (hinter schon Getipptes, mit Leerzeile). Erst nach dem Löschen, sonst ginge sie womöglich doch noch raus.
+  async function unqueue(key, qid) {
+    const a = byId(key), q = a && (a.queue || []).find(x => x.id === qid);
+    try { await act(() => API.del("/api/agents/" + enc(key) + "/queue/" + enc(qid))); } catch (_) { return; }
+    if (!q || !q.text) return;
+    const ta = state.agent === key ? $("#msg") : null;
+    const add = v => (v.trim() ? v.replace(/\s*$/, "") + "\n\n" : "") + q.text;
+    if (ta) {
+      ta.value = add(ta.value); autoGrow(ta); drafts[key] = ta.value; syncClear();
+      ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (_) {}
+    } else drafts[key] = add(drafts[key] || "");
+    store.set("drafts", drafts);
+  }
   function commentOn(path) {
     const key = state.agent; state.view = "chat"; renderMain();
     const ta = $("#msg"); if (!ta || !key) return;
@@ -3430,7 +3444,7 @@
     }
     if (t.dataset.comment) { commentOn(t.dataset.comment); return; }
     if (t.dataset.qnow != null) { act(() => API.post("/api/agents/" + enc(state.agent) + "/queue/" + enc(t.dataset.qnow) + "/send"), "Sofort gesendet"); return; }
-    if (t.dataset.qdel != null) { act(() => API.del("/api/agents/" + enc(state.agent) + "/queue/" + enc(t.dataset.qdel))); return; }
+    if (t.dataset.qdel != null) { unqueue(state.agent, t.dataset.qdel); return; }
     if (t.dataset.key && CAPPED.test(t.dataset.key) && armed !== t.dataset.key) {
       // Gefährliche Tasten brauchen ein zweites Tippen
       document.querySelectorAll(".keys .armed").forEach(b => b.classList.remove("armed"));
