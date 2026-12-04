@@ -4954,6 +4954,41 @@ test("PR testen: zwei und mehr PRs, rote Tests, fremder Code und zu alter Zweig 
   });
 });
 
+test("PR testen: die Liste lädt beim Öffnen der Einstellungen neu und fragt nach, solange Tests laufen", async () => {
+  const wu = UPD, wp = PRT;
+  const pending = PRS.map(p => p.number === 26 ? { ...p, ci: "pending" } : p);
+  UPD = { ...UPD, ...PRODUCTION }; PRT = { allowed: true, guard: true, lock: null, state: {}, prs: pending };
+  try {
+    const w = await boot(w => { w.HERDR_PR_POLL = 60; });
+    const d = w.document;
+    await tick(80);
+    calls.length = 0;
+    (d.querySelector('[data-tab="settings"]') as any).click();
+    await tick(40);
+    // Öffnen der Einstellungen holt die Liste frisch
+    expect(calls.filter(c => c.p === "/api/prtest").length).toBeGreaterThanOrEqual(1);
+    const btn = () => d.querySelector('#prWrap [data-pr-switch="26"]') as any;
+    expect(btn().disabled).toBe(true);
+    // CI wird grün: die nächste Abfrage gibt den Knopf frei, danach fragt die Seite nicht weiter nach
+    PRT = { ...PRT, prs: PRS };
+    await tick(200);
+    expect(btn().disabled).toBe(false);
+    const n = calls.filter(c => c.p === "/api/prtest").length;
+    await tick(200);
+    expect(calls.filter(c => c.p === "/api/prtest").length).toBe(n);
+    // Außerhalb der Einstellungen keine Abfragen
+    PRT = { ...PRT, prs: pending };
+    (d.querySelector('[data-tab="settings"]') as any).click();
+    await tick(40);
+    (d.querySelector('.tabbar [data-tab="agents"]') as any).click();
+    await tick(40);
+    const m = calls.filter(c => c.p === "/api/prtest").length;
+    await tick(200);
+    expect(calls.filter(c => c.p === "/api/prtest").length).toBe(m);
+    await w.happyDOM.abort(); w.close();
+  } finally { UPD = wu; PRT = wp; }
+});
+
 test("PR testen: Tipp auf Testen fragt nach und schickt number und sha", async () => {
   await withPr(PRODUCTION, { allowed: true, guard: true, lock: null, state: {}, prs: PRS }, async w => {
     const d = w.document;
