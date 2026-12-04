@@ -1,5 +1,9 @@
 // Englische Fassung der Oberflächentexte (Schlüssel: deutscher Text im Code), siehe i18n.js
 window.I18N_EN = {
+"Modellvorgaben sind ungültig": "Model defaults are invalid",
+"Unbekannter Modellbereich": "Unknown model area",
+"Diese KI kann das hier nicht": "This AI cannot do that here",
+
 "Releases gibt es nur mit GitHub als origin": "Releases only exist with GitHub as origin",
 "Das Image für diesen Release fehlt noch, das Update geht erst, wenn es gebaut ist": "The image for this release is not ready yet, the update works once it is built",
 "Neue Version verfügbar": "New version available",
@@ -677,6 +681,14 @@ window.I18N_EN = {
 "Jetzt vorschlagen": "Suggest now",
 "KI und Modell im Gespräch": "AI and model in conversation",
 "KI und Modell zum Verbessern": "AI and model for improving",
+"KI-Standardmodelle": "Default AI models",
+"Allgemein": "General",
+"Agenten": "Agents",
+"Optimieren": "Optimize",
+"Gespräche": "Conversations",
+"Allgemeiner Standard": "General default",
+"Vorgabe des Anbieters": "Provider default",
+"Standardmodell": "Default model",
 "Karte über dem Eingabefeld, gemerkt auf dem Server": "Card above the input field, remembered on the server",
 "Kein Agent passt zu „": "No agent matches “",
 "Kein Agent passt zu „{q}“.": "No agent matches “{q}”.",

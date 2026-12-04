@@ -338,7 +338,7 @@ test("Eingabefeld optimieren: Opus vorausgewählt, Modell gemerkt, Text ersetzt,
   (d.querySelector('[data-agent="w1:p2"]') as any).click();
   await new Promise(r => setTimeout(r, 100));
   const sel = d.querySelector("[data-optmodel]") as any;
-  expect(sel.value).toBe("claude|opus");
+  expect(sel.value).toBe("");
   // alle eingerichteten KIs mit ihren Modellen, nach KI gruppiert
   expect([...sel.querySelectorAll("optgroup")].map((g: any) => g.label)).toEqual(["Claude Code", "Codex", "Lokale KI (opencode)"]);
   sel.value = "claude|haiku"; sel.dispatchEvent(new w.Event("change", { bubbles: true }));
@@ -2107,7 +2107,7 @@ test("Aufgabe mit KI verbessern: Opus vorausgewählt, Modell wählbar, Rückgän
   await new Promise(r => setTimeout(r, 80));
   (d.querySelector('[data-job-edit="j1"]') as any).click();
   await new Promise(r => setTimeout(r, 60));
-  expect((d.getElementById("jOptModel") as any).value).toBe("claude|opus");
+  expect((d.getElementById("jOptModel") as any).value).toBe("");
   (d.getElementById("jPrompt") as any).value = "such radios";
   (d.getElementById("jName") as any).value = "Radios";
   const sel = d.getElementById("jOptModel") as any;
@@ -2118,7 +2118,7 @@ test("Aufgabe mit KI verbessern: Opus vorausgewählt, Modell wählbar, Rückgän
   expect(calls.find(c => c.p === "/api/jobs/optimize")!.body).toMatchObject({ prompt: "such radios", name: "Radios", optEngine: "claude", optModel: "sonnet", cwd: "/home/alex/src/idlegame", telegram: true });
   expect((d.getElementById("jPrompt") as any).value).toBe("Besser: such radios");
   expect((d.getElementById("jName") as any).value).toBe("Radios");
-  expect((d.getElementById("jOptModel") as any).value).toBe("claude|sonnet");
+  expect((d.getElementById("jOptModel") as any).querySelector("option[selected]").value).toBe("claude|sonnet");
   (d.querySelector("[data-jopt-undo]") as any).click();
   expect((d.getElementById("jPrompt") as any).value).toBe("such radios");
   expect(d.querySelector("[data-jopt-undo]")).toBeNull();
@@ -2429,8 +2429,8 @@ test("Neuer Agent mit Codex: Modell und Effort aus der Liste von Codex, beim Sta
     const P = '#engCfg [data-pick="new"][data-eng="codex"]';
     expect((d.getElementById("draftCfg") as any).hidden).toBe(true);
     expect((d.getElementById("engCfg") as any).hidden).toBe(false);
-    expect([...d.querySelectorAll(P + '[data-k="model"]')].map((b: any) => b.dataset.val)).toEqual(["gpt-6.2-sol", "gpt-6-luna"]);
-    expect(d.querySelector(P + '[data-k="model"][aria-pressed="true"]')!.getAttribute("data-val")).toBe("gpt-6-luna");
+    expect([...d.querySelectorAll(P + '[data-k="model"]')].map((b: any) => b.dataset.val)).toEqual(["", "gpt-6.2-sol", "gpt-6-luna"]);
+    expect(d.querySelector(P + '[data-k="model"][aria-pressed="true"]')!.getAttribute("data-val")).toBe("");
     expect(d.getElementById("engCfg")!.textContent).toContain("Schnell und günstig");
     expect(d.querySelector(P + '[data-k="effort"][aria-pressed="true"]')!.getAttribute("data-val")).toBe("medium");
     // Anderes Modell: Effort-Stufen wechseln mit, "ultra" gibt es nur dort; bisheriger Effort bleibt, wenn es ihn gibt
@@ -2851,7 +2851,7 @@ test("Shell: Agent hier starten fragt nach der Art, Codex geht an /agent; nur ei
   b2.click();
   await new Promise(r => setTimeout(r, 50));
   // Modell und Effort aus dem Katalog (Vorgabe von Codex), nie Claudes Modell
-  expect(calls.find(c => c.p === "/api/shells/w1:p5/agent")!.body).toEqual({ agent: "codex", model: "gpt-6-luna", effort: "medium" });
+  expect(calls.find(c => c.p === "/api/shells/w1:p5/agent")!.body).toEqual({ agent: "codex" });
   await w.happyDOM.abort(); w.close();
 });
 
@@ -2866,14 +2866,16 @@ test("Auftrag mit Codex oder opencode: Agent wählbar, Modelle und Effort aus de
   (d.getElementById("jPrompt") as any).value = "Prüf was";
   (d.querySelector('[data-jengine="codex"]') as any).click();
   const P = '[data-pick="job"][data-eng="codex"]';
-  expect([...d.querySelectorAll(P + '[data-k="model"]')].map((b: any) => b.dataset.val)).toEqual(["gpt-6.2-sol", "gpt-6-luna"]);
-  expect(d.querySelector(P + '[data-k="model"][aria-pressed="true"]')!.getAttribute("data-val")).toBe("gpt-6-luna");
+  expect([...d.querySelectorAll(P + '[data-k="model"]')].map((b: any) => b.dataset.val)).toEqual(["", "gpt-6.2-sol", "gpt-6-luna"]);
+  expect(d.querySelector(P + '[data-k="model"][aria-pressed="true"]')!.getAttribute("data-val")).toBe("");
+  // Effort bei "Standardmodell": das Modell bleibt offen (Vorgabe beim Lauf), nur der Effort wird festgelegt
   (d.querySelector(P + '[data-k="effort"][data-val="high"]') as any).click();
+  expect(d.querySelector(P + '[data-k="model"][aria-pressed="true"]')!.getAttribute("data-val")).toBe("");
   expect((d.getElementById("jName") as any).value).toBe("Codex-Lauf");
   calls.length = 0;
   (d.querySelector("[data-jsave]") as any).click();
   await new Promise(r => setTimeout(r, 40));
-  expect(calls.find(c => c.m === "POST" && c.p === "/api/jobs")!.body).toMatchObject({ name: "Codex-Lauf", engine: "codex", model: "gpt-6-luna", effort: "high" });
+  expect(calls.find(c => c.m === "POST" && c.p === "/api/jobs")!.body).toMatchObject({ name: "Codex-Lauf", engine: "codex", model: "", effort: "high" });
   // opencode: Modelle des Anbieters, kein Effort
   (d.querySelector("[data-job-new]") as any).click();
   await new Promise(r => setTimeout(r, 80));
@@ -2920,7 +2922,7 @@ test("Hintergrund-KI Codex: Verbessern startet mit Codex, jede andere KI wählba
     await new Promise(r => setTimeout(r, 150));
     const sel = d.querySelector("[data-optmodel]") as any;
     // happy-dom liest select.value bei optgroup falsch, daher die markierte Option
-    expect(sel.querySelector("option[selected]").value).toBe("codex|gpt-6-luna");
+    expect(sel.querySelector("option[selected]").value).toBe("");
     expect([...sel.options].map((o: any) => o.value)).toContain("opencode|ollama/llama");
     sel.value = "opencode|ollama/llama"; sel.dispatchEvent(new w.Event("change", { bubbles: true }));
     const ta = d.getElementById("msg") as any;
@@ -4497,9 +4499,9 @@ test("Später senden: langes Drücken am Senden-Knopf, nach dem Limit oder zur U
     await tick(120);
     // Warteschlange mit Zeitpunkt
     const hhmm = (ms: number) => new Date(ms).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
-    // Liegt der Zeitpunkt nicht mehr heute (abends plus 5 Stunden), steht der Wochentag davor
-    const day = new Date(at).toDateString() === new Date().toDateString() ? "" : new Date(at).toLocaleDateString("de-DE", { weekday: "short" }) + " ";
-    expect(d.querySelector(".queued small")!.textContent).toContain("Wird um " + day + hhmm(at) + " gesendet");
+    // wie whenShort in der App: liegt der Zeitpunkt nicht mehr heute (abends plus einige Stunden), steht der Wochentag davor
+    const when = (ms: number) => (new Date(ms).toDateString() === new Date().toDateString() ? "" : new Date(ms).toLocaleDateString("de-DE", { weekday: "short" }) + " ") + hhmm(ms);
+    expect(d.querySelector(".queued small")!.textContent).toContain("Wird um " + when(at) + " gesendet");
     const longPress = async () => {
       const b = d.querySelector("[data-send]") as any;
       b.dispatchEvent(new w.Event("pointerdown", { bubbles: true }));
@@ -4518,7 +4520,7 @@ test("Später senden: langes Drücken am Senden-Knopf, nach dem Limit oder zur U
     expect(calls.some(c => c.p.endsWith("/prompt"))).toBe(false);
     expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Später senden");
     const five_b = d.querySelector('#sheetHost [data-later="five"]') as any;
-    expect(five_b.textContent).toBe("Wenn das 5-Stunden-Limit zurückgesetzt ist (um " + hhmm(five) + ")");
+    expect(five_b.textContent).toBe("Wenn das 5-Stunden-Limit zurückgesetzt ist (um " + when(five) + ")");
     expect(d.querySelector('#sheetHost [data-later="week"]')).not.toBeNull();
     five_b.click();
     await tick(80);
@@ -4980,6 +4982,41 @@ test("PR testen: zwei und mehr PRs, rote Tests, fremder Code und zu alter Zweig 
     expect(rows[3].textContent).toContain("Zu alt zum Testen, erst auf main aktualisieren");
     expect(rows[0].textContent).not.toContain("Fremder Code");
   });
+});
+
+test("PR testen: die Liste lädt beim Öffnen der Einstellungen neu und fragt nach, solange Tests laufen", async () => {
+  const wu = UPD, wp = PRT;
+  const pending = PRS.map(p => p.number === 26 ? { ...p, ci: "pending" } : p);
+  UPD = { ...UPD, ...PRODUCTION }; PRT = { allowed: true, guard: true, lock: null, state: {}, prs: pending };
+  try {
+    const w = await boot(w => { w.HERDR_PR_POLL = 60; });
+    const d = w.document;
+    await tick(80);
+    calls.length = 0;
+    (d.querySelector('[data-tab="settings"]') as any).click();
+    await tick(40);
+    // Öffnen der Einstellungen holt die Liste frisch
+    expect(calls.filter(c => c.p === "/api/prtest").length).toBeGreaterThanOrEqual(1);
+    const btn = () => d.querySelector('#prWrap [data-pr-switch="26"]') as any;
+    expect(btn().disabled).toBe(true);
+    // CI wird grün: die nächste Abfrage gibt den Knopf frei, danach fragt die Seite nicht weiter nach
+    PRT = { ...PRT, prs: PRS };
+    await tick(200);
+    expect(btn().disabled).toBe(false);
+    const n = calls.filter(c => c.p === "/api/prtest").length;
+    await tick(200);
+    expect(calls.filter(c => c.p === "/api/prtest").length).toBe(n);
+    // Außerhalb der Einstellungen keine Abfragen
+    PRT = { ...PRT, prs: pending };
+    (d.querySelector('[data-tab="settings"]') as any).click();
+    await tick(40);
+    (d.querySelector('.tabbar [data-tab="agents"]') as any).click();
+    await tick(40);
+    const m = calls.filter(c => c.p === "/api/prtest").length;
+    await tick(200);
+    expect(calls.filter(c => c.p === "/api/prtest").length).toBe(m);
+    await w.happyDOM.abort(); w.close();
+  } finally { UPD = wu; PRT = wp; }
 });
 
 test("PR testen: Tipp auf Testen fragt nach und schickt number und sha", async () => {

@@ -26,6 +26,25 @@ export function pngSize(b: Uint8Array): { w: number; h: number } | null {
   return { w: dv.getUint32(16), h: dv.getUint32(20) };
 }
 
+// favicon.ico aus einem PNG: ICO-Datei mit genau einem Bild, das PNG unverändert eingebettet (geht ab Windows Vista
+// und in allen aktuellen Browsern). Safari und Lesezeichen nehmen oft favicon.ico statt favicon.svg.
+export function pngToIco(png: Uint8Array): Uint8Array | null {
+  const d = pngSize(png);
+  if (!d || d.w !== d.h || d.w < 1 || d.w > 256) return null;
+  const out = new Uint8Array(22 + png.length);
+  const dv = new DataView(out.buffer);
+  dv.setUint16(2, 1, true);              // Typ 1 = Icon
+  dv.setUint16(4, 1, true);              // ein Bild
+  out[6] = d.w === 256 ? 0 : d.w;        // Breite und Höhe, 0 heißt 256
+  out[7] = d.h === 256 ? 0 : d.h;
+  dv.setUint16(10, 1, true);             // Farbebenen
+  dv.setUint16(12, 32, true);            // Bit pro Pixel
+  dv.setUint32(14, png.length, true);    // Größe der Bilddaten
+  dv.setUint32(18, 22, true);            // Versatz der Bilddaten
+  out.set(png, 22);
+  return out;
+}
+
 type Meta = { letter: string; v: string };
 
 export class AppIcons {
