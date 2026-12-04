@@ -268,3 +268,43 @@ test("removeWorktree: mit gepushten Commits bleibt der Branch", async () => {
     expect((await g("show-ref", "--verify", "--quiet", "refs/heads/" + wt.branch)).code).toBe(0);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
+
+test("checkSaved: ohne Remote und ohne main/master gilt nichts als gesichert", async () => {
+  const { root, repo, g } = await setup();
+  try {
+    await g("branch", "-m", "trunk");
+    const wt = await addWorktree(realExec, repo, root, "agent/t");
+    await commitIn(wt.dir);
+    const r = await checkSaved(ghExec("[]"), wt.dir, wt.branch);
+    expect(r.saved).toBe(false); expect(r.reason).toBe("Prüfung fehlgeschlagen");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("checkSaved: Ungetracktes zählt auch bei status.showUntrackedFiles=no, Ignoriertes nicht", async () => {
+  const { root, wt, repo } = await savedSetup();
+  try {
+    await gitIn(repo, "config", "status.showUntrackedFiles", "no");
+    writeFileSync(join(wt.dir, ".env"), "x");
+    expect((await checkSaved(ghExec("[]"), wt.dir, wt.branch)).saved).toBe(true);
+    writeFileSync(join(wt.dir, "neu.txt"), "x");
+    const r = await checkSaved(ghExec("[]"), wt.dir, wt.branch);
+    expect(r.saved).toBe(false); expect(r.reason).toBe("1 Datei geändert");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("addWorktree: neuer Branch hat keinen Upstream", async () => {
+  const { root, repo } = await withOrigin();
+  try {
+    const r = await addWorktree(realExec, repo, root, "agent/u");
+    expect((await gitIn(r.dir, "rev-parse", "--abbrev-ref", "@{u}")).code).not.toBe(0);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("removeWorktree: Worktree mit nur ignorierten Dateien lässt sich ohne --force entfernen", async () => {
+  const { root, repo, wt } = await copySetup();
+  try {
+    await copyIncluded(realExec, repo, wt.dir);
+    await removeWorktree(realExec, repo, wt, 0);
+    expect(existsSync(wt.dir)).toBe(false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});

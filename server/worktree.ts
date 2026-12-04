@@ -43,7 +43,7 @@ export async function addWorktree(exec: Exec, repoDir: string, projectsRoot: str
   const remote = has.code !== 0 && (await exec(["git", "-C", root, ...SAFE, "show-ref", "--verify", "--quiet", "refs/remotes/origin/" + b], { timeoutMs: 5000, env: ENV })).code === 0;
   const created = has.code !== 0 && !remote;
   const base = created ? await baseRef(exec, root) : "";
-  const args = remote ? ["worktree", "add", "-q", "--track", "-b", b, dir, "origin/" + b] : created ? ["worktree", "add", "-q", "-b", b, dir, base] : ["worktree", "add", "-q", dir, b];
+  const args = remote ? ["worktree", "add", "-q", "--track", "-b", b, dir, "origin/" + b] : created ? ["worktree", "add", "-q", "--no-track", "-b", b, dir, base] : ["worktree", "add", "-q", dir, b];
   const r = await exec(["git", "-C", root, ...SAFE, ...args], { timeoutMs: 120_000, env: ENV });
   if (r.code !== 0) throw new WorktreeError(r.err.includes("already") ? 409 : 500, "Worktree ließ sich nicht anlegen: " + r.err.trim().split("\n").slice(-2).join(" ").slice(0, 300));
   return { name, dir, branch: b, created };
@@ -96,12 +96,14 @@ export async function checkSaved(exec: Exec, dir: string, branch: string): Promi
   const git = (...a: string[]) => exec(["git", "-C", dir, ...SAFE, ...a], { timeoutMs: 30_000, env: ENV });
   const no = (ownCommits: number, reason: string): Saved => ({ saved: false, ownCommits, reason });
   try {
-    const st = await git("status", "--porcelain");
+    const st = await git("status", "--porcelain", "--untracked-files=all");
     if (st.code !== 0) return no(0, "Prüfung fehlgeschlagen");
     const n = st.out.split("\n").filter(Boolean).length;
     if (n > 0) return no(0, n === 1 ? "1 Datei geändert" : n + " Dateien geändert");
     await git("fetch", "--prune", "-q", "origin"); // Fehler egal, ein gelöschter Remote-Branch soll aber auffallen
     const base = await baseRef(exec, dir);
+    // "HEAD" ist nur als Startpunkt für neue Branches gültig; als Vergleichsstand zählte HEAD..HEAD immer 0 und alles wäre "gesichert"
+    if (base === "HEAD") return no(-1, "Prüfung fehlgeschlagen");
     const cnt = await git("rev-list", "--count", base + "..HEAD");
     const own = parseInt(cnt.out.trim(), 10);
     if (cnt.code !== 0 || !Number.isFinite(own)) return no(0, "Prüfung fehlgeschlagen");
