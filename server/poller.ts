@@ -13,14 +13,18 @@ export class Poller extends EventTarget {
   private lastOk: Snapshot | null = null;
   // Agents, die gerade neu starten: zwischen Beenden und Fortsetzen hat die Pane kurz keinen Agent. Damit die Apps
   // den Chat nicht für geschlossen halten (und zu einem anderen springen), bleibt der alte Eintrag so lange stehen.
-  private held = new Map<string, { agent: Agent; until: number }>();
-  hold(agent: Agent, ms = 90000) { this.held.set(agent.id, { agent: { ...agent }, until: Date.now() + ms }); }
+  // gone: Die Pane war schon ohne Agent. Erst danach heißt ein Agent in der Pane "wieder da"; bis dahin ist es noch der
+  // alte, der gerade beendet wird (sonst endete das Halten im ersten Abruf und die Lücke danach bliebe ungeschützt).
+  private held = new Map<string, { agent: Agent; until: number; gone: boolean }>();
+  hold(agent: Agent, ms = 90000) { this.held.set(agent.id, { agent: { ...agent }, until: Date.now() + ms, gone: false }); }
   release(id: string) { this.held.delete(id); }
   private withHeld(next: Snapshot): Snapshot {
     if (!this.held.size) return next;
     const now = Date.now(), ids = new Set(next.agents.map(a => a.id)), add: Agent[] = [];
     for (const [id, h] of this.held) {
-      if (ids.has(id) || h.until < now) { this.held.delete(id); continue; }   // wieder da oder zu lange weg
+      if (h.until < now || (ids.has(id) && h.gone)) { this.held.delete(id); continue; }   // zu lange weg oder wieder da
+      if (ids.has(id)) continue;                                                           // alter Agent läuft noch
+      h.gone = true;
       add.push(h.agent);
     }
     if (!add.length) return next;
