@@ -405,7 +405,7 @@ test("Neuer Dialog: Freigabe-Knöpfe sind kurz gesperrt, danach geht der angezei
   await w.happyDOM.abort(); w.close();
 });
 
-test("Warteschlange: Verwerfen schickt die ID des Eintrags", async () => {
+test("Warteschlange: Verwerfen schickt die ID des Eintrags und holt den Text ins Eingabefeld", async () => {
   const w = await boot();
   const d = w.document;
   const st = { ...STATE, agents: [STATE.agents[0], { ...STATE.agents[1], queue: [{ id: "q-1", text: "Danach Tests" }] }] };
@@ -416,6 +416,25 @@ test("Warteschlange: Verwerfen schickt die ID des Eintrags", async () => {
   (d.querySelector("[data-qdel]") as any).click();
   await new Promise(r => setTimeout(r, 30));
   expect(calls.find(c => c.m === "DELETE")!.p).toBe("/api/agents/w1:p2/queue/q-1");
+  const ta = d.getElementById("msg") as any;
+  expect(ta.value).toBe("Danach Tests");
+  expect(d.activeElement).toBe(ta);
+  expect(ta.selectionStart).toBe(ta.value.length);
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Warteschlange: Verwerfen hängt den Text an schon Getipptes an", async () => {
+  const w = await boot();
+  const d = w.document;
+  const st = { ...STATE, agents: [STATE.agents[0], { ...STATE.agents[1], queue: [{ id: "q-1", text: "Danach Tests" }] }] };
+  FakeWS.last!.push({ type: "state", data: st });
+  (d.querySelector('[data-agent="w1:p2"]') as any).click();
+  await new Promise(r => setTimeout(r, 100));
+  const ta = d.getElementById("msg") as any;
+  ta.value = "Erst das  "; ta.dispatchEvent(new w.Event("input", { bubbles: true }));
+  (d.querySelector("[data-qdel]") as any).click();
+  await new Promise(r => setTimeout(r, 30));
+  expect(ta.value).toBe("Erst das\n\nDanach Tests");
   await w.happyDOM.abort(); w.close();
 });
 
