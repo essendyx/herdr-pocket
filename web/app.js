@@ -866,6 +866,7 @@
       else if (force) loadDiff(id, path, true);
     });
     if (state.agent === id && state.view === "changes") renderMain();
+    if (state.agent === id && state.view === "files" && window.HerdrFiles) HerdrFiles.repaintMarks(id);
   }
   async function loadDiff(id, path, quiet) {
     const k = id + "\0" + path;
@@ -1401,6 +1402,16 @@
   function syncClear() { const t = $("#msg"), b = document.querySelector("[data-clear-msg]"); if (t && b) b.hidden = !t.value; }
   function autoGrow(t) { setTimeout(syncClear, 0); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 140) + "px"; }
 
+  // Wie patchMain, nur bleibt der Dateien-Bereich (#fpane) desselben Agents stehen und alles darum herum wird neu
+  function keepFiles(m, html, key) {
+    const old = [...m.children].find(c => c.id === "fpane");
+    const tpl = document.createElement("div"); tpl.innerHTML = html;
+    const nw = [...tpl.children].find(c => c.id === "fpane");
+    if (!old || old.dataset.key !== key) { m.replaceChildren(...tpl.childNodes); return; }
+    [...m.childNodes].forEach(n => { if (n !== old) n.remove(); });
+    let after = false;
+    [...tpl.childNodes].forEach(n => { if (n === nw) { after = true; return; } if (after) m.appendChild(n); else m.insertBefore(n, old); });
+  }
   function renderMain() {
     const m = $("#p-main");
     const was = m.dataset.pane; m.dataset.pane = state.tab;
@@ -1433,16 +1444,22 @@
     }
     feedHold = 0; feedHeld = false;
     const mode = MODE[a.mode] || MODE.default;
-    keepComposer(() => patchMain(m,
-        '<div class="dhead gutter">' + BACK +
+    const headHTML = '<div class="dhead gutter">' + BACK +
           '<span class="dot ' + esc(shown(a)) + '" style="margin-top:0"></span>' +
           '<div class="t"><b data-noi18n>' + esc(a.title || a.project) + '</b><small data-noi18n>' + esc(home(a.cwd)) + '</small></div>' +
           (a.status === "working" ? '<button type="button" class="btn danger stopbtn" data-stop title="Agent unterbrechen">Stopp</button>' : "") +
           (hasChat(a) && hasAi() ? '<button type="button" class="iconbtn" data-talk title="Live-Gespräch über diesen Agent" aria-label="Live-Gespräch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg></button>' : "") +
           (SPEAK && hasChat(a) ? '<button type="button" class="iconbtn readtg" data-autoread aria-pressed="' + !!autoRead[readKey(a)] + '" title="Antworten automatisch vorlesen">' + SPEAK_SVG + '</button>' : "") +
           '<button type="button" class="iconbtn" data-agent-menu title="Mehr"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>' +
-        '</div>' +
-        '<div class="gutter" style="padding-block:8px 0;background:var(--bg)"><div class="segw"><button type="button" data-view="chat" aria-pressed="' + (state.view === "chat") + '">Chat</button><button type="button" data-view="changes" aria-pressed="' + (state.view === "changes") + '">Änderungen</button><button type="button" data-view="term" aria-pressed="' + (state.view === "term") + '">Terminal</button></div></div>' +
+        '</div>';
+    const segHTML = '<div class="gutter" style="padding-block:8px 0;background:var(--bg)"><div class="segw"><button type="button" data-view="chat" aria-pressed="' + (state.view === "chat") + '">Chat</button><button type="button" data-view="changes" aria-pressed="' + (state.view === "changes") + '">Änderungen</button><button type="button" data-view="files" class="' + (window.HerdrFiles && HerdrFiles.dirty(a.id) ? "dirty" : "") + '" aria-pressed="' + (state.view === "files") + '">Dateien</button><button type="button" data-view="term" aria-pressed="' + (state.view === "term") + '">Terminal</button></div></div>';
+    // Dateien: eigener Bereich ohne Eingabefeld, der beim Neuzeichnen stehen bleibt (Editor, Auswahl, Tastatur)
+    if (state.view === "files") {
+      keepFiles(m, headHTML + segHTML + '<div class="fpane" id="fpane" data-key="' + esc(a.id) + '"></div>', a.id);
+      if (window.HerdrFiles) HerdrFiles.mount($("#fpane"), a);
+      return;
+    }
+    keepComposer(() => patchMain(m, headHTML + segHTML +
         (!isClaude(a) ? '<div class="cfgrow gutter"><span class="cfg kind-' + esc(a.kind) + '">' + esc(KIND_LONG[a.kind] || a.kind) + '</span>' + previewBtns(a) +
           (canCfg(a) ? (MC ? "" : (loadModels(), "")) + '<button type="button" class="cfg" data-cfg><span class="k">Modell</span><span data-noi18n>' + esc(engModelName(a.kind, a.model)) + '</span>' + CHEV + '</button>' +
             ((catOf(a.kind) && (catOf(a.kind).models.find(x => x.id === a.model) || {}).efforts || []).length || (a.effort && a.kind === "codex") ? '<button type="button" class="cfg" data-cfg><span class="k">Effort</span>' + esc(EFF[a.effort] || a.effort || "?") + CHEV + '</button>' : "") : "") + '</div>' : '<div class="cfgrow gutter">' + previewBtns(a) +
@@ -1494,7 +1511,7 @@
       '</div>';
   }
 
-  const TL_DOT = { blocked: "blocked", done: "done", working: "working", idle: "idle", end: "idle", sleep: "idle", push: "done", update: "done", commit: "done", notify: "working", answer: "blocked" };
+  const TL_DOT = { blocked: "blocked", done: "done", working: "working", idle: "idle", end: "idle", sleep: "idle", push: "done", update: "done", commit: "done", notify: "working", answer: "blocked", file: "done" };
   function tlHTML() {
     if (!activity.length) return '<div class="empty">Noch keine Aktivität seit dem Start der App.</div>';
     // Farbe je Art: wie verwandte Einträge, Unbekanntes grau. Bei „Beantwortet“ ist d ein App-Text (übersetzen), sonst Inhalt.
@@ -3078,6 +3095,15 @@
       '<div class="btnrow"><button type="button" class="btn primary" data-handoff-copy style="flex:1">Kopieren</button><button type="button" class="btn" data-close-btn>Schließen</button></div></div></div>';
   }
   // Tippen auf Code im Text (Befehle, Codes) kopiert ihn
+  // „Zu {datei}: “ an den Entwurf des Agents hängen (nicht ersetzen) und in den Chat wechseln
+  function commentOn(path) {
+    const key = state.agent; state.view = "chat"; renderMain();
+    const ta = $("#msg"); if (!ta || !key) return;
+    const pre = I18N.t("Zu {datei}: ", { datei: path });
+    ta.value = ta.value.trim() ? ta.value.replace(/\s*$/, "") + "\n\n" + pre : pre;
+    drafts[key] = ta.value; store.set("drafts", drafts); autoGrow(ta);
+    ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (_) {}
+  }
   function copyText(v, okText) {
     const ok = () => toast(okText || "Kopiert: " + (v.length > 30 ? v.slice(0, 30) + "…" : v));
     if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(v).then(ok, () => toast("Kopieren ging nicht"));
@@ -3101,6 +3127,7 @@
     if (t.hasAttribute("data-talk")) { const a = byId(state.agent); if (a && window.HerdrTalk) window.HerdrTalk.open(a); return; }
     if (t.dataset.shareTo) { shareTo(t.dataset.shareTo); return; }
     if (window.HerdrJobs && window.HerdrJobs.click(t)) return;
+    if (window.HerdrFiles && window.HerdrFiles.click(t)) return;
     if (t.hasAttribute("data-pv-close")) { closePreview(); return; }
     if (t.hasAttribute("data-pv-reload")) { if ($(".pview .pvbody")) previewLogin(); else { const f = $(".pview iframe"); if (f) f.src = f.src; } return; }
     if (t.hasAttribute("data-pv-signin")) { previewSignin(); return; }
@@ -3283,16 +3310,7 @@
       else toast("Kontext: " + a.ctx + " % belegt");
       return;
     }
-    if (t.dataset.comment) {
-      // An den Entwurf anhängen statt ihn zu ersetzen
-      const key = state.agent; state.view = "chat"; renderMain();
-      const ta = $("#msg"); if (!ta || !key) return;
-      const pre = I18N.t("Zu {datei}: ", { datei: t.dataset.comment });
-      ta.value = ta.value.trim() ? ta.value.replace(/\s*$/, "") + "\n\n" + pre : pre;
-      drafts[key] = ta.value; store.set("drafts", drafts); autoGrow(ta);
-      ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (_) {}
-      return;
-    }
+    if (t.dataset.comment) { commentOn(t.dataset.comment); return; }
     if (t.dataset.qnow != null) { act(() => API.post("/api/agents/" + enc(state.agent) + "/queue/" + enc(t.dataset.qnow) + "/send"), "Sofort gesendet"); return; }
     if (t.dataset.qdel != null) { act(() => API.del("/api/agents/" + enc(state.agent) + "/queue/" + enc(t.dataset.qdel))); return; }
     if (t.dataset.key && CAPPED.test(t.dataset.key) && armed !== t.dataset.key) {
@@ -3703,7 +3721,7 @@
     if (m.type === "state") { onState(m.data); if (window.HerdrTalk) window.HerdrTalk.onState(m.data); }
     else if (m.type === "update") setUpd(m.data);
     else if (m.type === "jobs") { if (window.HerdrJobs) window.HerdrJobs.load(); }
-    else if (m.type === "feed") { if (m.pane === state.agent) { loadFeed(m.pane); if (state.view === "changes") loadChanges(m.pane); } else delete feeds[m.pane]; }
+    else if (m.type === "feed") { if (m.pane === state.agent) { loadFeed(m.pane); if (state.view === "changes") loadChanges(m.pane); if (state.view === "files" && window.HerdrFiles) { HerdrFiles.onFeed(m.pane); loadGit(m.pane); } } else delete feeds[m.pane]; }
     else if (m.type === "activity") {
       activity.unshift(m.entry); renderSide(); if (state.tab === "activity" && state.actView !== "costs") renderMain();
       if (m.entry.s === "done" || m.entry.s === "blocked") { clearTimeout(briefT); briefT = setTimeout(loadBrief, 3000); }
@@ -3729,7 +3747,7 @@
   // Name und Abo der Hintergrund-KI (Aufträge, Live-Gespräch): Claude, Codex oder eigene API
   const aiName = () => ({ claude: "Claude", codex: "Codex" })[aiProv()] || "die KI";
   const aiPlan = () => ({ claude: "dein Claude-Abo", codex: "dein ChatGPT-Abo", opencode: "deine lokale KI", openai: "deine eigene API" })[aiProv()] || "deine Hintergrund-KI";
-  window.HerdrUI = { API, esc, modal: openModal, focusSel, voice: () => ("speechSynthesis" in window ? appVoice() : null), features: feat, toast, mdText, usd, aiName, aiPlan, aiProv, loadModels, catOf, normPick, pickFields, engModelName, optSelect, optPick, KIND_CHIP, rerender: () => { if (state.tab === "jobs") renderMain(); }, agent: id => byId(id), feedOf: id => feeds[id] };
+  window.HerdrUI = { API, esc, modal: openModal, focusSel, voice: () => ("speechSynthesis" in window ? appVoice() : null), features: feat, toast, mdText, usd, aiName, aiPlan, aiProv, loadModels, catOf, normPick, pickFields, engModelName, optSelect, optPick, KIND_CHIP, rerender: () => { if (state.tab === "jobs") renderMain(); }, agent: id => byId(id), feedOf: id => feeds[id], confirm: confirmSheet, closeSheet, copy: copyText, comment: commentOn, ago, git: id => gits[id], loadGit };
   setInterval(() => { if (document.visibilityState === "visible") loadBrief(); }, 5 * 60_000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") loadBrief(); });
   if ("serviceWorker" in navigator) {

@@ -63,6 +63,7 @@ herdr-pocket is a small [Bun](https://bun.sh) server that talks to the herdr soc
 
 **Review and follow-up**
 - Git in the "Changes" tab: branch, ahead/behind, changed files with a diff on tap, recent commits (unpushed ones marked) and the pull request with its CI checks (`gh`). Buttons to let the agent commit or open a PR, and a direct push after a confirmation (never asks for a password, new branches go to `origin` with `-u`)
+- Files in the "Files" tab: browse the agent's project folder or find a file by name (respects `.gitignore`), open it in an editor with line numbers, find in text, auto-indent and a key row for Tab and brackets on the phone, then save. Git status shows on files and folders. Saving checks that the file has not changed since you opened it (the agent may be writing too) and asks before overwriting; unsaved edits survive switching tabs or the app being closed. Paths outside the project folder, `.git` and files over 2 MB stay off limits; images are shown, binary files are not edited
 - Commit with your own message (all or selected files), discard changes of a single file, push; hooks of the repository only run for commit and push
 - Review like a pull request: tap any line of a diff to leave a comment, collect comments across files, then "Send review" hands them to the agent as one message with file and line numbers
 - Start a new agent in its own git worktree (`<project>-<branch>` next to the project), so parallel agents do not get in each other's way
