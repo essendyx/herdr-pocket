@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, readFileSync, statSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { iconLetter, pngSize, AppIcons, IconError, manifestFor } from "../server/appicon.ts";
+import { iconLetter, pngSize, AppIcons, IconError, manifestFor, pngToIco } from "../server/appicon.ts";
 
 // Kleinstes PNG, das die Prüfung braucht: Signatur, IHDR mit Breite und Höhe, IEND
 function png(w: number, h: number, extra = 0): Uint8Array {
@@ -63,4 +63,19 @@ test("Manifest trägt den Namen der App und versionierte Icon-Adressen", () => {
   expect(manifestFor(base, "herdr", "").icons.map((i: any) => i.src)).toEqual(["/icon-192.png", "/icon-512.png"]);
   // Vorlage bleibt unverändert
   expect(base.name).toBe("herdr");
+});
+
+test("favicon.ico aus dem PNG: ICO-Kopf, ein Bild in der richtigen Größe, PNG unverändert eingebettet", () => {
+  const png = new Uint8Array(readFileSync(join(import.meta.dir, "../web/icon-192.png")));
+  const ico = pngToIco(png)!;
+  const dv = new DataView(ico.buffer, ico.byteOffset, ico.byteLength);
+  expect([...ico.slice(0, 6)]).toEqual([0, 0, 1, 0, 1, 0]);
+  expect(ico[6]).toBe(192);
+  expect(ico[7]).toBe(192);
+  expect(dv.getUint16(12, true)).toBe(32);
+  expect(dv.getUint32(14, true)).toBe(png.length);
+  expect(dv.getUint32(18, true)).toBe(22);
+  expect([...ico.slice(22)]).toEqual([...png]);
+  // kein PNG oder nicht quadratisch: nichts
+  expect(pngToIco(new Uint8Array([1, 2, 3]))).toBeNull();
 });
