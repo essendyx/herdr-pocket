@@ -1448,7 +1448,7 @@
       // renderMain auch auf; ein Neuaufbau ließe die Seite nach oben springen und Eingaben in Feldern verschwinden.
       // Klicks in den Einstellungen aktualisieren ihre Elemente selbst.
       if (was === "settings" && m.querySelector(".set")) return;
-      m.innerHTML = settingsPane(); refreshPushStatus(); loadInteg(); if (upd && !upd.docker) loadPr(); return;
+      m.innerHTML = settingsPane(); applySec(); refreshPushStatus(); loadInteg(); if (upd && !upd.docker) loadPr(); return;
     }
     if (state.tab === "jobs") { m.innerHTML = window.HerdrJobs ? window.HerdrJobs.html() : ""; return; }
     if (state.shell) {
@@ -1604,58 +1604,130 @@
     const m = feat().localModel;
     return { claude: "Claude Code mit deinem Claude-Abo.", codex: "OpenAI Codex mit deinem ChatGPT-Abo.", opencode: "opencode mit " + (m || "einem lokalen Modell") + ". Nichts verlässt das eigene Netz.", shell: "Eine leere Shell im Projektordner." }[k] || "";
   }
+  // Einstellungen in Bereichen: am Rechner links eine Leiste und rechts der gewählte Bereich, am Handy eine Übersicht,
+  // aus der sich jeder Bereich als eigene Seite öffnet. Alle Gruppen stehen immer im DOM (nur versteckt), damit ihre
+  // Ladevorgänge und paintGroup unverändert weiterlaufen; die Suche zeigt passende Gruppen aus allen Bereichen.
+  const SI = p => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + p + '</svg>';
+  const SET_SECS = [
+    { id: "general", t: "Allgemein", d: "Sprache, Zeitformat, Name und dieses Gerät", ic: SI('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>') },
+    { id: "notify", t: "Benachrichtigungen", d: "Push, Ruhezeit, Telegram und E-Mail", ic: SI('<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>') },
+    { id: "agents", t: "Agents und KI", d: "Modelle, Hintergrund-KI, Speicher", ic: SI('<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 7V4M9 12h.01M15 12h.01M9.5 15.5h5"/>') },
+    { id: "voice", t: "Spracheingabe und Stimme", d: "Diktieren, Gespräch und Vorlesen", ic: SI('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>') },
+    { id: "features", t: "Funktionen", d: "Agent-Arten, Werkzeuge und Browser", ic: SI('<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>') },
+    { id: "data", t: "Daten und Sicherheit", d: "Anmeldung, Sicherung und Anhänge", ic: SI('<path d="M12 3 5 6v5c0 4.5 3 8.3 7 9.5 4-1.2 7-5 7-9.5V6z"/><path d="m9 12 2 2 4-4"/>') },
+    { id: "system", t: "System", d: "Zustand, Updates und PR-Tests", ic: SI('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>') },
+    { id: "help", t: "Hilfe und Feedback", d: "Fehler melden, Ideen vorschlagen", ic: SI('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/>') },
+  ];
+  const SCHEV = SI('<path d="m9 6 6 6-6 6"/>');
+  let setSec = (() => { try { return sessionStorage.getItem("herdr-setsec") || null; } catch (_) { return null; } })();
+  const sblock = (title, inner, attrs) => '<div class="sblock"' + (attrs || "") + '>' + (title ? '<div class="gh">' + title + '</div>' : "") + inner + '</div>';
+  const sgroup = (id, html) => '<div class="group" id="' + id + '">' + html + '</div>';
   function settingsPane() {
     const ex = S.agents[0] ? S.agents[0].project : "Projekt";
-    return '<div class="topbar gutter"><div class="brand"><b style="font-size:20px">Einstellungen</b></div></div><div class="scroll gutter"><div class="set">' +
-      '<div class="gh">Sprache</div><div class="group"><div class="row"><div class="lbl">Sprache der App<small>Gilt für dieses Gerät</small></div><div class="chips">' +
-        '<button type="button" data-lang="en" aria-pressed="' + (I18N.lang === "en") + '">English</button><button type="button" data-lang="de" aria-pressed="' + (I18N.lang === "de") + '">Deutsch</button></div></div>' +
-        '<div class="row"><div class="lbl">Zeitformat<small>Gilt für dieses Gerät</small></div><div class="chips">' +
-        [["", "Automatisch"], ["24", "24h"], ["12", "12h"]].map(([v, l]) => '<button type="button" data-clock="' + v + '" aria-pressed="' + (I18N.clock === v) + '">' + l + '</button>').join("") + '</div></div>' +
-        '<div class="row"><div class="field" style="flex:1;margin:0"><label for="sName">Name der App</label><input id="sName" maxlength="30" autocomplete="off" value="' + esc(settings.name || "herdr") + '"><small>Oben links, im Titel des Tabs und in Push-Nachrichten, auf allen Geräten</small></div><button type="button" class="btn" data-name-save>Speichern</button></div></div>' +
-      '<div class="gh">So sieht eine Push-Nachricht aus</div>' +
-      '<div class="lock"><div class="clock">' + new Date().toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) + '</div><div class="date">' + new Date().toLocaleDateString(I18N.dtlocale(), { weekday: "long", day: "numeric", month: "long" }) + '</div>' +
-        '<div class="notif"><div class="ic">' + esc((settings.name || "h").charAt(0).toLowerCase()) + '</div><div class="a">' + esc(ex) + ' wartet auf dich</div><div class="w">jetzt</div><div class="b">Titel der Sitzung</div></div>' +
-      '</div>' +
-      '<div class="gh">Benachrichtigen, wenn ein Agent</div>' +
-      '<div class="group">' + sw("blocked", "auf eine Freigabe wartet", "Kommt immer, auch nachts", settings.notify.blocked) + sw("done", "fertig ist", "", settings.notify.done) + sw("working", "anfängt zu arbeiten", "Meist zu viel, darum aus", settings.notify.working) +
-        sw("detail", "Befehl und Antwort in der Mitteilung zeigen", "Bei Freigaben der Befehl mit Erlauben und Ablehnen direkt in der Mitteilung, bei „fertig“ der Anfang der Antwort. Aus: nur Projekt und Status.", settings.notify.detail === true) + '</div>' +
-      '<div class="gh">Ruhe</div>' +
-      '<div class="group">' + sw("quiet", "Nachts nur Freigaben, 22:00 bis 7:00", "„Fertig“ und „Arbeitet“ kommen dann nicht", settings.quiet) + '</div>' +
-      '<div id="secWrap"' + (integ.sec ? "" : " hidden") + '><div class="gh">Anmeldung</div><div class="group" id="secGroup">' + secSetHTML() + '</div></div>' +
-      '<div class="gh">Sichern und umziehen</div><div class="group" id="bkGroup">' + bkSetHTML() + '</div>' +
-      '<div class="gh">Rückmeldung</div>' +
-      '<div class="group"><div class="row"><div class="lbl">Etwas geht nicht?<small>Landet als Issue auf GitHub. Das Repo ist öffentlich: vor dem Senden siehst du genau, was rausgeht, Schlüssel, Adressen und Namen werden geschwärzt.</small></div><button type="button" class="btn" data-report="bug">Melden</button></div>' +
-        '<div class="row"><div class="lbl">Idee oder Wunsch?<small>Schlag eine neue Funktion oder Verbesserung vor. Landet ebenfalls öffentlich als Issue auf GitHub.</small></div><button type="button" class="btn" data-report="idea">Vorschlagen</button></div></div>' +
-      '<div class="gh">Systemzustand</div>' +
-      '<div class="group" id="doctorGroup">' + doctorSetHTML() + '</div>' +
-      '<div class="gh">Update</div>' +
-      '<div class="group" id="updGroup">' + updSetHTML() + '</div>' +
-      '<div id="prWrap">' + prSetHTML() + '</div>' +
-      '<div class="gh">E-Mail</div>' +
-      '<div class="group" id="mailGroup">' + mailSetHTML() + '</div>' +
-      '<div class="gh">Hintergrund-KI</div>' +
-      '<div class="group" id="aiGroup">' + aiSetHTML() + '</div>' +
-      '<div class="gh">KI-Standardmodelle</div><div class="group" id="modelDefaultsGroup">' + modelDefaultsHTML() + '</div>' +
-      '<div class="gh">Funktionen</div>' +
-      '<div class="group" id="featGroup">' + featSetHTML() + '</div>' +
-      '<div class="gh">Agents</div>' +
-      '<div class="group" id="trustGroup">' + trustSetHTML() + '</div>' +
-      '<div class="gh">Arbeitsspeicher</div>' +
-      '<div class="group" id="sleepGroup">' + sleepSetHTML() + '</div>' +
-      '<div class="gh">Spracheingabe</div>' +
-      '<div class="group" id="voiceGroup">' + voiceSetHTML() + '</div>' +
-      '<div class="gh">Gespräch und Stimme</div>' +
-      '<div class="group" id="ttsGroup">' + ttsSetHTML() + '</div>' +
-      (feat().telegram ? '<div class="gh">Telegram</div>' +
-      '<div class="group" id="tgGroup">' + tgSetHTML() + '</div>' : "") +
-      '<div class="gh">Anhänge</div>' +
-      '<div class="group" id="storeGroup">' + storeSetHTML() + '</div>' +
-      (S.browser ? '<div class="gh">Browser (MCP)</div>' +
-      '<div class="group" id="browserSetGroup">' + browserSetHTML() + '</div>' : "") +
-      '<div class="gh">Dieses Gerät</div>' +
-      '<div class="group" id="pushGroup"><div class="row"><div class="lbl">Push-Nachrichten<small id="pushInfo">Prüfe …</small></div><span id="pushAction"></span></div>' +
-      '<div class="row"><div class="lbl">Darstellung<small>Folgt dem Gerät (hell oder dunkel)</small></div></div></div>' +
+    const secs = {
+      general:
+        sblock("Sprache, Zeit und Name", '<div class="group"><div class="row"><div class="lbl">Sprache der App<small>Gilt für dieses Gerät</small></div><div class="chips">' +
+          '<button type="button" data-lang="en" aria-pressed="' + (I18N.lang === "en") + '">English</button><button type="button" data-lang="de" aria-pressed="' + (I18N.lang === "de") + '">Deutsch</button></div></div>' +
+          '<div class="row"><div class="lbl">Zeitformat<small>Gilt für dieses Gerät</small></div><div class="chips">' +
+          [["", "Automatisch"], ["24", "24h"], ["12", "12h"]].map(([v, l]) => '<button type="button" data-clock="' + v + '" aria-pressed="' + (I18N.clock === v) + '">' + l + '</button>').join("") + '</div></div>' +
+          '<div class="row"><div class="field" style="flex:1;margin:0"><label for="sName">Name der App</label><input id="sName" maxlength="30" autocomplete="off" value="' + esc(settings.name || "herdr") + '"><small>Oben links, im Titel des Tabs und in Push-Nachrichten, auf allen Geräten</small></div><button type="button" class="btn" data-name-save>Speichern</button></div></div>') +
+        sblock("Dieses Gerät", '<div class="group" id="pushGroup"><div class="row"><div class="lbl">Push-Nachrichten<small id="pushInfo">Prüfe …</small></div><span id="pushAction"></span></div>' +
+          '<div class="row"><div class="lbl">Darstellung<small>Folgt dem Gerät (hell oder dunkel)</small></div></div></div>'),
+      notify:
+        sblock("Benachrichtigen, wenn ein Agent", '<div class="group">' + sw("blocked", "auf eine Freigabe wartet", "Kommt immer, auch nachts", settings.notify.blocked) + sw("done", "fertig ist", "", settings.notify.done) + sw("working", "anfängt zu arbeiten", "Meist zu viel, darum aus", settings.notify.working) +
+          sw("detail", "Befehl und Antwort in der Mitteilung zeigen", "Bei Freigaben der Befehl mit Erlauben und Ablehnen direkt in der Mitteilung, bei „fertig“ der Anfang der Antwort. Aus: nur Projekt und Status.", settings.notify.detail === true) + '</div>') +
+        sblock("Ruhe", '<div class="group">' + sw("quiet", "Nachts nur Freigaben, 22:00 bis 7:00", "„Fertig“ und „Arbeitet“ kommen dann nicht", settings.quiet) + '</div>') +
+        sblock("So sieht eine Push-Nachricht aus", '<div class="lock"><div class="clock">' + new Date().toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) + '</div><div class="date">' + new Date().toLocaleDateString(I18N.dtlocale(), { weekday: "long", day: "numeric", month: "long" }) + '</div>' +
+          '<div class="notif"><div class="ic">' + esc((settings.name || "h").charAt(0).toLowerCase()) + '</div><div class="a">' + esc(ex) + ' wartet auf dich</div><div class="w">jetzt</div><div class="b">Titel der Sitzung</div></div></div>') +
+        (feat().telegram ? sblock("Telegram", sgroup("tgGroup", tgSetHTML())) : "") +
+        sblock("E-Mail", sgroup("mailGroup", mailSetHTML())),
+      agents:
+        sblock("KI-Standardmodelle", sgroup("modelDefaultsGroup", modelDefaultsHTML())) +
+        sblock("Hintergrund-KI", sgroup("aiGroup", aiSetHTML())) +
+        sblock("Vertrauen", sgroup("trustGroup", trustSetHTML())) +
+        sblock("Arbeitsspeicher", sgroup("sleepGroup", sleepSetHTML())),
+      voice:
+        sblock("Spracheingabe", sgroup("voiceGroup", voiceSetHTML())) +
+        sblock("Gespräch und Stimme", sgroup("ttsGroup", ttsSetHTML())),
+      features:
+        sblock("Ein- und ausschalten", sgroup("featGroup", featSetHTML())) +
+        (S.browser ? sblock("Browser (MCP)", sgroup("browserSetGroup", browserSetHTML())) : ""),
+      data:
+        sblock("Anmeldung", sgroup("secGroup", secSetHTML()), ' id="secWrap"' + (integ.sec ? "" : " hidden")) +
+        sblock("Sichern und umziehen", sgroup("bkGroup", bkSetHTML())) +
+        sblock("Anhänge", sgroup("storeGroup", storeSetHTML())),
+      system:
+        sblock("Systemzustand", sgroup("doctorGroup", doctorSetHTML())) +
+        sblock("Update", sgroup("updGroup", updSetHTML())) +
+        '<div class="sblock" id="prWrap">' + prSetHTML() + '</div>',
+      help:
+        sblock("Rückmeldung", '<div class="group"><div class="row"><div class="lbl">Etwas geht nicht?<small>Landet als Issue auf GitHub. Das Repo ist öffentlich: vor dem Senden siehst du genau, was rausgeht, Schlüssel, Adressen und Namen werden geschwärzt.</small></div><button type="button" class="btn" data-report="bug">Melden</button></div>' +
+          '<div class="row"><div class="lbl">Idee oder Wunsch?<small>Schlag eine neue Funktion oder Verbesserung vor. Landet ebenfalls öffentlich als Issue auf GitHub.</small></div><button type="button" class="btn" data-report="idea">Vorschlagen</button></div></div>'),
+    };
+    const nav = SET_SECS.map(x => '<button type="button" class="snav" data-sset="' + x.id + '"><span class="sic">' + x.ic + '</span><span class="stx"><b>' + x.t + '</b><small>' + x.d + '</small></span><span class="sbadge" data-sbadge="' + x.id + '" hidden></span><span class="schev">' + SCHEV + '</span></button>').join("");
+    return '<div class="setwrap">' +
+      '<div class="topbar gutter stop"><button type="button" class="iconbtn sback" data-sset="" aria-label="Zurück zur Übersicht">' + SI('<path d="m15 18-6-6 6-6"/>') + '</button>' +
+        '<div class="brand"><b class="stitle" data-noi18n>' + esc(T("Einstellungen")) + '</b></div></div>' +
+      '<div class="scroll set">' +
+        '<aside class="snavs"><label class="search ssearch">' + SI('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>') + '<input type="search" id="sSearch" placeholder="Suchen" aria-label="Einstellungen durchsuchen" autocomplete="off" enterkeyhint="search"></label>' +
+          '<nav class="snavlist" aria-label="Bereiche">' + nav + '</nav></aside>' +
+        '<div class="sbody">' + SET_SECS.map(x => '<section class="ssec" data-sec="' + x.id + '"><header class="shead"><h2>' + x.t + '</h2><p>' + x.d + '</p></header>' + secs[x.id] + '</section>').join("") +
+          '<div class="snone" hidden>Keine Einstellung passt zur Suche.</div></div>' +
       '</div></div>';
+  }
+  // Bereich wählen; am Handy ohne Bereich die Übersicht, am Rechner (breit genug für die Leiste) immer ein Bereich
+  const setWide = () => { const m = $("#p-main"); return !!m && m.clientWidth >= 760; };
+  function applySec(scrollTop) {
+    const w = $(".setwrap"); if (!w) return;
+    const wide = setWide();
+    w.classList.toggle("wide", wide);
+    const sec = setSec || (wide ? SET_SECS[0].id : null);
+    w.classList.toggle("insec", !!setSec);
+    w.querySelectorAll(".ssec").forEach(x => x.classList.toggle("on", x.dataset.sec === sec));
+    w.querySelectorAll(".snav").forEach(b => b.setAttribute("aria-current", b.dataset.sset === sec ? "page" : "false"));
+    const cur = SET_SECS.find(x => x.id === setSec);
+    const ti = w.querySelector(".stitle"); if (ti) ti.textContent = T(cur && !wide ? cur.t : "Einstellungen");
+    if (scrollTop) { const sc = w.querySelector(".set"); if (sc) sc.scrollTop = 0; }
+    setBadges();
+  }
+  function openSec(id) {
+    setSec = id || null;
+    try { if (setSec) sessionStorage.setItem("herdr-setsec", setSec); else sessionStorage.removeItem("herdr-setsec"); } catch (_) {}
+    const q = $("#sSearch"); if (q && q.value) { q.value = ""; setSearch(""); }
+    applySec(true);
+  }
+  // Suche: passende Gruppen aus allen Bereichen, in einer Gruppe mit passendem Titel alle Zeilen, sonst nur die passenden
+  function setSearch(q) {
+    const w = $(".setwrap"); if (!w) return;
+    const n = String(q || "").trim().toLowerCase();
+    w.classList.toggle("searching", !!n);
+    let any = false;
+    w.querySelectorAll(".ssec").forEach(sec => {
+      let hit = false;
+      sec.querySelectorAll(".sblock").forEach(b => {
+        if (b.id === "secWrap" && !integ.sec) return;
+        const title = (b.querySelector(".gh") || {}).textContent || "";
+        const all = !n || title.toLowerCase().includes(n) || (sec.querySelector(".shead h2") || {}).textContent.toLowerCase().includes(n);
+        let show = all;
+        b.querySelectorAll(".row").forEach(r => { const m = all || r.textContent.toLowerCase().includes(n); r.classList.toggle("snomatch", !m); if (m) show = true; });
+        if (!b.querySelector(".row") && !all) show = b.textContent.toLowerCase().includes(n);
+        b.classList.toggle("snomatch", !show);
+        if (show) hit = true;
+      });
+      sec.classList.toggle("shit", !!n && hit);
+      if (n && hit) any = true;
+    });
+    const no = w.querySelector(".snone"); if (no) no.hidden = !n || any;
+  }
+  // Hinweise an den Bereichen: Fehler im Systemzustand, Update bereit
+  function setBadges() {
+    const b = $('[data-sbadge="system"]'); if (!b) return;
+    const v = integ.doctor, errs = v && v.checks ? v.checks.filter(c => c.level === "error").length : 0;
+    const ready = !!(upd && upd.available && !upd.blocker);
+    b.hidden = !errs && !ready;
+    b.className = "sbadge" + (errs ? " err" : "");
+    b.textContent = errs ? String(errs) : "";
+    b.title = errs ? T("Fehler im Systemzustand") : ready ? T("Update bereit") : "";
   }
   // Systemzustand: Prüfungen des Servers (Texte kommen schon in der Sprache der App), Ampel je Prüfung und Hinweis, was zu tun ist
   function doctorSetHTML() {
@@ -1843,7 +1915,7 @@
     const ready = !!(v && v.available && !v.blocker);
     document.querySelectorAll('[data-tab="settings"]').forEach(b => b.classList.toggle("upd", ready));
     const g = $("#updGroup"); if (g) g.innerHTML = updSetHTML();
-    paintPr();
+    paintPr(); reSearch();
     prAlive();
   }
   function loadUpd() { API.get("/api/update").then(v => { setUpd(v); if (!v.docker) loadPr(); }).catch(() => {}); }
@@ -2159,9 +2231,12 @@
     const selr = focusId && typeof ae.selectionStart === "number" ? [ae.selectionStart, ae.selectionEnd] : null;
     keepFocus(g, () => { g.innerHTML = html; });
     painted[id] = html; g.dataset.painted = "1";
+    reSearch();
     for (const k in keep) { const e = document.getElementById(k); if (e && g.contains(e)) { if (e.type === "checkbox") e.checked = keep[k]; else e.value = keep[k]; } }
     if (focusId && !fresh) { const e = document.getElementById(focusId); if (e && g.contains(e) && document.activeElement !== e) { try { e.focus({ preventScroll: true }); if (selr) e.setSelectionRange(selr[0], selr[1]); } catch (_) {} } }
   }
+  // Nach dem Neuzeichnen einer Gruppe die Suche erneut anwenden, sonst tauchen versteckte Zeilen wieder auf
+  const reSearch = () => { const q = $("#sSearch"); if (q && q.value) setSearch(q.value); setBadges(); };
   function paintInteg(fresh) {
     const f = id => fresh === id;
     paintGroup("mailGroup", mailSetHTML, f("mailGroup"));
@@ -3463,7 +3538,8 @@
     if (t.hasAttribute("data-upd-dismiss")) { API.post("/api/update/failed/dismiss").then(setUpd).catch(e => toast(e.message)); return; }
     if (t.dataset.prSwitch && !t.disabled) { prSwitch(Number(t.dataset.prSwitch), t.dataset.sha || ""); return; }
     if (t.hasAttribute("data-pr-leave") && !t.disabled) { prLeave(); return; }
-    if (t.id === "prBanner") { setTab("settings"); const w = $("#prWrap"); if (w && w.scrollIntoView) w.scrollIntoView({ block: "start" }); return; }
+    if (t.id === "prBanner") { setTab("settings"); openSec("system"); const w = $("#prWrap"); if (w && w.scrollIntoView) w.scrollIntoView({ block: "start" }); return; }
+    if (t.dataset.sset != null && t.closest(".setwrap")) { openSec(t.dataset.sset); return; }
     if (t.hasAttribute("data-agents-restart") && !t.disabled) {
       if (!t.dataset.armed) { t.dataset.armed = "1"; t.textContent = "Wirklich neu starten?"; t.classList.add("warn"); setTimeout(() => { if (t.isConnected) { delete t.dataset.armed; t.textContent = "Neu starten"; t.classList.remove("warn"); } }, 4000); return; }
       t.disabled = true;
@@ -3536,7 +3612,10 @@
     const w = e.target.closest("[data-close]");
     if (w && e.target === w) closeSheet();
   });
+  // Einstellungen: Leiste oder Übersicht je nach Breite
+  window.addEventListener("resize", () => { if (state.tab === "settings") applySec(); });
   document.addEventListener("input", e => {
+    if (e.target.id === "sSearch") { setSearch(e.target.value); return; }
     if (e.target.id === "q") { state.q = e.target.value; renderList(); }
     if (e.target.id === "msg") {
       autoGrow(e.target); updateSlash(e.target);
