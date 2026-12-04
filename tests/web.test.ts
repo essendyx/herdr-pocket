@@ -4469,9 +4469,9 @@ test("Später senden: langes Drücken am Senden-Knopf, nach dem Limit oder zur U
     await tick(120);
     // Warteschlange mit Zeitpunkt
     const hhmm = (ms: number) => new Date(ms).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
-    // Liegt der Zeitpunkt nicht mehr heute (abends plus 5 Stunden), steht der Wochentag davor
-    const day = new Date(at).toDateString() === new Date().toDateString() ? "" : new Date(at).toLocaleDateString("de-DE", { weekday: "short" }) + " ";
-    expect(d.querySelector(".queued small")!.textContent).toContain("Wird um " + day + hhmm(at) + " gesendet");
+    // wie whenShort in der App: liegt der Zeitpunkt nicht mehr heute (abends plus einige Stunden), steht der Wochentag davor
+    const when = (ms: number) => (new Date(ms).toDateString() === new Date().toDateString() ? "" : new Date(ms).toLocaleDateString("de-DE", { weekday: "short" }) + " ") + hhmm(ms);
+    expect(d.querySelector(".queued small")!.textContent).toContain("Wird um " + when(at) + " gesendet");
     const longPress = async () => {
       const b = d.querySelector("[data-send]") as any;
       b.dispatchEvent(new w.Event("pointerdown", { bubbles: true }));
@@ -4490,7 +4490,7 @@ test("Später senden: langes Drücken am Senden-Knopf, nach dem Limit oder zur U
     expect(calls.some(c => c.p.endsWith("/prompt"))).toBe(false);
     expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Später senden");
     const five_b = d.querySelector('#sheetHost [data-later="five"]') as any;
-    expect(five_b.textContent).toBe("Wenn das 5-Stunden-Limit zurückgesetzt ist (um " + hhmm(five) + ")");
+    expect(five_b.textContent).toBe("Wenn das 5-Stunden-Limit zurückgesetzt ist (um " + when(five) + ")");
     expect(d.querySelector('#sheetHost [data-later="week"]')).not.toBeNull();
     five_b.click();
     await tick(80);
