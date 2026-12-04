@@ -1,7 +1,7 @@
 // Verbindung zum herdr-App-Server: fetch-Hilfen und WebSocket mit Neuverbindung.
 (function () {
 class ApiError extends Error {
-  constructor(status, message) { super(message); this.status = status; }
+  constructor(status, message, data) { super(message); this.status = status; this.data = data || {}; }
 }
 
 async function req(method, path, body, isForm) {
@@ -25,7 +25,7 @@ async function req(method, path, body, isForm) {
     throw new ApiError(res.status, "Server nicht erreichbar (" + res.status + ")");
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, data.error || "Fehler " + res.status);
+  if (!res.ok) throw new ApiError(res.status, data.error || "Fehler " + res.status, data);
   return data;
 }
 

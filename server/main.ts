@@ -49,6 +49,7 @@ import { browserHealth, subPath, proxyHttp, isUpgrade, protocolsOf, targetUrl, o
 import { PushHub, setupVapid, shouldNotify, pushPayload as basePayload, waitingCount } from "./push.ts";
 import { addWorktree, dropWorktree, WorktreeError } from "./worktree.ts";
 import { handoffCommand } from "./handoff.ts";
+import { listDir, searchFiles, readFile, rawImage, saveFile, rootOf, dropFileCache, FileError } from "./files.ts";
 import { gitInfo, fileDiff, push as gitPush, commit as gitCommit, discard as gitDiscard, GitError, type Exec } from "./git.ts";
 import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
 import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, previewCookie, proxyPreview, upstreamOf, type Preview } from "./preview.ts";
@@ -1439,6 +1440,32 @@ async function route(req: Request, url: URL): Promise<Response> {
     const subject = await gitCommit(exec, homeOf(a)!, String(b.message || ""), paths);
     activity.add({ s: "commit", pane: a.id, project: a.project, w: LABEL.commit, d: subject.slice(0, 200) });
     return json({ ok: true, subject });
+  }
+  // Dateien im Agent-Ordner (Tab Dateien): Ordner, Suche nach Namen, Lesen, Bild ansehen, Speichern
+  if ((r = m(/^\/api\/agents\/([^/]+)\/fs\/(list|search|read|raw|save)$/))) {
+    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
+    const op = r[2], q = url.searchParams;
+    try {
+      const root = rootOf(homeOf(a)!);
+      if (req.method === "GET" && op === "list") return json(listDir(root, q.get("path") || ""));
+      if (req.method === "GET" && op === "search") return json(await searchFiles(root, q.get("q") || "", exec));
+      if (req.method === "GET" && op === "read") return json(readFile(root, q.get("path") || ""));
+      if (req.method === "GET" && op === "raw") {
+        const f = rawImage(root, q.get("path") || "");
+        return new Response(Bun.file(f.path), { headers: { "content-type": f.type, "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "sandbox; default-src 'none'" } });
+      }
+      if (req.method === "POST" && op === "save") {
+        const b = await body();
+        const out = saveFile(root, b.path, { text: b.text, base: b.base, eol: b.eol, create: b.create === true, force: b.force === true });
+        if (out.created) dropFileCache(root);
+        // Mehrmals Speichern derselben Datei ergibt einen Eintrag (innerhalb von zehn Minuten)
+        const last = activity.recent(1)[0];
+        if (out.created || !(last && last.s === "file" && last.pane === a.id && last.d === out.path && Date.now() - Date.parse(last.t) < 600_000))
+          activity.add({ s: "file", pane: a.id, project: a.project, w: out.created ? LABEL.fileNew : LABEL.fileSave, d: out.path.slice(0, 200) });
+        return json(out);
+      }
+      return fail(404, "Nicht gefunden");
+    } catch (e) { if (e instanceof FileError) return json({ ...e.extra, error: e.message }, e.status); throw e; }
   }
   // Vorschau auf eigenem Host: Einmal-Link, mit dem sich der iframe dort anmeldet
   if (req.method === "POST" && p === "/api/preview/ticket") {

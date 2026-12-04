@@ -82,6 +82,7 @@ beforeAll(() => {
       if (u.pathname === "/api/brief") return J(BRIEF);
       if (u.pathname === "/api/brief/summarize") return J({ ...BRIEF, items: BRIEF.items.map(x => ({ ...x, summary: "Login fertig, nichts offen." })), errors: [] });
       if (u.pathname.endsWith("/changes")) return J({ changes: [{ f: "/home/alex/src/idlegame/a.ts", lines: ["@@ -1 +1 @@", "-a", "+b"], add: 1, del: 1 }] });
+      if (u.pathname.includes("/fs/")) return fsApi(u, body);
       if (u.pathname.endsWith("/git")) return J(GIT);
       if (u.pathname === "/api/snippets") { if (req.method === "PUT") SNIPS = body.snippets.map((x: any, i: number) => ({ id: x.id || "n" + i, title: x.title || x.text.slice(0, 60), text: x.text })); return J({ snippets: SNIPS }); }
       if (u.pathname === "/api/doctor") return J({ checks: [{ id: "herdr", level: "ok", text: "herdr läuft und antwortet" }, { id: "disk", level: "warn", text: "Noch 8 GB frei", hint: "Bald aufräumen, Chrome und Updates brauchen mehrere GB" }, { id: "tool:codex", level: "error", text: "codex ist nicht installiert", hint: "Einrichtungsassistent öffnen <b>" }] });
@@ -165,6 +166,32 @@ let uploadDelay = 0;
 let totpSvg = '<svg id="qr"></svg>';
 let bkCheckOverride: any = null;
 let lastQuery = "";
+// Dateien des Agents (Tab Dateien): Ordner, Dateien mit Prüfsumme, Konflikt beim nächsten Speichern auf Wunsch
+let FSL: Record<string, any[]> = {};
+let FSF: Record<string, any> = {};
+let fsConflict = false, fsSaves = 0;
+function fsReset() {
+  FSL = { "": [{ name: "src", type: "dir", size: 0, mtime: Date.now() }, { name: "README.md", type: "file", size: 12, mtime: Date.now() - 60_000 }, { name: "neu.md", type: "file", size: 3, mtime: Date.now() }],
+    "src": [{ name: "a.ts", type: "file", size: 20, mtime: Date.now() }, { name: "bild.png", type: "file", size: 2048, mtime: Date.now() }] };
+  FSF = { "README.md": { text: "# Hallo\n", hash: "h1", writable: true, eol: "lf" }, "src/a.ts": { text: "const a = 1;\nif (a) {\n  run();\n}\n", hash: "ha", writable: true, eol: "lf" },
+    "src/bild.png": { image: true, binary: true, hash: "hb", writable: true } };
+  fsConflict = false; fsSaves = 0;
+}
+fsReset();
+function fsApi(u: URL, body: any) {
+  const op = u.pathname.split("/fs/")[1], path = u.searchParams.get("path") || "";
+  if (op === "list") return FSL[path] ? Response.json({ path, entries: FSL[path], truncated: false }) : Response.json({ error: "Datei oder Ordner gibt es nicht" }, { status: 404 });
+  if (op === "search") { lastQuery = u.search; const q = (u.searchParams.get("q") || "").toLowerCase(); return Response.json({ hits: ["src/a.ts", "README.md", "neu.md"].filter(x => x.toLowerCase().includes(q)), truncated: false }); }
+  if (op === "read") { const f = FSF[path]; return f ? Response.json({ path, size: (f.text || "").length, mtime: 1, ...f }) : Response.json({ error: "Datei oder Ordner gibt es nicht" }, { status: 404 }); }
+  if (op === "save") {
+    if (body.create && FSF[body.path]) return Response.json({ error: "Diese Datei gibt es schon", exists: true }, { status: 409 });
+    if (fsConflict && !body.force) return Response.json({ error: "Die Datei wurde seit dem Öffnen geändert", conflict: true, hash: "hx" }, { status: 409 });
+    const hash = "s" + ++fsSaves;
+    FSF[body.path] = { text: body.text, hash, writable: true, eol: "lf" };
+    return Response.json({ path: body.path, hash, size: body.text.length, mtime: 2, created: !!body.create });
+  }
+  return Response.json({ error: "Nicht gefunden" }, { status: 404 });
+}
 const COSTS = { days: 7, from: 0, total: 120.5, prevTotal: 100, msgs: 4200,
   byDay: Array.from({ length: 90 }, (_, i) => ({ day: new Date(Date.UTC(2026, 7, 28 + i)).toISOString().slice(0, 10), cost: i === 89 ? 20 : i === 88 ? 40 : 5, top: i === 88 ? [{ project: "idlegame", cost: 30 }, { project: "web", cost: 10 }] : [] })),
   byProject: Array.from({ length: 12 }, (_, i) => ({ project: "p" + i, cwd: "/h/p" + i, cost: 12 - i, msgs: 10 })),
@@ -254,6 +281,7 @@ async function boot(pre?: (w: any) => void, path = "/") {
   pre?.(w);
   (w as any).eval(await Bun.file(join(WEB, "app.js")).text());
   (w as any).eval(await Bun.file(join(WEB, "jobs.js")).text());
+  (w as any).eval(await Bun.file(join(WEB, "files.js")).text());
   (w as any).eval(await Bun.file(join(WEB, "talk.js")).text());
   (w as any).HERDR_SETUP_POLL = 20;
   (w as any).eval(await Bun.file(join(WEB, "setup.js")).text());
@@ -5143,4 +5171,189 @@ test("PR testen: ein schon offener Tab meldet nach dem Neustart in den PR kein a
     expect(calls.filter(c => c.p === "/api/prtest/alive").length).toBe(0);
     await w.happyDOM.abort(); w.close();
   } finally { UPD = wu; }
+});
+
+// Tab Dateien
+async function openFiles() {
+  fsReset();
+  const w = await boot();
+  const d = w.document;
+  (d.querySelector('[data-agent="w1:p2"]') as any).click();
+  await tick(60);
+  (d.querySelector('[data-view="files"]') as any).click();
+  await tick(80);
+  return { w, d };
+}
+const rowNames = (d: any) => [...d.querySelectorAll(".flist .frow .fn b")].map((b: any) => b.textContent);
+
+test("Dateien: vierter Tab, Ordner durchblättern, Git-Markierung, Datei öffnen", async () => {
+  const { w, d } = await openFiles();
+  expect([...d.querySelectorAll(".segw [data-view]")].map((b: any) => b.dataset.view)).toEqual(["chat", "changes", "files", "term"]);
+  expect(d.querySelector('[data-view="files"]')!.getAttribute("aria-pressed")).toBe("true");
+  // Kein Eingabefeld für den Chat im Tab Dateien
+  expect(d.querySelector("#p-main .composer")).toBeNull();
+  expect(rowNames(d)).toEqual(["src", "README.md", "neu.md"]);
+  expect(d.querySelector(".fcrumbs")!.textContent).toBe("idlegame");
+  // neu.md ist unverfolgt (U), im Ordner src steckt die Änderung an src/a.ts
+  expect(d.querySelector('[data-fopen="neu.md"] .fgit')!.textContent).toBe("U");
+  expect(d.querySelector('[data-fdir="src"] .fgit.dot')).not.toBeNull();
+  (d.querySelector('[data-fdir="src"]') as any).click();
+  await tick(60);
+  expect(rowNames(d)).toEqual(["a.ts", "bild.png"]);
+  expect(d.querySelector(".fcrumbs")!.textContent).toBe("idlegame/src");
+  expect(d.querySelector('[data-fopen="src/a.ts"] .fgit')!.textContent).toBe("M");
+  (d.querySelector('[data-fopen="src/a.ts"]') as any).click();
+  await tick(60);
+  expect(d.querySelector(".fpane")!.classList.contains("open")).toBe(true);
+  const ta = d.querySelector("textarea.fcode") as any;
+  expect(ta.value).toBe("const a = 1;\nif (a) {\n  run();\n}\n");
+  expect(d.querySelector(".ft b")!.textContent).toBe("a.ts");
+  expect(d.querySelector("[data-fsave]")!.hasAttribute("disabled")).toBe(true);
+  expect(d.querySelector("[data-fmeta]")!.textContent).toContain("5 Zeilen");
+  // Bild: Ansicht statt Editor
+  (d.querySelector("[data-fclose]") as any).click();
+  await tick(30);
+  (d.querySelector('[data-fopen="src/bild.png"]') as any).click();
+  await tick(60);
+  expect(d.querySelector(".fimg img")!.getAttribute("src")).toContain("/api/agents/w1%3Ap2/fs/raw?path=src%2Fbild.png");
+  expect(d.querySelector("textarea.fcode")).toBeNull();
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Dateien: bearbeiten markiert ungespeichert, Speichern schickt Text und Prüfsumme, Strg+S geht auch", async () => {
+  const { w, d } = await openFiles();
+  (d.querySelector('[data-fopen="README.md"]') as any).click();
+  await tick(60);
+  const ta = d.querySelector("textarea.fcode") as any;
+  ta.value = "# Hallo Welt\n";
+  ta.dispatchEvent(new w.Event("input", { bubbles: true }));
+  expect(d.querySelector("[data-fsave]")!.hasAttribute("disabled")).toBe(false);
+  expect(d.querySelector(".fdirty")!.hasAttribute("hidden")).toBe(false);
+  expect(d.querySelector('[data-view="files"]')!.classList.contains("dirty")).toBe(true);
+  calls.length = 0;
+  (d.querySelector("[data-fsave]") as any).click();
+  await tick(60);
+  expect(calls.find(c => c.p === "/api/agents/w1:p2/fs/save")!.body).toEqual({ path: "README.md", text: "# Hallo Welt\n", base: "h1", eol: "lf", force: false });
+  expect(d.querySelector("#toast")!.textContent).toBe("Gespeichert");
+  expect(d.querySelector("[data-fsave]")!.hasAttribute("disabled")).toBe(true);
+  expect(d.querySelector('[data-view="files"]')!.classList.contains("dirty")).toBe(false);
+  // Zweites Speichern mit Strg+S nutzt die neue Prüfsumme
+  ta.value = "# Noch mal\n";
+  ta.dispatchEvent(new w.Event("input", { bubbles: true }));
+  calls.length = 0;
+  ta.dispatchEvent(new w.KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
+  await tick(60);
+  expect(calls.find(c => c.p === "/api/agents/w1:p2/fs/save")!.body).toMatchObject({ text: "# Noch mal\n", base: "s1" });
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Dateien: Editor bleibt beim Neuzeichnen der App stehen, Änderungen überleben den Tabwechsel", async () => {
+  const { w, d } = await openFiles();
+  (d.querySelector('[data-fopen="README.md"]') as any).click();
+  await tick(60);
+  const ta = d.querySelector("textarea.fcode") as any;
+  ta.value = "ungespeichert";
+  ta.dispatchEvent(new w.Event("input", { bubbles: true }));
+  // Neuer Zustand vom Server: alles drumherum wird neu gezeichnet, der Editor nicht
+  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map(a => a.id === "w1:p2" ? { ...a, status: "done" } : a) } });
+  await tick(40);
+  expect(d.querySelector("textarea.fcode")).toBe(ta);
+  expect(ta.value).toBe("ungespeichert");
+  // Zum Chat und zurück: Puffer kommt wieder
+  (d.querySelector('[data-view="chat"]') as any).click();
+  await tick(40);
+  expect(d.querySelector("textarea.fcode")).toBeNull();
+  (d.querySelector('[data-view="files"]') as any).click();
+  await tick(60);
+  expect((d.querySelector("textarea.fcode") as any).value).toBe("ungespeichert");
+  expect(d.querySelector('[data-view="files"]')!.classList.contains("dirty")).toBe(true);
+  // Schließen mit ungespeicherten Änderungen fragt nach
+  (d.querySelector("[data-fclose]") as any).click();
+  await tick(20);
+  expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Ungespeicherte Änderungen");
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Dateien: Konflikt beim Speichern fragt, Meine Fassung speichern überschreibt mit force", async () => {
+  const { w, d } = await openFiles();
+  (d.querySelector('[data-fopen="README.md"]') as any).click();
+  await tick(60);
+  const ta = d.querySelector("textarea.fcode") as any;
+  ta.value = "meins";
+  ta.dispatchEvent(new w.Event("input", { bubbles: true }));
+  fsConflict = true;
+  (d.querySelector("[data-fsave]") as any).click();
+  await tick(60);
+  expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Datei wurde inzwischen geändert");
+  const btn = [...d.querySelectorAll("#sheetHost button")].find((b: any) => b.textContent === "Meine Fassung speichern") as any;
+  calls.length = 0;
+  btn.click();
+  await tick(60);
+  expect(calls.find(c => c.p === "/api/agents/w1:p2/fs/save")!.body).toMatchObject({ text: "meins", force: true });
+  expect(d.querySelector("#toast")!.textContent).toBe("Gespeichert");
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Dateien: Suche nach Namen zeigt Treffer mit Ordner, Enter öffnet den ersten", async () => {
+  const { w, d } = await openFiles();
+  const q = d.querySelector("[data-fq]") as any;
+  q.value = "a.t";
+  q.dispatchEvent(new w.Event("input", { bubbles: true }));
+  await tick(260);
+  expect(lastQuery).toBe("?q=a.t");
+  expect(rowNames(d)).toEqual(["a.ts"]);
+  expect(d.querySelector(".flist .fn small")!.textContent).toBe("src");
+  expect(d.querySelector(".fcrumbs")!.hasAttribute("hidden")).toBe(true);
+  q.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  await tick(60);
+  expect((d.querySelector("textarea.fcode") as any).value).toContain("const a = 1;");
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Dateien: neue Datei anlegen öffnet sie, vorhandene meldet sich", async () => {
+  const { w, d } = await openFiles();
+  (d.querySelector('[data-fdir="src"]') as any).click();
+  await tick(60);
+  (d.querySelector("[data-fnew]") as any).click();
+  const inp = d.getElementById("fnName") as any;
+  expect(inp.value).toBe("src/");
+  inp.value = "src/neu/x.ts";
+  calls.length = 0;
+  (d.querySelector("[data-fnew-ok]") as any).click();
+  await tick(80);
+  expect(calls.find(c => c.p === "/api/agents/w1:p2/fs/save")!.body).toEqual({ path: "src/neu/x.ts", text: "", create: true });
+  expect(d.querySelector(".ft b")!.textContent).toBe("x.ts");
+  expect(d.querySelector(".ft small")!.textContent).toBe("src/neu/");
+  (d.querySelector("[data-fnew]") as any).click();
+  (d.getElementById("fnName") as any).value = "README.md";
+  (d.querySelector("[data-fnew-ok]") as any).click();
+  await tick(60);
+  expect(d.querySelector("#toast")!.textContent).toBe("Diese Datei gibt es schon");
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Dateien: Tab rückt ein, Enter übernimmt die Einrückung, Suche im Text zählt Treffer", async () => {
+  const { w, d } = await openFiles();
+  (d.querySelector('[data-fdir="src"]') as any).click();
+  await tick(60);
+  (d.querySelector('[data-fopen="src/a.ts"]') as any).click();
+  await tick(60);
+  const ta = d.querySelector("textarea.fcode") as any;
+  ta.focus();
+  ta.setSelectionRange(0, 0);
+  ta.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true }));
+  expect(ta.value.startsWith("  const a")).toBe(true);
+  // Nach "  run();" eine neue Zeile: zwei Leerzeichen davor
+  const at = ta.value.indexOf("run();") + "run();".length;
+  ta.setSelectionRange(at, at);
+  ta.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  expect(ta.value).toContain("run();\n  \n}");
+  (d.querySelector("[data-ffind]") as any).click();
+  const fq = d.querySelector("[data-ffq]") as any;
+  fq.value = "a";
+  fq.dispatchEvent(new w.Event("input", { bubbles: true }));
+  expect(d.querySelector(".fcount")!.textContent).toBe("2 Treffer");
+  (d.querySelector("[data-ffnext]") as any).click();
+  expect(d.querySelector(".fcount")!.textContent).toMatch(/^[12]\/2$/);
+  await w.happyDOM.abort(); w.close();
 });
