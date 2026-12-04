@@ -290,3 +290,5 @@ PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core node scripts/screenshots.c
 ## License
 
 [MIT](LICENSE)
+
+<!-- Wegwerf-PR A: nur zum Testen von PR testen, wird nicht gemergt -->
