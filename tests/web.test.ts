@@ -2747,6 +2747,29 @@ test("Englisch ist Standard: Oberfläche übersetzt, Chat-Inhalte bleiben, Umsch
   } finally { LANG = "de"; }
 });
 
+test("Zeitformat 12h/24h: pro Gerät umschaltbar, Uhrzeiten folgen der Wahl", async () => {
+  const w = await boot();
+  const d = w.document;
+  (d.querySelector('[data-tab="settings"]') as any).click();
+  await new Promise(r => setTimeout(r, 200));
+  expect(d.querySelector('[data-clock=""]')!.getAttribute("aria-pressed")).toBe("true");
+  let reloaded = 0;
+  (w as any).location.reload = () => { reloaded++; };
+  (d.querySelector('[data-clock="12"]') as any).click();
+  expect(w.localStorage.getItem("herdr-clock")).toBe("12");
+  (d.querySelector('[data-clock=""]') as any).click();   // schon aktiv (kein echter Reload im Test): nichts passiert
+  expect(reloaded).toBe(1);
+  // Die Gebietsschema-Erweiterung erzwingt die Stundenzählung, unabhängig von der Sprache
+  const at = new Date(2026, 0, 1, 15, 5);
+  expect(at.toLocaleTimeString("de-DE-u-hc-h12", { hour: "2-digit", minute: "2-digit" })).toMatch(/03:05|3:05/);
+  expect(at.toLocaleTimeString("en-US-u-hc-h23", { hour: "2-digit", minute: "2-digit" })).toBe("15:05");
+  w.localStorage.setItem("herdr-clock", "24");
+  (w as any).eval(await Bun.file(join(WEB, "i18n.js")).text());
+  expect((w as any).I18N.dtlocale()).toBe("de-DE-u-hc-h23");
+  expect((w as any).I18N.locale()).toBe("de-DE");
+  w.localStorage.removeItem("herdr-clock");
+});
+
 test.skipIf(!process.env.I18N_SCAN)("Sammeln: deutsche Reste in der englischen Oberfläche", async () => {
   LANG = "en";
   const found = new Set<string>();

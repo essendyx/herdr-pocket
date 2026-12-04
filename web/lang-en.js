@@ -1174,6 +1174,7 @@ window.I18N_EN = {
 "Trotzdem senden": "Send anyway",
 "Täglich": "Daily",
 "Uhrzeit": "Time",
+"Zeitformat": "Time format",
 "Um Uhrzeit …": "At a time …",
 "Um diese Uhrzeit senden": "Send at this time",
 "Umschalten ging nicht, bitte erneut versuchen": "Switching failed, please try again",
