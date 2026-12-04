@@ -17,7 +17,7 @@ TODO=()
 mkdir -p "$STATE"; chmod 700 "$STATE"
 [ -f "$CONF" ] || { warn "$CONF fehlt, nichts einzurichten (install.sh auf dem Host ausführen)"; exit 0; }
 # install.conf nie als Shell-Code ausführen: nur bekannte Schlüssel mit gültigem Wert (dieselbe Liste wie in install.sh)
-CONF_KEYS="AG_CLAUDE AG_CODEX AG_OPENCODE LOCAL_MODEL ACCESS LOGIN PROJECTS PORT HOST ORIGIN PREVIEW ZONE CF_TEAM CF_EMAIL BROWSER VOICE TELEGRAM MAIL ANSWERS TIPS AGENT_TIPS USAGE GH SEARCH AI_BASE AI_MODEL SMTP_HOST SMTP_PORT SMTP_FROM SMTP_USER"
+CONF_KEYS="AG_CLAUDE AG_CODEX AG_OPENCODE LOCAL_MODEL ACCESS LOGIN PROJECTS PORT HOST ORIGIN PREVIEW ZONE CF_TEAM CF_EMAIL BROWSER VOICE TELEGRAM MAIL ANSWERS TIPS AGENT_TIPS USAGE GH SEARCH AI_BASE AI_MODEL SMTP_HOST SMTP_PORT SMTP_FROM SMTP_USER BROWSER_MEM"
 conf_unquote() {
   local v=$1 out=""
   while [ -n "$v" ]; do
@@ -36,6 +36,7 @@ conf_valid() {
     ACCESS) case "$2" in cloudflare|vpn|lokal|'') return 0 ;; esac; return 1 ;;
     LOGIN) case "$2" in passwort|access|keine|'') return 0 ;; esac; return 1 ;;
     PORT|SMTP_PORT) case "$2" in *[!0-9]*) return 1 ;; esac; return 0 ;;
+    BROWSER_MEM) case "$2" in '') return 0 ;; *[!0-9]*) return 1 ;; esac; [ "${#2}" -le 6 ] && [ "$((10#$2))" -ge 256 ] ;;
     *) case "$2" in *[[:cntrl:]]*) return 1 ;; esac; return 0 ;;
   esac
 }
