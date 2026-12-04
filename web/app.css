@@ -345,6 +345,7 @@ svg { display: block; }
 .sh-t b { font-weight: 600; }
 .sh-t code { font-family: var(--font-mono); font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .shell .btnrow .btn { padding: 7px 12px; font-size: 13.5px; }
+.wtwhy { color: var(--muted); font-size: 13px; }
 .space.dim { background: transparent; border-style: dashed; }
 .space.dim .nm { color: var(--muted); }
 .emptyspace { display: grid; justify-items: center; text-align: center; gap: 8px; padding: 32px 16px; margin-top: 16px; border: 1px dashed var(--line); border-radius: var(--r); color: var(--muted); }

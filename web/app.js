@@ -284,8 +284,8 @@
   const byId = id => S.agents.find(a => a.id === id);
   const shellById = id => S.shells.find(x => x.id === id);
   // Projekt = fester Ordner des Agents (home, sonst cwd) bzw. der Shell. Spaces gibt es in der App nicht, der Server legt
-  // sie im Hintergrund an (einer je Projekt).
-  const projDir = x => x.home || x.cwd || "";
+  // sie im Hintergrund an (einer je Projekt). Agents in App-Worktrees gehören zum Hauptprojekt (proj vom Server).
+  const projDir = x => x.proj || x.home || x.cwd || "";
   const projName = d => d.split("/").filter(Boolean).pop() || d;
   // Letzte Nachricht, bei neuen Agents ohne Nachricht die Startzeit
   const recency = a => a.lastActive || a.since || 0;
@@ -353,7 +353,7 @@
       '<span class="dot ' + esc(st) + '"></span>' +
       '<span class="title" id="' + cid + 't">' + (a.tip ? '<span class="tipmark" title="' + esc(I18N.t("Offener Tipp")) + '">✦</span> ' : "") + esc(a.title || a.project) + '</span>' +
       '<span class="time">' + (a.muted ? '<span class="mutemark" role="img" title="Mitteilungen aus" aria-label="Mitteilungen aus">' + MUTE_SVG + '</span>' : "") + pinHTML(a) + '<span id="' + cid + 's">' + esc(ago(st === "working" ? a.since : a.lastActive || a.since, st)) + '</span></span>' +
-      '<span class="meta" data-noi18n>' + esc(home(projDir(a))) + '</span>' +
+      '<span class="meta" data-noi18n>' + esc(home(projDir(a))) + (a.branch ? ' · <code>' + esc(a.branch) + '</code>' : "") + '</span>' +
       (isClaude(a) ? '<span class="cfgmini" title="Modell, Modus und Effort">' + esc(modelName(a.model).split(" ")[0]) + ' · ' + esc((MODE[a.mode] || MODE.default).s.split(" ")[0]) + ' · ' + esc(EFF[a.effort] || a.effort || "?") + '</span>'
         : '<span class="cfgmini kind-' + esc(a.kind) + '">' + esc(KIND_NAME[a.kind] || a.kind) + '</span>') +
       (usesBrowser(a) && S.browser ? '<button type="button" class="bmark" data-open-browser title="Browser live ansehen">' + GLOBE_SVG + 'Browser</button>' : "") +
@@ -367,6 +367,17 @@
       '<div class="btnrow"><button type="button" class="btn primary" data-agent-here="' + esc(x.id) + '">' + esc(hereLabel(true)) + '</button><button type="button" class="btn" data-close-shell="' + esc(x.id) + '">Schließen</button></div></div>';
   }
 
+  // Übrig gebliebener App-Worktree: nicht aufgeräumt, weil darin noch ungesicherte Arbeit liegt (Grund vom Server)
+  const wtReason = s => {
+    const m = /^(\d+) (Datei|Dateien|Commit|Commits) /.exec(s || "");
+    if (!m) return T(s || "");
+    return m[2].startsWith("Datei") ? PL(+m[1], "{n} Datei geändert", "{n} Dateien geändert") : PL(+m[1], "{n} Commit nicht gepusht", "{n} Commits nicht gepusht");
+  };
+  function wtLeftHTML(x) {
+    return '<div class="shell wtleft"><div class="shell-main"><span class="sh-ic">' + TERM_SVG + '</span><span class="sh-t"><b>Worktree <span data-noi18n>' + esc(x.branch) + '</span></b>' +
+      '<span class="wtwhy" data-noi18n>' + esc(wtReason(x.blocked)) + '</span></span></div>' +
+      '<div class="btnrow"><button type="button" class="btn primary" data-wt-start="' + esc(x.name) + '">Agent darin starten</button><button type="button" class="btn danger" data-wt-del="' + esc(x.name) + '">Trotzdem löschen</button></div></div>';
+  }
   // Schlafende Agents (beendet, um RAM zu sparen) stehen als Karten zwischen den anderen, sortiert nach letzter Nachricht
   const sleepers = () => (S.sleeping || []).map(x => ({ ...x, id: "zz:" + x.sessionId, sleeping: true, kind: x.kind || "claude", status: "idle", since: x.sleptAt }));
   const waitMs = ms => new Promise(r => setTimeout(r, ms));
@@ -424,10 +435,13 @@
       if (g.length) h += '<div class="section-h"><span>Agents</span></div><div class="list">' + g.map(a => cardHTML(a)).join("") + '</div>';
       if (all.length && !g.length) h += '<div class="empty" data-noi18n>' + esc(T("Kein Agent passt zu „{q}“.", { q: state.q })) + '</div>';
       if (sh.length) h += '<div class="section-h"><span>Shells</span></div><div class="list">' + sh.map(shellHTML).join("") + '</div>';
+      const wl = (S.worktrees || []).filter(x => x.main === dir);
+      if (wl.length) h += '<div class="section-h"><span>Übrige Worktrees</span></div><div class="list">' + wl.map(wtLeftHTML).join("") + '</div>';
       if (!all.length && !sh.length) h += '<div class="emptyspace">' + TERM_SVG + '<b>Hier läuft nichts mehr</b><span>In diesem Projekt ist kein Fenster offen.</span><div class="btnrow"><button type="button" class="btn primary" data-new>Agent starten</button></div></div>';
       else h += '<div class="space-actions"><button type="button" class="btn ghost danger" data-close-project="' + esc(dir) + '">Projekt beenden</button></div>';
     } else if (state.list === "projects") {
-      const dirs = [...new Set([...S.agents, ...S.shells, ...sleepers()].map(projDir).filter(Boolean))];
+      // Projekte mit übrig gebliebenem Worktree stehen auch ohne Fenster da, sonst käme man nicht an den Hinweis
+      const dirs = [...new Set([...S.agents, ...S.shells, ...sleepers()].map(projDir).concat((S.worktrees || []).map(x => x.main)).filter(Boolean))];
       const rank = d => { const g = S.agents.filter(a => projDir(a) === d); return g.length ? Math.min(...g.map(a => RANK[shown(a)])) : (S.shells.some(x => projDir(x) === d) ? 8 : 9); };
       const ids = dirs.filter(d => !q || d.toLowerCase().includes(q) || S.agents.some(a => projDir(a) === d && textMatch(a)));
       ids.sort((x, y) => rank(x) - rank(y) || projName(x).localeCompare(projName(y), "de"));
@@ -2334,32 +2348,60 @@
       '<div class="hint">' + (busy ? "Der Agent arbeitet gerade. Änderungen gehen erst, wenn er fertig ist." : "Modell und Effort starten die Sitzung kurz neu, der Verlauf bleibt. Gilt nur für diesen Agent.") + '</div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-close-btn style="flex:1">Fertig</button></div></div></div>';
   }
-  let projects = [], projRoot = "~/src", newKind = null;
+  // repos: Projekte mit Git (nur dort gibt es Worktrees), projRootAbs: Projektordner als voller Pfad für die Belegt-Prüfung
+  let projects = [], repos = [], projRoot = "~/src", projRootAbs = "", newKind = null;
+  const setProjects = r => { projects = r.projects || []; repos = r.repos || []; projRoot = r.shown || r.root || projRoot; projRootAbs = r.root || projRootAbs; };
   // Katalog geladen: offene Wähler neu zeichnen
   mcHooks.push(() => { const b = $("#engCfg"); if (b && newKind && newKind !== "claude" && newKind !== "shell") b.innerHTML = pickFields("new", newKind, draft.eng[newKind]); });
   mcHooks.push(() => { if (state.tab === "agent" || state.agent) renderMain(); });
   const wtSuggest = () => { const d = new Date(), z = n => String(n).padStart(2, "0"); return "agent/" + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + "-" + z(d.getHours()) + z(d.getMinutes()); };
-  async function openSheet() {
+  // folder: Ordner vorwählen, auch wenn /api/projects ihn nicht zeigt (übrig gebliebener Worktree), dann ohne eigenen Worktree
+  async function openSheet(folder) {
     await loadModels();
     const preferred = areaPick("agent", { engines: feat().kinds })?.engine, initialKind = feat().kinds.includes(preferred) ? preferred : feat().kinds[0];
-    if (!projects.length) { try { const r = await API.get("/api/projects"); projects = r.projects; projRoot = r.shown || r.root || projRoot; } catch (_) {} }
+    if (!projects.length) { try { setProjects(await API.get("/api/projects")); } catch (_) {} }
     // Projekt vorbelegen: das gerade geöffnete Projekt oder das des offenen Agents
     const here = state.list === "projects" && state.project ? projName(state.project) : (byId(state.agent) ? projName(projDir(byId(state.agent))) : "");
-    const pp = here && projects.includes(here) ? here : projects[0];
+    const pp = folder || (here && projects.includes(here) ? here : projects[0]);
+    const opts = folder && !projects.includes(folder) ? [folder, ...projects] : projects;
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Neuer Agent"><div class="grab"></div><h2>Neuer Agent</h2>' +
-      '<div class="field"><label for="np">Projekt</label><select id="np">' + projects.map(p => '<option' + (p === pp ? " selected" : "") + '>' + esc(p) + '</option>').join("") + '<option value="__new__">+ Neues Projekt …</option></select>' +
+      '<div class="field"><label for="np">Projekt</label><select id="np">' + opts.map(p => '<option' + (p === pp ? " selected" : "") + '>' + esc(p) + '</option>').join("") + '<option value="__new__">+ Neues Projekt …</option></select>' +
         // Noch kein Projekt: "+ Neues Projekt" ist schon gewählt, ohne Wechsel kommt kein change-Ereignis, also Feld gleich zeigen
         '<div class="newspace' + (projects.length ? "" : " on") + '" id="newProjectBox"><input id="newProjectName" placeholder="Name des Projekts, z. B. mein-tool" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="hint" style="margin-top:6px">Legt den Ordner ' + esc(projRoot) + '/&lt;Name&gt; an. Erlaubt: Buchstaben, Ziffern, Punkt, - und _.</div></div></div>' +
-      // Eigener Worktree: nur für bestehende Projekte (ein neues Projekt hat noch kein Repository)
-      '<div class="field" id="wtBox"' + (projects.length ? "" : " hidden") + '><div class="wtrow"><span id="wtL">In eigenem Worktree (eigener Branch)</span><button type="button" class="switch" role="switch" data-wt aria-checked="false" aria-labelledby="wtL"></button></div>' +
-        '<div class="newspace" id="wtNameBox"><input id="wtBranch" value="' + esc(wtSuggest()) + '" aria-label="Name des Branches" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="hint" style="margin-top:6px">Legt den Ordner &lt;Projekt&gt;-&lt;Branch&gt; im Projektordner als git worktree an und startet den Agent dort. Einen vorhandenen Branch checkt er aus, sonst entsteht er neu vom aktuellen Stand.</div></div></div>' +
+      // Eigener Worktree: nur für bestehende Projekte mit Git; Schalter, Feld und "Mit Agent zusammen" setzt wtSync
+      '<div class="field" id="wtBox" hidden><div class="wtrow"><span id="wtL">In eigenem Worktree (eigener Branch)</span><button type="button" class="switch" role="switch" data-wt aria-checked="false" aria-labelledby="wtL"></button></div>' +
+        '<div class="newspace" id="wtNameBox"><input id="wtBranch" value="' + esc(wtSuggest()) + '" aria-label="Name des Branches" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="hint" style="margin-top:6px">Legt den Ordner &lt;Projekt&gt;-&lt;Branch&gt; im Projektordner als git worktree an und startet den Agent dort. Einen vorhandenen Branch checkt er aus, sonst entsteht er neu vom aktuellen Stand von main auf GitHub.</div></div></div>' +
+      '<div class="field" id="wtWith" hidden><label for="wtAgent">Mit Agent zusammen</label><select id="wtAgent"></select></div>' +
       '<div class="field"><label>Agent</label><div class="chips" id="kindChips">' + kindChips(initialKind) + '</div><div class="hint" id="kindHint">' + esc(kindHint(initialKind)) + '</div></div>' +
       '<div id="draftCfg" style="display:grid;gap:14px"' + (initialKind === "claude" ? "" : " hidden") + '>' + cfgFields(draft, "new-") + '</div>' +
       '<div id="engCfg" style="display:grid;gap:14px"' + (initialKind === "claude" ? " hidden" : "") + '>' + (initialKind === "claude" ? "" : pickFields("new", initialKind, draft.eng[initialKind])) + '</div>' +
       '<div class="field" id="firstMsg"><label for="nt">Erste Nachricht (optional)</label><textarea id="nt" rows="3" placeholder="Was soll der Agent tun?"></textarea></div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-start style="flex:1">Starten</button><button type="button" class="btn" data-close-btn>Abbrechen</button></div></div></div>';
     newKind = initialKind;
+    wtSync();
     loadModels(true);
+  }
+  // Belegt: ein Agent ohne eigenen Worktree oder ein Schläfer genau in diesem Ordner (voller Pfad, kein Präfix: idlegame-x
+  // belegt idlegame nicht). Dann startet ein neuer Agent standardmäßig in einem eigenen Worktree.
+  // Erster Eintrag von "Mit Agent zusammen" folgt dem Schalter: eigener Worktree oder allein im Projektordner
+  const wtAlone = on => T(on ? "Eigener Worktree" : "Keiner");
+  const occupied = dir => S.agents.some(a => (a.home || a.cwd) === dir && !a.proj) || sleepers().some(x => x.cwd === dir);
+  // Startdialog nach dem gewählten Projekt einstellen: beim Öffnen und bei jedem Projektwechsel
+  function wtSync() {
+    const v = $("#np").value, box = $("#wtBox"), withBox = $("#wtWith"), sw = document.querySelector("[data-wt]");
+    const git = v !== "__new__" && repos.includes(v), dir = projRootAbs + "/" + v;
+    const on = git && occupied(dir);
+    box.hidden = !git;
+    sw.disabled = false; sw.setAttribute("aria-checked", String(on)); $("#wtNameBox").classList.toggle("on", on);
+    const list = git ? S.agents.filter(a => projDir(a) === dir) : [];
+    withBox.hidden = !list.length;
+    $("#wtAgent").innerHTML = '<option value="">' + esc(wtAlone(on)) + '</option>' + list.map(a => '<option value="' + esc(a.id) + '" data-noi18n>' + esc((a.title || a.project) + (a.branch ? " (" + a.branch + ")" : "")) + '</option>').join("");
+  }
+  // Mit einem Agent zusammen: kein eigener Worktree, also Schalter aus und gesperrt; zurück auf "Eigener Worktree" wie beim Öffnen
+  function wtWithSync() {
+    if (!$("#wtAgent").value) { wtSync(); return; }
+    const sw = document.querySelector("[data-wt]");
+    sw.setAttribute("aria-checked", "false"); sw.disabled = true; $("#wtNameBox").classList.remove("on");
   }
   // Verbrauch: Zahlen kurz in der Sprache der App ("241,7 Mio" oder "241.7M", "818k"), Kosten in US-Dollar wie in der API-Preisliste
   const de = (x, d) => I18N.num(x, { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: false });
@@ -3004,11 +3046,14 @@
     if ($("#np").value === "__new__" && !np) { toast("Name für das neue Projekt fehlt"); return; }
     if (np && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(np)) { toast("Projektname: nur Buchstaben, Ziffern, Punkt, - und _"); return; }
     if (np && projects.includes(np)) { toast("Projekt „" + np + "“ gibt es schon"); return; }
-    const wtOn = !np && $("#np").value !== "__new__" && !!document.querySelector('[data-wt][aria-checked="true"]');
+    const withId = !np && !$("#wtWith").hidden ? $("#wtAgent").value : "", mate = withId ? byId(withId) : null;
+    if (withId && !mate) { toast("Der gewählte Agent läuft nicht mehr"); return; }
+    const wtOn = !np && !mate && $("#np").value !== "__new__" && !$("#wtBox").hidden && !!document.querySelector('[data-wt][aria-checked="true"]');
     const wt = wtOn ? $("#wtBranch").value.trim() : "";
     if (wtOn && !wt) { toast("Name für den Branch fehlt"); return; }
     if (wt && (wt.length > 100 || wt.startsWith("-") || !/^[A-Za-z0-9._\/-]+$/.test(wt))) { toast("Branch-Name ungültig"); return; }
-    const body = { agent: kind === "shell" ? undefined : kind, project: np || $("#np").value, newProject: np || undefined, mode: draft.mode, model: draft.model, effort: draft.effort, prompt: kind === "shell" ? "" : $("#nt").value, shell: kind === "shell" };
+    // Zusammen mit einem Agent: in dessen Ordner (Hauptordner oder sein Worktree), der Server kennt ihn als Ordner unter root
+    const body = { agent: kind === "shell" ? undefined : kind, project: np || (mate ? projName(mate.home || mate.cwd) : $("#np").value), newProject: np || undefined, mode: draft.mode, model: draft.model, effort: draft.effort, prompt: kind === "shell" ? "" : $("#nt").value, shell: kind === "shell" };
     // Modell und Effort gehören zum gewählten Agent: bei Claude die Claude-Wahl samt Modus, sonst die der Engine
     if (wt) body.worktree = wt;
     if (kind !== "claude" && kind !== "shell") { const p = pickOf(kind, draft.eng[kind]); draft.eng[kind] = p; Object.assign(body, { mode: undefined, model: p.model, effort: p.effort }); }
@@ -3018,7 +3063,7 @@
       const r = await API.post("/api/agents", body);
       if (np) projects = [];
       // Neuer Worktree-Ordner: Projektliste gleich neu laden, damit er beim nächsten Mal zur Wahl steht
-      if (r.worktree) API.get("/api/projects").then(x => { projects = x.projects; projRoot = x.shown || x.root || projRoot; }).catch(() => { projects = []; });
+      if (r.worktree) API.get("/api/projects").then(setProjects).catch(() => { projects = []; });
       toast(r.worktree ? T(kind === "shell" ? "Shell geöffnet in {ordner}" : "Agent gestartet in {ordner}", { ordner: r.worktree }) : kind === "shell" ? "Shell geöffnet" : "Agent gestartet");
       setTimeout(() => (kind === "shell" ? openShell(r.pane) : byId(r.pane) ? openAgent(r.pane) : null), 1500);
     } catch (e) { toast(e.message); }
@@ -3334,6 +3379,13 @@
     if (t.hasAttribute("data-clear")) { const ids = S.agents.filter(a => a.status === "done").map(a => a.id); S.agents.forEach(a => { if (a.status === "done") seenDone[a.id] = a.since; }); store.set("seenDone", seenDone); postSeen(ids); toast("Als gesehen markiert"); renderAll(); return; }
     if (t.dataset.tab) { setTab(t.dataset.tab); return; }
     if (t.hasAttribute("data-new")) { openSheet(); return; }
+    if (t.dataset.wtStart) { openSheet(t.dataset.wtStart); return; }
+    if (t.dataset.wtDel) {
+      const x = (S.worktrees || []).find(w => w.name === t.dataset.wtDel); if (!x) return;
+      confirmSheet(T("Worktree {branch} löschen?", { branch: x.branch }), T("Der Ordner {name} wird entfernt, ungesicherte Änderungen darin gehen verloren. Der Branch bleibt.", { name: x.name }), [
+        { l: "Trotzdem löschen", kind: "danger", act: () => act(() => API.del("/api/worktrees/" + enc(x.name), { force: true }), "Worktree gelöscht").catch(() => {}) }, { l: "Abbrechen" }]);
+      return;
+    }
     if (t.hasAttribute("data-back")) { goBack(); return; }
     if (t.dataset.view) {
       state.view = t.dataset.view; renderMain();
@@ -3513,8 +3565,10 @@
       return;
     }
     if (t.hasAttribute("data-wt")) {
+      if (t.disabled) return;
       const on = t.getAttribute("aria-checked") !== "true";
       t.setAttribute("aria-checked", String(on)); $("#wtNameBox").classList.toggle("on", on);
+      const o = $("#wtAgent") && $("#wtAgent").options[0]; if (o) o.textContent = wtAlone(on);
       if (on) $("#wtBranch").focus();
       return;
     }
@@ -3835,7 +3889,8 @@
       if (!e.target.value) { const clear = Object.fromEntries(Object.keys(integ.tts.talkModels || {}).map(k => [k, ""])); saveTtsSet({ talkEngine: "", talkModel: "", talkModels: clear }).catch(err => toast(err.message)); return; }
       const p = splitPick(e.target.value); integ.tts.talkEngine = p.engine; integ.tts.talkModels = Object.assign({}, integ.tts.talkModels, { [p.engine]: p.model }); saveTtsSet({ talkEngine: p.engine, talkModels: { [p.engine]: p.model } }).catch(err => toast(err.message)); return;
     }
-    if (e.target.id === "np") { const wb = $("#wtBox"); if (wb) wb.hidden = e.target.value === "__new__"; }
+    if (e.target.id === "np") wtSync();
+    if (e.target.id === "wtAgent") { wtWithSync(); return; }
     if (e.target.id === "np") { $("#newProjectBox").classList.toggle("on", e.target.value === "__new__"); if (e.target.value === "__new__") $("#newProjectName").focus(); }
   });
   // Fenster (Neuer Agent, Einstellungen ...) nach unten wegwischen, wie der Strich oben andeutet

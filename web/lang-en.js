@@ -781,7 +781,7 @@ window.I18N_EN = {
 "Leere Nachricht": "Empty message",
 "Lege schlafen …": "Putting to sleep …",
 "Legt den Ordner": "Creates the folder",
-"Legt den Ordner <Projekt>-<Branch> im Projektordner als git worktree an und startet den Agent dort. Einen vorhandenen Branch checkt er aus, sonst entsteht er neu vom aktuellen Stand.": "Creates the folder <project>-<branch> in the projects folder as a git worktree and starts the agent there. An existing branch is checked out, otherwise it is created from the current state.",
+"Legt den Ordner <Projekt>-<Branch> im Projektordner als git worktree an und startet den Agent dort. Einen vorhandenen Branch checkt er aus, sonst entsteht er neu vom aktuellen Stand von main auf GitHub.": "Creates the folder <project>-<branch> in the projects folder as a git worktree and starts the agent there. An existing branch is checked out, otherwise it is created from the current state of main on GitHub.",
 "Letzte Commits": "Latest commits",
 "Letzte Läufe": "Latest runs",
 "Liest Seite": "Reading page",
@@ -1665,5 +1665,18 @@ window.I18N_EN = {
 "Ungespeicherte Änderungen": "Unsaved changes",
 "{datei} wurde geändert.": "{datei} has been changed.",
 "{n} Treffer": "{n} matches",
-"Ein Treffer": "One match"
+"Ein Treffer": "One match",
+"Mit Agent zusammen": "Together with agent",
+"Eigener Worktree": "Own worktree",
+"Keiner": "None",
+"Der gewählte Agent läuft nicht mehr": "The selected agent is no longer running",
+"Übrige Worktrees": "Leftover worktrees",
+"Agent darin starten": "Start agent in it",
+"Trotzdem löschen": "Delete anyway",
+"Worktree {branch} löschen?": "Delete worktree {branch}?",
+"Der Ordner {name} wird entfernt, ungesicherte Änderungen darin gehen verloren. Der Branch bleibt.": "The folder {name} is removed, unsaved changes in it are lost. The branch stays.",
+"Worktree gelöscht": "Worktree deleted",
+"Prüfung fehlgeschlagen": "Check failed",
+"{n} Commit nicht gepusht": "{n} commit not pushed",
+"{n} Commits nicht gepusht": "{n} commits not pushed"
 };

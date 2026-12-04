@@ -32,7 +32,7 @@ async function req(method, path, body, isForm) {
 const get = path => req("GET", path);
 const post = (path, body = {}) => req("POST", path, body);
 const put = (path, body = {}) => req("PUT", path, body);
-const del = path => req("DELETE", path);
+const del = (path, body) => req("DELETE", path, body);
 const upload = (path, form) => req("POST", path, form, true);
 
 // WebSocket mit Backoff 1, 2, 4, 8, höchstens 15 s. Immer nur eine Verbindung: ein geplanter Neuversuch und die
