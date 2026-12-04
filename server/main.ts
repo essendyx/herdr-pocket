@@ -7,7 +7,7 @@ import { ensureAgentToken, agentAuthOk, NotifyLimit } from "./agentapi.ts";
 import { parseTip, tipInfo, tipStoreFile } from "./tip.ts";
 import { createProject, ProjectError } from "./projects.ts";
 import { faviconSvg, versionPage } from "./assets.ts";
-import { AppIcons, IconError, iconLetter, manifestFor, ICON_SIZES, type IconSize } from "./appicon.ts";
+import { AppIcons, IconError, iconLetter, manifestFor, pngToIco, ICON_SIZES, type IconSize } from "./appicon.ts";
 import { statSync, statfsSync, mkdirSync, readFileSync, readdirSync } from "fs";
 import { homedir } from "os";
 import { join, extname, normalize } from "path";
@@ -1572,6 +1572,12 @@ async function serveStatic(p: string): Promise<Response> {
   const ic = /^\/icon-(192|512)\.png$/.exec(p);
   const own = ic ? appIcons.file(Number(ic[1]) as IconSize, iconLetter(appName())) : null;
   if (own) return new Response(own as unknown as BodyInit, { headers: { "content-type": "image/png", "cache-control": "no-cache" } });
+  // favicon.ico mit demselben Buchstaben (aus dem 192er PNG); ohne eigene Icons die feste Datei aus web/
+  if (p === "/favicon.ico") {
+    const png = appIcons.file(192, iconLetter(appName()));
+    const ico = png ? pngToIco(png) : null;
+    if (ico) return new Response(ico as unknown as BodyInit, { headers: { "content-type": "image/x-icon", "cache-control": "no-cache" } });
+  }
   if (p === "/manifest.webmanifest") {
     const base = await Bun.file(join(WEB, "manifest.webmanifest")).json();
     return new Response(JSON.stringify(manifestFor(base, appName(), appIcons.version(iconLetter(appName())))), { headers: { "content-type": "application/manifest+json", "cache-control": "no-cache" } });
