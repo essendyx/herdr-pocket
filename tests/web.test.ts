@@ -172,9 +172,10 @@ let FSF: Record<string, any> = {};
 let fsConflict = false, fsSaves = 0;
 function fsReset() {
   FSL = { "": [{ name: "src", type: "dir", size: 0, mtime: Date.now() }, { name: "README.md", type: "file", size: 12, mtime: Date.now() - 60_000 }, { name: "neu.md", type: "file", size: 3, mtime: Date.now() }],
-    "src": [{ name: "a.ts", type: "file", size: 20, mtime: Date.now() }, { name: "bild.png", type: "file", size: 2048, mtime: Date.now() }] };
+    "src": [{ name: "a.ts", type: "file", size: 20, mtime: Date.now() }, { name: "bild.png", type: "file", size: 2048, mtime: Date.now() }, { name: "plan.pdf", type: "file", size: 4096, mtime: Date.now() }] };
   FSF = { "README.md": { text: "# Hallo\n", hash: "h1", writable: true, eol: "lf" }, "src/a.ts": { text: "const a = 1;\nif (a) {\n  run();\n}\n", hash: "ha", writable: true, eol: "lf" },
-    "src/bild.png": { image: true, binary: true, hash: "hb", writable: true } };
+    "src/bild.png": { image: true, binary: true, kind: "image", hash: "hb", writable: true },
+    "src/plan.pdf": { binary: true, kind: "pdf", hash: "hp", size: 4096, writable: true } };
   fsConflict = false; fsSaves = 0;
 }
 fsReset();
@@ -190,6 +191,7 @@ function fsApi(u: URL, body: any) {
     FSF[body.path] = { text: body.text, hash, writable: true, eol: "lf" };
     return Response.json({ path: body.path, hash, size: body.text.length, mtime: 2, created: !!body.create });
   }
+  if (op === "zip") return Response.json({ url: "/api/agents/w1%3Ap2/fs/zip?t=abc", files: body.paths.length + 1, bytes: 100 });
   return Response.json({ error: "Nicht gefunden" }, { status: 404 });
 }
 const COSTS = { days: 7, from: 0, total: 120.5, prevTotal: 100, msgs: 4200,
@@ -5222,7 +5224,7 @@ test("Dateien: vierter Tab, Ordner durchblättern, Git-Markierung, Datei öffnen
   expect(d.querySelector('[data-fdir="src"] .fgit.dot')).not.toBeNull();
   (d.querySelector('[data-fdir="src"]') as any).click();
   await tick(60);
-  expect(rowNames(d)).toEqual(["a.ts", "bild.png"]);
+  expect(rowNames(d)).toEqual(["a.ts", "bild.png", "plan.pdf"]);
   expect(d.querySelector(".fcrumbs")!.textContent).toBe("idlegame/src");
   expect(d.querySelector('[data-fopen="src/a.ts"] .fgit')!.textContent).toBe("M");
   (d.querySelector('[data-fopen="src/a.ts"]') as any).click();
@@ -5240,6 +5242,62 @@ test("Dateien: vierter Tab, Ordner durchblättern, Git-Markierung, Datei öffnen
   await tick(60);
   expect(d.querySelector(".fimg img")!.getAttribute("src")).toContain("/api/agents/w1%3Ap2/fs/raw?path=src%2Fbild.png");
   expect(d.querySelector("textarea.fcode")).toBeNull();
+  // PDF: eingebettet, dazu im neuen Tab öffnen und herunterladen
+  (d.querySelector("[data-fclose]") as any).click();
+  await tick(30);
+  (d.querySelector('[data-fopen="src/plan.pdf"]') as any).click();
+  await tick(60);
+  expect(d.querySelector(".fpdf iframe")!.getAttribute("src")).toBe("/api/agents/w1%3Ap2/fs/raw?path=src%2Fplan.pdf&h=hp");
+  const links = [...d.querySelectorAll(".facts a")] as any[];
+  expect(links.map(l => l.getAttribute("href"))).toEqual(["/api/agents/w1%3Ap2/fs/raw?path=src%2Fplan.pdf&h=hp", "/api/agents/w1%3Ap2/fs/raw?path=src%2Fplan.pdf&dl=1"]);
+  expect(links[0].getAttribute("target")).toBe("_blank");
+  expect(links[1].getAttribute("download")).toBe("plan.pdf");
+  expect(d.querySelector("textarea.fcode")).toBeNull();
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Dateien: Auswählen mit Häkchen, eine Datei direkt, mehrere als ZIP", async () => {
+  const { w, d } = await openFiles();
+  const clicked: string[] = [];
+  (w as any).HTMLAnchorElement.prototype.click = function () { clicked.push(this.getAttribute("href") + "|" + (this.getAttribute("download") || "")); };
+  expect(d.querySelector(".fselbar")!.hasAttribute("hidden")).toBe(true);
+  (d.querySelector(".fbar [data-fselmode]") as any).click();
+  await tick(20);
+  expect(d.querySelector(".fpane")!.classList.contains("picking")).toBe(true);
+  expect(d.querySelectorAll(".flist [data-fsel]").length).toBe(3);
+  expect(d.querySelector("[data-fseldl]")!.hasAttribute("disabled")).toBe(true);
+  // Tippen auf eine Datei hakt sie an statt sie zu öffnen
+  (d.querySelector('.flist [data-fopen="README.md"]') as any).click();
+  await tick(20);
+  expect(d.querySelector(".fpane")!.classList.contains("open")).toBe(false);
+  expect(d.querySelector('[data-fsel="README.md"]')!.getAttribute("aria-checked")).toBe("true");
+  expect(d.querySelector(".fseln")!.textContent).toBe("1 ausgewählt");
+  (d.querySelector("[data-fseldl]") as any).click();
+  await tick(20);
+  expect(clicked).toEqual(["/api/agents/w1%3Ap2/fs/raw?path=README.md&dl=1|README.md"]);
+  // Ordner per Häkchen dazu, dann in einen Ordner wechseln: Auswahl bleibt, "Alle" nimmt die sichtbaren dazu
+  (d.querySelector('[data-fsel="src"]') as any).click();
+  await tick(20);
+  (d.querySelector('.flist [data-fdir="src"]') as any).click();
+  await tick(60);
+  expect(rowNames(d)).toEqual(["a.ts", "bild.png", "plan.pdf"]);
+  (d.querySelector("[data-fselall]") as any).click();
+  await tick(20);
+  expect(d.querySelector(".fseln")!.textContent).toBe("5 ausgewählt");
+  expect(d.querySelector("[data-fselall]")!.textContent).toBe("Keine");
+  calls.length = 0; clicked.length = 0;
+  (d.querySelector("[data-fseldl]") as any).click();
+  await tick(60);
+  expect(calls.find(c => c.p === "/api/agents/w1:p2/fs/zip")!.body).toEqual({ paths: ["README.md", "src", "src/a.ts", "src/bild.png", "src/plan.pdf"] });
+  expect(clicked).toEqual(["/api/agents/w1%3Ap2/fs/zip?t=abc|"]);
+  // Beenden: Häkchen weg, Tippen öffnet wieder
+  (d.querySelector(".fselbar [data-fselmode]") as any).click();
+  await tick(20);
+  expect(d.querySelector(".flist [data-fsel]")).toBeNull();
+  expect(d.querySelector(".fselbar")!.hasAttribute("hidden")).toBe(true);
+  (d.querySelector('.flist [data-fopen="src/a.ts"]') as any).click();
+  await tick(60);
+  expect(d.querySelector("textarea.fcode")).not.toBeNull();
   await w.happyDOM.abort(); w.close();
 });
 

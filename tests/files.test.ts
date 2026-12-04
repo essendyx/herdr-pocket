@@ -2,7 +2,7 @@ import { test, expect, beforeEach } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, chmodSync, statSync, realpathSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { listDir, readFile, saveFile, searchFiles, scorePath, cleanRel, rootOf, rawImage, resolveIn, hashOf, dropFileCache, FileError } from "../server/files.ts";
+import { listDir, readFile, saveFile, searchFiles, scorePath, cleanRel, rootOf, rawFile, rawHeaders, parseRange, resolveIn, hashOf, dropFileCache, FileError } from "../server/files.ts";
 
 let base: string, root: string, outside: string;
 beforeEach(() => {
@@ -112,11 +112,50 @@ test("Neue Datei: legt Ordner an, gibt es sie schon, Konflikt; ohne create kein 
   expect(err(() => saveFile(r, "a.txt", { text: 5 as any, create: true })).status).toBe(400);
 });
 
-test("Bild: nur Rasterformate, kein SVG", () => {
+test("Rohe Datei: Typ und Art der Vorschau, Unbekanntes nur zum Herunterladen", () => {
   const r = rootOf(root);
-  writeFileSync(join(root, "a.png"), "x"); writeFileSync(join(root, "b.svg"), "<svg/>");
-  expect(rawImage(r, "a.png").type).toBe("image/png");
-  expect(err(() => rawImage(r, "b.svg")).status).toBe(415);
+  writeFileSync(join(root, "a.png"), "x"); writeFileSync(join(root, "b.svg"), "<svg/>"); writeFileSync(join(root, "doc.PDF"), "%PDF-1.4");
+  writeFileSync(join(root, "v.mp4"), "v"); writeFileSync(join(root, "t.mp3"), "t"); writeFileSync(join(root, "x.bin"), "\x00\x01");
+  expect(rawFile(r, "a.png")).toMatchObject({ type: "image/png", kind: "image", name: "a.png", size: 1 });
+  expect(rawFile(r, "b.svg")).toMatchObject({ type: "image/svg+xml", kind: "image" });
+  expect(rawFile(r, "doc.PDF")).toMatchObject({ type: "application/pdf", kind: "pdf" });
+  expect(rawFile(r, "v.mp4").kind).toBe("video");
+  expect(rawFile(r, "t.mp3").kind).toBe("audio");
+  expect(rawFile(r, "x.bin")).toMatchObject({ type: "application/octet-stream", kind: undefined });
+  expect(err(() => rawFile(r, "src")).status).toBe(400);
+  expect(err(() => rawFile(r, "")).status).toBe(400);
+  expect(err(() => rawFile(r, "../x")).status).toBe(400);
+  // Lesen: anzeigbare Dateien ohne Text, auch über 2 MB
+  writeFileSync(join(root, "gross.pdf"), Buffer.alloc(3 * 1024 * 1024));
+  expect(readFile(r, "gross.pdf")).toMatchObject({ binary: true, kind: "pdf" });
+  expect(readFile(r, "gross.pdf").tooLarge).toBeUndefined();
+  expect(readFile(r, "gross.pdf").hash).not.toBe("");
+  expect(readFile(r, "b.svg").text).toBe("<svg/>");
+});
+
+test("Rohe Datei: Kopfzeilen, SVG im Sandkasten, PDF ohne, Unbekanntes als Anhang", () => {
+  const svg = rawHeaders({ name: "b.svg", type: "image/svg+xml", kind: "image" }, false);
+  expect(svg["content-security-policy"]).toContain("sandbox");
+  expect(svg["content-disposition"]).toStartWith("inline");
+  const pdf = rawHeaders({ name: "Bericht ä.pdf", type: "application/pdf", kind: "pdf" }, false);
+  expect(pdf["content-security-policy"]).not.toContain("sandbox");
+  expect(pdf["content-disposition"]).toBe(`inline; filename="Bericht _.pdf"; filename*=UTF-8''Bericht%20%C3%A4.pdf`);
+  expect(rawHeaders({ name: "a.pdf", type: "application/pdf", kind: "pdf" }, true)["content-disposition"]).toStartWith("attachment");
+  const bin = rawHeaders({ name: 'x"y.bin', type: "application/octet-stream" }, false);
+  expect(bin["content-disposition"]).toStartWith('attachment; filename="x_y.bin"');
+  expect(bin["content-security-policy"]).toContain("sandbox");
+});
+
+test("Range: Anfang, offenes Ende, letzte Bytes, unerfüllbar", () => {
+  expect(parseRange(null, 100)).toBeNull();
+  expect(parseRange("bytes=0-9", 100)).toEqual([0, 9]);
+  expect(parseRange("bytes=90-", 100)).toEqual([90, 99]);
+  expect(parseRange("bytes=-10", 100)).toEqual([90, 99]);
+  expect(parseRange("bytes=50-500", 100)).toEqual([50, 99]);
+  expect(parseRange("bytes=100-", 100)).toBe("bad");
+  expect(parseRange("bytes=5-2", 100)).toBe("bad");
+  expect(parseRange("bytes=0-1,5-6", 100)).toBeNull();
+  expect(parseRange("bytes=-", 100)).toBeNull();
 });
 
 test("Neue Datei in nicht vorhandenem Ordner unter einem Link nach draußen bleibt gesperrt", () => {

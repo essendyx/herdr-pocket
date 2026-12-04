@@ -13,7 +13,6 @@ export class FileError extends Error {
 }
 
 export const MAX_EDIT = 2 * 1024 * 1024;     // größere Dateien nur ansehen lassen, nicht bearbeiten
-export const MAX_RAW = 20 * 1024 * 1024;     // Bilder höchstens so groß ausliefern
 const MAX_ENTRIES = 3000;                    // Einträge je Ordner
 const MAX_HITS = 80;                         // Treffer der Suche
 const WALK_MAX = 60_000;                     // so viele Dateien höchstens für die Suche einsammeln
@@ -21,13 +20,22 @@ const WALK_MAX = 60_000;                     // so viele Dateien höchstens für
 const WALK_SKIP = new Set([".git", "node_modules", ".venv", "venv", "__pycache__", ".next", ".nuxt", ".svelte-kit", ".turbo", ".cache", "dist", "build", "target", "coverage", ".tox", ".mypy_cache", ".pytest_cache"]);
 // Immer ausgeblendet: das Innere von git
 const HIDDEN = new Set([".git"]);
-export const IMAGE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif", ".bmp": "image/bmp", ".ico": "image/x-icon" };
+export const IMAGE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif", ".bmp": "image/bmp", ".ico": "image/x-icon", ".svg": "image/svg+xml" };
+// Was die App selbst anzeigen kann (Art der Vorschau und Inhaltstyp)
+export type Kind = "image" | "pdf" | "video" | "audio";
+const MEDIA: Record<string, [Kind, string]> = {
+  ...Object.fromEntries(Object.entries(IMAGE_TYPES).map(([e, t]) => [e, ["image", t] as [Kind, string]])),
+  ".pdf": ["pdf", "application/pdf"],
+  ".mp4": ["video", "video/mp4"], ".m4v": ["video", "video/mp4"], ".webm": ["video", "video/webm"], ".mov": ["video", "video/quicktime"], ".ogv": ["video", "video/ogg"],
+  ".mp3": ["audio", "audio/mpeg"], ".m4a": ["audio", "audio/mp4"], ".aac": ["audio", "audio/aac"], ".wav": ["audio", "audio/wav"], ".ogg": ["audio", "audio/ogg"], ".oga": ["audio", "audio/ogg"], ".opus": ["audio", "audio/ogg"], ".flac": ["audio", "audio/flac"],
+};
+export const kindOf = (p: string): Kind | undefined => MEDIA[extname(p).toLowerCase()]?.[0];
 
 export type Entry = { name: string; type: "dir" | "file" | "other"; size: number; mtime: number; link?: boolean; outside?: boolean };
 export type Listing = { path: string; entries: Entry[]; truncated: boolean };
 export type FileView = {
   path: string; size: number; mtime: number; hash: string; writable: boolean;
-  text?: string; eol?: "lf" | "crlf"; binary?: boolean; image?: boolean; tooLarge?: boolean;
+  text?: string; eol?: "lf" | "crlf"; binary?: boolean; image?: boolean; kind?: Kind; tooLarge?: boolean;
 };
 
 const inside = (root: string, p: string) => p === root || p.startsWith(root.endsWith(sep) ? root : root + sep);
@@ -109,26 +117,50 @@ export function readFile(root: string, rel: unknown): FileView {
   const st = statSync(real!);
   if (!st.isFile()) throw new FileError(400, "Das ist keine Datei");
   const base = { path: r, size: st.size, mtime: Math.round(st.mtimeMs), writable: writable(real!) };
-  const image = !!IMAGE_TYPES[extname(r).toLowerCase()];
-  if (st.size > MAX_EDIT) return { ...base, hash: "", tooLarge: true, image };
+  // SVG ist Text und bleibt bearbeitbar
+  const kind = extname(r).toLowerCase() === ".svg" ? undefined : kindOf(r);
+  // Anzeigbare Dateien nicht einlesen (PDFs und Videos sind oft groß): Prüfsumme aus Größe und Zeit genügt für die Ansicht
+  if (kind) return { ...base, hash: hashOf(st.size + ":" + st.mtimeMs), binary: true, kind, ...(kind === "image" ? { image: true } : {}) };
+  if (st.size > MAX_EDIT) return { ...base, hash: "", tooLarge: true };
   let buf: Uint8Array;
   try { buf = readFileSync(real!); } catch { throw new FileError(403, "Datei lässt sich nicht lesen"); }
   const hash = hashOf(buf);
-  if (image) return { ...base, hash, image: true, binary: true };
   const text = decodeText(buf);
   if (text === null) return { ...base, hash, binary: true };
   return { ...base, hash, text, eol: text.includes("\r\n") ? "crlf" : "lf" };
 }
 
-// Bild für die Ansicht: nur bekannte Rasterformate (kein SVG, das könnte Skript enthalten)
-export function rawImage(root: string, rel: unknown): { path: string; type: string } {
+// Datei roh ausliefern: anzeigbare Formate mit passendem Typ, alles andere nur zum Herunterladen
+export function rawFile(root: string, rel: unknown): { path: string; name: string; type: string; size: number; kind?: Kind } {
   const { real, rel: r } = resolveIn(root, rel);
-  const type = IMAGE_TYPES[extname(r).toLowerCase()];
-  if (!type) throw new FileError(415, "Kein Bildformat, das die App anzeigt");
+  if (!r) throw new FileError(400, "Das ist keine Datei");
   const st = statSync(real!);
   if (!st.isFile()) throw new FileError(400, "Das ist keine Datei");
-  if (st.size > MAX_RAW) throw new FileError(413, "Bild zu groß für die Ansicht");
-  return { path: real!, type };
+  try { accessSync(real!, constants.R_OK); } catch { throw new FileError(403, "Datei lässt sich nicht lesen"); }
+  const m = MEDIA[extname(r).toLowerCase()];
+  return { path: real!, name: r.slice(r.lastIndexOf("/") + 1), type: m ? m[1] : "application/octet-stream", size: st.size, kind: m?.[0] };
+}
+
+// Bereich aus dem Range-Kopf (Videos und Ton springen damit, Safari verlangt das); null = ganze Datei, "bad" = unerfüllbar
+export function parseRange(h: string | null, size: number): [number, number] | null | "bad" {
+  const m = /^bytes=(\d*)-(\d*)$/.exec((h || "").trim());
+  if (!m || (!m[1] && !m[2])) return null;
+  let a: number, b: number;
+  if (!m[1]) { const n = Number(m[2]); if (!n) return "bad"; a = Math.max(0, size - n); b = size - 1; }
+  else { a = Number(m[1]); b = m[2] ? Math.min(Number(m[2]), size - 1) : size - 1; }
+  if (a >= size || a > b) return "bad";
+  return [a, b];
+}
+
+// Kopfzeilen der Rohauslieferung. SVG könnte Skript enthalten: eigener Sandkasten. PDFs laufen ohne Sandkasten, sonst
+// verweigert Chrome die Anzeige; die eingebettete PDF-Anzeige der Browser führt kein Skript der Seite aus.
+export function rawHeaders(f: { name: string; type: string; kind?: Kind }, download: boolean): Record<string, string> {
+  const disp = (download || !f.kind ? "attachment" : "inline") + "; filename=\"" + f.name.replace(/[^\x20-\x7e]|["\\]/g, "_") + "\"; filename*=UTF-8''" + encodeURIComponent(f.name);
+  return {
+    "content-type": f.type, "content-disposition": disp, "cache-control": "private, no-cache", "accept-ranges": "bytes",
+    "x-content-type-options": "nosniff", "referrer-policy": "no-referrer",
+    "content-security-policy": f.kind === "pdf" && !download ? "frame-ancestors 'self'" : "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'",
+  };
 }
 
 export type SaveOpts = { text: unknown; base?: unknown; eol?: unknown; create?: boolean; force?: boolean };

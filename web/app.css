@@ -1026,6 +1026,19 @@ body.loginpage { overflow: auto; min-height: 100dvh; display: grid; place-items:
 .fn b mark { background: none; color: var(--accent); font-weight: 700; }
 .fn small { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fchev { width: 18px; height: 18px; color: var(--muted); flex: none; }
+.fsrow { display: flex; align-items: center; }
+.fsrow .frow { flex: 1; min-width: 0; }
+.fsrow.on .frow { background: var(--accent-soft); }
+.fchk { flex: none; width: 40px; height: 44px; display: grid; place-items: center; color: var(--muted); }
+.fchk svg { width: 22px; height: 22px; }
+.fsrow.on .fchk { color: var(--accent); }
+.fpane.picking [data-fselmode] { color: var(--accent); }
+.fselbar { display: flex; align-items: center; gap: 8px; padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px)) 14px; border-top: 1px solid var(--line); background: var(--surface); }
+.fselbar[hidden] { display: none; }
+.fseln { flex: 1; min-width: 0; font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fselbar .btn { display: inline-flex; align-items: center; gap: 6px; }
+.fselbar .btn svg { width: 16px; height: 16px; }
+.fselbar .btn[disabled] { opacity: 0.5; }
 .fchev svg { width: 18px; height: 18px; }
 .fgit { flex: none; font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; min-width: 20px; height: 20px; padding: 0 5px; border-radius: 6px; display: grid; place-items: center; background: var(--surface-2); color: var(--muted); }
 .fgit.add { background: var(--done-soft); color: var(--done); }
@@ -1065,6 +1078,16 @@ body.loginpage { overflow: auto; min-height: 100dvh; display: grid; place-items:
 .fimg { flex: 1; min-height: 0; display: grid; place-items: center; align-content: center; gap: 10px; padding: 20px; overflow: auto; background-color: var(--surface); background-image: linear-gradient(45deg, var(--surface-2) 25%, transparent 25%, transparent 75%, var(--surface-2) 75%), linear-gradient(45deg, var(--surface-2) 25%, transparent 25%, transparent 75%, var(--surface-2) 75%); background-size: 20px 20px; background-position: 0 0, 10px 10px; }
 .fimg img { max-width: 100%; max-height: 70vh; object-fit: contain; box-shadow: var(--shadow); border-radius: 4px; }
 .fimg small { color: var(--muted); font-size: 12px; background: var(--surface); padding: 2px 8px; border-radius: 6px; }
+.fview { flex: 1; min-height: 0; display: flex; background: var(--surface-2); }
+.fpdf iframe { flex: 1; width: 100%; height: 100%; border: 0; background: #fff; }
+.fmedia { align-items: center; justify-content: center; padding: 16px; }
+.fmedia video { max-width: 100%; max-height: 100%; border-radius: 6px; background: #000; }
+.fmedia audio { width: min(100%, 520px); }
+.facts { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px calc(10px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--surface); }
+.facts .btn { display: inline-flex; align-items: center; gap: 6px; text-decoration: none; }
+.facts .btn svg { width: 16px; height: 16px; }
+.facts small { color: var(--muted); font-size: 12px; margin-left: auto; }
+.fplace + .facts { justify-content: center; }
 .fplace { flex: 1; display: grid; justify-items: center; align-content: center; gap: 6px; text-align: center; color: var(--muted); padding: 32px 20px; font-size: 14px; }
 .fplace svg { width: 38px; height: 38px; opacity: 0.7; margin-bottom: 4px; }
 .fplace b { color: var(--fg); font-size: 16px; }
