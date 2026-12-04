@@ -1411,7 +1411,7 @@
       // renderMain auch auf; ein Neuaufbau ließe die Seite nach oben springen und Eingaben in Feldern verschwinden.
       // Klicks in den Einstellungen aktualisieren ihre Elemente selbst.
       if (was === "settings" && m.querySelector(".set")) return;
-      m.innerHTML = settingsPane(); refreshPushStatus(); loadInteg(); return;
+      m.innerHTML = settingsPane(); refreshPushStatus(); loadInteg(); if (upd && !upd.docker) loadPr(); return;
     }
     if (state.tab === "jobs") { m.innerHTML = window.HerdrJobs ? window.HerdrJobs.html() : ""; return; }
     if (state.shell) {
@@ -1781,7 +1781,16 @@
     const b = $("#prBanner"), t = prBannerText();
     if (b) { b.hidden = !t; $("#prBannerText").textContent = t; app.classList.toggle("has-prbanner", !!t); }
   }
-  function loadPr() { API.get("/api/prtest").then(v => { prt = v; paintPr(); }).catch(() => { prt = null; paintPr(); }); }
+  function loadPr() { API.get("/api/prtest").then(v => { prt = v; paintPr(); prPoll(); }).catch(() => { prt = null; paintPr(); }); }
+  // Die Liste lädt beim Öffnen der Einstellungen neu. Laufen bei einem PR noch Tests, fragt sie alle 30 s nach,
+  // solange die Einstellungen offen und die Seite sichtbar ist; so wird "Testen" frei, sobald die CI grün ist.
+  let prTimer = null;
+  function prPoll() {
+    clearTimeout(prTimer); prTimer = null;
+    if (state.tab !== "settings" || document.hidden || !prt || !prt.allowed) return;
+    if (!(prt.prs || []).some(p => p.ci === "pending")) return;
+    prTimer = setTimeout(() => { prTimer = null; if (state.tab === "settings" && !document.hidden) loadPr(); }, window.HERDR_PR_POLL || 30000);
+  }
   function setUpd(v) {
     upd = v;
     if (v && v.boot && bootSeen == null) bootSeen = v.boot;
@@ -3731,7 +3740,7 @@
   const aiPlan = () => ({ claude: "dein Claude-Abo", codex: "dein ChatGPT-Abo", opencode: "deine lokale KI", openai: "deine eigene API" })[aiProv()] || "deine Hintergrund-KI";
   window.HerdrUI = { API, esc, modal: openModal, focusSel, voice: () => ("speechSynthesis" in window ? appVoice() : null), features: feat, toast, mdText, usd, aiName, aiPlan, aiProv, loadModels, catOf, normPick, pickFields, engModelName, optSelect, optPick, KIND_CHIP, rerender: () => { if (state.tab === "jobs") renderMain(); }, agent: id => byId(id), feedOf: id => feeds[id] };
   setInterval(() => { if (document.visibilityState === "visible") loadBrief(); }, 5 * 60_000);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") loadBrief(); });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { loadBrief(); if (state.tab === "settings" && upd && !upd.docker) loadPr(); } });
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
     navigator.serviceWorker.addEventListener("message", e => { if (e.data && e.data.type === "open" && e.data.pane) openAgent(e.data.pane); });
