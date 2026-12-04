@@ -1300,6 +1300,7 @@ window.I18N_EN = {
 "Worktree ließ sich nicht anlegen: ": "Could not create worktree: ",
 "Worktree ließ sich nicht entfernen: ": "Could not remove worktree: ",
 "Worktree nicht gefunden": "Worktree not found",
+"herdr nicht erreichbar": "herdr is not reachable",
 "Der Worktree ist noch belegt": "The worktree is still in use",
 "Der Worktree und sein Branch sind schon aufgeräumt": "The worktree and its branch have already been cleaned up",
 "Löschen verwirft Änderungen, bitte bestätigen": "Deleting discards changes, please confirm",

@@ -1,6 +1,8 @@
 // Register der Worktrees, die die App für parallele Agents angelegt hat. Reines Modul ohne Datei- und Git-Zugriff:
 // Laden/Speichern und die Git-Aufrufe (check, remove) kommen von außen.
 import type { Saved } from "./worktree.ts";
+import type { CostReport } from "./costs.ts";
+import { basename } from "path";
 
 export type WtEntry = {
   name: string; dir: string; branch: string; main: string; created: boolean; at: number;
@@ -64,4 +66,26 @@ export async function sweep(entries: WtEntry[], now: number,
 
 export function prune(entries: WtEntry[], now: number): WtEntry[] {
   return entries.filter(e => !e.removedAt || now - e.removedAt < KEEP_MS);
+}
+
+// Kosten: App-Worktrees zählen zum Hauptprojekt, auch entfernte (die Verläufe liegen weiter unter dem alten Ordner).
+// Sitzungen behalten ihren Ordner (Fortsetzen braucht ihn), nur der Projektname wechselt. Die Tagesliste kennt nur Namen.
+export function costsByMain(r: CostReport, entries: WtEntry[], canon: (p: string) => string = p => p): CostReport {
+  const mainFor = (cwd: string) => cwd ? mainOf(entries, canon(cwd)) : null;
+  const byName = (n: string) => { const e = entries.find(x => x.name === n); return e ? basename(e.main) : n; };
+  const byCost = <T extends { cost: number }>(a: T, b: T) => b.cost - a.cost;
+  const proj = new Map<string, CostReport["byProject"][number]>();
+  for (const x of r.byProject) {
+    const mn = mainFor(x.cwd);
+    const y = mn ? { ...x, project: basename(mn), cwd: mn } : { ...x };
+    const cur = proj.get(y.project);
+    if (cur) { cur.cost += y.cost; cur.msgs += y.msgs; if (!cur.cwd) cur.cwd = y.cwd; } else proj.set(y.project, y);
+  }
+  const byDay = r.byDay.map(d => {
+    const m = new Map<string, number>();
+    for (const t of d.top) { const k = byName(t.project); m.set(k, (m.get(k) || 0) + t.cost); }
+    return { ...d, top: [...m].map(([project, cost]) => ({ project, cost })).sort(byCost).slice(0, 3) };
+  });
+  const bySession = r.bySession.map(x => { const mn = mainFor(x.cwd); return mn ? { ...x, project: basename(mn) } : x; });
+  return { ...r, byDay, byProject: [...proj.values()].sort(byCost), bySession };
 }
