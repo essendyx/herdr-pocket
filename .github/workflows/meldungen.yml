@@ -1,0 +1,61 @@
+# Telegram-Meldungen, damit kein Agent auf GitHub warten muss:
+# rote Läufe von CI, Image und Release, dazu jeder neue PR von außen (er wird nie automatisch gemergt und
+# wartet auf eine Bewertung). Braucht die Repo-Secrets TELEGRAM_BOT_TOKEN und TELEGRAM_CHAT_ID, ohne sie still.
+# Sicherheit: pull_request_target läuft mit Secrets, deshalb hier kein Checkout und fremde Texte nur über env.
+name: Meldungen
+
+on:
+  workflow_run:
+    workflows: [CI, Image, Release]
+    types: [completed]
+  pull_request_target:
+    types: [opened, reopened]
+
+permissions: {}
+
+jobs:
+  rot:
+    name: Roter Lauf
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Telegram
+        env:
+          TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+          LAUF: ${{ github.event.workflow_run.name }}
+          ZWEIG: ${{ github.event.workflow_run.head_branch }}
+          TITEL: ${{ github.event.workflow_run.display_title }}
+          URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          [ -n "$TOKEN" ] && [ -n "$CHAT" ] || { echo "Keine Telegram-Secrets, keine Meldung."; exit 0; }
+          curl -fsS -o /dev/null "https://api.telegram.org/bot$TOKEN/sendMessage" \
+            --data-urlencode "chat_id=$CHAT" --data-urlencode "disable_web_page_preview=true" \
+            --data-urlencode "text=herdr-pocket: $LAUF rot auf $ZWEIG
+          $TITEL
+          $URL"
+
+  fremd:
+    name: PR von außen
+    if: >-
+      github.event_name == 'pull_request_target' &&
+      !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Telegram
+        env:
+          TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT: ${{ secrets.TELEGRAM_CHAT_ID }}
+          NR: ${{ github.event.pull_request.number }}
+          VON: ${{ github.event.pull_request.user.login }}
+          TITEL: ${{ github.event.pull_request.title }}
+          URL: ${{ github.event.pull_request.html_url }}
+        run: |
+          [ -n "$TOKEN" ] && [ -n "$CHAT" ] || { echo "Keine Telegram-Secrets, keine Meldung."; exit 0; }
+          curl -fsS -o /dev/null "https://api.telegram.org/bot$TOKEN/sendMessage" \
+            --data-urlencode "chat_id=$CHAT" --data-urlencode "disable_web_page_preview=true" \
+            --data-urlencode "text=herdr-pocket: neuer PR #$NR von $VON, wartet auf Bewertung
+          $TITEL
+          $URL"

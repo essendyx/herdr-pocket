@@ -1,10 +1,18 @@
-# Release auf Knopfdruck (Actions, "Release", "Run workflow") oder per: gh workflow run release.yml -f stufe=minor
-# Nimmt den aktuellen Stand von main, aber nur, wenn der Workflow CI dafür grün ist und das Image sha-<commit> in GHCR
-# liegt. Dann: Tag vX.Y.Z, GitHub Release mit automatisch erzeugten Notizen (PR-Titel seit dem letzten Release),
-# Image-Tags vX.Y.Z und latest auf dasselbe Image. Die App bietet im Kanal Releases nur solche Releases an.
+# Release automatisch nach jedem Merge auf main: Sobald der Workflow Image das Image sha-<commit> für einen Push auf main
+# gebaut hat, wird dieser Stand veröffentlicht. Die Stufe kommt aus den Labels der PRs seit dem letzten Release:
+# "release:major" oder "release:minor", sonst patch. Mehrere Merges kurz hintereinander landen in einem Release
+# (die CI auf main bricht ältere Läufe ab, dann gibt es für sie kein Image).
+# Von Hand geht es weiter (Actions, "Release", "Run workflow") oder per: gh workflow run release.yml -f stufe=minor
+# Beides nur, wenn der Workflow CI für den Stand grün ist und das Image sha-<commit> in GHCR liegt. Dann: Tag vX.Y.Z,
+# GitHub Release mit automatisch erzeugten Notizen (PR-Titel seit dem letzten Release), Image-Tags vX.Y.Z und latest
+# auf dasselbe Image. Die App bietet nur solche Releases an.
 name: Release
 
 on:
+  workflow_run:
+    workflows: [Image]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       stufe:
@@ -17,6 +25,7 @@ permissions:
   contents: write
   packages: write
   actions: read
+  pull-requests: read
 
 concurrency:
   group: release
@@ -28,11 +37,15 @@ env:
 jobs:
   release:
     name: Release
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      STUFE: ${{ inputs.stufe }}
+      REPO: ${{ github.repository }}
+      EREIGNIS: ${{ github.event_name }}
+      STUFE_HAND: ${{ inputs.stufe }}
+      SHA_IMAGE: ${{ github.event.workflow_run.head_sha }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -42,22 +55,51 @@ jobs:
       - name: Stand prüfen
         id: pruefen
         run: |
-          SHA=$(git rev-parse HEAD)
+          # Von Hand: der aktuelle Stand von main. Automatisch: genau der Stand, für den das Image gebaut wurde.
+          if [ "$EREIGNIS" = workflow_dispatch ]; then SHA=$(git rev-parse HEAD); else SHA="$SHA_IMAGE"; fi
+          auslassen() { echo "::notice::$1 Kein Release."; echo "weiter=nein" >> "$GITHUB_OUTPUT"; exit 0; }
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
+          git cat-file -e "$SHA^{commit}" || { echo "::error::Stand $SHA fehlt im Checkout."; exit 1; }
+
+          OLD=$(git tag --points-at "$SHA" -l 'v*' | head -1)
+          if [ -n "$OLD" ]; then
+            [ "$EREIGNIS" = workflow_dispatch ] && { echo "::error::Dieser Stand ist schon veröffentlicht als $OLD."; exit 1; }
+            auslassen "Dieser Stand ist schon veröffentlicht als $OLD."
+          fi
+          LETZTER=$(git tag -l 'v*' --sort=-v:refname | head -1)
+          if [ -n "$LETZTER" ] && [ "$EREIGNIS" != workflow_dispatch ]; then
+            # Nie einen Stand veröffentlichen, der älter ist als das letzte Release oder neben ihm liegt
+            git merge-base --is-ancestor "$LETZTER" "$SHA" || auslassen "$SHA enthält das letzte Release $LETZTER nicht."
+          fi
+
           # Nur der Workflow CI (push) zählt, nicht dieser Lauf und nicht der Image-Bau
-          CI=$(gh api "repos/${{ github.repository }}/actions/runs?head_sha=$SHA&event=push&per_page=50" \
+          CI=$(gh api "repos/$REPO/actions/runs?head_sha=$SHA&event=push&per_page=50" \
             --jq '[.workflow_runs[] | select(.path == ".github/workflows/ci.yml")] | sort_by(.created_at) | last | (.status // "none") + " " + (.conclusion // "")')
           echo "CI für $SHA: $CI"
           [ "$CI" = "completed success" ] || { echo "::error::CI für $SHA ist nicht grün ($CI). Erst warten, bis die Tests durch sind."; exit 1; }
           IMG=$(echo "$IMAGE" | tr 'A-Z' 'a-z'); echo "img=$IMG" >> "$GITHUB_OUTPUT"
           echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           docker buildx imagetools inspect "$IMG:sha-$SHA" >/dev/null || { echo "::error::Image $IMG:sha-$SHA fehlt noch. Erst warten, bis der Workflow Image durch ist."; exit 1; }
-          OLD=$(git tag --points-at "$SHA" -l 'v*' | head -1)
-          [ -z "$OLD" ] || { echo "::error::Dieser Stand ist schon veröffentlicht als $OLD."; exit 1; }
+
+          if [ "$EREIGNIS" = workflow_dispatch ]; then
+            STUFE="$STUFE_HAND"
+          else
+            # Stufe aus den Labels aller PRs, deren Commits seit dem letzten Release dazugekommen sind
+            BEREICH="$SHA"; [ -n "$LETZTER" ] && BEREICH="$LETZTER..$SHA"
+            LABELS=$(git rev-list "$BEREICH" | head -300 | while read -r C; do
+              gh api "repos/$REPO/commits/$C/pulls" --jq '.[].labels[].name' 2>/dev/null || true
+            done | sort -u)
+            echo "Labels seit ${LETZTER:-Anfang}: $(echo $LABELS)"
+            if echo "$LABELS" | grep -qx 'release:major'; then STUFE=major
+            elif echo "$LABELS" | grep -qx 'release:minor'; then STUFE=minor
+            else STUFE=patch; fi
+          fi
           VER=$(bun scripts/release-version.ts "$STUFE")
           echo "version=$VER" >> "$GITHUB_OUTPUT"
-          echo "Neue Version: $VER"
+          echo "weiter=ja" >> "$GITHUB_OUTPUT"
+          echo "Neue Version: $VER (Stufe $STUFE)"
       - name: Tag und Release
+        if: steps.pruefen.outputs.weiter == 'ja'
         env:
           SHA: ${{ steps.pruefen.outputs.sha }}
           VER: ${{ steps.pruefen.outputs.version }}
@@ -68,6 +110,7 @@ jobs:
           git push origin "$VER"
           gh release create "$VER" --verify-tag --title "$VER" --generate-notes
       - name: Image-Tags
+        if: steps.pruefen.outputs.weiter == 'ja'
         env:
           SHA: ${{ steps.pruefen.outputs.sha }}
           VER: ${{ steps.pruefen.outputs.version }}
