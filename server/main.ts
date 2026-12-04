@@ -49,7 +49,7 @@ import { browserHealth, subPath, proxyHttp, isUpgrade, protocolsOf, targetUrl, o
 import { PushHub, setupVapid, shouldNotify, pushPayload as basePayload, waitingCount } from "./push.ts";
 import { addWorktree, dropWorktree, WorktreeError } from "./worktree.ts";
 import { handoffCommand } from "./handoff.ts";
-import { listDir, searchFiles, readFile, rawImage, saveFile, rootOf, dropFileCache, FileError } from "./files.ts";
+import { listDir, searchFiles, readFile, rawFile, rawHeaders, parseRange, saveFile, rootOf, dropFileCache, FileError } from "./files.ts";
 import { gitInfo, fileDiff, push as gitPush, commit as gitCommit, discard as gitDiscard, GitError, type Exec } from "./git.ts";
 import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
 import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, previewCookie, proxyPreview, upstreamOf, type Preview } from "./preview.ts";
@@ -1441,7 +1441,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     activity.add({ s: "commit", pane: a.id, project: a.project, w: LABEL.commit, d: subject.slice(0, 200) });
     return json({ ok: true, subject });
   }
-  // Dateien im Agent-Ordner (Tab Dateien): Ordner, Suche nach Namen, Lesen, Bild ansehen, Speichern
+  // Dateien im Agent-Ordner (Tab Dateien): Ordner, Suche nach Namen, Lesen, ansehen oder herunterladen, Speichern
   if ((r = m(/^\/api\/agents\/([^/]+)\/fs\/(list|search|read|raw|save)$/))) {
     const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
     const op = r[2], q = url.searchParams;
@@ -1450,9 +1450,15 @@ async function route(req: Request, url: URL): Promise<Response> {
       if (req.method === "GET" && op === "list") return json(listDir(root, q.get("path") || ""));
       if (req.method === "GET" && op === "search") return json(await searchFiles(root, q.get("q") || "", exec));
       if (req.method === "GET" && op === "read") return json(readFile(root, q.get("path") || ""));
-      if (req.method === "GET" && op === "raw") {
-        const f = rawImage(root, q.get("path") || "");
-        return new Response(Bun.file(f.path), { headers: { "content-type": f.type, "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": "sandbox; default-src 'none'" } });
+      if ((req.method === "GET" || req.method === "HEAD") && op === "raw") {
+        const f = rawFile(root, q.get("path") || "");
+        const h = rawHeaders(f, q.get("dl") === "1");
+        const rg = parseRange(req.headers.get("range"), f.size);
+        if (rg === "bad") return new Response(null, { status: 416, headers: { ...h, "content-range": "bytes */" + f.size } });
+        const [a, b] = rg || [0, f.size - 1];
+        const head = { ...h, "content-length": String(Math.max(0, b - a + 1)), ...(rg ? { "content-range": `bytes ${a}-${b}/${f.size}` } : {}) };
+        const data = req.method === "HEAD" || f.size === 0 ? null : rg ? Bun.file(f.path).slice(a, b + 1) : Bun.file(f.path);
+        return new Response(data, { status: rg ? 206 : 200, headers: head });
       }
       if (req.method === "POST" && op === "save") {
         const b = await body();

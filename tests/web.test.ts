@@ -172,9 +172,10 @@ let FSF: Record<string, any> = {};
 let fsConflict = false, fsSaves = 0;
 function fsReset() {
   FSL = { "": [{ name: "src", type: "dir", size: 0, mtime: Date.now() }, { name: "README.md", type: "file", size: 12, mtime: Date.now() - 60_000 }, { name: "neu.md", type: "file", size: 3, mtime: Date.now() }],
-    "src": [{ name: "a.ts", type: "file", size: 20, mtime: Date.now() }, { name: "bild.png", type: "file", size: 2048, mtime: Date.now() }] };
+    "src": [{ name: "a.ts", type: "file", size: 20, mtime: Date.now() }, { name: "bild.png", type: "file", size: 2048, mtime: Date.now() }, { name: "plan.pdf", type: "file", size: 4096, mtime: Date.now() }] };
   FSF = { "README.md": { text: "# Hallo\n", hash: "h1", writable: true, eol: "lf" }, "src/a.ts": { text: "const a = 1;\nif (a) {\n  run();\n}\n", hash: "ha", writable: true, eol: "lf" },
-    "src/bild.png": { image: true, binary: true, hash: "hb", writable: true } };
+    "src/bild.png": { image: true, binary: true, kind: "image", hash: "hb", writable: true },
+    "src/plan.pdf": { binary: true, kind: "pdf", hash: "hp", size: 4096, writable: true } };
   fsConflict = false; fsSaves = 0;
 }
 fsReset();
@@ -5199,7 +5200,7 @@ test("Dateien: vierter Tab, Ordner durchblättern, Git-Markierung, Datei öffnen
   expect(d.querySelector('[data-fdir="src"] .fgit.dot')).not.toBeNull();
   (d.querySelector('[data-fdir="src"]') as any).click();
   await tick(60);
-  expect(rowNames(d)).toEqual(["a.ts", "bild.png"]);
+  expect(rowNames(d)).toEqual(["a.ts", "bild.png", "plan.pdf"]);
   expect(d.querySelector(".fcrumbs")!.textContent).toBe("idlegame/src");
   expect(d.querySelector('[data-fopen="src/a.ts"] .fgit')!.textContent).toBe("M");
   (d.querySelector('[data-fopen="src/a.ts"]') as any).click();
@@ -5216,6 +5217,17 @@ test("Dateien: vierter Tab, Ordner durchblättern, Git-Markierung, Datei öffnen
   (d.querySelector('[data-fopen="src/bild.png"]') as any).click();
   await tick(60);
   expect(d.querySelector(".fimg img")!.getAttribute("src")).toContain("/api/agents/w1%3Ap2/fs/raw?path=src%2Fbild.png");
+  expect(d.querySelector("textarea.fcode")).toBeNull();
+  // PDF: eingebettet, dazu im neuen Tab öffnen und herunterladen
+  (d.querySelector("[data-fclose]") as any).click();
+  await tick(30);
+  (d.querySelector('[data-fopen="src/plan.pdf"]') as any).click();
+  await tick(60);
+  expect(d.querySelector(".fpdf iframe")!.getAttribute("src")).toBe("/api/agents/w1%3Ap2/fs/raw?path=src%2Fplan.pdf&h=hp");
+  const links = [...d.querySelectorAll(".facts a")] as any[];
+  expect(links.map(l => l.getAttribute("href"))).toEqual(["/api/agents/w1%3Ap2/fs/raw?path=src%2Fplan.pdf&h=hp", "/api/agents/w1%3Ap2/fs/raw?path=src%2Fplan.pdf&dl=1"]);
+  expect(links[0].getAttribute("target")).toBe("_blank");
+  expect(links[1].getAttribute("download")).toBe("plan.pdf");
   expect(d.querySelector("textarea.fcode")).toBeNull();
   await w.happyDOM.abort(); w.close();
 });

@@ -29,9 +29,14 @@
     more: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
     up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m6 15 6-6 6 6"/></svg>',
     down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>',
+    pdf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 16.5h4"/></svg>',
+    media: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M10 11.5v6l5-3z"/></svg>',
+    ext: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>',
+    dl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
   };
   const CODE_EXT = /\.(m?[jt]sx?|c?js|json5?|py|rb|go|rs|java|kt|swift|c|h|cc|cpp|hpp|cs|php|sh|bash|zsh|fish|ps1|lua|sql|ya?ml|toml|ini|conf|cfg|env|xml|html?|css|scss|less|vue|svelte|astro|dart|ex|exs|erl|hs|ml|scala|r|pl|nix|tf|gradle|lock|dockerfile|makefile)$/i;
   const IMG_EXT = /\.(png|jpe?g|gif|webp|avif|bmp|ico)$/i;
+  const MEDIA_EXT = /\.(mp4|m4v|webm|mov|ogv|mp3|m4a|aac|wav|ogg|oga|opus|flac)$/i;
 
   const st = id => S[id] || (S[id] = { dir: "", lists: {}, q: "", hits: null, open: null, checkAt: 0 });
   const agentOf = id => U().agent(id);
@@ -41,6 +46,8 @@
   const fsUrl = (id, op, q) => "/api/agents/" + enc(id) + "/fs/" + op + (q ? "?" + q : "");
   const coarse = () => !!(window.matchMedia && matchMedia("(pointer: coarse)").matches);
   const norm = s => String(s).replace(/\r\n?/g, "\n");
+  // Rohe Datei: zum Ansehen (Prüfsumme im Link, damit eine geänderte Datei neu lädt) oder zum Herunterladen
+  const rawUrl = (id, o, dl) => fsUrl(id, "raw", "path=" + enc(o.path) + (dl ? "&dl=1" : "&h=" + enc((o.view && (o.view.hash || o.view.mtime)) || "")));
   function size(n) {
     if (n < 1024) return T("{n} B", { n });
     if (n < 1024 * 1024) return I18N.num(n / 1024, { maximumFractionDigits: 1 }) + " KB";
@@ -255,7 +262,7 @@
     });
     return h;
   }
-  function fileIcon(name) { return IMG_EXT.test(name) ? ICON.img : CODE_EXT.test(name) || /^(Dockerfile|Makefile)$/.test(name) ? ICON.code : ICON.file; }
+  function fileIcon(name) { return IMG_EXT.test(name) ? ICON.img : /\.pdf$/i.test(name) ? ICON.pdf : MEDIA_EXT.test(name) ? ICON.media : CODE_EXT.test(name) || /^(Dockerfile|Makefile)$/.test(name) ? ICON.code : ICON.file; }
   function hl(name, q) {
     const i = name.toLowerCase().indexOf(q.toLowerCase().split(/\s+/).filter(Boolean)[0] || "\0");
     if (i < 0 || !q) return esc(name);
@@ -341,11 +348,18 @@
       fe.innerHTML = head + '<span class="fgrow"></span></div>' + (o.error ? '<div class="hint fpad" data-noi18n>' + esc(T(o.error)) + '</div>' : '<div class="loading">Lade …</div>');
       return;
     }
-    const v = o.view, text = v.text != null;
+    const v = o.view, text = v.text != null, kind = v.kind || (v.image ? "image" : "");
+    const src = esc(rawUrl(id, o)), dl = esc(rawUrl(id, o, true));
+    // Öffnen im eigenen Tab (dort zeigt auch ein Handy ohne eingebettete PDF-Anzeige die Datei) und Herunterladen
+    const acts = (open) => '<div class="facts">' + (open ? '<a class="btn" href="' + src + '" target="_blank" rel="noopener">' + ICON.ext + '<span>' + esc(T("Im neuen Tab öffnen")) + '</span></a>' : "") +
+      '<a class="btn" href="' + dl + '" download="' + esc(name) + '">' + ICON.dl + '<span>' + esc(T("Herunterladen")) + '</span></a><small data-noi18n>' + esc(size(v.size)) + '</small></div>';
     let body;
-    if (v.image) body = '<div class="fimg"><img alt="' + esc(name) + '" src="' + esc(fsUrl(id, "raw", "path=" + enc(o.path) + "&h=" + enc(v.hash || v.mtime))) + '"><small data-noi18n>' + esc(size(v.size)) + '</small></div>';
-    else if (v.tooLarge) body = '<div class="fplace">' + ICON.file + '<b>Zu groß zum Bearbeiten</b><span>' + esc(T("{größe}, bearbeiten geht bis 2 MB.", { "größe": size(v.size) })) + '</span></div>';
-    else if (!text) body = '<div class="fplace">' + ICON.file + '<b>Binärdatei</b><span>' + esc(T("{größe}, kein Text in UTF-8. Ansehen und bearbeiten geht hier nicht.", { "größe": size(v.size) })) + '</span></div>';
+    if (kind === "image") body = '<div class="fimg"><img alt="' + esc(name) + '" src="' + src + '"><small data-noi18n>' + esc(size(v.size)) + '</small></div>';
+    else if (kind === "pdf") body = '<div class="fview fpdf"><iframe src="' + src + '" title="' + esc(name) + '" data-noi18n></iframe></div>' + acts(true);
+    else if (kind === "video") body = '<div class="fview fmedia"><video src="' + src + '" controls playsinline preload="metadata"></video></div>' + acts(false);
+    else if (kind === "audio") body = '<div class="fview fmedia"><audio src="' + src + '" controls preload="metadata"></audio></div>' + acts(false);
+    else if (v.tooLarge) body = '<div class="fplace">' + ICON.file + '<b>Zu groß zum Bearbeiten</b><span>' + esc(T("{größe}, bearbeiten geht bis 2 MB.", { "größe": size(v.size) })) + '</span></div>' + acts(false);
+    else if (!text) body = '<div class="fplace">' + ICON.file + '<b>Binärdatei</b><span>' + esc(T("{größe}, kein Text in UTF-8. Bearbeiten geht hier nicht.", { "größe": size(v.size) })) + '</span></div>' + acts(false);
     else body = '<div class="fbody' + (o.wrap ? " wrap" : "") + '"><pre class="fgutter" aria-hidden="true"></pre>' +
         '<textarea class="fcode" data-fcode spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="' + (o.wrap ? "soft" : "off") + '"' + (v.writable ? "" : " readonly") + ' aria-label="' + esc(T("Inhalt von {datei}", { datei: name })) + '"></textarea></div>';
     fe.innerHTML = head +
@@ -530,9 +544,16 @@
       ...(text ? [{ l: o.wrap ? "Zeilen nicht umbrechen" : "Lange Zeilen umbrechen", act: () => setWrap(id, !o.wrap) }] : []),
       { l: "Im Chat ansprechen", act: () => U().comment(o.path) },
       { l: "Pfad kopieren", act: () => U().copy(o.path, "Pfad kopiert") },
+      ...(o.view ? [{ l: "Herunterladen", act: () => download(id, o) }] : []),
       ...(text ? [{ l: o.dirty ? "Neu laden, Änderungen verwerfen" : "Neu laden", kind: o.dirty ? "danger" : undefined, act: () => { draftDrop(id, o.path); openFile(id, o.path, true); } }] : []),
       { l: "Schließen", act: () => closeFile(id) },
       { l: "Abbrechen" }]);
+  }
+
+  function download(id, o) {
+    const a = document.createElement("a");
+    a.href = rawUrl(id, o, true); a.download = baseName(o.path); a.rel = "noopener";
+    document.body.appendChild(a); a.click(); a.remove();
   }
 
   function newFileSheet(id) {
