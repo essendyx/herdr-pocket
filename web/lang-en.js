@@ -1298,6 +1298,7 @@ window.I18N_EN = {
 "Woche": "Week",
 "Wochenlimit": "Weekly limit",
 "Worktree ließ sich nicht anlegen: ": "Could not create worktree: ",
+"Worktree ließ sich nicht entfernen: ": "Could not remove worktree: ",
 "Wusste ich schon": "Already knew that",
 "Wähle links einen Agent.": "Choose an agent on the left.",
 "Wählt aus": "Choosing",

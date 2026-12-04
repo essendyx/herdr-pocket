@@ -1,8 +1,8 @@
 import { test, expect } from "bun:test";
-import { mkdtempSync, writeFileSync, rmSync, existsSync, mkdirSync } from "fs";
+import { mkdtempSync, writeFileSync, rmSync, existsSync, mkdirSync, readFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { addWorktree, dropWorktree, WorktreeError } from "../server/worktree.ts";
+import { addWorktree, dropWorktree, baseRef, copyIncluded, checkSaved, removeWorktree, WorktreeError } from "../server/worktree.ts";
 import type { Exec } from "../server/git.ts";
 
 const realExec: Exec = async (cmd, o = {}) => {
@@ -84,5 +84,187 @@ test("dropWorktree: frisch angelegten Worktree samt neuem Branch wieder entferne
     await dropWorktree(realExec, repo, r2);
     expect((await g("show-ref", "--verify", "--quiet", "refs/heads/bleibt")).code).toBe(0);
     expect((await addWorktree(realExec, repo, root, "feat/x")).created).toBe(true);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+// Repo mit bare origin, main gepusht, origin/HEAD gesetzt
+async function withOrigin() {
+  const s = await setup();
+  const origin = join(s.root, "origin.git");
+  await realExec(["git", "init", "-q", "--bare", "-b", "main", origin]);
+  await s.g("remote", "add", "origin", origin);
+  await s.g("push", "-q", "-u", "origin", "main");
+  await s.g("remote", "set-head", "origin", "main");
+  return { ...s, origin };
+}
+const gitIn = (dir: string, ...a: string[]) => realExec(["git", "-C", dir, "-c", "user.name=T", "-c", "user.email=t@x", ...a]);
+const sha = async (dir: string, ref = "HEAD") => (await gitIn(dir, "rev-parse", ref)).out.trim();
+// gh antwortet der Test, alles andere geht an git
+const ghExec = (answer: string | null): Exec => async (cmd, o) => {
+  if (cmd[0] === "gh") return answer === null ? { code: 127, out: "", err: "gh: not found" } : { code: 0, out: answer, err: "" };
+  return realExec(cmd, o);
+};
+
+test("addWorktree: neuer Branch startet von origin/main, nicht vom ausgecheckten Feature-Branch", async () => {
+  const { root, repo, g } = await withOrigin();
+  try {
+    await g("checkout", "-q", "-b", "feat/a"); writeFileSync(join(repo, "f.txt"), "f\n"); await g("add", "."); await g("commit", "-q", "-m", "Feat");
+    const feat = await sha(repo);
+    const r = await addWorktree(realExec, repo, root, "agent/x");
+    expect(await sha(r.dir)).toBe(await sha(repo, "origin/main"));
+    expect((await gitIn(r.dir, "merge-base", "--is-ancestor", feat, "HEAD")).code).not.toBe(0);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("addWorktree: holt vorher den neuesten Stand", async () => {
+  const { root, repo, origin } = await withOrigin();
+  try {
+    const klon = join(root, "klon2");
+    await realExec(["git", "clone", "-q", origin, klon]);
+    writeFileSync(join(klon, "neu.txt"), "neu\n"); await gitIn(klon, "add", "."); await gitIn(klon, "commit", "-q", "-m", "Neu"); await gitIn(klon, "push", "-q", "origin", "main");
+    const r = await addWorktree(realExec, repo, root, "agent/y");
+    expect(existsSync(join(r.dir, "neu.txt"))).toBe(true);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("baseRef ohne Remote", async () => {
+  const { root, repo, g } = await setup();
+  try {
+    await g("checkout", "-q", "-b", "feat/a");
+    expect(await baseRef(realExec, repo)).toBe("main");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+  const m = mkdtempSync(join(tmpdir(), "herdr-wt-"));
+  try {
+    const rp = join(m, "app"); mkdirSync(rp);
+    const h = (...a: string[]) => gitIn(rp, ...a);
+    await h("init", "-q", "-b", "master"); writeFileSync(join(rp, "a"), "a"); await h("add", "."); await h("commit", "-q", "-m", "x");
+    expect(await baseRef(realExec, rp)).toBe("master");
+  } finally { rmSync(m, { recursive: true, force: true }); }
+});
+
+async function copySetup() {
+  const s = await setup();
+  writeFileSync(join(s.repo, ".gitignore"), ".env*\nsecrets/\nnode_modules/\n");
+  await s.g("add", "."); await s.g("commit", "-q", "-m", "ignore");
+  for (const f of [".env", ".env.local", "secrets/key.txt", "node_modules/x/i.js", "sub/.env"]) {
+    mkdirSync(join(s.repo, f, ".."), { recursive: true }); writeFileSync(join(s.repo, f), "geheim\n");
+  }
+  writeFileSync(join(s.repo, ".worktreeinclude"), "secrets/\n");
+  const wt = await addWorktree(realExec, s.repo, s.root, "agent/c");
+  return { ...s, wt };
+}
+
+test("copyIncluded kopiert .env und Muster aus .worktreeinclude, aber nichts Getracktes", async () => {
+  const { root, repo, wt } = await copySetup();
+  try {
+    const got = await copyIncluded(realExec, repo, wt.dir);
+    expect([...got].sort()).toEqual([".env", ".env.local", "secrets/key.txt"]);
+    expect(existsSync(join(wt.dir, "secrets/key.txt"))).toBe(true);
+    expect(existsSync(join(wt.dir, "node_modules"))).toBe(false);
+    expect(existsSync(join(wt.dir, "sub/.env"))).toBe(false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("copyIncluded überschreibt nichts", async () => {
+  const { root, repo, wt } = await copySetup();
+  try {
+    writeFileSync(join(wt.dir, ".env"), "alt");
+    const got = await copyIncluded(realExec, repo, wt.dir);
+    expect(got).not.toContain(".env");
+    expect(readFileSync(join(wt.dir, ".env"), "utf8")).toBe("alt");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+async function savedSetup() {
+  const s = await withOrigin();
+  writeFileSync(join(s.repo, ".gitignore"), ".env*\nnode_modules/\n");
+  await s.g("add", "."); await s.g("commit", "-q", "-m", "ignore"); await s.g("push", "-q", "origin", "main");
+  const wt = await addWorktree(realExec, s.repo, s.root, "agent/s");
+  return { ...s, wt };
+}
+const commitIn = async (dir: string, n = 1) => { for (let i = 0; i < n; i++) { writeFileSync(join(dir, "c" + i + ".txt"), "c" + Math.random()); await gitIn(dir, "add", "."); await gitIn(dir, "commit", "-q", "-m", "C" + i); } };
+
+test("checkSaved: geänderte Datei", async () => {
+  const { root, wt } = await savedSetup();
+  try {
+    writeFileSync(join(wt.dir, "n1.txt"), "1");
+    const a = await checkSaved(ghExec("[]"), wt.dir, wt.branch);
+    expect(a.saved).toBe(false); expect(a.reason).toBe("1 Datei geändert");
+    writeFileSync(join(wt.dir, "n2.txt"), "2"); writeFileSync(join(wt.dir, "n3.txt"), "3");
+    expect((await checkSaved(ghExec("[]"), wt.dir, wt.branch)).reason).toBe("3 Dateien geändert");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("checkSaved: nur ignorierte Dateien", async () => {
+  const { root, wt } = await savedSetup();
+  try {
+    writeFileSync(join(wt.dir, ".env"), "x"); mkdirSync(join(wt.dir, "node_modules")); writeFileSync(join(wt.dir, "node_modules/i.js"), "x");
+    expect(await checkSaved(ghExec("[]"), wt.dir, wt.branch)).toEqual({ saved: true, ownCommits: 0, reason: null });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("checkSaved: Commit gepusht", async () => {
+  const { root, wt } = await savedSetup();
+  try {
+    await commitIn(wt.dir); await gitIn(wt.dir, "push", "-q", "-u", "origin", wt.branch);
+    const r = await checkSaved(ghExec("[]"), wt.dir, wt.branch);
+    expect(r.saved).toBe(true); expect(r.ownCommits).toBe(1);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("checkSaved: Commit nicht gepusht, gh ohne Treffer", async () => {
+  const { root, wt } = await savedSetup();
+  try {
+    await commitIn(wt.dir);
+    expect(await checkSaved(ghExec("[]"), wt.dir, wt.branch)).toEqual({ saved: false, ownCommits: 1, reason: "1 Commit nicht gepusht" });
+    await commitIn(wt.dir);
+    expect((await checkSaved(ghExec("[]"), wt.dir, wt.branch)).reason).toBe("2 Commits nicht gepusht");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("checkSaved: squash-gemergt", async () => {
+  const { root, wt } = await savedSetup();
+  try {
+    await commitIn(wt.dir); await gitIn(wt.dir, "push", "-q", "-u", "origin", wt.branch);
+    await gitIn(wt.dir, "push", "-q", "origin", "--delete", wt.branch);
+    const head = await sha(wt.dir);
+    const r = await checkSaved(ghExec(JSON.stringify([{ headRefOid: head }])), wt.dir, wt.branch);
+    expect(r.saved).toBe(true);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("checkSaved: nach dem Merge weiter committet", async () => {
+  const { root, wt } = await savedSetup();
+  try {
+    await commitIn(wt.dir); const alt = await sha(wt.dir); await commitIn(wt.dir);
+    expect((await checkSaved(ghExec(JSON.stringify([{ headRefOid: alt }])), wt.dir, wt.branch)).saved).toBe(false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("checkSaved: gh fehlt", async () => {
+  const { root, wt } = await savedSetup();
+  try {
+    await commitIn(wt.dir);
+    const r = await checkSaved(ghExec(null), wt.dir, wt.branch);
+    expect(r.saved).toBe(false); expect(r.reason).toBe("1 Commit nicht gepusht");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("removeWorktree: ohne eigene Commits und created löscht Ordner und Branch", async () => {
+  const { root, repo, g, wt } = await savedSetup();
+  try {
+    await removeWorktree(realExec, repo, wt, 0);
+    expect(existsSync(wt.dir)).toBe(false);
+    expect((await g("show-ref", "--verify", "--quiet", "refs/heads/" + wt.branch)).code).not.toBe(0);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("removeWorktree: mit gepushten Commits bleibt der Branch", async () => {
+  const { root, repo, g, wt } = await savedSetup();
+  try {
+    await commitIn(wt.dir);
+    await removeWorktree(realExec, repo, wt, 1);
+    expect(existsSync(wt.dir)).toBe(false);
+    expect((await g("show-ref", "--verify", "--quiet", "refs/heads/" + wt.branch)).code).toBe(0);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
