@@ -6,9 +6,7 @@ import { diagnose, render as renderCheck } from "./doctor.ts";
 import { ensureAgentToken, agentAuthOk, NotifyLimit } from "./agentapi.ts";
 import { parseTip, tipInfo, tipStoreFile } from "./tip.ts";
 import { createProject, ProjectError } from "./projects.ts";
-import { faviconSvg, versionPage } from "./assets.ts";
-import { readWebFile, webFileResponse, textResponse, PackCache } from "./static.ts";
-import { AppIcons, IconError, iconLetter, manifestFor, pngToIco, ICON_SIZES, type IconSize } from "./appicon.ts";
+import { AppIcons, IconError, iconLetter, ICON_SIZES, type IconSize } from "./appicon.ts";
 import { statSync, statfsSync, mkdirSync, readFileSync, readdirSync, existsSync, realpathSync } from "fs";
 import { homedir } from "os";
 import { join, extname, normalize, basename } from "path";
@@ -24,13 +22,21 @@ import { nextTip, answerTip } from "./agenttips.ts";
 import { describeDrop, matchSent, pruneDismissed } from "./dropped.ts";
 import { sessionUsage } from "./cost.ts";
 import { accessVerifier } from "./auth.ts";
-import { allowedHosts, hostOk, originOk, pageHeaders, checkCsrf as csrfOk, clientIp, behindTunnel, shareOk } from "./security.ts";
+import { allowedHosts, hostOk, originOk, checkCsrf as csrfOk, clientIp, behindTunnel, shareOk } from "./security.ts";
 import { loadConfig, ConfigError } from "./config.ts";
 import { imagePath, imageName } from "./images.ts";
 import { MAX_UPLOAD, saveUpload, uploadPath } from "./uploads.ts";
 import { cleanOld, usage as storageUsage } from "./cleanup.ts";
 import { JobStore, JobError, sendTelegram, runMessage, optimizePrompt, type Spawn } from "./jobs.ts";
 import { matchRoute } from "./route.ts";
+import { json, fail } from "./http.ts";
+import { gitRoutes } from "./routes/git.ts";
+import { fileRoutes } from "./routes/files.ts";
+import { previewRoutes } from "./routes/preview.ts";
+import { setupRoutes } from "./routes/setup.ts";
+import { webRoutes } from "./routes/web.ts";
+import { agentApiRoutes } from "./routes/agentapi.ts";
+import { pushRoutes } from "./routes/push.ts";
 import { IntegError, telegramOf, telegramView, saveTelegram, telegramToken, telegramGroups, saveTelegramGroup, removeTelegramGroup, telegramChatTitle, TG_CHAT_RE, ttsOf, ttsView, saveTts, talkModel, talkEngine, speech } from "./integ.ts";
 import { Talk, startClaude, systemPrompt, feedSince, tasksToForward } from "./talk.ts";
 import { loadSmtp, saveSmtp, smtpPass, sendMail, MailError } from "./mail.ts";
@@ -51,11 +57,9 @@ import { PushHub, setupVapid, shouldNotify, pushPayload as basePayload, waitingC
 import { addWorktree, dropWorktree, copyIncluded, checkSaved, removeWorktree, forgetWorktree, WorktreeError } from "./worktree.ts";
 import { ownerOf, mainOf, usedDirs, markFree, sweep, prune, costsByMain, type WtEntry } from "./wtstore.ts";
 import { handoffCommand } from "./handoff.ts";
-import { listDir, searchFiles, readFile, rawFile, rawHeaders, parseRange, saveFile, rootOf, dropFileCache, FileError } from "./files.ts";
-import { collectZip, zipStream, zipName } from "./zip.ts";
-import { gitInfo, fileDiff, push as gitPush, commit as gitCommit, discard as gitDiscard, GitError, SAFE, type Exec } from "./git.ts";
+import { GitError, SAFE, type Exec } from "./git.ts";
 import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
-import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, previewCookie, proxyPreview, upstreamOf, type Preview } from "./preview.ts";
+import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, proxyPreview, upstreamOf, type Preview } from "./preview.ts";
 import { activitySince, commitsSince, briefSince, summarize, summaryKey, cachedSummary, mapLimit, type BriefItem, type BriefSource } from "./brief.ts";
 import { searchTranscripts, SearchError } from "./search.ts";
 import { runCmd } from "./proc.ts";
@@ -78,9 +82,9 @@ import { checkReleaseImage, checkReleaseGit, channelFor } from "./release.ts";
 import { appState, checkPrUpdate, canTestPrs, listPrs, switchPr, leavePr, guardReady, unitOf, markHealthy, takeRollback, readMarker, worktreeLock, viewState, isHealthy, aliveFromThisBoot, switchGate, HEALTHY_AFTER, PR_CHANGED, type AppState } from "./prtest.ts";
 import { dockerMode, checkImageUpdate, applyImageUpdate, restartAgents, syncBusy } from "./dockerops.ts";
 import { ctlRequest, ctlAvailable, ctlFailure } from "./ctlclient.ts";
-import { BrowserPower, PowerError } from "./browserpower.ts";
-import { Accounts, AccountError, ACCOUNT_PROVIDERS, type AccountProvider } from "./accounts.ts";
-import { setupSteps, setupDone, markSetupDone, shouldShow } from "./setup.ts";
+import { BrowserPower } from "./browserpower.ts";
+import { Accounts } from "./accounts.ts";
+import { setupSteps, setupDone, shouldShow } from "./setup.ts";
 import { loadFeatures, saveFeatures, availability, answersState, setAnswers, usageState, setUsage, tipsState, setTips } from "./features.ts";
 
 const HOST = process.env.HOST || "127.0.0.1";
@@ -847,15 +851,13 @@ async function briefItems(): Promise<{ since: number; items: BriefItem[] }> {
   return { since, items: items.filter((x): x is BriefItem => !!x).sort((a, b) => b.lastAt - a.lastAt) };
 }
 
-const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff" } });
-// Cloudflare ersetzt 502 und 504 vom Ursprung durch eine eigene HTML-Seite, dann sähe die App nur „Server nicht erreichbar“.
-// Fehler eines Dienstes hinter der App (KI, Telegram, herdr) deshalb als 424 bzw. 503 melden, damit die Meldung ankommt.
-const fail = (status: number, error: string) => json({ error }, status === 502 ? 424 : status === 504 ? 503 : status);
 const agentOf = (pane: string) => poller.snapshot.agents.find(a => a.id === pane);
-const MIME: Record<string, string> = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".webmanifest": "application/manifest+json", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon", ".json": "application/json", ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8" };
 
-// Einmal-Links für ZIP-Downloads: Ticket -> Agent und Auswahl, zehn Minuten gültig
-const zipTickets = new Map<string, { at: number; agent: string; paths: string[] }>();
+// Routen nach Bereichen (server/routes/)
+const gitApi = gitRoutes({ agentOf, exec, activity, features: () => FEATURES });
+const filesApi = fileRoutes({ agentOf, exec, activity });
+const previewApi = previewRoutes({ previewOrigin: PREVIEW_ORIGIN, origin: ORIGIN, gate: PV_GATE });
+const setupApi = setupRoutes({ stateDir: STATE_DIR, setupView, browserView, power, accounts });
 async function route(req: Request, url: URL): Promise<Response> {
   const p = url.pathname;
   const m = (re: RegExp) => matchRoute(p, re);
@@ -1342,33 +1344,7 @@ async function route(req: Request, url: URL): Promise<Response> {
       }
     }
   }
-  // Einrichtungsassistent: Stand der Konten, Anmeldung über die CLIs, „fertig“ merkt sich der Server
-  if (req.method === "GET" && p === "/api/setup") return json(await setupView());
-  if (req.method === "POST" && p === "/api/setup/done") { markSetupDone(STATE_DIR); return json({ ok: true }); }
-  if (req.method === "GET" && p === "/api/browser/power") return json(await browserView());
-  if (req.method === "POST" && p === "/api/browser/power") {
-    const v = await browserView();
-    if (!power || !v.available) return fail(409, v.reason || "Nicht verfügbar");
-    if (!v.ctl) return fail(503, "Der Steuerdienst ctl läuft nicht");
-    const b = await body();
-    if (typeof b?.on !== "boolean") return fail(400, "on fehlt");
-    try { power.start(b.on); } catch (e) { if (e instanceof PowerError) return fail(e.status, e.message); throw e; }
-    return json(await browserView());
-  }
-  const lm = p.match(/^\/api\/setup\/login\/([a-z]+)(\/code)?$/);
-  if (lm) {
-    const prov = lm[1] as AccountProvider;
-    if (!ACCOUNT_PROVIDERS.includes(prov)) return fail(404, "Unbekanntes Konto");
-    try {
-      if (!lm[2] && req.method === "POST") return json(await accounts.start(prov));
-      if (!lm[2] && req.method === "GET") return json(accounts.view(prov));
-      if (!lm[2] && req.method === "DELETE") { accounts.cancel(prov); return json(accounts.view(prov)); }
-      if (lm[2] && req.method === "POST") { const b = await body(); return json(await accounts.submitCode(prov, typeof b?.code === "string" ? b.code : "")); }
-    } catch (e) {
-      if (e instanceof AccountError) return fail(e.status, e.message);
-      throw e;
-    }
-  }
+  { const res = await setupApi(req, url); if (res) return res; }
   // Funktionen an- und abschalten (wie install.sh): features.json, dazu Antwortknöpfe und Abo-Anzeige in Claudes Einstellungen
   if (req.method === "GET" && p === "/api/settings/features") return json(featureView());
   // E-Mail per SMTP: Server, Absender, Benutzer; das Passwort wird nie zurückgegeben
@@ -1559,98 +1535,9 @@ async function route(req: Request, url: URL): Promise<Response> {
     }
     return json({ pane, worktree });
   }
-  // Git-Stand des Agent-Ordners, Diff einer Datei, Push
-  if (req.method === "GET" && (r = m(/^\/api\/agents\/([^/]+)\/git$/))) {
-    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
-    return json(await gitInfo(exec, homeOf(a)!, FEATURES.gh && url.searchParams.get("pr") !== "0"));
-  }
-  if (req.method === "GET" && (r = m(/^\/api\/agents\/([^/]+)\/git\/diff$/))) {
-    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
-    return json(await fileDiff(exec, homeOf(a)!, url.searchParams.get("path") || ""));
-  }
-  if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/git\/push$/))) {
-    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
-    const out = await gitPush(exec, homeOf(a)!);
-    activity.add({ s: "push", pane: a.id, project: a.project, w: LABEL.push, d: out.split("\n")[0] || a.title });
-    return json({ ok: true, out });
-  }
-  if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/git\/discard$/))) {
-    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
-    const b = await body();
-    await gitDiscard(exec, homeOf(a)!, String(b.path || ""));
-    activity.add({ s: "commit", pane: a.id, project: a.project, w: LABEL.discard, d: String(b.path || "").slice(0, 200) });
-    return json({ ok: true });
-  }
-  if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/git\/commit$/))) {
-    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
-    const b = await req.json().catch(() => ({}));
-    const paths = Array.isArray(b.paths) ? b.paths.filter((x: unknown) => typeof x === "string").slice(0, 500) : undefined;
-    const subject = await gitCommit(exec, homeOf(a)!, String(b.message || ""), paths);
-    activity.add({ s: "commit", pane: a.id, project: a.project, w: LABEL.commit, d: subject.slice(0, 200) });
-    return json({ ok: true, subject });
-  }
-  // Dateien im Agent-Ordner (Tab Dateien): Ordner, Suche nach Namen, Lesen, ansehen oder herunterladen, Speichern
-  if ((r = m(/^\/api\/agents\/([^/]+)\/fs\/(list|search|read|raw|save|zip)$/))) {
-    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
-    const op = r[2], q = url.searchParams;
-    try {
-      const root = rootOf(homeOf(a)!);
-      if (req.method === "GET" && op === "list") return json(listDir(root, q.get("path") || ""));
-      if (req.method === "GET" && op === "search") return json(await searchFiles(root, q.get("q") || "", exec));
-      if (req.method === "GET" && op === "read") return json(readFile(root, q.get("path") || ""));
-      if ((req.method === "GET" || req.method === "HEAD") && op === "raw") {
-        const f = rawFile(root, q.get("path") || "");
-        const h = rawHeaders(f, q.get("dl") === "1");
-        const rg = parseRange(req.headers.get("range"), f.size);
-        if (rg === "bad") return new Response(null, { status: 416, headers: { ...h, "content-range": "bytes */" + f.size } });
-        const [a, b] = rg || [0, f.size - 1];
-        const head = { ...h, "content-length": String(Math.max(0, b - a + 1)), ...(rg ? { "content-range": `bytes ${a}-${b}/${f.size}` } : {}) };
-        const data = req.method === "HEAD" || f.size === 0 ? null : rg ? Bun.file(f.path).slice(a, b + 1) : Bun.file(f.path);
-        return new Response(data, { status: rg ? 206 : 200, headers: head });
-      }
-      // ZIP: erst die Auswahl prüfen und einen kurzlebigen Link holen (POST), dann lädt der Browser ihn wie eine Datei
-      if (req.method === "POST" && op === "zip") {
-        const b = await body();
-        const paths = Array.isArray(b.paths) ? b.paths.map(String) : [];
-        const z = collectZip(root, paths);
-        for (const [k, v] of zipTickets) if (Date.now() - v.at > 600_000) zipTickets.delete(k);
-        if (zipTickets.size > 50) zipTickets.delete(zipTickets.keys().next().value!);
-        const t = crypto.randomUUID();
-        zipTickets.set(t, { at: Date.now(), agent: a.id, paths });
-        return json({ url: "/api/agents/" + encodeURIComponent(a.id) + "/fs/zip?t=" + t, files: z.items.filter(i => !i.dir).length, bytes: z.bytes });
-      }
-      if (req.method === "GET" && op === "zip") {
-        const tk = zipTickets.get(q.get("t") || "");
-        if (!tk || tk.agent !== a.id || Date.now() - tk.at > 600_000) return fail(404, "Download-Link abgelaufen, bitte neu auswählen");
-        const z = collectZip(root, tk.paths);
-        const name = zipName(a.project || "", tk.paths, z.base);
-        return new Response(zipStream(z.items), { headers: {
-          "content-type": "application/zip", "cache-control": "no-store", "x-content-type-options": "nosniff",
-          "content-disposition": "attachment; filename=\"" + name.replace(/[^\x20-\x7e]|["\\]/g, "_") + "\"; filename*=UTF-8''" + encodeURIComponent(name),
-        } });
-      }
-      if (req.method === "POST" && op === "save") {
-        const b = await body();
-        const out = saveFile(root, b.path, { text: b.text, base: b.base, eol: b.eol, create: b.create === true, force: b.force === true });
-        if (out.created) dropFileCache(root);
-        // Mehrmals Speichern derselben Datei ergibt einen Eintrag (innerhalb von zehn Minuten)
-        const last = activity.recent(1)[0];
-        if (out.created || !(last && last.s === "file" && last.pane === a.id && last.d === out.path && Date.now() - Date.parse(last.t) < 600_000))
-          activity.add({ s: "file", pane: a.id, project: a.project, w: out.created ? LABEL.fileNew : LABEL.fileSave, d: out.path.slice(0, 200) });
-        return json(out);
-      }
-      return fail(404, "Nicht gefunden");
-    } catch (e) { if (e instanceof FileError) return json({ ...e.extra, error: e.message }, e.status); throw e; }
-  }
-  // Vorschau auf eigenem Host: Einmal-Link, mit dem sich der iframe dort anmeldet
-  if (req.method === "POST" && p === "/api/preview/ticket") {
-    if (!PREVIEW_ORIGIN) return fail(404, "Keine eigene Vorschau-Adresse eingerichtet");
-    const port = Number((await req.json().catch(() => ({}))).port);
-    if (!Number.isInteger(port) || port < 1 || port > 65535) return fail(400, "Port fehlt");
-    return json({ url: PREVIEW_ORIGIN + "/__herdr/auth?t=" + encodeURIComponent(PV_GATE.ticket()) + "&to=" + encodeURIComponent("/preview/" + port + "/") });
-  }
-  // Vorschau schließen: Cookie für absolute Pfade des Dev-Servers löschen
-  if (req.method === "DELETE" && p === "/api/preview") return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json", "set-cookie": previewCookie(null, ORIGIN.startsWith("https:")) } });
+  { const res = await gitApi(req, url); if (res) return res; }
+  { const res = await filesApi(req, url); if (res) return res; }
+  { const res = await previewApi(req, url); if (res) return res; }
   // Zusammenfassung über alle Agents
   if (req.method === "GET" && p === "/api/brief") return json(await briefItems());
   if (req.method === "POST" && p === "/api/brief/seen") { briefSeen = Date.now(); writeJson("brief.json", { seenAt: briefSeen }); return json({ ok: true }); }
@@ -1809,33 +1696,7 @@ async function route(req: Request, url: URL): Promise<Response> {
 }
 export const extraRoutes: ((req: Request, url: URL) => Promise<Response | null>)[] = [];
 
-// Gepackte Fassungen der Web-Dateien (nur web/, nicht API, Vorschau oder Datei-Downloads)
-const PACKS = new PackCache();
-async function serveStatic(p: string, req?: Request): Promise<Response> {
-  if (p === "/favicon.svg") return new Response(faviconSvg(appName()), { headers: { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "no-store" } });
-  // App-Icons mit dem Buchstaben des Namens (von der Seite gezeichnet, siehe appicon.ts), sonst die festen aus web/
-  const ic = /^\/icon-(192|512)\.png$/.exec(p);
-  const own = ic ? appIcons.file(Number(ic[1]) as IconSize, iconLetter(appName())) : null;
-  if (own) return new Response(own as unknown as BodyInit, { headers: { "content-type": "image/png", "cache-control": "no-cache" } });
-  // favicon.ico mit demselben Buchstaben (aus dem 192er PNG); ohne eigene Icons die feste Datei aus web/
-  if (p === "/favicon.ico") {
-    const png = appIcons.file(192, iconLetter(appName()));
-    const ico = png ? pngToIco(png) : null;
-    if (ico) return new Response(ico as unknown as BodyInit, { headers: { "content-type": "image/x-icon", "cache-control": "no-cache" } });
-  }
-  if (p === "/manifest.webmanifest") {
-    const base = await Bun.file(join(WEB, "manifest.webmanifest")).json();
-    return textResponse(req, "/manifest.webmanifest", JSON.stringify(manifestFor(base, appName(), appIcons.version(iconLetter(appName())))), { "content-type": "application/manifest+json", "cache-control": "no-cache" }, PACKS);
-  }
-  const rel = normalize(p === "/" ? "/index.html" : p).replace(/^(\.\.[/\\])+/, "");
-  const f = rel.startsWith("/") ? await readWebFile(join(WEB, rel)) : null;
-  if (!f) return new Response("Nicht gefunden", { status: 404 });
-  if (rel.endsWith(".html")) {
-    const html = versionPage(new TextDecoder().decode(f.body), WEB);
-    return textResponse(req, rel, html, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...pageHeaders(PREVIEW_ORIGIN) }, PACKS, false);
-  }
-  return webFileResponse(req, rel, f, MIME[extname(rel)] || "application/octet-stream", PACKS);
-}
+const serveStatic = webRoutes({ webDir: WEB, previewOrigin: PREVIEW_ORIGIN, appName, appIcons });
 
 export const server = Bun.serve({
   hostname: HOST,
@@ -1978,23 +1839,7 @@ function usageAlerts() {
 // Agents schicken dem Nutzer selbst eine Mitteilung oder fragen, was die anderen Agents tun
 const AGENT_TOKEN = ensureAgentToken(STATE_DIR);
 const agentNotifyLimit = new NotifyLimit(10, 60_000);
-async function agentRoute(req: Request, url: URL): Promise<Response> {
-  if (req.method === "GET" && url.pathname === "/api/agent/agents")
-    return json({ agents: poller.snapshot.agents.map(a => ({ id: a.id, project: a.project, status: a.status, kind: a.kind || "claude", cwd: a.cwd })) });
-  if (req.method === "POST" && url.pathname === "/api/agent/notify") {
-    const b: any = await req.json().catch(() => ({}));
-    const message = String(b.message || "").replace(/\s+/g, " ").trim().slice(0, 300);
-    if (!message) return fail(400, "message fehlt");
-    if (!agentNotifyLimit.take()) return fail(429, "Zu viele Mitteilungen, bitte später");
-    const cwd = String(b.cwd || "");
-    const a = cwd ? poller.snapshot.agents.find(x => x.cwd === cwd) : undefined;
-    const title = String(b.title || "").replace(/\s+/g, " ").trim().slice(0, 80) || (a ? a.project : settings.name || "herdr");
-    await pushHub.notifyAll({ title, body: message, pane: a?.id || "" });
-    activity.add({ s: "notify", pane: a?.id || "", project: a?.project || "", w: LABEL.notify, d: message });
-    return json({ ok: true, devices: pushHub.count() });
-  }
-  return fail(404, "Nicht gefunden");
-}
+let agentRoute: (req: Request, url: URL) => Promise<Response>;
 
 // Web Push
 const vapidKey = setupVapid(/^https:/.test(ORIGIN) ? ORIGIN : "mailto:herdr-app@localhost");
@@ -2044,18 +1889,9 @@ hooks.onStatus.push((a, _from, to, s) => {
     await pushHub.notifyAll(pushPayload(a, to, L(), d, settings.notify.detail === true));
   })().catch(e => console.error("Push:", e));
 });
-extraRoutes.push(async (req, url) => {
-  if (req.method === "GET" && url.pathname === "/api/push/key") return json({ key: vapidKey, subscribed: pushHub.count() });
-  if (req.method === "POST" && url.pathname === "/api/push/subscribe") {
-    try { pushHub.subscribe(await req.json()); } catch { return fail(400, "Ungültiges Abo"); }
-    return json({ ok: true });
-  }
-  if (req.method === "POST" && url.pathname === "/api/push/test") {
-    await pushHub.notifyAll({ title: settings.name || "herdr", body: tr("Testnachricht: Push funktioniert.", L()), pane: "" });
-    return json({ ok: true, subscribed: pushHub.count() });
-  }
-  return null;
-});
+// Agent-Schnittstelle und Push erst hier: sie brauchen pushHub
+agentRoute = agentApiRoutes({ poller, settings: () => settings, pushHub, activity, limit: agentNotifyLimit });
+extraRoutes.push(pushRoutes({ vapidKey, pushHub, settings: () => settings, lang: L }));
 
 poller.start(1000);
 console.log(`herdr App lauscht auf http://${HOST}:${PORT}${DEV ? " (DEV, ohne Access-Prüfung)" : ""}`);
