@@ -217,3 +217,26 @@ test("installReleaseGit: Version ohne Formatdatei kann Daten mit Format 1 nicht 
   await expect(installReleaseGit(exec, app, "true", "o/r", "v1.0.0", 1, f, async () => null)).rejects.toThrow("neueren Format");
   expect(await sh(app, "git", "rev-parse", "HEAD")).toBe(c3);
 });
+
+test("Versionswechsel: before meldet, ob es zurückgeht", async () => {
+  const { app, c3 } = await setup();
+  await sh(app, "git", "fetch", "-q", "origin"); await sh(app, "git", "merge", "-q", "--ff-only", c3);
+  const f = withList((async () => new Response("", { status: 404 })) as typeof fetch, [LIST[0]]);
+  const seen: boolean[] = [];
+  await installReleaseGit(exec, app, "true", "o/r", "v1.0.0", 0, f, async () => null, o => { seen.push(o); });
+  // Sicherung scheitert: kein Wechsel
+  await sh(app, "git", "reset", "-q", "--hard", c3);
+  await expect(installReleaseGit(exec, app, "true", "o/r", "v1.0.0", 0, f, async () => null, () => { throw new Error("voll"); })).rejects.toThrow("voll");
+  expect(await sh(app, "git", "rev-parse", "HEAD")).toBe(c3);
+  // Vorwärts: von c1 auf v1.0.0
+  const { app: app2 } = await setup();
+  await installReleaseGit(exec, app2, "true", "o/r", "v1.0.0", 0, f, async () => null, o => { seen.push(o); });
+  expect(seen).toEqual([true, false]);
+  // Im Container: Vergleich über die API
+  const d = mkdtempSync(join(tmpdir(), "ctl-")); mkdirSync(join(d, "ctl")); writeFileSync(join(d, "ctl/alive"), "");
+  const ctl = (async () => ({ ok: true, msg: "" })) as any;
+  const img: boolean[] = [];
+  await installReleaseImage(d, A, "o/r", "v1.1.0", 0, withList(gh({ status: "ahead" }).f), ctl, o => { img.push(o); });
+  await installReleaseImage(d, A, "o/r", "v1.1.0", 0, withList(gh({ status: "behind" }).f), ctl, o => { img.push(o); });
+  expect(img).toEqual([true, false]);
+});

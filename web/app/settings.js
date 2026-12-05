@@ -13,7 +13,7 @@
   const refreshState = (...a) => H.refreshState(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ applySec, bkClick, browserPower, cfgFields, enablePush, integClick, kindChips, kindHint, loadInteg, loadPr,
-    loadUpd, openCfg, openSec, prAlive, relInstall, relOpen, prLeave, prSwitch, refreshPushStatus, saveFeat, saveTtsSet, secClick,
+    loadUpd, openCfg, openSec, prAlive, rbDrop, rbRestore, relInstall, relOpen, prLeave, prSwitch, refreshPushStatus, saveFeat, saveTtsSet, secClick,
     setSearch, settingsPane, setUpd, sleepSetHTML, get upd() { return upd; }, set upd(v) { upd = v; } });
   // Einstellungen und Push
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
@@ -384,7 +384,11 @@
     if (rels.error) return head + '<div class="hint">' + esc(rels.error) + '</div>' + foot;
     const list = rels.releases || [], cur = rels.version, ci = list.findIndex(r => r.tag === cur), can = relCan();
     if (!list.length) return head + '<div class="hint">Noch kein Release veröffentlicht</div>' + foot;
-    return head + (can ? "" : '<div class="hint">Eine andere Version installieren geht gerade nicht, nur nachlesen.</div>') + '<div class="rellist">' + list.map((r, i) => {
+    const b = rels.backup, bDate = b ? new Date(b.at).toLocaleString(I18N.dtlocale(), { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+    const backup = b ? '<div class="relbackup"><div class="lbl" data-noi18n>' + esc(T("Sicherung vor dem Rücksprung")) + '<small>' + esc(T("{d}, von {a} auf {b}", { d: bDate, a: b.from, b: b.to })) + '</small>' +
+      (b.canRestore ? "" : '<small>' + esc(T("Zurückspielen geht erst wieder mit {a} oder neuer", { a: b.from })) + '</small>') + '</div>' +
+      '<div class="btnrow"><button type="button" class="btn" data-rb-drop>Löschen</button><button type="button" class="btn primary" data-rb-restore' + (b.canRestore && !(upd && upd.busy) && !updApplying ? "" : " disabled") + '>Zurückspielen</button></div></div>' : "";
+    return head + backup + (can ? "" : '<div class="hint">Eine andere Version installieren geht gerade nicht, nur nachlesen.</div>') + '<div class="rellist">' + list.map((r, i) => {
       const date = r.at ? new Date(r.at).toLocaleDateString(I18N.dtlocale(), { day: "2-digit", month: "2-digit", year: "numeric" }) : "";
       const here = r.tag === cur, older = ci >= 0 && i > ci;
       return '<details class="relitem"' + (here || (ci < 0 && i === 0) ? " open" : "") + '><summary data-noi18n><b>' + esc(r.tag) + '</b><small>' + esc(date) + '</small>' +
@@ -404,9 +408,17 @@
   function relInstall(tag, older) {
     const go = () => restartFlow(() => API.post("/api/update/install", { tag }), "Wechsle die Version, das dauert etwas …", "Die App startet mit der anderen Version neu …", "Wechsel ging nicht");
     confirmSheet(older ? T("Zurück zu {v}?", { v: tag }) : T("{v} installieren?", { v: tag }),
-      older ? T("Die App startet mit {v} neu. Ältere Versionen kennen neuere Einstellungen nicht, sicher ist ein Export unter Sichern und umziehen vorher. Danach bietet das Update wieder die neueste Version an.", { v: tag })
+      older ? T("Die App startet mit {v} neu. Vorher sichert sie deine Daten, unter Alle Versionen lassen sie sich nach der Rückkehr auf die neuere Version zurückspielen.", { v: tag })
         : T("Die App startet mit {v} neu.", { v: tag }),
       [{ l: older ? T("Zurück zu {v}", { v: tag }) : T("{v} installieren", { v: tag }), kind: "primary", act: go }, { l: "Abbrechen" }]);
+  }
+  function rbRestore() {
+    confirmSheet("Sicherung zurückspielen?", "Deine Daten werden durch den Stand vor dem Rücksprung ersetzt, Änderungen seitdem gehen verloren. Anhänge bleiben. Die App startet danach neu.", [
+      { l: "Zurückspielen", kind: "primary", act: () => restartFlow(() => API.post("/api/update/rollback-backup/restore"), "Spiele die Sicherung zurück …", "Die App startet mit den gesicherten Daten neu …", "Zurückspielen ging nicht") },
+      { l: "Abbrechen" }]);
+  }
+  function rbDrop() {
+    API.del("/api/update/rollback-backup").then(() => { if (rels) rels.backup = null; if ($(".relsheet")) $("#sheetHost").innerHTML = relSheetHTML(); toast("Sicherung gelöscht"); }).catch(e => toast(e.message));
   }
   const applyUpd = () => restartFlow(() => API.post("/api/update/apply"), "Aktualisiere, das dauert etwas …", "Aktualisiert, die App startet neu …", "Update ging nicht");
   function prSwitch(n, sha) {

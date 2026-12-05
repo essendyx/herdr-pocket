@@ -1,6 +1,6 @@
 // Web-Oberfläche: Aktivität und Kosten. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, fake, lastQuery, tick, useWebServer } from "./helpers/web.ts";
+import { boot, calls, fake, lastQuery, tick, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -44,17 +44,16 @@ test("Kosten auch in der rechten Spalte und über den Verbrauch eines Agents err
   const w = await boot();
   const d = w.document;
   (d.querySelector('#sideSeg [data-sideview="costs"]') as any).click();
-  await new Promise(r => setTimeout(r, 60));
+  await until(() => d.querySelector("#sideCosts .chero b"));
   expect((d.getElementById("sideTl") as any).hidden).toBe(true);
   expect(d.querySelector("#sideCosts .chero b")!.textContent).toBe("121 $");
   expect(d.querySelector('#sideSeg [data-sideview="costs"]')!.getAttribute("aria-pressed")).toBe("true");
   (d.querySelector('#sideSeg [data-sideview="tl"]') as any).click();
   expect((d.getElementById("sideCosts") as any).hidden).toBe(true);
   (d.querySelector('.card[data-card="w1:p2"]') as any).click();
-  await new Promise(r => setTimeout(r, 60));
-  (d.querySelector("[data-usage]") as any).click();
-  (d.querySelector("#sheetHost [data-open-costs]") as any).click();
-  await new Promise(r => setTimeout(r, 60));
+  (await until(() => d.querySelector("[data-usage]")) as any).click();
+  (await until(() => d.querySelector("#sheetHost [data-open-costs]")) as any).click();
+  await until(() => d.querySelector("#p-main .chero b"));
   expect(d.querySelector("#sheetHost .sheet")).toBeNull();
   expect(d.querySelector("#p-main .chero b")!.textContent).toBe("121 $");
   await w.happyDOM.abort(); w.close();

@@ -403,7 +403,7 @@ test("Versionen: Liste mit Änderungen, ältere Version installieren mit Warnung
     expect(back.textContent).toBe("Zu v1.0.0 zurück");
     calls.length = 0;
     back.click(); await new Promise(r => setTimeout(r, 30));
-    expect(d.querySelector("#sheetHost")!.textContent).toContain("Ältere Versionen kennen neuere Einstellungen nicht");
+    expect(d.querySelector("#sheetHost")!.textContent).toContain("Vorher sichert sie deine Daten");
     expect(calls.some(c => c.p === "/api/update/install")).toBe(false);
     (d.querySelector('#sheetHost [data-act="0"]') as any).click();
     await new Promise(r => setTimeout(r, 50));
@@ -422,6 +422,39 @@ test("Versionen: während eines Updates nur nachlesen, nicht installieren", asyn
     await new Promise(r => setTimeout(r, 80));
     expect((d.querySelector("[data-rel-install]") as any).disabled).toBe(true);
     expect(d.querySelector(".relsheet")!.textContent).toContain("nur nachlesen");
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.UPD = was; delete fake.RELS; }
+});
+
+test("Versionen: Sicherung vor dem Rücksprung zurückspielen oder löschen", async () => {
+  const was = fake.UPD;
+  fake.UPD = { ...fake.UPD, channel: "release", state: "production", available: false, busy: false, version: "v1.2.0" };
+  fake.RELS = { version: "v1.2.0", backup: { at: Date.parse("2026-12-05T10:00:00Z"), from: "v1.2.0", to: "v1.0.0", format: 0, canRestore: true },
+    releases: [{ tag: "v1.2.0", sha: "", name: "v1.2.0", notes: "Neu", url: "", at: 2 }] };
+  try {
+    let w = await openSettings(); let d = w.document;
+    (d.querySelector("[data-rel-open]") as any).click();
+    await new Promise(r => setTimeout(r, 80));
+    const box = d.querySelector(".relbackup")!;
+    expect(box.textContent).toContain("von v1.2.0 auf v1.0.0");
+    calls.length = 0;
+    (box.querySelector("[data-rb-restore]") as any).click(); await new Promise(r => setTimeout(r, 30));
+    expect(d.querySelector("#sheetHost")!.textContent).toContain("Änderungen seitdem gehen verloren");
+    expect(calls.some(c => c.p.includes("rollback-backup"))).toBe(false);
+    (d.querySelector('#sheetHost [data-act="0"]') as any).click(); await new Promise(r => setTimeout(r, 50));
+    expect(calls.some(c => c.p === "/api/update/rollback-backup/restore" && c.m === "POST")).toBe(true);
+    await w.happyDOM.abort(); w.close();
+    // Löschen; und mit einer zu alten Version nicht zurückspielbar
+    fake.RELS.backup = { ...fake.RELS.backup, canRestore: false };
+    w = await openSettings(); d = w.document;
+    (d.querySelector("[data-rel-open]") as any).click();
+    await new Promise(r => setTimeout(r, 80));
+    expect((d.querySelector("[data-rb-restore]") as any).disabled).toBe(true);
+    expect(d.querySelector(".relbackup")!.textContent).toContain("erst wieder mit v1.2.0");
+    calls.length = 0;
+    (d.querySelector("[data-rb-drop]") as any).click(); await new Promise(r => setTimeout(r, 50));
+    expect(calls.some(c => c.p === "/api/update/rollback-backup" && c.m === "DELETE")).toBe(true);
+    expect(d.querySelector(".relbackup")).toBeNull();
     await w.happyDOM.abort(); w.close();
   } finally { fake.UPD = was; delete fake.RELS; }
 });
