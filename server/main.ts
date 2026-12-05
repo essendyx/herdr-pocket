@@ -475,7 +475,7 @@ if (LOCAL) {
   if (!LOCAL.configured()) console.error("Anmeldung: noch kein Passwort gesetzt. Auf dem Server: bun server/authcli.ts passwort");
 }
 // Ohne Anmeldung erreichbar: die Login-Seite und was sie braucht
-const LOGIN_FILES = new Set(["/login.js", "/app.css", "/favicon.svg", "/favicon.ico", "/icon-192.png", "/icon-512.png", "/manifest.webmanifest", "/i18n.js", "/lang-en.js"]);
+const LOGIN_FILES = new Set(["/login.js", "/theme.js", "/app.css", "/favicon.svg", "/favicon.ico", "/icon-192.png", "/icon-512.png", "/manifest.webmanifest", "/i18n.js", "/lang-en.js"]);
 async function loginRoute(req: Request, url: URL, ok: boolean, ip: string): Promise<Response | null> {
   const p = url.pathname;
   if (req.method === "GET" && p === "/login") return ok ? new Response(null, { status: 302, headers: { location: "/" } }) : serveStatic("/login.html");

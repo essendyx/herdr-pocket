@@ -277,6 +277,7 @@ async function boot(pre?: (w: any) => void, path = "/") {
   w.document.write(html);
   // Die Tests prüfen die deutschen Texte; Englisch hat einen eigenen Test
   if (!(w as any).__lang) w.localStorage.setItem("herdr-lang", LANG);
+  (w as any).eval(await Bun.file(join(WEB, "theme.js")).text());
   (w as any).eval(await Bun.file(join(WEB, "lang-en.js")).text());
   (w as any).eval(await Bun.file(join(WEB, "i18n.js")).text());
   (w as any).eval(await Bun.file(join(WEB, "api.js")).text());
@@ -2820,6 +2821,29 @@ test("Englisch ist Standard: Oberfläche übersetzt, Chat-Inhalte bleiben, Umsch
     expect(w.localStorage.getItem("herdr-lang")).toBe("de");
     expect(reloaded).toBe(true);
   } finally { LANG = "de"; }
+});
+
+test("Darstellung: Automatisch, Hell oder Dunkel in den Einstellungen, je Gerät gemerkt", async () => {
+  const w = await boot();
+  const d = w.document, root = d.documentElement;
+  (d.querySelector('[data-tab="settings"]') as any).click();
+  await new Promise(r => setTimeout(r, 200));
+  expect(d.querySelector('[data-theme-set="auto"]')!.getAttribute("aria-pressed")).toBe("true");
+  expect(root.dataset.theme).toBeUndefined();
+  (d.querySelector('[data-theme-set="dark"]') as any).click();
+  expect(root.dataset.theme).toBe("dark");
+  expect(w.localStorage.getItem("herdr-theme")).toBe("dark");
+  expect(d.querySelector('[data-theme-set="dark"]')!.getAttribute("aria-pressed")).toBe("true");
+  expect(d.querySelector('[data-theme-set="auto"]')!.getAttribute("aria-pressed")).toBe("false");
+  (d.querySelector('[data-theme-set="light"]') as any).click();
+  expect(root.dataset.theme).toBe("light");
+  // Beim nächsten Laden setzt theme.js die Wahl, bevor etwas gezeichnet wird
+  delete root.dataset.theme;
+  (w as any).eval(await Bun.file(join(WEB, "theme.js")).text());
+  expect(root.dataset.theme).toBe("light");
+  (d.querySelector('[data-theme-set="auto"]') as any).click();
+  expect(root.dataset.theme).toBeUndefined();
+  expect(w.localStorage.getItem("herdr-theme")).toBeNull();
 });
 
 test("Zeitformat 12h/24h: pro Gerät umschaltbar, Uhrzeiten folgen der Wahl", async () => {
