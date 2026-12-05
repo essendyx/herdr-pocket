@@ -220,13 +220,48 @@ test("Anmeldung: ohne eigene Anmeldung kein Abschnitt; mit ihr Warnung, QR-Code 
   expect(d.getElementById("qr")).toBeTruthy();
   expect(d.querySelector(".secret")!.textContent).toBe("JBSW Y3DP EHPK 3PXP");
   (d.getElementById("sCode") as any).value = "123456";
+  // Einrichten nur mit dem aktuellen Passwort
+  (d.getElementById("sPwC") as any).value = "mein passwort 1";
   calls.length = 0;
   (d.querySelector("[data-sec-totp-ok]") as any).click();
   await new Promise(r => setTimeout(r, 100));
-  expect(calls.find(c => c.p === "/api/auth/totp/confirm")!.body).toEqual({ code: "123456" });
+  expect(calls.find(c => c.p === "/api/auth/totp/confirm")!.body).toEqual({ code: "123456", password: "mein passwort 1" });
   expect(d.getElementById("secGroup")!.textContent).toContain("Eingerichtet");
   expect(d.getElementById("secGroup")!.textContent).not.toContain("Nur mit dem Passwort");
   SEC.local = false;
+});
+
+test("Anmeldung: Passkey entfernen und hinzufügen fragen nach dem aktuellen Passwort", async () => {
+  SEC.local = true; SEC.state = { configured: true, password: true, totp: true, passkeys: [{ id: "a".repeat(20), name: "Pixel", created: Date.now(), used: 0 }] };
+  try {
+    const w = await boot(w => { w.PublicKeyCredential = function () {}; });
+    const d = w.document;
+    (d.querySelector('[data-tab="settings"]') as any).click();
+    await new Promise(r => setTimeout(r, 200));
+    calls.length = 0;
+    (d.querySelector("[data-sec-pk-del]") as any).click();
+    await tick(30);
+    const inp = d.getElementById("sheetIn") as any;
+    expect(inp.getAttribute("type")).toBe("password");
+    expect(d.getElementById("sheetHost")!.textContent).toContain("Passkey entfernen?");
+    expect(calls.some(c => c.m === "DELETE")).toBe(false);
+    inp.value = "mein passwort 1";
+    ([...d.querySelectorAll("#sheetHost [data-act]")].find((b: any) => b.textContent === "Entfernen") as any).click();
+    await tick(80);
+    const c = calls.find(c => c.m === "DELETE" && c.p.startsWith("/api/auth/passkey/"))!;
+    expect(c.body).toEqual({ password: "mein passwort 1" });
+    expect(d.getElementById("secGroup")!.textContent).not.toContain("Pixel");
+    // Hinzufügen: erst der Dialog mit Passwort, dann gehen die Optionen mit Passwort an den Server
+    calls.length = 0;
+    (d.querySelector("[data-sec-pk-add]") as any).click();
+    await tick(30);
+    expect(calls.some(c => c.p === "/api/auth/passkey/register-options")).toBe(false);
+    (d.getElementById("sheetIn") as any).value = "mein passwort 1";
+    ([...d.querySelectorAll("#sheetHost [data-act]")].find((b: any) => b.textContent === "Weiter") as any).click();
+    await tick(60);
+    expect(calls.find(c => c.p === "/api/auth/passkey/register-options")!.body).toEqual({ password: "mein passwort 1" });
+    await w.happyDOM.abort(); w.close();
+  } finally { SEC.local = false; SEC.state = { configured: true, totp: false, passkeys: [] }; }
 });
 
 test("Sichern: Import prüft erst und fragt nach dem Passwort für Geheimnisse, Export mit Passwort", async () => {

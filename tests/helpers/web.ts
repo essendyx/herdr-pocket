@@ -80,6 +80,7 @@ function startServer() {
       if (u.pathname === "/api/auth/security") return SEC.local ? J(SEC.state) : Response.json({ error: "Eigene Anmeldung ist nicht eingeschaltet" }, { status: 404 });
       if (u.pathname === "/api/auth/totp/start") return J({ secret: "JBSWY3DPEHPK3PXP", uri: "otpauth://totp/herdr?secret=JBSWY3DPEHPK3PXP", svg: fake.totpSvg });
       if (u.pathname === "/api/auth/totp/confirm") { SEC.state = { ...SEC.state, totp: true }; return J(SEC.state); }
+      if (req.method === "DELETE" && u.pathname.startsWith("/api/auth/passkey/")) { SEC.state = { ...SEC.state, passkeys: SEC.state.passkeys.filter((p: any) => "/api/auth/passkey/" + p.id !== u.pathname) }; return J(SEC.state); }
       if (u.pathname === "/api/backup/export") return J({ format: "herdr-export", version: 1, created: "2026-12-03T10:00:00.000Z", files: {} });
       if (u.pathname === "/api/backup/check" && fake.bkCheckOverride) return J(fake.bkCheckOverride);
       if (u.pathname === "/api/backup/check") return body.password ? J({ files: ["jobs.json", "telegram.key"], secret: true, hasSecrets: true, created: "2026-12-03T10:00:00.000Z", jobs: 2 }) : J({ files: ["jobs.json"], secret: false, hasSecrets: true, created: "2026-12-03T10:00:00.000Z", jobs: 2 });

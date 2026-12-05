@@ -17,6 +17,8 @@ type Sess = { created: number; seen: number; ua: string };
 export const SESSION_COOKIE = "herdr_session";
 const SESSION_DAYS = 30;
 const CHALLENGE_MS = 5 * 60_000;
+// Konto ändern ohne Passwort (Konto ohne Passwort): nur mit einer Anmeldung, die höchstens so alt ist
+export const FRESH_MS = 5 * 60_000;
 
 // ---------- Hilfen ----------
 const b64u = (b: Uint8Array | Buffer) => Buffer.from(b).toString("base64url");
@@ -131,7 +133,7 @@ export class LocalAuth {
   configured(): boolean { return !!this.read(); }
   status() {
     const s = this.read();
-    return { configured: !!s, totp: !!s?.totp, passkeys: (s?.passkeys || []).map(p => ({ id: p.id, name: p.name, created: p.created, used: p.used })) };
+    return { configured: !!s, password: !!s?.pass, totp: !!s?.totp, passkeys: (s?.passkeys || []).map(p => ({ id: p.id, name: p.name, created: p.created, used: p.used })) };
   }
 
   // Mit req: alle anderen Sitzungen enden (wer das alte Passwort kannte, fliegt raus), die eigene bleibt
@@ -143,6 +145,18 @@ export class LocalAuth {
     const pass = await Bun.password.hash(pw, { algorithm: "argon2id" });
     this.write({ pass, totp: s?.totp, passkeys: s?.passkeys || [] });
     if (req) this.keepOnly(req);
+  }
+  // Vor Änderungen am Konto (Authenticator-App, Passkeys): das aktuelle Passwort. Ein Konto ohne Passwort braucht
+  // stattdessen eine frische Anmeldung (Sitzung jünger als FRESH_MS). Wer nur ein offenes Gerät oder ein gestohlenes
+  // Sitzungs-Cookie hat, kann so keinen eigenen Zugang dauerhaft hinterlegen oder den des Besitzers entfernen.
+  async reauth(req: Request, pw: unknown): Promise<void> {
+    const s = this.read();
+    if (s?.pass) {
+      if (!(await Bun.password.verify(String(pw || ""), s.pass))) { this.failed(); throw new AuthError(403, "Passwort stimmt nicht"); }
+      return;
+    }
+    const token = cookieOf(req, SESSION_COOKIE), sess = token ? this.sessions()[b64u(sha256(token))] : undefined;
+    if (!sess || this.now() - sess.created > FRESH_MS) throw new AuthError(403, "Bitte ab- und wieder anmelden, dann gleich noch einmal");
   }
   // Nur die Sitzung dieser Anfrage behalten
   keepOnly(req: Request) {
@@ -245,7 +259,8 @@ export class LocalAuth {
     this.pendingTotp = { secret, at: this.now() };
     return { secret, uri: totpUri(secret, this.rpId) };
   }
-  totpConfirm(code: string) {
+  async totpConfirm(code: string, req: Request, pw: unknown) {
+    await this.reauth(req, pw);
     const p = this.pendingTotp, s = this.read();
     if (!p || !s || this.now() - p.at > 15 * 60_000) throw new AuthError(409, "Einrichtung abgelaufen, bitte neu starten");
     const k = totpMatch(p.secret, String(code || "").replace(/\s/g, ""), this.now());
@@ -297,8 +312,10 @@ export class LocalAuth {
     };
   }
   // Der Browser liefert den öffentlichen Schlüssel schon als SPKI (getPublicKey), deshalb ohne CBOR. Nur angemeldet erlaubt.
-  register(b: { id: string; clientDataJSON: string; authenticatorData: string; publicKey: string; alg: number; name?: string }): Passkey {
-    const s = this.read(); if (!s) throw new AuthError(409, "Noch kein Passwort gesetzt");
+  async register(b: { id: string; clientDataJSON: string; authenticatorData: string; publicKey: string; alg: number; name?: string; password?: string }, req: Request): Promise<Passkey> {
+    if (!this.read()) throw new AuthError(409, "Noch kein Passwort gesetzt");
+    await this.reauth(req, b.password);
+    const s = this.read()!;
     const cd = unb64u(b.clientDataJSON);
     clientData(cd, "webauthn.create", this.takeChallenge(cd), this.origin);
     const { count } = authData(unb64u(b.authenticatorData), this.rpId);
@@ -324,7 +341,9 @@ export class LocalAuth {
     pk.count = count; pk.used = this.now(); this.write(s);
     return this.newSession(ua);
   }
-  removePasskey(id: string) {
+  async removePasskey(id: string, req: Request, pw: unknown) {
+    if (!this.read()) return;
+    await this.reauth(req, pw);
     const s = this.read(); if (!s) return;
     s.passkeys = s.passkeys.filter(p => p.id !== id); this.write(s);
   }

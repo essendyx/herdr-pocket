@@ -1437,13 +1437,20 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (!LOCAL) return fail(404, "Eigene Anmeldung ist nicht eingeschaltet");
     try {
       if (req.method === "GET" && p === "/api/auth/security") return json(LOCAL.status());
-      if (req.method === "PUT" && p === "/api/auth/password") { const b = await body(); await LOCAL.setPassword(String(b.password || ""), String(b.old || ""), req); return json({ ok: true }); }
+      // Änderungen am Konto nur mit dem aktuellen Passwort (ohne Passwort: frische Anmeldung), danach Mitteilung an alle Geräte
+      if (req.method === "PUT" && p === "/api/auth/password") { const b = await body(); await LOCAL.setPassword(String(b.password || ""), String(b.old || ""), req); accountChanged("Passwort geändert"); return json({ ok: true }); }
       if (req.method === "POST" && p === "/api/auth/totp/start") { const t = LOCAL.totpStart(); return json({ ...t, svg: qrSvg(t.uri) }); }
-      if (req.method === "POST" && p === "/api/auth/totp/confirm") { LOCAL.totpConfirm(String((await body()).code || "")); return json(LOCAL.status()); }
-      if (req.method === "POST" && p === "/api/auth/totp/remove") { await LOCAL.totpRemove(String((await body()).password || "")); return json(LOCAL.status()); }
-      if (req.method === "POST" && p === "/api/auth/passkey/register-options") return json(LOCAL.registerOptions());
-      if (req.method === "POST" && p === "/api/auth/passkey/register") { LOCAL.register(await body()); return json(LOCAL.status()); }
-      if (req.method === "DELETE" && (r = p.match(/^\/api\/auth\/passkey\/([\w-]{16,1400})$/))) { LOCAL.removePasskey(r[1]); return json(LOCAL.status()); }
+      if (req.method === "POST" && p === "/api/auth/totp/confirm") { const b = await body(); const had = LOCAL.status().totp; await LOCAL.totpConfirm(String(b.code || ""), req, b.password); accountChanged(had ? "Authenticator-App ersetzt" : "Authenticator-App eingerichtet"); return json(LOCAL.status()); }
+      if (req.method === "POST" && p === "/api/auth/totp/remove") { await LOCAL.totpRemove(String((await body()).password || "")); accountChanged("Authenticator-App entfernt"); return json(LOCAL.status()); }
+      // Früh prüfen, damit der Browser keinen Passkey anlegt, den der Server dann ablehnt; maßgeblich ist register
+      if (req.method === "POST" && p === "/api/auth/passkey/register-options") { await LOCAL.reauth(req, (await body()).password); return json(LOCAL.registerOptions()); }
+      if (req.method === "POST" && p === "/api/auth/passkey/register") { const pk = await LOCAL.register(await body(), req); accountChanged("Passkey hinzugefügt", pk.name); return json(LOCAL.status()); }
+      if (req.method === "DELETE" && (r = p.match(/^\/api\/auth\/passkey\/([\w-]{16,1400})$/))) {
+        const name = LOCAL.status().passkeys.find(x => x.id === r![1])?.name;
+        await LOCAL.removePasskey(r[1], req, (await body()).password);
+        if (name !== undefined) accountChanged("Passkey entfernt", name);
+        return json(LOCAL.status());
+      }
       if (req.method === "POST" && p === "/api/auth/logout-all") { LOCAL.logout(req, true); for (const c of clients) { try { c.close(4001, "abgemeldet"); } catch {} } return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json; charset=utf-8", "set-cookie": LOCAL.clearCookie() } }); }
     } catch (e) { if (e instanceof AuthError) return fail(e.status, e.message); throw e; }
     return fail(404, "Nicht gefunden");
@@ -1900,6 +1907,11 @@ let agentRoute: (req: Request, url: URL) => Promise<Response>;
 // Web Push
 const vapidKey = setupVapid(/^https:/.test(ORIGIN) ? ORIGIN : "mailto:herdr-app@localhost");
 const pushHub = new PushHub();
+// Anmeldung geändert (Passwort, Authenticator-App, Passkeys): alle Geräte erfahren es, auch das eines Angreifers merkt der Besitzer so
+function accountChanged(what: string, detail = "") {
+  activity.add({ s: "update", pane: "", project: "herdr-pocket", w: what, d: detail });
+  void pushHub.notifyAll({ title: tr("Anmeldung geändert", L()), body: tr(what, L()) + (detail ? ": " + detail : ""), pane: "" }).catch(e => console.error("Push:", e));
+}
 // Gescheitertes Update mit Rücksprung (ctl hat diese App mit dem vorigen Image neu gestartet): einmal melden
 {
   const seen = readJson<string[]>("ctl-seen.json", []);

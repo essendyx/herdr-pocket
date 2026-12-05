@@ -606,7 +606,8 @@
         ? pwField("sPwT", "Passwort zum Entfernen", "current-password") + '<div class="btnrow"><button type="button" class="btn" data-sec-totp-off>Entfernen</button></div>'
         : st
           ? '<div class="qrbox">' + safeSvg(st.svg) + '</div><div class="hint">Mit der App scannen. Auf dem Handy selbst: <a href="' + esc(st.uri) + '">in der Authenticator-App öffnen</a>, oder den Schlüssel abtippen:</div><div class="secret">' + esc(st.secret.replace(/(.{4})/g, "$1 ").trim()) + '</div>' +
-            '<div class="field"><label for="sCode">Code aus der App</label><input id="sCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></div><div class="btnrow"><button type="button" class="btn primary" data-sec-totp-ok>Bestätigen</button><button type="button" class="btn" data-sec-totp-cancel>Abbrechen</button></div>'
+            '<div class="field"><label for="sCode">Code aus der App</label><input id="sCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></div>' +
+            (s.password !== false ? pwField("sPwC", "Aktuelles Passwort zur Bestätigung", "current-password") : "") + '<div class="btnrow"><button type="button" class="btn primary" data-sec-totp-ok>Bestätigen</button><button type="button" class="btn" data-sec-totp-cancel>Abbrechen</button></div>'
           : '<div class="btnrow"><button type="button" class="btn primary" data-sec-totp>Einrichten</button></div>') +
       '</div>' +
       '<div class="row col"><div class="lbl">Passkeys<small>Anmelden mit Fingerabdruck, Gesicht oder Geräte-PIN, ganz ohne Passwort.</small></div>' +
@@ -619,22 +620,37 @@
   }
   const paintSec = () => { const g = $("#secGroup"); if (g) g.innerHTML = secSetHTML(); const w = $("#secWrap"); if (w) w.hidden = !integ.sec; };
   const deviceName = () => { const u = navigator.userAgent; return /iPhone/.test(u) ? "iPhone" : /iPad/.test(u) ? "iPad" : /Android/.test(u) ? "Android" : /Mac/.test(u) ? "Mac" : /Windows/.test(u) ? "Windows" : /Linux/.test(u) ? "Linux" : "Passkey"; };
-  async function addPasskey() {
-    const o = await API.post("/api/auth/passkey/register-options");
+  // Änderungen am Konto: aktuelles Passwort im Dialog (ein Konto ohne Passwort braucht stattdessen eine frische Anmeldung,
+  // das prüft der Server). act bekommt das eingegebene Passwort.
+  function secConfirm(title, text, btn, kind, act) {
+    const hasPw = !integ.sec || integ.sec.password !== false;
+    confirmSheet(title, text, [{ l: btn, kind, act: v => act(hasPw ? String(v || "") : undefined) }, { l: "Abbrechen" }],
+      hasPw ? { input: { label: "Aktuelles Passwort", type: "password", autocomplete: "current-password" } } : undefined);
+  }
+  async function addPasskey(password) {
+    const o = await API.post("/api/auth/passkey/register-options", { password });
     const c = await navigator.credentials.create({ publicKey: { ...o, challenge: unb64u(o.challenge), user: { ...o.user, id: unb64u(o.user.id) }, excludeCredentials: o.excludeCredentials.map(x => ({ type: x.type, id: unb64u(x.id) })) } });
     const r = c.response, pk = r.getPublicKey && r.getPublicKey();
     if (!pk || !r.getAuthenticatorData) throw new Error("Dieser Browser ist für Passkeys zu alt");
-    integ.sec = await API.post("/api/auth/passkey/register", { id: b64u(c.rawId), clientDataJSON: b64u(r.clientDataJSON), authenticatorData: b64u(r.getAuthenticatorData()), publicKey: b64u(pk), alg: r.getPublicKeyAlgorithm(), name: deviceName() });
+    integ.sec = await API.post("/api/auth/passkey/register", { id: b64u(c.rawId), clientDataJSON: b64u(r.clientDataJSON), authenticatorData: b64u(r.getAuthenticatorData()), publicKey: b64u(pk), alg: r.getPublicKeyAlgorithm(), name: deviceName(), password });
     paintSec(); toast("Passkey hinzugefügt");
   }
   function secClick(t) {
     const err = e => { if (e && e.name !== "NotAllowedError") toast(e.message); };
     if (t.hasAttribute("data-sec-totp")) { API.post("/api/auth/totp/start").then(v => { integ.secTotp = v; paintSec(); }).catch(err); return true; }
     if (t.hasAttribute("data-sec-totp-cancel")) { integ.secTotp = null; paintSec(); return true; }
-    if (t.hasAttribute("data-sec-totp-ok")) { API.post("/api/auth/totp/confirm", { code: val("sCode") }).then(v => { integ.sec = v; integ.secTotp = null; paintSec(); toast("Authenticator-App eingerichtet"); }).catch(err); return true; }
+    if (t.hasAttribute("data-sec-totp-ok")) { API.post("/api/auth/totp/confirm", { code: val("sCode"), password: $("#sPwC") ? $("#sPwC").value : undefined }).then(v => { integ.sec = v; integ.secTotp = null; paintSec(); toast("Authenticator-App eingerichtet"); }).catch(err); return true; }
     if (t.hasAttribute("data-sec-totp-off")) { API.post("/api/auth/totp/remove", { password: $("#sPwT").value }).then(v => { integ.sec = v; paintSec(); toast("Authenticator-App entfernt"); }).catch(err); return true; }
-    if (t.hasAttribute("data-sec-pk-add")) { addPasskey().catch(err); return true; }
-    if (t.dataset.secPkDel) { API.del("/api/auth/passkey/" + encodeURIComponent(t.dataset.secPkDel)).then(v => { integ.sec = v; paintSec(); toast("Passkey entfernt"); }).catch(err); return true; }
+    if (t.hasAttribute("data-sec-pk-add")) {
+      secConfirm("Passkey hinzufügen?", "Ein neuer Passkey ist ein weiterer Zugang zur App. Zur Bestätigung dein aktuelles Passwort.", "Weiter", "primary", pw => addPasskey(pw).catch(err));
+      return true;
+    }
+    if (t.dataset.secPkDel) {
+      const id = t.dataset.secPkDel;
+      secConfirm("Passkey entfernen?", "Mit diesem Passkey kann sich danach niemand mehr anmelden. Zur Bestätigung dein aktuelles Passwort.", "Entfernen", "danger",
+        pw => API.del("/api/auth/passkey/" + encodeURIComponent(id), { password: pw }).then(v => { integ.sec = v; paintSec(); toast("Passkey entfernt"); }).catch(err));
+      return true;
+    }
     if (t.hasAttribute("data-sec-pw")) { API.put("/api/auth/password", { old: $("#sOld").value, password: $("#sNew").value }).then(() => { $("#sOld").value = ""; $("#sNew").value = ""; toast("Passwort geändert"); }).catch(err); return true; }
     if (t.hasAttribute("data-sec-logout") || t.hasAttribute("data-sec-logout-all")) {
       API.post(t.hasAttribute("data-sec-logout") ? "/api/auth/logout" : "/api/auth/logout-all").finally(() => location.replace("/login"));
