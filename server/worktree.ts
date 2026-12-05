@@ -3,11 +3,17 @@
 import { existsSync, realpathSync, mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, copyFileSync, constants } from "fs";
 import { tmpdir } from "os";
 import { basename, dirname, join } from "path";
-import { SAFE, hardened, fetchAllowed, type Exec } from "./git.ts";
+import { SAFE, hardened, gitEnv, fetchAllowed, type Exec } from "./git.ts";
 
 export class WorktreeError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 
 const ENV = { GIT_TERMINAL_PROMPT: "0" };
+// git worktree remove liest den Zustand des Worktrees (Status, also Filter): Härtung wie bei status. Lässt sich der Filter
+// nicht neutralisieren, ist das Entfernen hier ein Aufräumen ohne Rückfrage: dann bleibt es bei SAFE plus --force,
+// git liest dabei keine Dateiinhalte.
+async function treeSafe(exec: Exec, dir: string): Promise<string[]> {
+  try { return await hardened(exec, dir); } catch { return SAFE; }
+}
 
 // Startpunkt für neue Branches und Vergleichsstand der Gesichert-Prüfung: der Hauptzweig von origin, nie der gerade
 // ausgecheckte Feature-Branch. Ohne Remote main, dann master, zuletzt HEAD.
@@ -55,7 +61,7 @@ export async function addWorktree(exec: Exec, repoDir: string, projectsRoot: str
 
 // Start des Agents gescheitert: den eben angelegten Worktree wieder entfernen, einen dafür neu angelegten Branch auch
 export async function dropWorktree(exec: Exec, repoDir: string, w: { dir: string; branch: string; created: boolean }): Promise<void> {
-  await exec(["git", "-C", repoDir, ...SAFE, "worktree", "remove", "--force", w.dir], { timeoutMs: 30_000, env: ENV });
+  await exec(["git", "-C", repoDir, ...(await treeSafe(exec, repoDir)), "worktree", "remove", "--force", w.dir], { timeoutMs: 30_000, env: ENV });
   if (w.created) await exec(["git", "-C", repoDir, ...SAFE, "branch", "-D", "--", w.branch], { timeoutMs: 5000, env: ENV });
 }
 
@@ -154,7 +160,7 @@ async function judge(exec: Exec, git: (...a: string[]) => Promise<{ code: number
   // Squash-Merge: der Branch ist weg, aber ein gemergter PR hatte genau diesen Stand
   const tip = (await git("rev-parse", "--verify", "-q", rev + "^{commit}")).out.trim();
   if (name && tip) {
-    const gh = await exec(["gh", "pr", "list", "--head", name, "--state", "merged", "--json", "headRefOid", "--limit", "5"], { cwd: dir, timeoutMs: 30_000, env: ENV });
+    const gh = await exec(["gh", "pr", "list", "--head", name, "--state", "merged", "--json", "headRefOid", "--limit", "5"], { cwd: dir, timeoutMs: 30_000, env: { ...ENV, ...gitEnv(SAFE) } });
     if (gh.code === 0) {
       try {
         const prs = JSON.parse(gh.out);
@@ -207,7 +213,9 @@ export async function checkSaved(exec: Exec, dir: string, branch: string): Promi
 // und er nichts Eigenes trägt; das wird direkt vor dem Löschen noch einmal am Branch selbst geprüft, denn HEAD im
 // Worktree kann auf einem anderen Branch gestanden haben.
 export async function removeWorktree(exec: Exec, mainDir: string, w: { dir: string; branch: string; created: boolean }, ownCommits: number): Promise<void> {
-  const r = await exec(["git", "-C", mainDir, ...SAFE, "worktree", "remove", w.dir], { timeoutMs: 30_000, env: ENV });
+  let S: string[];
+  try { S = await hardened(exec, mainDir); } catch (e: any) { throw new WorktreeError(409, String(e?.message || e)); }
+  const r = await exec(["git", "-C", mainDir, ...S, "worktree", "remove", w.dir], { timeoutMs: 30_000, env: ENV });
   if (r.code !== 0) throw new WorktreeError(500, "Worktree ließ sich nicht entfernen: " + r.err.trim().split("\n").slice(-2).join(" ").slice(0, 300));
   if (!w.created || ownCommits !== 0) return;
   const base = await baseRef(exec, mainDir);
@@ -220,7 +228,7 @@ export async function removeWorktree(exec: Exec, mainDir: string, w: { dir: stri
 // Einen verwaisten App-Worktree bei git austragen (Ordner fehlt). Gezielt dieser eine: git worktree prune träfe auch
 // fremde, etwa unter /tmp eines anderen Containers. Gibt einen Fehlertext zurück oder null.
 export async function forgetWorktree(exec: Exec, mainDir: string, dir: string): Promise<string | null> {
-  const r = await exec(["git", "-C", mainDir, ...SAFE, "worktree", "remove", "--force", dir], { timeoutMs: 30_000, env: ENV });
+  const r = await exec(["git", "-C", mainDir, ...(await treeSafe(exec, mainDir)), "worktree", "remove", "--force", dir], { timeoutMs: 30_000, env: ENV });
   if (r.code === 0 || /is not a working tree/.test(r.err)) return null; // nichts (mehr) zu tun
   return r.err.trim().slice(0, 300) || "git worktree remove: Code " + r.code;
 }

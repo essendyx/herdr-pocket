@@ -69,8 +69,10 @@ function startServer() {
       if (u.pathname === "/api/projects/close") return J({ closed: 2 });
       if (u.pathname === "/api/agents" && req.method === "POST") return body && body.worktree === "dup" ? Response.json({ error: "Den Ordner idlegame-dup gibt es schon" }, { status: 409 }) : J({ pane: "w1:p9", ...(body && body.worktree ? { worktree: "idlegame-" + body.worktree.replace(/\//g, "-") } : {}) });
       if (u.pathname === "/api/preview/ticket") return J({ url: "http://localhost:" + srv.port + "/__herdr/auth?t=tk&to=%2Fpreview%2F" + body.port + "%2F" });
-      if (u.pathname === "/api/report/preview") return J({ repo: "o/r", title: "Titel", body: "Text\n<details><summary>Diagnose</summary>", via: "gh" });
+      if (u.pathname === "/api/report/preview") return J({ repo: "o/r", title: "Titel", body: "Text\n<details><summary>Diagnose</summary>", via: "gh", sig: "siegel" });
       if (u.pathname === "/api/report") return J({ repo: "o/r", title: "Titel", body: "x", via: "gh", created: true, url: "https://github.com/o/r/issues/9" });
+      // Fremder PR im PR-Test: ohne Bestätigung lehnt der Server ab und nennt die PR-Nummer
+      if (u.pathname === "/api/update/apply" && fake.applyForeign && body?.confirmForeign !== fake.applyForeign) return Response.json({ error: "Fremder PR", foreignPr: fake.applyForeign }, { status: 403 });
       if (u.pathname === "/api/update/apply") return J({ ok: true, restarting: true });
       if (u.pathname === "/api/update/install") return J({ ok: true, restarting: true, tag: body && body.tag });
       if (u.pathname === "/api/releases") return J(fake.RELS ?? { releases: [], version: null });
@@ -78,6 +80,7 @@ function startServer() {
       if (u.pathname === "/api/auth/security") return SEC.local ? J(SEC.state) : Response.json({ error: "Eigene Anmeldung ist nicht eingeschaltet" }, { status: 404 });
       if (u.pathname === "/api/auth/totp/start") return J({ secret: "JBSWY3DPEHPK3PXP", uri: "otpauth://totp/herdr?secret=JBSWY3DPEHPK3PXP", svg: fake.totpSvg });
       if (u.pathname === "/api/auth/totp/confirm") { SEC.state = { ...SEC.state, totp: true }; return J(SEC.state); }
+      if (req.method === "DELETE" && u.pathname.startsWith("/api/auth/passkey/")) { SEC.state = { ...SEC.state, passkeys: SEC.state.passkeys.filter((p: any) => "/api/auth/passkey/" + p.id !== u.pathname) }; return J(SEC.state); }
       if (u.pathname === "/api/backup/export") return J({ format: "herdr-export", version: 1, created: "2026-12-03T10:00:00.000Z", files: {} });
       if (u.pathname === "/api/backup/check" && fake.bkCheckOverride) return J(fake.bkCheckOverride);
       if (u.pathname === "/api/backup/check") return body.password ? J({ files: ["jobs.json", "telegram.key"], secret: true, hasSecrets: true, created: "2026-12-03T10:00:00.000Z", jobs: 2 }) : J({ files: ["jobs.json"], secret: false, hasSecrets: true, created: "2026-12-03T10:00:00.000Z", jobs: 2 });
@@ -120,7 +123,8 @@ function startServer() {
       if (u.pathname === "/api/projects") return J(fake.PROJ || { root: "/home/alex/src", shown: "~/src", projects: fake.noProjects ? [] : ["idlegame", "smarthome"], repos: fake.noProjects ? [] : ["idlegame", "smarthome"] });
       if (u.pathname.startsWith("/api/worktrees/") && req.method === "DELETE") return !body || body.force !== true ? Response.json({ error: "Löschen verwirft Änderungen, bitte bestätigen" }, { status: 400 }) : u.pathname.endsWith("/smarthome-busy") ? Response.json({ error: "Der Worktree ist noch belegt" }, { status: 409 }) : J({ ok: true });
       if (u.pathname.startsWith("/api/share/")) return J(SHARE);
-      if (u.pathname.startsWith("/api/talk/")) return new Response(JSON.stringify({ t: "delta", v: "Hallo! Der Agent baut gerade den Login. " }) + "\n" + JSON.stringify({ t: "done", text: "Hallo! Der Agent baut gerade den Login.", tasks: [] }) + "\n", { headers: { "content-type": "application/x-ndjson" } });
+      if (u.pathname.startsWith("/api/talk/") && u.pathname.endsWith("/forward")) return J({ ok: true, queued: false });
+      if (u.pathname.startsWith("/api/talk/")) return new Response(JSON.stringify({ t: "delta", v: "Hallo! Der Agent baut gerade den Login. " }) + "\n" + JSON.stringify({ t: "done", text: "Hallo! Der Agent baut gerade den Login.", tasks: fake.talkConfirm ? [fake.talkConfirm] : [] }) + "\n" + (fake.talkConfirm ? JSON.stringify({ t: "confirm", v: fake.talkConfirm }) + "\n" : ""), { headers: { "content-type": "application/x-ndjson" } });
       if (u.pathname === "/api/tts") return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "audio/mpeg" } });
       if (u.pathname === "/api/settings/browser") return J(BSTAT);
       if (u.pathname === "/api/settings/browser/mcp") return J({ mcp: { ...BSTAT.mcp, version: body.version, cdp: body.cdp } });

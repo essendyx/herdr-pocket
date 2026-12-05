@@ -41,6 +41,22 @@ export function shareOk(req: Request, origin: string): boolean {
   return !origin || !o || o === "null" || o === origin;
 }
 
+// Vorschau im Origin der App (/preview/<port>/ und der Cookie-Weg): Inhalte des Dev-Servers laufen dort mit den Rechten
+// der App. Eine fremde Seite darf deshalb nicht dorthin springen (Top-Level-Navigation, Formular, Bild, WebSocket).
+// Erlaubt sind Aufrufe aus der App selbst (same-origin) und vom Browser selbst (none: Adresszeile, Lesezeichen).
+// Ohne Sec-Fetch-Site (alte Browser) müssen Origin bzw. Referer, falls vorhanden, zur App passen.
+export function previewSiteOk(req: Request, origin: string, allowed: Set<string>): boolean {
+  const site = req.headers.get("sec-fetch-site");
+  if (site) return site === "same-origin" || site === "none";
+  const o = req.headers.get("origin");
+  if (o) return originOk(req, origin, allowed);
+  const ref = req.headers.get("referer");
+  if (!ref) return true;
+  let r: URL;
+  try { r = new URL(ref); } catch { return false; }
+  return originOk(new Request("http://x/", { headers: { origin: r.origin } }), origin, allowed);
+}
+
 // Schreibende Anfragen: eigener Origin und der Header der App (ein fremdes Formular kann ihn nicht setzen)
 export function checkCsrf(req: Request, origin: string, allowed: Set<string>): boolean {
   if (req.method === "GET" || req.method === "HEAD") return true;

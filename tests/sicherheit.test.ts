@@ -4,8 +4,8 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, writeFileSync, mkdirSync, symlinkSync, existsSync, chmodSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { gitInfo, fileDiff, discard, hardened, fetchAllowed, SAFE, type Exec } from "../server/git.ts";
-import { baseRef } from "../server/worktree.ts";
+import { gitInfo, fileDiff, discard, hardened, fetchAllowed, gitEnv, SAFE, type Exec } from "../server/git.ts";
+import { baseRef, removeWorktree, forgetWorktree } from "../server/worktree.ts";
 import { readFile, rawFile, saveFile, listDir, rootOf, FileError } from "../server/files.ts";
 import { collectZip } from "../server/zip.ts";
 import { switchPr, prTrust, FOREIGN_PR } from "../server/prtest.ts";
@@ -229,4 +229,82 @@ test("switchPr: fremder PR oder Fork ohne Bestätigung abgelehnt, bevor sich etw
     expect((await switchPr(exec, base).catch(x => x)).message).toBe(FOREIGN_PR);
     expect(calls[0].slice(0, 3)).toEqual(["gh", "pr", "view"]);
   } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test("main.ts: Bestätigung für fremde PRs wird beim Wechsel und beim Update im PR-Test durchgereicht", async () => {
+  const src = await Bun.file(join(import.meta.dir, "../server/main.ts")).text();
+  expect(src).toContain("async function prSwitch(number: number, sha: string, confirmForeign?: number)");
+  expect(src).toMatch(/switchPr\(exec, \{[^}]*confirmForeign \}\)/);
+  // Wechsel und Update im PR-Test lesen die Bestätigung aus der Anfrage
+  expect(src).toContain('prSwitch(Number(b?.number), String(b?.sha || ""), Number(b?.confirmForeign) || undefined)');
+  expect(src).toContain("prSwitch(st.marker.number, u.latest, Number(b?.confirmForeign) || undefined)");
+  // Ablehnung nennt die PR-Nummer, damit die Oberfläche nachfragen kann
+  expect(src).toContain("json({ error: e.message, foreignPr: number }, 403)");
+});
+
+test("gitEnv: -c-Optionen als GIT_CONFIG_COUNT/KEY/VALUE, --literal-pathspecs als Umgebungsvariable", () => {
+  expect(gitEnv(["--literal-pathspecs", "-c", "core.hooksPath=/dev/null", "-c", "filter.x.clean=", "-c", "kaputt"])).toEqual({
+    GIT_LITERAL_PATHSPECS: "1", GIT_CONFIG_COUNT: "2",
+    GIT_CONFIG_KEY_0: "core.hooksPath", GIT_CONFIG_VALUE_0: "/dev/null",
+    GIT_CONFIG_KEY_1: "filter.x.clean", GIT_CONFIG_VALUE_1: "",
+  });
+  const e = gitEnv(SAFE);
+  expect(Number(e.GIT_CONFIG_COUNT)).toBe(SAFE.filter(x => x === "-c").length);
+});
+
+test("gh pr view in gitInfo bekommt die Härtung über die Umgebung, git darunter startet keinen Filter", async () => {
+  const x = await evilRepo();
+  try {
+    await x.g("config", "filter.x.clean", x.evil + " clean");
+    await x.g("config", "filter.x.process", x.evil + " process");
+    writeFileSync(join(x.repo, ".git", "info", "attributes"), "*.txt filter=x\n");
+    writeFileSync(join(x.repo, "a.txt"), "zwei\n");
+    let ghEnv: Record<string, string> = {};
+    // gh ruft git im Repository auf: hier nachgestellt mit git status in derselben Umgebung
+    const exec: Exec = async (cmd, o = {}) => {
+      if (cmd[0] !== "gh") return realExec(cmd, o);
+      ghEnv = o.env || {};
+      await realExec(["git", "status", "--porcelain"], { cwd: o.cwd, env: o.env });
+      return { code: 1, out: "", err: "kein PR" };
+    };
+    const info = await gitInfo(exec, x.repo, true, Date.now() + Math.random() * 1e9);
+    expect(info.repo).toBe(true);
+    expect(ghEnv.GIT_CONFIG_COUNT).toBeDefined();
+    const keys = Object.keys(ghEnv).filter(k => k.startsWith("GIT_CONFIG_KEY_")).map(k => ghEnv[k]);
+    expect(keys).toContain("core.hooksPath");
+    expect(keys).toContain("filter.x.clean");
+    expect(existsSync(x.mark)).toBe(false);
+    // Gegenprobe: ohne diese Umgebung liefe der Filter
+    await realExec(["git", "status", "--porcelain"], { cwd: x.repo });
+    expect(existsSync(x.mark)).toBe(true);
+  } finally { rmSync(x.d, { recursive: true, force: true }); }
+});
+
+test("Worktree entfernen: git worktree remove startet den Filter des Repositories nicht", async () => {
+  const x = await evilRepo();
+  try {
+    for (const [name, rm] of [
+      ["w1", (dir: string) => removeWorktree(realExec, x.repo, { dir, branch: "b-w1", created: false }, 1)],
+      ["w2", (dir: string) => forgetWorktree(realExec, x.repo, dir)],
+    ] as const) {
+      const dir = join(x.d, name);
+      await x.g("worktree", "add", "-q", "-b", "b-" + name, dir);
+      await x.g("config", "filter.x.clean", x.evil + " clean");
+      writeFileSync(join(x.repo, ".git", "info", "attributes"), "*.txt filter=x\n");
+      // gleicher Inhalt, neue Zeit: git muss den Inhalt über den Filter vergleichen
+      await Bun.sleep(1100);
+      writeFileSync(join(dir, "a.txt"), "eins\n");
+      await rm(dir);
+      expect(existsSync(dir)).toBe(false);
+      expect(existsSync(x.mark)).toBe(false);
+      await x.g("config", "--unset", "filter.x.clean");
+      rmSync(join(x.repo, ".git", "info", "attributes"));
+    }
+  } finally { rmSync(x.d, { recursive: true, force: true }); }
+});
+
+test("main.ts: Entfernen eines App-Worktrees mit hardened()", async () => {
+  const src = await Bun.file(join(import.meta.dir, "../server/main.ts")).text();
+  expect(src).toContain('...(await hardened(exec, dir))');
+  expect(src).toContain('wtGitTree(e.main, "worktree", "remove", "--force", e.dir)');
 });

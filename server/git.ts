@@ -120,6 +120,25 @@ export async function hardened(exec: Exec, dir: string): Promise<string[]> {
   return [...SAFE, ...extra];
 }
 
+// Dieselben Härtungen für Programme, die git selbst starten (gh pr view ruft git im Repository auf): die -c-Optionen als
+// GIT_CONFIG_COUNT/GIT_CONFIG_KEY_n/GIT_CONFIG_VALUE_n, --literal-pathspecs als GIT_LITERAL_PATHSPECS. Diese Einträge
+// gelten wie -c vor der Konfiguration des Repositories.
+export function gitEnv(args: string[]): Record<string, string> {
+  const env: Record<string, string> = {};
+  let n = 0;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === "--literal-pathspecs") { env.GIT_LITERAL_PATHSPECS = "1"; continue; }
+    if (args[i] !== "-c" || i + 1 >= args.length) continue;
+    const kv = args[++i], eq = kv.indexOf("=");
+    if (eq <= 0) continue;
+    env["GIT_CONFIG_KEY_" + n] = kv.slice(0, eq);
+    env["GIT_CONFIG_VALUE_" + n] = kv.slice(eq + 1);
+    n++;
+  }
+  env.GIT_CONFIG_COUNT = String(n);
+  return env;
+}
+
 // Fetch nur über https, ssh oder ein lokales Repository und nur, wenn das Repository keine eigenen Programme für die
 // Verbindung festlegt (sshCommand, askPass, Proxy, Credential-Helper, Remote-Helper, upload-pack). Die URL kommt aus
 // git remote get-url, also schon mit insteadOf umgeschrieben. Abgelehnt heißt: kein Fetch, der letzte Stand gilt.
@@ -152,7 +171,7 @@ export async function gitInfo(exec: Exec, cwd: string, withPr = true, now = Date
     const c = prCache.get(key);
     if (c && now - c.at < 60_000) ({ pr, gh } = c);
     else {
-      const r = await exec(["gh", "pr", "view", status.branch, "--json", "number,title,url,state,isDraft,statusCheckRollup"], { cwd: root, timeoutMs: 15_000 }).catch(() => ({ code: 127, out: "", err: "" }));
+      const r = await exec(["gh", "pr", "view", status.branch, "--json", "number,title,url,state,isDraft,statusCheckRollup"], { cwd: root, timeoutMs: 15_000, env: { GIT_TERMINAL_PROMPT: "0", ...gitEnv(S) } }).catch(() => ({ code: 127, out: "", err: "" }));
       gh = r.code !== 127;
       pr = r.code === 0 ? parsePr(r.out) : null;
       prCache.set(key, { at: now, pr, gh });

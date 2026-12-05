@@ -10,6 +10,7 @@ import { AppIcons, IconError, iconLetter, ICON_SIZES, type IconSize } from "./ap
 import { statSync, statfsSync, mkdirSync, readFileSync, readdirSync, existsSync, realpathSync } from "fs";
 import { homedir } from "os";
 import { join, extname, normalize, basename } from "path";
+import { randomBytes } from "crypto";
 import { Poller } from "./poller.ts";
 import { Actions, ActionError } from "./actions.ts";
 import { PromptQueue } from "./queue.ts";
@@ -22,7 +23,7 @@ import { nextTip, answerTip } from "./agenttips.ts";
 import { describeDrop, matchSent, pruneDismissed } from "./dropped.ts";
 import { sessionUsage } from "./cost.ts";
 import { accessVerifier } from "./auth.ts";
-import { allowedHosts, hostOk, originOk, checkCsrf as csrfOk, clientIp, behindTunnel, shareOk } from "./security.ts";
+import { allowedHosts, hostOk, originOk, checkCsrf as csrfOk, clientIp, behindTunnel, shareOk, previewSiteOk } from "./security.ts";
 import { loadConfig, ConfigError } from "./config.ts";
 import { imagePath, imageName } from "./images.ts";
 import { MAX_UPLOAD, saveUpload, uploadPath } from "./uploads.ts";
@@ -38,7 +39,7 @@ import { webRoutes } from "./routes/web.ts";
 import { agentApiRoutes } from "./routes/agentapi.ts";
 import { pushRoutes } from "./routes/push.ts";
 import { IntegError, telegramOf, telegramView, saveTelegram, telegramToken, telegramGroups, saveTelegramGroup, removeTelegramGroup, telegramChatTitle, TG_CHAT_RE, ttsOf, ttsView, saveTts, talkModel, talkEngine, speech } from "./integ.ts";
-import { Talk, startClaude, systemPrompt, feedSince, tasksToForward } from "./talk.ts";
+import { Talk, startClaude, systemPrompt, feedSince, routeTasks, newsNote, untrusted } from "./talk.ts";
 import { loadSmtp, saveSmtp, smtpPass, sendMail, MailError } from "./mail.ts";
 import { loadAi, saveAi, aiKey, pickProvider, PROVIDERS, type Provider, canRunJobs, JOB_ENGINES, complete as aiComplete, talkStarter, runCodexJob, runOpencodeJob, AiError, type Ctx as AiCtx, type Ask } from "./ai.ts";
 import { transcribe, MAX_AUDIO, TranscribeError } from "./transcribe.ts";
@@ -57,9 +58,9 @@ import { PushHub, setupVapid, shouldNotify, pushPayload as basePayload, waitingC
 import { addWorktree, dropWorktree, copyIncluded, checkSaved, removeWorktree, forgetWorktree, WorktreeError } from "./worktree.ts";
 import { ownerOf, mainOf, usedDirs, markFree, sweep, prune, costsByMain, type WtEntry } from "./wtstore.ts";
 import { handoffCommand } from "./handoff.ts";
-import { GitError, SAFE, type Exec } from "./git.ts";
+import { GitError, SAFE, hardened, type Exec } from "./git.ts";
 import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
-import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, proxyPreview, upstreamOf, type Preview } from "./preview.ts";
+import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, proxyPreview, previewBlocked, upstreamOf, type Preview } from "./preview.ts";
 import { activitySince, commitsSince, briefSince, summarize, summaryKey, cachedSummary, mapLimit, type BriefItem, type BriefSource } from "./brief.ts";
 import { searchTranscripts, SearchError } from "./search.ts";
 import { runCmd } from "./proc.ts";
@@ -71,7 +72,7 @@ import { readTail } from "./transcript.ts";
 import type { Agent, Status } from "./model.ts";
 import { lookForQuestion, homeOf } from "./model.ts";
 import { checkUpdate, applyUpdate, blocker, UpdateError, type Release, type UpdateInfo } from "./update.ts";
-import { redact, prepare, submit, ghReady, newIssueUrl, ReportError, kindOf } from "./bugreport.ts";
+import { redact, prepare, submit, ghReady, newIssueUrl, ReportError, kindOf, sealReport, unsealReport, type RedactCtx } from "./bugreport.ts";
 import { hostname, userInfo } from "os";
 import { LocalAuth, AuthError } from "./localauth.ts";
 import { tr, setAppLang } from "./i18n.ts";
@@ -79,7 +80,7 @@ import { qrSvg } from "./qr.ts";
 import { makeExport, readExport, applyImport, BackupError } from "./backup.ts";
 import { githubRepo } from "./update.ts";
 import { checkReleaseImage, checkReleaseGit, channelFor, installReleaseGit, installReleaseImage, listReleases } from "./release.ts";
-import { appState, checkPrUpdate, canTestPrs, listPrs, switchPr, leavePr, guardReady, unitOf, markHealthy, takeRollback, readMarker, worktreeLock, viewState, isHealthy, aliveFromThisBoot, switchGate, HEALTHY_AFTER, PR_CHANGED, type AppState } from "./prtest.ts";
+import { appState, checkPrUpdate, canTestPrs, listPrs, switchPr, leavePr, guardReady, unitOf, markHealthy, takeRollback, readMarker, worktreeLock, viewState, isHealthy, aliveFromThisBoot, switchGate, HEALTHY_AFTER, PR_CHANGED, FOREIGN_PR, type AppState } from "./prtest.ts";
 import { dockerMode, checkImageUpdate, applyImageUpdate, restartAgents, syncBusy } from "./dockerops.ts";
 import { ctlRequest, ctlAvailable, ctlFailure } from "./ctlclient.ts";
 import { BrowserPower } from "./browserpower.ts";
@@ -147,7 +148,18 @@ for (const lvl of ["warn", "error"] as const) {
     orig(...a);
   };
 }
-const REDACT_CTX = { home: homedir(), user: (() => { try { return userInfo().username; } catch { return ""; } })(), host: hostname() };
+const REDACT_BASE = { home: homedir(), user: (() => { try { return userInfo().username; } catch { return ""; } })(), host: hostname() };
+const hostOf = (u: string) => { try { return u ? new URL(u).hostname : ""; } catch { return ""; } };
+// Was zusätzlich aus einer Meldung fliegt: Hostnamen der App, des Vorschau-Hosts und der Cloudflare-Team-Domain,
+// Ordnernamen der Projekte, in denen Agents laufen
+function redactCtx(): RedactCtx {
+  const names = new Set<string>();
+  for (const a of poller.snapshot.agents) for (const d of [a.proj, homeOf(a), a.cwd]) if (d) names.add(basename(d));
+  for (const a of poller.snapshot.agents) if (a.project) names.add(a.project);
+  return { ...REDACT_BASE, hosts: [hostOf(ORIGIN), hostOf(PREVIEW_ORIGIN), CFG.auth.kind === "cloudflare" ? hostOf(CFG.auth.issuer) : ""], names: [...names] };
+}
+// Siegel für die Vorschau einer Meldung (nur im Speicher: nach einem Neustart die Vorschau einfach neu laden)
+const REPORT_KEY = randomBytes(32);
 const REPORT_REPO = process.env.HERDR_APP_REPORT_REPO || "essendyx/herdr-pocket";
 async function reportRepo(): Promise<string> {
   const r = await exec(["git", "-C", APP_ROOT, "remote", "get-url", "origin"], { timeoutMs: 5000 });
@@ -212,8 +224,9 @@ async function checkNow(): Promise<UpdateInfo> {
   return { ...u, channel, lock: appSt?.lock ?? null, ...(note ? { note } : {}) };
 }
 // Wechsel auf den Kopf eines PRs (Endpunkt /api/prtest/switch und Update im PR-Test): frische Berechtigung, Wächter,
-// Sperre, CI grün, dann switchPr mit dem geprüften Stand
-async function prSwitch(number: number, sha: string): Promise<Response> {
+// Sperre, CI grün, dann switchPr mit dem geprüften Stand. Fremde PRs (Autor ohne Schreibrecht oder Fork) nur mit
+// confirmForeign gleich der PR-Nummer; fehlt sie, antwortet die Route mit foreignPr, damit die Oberfläche nachfragt.
+async function prSwitch(number: number, sha: string, confirmForeign?: number): Promise<Response> {
   // Sperre sofort, vor dem ersten await: zwei gleichzeitige Anfragen dürfen nicht beide durchkommen
   if (updateBusy) return fail(409, "Update läuft schon");
   updateBusy = true;
@@ -227,13 +240,14 @@ async function prSwitch(number: number, sha: string): Promise<Response> {
     if (pr.sha !== sha) throw new UpdateError(409, PR_CHANGED);
     if (pr.tooOld) throw new UpdateError(409, "Dieser PR ist zu alt zum Testen, erst auf main rebasen");
     if (pr.ci !== "ok") throw new UpdateError(409, "Die Tests auf GitHub sind für diesen PR nicht grün");
-    const m = await switchPr(exec, { root: APP_ROOT, stateDir: STATE_DIR, repo: POCKET_REPO, bun: process.execPath, unit, number, expectSha: sha, title: pr.title });
+    const m = await switchPr(exec, { root: APP_ROOT, stateDir: STATE_DIR, repo: POCKET_REPO, bun: process.execPath, unit, number, expectSha: sha, title: pr.title, confirmForeign });
     activity.add({ s: "update", pane: "", project: "herdr-pocket", w: "Testversion gestartet", d: "PR #" + m.number + " " + m.title });
     // Antwort noch rausschicken, dann beenden: systemd startet mit dem PR-Stand (Restart=on-failure)
     setTimeout(() => process.exit(75), 800);
     return json({ ok: true, marker: m, restarting: true });
   } catch (e: any) {
     updateBusy = false; broadcast({ type: "update", data: updateView() });
+    if (e instanceof UpdateError && e.message === FOREIGN_PR) return json({ error: e.message, foreignPr: number }, 403);
     if (e instanceof UpdateError) return fail(e.status, e.message);
     throw e;
   }
@@ -437,6 +451,13 @@ function broadcastJobs() { const msg = JSON.stringify({ type: "jobs" }); for (co
 
 // Gespräche je Agent; nach 10 Minuten ohne Nachricht beendet
 const talks = new Map<string, Talk>();
+// Auftrag aus dem Gespräch an den Agent: arbeitet er gerade, in die Warteschlange, sonst direkt. true = eingereiht
+async function talkForward(id: string, task: string): Promise<boolean> {
+  const cur = agentOf(id);
+  if (cur && cur.status === "working") { queue.push(id, task, undefined, homeOf(cur)); scheduleState(); return true; }
+  await actions.sendPrompt(id, task);
+  return false;
+}
 const talkEng = new Map<string, string>();   // welche KI das Gespräch führt (für den Namen in der Oberfläche)
 setInterval(() => { for (const [k, t] of talks) if (Date.now() - t.last > 10 * 60_000) { t.close(); talks.delete(k); } }, 60_000);
 
@@ -742,7 +763,10 @@ setTimeout(sweepIdle, 60_000);
 
 // App-Worktrees aufräumen: belegt ist ein Worktree durch Agents, Shells, Schläfer und offene Rückgängig-Token darin.
 // Ist er UNDO_MS lang frei und alles gesichert (checkSaved), wird er entfernt, sonst bleibt er mit Grund stehen.
-const wtGit = (dir: string, ...a: string[]) => exec(["git", "-C", dir, ...SAFE, ...a], { timeoutMs: 30_000, env: { GIT_TERMINAL_PROMPT: "0" } });
+// tree: der Befehl liest oder ändert den Arbeitsordner (worktree remove liest den Status): dann mit hardened(), das auch die
+// Filter des Repositories neutralisiert; reine Abfragen von Refs reicht SAFE.
+const wtGit = async (dir: string, ...a: string[]) => exec(["git", "-C", dir, ...SAFE, ...a], { timeoutMs: 30_000, env: { GIT_TERMINAL_PROMPT: "0" } });
+const wtGitTree = async (dir: string, ...a: string[]) => exec(["git", "-C", dir, ...(await hardened(exec, dir)), ...a], { timeoutMs: 30_000, env: { GIT_TERMINAL_PROMPT: "0" } });
 // Von Hand gelöschter Ordner: nur diesen einen Worktree bei git austragen (sonst bleibt sein Branch belegt).
 // Kein git worktree prune, das träfe auch fremde verwaiste Worktrees des Repos.
 async function wtForget(e: WtEntry) {
@@ -1080,7 +1104,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (!poller.snapshot.ok) return fail(503, "herdr nicht erreichbar");
     if (wtUsed().has(e.dir)) return fail(409, "Der Worktree ist noch belegt");
     if (existsSync(e.dir)) {
-      const rm = await wtGit(e.main, "worktree", "remove", "--force", e.dir);
+      const rm = await wtGitTree(e.main, "worktree", "remove", "--force", e.dir);
       if (rm.code !== 0) return fail(500, "Worktree ließ sich nicht entfernen: " + rm.err.trim().split("\n").slice(-2).join(" ").slice(0, 300));
     } else await wtForget(e);
     e.removedAt = Date.now(); e.blocked = null;
@@ -1131,10 +1155,11 @@ async function route(req: Request, url: URL): Promise<Response> {
       // KI fürs Gespräch: eingestellt (falls noch eingerichtet), sonst die Hintergrund-KI
       const te = aiEngine(talkEngine(STATE_DIR) || undefined, "talk"), tEng = PROVIDERS.includes(te as Provider) ? te as Provider : aiProvider()!;
       t = new Talk(talkStarter(aiCtx(tEng)!, startClaude("/tmp", TOOL_ENV)), (() => { const mo = aiModel(talkModel(STATE_DIR, tEng), false, tEng, "talk"); return typeof mo === "string" ? "" : mo.model || ""; })(), systemPrompt({ project: a.project, cwd: a.cwd, title: a.title, status: a.status }, info), info?.feed.length || 0);
+      t.tainted = untrusted(info?.feed || []);
       talks.set(a.id, t); talkEng.set(a.id, tEng);
     } else {
       const news = feedSince(info?.feed || [], t.seen);
-      if (news) text = "[Neuer Stand des Agents (" + a.status + "):\n" + news + "]\n\n" + text;
+      if (news) { text = newsNote(a.status, news) + "\n\n" + text; t.tainted ||= untrusted((info?.feed || []).slice(t.seen)); }
     }
     t.seen = info?.feed.length || 0;
     const talk = t, enc = new TextEncoder();
@@ -1146,14 +1171,13 @@ async function route(req: Request, url: URL): Promise<Response> {
         try {
           await talk.say(text, async e => {
             if (e.t === "done") {
-              for (const task of tasksToForward(b.event, e.tasks)) {
-                const cur = agentOf(a.id);
-                try {
-                  if (cur && cur.status === "working") { queue.push(a.id, task, undefined, homeOf(cur)); scheduleState(); }
-                  else await actions.sendPrompt(a.id, task);
-                  send({ t: "handoff", v: task });
-                } catch (err: any) { send({ t: "error", v: "Auftrag nicht übergeben: " + (err?.message || err) }); }
+              const route = routeTasks(b.event, e.tasks, talk.tainted);
+              for (const task of route.send) {
+                try { await talkForward(a.id, task); send({ t: "handoff", v: task }); }
+                catch (err: any) { send({ t: "error", v: "Auftrag nicht übergeben: " + (err?.message || err) }); }
               }
+              // Verlauf des Agents war im Kontext: nur vorschlagen, der Nutzer bestätigt in der Oberfläche
+              for (const task of route.confirm) send({ t: "confirm", v: task });
             }
             send(e);
           }, () => req.signal.aborted);
@@ -1163,6 +1187,15 @@ async function route(req: Request, url: URL): Promise<Response> {
       },
     });
     return new Response(stream, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "x-herdr-talk-engine": talkEng.get(a.id) || "" } });
+  }
+  // Vom Nutzer bestätigter Auftrag aus dem Gespräch ("An Agent senden")
+  if (req.method === "POST" && (r = m(/^\/api\/talk\/([^/]+)\/forward$/))) {
+    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
+    const task = String((await body()).text || "").trim();
+    if (!task) return fail(400, "Leere Nachricht");
+    if (task.length > 20_000) return fail(400, "Der Auftrag ist zu lang");
+    try { return json({ ok: true, queued: await talkForward(a.id, task) }); }
+    catch (err: any) { return fail(500, "Auftrag nicht übergeben: " + (err?.message || err)); }
   }
   if (req.method === "DELETE" && (r = m(/^\/api\/talk\/([^/]+)$/))) {
     talks.get(r[1])?.close(); talks.delete(r[1]); return json({ ok: true });
@@ -1256,8 +1289,12 @@ async function route(req: Request, url: URL): Promise<Response> {
     try {
       const diag = b.diag ? await diagnostics(String(req.headers.get("user-agent") || "")) : undefined;
       const gh = FEATURES.gh ? whichTool("gh") : null;
-      const prep = prepare({ title: String(b.title || ""), text: String(b.text || ""), diag, kind: kindOf(b.kind) }, await reportRepo(), REDACT_CTX, await ghReady(exec, gh));
-      if (p === "/api/report/preview" || prep.via === "web") return json({ ...prep, url: prep.via === "web" ? newIssueUrl(prep.repo, prep.title, prep.body, undefined, prep.label) : undefined });
+      // Vorschau: geschwärzter Text plus Siegel. Absenden: genau dieser Text, nur mit gültigem Siegel.
+      const prep = p === "/api/report/preview"
+        ? prepare({ title: String(b.title || ""), text: String(b.text || ""), diag, kind: kindOf(b.kind) }, await reportRepo(), redactCtx(), await ghReady(exec, gh))
+        : unsealReport(REPORT_KEY, b, await reportRepo(), await ghReady(exec, gh));
+      const sig = sealReport(REPORT_KEY, prep);
+      if (p === "/api/report/preview" || prep.via === "web") return json({ ...prep, sig, url: prep.via === "web" ? newIssueUrl(prep.repo, prep.title, prep.body, undefined, prep.label) : undefined });
       const issue = await submit(exec, gh!, prep);
       return json({ ...prep, created: true, url: issue });
     } catch (e: any) { if (e instanceof ReportError) return fail(e.status, e.message); return fail(500, e?.message || String(e)); }
@@ -1274,7 +1311,9 @@ async function route(req: Request, url: URL): Promise<Response> {
           const u = await checkNow();
           const why = blocker(u);
           if (why) return fail(409, why);
-          return await prSwitch(st.marker.number, u.latest);
+          // Neuer Stand eines fremden PRs: neue Bestätigung mit der PR-Nummer, wie beim ersten Wechsel
+          const b = await body();
+          return await prSwitch(st.marker.number, u.latest, Number(b?.confirmForeign) || undefined);
         } catch (e: any) { if (e instanceof UpdateError) return fail(e.status, e.message); throw e; }
       }
       // Nach dem await oben erneut prüfen: ein Wechsel kann inzwischen begonnen haben
@@ -1356,7 +1395,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (req.method === "POST" && p === "/api/prtest/switch") {
       if (updateBusy) return fail(409, "Update läuft schon");
       const b = await body();
-      return prSwitch(Number(b?.number), String(b?.sha || ""));
+      return prSwitch(Number(b?.number), String(b?.sha || ""), Number(b?.confirmForeign) || undefined);
     }
     // Die Oberfläche hat im PR-Test einmal fertig geladen: zusammen mit einer Minute Laufzeit heißt das gesund.
     // Keine PR-Berechtigung nötig (Anmeldung wie überall in der App), wirkt nur mit Marker im Zustand PR-Test.
@@ -1430,13 +1469,20 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (!LOCAL) return fail(404, "Eigene Anmeldung ist nicht eingeschaltet");
     try {
       if (req.method === "GET" && p === "/api/auth/security") return json(LOCAL.status());
-      if (req.method === "PUT" && p === "/api/auth/password") { const b = await body(); await LOCAL.setPassword(String(b.password || ""), String(b.old || ""), req); return json({ ok: true }); }
+      // Änderungen am Konto nur mit dem aktuellen Passwort (ohne Passwort: frische Anmeldung), danach Mitteilung an alle Geräte
+      if (req.method === "PUT" && p === "/api/auth/password") { const b = await body(); await LOCAL.setPassword(String(b.password || ""), String(b.old || ""), req); accountChanged("Passwort geändert"); return json({ ok: true }); }
       if (req.method === "POST" && p === "/api/auth/totp/start") { const t = LOCAL.totpStart(); return json({ ...t, svg: qrSvg(t.uri) }); }
-      if (req.method === "POST" && p === "/api/auth/totp/confirm") { LOCAL.totpConfirm(String((await body()).code || "")); return json(LOCAL.status()); }
-      if (req.method === "POST" && p === "/api/auth/totp/remove") { await LOCAL.totpRemove(String((await body()).password || "")); return json(LOCAL.status()); }
-      if (req.method === "POST" && p === "/api/auth/passkey/register-options") return json(LOCAL.registerOptions());
-      if (req.method === "POST" && p === "/api/auth/passkey/register") { LOCAL.register(await body()); return json(LOCAL.status()); }
-      if (req.method === "DELETE" && (r = p.match(/^\/api\/auth\/passkey\/([\w-]{16,1400})$/))) { LOCAL.removePasskey(r[1]); return json(LOCAL.status()); }
+      if (req.method === "POST" && p === "/api/auth/totp/confirm") { const b = await body(); const had = LOCAL.status().totp; await LOCAL.totpConfirm(String(b.code || ""), req, b.password); accountChanged(had ? "Authenticator-App ersetzt" : "Authenticator-App eingerichtet"); return json(LOCAL.status()); }
+      if (req.method === "POST" && p === "/api/auth/totp/remove") { await LOCAL.totpRemove(String((await body()).password || "")); accountChanged("Authenticator-App entfernt"); return json(LOCAL.status()); }
+      // Früh prüfen, damit der Browser keinen Passkey anlegt, den der Server dann ablehnt; maßgeblich ist register
+      if (req.method === "POST" && p === "/api/auth/passkey/register-options") { await LOCAL.reauth(req, (await body()).password); return json(LOCAL.registerOptions()); }
+      if (req.method === "POST" && p === "/api/auth/passkey/register") { const pk = await LOCAL.register(await body(), req); accountChanged("Passkey hinzugefügt", pk.name); return json(LOCAL.status()); }
+      if (req.method === "DELETE" && (r = p.match(/^\/api\/auth\/passkey\/([\w-]{16,1400})$/))) {
+        const name = LOCAL.status().passkeys.find(x => x.id === r![1])?.name;
+        await LOCAL.removePasskey(r[1], req, (await body()).password);
+        if (name !== undefined) accountChanged("Passkey entfernt", name);
+        return json(LOCAL.status());
+      }
       if (req.method === "POST" && p === "/api/auth/logout-all") { LOCAL.logout(req, true); for (const c of clients) { try { c.close(4001, "abgemeldet"); } catch {} } return new Response(JSON.stringify({ ok: true }), { headers: { "content-type": "application/json; charset=utf-8", "set-cookie": LOCAL.clearCookie() } }); }
     } catch (e) { if (e instanceof AuthError) return fail(e.status, e.message); throw e; }
     return fail(404, "Nicht gefunden");
@@ -1810,6 +1856,8 @@ export const server = Bun.serve({
     const toDev = !!cport && (isUpgrade(req) ? url.pathname !== "/ws" && subPath(url.pathname) === null : !(await isAppPath(url.pathname)));
     if (pv || toDev) {
       if (toDev) srv.timeout(req, 0);
+      // Fremde Seiten dürfen nicht in die Vorschau springen: sie liefe im Origin der App (gilt auch für HMR-WebSockets)
+      if (!previewSiteOk(req, ORIGIN, ALLOWED_HOSTS)) return previewBlocked();
       const target = await previewOf(pv ? pv.port : cport!);
       if (!target) return pv ? fail(404, "Kein Dev-Server auf diesem Port") : fail(404, "Nicht gefunden");
       if (pv && pv.rest === null) return new Response(null, { status: 308, headers: { location: url.pathname + "/" + url.search } });
@@ -1891,6 +1939,11 @@ let agentRoute: (req: Request, url: URL) => Promise<Response>;
 // Web Push
 const vapidKey = setupVapid(/^https:/.test(ORIGIN) ? ORIGIN : "mailto:herdr-app@localhost");
 const pushHub = new PushHub();
+// Anmeldung geändert (Passwort, Authenticator-App, Passkeys): alle Geräte erfahren es, auch das eines Angreifers merkt der Besitzer so
+function accountChanged(what: string, detail = "") {
+  activity.add({ s: "update", pane: "", project: "herdr-pocket", w: what, d: detail });
+  void pushHub.notifyAll({ title: tr("Anmeldung geändert", L()), body: tr(what, L()) + (detail ? ": " + detail : ""), pane: "" }).catch(e => console.error("Push:", e));
+}
 // Gescheitertes Update mit Rücksprung (ctl hat diese App mit dem vorigen Image neu gestartet): einmal melden
 {
   const seen = readJson<string[]>("ctl-seen.json", []);

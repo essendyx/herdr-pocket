@@ -66,6 +66,18 @@ export function cookiePort(req: Request): number | null {
 export const previewCookie = (port: number | null, secure: boolean) =>
   COOKIE + "=" + (port ?? "") + "; Path=/; HttpOnly; SameSite=Lax" + (secure ? "; Secure" : "") + (port ? "" : "; Max-Age=0");
 
+// Antwort, wenn eine fremde Seite in die Vorschau springen will (previewSiteOk): kurz erklären, nichts vom Dev-Server zeigen
+export function previewBlocked(): Response {
+  const body = `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vorschau gesperrt</title></head>
+<body style="font-family:system-ui,sans-serif;max-width:36em;margin:3em auto;padding:0 1em;line-height:1.5">
+<h1>Vorschau gesperrt</h1>
+<p>Diese Vorschau wurde von einer fremden Seite aus aufgerufen. Weil die Vorschau im selben Origin wie die App läuft, lässt die App das nicht zu. Öffne die Vorschau bitte direkt aus der App.</p>
+<p>Abhilfe auf Dauer: einen eigenen Vorschau-Host einrichten (HERDR_APP_PREVIEW_ORIGIN).</p>
+<hr><p lang="en">Preview blocked: this preview was opened from another site. Please open it from the app. For a lasting fix, set up a separate preview host (HERDR_APP_PREVIEW_ORIGIN).</p>
+</body></html>`;
+  return new Response(body, { status: 403, headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'self'", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" } });
+}
+
 // Anfrage an den Dev-Server: Anmelde-Cookies und Access-Header bleiben in der App, eigene Cookies des Dev-Servers gehen mit
 const DROP_REQ = new Set(["host", "authorization", "connection", "upgrade", "keep-alive", "proxy-connection", "te", "trailer", "transfer-encoding",
   "sec-websocket-key", "sec-websocket-version", "sec-websocket-extensions", "sec-websocket-protocol", "content-length", "accept-encoding"]);
