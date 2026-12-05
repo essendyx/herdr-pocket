@@ -79,7 +79,7 @@ import { qrSvg } from "./qr.ts";
 import { makeExport, readExport, applyImport, BackupError } from "./backup.ts";
 import { githubRepo } from "./update.ts";
 import { checkReleaseImage, checkReleaseGit, channelFor, installReleaseGit, installReleaseImage, listReleases } from "./release.ts";
-import { appState, checkPrUpdate, canTestPrs, listPrs, switchPr, leavePr, guardReady, unitOf, markHealthy, takeRollback, readMarker, worktreeLock, viewState, isHealthy, aliveFromThisBoot, switchGate, HEALTHY_AFTER, PR_CHANGED, type AppState } from "./prtest.ts";
+import { appState, checkPrUpdate, canTestPrs, listPrs, switchPr, leavePr, guardReady, unitOf, markHealthy, takeRollback, readMarker, worktreeLock, viewState, isHealthy, aliveFromThisBoot, switchGate, HEALTHY_AFTER, PR_CHANGED, FOREIGN_PR, type AppState } from "./prtest.ts";
 import { dockerMode, checkImageUpdate, applyImageUpdate, restartAgents, syncBusy } from "./dockerops.ts";
 import { ctlRequest, ctlAvailable, ctlFailure } from "./ctlclient.ts";
 import { BrowserPower } from "./browserpower.ts";
@@ -212,8 +212,9 @@ async function checkNow(): Promise<UpdateInfo> {
   return { ...u, channel, lock: appSt?.lock ?? null, ...(note ? { note } : {}) };
 }
 // Wechsel auf den Kopf eines PRs (Endpunkt /api/prtest/switch und Update im PR-Test): frische Berechtigung, Wächter,
-// Sperre, CI grün, dann switchPr mit dem geprüften Stand
-async function prSwitch(number: number, sha: string): Promise<Response> {
+// Sperre, CI grün, dann switchPr mit dem geprüften Stand. Fremde PRs (Autor ohne Schreibrecht oder Fork) nur mit
+// confirmForeign gleich der PR-Nummer; fehlt sie, antwortet die Route mit foreignPr, damit die Oberfläche nachfragt.
+async function prSwitch(number: number, sha: string, confirmForeign?: number): Promise<Response> {
   // Sperre sofort, vor dem ersten await: zwei gleichzeitige Anfragen dürfen nicht beide durchkommen
   if (updateBusy) return fail(409, "Update läuft schon");
   updateBusy = true;
@@ -227,13 +228,14 @@ async function prSwitch(number: number, sha: string): Promise<Response> {
     if (pr.sha !== sha) throw new UpdateError(409, PR_CHANGED);
     if (pr.tooOld) throw new UpdateError(409, "Dieser PR ist zu alt zum Testen, erst auf main rebasen");
     if (pr.ci !== "ok") throw new UpdateError(409, "Die Tests auf GitHub sind für diesen PR nicht grün");
-    const m = await switchPr(exec, { root: APP_ROOT, stateDir: STATE_DIR, repo: POCKET_REPO, bun: process.execPath, unit, number, expectSha: sha, title: pr.title });
+    const m = await switchPr(exec, { root: APP_ROOT, stateDir: STATE_DIR, repo: POCKET_REPO, bun: process.execPath, unit, number, expectSha: sha, title: pr.title, confirmForeign });
     activity.add({ s: "update", pane: "", project: "herdr-pocket", w: "Testversion gestartet", d: "PR #" + m.number + " " + m.title });
     // Antwort noch rausschicken, dann beenden: systemd startet mit dem PR-Stand (Restart=on-failure)
     setTimeout(() => process.exit(75), 800);
     return json({ ok: true, marker: m, restarting: true });
   } catch (e: any) {
     updateBusy = false; broadcast({ type: "update", data: updateView() });
+    if (e instanceof UpdateError && e.message === FOREIGN_PR) return json({ error: e.message, foreignPr: number }, 403);
     if (e instanceof UpdateError) return fail(e.status, e.message);
     throw e;
   }
@@ -1274,7 +1276,9 @@ async function route(req: Request, url: URL): Promise<Response> {
           const u = await checkNow();
           const why = blocker(u);
           if (why) return fail(409, why);
-          return await prSwitch(st.marker.number, u.latest);
+          // Neuer Stand eines fremden PRs: neue Bestätigung mit der PR-Nummer, wie beim ersten Wechsel
+          const b = await body();
+          return await prSwitch(st.marker.number, u.latest, Number(b?.confirmForeign) || undefined);
         } catch (e: any) { if (e instanceof UpdateError) return fail(e.status, e.message); throw e; }
       }
       // Nach dem await oben erneut prüfen: ein Wechsel kann inzwischen begonnen haben
@@ -1356,7 +1360,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (req.method === "POST" && p === "/api/prtest/switch") {
       if (updateBusy) return fail(409, "Update läuft schon");
       const b = await body();
-      return prSwitch(Number(b?.number), String(b?.sha || ""));
+      return prSwitch(Number(b?.number), String(b?.sha || ""), Number(b?.confirmForeign) || undefined);
     }
     // Die Oberfläche hat im PR-Test einmal fertig geladen: zusammen mit einer Minute Laufzeit heißt das gesund.
     // Keine PR-Berechtigung nötig (Anmeldung wie überall in der App), wirkt nur mit Marker im Zustand PR-Test.

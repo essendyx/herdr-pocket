@@ -425,3 +425,47 @@ test("Versionen: während eines Updates nur nachlesen, nicht installieren", asyn
     await w.happyDOM.abort(); w.close();
   } finally { fake.UPD = was; delete fake.RELS; }
 });
+
+test("PR testen: fremder PR nur nach deutlicher Warnung und abgetippter PR-Nummer, die mitgeschickt wird", async () => {
+  await withPr(PRODUCTION, { allowed: true, guard: true, lock: null, state: {}, prs: PRS }, async w => {
+    const d = w.document;
+    calls.length = 0;
+    (d.querySelector('[data-pr-switch="28"]') as any).click();
+    await tick(30);
+    const host = d.getElementById("sheetHost")!;
+    expect(host.textContent).toContain("Fremden PR #28 testen?");
+    expect(host.textContent).toContain("Sein Code liefe mit deinen Anmeldungen");
+    const inp = d.getElementById("sheetIn") as any;
+    expect(inp).not.toBeNull();
+    const go = () => ([...d.querySelectorAll("#sheetHost [data-act]")].find((b: any) => b.textContent === "Fremden Code testen") as any);
+    // Leer oder falsch: Dialog bleibt, nichts geht an den Server
+    go().click(); await tick(20);
+    inp.value = "26"; go().click(); await tick(20);
+    expect(d.getElementById("sheetInErr")!.textContent).toBe("Die PR-Nummer stimmt nicht");
+    expect(calls.some(c => c.p === "/api/prtest/switch")).toBe(false);
+    inp.value = " 28 "; go().click();
+    await tick(60);
+    const c = calls.find(c => c.p === "/api/prtest/switch");
+    expect(c.body).toEqual({ number: 28, sha: "c".repeat(40), confirmForeign: 28 });
+  });
+});
+
+test("PR testen: Update eines fremden PRs verlangt erneut die PR-Nummer", async () => {
+  const U = { state: "prtest", pr: { number: 28, title: "Fremder Beitrag", state: "open" }, available: true, behind: 1, blocker: null };
+  fake.applyForeign = 28;
+  try {
+    await withPr(U, { allowed: true, guard: true, lock: null, state: {}, prs: PRS }, async w => {
+      const d = w.document;
+      calls.length = 0;
+      (d.querySelector("#updGroup [data-upd-apply]") as any).click();
+      await tick(80);
+      // Erster Versuch ohne Bestätigung, der Server lehnt ab, die Oberfläche fragt nach
+      expect(calls.filter(c => c.p === "/api/update/apply").map(c => c.body)).toEqual([{}]);
+      expect(d.getElementById("sheetHost")!.textContent).toContain("Fremden PR #28 testen?");
+      (d.getElementById("sheetIn") as any).value = "28";
+      ([...d.querySelectorAll("#sheetHost [data-act]")].find((b: any) => b.textContent === "Fremden Code testen") as any).click();
+      await tick(60);
+      expect(calls.filter(c => c.p === "/api/update/apply").map(c => c.body)).toEqual([{}, { confirmForeign: 28 }]);
+    });
+  } finally { fake.applyForeign = 0; }
+});

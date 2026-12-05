@@ -358,7 +358,8 @@
     API.post("/api/prtest/alive", { boot: upd.boot }).catch(() => { aliveSent = false; });
   }
   // Fortschritt wie beim Update: Anfrage, Neustart abwarten, Seite neu laden
-  async function restartFlow(call, busyText, doneText, failText) {
+  // foreign: lehnt der Server einen fremden PR ohne Bestätigung ab (foreignPr), fragt die Oberfläche nach und ruft foreign(n)
+  async function restartFlow(call, busyText, doneText, failText, foreign) {
     if (updApplying) return;
     updApplying = true; setUpd(upd); toast(busyText);
     try {
@@ -372,7 +373,22 @@
         await new Promise(r => setTimeout(r, 1000));
       }
       location.reload();
-    } catch (e) { updApplying = false; toast(e.message || failText); loadUpd(); }
+    } catch (e) {
+      updApplying = false;
+      const n = e && e.data && e.data.foreignPr;
+      if (n && foreign) { loadUpd(); prForeign(n, () => foreign(n)); return; }
+      toast(e.message || failText); loadUpd();
+    }
+  }
+  // Im PR-Test heißt Update: neuer Stand desselben PRs. Bei einem fremden PR fragt der Server erneut nach der Bestätigung.
+  const applyUpd = (confirmForeign) => restartFlow(() => API.post("/api/update/apply", confirmForeign ? { confirmForeign } : {}), "Aktualisiere, das dauert etwas …", "Aktualisiert, die App startet neu …", "Update ging nicht",
+    confirmForeign ? null : n => applyUpd(n));
+  // Fremder PR (Autor ohne Schreibrecht oder Fork): deutlich warnen, die PR-Nummer abtippen lassen
+  function prForeign(n, go) {
+    confirmSheet(T("Fremden PR #{n} testen?", { n }),
+      T("Achtung: PR #{n} stammt von jemandem ohne Schreibrecht oder aus einem Fork. Sein Code liefe mit deinen Anmeldungen (Claude, GitHub, Telegram …) und könnte sie missbrauchen. Nur testen, wenn du den Code gelesen hast. Zur Bestätigung die PR-Nummer eintippen.", { n }),
+      [{ l: "Fremden Code testen", kind: "danger", match: String(n), act: go }, { l: "Abbrechen" }],
+      { input: { label: "PR-Nummer", mode: "numeric" }, mismatch: T("Die PR-Nummer stimmt nicht") });
   }
   // Fenster Versionen: alle Releases, neueste zuerst, jede mit ihren Änderungen zum Aufklappen und einem Knopf
   let rels = null;
@@ -408,10 +424,13 @@
         : T("Die App startet mit {v} neu.", { v: tag }),
       [{ l: older ? T("Zurück zu {v}", { v: tag }) : T("{v} installieren", { v: tag }), kind: "primary", act: go }, { l: "Abbrechen" }]);
   }
-  const applyUpd = () => restartFlow(() => API.post("/api/update/apply"), "Aktualisiere, das dauert etwas …", "Aktualisiert, die App startet neu …", "Update ging nicht");
   function prSwitch(n, sha) {
+    const go = cf => restartFlow(() => API.post("/api/prtest/switch", cf ? { number: n, sha, confirmForeign: cf } : { number: n, sha }), "Wechsle, das dauert etwas …", "Die App startet mit der Testversion neu …", "Wechsel ging nicht",
+      cf ? null : x => go(x));
+    const p = ((prt && prt.prs) || []).find(x => x.number === n);
+    if (p && (p.foreign || p.fork)) { prForeign(n, () => go(n)); return; }
     confirmSheet(T("PR #{n} testen?", { n }), T("App startet mit PR #{n} neu. Deine Daten werden vorher gesichert.", { n }), [
-      { l: "Testen", kind: "primary", act: () => restartFlow(() => API.post("/api/prtest/switch", { number: n, sha }), "Wechsle, das dauert etwas …", "Die App startet mit der Testversion neu …", "Wechsel ging nicht") },
+      { l: "Testen", kind: "primary", act: () => go() },
       { l: "Abbrechen" }]);
   }
   function prLeave() {

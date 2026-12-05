@@ -71,6 +71,8 @@ function startServer() {
       if (u.pathname === "/api/preview/ticket") return J({ url: "http://localhost:" + srv.port + "/__herdr/auth?t=tk&to=%2Fpreview%2F" + body.port + "%2F" });
       if (u.pathname === "/api/report/preview") return J({ repo: "o/r", title: "Titel", body: "Text\n<details><summary>Diagnose</summary>", via: "gh" });
       if (u.pathname === "/api/report") return J({ repo: "o/r", title: "Titel", body: "x", via: "gh", created: true, url: "https://github.com/o/r/issues/9" });
+      // Fremder PR im PR-Test: ohne Bestätigung lehnt der Server ab und nennt die PR-Nummer
+      if (u.pathname === "/api/update/apply" && fake.applyForeign && body?.confirmForeign !== fake.applyForeign) return Response.json({ error: "Fremder PR", foreignPr: fake.applyForeign }, { status: 403 });
       if (u.pathname === "/api/update/apply") return J({ ok: true, restarting: true });
       if (u.pathname === "/api/update/install") return J({ ok: true, restarting: true, tag: body && body.tag });
       if (u.pathname === "/api/releases") return J(fake.RELS ?? { releases: [], version: null });

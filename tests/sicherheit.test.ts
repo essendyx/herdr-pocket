@@ -230,3 +230,14 @@ test("switchPr: fremder PR oder Fork ohne Bestätigung abgelehnt, bevor sich etw
     expect(calls[0].slice(0, 3)).toEqual(["gh", "pr", "view"]);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
+
+test("main.ts: Bestätigung für fremde PRs wird beim Wechsel und beim Update im PR-Test durchgereicht", async () => {
+  const src = await Bun.file(join(import.meta.dir, "../server/main.ts")).text();
+  expect(src).toContain("async function prSwitch(number: number, sha: string, confirmForeign?: number)");
+  expect(src).toMatch(/switchPr\(exec, \{[^}]*confirmForeign \}\)/);
+  // Wechsel und Update im PR-Test lesen die Bestätigung aus der Anfrage
+  expect(src).toContain('prSwitch(Number(b?.number), String(b?.sha || ""), Number(b?.confirmForeign) || undefined)');
+  expect(src).toContain("prSwitch(st.marker.number, u.latest, Number(b?.confirmForeign) || undefined)");
+  // Ablehnung nennt die PR-Nummer, damit die Oberfläche nachfragen kann
+  expect(src).toContain("json({ error: e.message, foreignPr: number }, 403)");
+});
