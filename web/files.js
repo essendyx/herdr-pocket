@@ -1,10 +1,10 @@
 // Tab Dateien: Dateien im Ordner des Agents durchblättern und nach Namen suchen, öffnen, bearbeiten und speichern.
 // Am Handy eine Ansicht zur Zeit (Liste oder Editor), auf breiten Flächen Liste links und Editor rechts.
-// Der Bereich bleibt beim Neuzeichnen der App stehen (app.js lässt #fpane in Ruhe), damit Eingabe, Auswahl und
+// Der Bereich bleibt beim Neuzeichnen der App stehen (die App lässt #fpane in Ruhe), damit Eingabe, Auswahl und
 // Tastatur erhalten bleiben. Ungespeicherte Änderungen bleiben je Agent im Speicher und zusätzlich im Browser
 // (localStorage), so gehen sie auch nicht verloren, wenn das Handy die App im Hintergrund beendet.
 // Gespeichert wird nur, wenn die Datei seit dem Öffnen unverändert ist; sonst fragt die App (der Agent schreibt mit).
-// Nutzt window.HerdrUI aus app.js.
+// Nutzt window.HerdrUI aus app/start.js.
 (function () {
   const U = () => window.HerdrUI;
   const T = (s, v) => I18N.t(s, v);

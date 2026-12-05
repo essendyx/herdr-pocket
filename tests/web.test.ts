@@ -267,6 +267,14 @@ const tick = (ms = 60) => new Promise(r => setTimeout(r, ms));
 let LANG = "de";
 let noProjects = false;
 let PROJ: any = null;
+// Skripte mit defer aus index.html nach api.js, in ihrer Reihenfolge (so fehlt kein neuer Teil)
+let appScriptList: string[] | null = null;
+async function appScripts() {
+  if (appScriptList) return appScriptList;
+  const html = (await Bun.file(join(WEB, "index.html")).text()).replace(/<template[\s\S]*?<\/template>/g, "");
+  const all = [...html.matchAll(/<script defer src="\/([^"]+)"><\/script>/g)].map(m => m[1]);
+  return (appScriptList = all.slice(all.indexOf("api.js") + 1));
+}
 async function boot(pre?: (w: any) => void, path = "/") {
   const w = new Window({ url: `http://127.0.0.1:${srv.port}${path}`, width: 390, height: 844, settings: { disableCSSFileLoading: true, enableIframePageLoading: true, enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true } as any });
   (w as any).WebSocket = FakeWS;
@@ -285,12 +293,9 @@ async function boot(pre?: (w: any) => void, path = "/") {
   (w as any).__authLost = 0;
   (w as any).HerdrApi.authLost = () => { (w as any).__authLost++; };
   pre?.(w);
-  (w as any).eval(await Bun.file(join(WEB, "app.js")).text());
-  (w as any).eval(await Bun.file(join(WEB, "jobs.js")).text());
-  (w as any).eval(await Bun.file(join(WEB, "files.js")).text());
-  (w as any).eval(await Bun.file(join(WEB, "talk.js")).text());
   (w as any).HERDR_SETUP_POLL = 20;
-  (w as any).eval(await Bun.file(join(WEB, "setup.js")).text());
+  // Die App (Teile unter app/) und was danach kommt, in der Reihenfolge von index.html
+  for (const f of await appScripts()) (w as any).eval(await Bun.file(join(WEB, f)).text());
   for (let i = 0; i < 50 && !FakeWS.last; i++) await new Promise(r => setTimeout(r, 20));
   await new Promise(r => setTimeout(r, 20));
   FakeWS.last!.push({ type: "state", data: STATE });

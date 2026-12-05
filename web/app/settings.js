@@ -1,0 +1,842 @@
+// herdr App, Teil settings.js. Einstellungen: Bereiche, Integrationen, Update, PR testen, Sicherung, Agent-Einstellungen.
+// Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
+(function () {
+  const H = window.HerdrApp;
+  const { $, API, EFFORTS, MODE, MODELS, MODES, PL, T, aiProv, app, byId, catOf, engPick, engSelect, esc, feat,
+    isClaude, keepFocus, loadModels, mdText, modelDefaultsHTML, modelKey, pickFields, safeSvg, sleepers, state, toast,
+    webUrl } = H;
+  // Aus späteren Teilen, aufgelöst erst beim Aufruf
+  const aiName = (...a) => H.aiName(...a);
+  const aiPlan = (...a) => H.aiPlan(...a);
+  const confirmSheet = (...a) => H.confirmSheet(...a);
+  const de = (...a) => H.de(...a);
+  const refreshState = (...a) => H.refreshState(...a);
+  // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
+  H.share({ applySec, bkClick, browserPower, cfgFields, enablePush, integClick, kindChips, kindHint, loadInteg, loadPr,
+    loadUpd, openCfg, openSec, prAlive, prLeave, prSwitch, refreshPushStatus, saveFeat, saveTtsSet, secClick,
+    setSearch, settingsPane, setUpd, sleepSetHTML, get upd() { return upd; }, set upd(v) { upd = v; } });
+  // Einstellungen und Push
+  const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+  function sw(key, label, sub, on) {
+    return '<div class="row"><div class="lbl">' + label + (sub ? '<small>' + sub + '</small>' : "") + '</div><button type="button" class="switch" role="switch" data-sw="' + key + '" aria-checked="' + !!on + '" aria-label="' + label + '"></button></div>';
+  }
+  // Nur Agents anbieten, die auf dem Rechner eingerichtet sind; die Shell geht immer
+  const KIND_CHIP = { claude: "Claude Code", codex: "Codex", opencode: "Lokale KI" };
+  function kindChips(selected) {
+    return [...feat().kinds, "shell"].map(k => '<button type="button" aria-pressed="' + (k === selected) + '" data-chip data-kind="' + esc(k) + '">' + esc(KIND_CHIP[k] || (k === "shell" ? "Shell" : k)) + '</button>').join("");
+  }
+  function kindHint(k) {
+    const m = feat().localModel;
+    return { claude: "Claude Code mit deinem Claude-Abo.", codex: "OpenAI Codex mit deinem ChatGPT-Abo.", opencode: "opencode mit " + (m || "einem lokalen Modell") + ". Nichts verlässt das eigene Netz.", shell: "Eine leere Shell im Projektordner." }[k] || "";
+  }
+  // Einstellungen in Bereichen: am Rechner links eine Leiste und rechts der gewählte Bereich, am Handy eine Übersicht,
+  // aus der sich jeder Bereich als eigene Seite öffnet. Alle Gruppen stehen immer im DOM (nur versteckt), damit ihre
+  // Ladevorgänge und paintGroup unverändert weiterlaufen; die Suche zeigt passende Gruppen aus allen Bereichen.
+  const SI = p => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + p + '</svg>';
+  const SET_SECS = [
+    { id: "general", t: "Allgemein", d: "Sprache, Zeitformat, Name und dieses Gerät", ic: SI('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>') },
+    { id: "notify", t: "Benachrichtigungen", d: "Push, Ruhezeit, Telegram und E-Mail", ic: SI('<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>') },
+    { id: "agents", t: "Agents und KI", d: "Modelle, Hintergrund-KI, Speicher", ic: SI('<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 7V4M9 12h.01M15 12h.01M9.5 15.5h5"/>') },
+    { id: "voice", t: "Spracheingabe und Stimme", d: "Diktieren, Gespräch und Vorlesen", ic: SI('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>') },
+    { id: "features", t: "Funktionen", d: "Agent-Arten, Werkzeuge und Browser", ic: SI('<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>') },
+    { id: "data", t: "Daten und Sicherheit", d: "Anmeldung, Sicherung und Anhänge", ic: SI('<path d="M12 3 5 6v5c0 4.5 3 8.3 7 9.5 4-1.2 7-5 7-9.5V6z"/><path d="m9 12 2 2 4-4"/>') },
+    { id: "system", t: "System", d: "Zustand, Updates und PR-Tests", ic: SI('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>') },
+    { id: "help", t: "Hilfe und Feedback", d: "Fehler melden, Ideen vorschlagen", ic: SI('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/>') },
+  ];
+  const SCHEV = SI('<path d="m9 6 6 6-6 6"/>');
+  let setSec = (() => { try { return sessionStorage.getItem("herdr-setsec") || null; } catch (_) { return null; } })();
+  const sblock = (title, inner, attrs) => '<div class="sblock"' + (attrs || "") + '>' + (title ? '<div class="gh">' + title + '</div>' : "") + inner + '</div>';
+  const sgroup = (id, html) => '<div class="group" id="' + id + '">' + html + '</div>';
+  function settingsPane() {
+    const ex = H.S.agents[0] ? H.S.agents[0].project : "Projekt";
+    const secs = {
+      general:
+        sblock("Sprache, Zeit und Name", '<div class="group"><div class="row"><div class="lbl">Sprache der App<small>Gilt für dieses Gerät</small></div><div class="chips">' +
+          '<button type="button" data-lang="en" aria-pressed="' + (I18N.lang === "en") + '">English</button><button type="button" data-lang="de" aria-pressed="' + (I18N.lang === "de") + '">Deutsch</button></div></div>' +
+          '<div class="row"><div class="lbl">Zeitformat<small>Gilt für dieses Gerät</small></div><div class="chips">' +
+          [["", "Automatisch"], ["24", "24h"], ["12", "12h"]].map(([v, l]) => '<button type="button" data-clock="' + v + '" aria-pressed="' + (I18N.clock === v) + '">' + l + '</button>').join("") + '</div></div>' +
+          '<div class="row"><div class="field" style="flex:1;margin:0"><label for="sName">Name der App</label><input id="sName" maxlength="30" autocomplete="off" value="' + esc(H.settings.name || "herdr") + '"><small>Oben links, im Titel des Tabs und in Push-Nachrichten, auf allen Geräten</small></div><button type="button" class="btn" data-name-save>Speichern</button></div></div>') +
+        sblock("Dieses Gerät", '<div class="group" id="pushGroup"><div class="row"><div class="lbl">Push-Nachrichten<small id="pushInfo">Prüfe …</small></div><span id="pushAction"></span></div>' +
+          '<div class="row"><div class="lbl">Darstellung<small>Hell oder dunkel, gilt für dieses Gerät</small></div><div class="chips">' +
+          [["auto", "Automatisch"], ["light", "Hell"], ["dark", "Dunkel"]].map(([v, l]) => '<button type="button" data-theme-set="' + v + '" aria-pressed="' + (THEME.value === v) + '">' + l + '</button>').join("") + '</div></div></div>'),
+      notify:
+        sblock("Benachrichtigen, wenn ein Agent", '<div class="group">' + sw("blocked", "auf eine Freigabe wartet", "Kommt immer, auch nachts", H.settings.notify.blocked) + sw("done", "fertig ist", "", H.settings.notify.done) + sw("working", "anfängt zu arbeiten", "Meist zu viel, darum aus", H.settings.notify.working) +
+          sw("detail", "Befehl und Antwort in der Mitteilung zeigen", "Bei Freigaben der Befehl mit Erlauben und Ablehnen direkt in der Mitteilung, bei „fertig“ der Anfang der Antwort. Aus: nur Projekt und Status.", H.settings.notify.detail === true) + '</div>') +
+        sblock("Ruhe", '<div class="group">' + sw("quiet", "Nachts nur Freigaben, 22:00 bis 7:00", "„Fertig“ und „Arbeitet“ kommen dann nicht", H.settings.quiet) + '</div>') +
+        sblock("So sieht eine Push-Nachricht aus", '<div class="lock"><div class="clock">' + new Date().toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) + '</div><div class="date">' + new Date().toLocaleDateString(I18N.dtlocale(), { weekday: "long", day: "numeric", month: "long" }) + '</div>' +
+          '<div class="notif"><div class="ic">' + esc((H.settings.name || "h").charAt(0).toLowerCase()) + '</div><div class="a">' + esc(ex) + ' wartet auf dich</div><div class="w">jetzt</div><div class="b">Titel der Sitzung</div></div></div>') +
+        (feat().telegram ? sblock("Telegram", sgroup("tgGroup", tgSetHTML())) : "") +
+        sblock("E-Mail", sgroup("mailGroup", mailSetHTML())),
+      agents:
+        sblock("KI-Standardmodelle", sgroup("modelDefaultsGroup", modelDefaultsHTML())) +
+        sblock("Hintergrund-KI", sgroup("aiGroup", aiSetHTML())) +
+        sblock("Vertrauen", sgroup("trustGroup", trustSetHTML())) +
+        sblock("Arbeitsspeicher", sgroup("sleepGroup", sleepSetHTML())),
+      voice:
+        sblock("Spracheingabe", sgroup("voiceGroup", voiceSetHTML())) +
+        sblock("Gespräch und Stimme", sgroup("ttsGroup", ttsSetHTML())),
+      features:
+        sblock("Ein- und ausschalten", sgroup("featGroup", featSetHTML())) +
+        (H.S.browser ? sblock("Browser (MCP)", sgroup("browserSetGroup", browserSetHTML())) : ""),
+      data:
+        sblock("Anmeldung", sgroup("secGroup", secSetHTML()), ' id="secWrap"' + (integ.sec ? "" : " hidden")) +
+        sblock("Sichern und umziehen", sgroup("bkGroup", bkSetHTML())) +
+        sblock("Anhänge", sgroup("storeGroup", storeSetHTML())),
+      system:
+        sblock("Systemzustand", sgroup("doctorGroup", doctorSetHTML())) +
+        sblock("Update", sgroup("updGroup", updSetHTML())) +
+        '<div class="sblock" id="prWrap">' + prSetHTML() + '</div>',
+      help:
+        sblock("Rückmeldung", '<div class="group"><div class="row"><div class="lbl">Etwas geht nicht?<small>Landet als Issue auf GitHub. Das Repo ist öffentlich: vor dem Senden siehst du genau, was rausgeht, Schlüssel, Adressen und Namen werden geschwärzt.</small></div><button type="button" class="btn" data-report="bug">Melden</button></div>' +
+          '<div class="row"><div class="lbl">Idee oder Wunsch?<small>Schlag eine neue Funktion oder Verbesserung vor. Landet ebenfalls öffentlich als Issue auf GitHub.</small></div><button type="button" class="btn" data-report="idea">Vorschlagen</button></div></div>'),
+    };
+    const nav = SET_SECS.map(x => '<button type="button" class="snav" data-sset="' + x.id + '"><span class="sic">' + x.ic + '</span><span class="stx"><b>' + x.t + '</b><small>' + x.d + '</small></span><span class="sbadge" data-sbadge="' + x.id + '" hidden></span><span class="schev">' + SCHEV + '</span></button>').join("");
+    return '<div class="setwrap">' +
+      '<div class="topbar gutter stop"><button type="button" class="iconbtn sback" data-sset="" aria-label="Zurück zur Übersicht">' + SI('<path d="m15 18-6-6 6-6"/>') + '</button>' +
+        '<div class="brand"><b class="stitle" data-noi18n>' + esc(T("Einstellungen")) + '</b></div></div>' +
+      '<div class="scroll set">' +
+        '<aside class="snavs"><label class="search ssearch">' + SI('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>') + '<input type="search" id="sSearch" placeholder="Suchen" aria-label="Einstellungen durchsuchen" autocomplete="off" enterkeyhint="search"></label>' +
+          '<nav class="snavlist" aria-label="Bereiche">' + nav + '</nav></aside>' +
+        '<div class="sbody">' + SET_SECS.map(x => '<section class="ssec" data-sec="' + x.id + '"><header class="shead"><h2>' + x.t + '</h2><p>' + x.d + '</p></header>' + secs[x.id] + '</section>').join("") +
+          '<div class="snone" hidden>Keine Einstellung passt zur Suche.</div></div>' +
+      '</div></div>';
+  }
+  // Bereich wählen; am Handy ohne Bereich die Übersicht, am Rechner (breit genug für die Leiste) immer ein Bereich
+  const setWide = () => { const m = $("#p-main"); return !!m && m.clientWidth >= 760; };
+  function applySec(scrollTop) {
+    const w = $(".setwrap"); if (!w) return;
+    const wide = setWide();
+    w.classList.toggle("wide", wide);
+    const sec = setSec || (wide ? SET_SECS[0].id : null);
+    w.classList.toggle("insec", !!setSec);
+    w.querySelectorAll(".ssec").forEach(x => x.classList.toggle("on", x.dataset.sec === sec));
+    w.querySelectorAll(".snav").forEach(b => b.setAttribute("aria-current", b.dataset.sset === sec ? "page" : "false"));
+    const cur = SET_SECS.find(x => x.id === setSec);
+    const ti = w.querySelector(".stitle"); if (ti) ti.textContent = T(cur && !wide ? cur.t : "Einstellungen");
+    if (scrollTop) { const sc = w.querySelector(".set"); if (sc) sc.scrollTop = 0; }
+    setBadges();
+  }
+  function openSec(id) {
+    setSec = id || null;
+    try { if (setSec) sessionStorage.setItem("herdr-setsec", setSec); else sessionStorage.removeItem("herdr-setsec"); } catch (_) {}
+    const q = $("#sSearch"); if (q && q.value) { q.value = ""; setSearch(""); }
+    applySec(true);
+  }
+  // Suche: passende Gruppen aus allen Bereichen, in einer Gruppe mit passendem Titel alle Zeilen, sonst nur die passenden
+  function setSearch(q) {
+    const w = $(".setwrap"); if (!w) return;
+    const n = String(q || "").trim().toLowerCase();
+    w.classList.toggle("searching", !!n);
+    let any = false;
+    w.querySelectorAll(".ssec").forEach(sec => {
+      let hit = false;
+      sec.querySelectorAll(".sblock").forEach(b => {
+        if (b.id === "secWrap" && !integ.sec) return;
+        const title = (b.querySelector(".gh") || {}).textContent || "";
+        const all = !n || title.toLowerCase().includes(n) || (sec.querySelector(".shead h2") || {}).textContent.toLowerCase().includes(n);
+        let show = all;
+        b.querySelectorAll(".row").forEach(r => { const m = all || r.textContent.toLowerCase().includes(n); r.classList.toggle("snomatch", !m); if (m) show = true; });
+        if (!b.querySelector(".row") && !all) show = b.textContent.toLowerCase().includes(n);
+        b.classList.toggle("snomatch", !show);
+        if (show) hit = true;
+      });
+      sec.classList.toggle("shit", !!n && hit);
+      if (n && hit) any = true;
+    });
+    const no = w.querySelector(".snone"); if (no) no.hidden = !n || any;
+  }
+  // Hinweise an den Bereichen: Fehler im Systemzustand, Update bereit
+  function setBadges() {
+    const b = $('[data-sbadge="system"]'); if (!b) return;
+    const v = integ.doctor, errs = v && v.checks ? v.checks.filter(c => c.level === "error").length : 0;
+    const ready = !!(upd && upd.available && !upd.blocker);
+    b.hidden = !errs && !ready;
+    b.className = "sbadge" + (errs ? " err" : "");
+    b.textContent = errs ? String(errs) : "";
+    b.title = errs ? T("Fehler im Systemzustand") : ready ? T("Update bereit") : "";
+  }
+  // Systemzustand: Prüfungen des Servers (Texte kommen schon in der Sprache der App), Ampel je Prüfung und Hinweis, was zu tun ist
+  function doctorSetHTML() {
+    const v = integ.doctor;
+    if (!v) return '<div class="row"><div class="lbl">Prüfe …</div></div>';
+    if (v.error) return '<div class="row"><div class="lbl">Prüfung ging nicht<small data-noi18n>' + esc(T(v.error)) + '</small></div><button type="button" class="btn" data-doctor-run>Neu prüfen</button></div>';
+    const n = lv => v.checks.filter(c => c.level === lv).length, e = n("error"), w = n("warn");
+    const sum = !e && !w ? T("Alles in Ordnung") : [e ? PL(e, "1 Fehler", "{n} Fehler") : "", w ? PL(w, "1 Warnung", "{n} Warnungen") : ""].filter(Boolean).join(", ");
+    return '<div class="row"><div class="lbl">' + esc(sum) + '<small>Was für einen reibungslosen Betrieb nötig ist</small></div><button type="button" class="btn" data-doctor-run' + (v.busy ? " disabled" : "") + '>' + (v.busy ? "Prüfe …" : "Neu prüfen") + '</button></div>' +
+      v.checks.map(c => '<div class="row dcheck"><span class="lamp ' + (c.level === "error" ? "error" : c.level === "warn" ? "warn" : "ok") + '" role="img" aria-label="' + (c.level === "error" ? "Fehler" : c.level === "warn" ? "Warnung" : "In Ordnung") + '"></span><div class="lbl" data-noi18n>' + esc(c.text) + (c.hint ? '<small>' + esc(c.hint) + '</small>' : "") + '</div></div>').join("");
+  }
+  function loadDoctor() {
+    if (integ.doctor && !integ.doctor.error) integ.doctor.busy = true;
+    paintGroup("doctorGroup", doctorSetHTML);
+    API.get("/api/doctor").then(v => { integ.doctor = { checks: v.checks || [] }; }).catch(e => { integ.doctor = { error: e.message || "Fehler" }; })
+      .then(() => paintGroup("doctorGroup", doctorSetHTML));
+  }
+  // Claude Code fragt in einem neuen Ordner „Diesem Ordner vertrauen?“; auf Wunsch beantwortet der Server das selbst
+  const trustSetHTML = () => sw("autoTrust", "Ordner-Vertrauen selbst bestätigen", "Beantwortet die Frage von Claude Code „Diesem Ordner vertrauen?“ automatisch. Aus ist sicherer: die Frage schützt vor Hooks und MCP-Servern aus fremden Repos.", !!H.settings.autoTrust);
+  const SLEEP_OPTS = [[0, "Nie"], [2, "2 Std"], [6, "6 Std"], [12, "12 Std"], [24, "1 Tag"], [48, "2 Tage"]];
+  function sleepSetHTML() {
+    const n = sleepers().length;
+    return '<div class="row col"><div class="lbl">Untätige Agents schlafen legen nach<small>Beendet den Agent, wenn so lange keine Nachricht kam (je Agent etwa 300 MB). Angeheftete und arbeitende bleiben. Sie bleiben gestrichelt in der Liste, Tippen weckt sie auf' + (n ? " (gerade " + n + " schlafend)" : "") + '.</small></div>' +
+      '<div class="chips">' + SLEEP_OPTS.map(([h, l]) => '<button type="button" data-sleep-hours="' + h + '" aria-pressed="' + ((H.settings.sleepHours ?? 12) === h) + '">' + l + '</button>').join("") + '</div></div>';
+  }
+  // Einstellungen der Spracheingabe und der Browser-Integration: vom Server geladen, Gruppen werden einzeln neu gezeichnet
+  const integ = { doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
+  // Funktionen an- und abschalten, wie im Installationsassistenten. Was nicht installiert ist, bleibt grau mit Hinweis.
+  function featSetHTML() {
+    const v = integ.feat;
+    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    const f = v.features, a = v.avail, INST = "nicht installiert, einrichten mit install.sh";
+    const row = (key, label, sub, on, can) => '<div class="row"><div class="lbl">' + label + (sub ? '<small>' + esc(sub) + '</small>' : "") + '</div><button type="button" class="switch" role="switch" data-feat="' + key + '" aria-checked="' + !!on + '" aria-label="' + esc(label) + '"' + (can ? "" : " disabled") + '></button></div>';
+    const kind = (k, label, sub) => row("kind:" + k, label, a[k] ? sub : INST, f.kinds.includes(k), a[k] || f.kinds.includes(k));
+    return '<div class="row"><div class="lbl">Einrichtungsassistent<small>Konten von Claude, Codex und GitHub anmelden</small></div><button type="button" class="btn" data-setup-open>Öffnen</button></div>' +
+      kind("claude", "Claude Code", "Agent mit Claude-Abo") +
+      kind("codex", "Codex", "Agent mit ChatGPT-Abo" + (v.docker ? " · Sandbox: Container" : "")) +
+      kind("opencode", "Lokale KI", "opencode mit lokalem Modell") +
+      (f.kinds.includes("opencode") ? '<div class="row col">' + field("fModel", "Name des lokalen Modells", f.localModel, 'placeholder="z. B. Qwen 3.5 9B" maxlength="40"') + '</div>' : "") +
+      (v.docker ? browserRow(v, row) : row("browser", "Browser-Tab", a.browser ? "Chrome der Agents ansehen und bedienen" : "nicht eingerichtet, einrichten mit install.sh", f.browser && a.browser, a.browser)) +
+      row("telegram", "Telegram", "Ergebnisse von Aufträgen per Telegram", f.telegram, true) +
+      row("mail", "E-Mail für Aufträge", a.smtp ? "Versand aus der App über deinen Mailserver (unten bei E-Mail)" : a.mailMcp ? "kein Mailserver eingerichtet, der Agent schickt über sein Mail-Werkzeug" : "unten bei E-Mail einen Mailserver eintragen", f.mail, true) +
+      row("search", "Suche in allen Verläufen", a.rg ? "über ripgrep" : "ripgrep fehlt", f.search, a.rg || f.search) +
+      row("gh", "Pull Requests und CI", a.gh ? "über die GitHub CLI" : "GitHub CLI fehlt", f.gh, a.gh || f.gh) +
+      row("answers", "Antwortknöpfe", answersSub(v.answers), v.answers.state !== "aus", Object.values(v.answers.agents).some(x => x !== "eigen")) +
+      (a.claude && f.kinds.includes("claude") ? row("tips", "Tipps in Claude Code", "Plugin „You should know“ mit „Wusste ich schon“", v.tips, true) : "") +
+      (f.kinds.some(k => k === "codex" || k === "opencode") ? row("agentTips", "Tipps für Codex und opencode", "Karte über dem Eingabefeld, gemerkt auf dem Server", f.agentTips !== false, true) : "") +
+      row("usage", "Abo-Anzeige im Kopf", v.usage === "fremd" ? "es gibt schon eine andere Statuszeile in ~/.claude/settings.json" : "Statuszeile in ~/.claude/settings.json", v.usage === "an", v.usage !== "fremd");
+  }
+  // Docker-Betrieb: der Schalter lädt und startet Chrome über ctl bzw. hält ihn an; Fortschritt aus /api/settings/features
+  const B_PHASE = { pull: "Chrome wird heruntergeladen", start: "Chrome wird gestartet", connect: "Agents werden mit dem Browser verbunden", stop: "Browser wird ausgeschaltet" };
+  const bBusy = j => !!(j && B_PHASE[j.phase]);
+  function browserRow(v, row) {
+    const f = v.features, a = v.avail, j = v.browserJob;
+    if (bBusy(j)) return '<div class="row"><div class="lbl">Browser für die Agents<small><span>' + B_PHASE[j.phase] + ' …</span>' + (j.phase === "pull" && typeof j.percent === "number" ? ' <span data-noi18n>' + j.percent + ' %</span>' : "") + '</small></div><button type="button" class="switch" role="switch" data-feat="browser" aria-checked="' + !!j.on + '" aria-label="Browser für die Agents" disabled></button></div>';
+    const sub = !v.browserX64 ? "Chrome gibt es für Linux nur auf x86_64"
+      : !a.browser ? "install.sh erneut ausführen, dann lässt er sich hier einschalten"
+      : j && j.phase === "failed" ? "Umschalten ging nicht, bitte erneut versuchen"
+      : f.browser ? "Chrome läuft, die Agents können ihn bedienen. Ausschalten behält die Anmeldungen im Browser"
+      : "Beim Einschalten lädt die App Chrome herunter (etwa 1,1 GB, auf der Platte rund 4,5 GB) und verbindet ihn mit den Agents";
+    return row("browser", "Browser für die Agents", sub, f.browser && a.browser, a.browser && v.browserX64);
+  }
+  let bPollT = null;
+  function browserPower(on) {
+    API.post("/api/browser/power", { on }).then(() => { toast(on ? "Browser wird eingerichtet …" : "Browser wird ausgeschaltet …"); browserPoll(); }, e => { toast(e.message); API.get("/api/settings/features").then(v => { integ.feat = v; paintInteg(); }); });
+  }
+  function browserPoll() {
+    clearTimeout(bPollT);
+    API.get("/api/settings/features").then(v => {
+      integ.feat = v; paintInteg();
+      const j = v.browserJob;
+      if (bBusy(j)) { bPollT = setTimeout(browserPoll, 1500); return; }
+      refreshState();
+      if (j && j.phase === "done") toast(j.on ? "Browser läuft" : "Browser ist aus");
+      else if (j && j.phase === "failed") toast(j.error || "Das ging nicht");
+    }).catch(() => { bPollT = setTimeout(browserPoll, 3000); });
+  }
+  // Update aus GitHub: Stand, neue Commits, Testergebnis, ein Knopf. Punkt am Tab Einstellungen, wenn es losgehen kann.
+  let upd = null, updApplying = false;
+  const CI_TXT = { ok: "Tests auf GitHub bestanden", fail: "Tests auf GitHub fehlgeschlagen", pending: "Tests auf GitHub laufen noch", none: "keine Tests auf GitHub", unknown: "Testergebnis unbekannt" };
+  function updSetHTML() {
+    const u = upd;
+    if (!u) return '<div class="row"><div class="lbl">Prüfe …</div></div>';
+    const when = u.checkedAt ? new Date(u.checkedAt).toLocaleString(I18N.dtlocale(), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+    const cur = u.current ? u.current.slice(0, 7) : "?";
+    const rel = u.channel === "release";
+    // Im Kanal Releases zählt die Version; ein Stand ohne Release-Tag heißt Entwicklungsstand
+    const inst = rel ? (u.version ? esc(u.version) : T("Entwicklungsstand {sha}", { sha: cur })) : esc(cur) + (u.docker === "image" ? " (Image)" : u.branch ? " (" + esc(u.branch) + ")" : "");
+    let h = '<div class="row"><div class="lbl">' + (u.available ? (rel ? "Neue Version verfügbar" : "Neuer Stand verfügbar") : "Aktuell") + '<small>Installiert: ' + inst + (when ? ", geprüft " + esc(when) : "") + '</small></div>' +
+      '<button type="button" class="btn" data-upd-check' + (u.busy || updApplying ? " disabled" : "") + '>Prüfen</button></div>';
+    const unk = u.state === "unknown", prt = u.state === "prtest";
+    // Hinweis des Servers (z. B. Ordner folgt nicht main); im Zustand unbekannt setzt die Oberfläche den Satz selbst, damit er übersetzbar ist
+    if (unk) h += '<div class="row"><div class="lbl" data-noi18n>' + esc(T("Der App-Ordner steht auf {x}, Updates gibt es nur auf main", { x: u.branch && u.branch !== "HEAD" ? u.branch : cur })) + '</div></div>';
+    else if (u.note) h += '<div class="row"><div class="lbl">' + esc(u.note) + '</div></div>';
+    // Letztes Update ließ die App nicht starten, der Server ist zurück auf den vorigen Stand (Satz kommt vom Server)
+    if (u.failed) h += '<div class="row updfail"><div class="lbl">Update fehlgeschlagen<small>' + esc(u.failed) + '</small></div><button type="button" class="btn" data-upd-dismiss>Ausblenden</button></div>';
+    if (u.error) h += '<div class="row"><div class="lbl">Prüfen ging nicht<small>' + esc(u.error) + '</small></div></div>';
+    if (u.docker === "dev") h += '<div class="row"><div class="lbl">Entwicklungsmodus<small>Die App läuft aus dem eingehängten Quellordner, aktualisiert wird dort über git.</small></div></div>';
+    else if (unk) { /* kein Update, nur der Hinweis oben */ }
+    else if (prt) {
+      // Neuer Stand des getesteten PRs; geschlossen oder gemergt meldet das Banner
+      if (u.available && u.pr && u.pr.state === "open") h += '<div class="row col"><div class="lbl" data-noi18n>' + esc(T("Update für PR #{n}", { n: u.pr.number })) + '<small>' + (u.behind === 1 ? "1 neuer Commit" : u.behind + " neue Commits") + '</small></div>' +
+        (u.blocker ? '<div class="hint">' + esc(u.blocker) + '</div>' : "") +
+        '<button type="button" class="btn primary" data-upd-apply' + (u.blocker || u.busy || updApplying ? " disabled" : "") + '>' + (u.busy || updApplying ? "Aktualisiere …" : "Jetzt aktualisieren") + '</button></div>';
+    }
+    else if (rel && u.available && u.release) {
+      const r = u.release, date = r.at ? new Date(r.at).toLocaleDateString(I18N.dtlocale(), { day: "2-digit", month: "2-digit", year: "numeric" }) : "";
+      h += '<div class="row col"><div class="lbl" data-noi18n>' + esc(T("Version {v}", { v: r.tag })) + '<small>' + esc(date) + (webUrl(r.url) ? ' · <a href="' + esc(webUrl(r.url)) + '" target="_blank" rel="noopener">' + esc(T("Auf GitHub ansehen")) + '</a>' : "") + '</small></div>' +
+        (r.notes ? '<div class="relnotes msg-text">' + mdText(String(r.notes).slice(0, 6000)) + '</div>' : "") +
+        (u.blocker ? '<div class="hint">' + esc(u.blocker) + '</div>' : "") +
+        '<button type="button" class="btn primary" data-upd-apply' + (u.blocker || u.busy || updApplying ? " disabled" : "") + '>' + (u.busy || updApplying ? "Aktualisiere …" : "Jetzt aktualisieren") + '</button></div>';
+    }
+    else if (rel && u.blocker && (u.newer || !u.release)) h += '<div class="row"><div class="lbl">' + esc(u.blocker) + '</div></div>';
+    else if (u.available) {
+      h += '<div class="row col"><div class="lbl">' + u.behind + (u.behind === 1 ? " neuer Commit" : " neue Commits") + '<small>' +
+        (webUrl(u.ciUrl) ? '<a href="' + esc(webUrl(u.ciUrl)) + '" target="_blank" rel="noopener">' + esc(CI_TXT[u.ci] || "") + '</a>' : esc(CI_TXT[u.ci] || "")) + '</small></div>' +
+        '<ul class="updlist">' + (u.commits || []).slice(0, 8).map(c => '<li><code>' + esc(c.sha.slice(0, 7)) + '</code> ' + esc(c.subject) + '</li>').join("") + ((u.commits || []).length > 8 ? '<li>…</li>' : "") + '</ul>' +
+        (u.blocker ? '<div class="hint">' + esc(u.blocker) + '</div>' : "") +
+        '<button type="button" class="btn primary" data-upd-apply' + (u.blocker || u.busy || updApplying ? " disabled" : "") + '>' + (u.busy || updApplying ? "Aktualisiere …" : "Jetzt aktualisieren") + '</button></div>';
+    }
+    // Im Container: herdr und die Werkzeuge der Agents neu starten (beendet alle Sitzungen, herdr stellt sie wieder her)
+    if (u.docker && u.ctl) h += '<div class="row"><div class="lbl">Agents neu starten<small>Startet herdr neu, die Sitzungen kommen danach wieder. Geht nur, wenn kein Agent arbeitet.</small></div><button type="button" class="btn" data-agents-restart>Neu starten</button></div>';
+    else if (u.docker) h += '<div class="row"><div class="lbl">Steuerdienst läuft nicht<small>Update und Neustarts gehen erst, wenn der Dienst ctl läuft (docker compose up -d).</small></div></div>';
+    return h;
+  }
+  // PR testen (nur mit Berechtigung, ohne Docker): Liste der offenen PRs, Wechsel mit Bestätigung, Zurück zu Production
+  let prt = null;
+  const PR_CI = { ok: "Tests grün", pending: "Tests laufen", fail: "Tests rot", none: "keine Tests", unknown: "Testergebnis unbekannt" };
+  function prSetHTML() {
+    const u = upd || {};
+    if (u.docker) return "";
+    const allowed = !!(prt && prt.allowed);
+    const active = u.state === "prtest" && u.pr ? u.pr.number : null;
+    // Zurück geht auch ohne Berechtigung, solange ein Marker da ist (Server prüft dann nicht gh)
+    const leave = active != null || (u.state === "unknown" && !!u.pr) || (u.state === "unknown" && allowed);
+    if (!allowed && !leave) return "";
+    const busy = !!(u.busy || updApplying);
+    const lock = u.lock || (prt && prt.lock);
+    let h = '<div class="gh">PR testen</div><div class="group">';
+    if (allowed && lock) h += '<div class="row"><div class="lbl">' + esc(lock) + '</div></div>';
+    else if (allowed && prt.guard === false) h += '<div class="row"><div class="lbl">Der Wächter ist nicht eingerichtet. install-legacy.sh erneut ausführen.</div></div>';
+    if (leave) h += '<div class="row prrow active"><div class="lbl" data-noi18n>' + esc(prBannerText()) + '</div>' +
+      '<button type="button" class="btn" data-pr-leave' + (busy ? " disabled" : "") + '>' + T("Zurück zu Production") + '</button></div>';
+    if (allowed && !lock) {
+      const prs = prt.prs || [];
+      if (!prs.length && active == null) h += '<div class="row"><div class="lbl">Keine offenen PRs</div></div>';
+      for (const p of prs) {
+        const can = p.ci === "ok" && !p.tooOld && prt.guard !== false && !busy && p.number !== active;
+        h += '<div class="row prrow" data-pr-row="' + p.number + '"><div class="lbl" data-noi18n>' + esc("#" + p.number + " " + p.title) +
+          '<small>' + esc(p.author) + (p.fork ? " (Fork)" : "") + ' · ' + esc(T(PR_CI[p.ci] || PR_CI.unknown)) + '</small>' +
+          (p.foreign ? '<small class="prwarn">' + esc(T("Fremder Code: läuft mit deinen Anmeldungen (Claude, GitHub, Telegram …)")) + '</small>' : "") +
+          (p.tooOld ? '<small class="prwarn">' + esc(T("Zu alt zum Testen, erst auf main aktualisieren")) + '</small>' : "") + '</div>' +
+          '<button type="button" class="btn' + (p.number === active ? "" : " primary") + '" data-pr-switch="' + p.number + '" data-sha="' + esc(p.sha) + '"' + (can ? "" : " disabled") + '>' + (p.number === active ? "Aktiv" : "Testen") + '</button></div>';
+      }
+    }
+    return h + '</div>';
+  }
+  function prBannerText() {
+    const u = upd;
+    if (!u || u.docker) return "";
+    if (u.state === "unknown") return T("App-Ordner nicht auf Production");
+    if (u.state !== "prtest" || !u.pr) return "";
+    if (u.pr.state === "closed") return T("PR #{n} ist geschlossen", { n: u.pr.number });
+    if (u.pr.state === "merged") return T("PR #{n} ist gemergt", { n: u.pr.number });
+    return T("Testversion: PR #{n} {title}", { n: u.pr.number, title: u.pr.title || "" });
+  }
+  function paintPr() {
+    const w = $("#prWrap"); if (w) w.innerHTML = prSetHTML();
+    const b = $("#prBanner"), t = prBannerText();
+    if (b) { b.hidden = !t; $("#prBannerText").textContent = t; app.classList.toggle("has-prbanner", !!t); }
+  }
+  function loadPr() { API.get("/api/prtest").then(v => { prt = v; paintPr(); prPoll(); }).catch(() => { prt = null; paintPr(); }); }
+  // Die Liste lädt beim Öffnen der Einstellungen neu. Laufen bei einem PR noch Tests, fragt sie alle 30 s nach,
+  // solange die Einstellungen offen und die Seite sichtbar ist; so wird "Testen" frei, sobald die CI grün ist.
+  let prTimer = null;
+  function prPoll() {
+    clearTimeout(prTimer); prTimer = null;
+    if (state.tab !== "settings" || document.hidden || !prt || !prt.allowed) return;
+    if (!(prt.prs || []).some(p => p.ci === "pending")) return;
+    prTimer = setTimeout(() => { prTimer = null; if (state.tab === "settings" && !document.hidden) loadPr(); }, window.HERDR_PR_POLL || 30000);
+  }
+  function setUpd(v) {
+    upd = v;
+    if (v && v.boot && bootSeen == null) bootSeen = v.boot;
+    const ready = !!(v && v.available && !v.blocker);
+    document.querySelectorAll('[data-tab="settings"]').forEach(b => b.classList.toggle("upd", ready));
+    const g = $("#updGroup"); if (g) g.innerHTML = updSetHTML();
+    paintPr(); reSearch();
+    prAlive();
+  }
+  function loadUpd() { API.get("/api/update").then(v => { setUpd(v); if (!v.docker) loadPr(); }).catch(() => {}); }
+  // Im PR-Test: einmal melden, dass die Oberfläche fertig geladen hat (erste Darstellung da und /api/update sagt prtest).
+  // Erst damit und nach einer Minute Laufzeit gilt der PR als gesund; sonst setzt der Wächter nach 3 Minuten zurück.
+  // Nur eine Seite, die vom laufenden Serverprozess geladen wurde, meldet: ein alter Tab sieht nach dem Neustart
+  // eine andere Startkennung (boot) als beim Laden und schweigt.
+  let aliveSent = false, bootSeen = null;
+  function prAlive() {
+    if (aliveSent || !H.loaded || !upd || upd.state !== "prtest" || !upd.boot || upd.boot !== bootSeen) return;
+    aliveSent = true;
+    API.post("/api/prtest/alive", { boot: upd.boot }).catch(() => { aliveSent = false; });
+  }
+  // Fortschritt wie beim Update: Anfrage, Neustart abwarten, Seite neu laden
+  async function restartFlow(call, busyText, doneText, failText) {
+    if (updApplying) return;
+    updApplying = true; setUpd(upd); toast(busyText);
+    try {
+      await call();
+      toast(doneText);
+      // Warten, bis der neue Stand antwortet, dann neu laden
+      const t0 = Date.now();
+      await new Promise(r => setTimeout(r, 2500));
+      while (Date.now() - t0 < 90000) {
+        try { const h = await fetch("/api/health", { cache: "no-store" }); if (h.ok) break; } catch (_) {}
+        await new Promise(r => setTimeout(r, 1000));
+      }
+      location.reload();
+    } catch (e) { updApplying = false; toast(e.message || failText); loadUpd(); }
+  }
+  const applyUpd = () => restartFlow(() => API.post("/api/update/apply"), "Aktualisiere, das dauert etwas …", "Aktualisiert, die App startet neu …", "Update ging nicht");
+  function prSwitch(n, sha) {
+    confirmSheet(T("PR #{n} testen?", { n }), T("App startet mit PR #{n} neu. Deine Daten werden vorher gesichert.", { n }), [
+      { l: "Testen", kind: "primary", act: () => restartFlow(() => API.post("/api/prtest/switch", { number: n, sha }), "Wechsle, das dauert etwas …", "Die App startet mit der Testversion neu …", "Wechsel ging nicht") },
+      { l: "Abbrechen" }]);
+  }
+  function prLeave() {
+    const go = restore => restartFlow(() => API.post("/api/prtest/leave", { restore }), "Wechsle zurück, das dauert etwas …", "Die App startet auf Production neu …", "Zurück ging nicht");
+    if (upd && upd.state === "unknown") confirmSheet("Zurück zu Production?", "", [{ l: "Zurück zu Production", kind: "primary", act: () => go(false) }, { l: "Abbrechen" }]);
+    else confirmSheet("Zurück zu Production?", "Daten von vor dem Test zurückspielen? Änderungen aus der Testphase (neue Aufträge, Einstellungen) gehen dann verloren.", [
+      { l: "Zurückspielen", kind: "primary", act: () => go(true) }, { l: "Behalten", act: () => go(false) }, { l: "Abbrechen" }]);
+  }
+  // Antwortknöpfe je Agent: in welcher globalen Anweisungsdatei die Regel steht
+  const RULE_PATH = { claude: "~/.claude/CLAUDE.md", codex: "~/.codex/AGENTS.md", opencode: "~/.config/opencode/AGENTS.md" };
+  function answersSub(x) {
+    const parts = Object.entries(x.agents).map(([k, st]) => (KIND_CHIP[k] || k) + ": " + (st === "eigen" ? "von Hand" : st === "an" ? "an" : "aus"));
+    return "Regel in " + Object.keys(x.agents).map(k => RULE_PATH[k] || k).join(", ") + (parts.length > 1 || x.state !== "aus" ? " (" + parts.join(", ") + ")" : "") + ". Gilt für neu gestartete Sitzungen";
+  }
+  function saveFeat(patch) {
+    API.put("/api/settings/features", patch).then(v => { integ.feat = v; paintInteg("featGroup"); refreshState(); toast("Gespeichert"); })
+      .catch(e => { toast(e.message || "Ging nicht"); paintInteg(); });
+  }
+  // Modell fürs Gespräch: aus dem Katalog der Hintergrund-KI, je KI gemerkt; nur bei mehr als einem Modell
+  // KI und Modell fürs Gespräch: jede eingerichtete KI wählbar, ohne Wahl die Hintergrund-KI; Modell je KI gemerkt
+  function talkPick(v) {
+    if (!v.talkEngine && !v.talkModel && !Object.keys(v.talkModels || {}).length) return {};
+    const e = v.talkEngine && catOf(v.talkEngine) ? v.talkEngine : aiProv();
+    return engPick({ engine: e, model: (v.talkModels || {})[e] || (e === "claude" ? v.talkModel : "") });
+  }
+  function talkModelHTML(v) {
+    if (!H.MC) { loadModels().then(paintInteg); return ""; }
+    const sel = engSelect("data-talkpick", "tPick", talkPick(v), false, "KI und Modell im Gespräch");
+    return sel ? '<div class="field"><label for="tPick">KI und Modell im Gespräch</label>' + sel + '<div class="hint">Kleinere Modelle antworten schneller.</div></div>' : "";
+  }
+  const TTS_VOICES = ["marin", "cedar", "coral", "nova", "sage", "shimmer", "alloy", "ash", "ballad", "echo", "fable", "onyx", "verse"];
+  function ttsSetHTML() {
+    const v = integ.tts;
+    if (!v || !v.model) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    return '<div class="row col">' +
+      '<div class="lbl">Live-Gespräch mit einem Agent<small>Kopfhörer-Knopf im Chat. Es denkt ' + esc(aiName()) + ' (über ' + esc(aiPlan()) + '), die Stimme kommt von ' + (v.keyHint ? "einem OpenAI-kompatiblen Dienst, Schlüssel " + esc(v.keyHint) : "der Browser-Stimme, solange kein Schlüssel hinterlegt ist") + '.</small></div>' +
+      talkModelHTML(v) +
+      '<div class="field"><label>Stimme</label><div class="chips">' + TTS_VOICES.map(k => '<button type="button" data-tts-voice="' + k + '" aria-pressed="' + (v.voice === k) + '">' + k + '</button>').join("") + '</div></div>' +
+      field("tBase", "Adresse (OpenAI-kompatibel)", v.baseUrl, ' inputmode="url"') +
+      field("tModel", "Sprachmodell", v.model) +
+      field("tInstr", "Sprechweise", v.instructions) +
+      field("tKey", "API-Schlüssel", "", ' type="password" placeholder="' + esc(v.keyHint ? "gespeichert: " + v.keyHint + ", leer lassen zum Behalten" : "OpenAI-API-Schlüssel (sk-…)") + '"') +
+      '<div class="btnrow"><button type="button" class="btn primary" data-tsave>Speichern</button><button type="button" class="btn" data-ttest>Probehören</button>' +
+      (v.keyHint ? '<button type="button" class="btn" data-tclear>Schlüssel löschen</button>' : "") + '</div>' +
+    '</div>';
+  }
+  function tgSetHTML() {
+    const v = integ.tg;
+    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    const groups = v.groups || [];
+    return '<div class="row col">' +
+      '<div class="lbl">Bot<small>' + (v.keyHint ? "Eingerichtet, Bot " + esc(v.keyHint) : "Bot bei @BotFather anlegen und den Token hier eintragen") + '</small></div>' +
+      field("gToken", "Bot-Token", "", ' type="password" placeholder="' + esc(v.keyHint ? "gespeichert: " + v.keyHint + ", leer lassen zum Behalten" : "123456789:ABC…") + '"') +
+      '<div class="btnrow"><button type="button" class="btn primary" data-gsave>Token speichern</button></div>' +
+    '</div>' +
+    groups.map(g => {
+      const def = g.id === v.chat;
+      return '<div class="row tgrow"><div class="lbl">' + esc(g.title || "Ohne Namen") + (def ? ' <span class="tgdef">Standard</span>' : "") + '<small>' + esc(g.id) + (def ? " · allgemeine Benachrichtigungen und Aufträge ohne eigene Gruppe" : "") + '</small></div>' +
+        '<div class="btnrow">' + (def ? "" : '<button type="button" class="btn" data-gdef="' + esc(g.id) + '">Als Standard</button>') +
+        '<button type="button" class="btn" data-gtest="' + esc(g.id) + '">Test</button>' +
+        (g.title ? "" : '<button type="button" class="btn" data-gname="' + esc(g.id) + '">Namen holen</button>') +
+        '<button type="button" class="btn danger" data-gdel="' + esc(g.id) + '">Entfernen</button></div></div>';
+    }).join("") +
+    '<div class="row col">' +
+      '<div class="lbl">Gruppe hinzufügen<small>Bot in die Gruppe aufnehmen, dann die Chat-ID eintragen. Die steht z. B. in web.telegram.org in der Adresse der Gruppe (Zahl mit Minus).</small></div>' +
+      field("gNew", "Chat-ID", "", ' inputmode="numeric" placeholder="z. B. -5119708328" autocapitalize="off" spellcheck="false"') +
+      '<div class="btnrow"><button type="button" class="btn primary" data-gadd' + (v.keyHint ? "" : " disabled") + '>Hinzufügen</button></div>' +
+    '</div>';
+  }
+  const mb = b => b >= 1e9 ? de(b / 1e9, 1) + " GB" : b >= 1e6 ? de(b / 1e6, 1) + " MB" : Math.round(b / 1e3) + " kB";
+  function storeSetHTML() {
+    const v = integ.store;
+    if (!v || !v.uploads) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    return '<div class="row col"><div class="lbl">Angehängte Dateien und Bilder löschen nach<small>' + esc(T("Belegt: {dateien} Dateien ({dgr}), {bilder} Bilder ({bgr}). Geprüft wird stündlich.", { dateien: Number(v.uploads.count) || 0, dgr: mb(v.uploads.bytes), bilder: Number(v.images.count) || 0, bgr: mb(v.images.bytes) })) + '</small></div>' +
+      '<div class="chips">' + [[7, "7 Tagen"], [14, "14 Tagen"], [30, "30 Tagen"], [90, "90 Tagen"], [0, "Nie"]].map(([d, l]) => '<button type="button" data-store-days="' + d + '" aria-pressed="' + (v.days === d) + '">' + l + '</button>').join("") + '</div></div>';
+  }
+  const VPRESET = { groq: ["https://api.groq.com/openai/v1", "whisper-large-v3-turbo"], openai: ["https://api.openai.com/v1", "whisper-1"] };
+  // Passwortfelder: Chrome ignoriert autocomplete="off" und füllt gespeicherte Passwörter ein, new-password verhindert das
+  const field = (id, label, value, extra) => '<div class="field"><label for="' + id + '">' + label + '</label><input id="' + id + '" value="' + esc(value || "") + '" autocomplete="' + (/type="password"/.test(extra || "") ? "new-password" : "off") + '" autocapitalize="off" spellcheck="false"' + (extra || "") + '></div>';
+  function voiceSetHTML() {
+    const v = integ.voice;
+    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    const src = v.keySource === "app" ? "aus der App" : v.keySource === "dienst" ? "aus dem Dienst" : "";
+    return '<div class="row col">' +
+      '<div class="lbl">Sprachnachrichten umwandeln<small>' + (v.keyHint ? "Schlüssel " + esc(v.keyHint) + " " + src : "Noch kein Schlüssel, das Mikrofon nutzt das Diktat des Geräts") + '</small></div>' +
+      '<div class="chips"><button type="button" data-vpreset="groq">Groq</button><button type="button" data-vpreset="openai">OpenAI</button></div>' +
+      field("vBase", "Adresse (OpenAI-kompatibel)", v.baseUrl, ' inputmode="url"') +
+      field("vModel", "Modell", v.model) +
+      field("vLang", "Sprache", v.language, ' placeholder="leer: erkennt der Anbieter"') +
+      field("vKey", "API-Schlüssel", "", ' type="password" placeholder="' + esc(v.keyHint ? "gespeichert: " + v.keyHint + ", leer lassen zum Behalten" : "API-Schlüssel") + '"') +
+      '<div class="btnrow"><button type="button" class="btn primary" data-vsave>Speichern</button><button type="button" class="btn" data-vtest>Testen</button>' +
+      (v.keySource === "app" ? '<button type="button" class="btn" data-vclear>App-Schlüssel löschen</button>' : "") + '</div>' +
+    '</div>';
+  }
+  function browserSetHTML() {
+    const b = integ.browser;
+    if (!b) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    const c = b.container, m = b.mcp;
+    const since = c.since ? new Date(c.since).toLocaleString(I18N.dtlocale(), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+    return '<div class="row"><div class="lbl">Chrome-Container<small>' + (c.state === "running" ? "läuft seit " + esc(since) : esc(c.state)) + '</small></div>' + (b.canRestart === false ? "" : '<button type="button" class="btn" data-brestart>Neu starten</button>') + '</div>' +
+      '<div class="row"><div class="lbl">DevTools-Port<small>' + (b.cdp.ok ? esc(b.cdp.browser || "erreichbar") : "nicht erreichbar") + '</small></div></div>' +
+      // Je eingerichtetem Agent ein Eintrag; ältere Server liefern nur den von Claude Code
+      (b.mcps || [{ kind: "claude", mcp: m }]).map((x, i) => '<div class="row"><div class="lbl">MCP-Server in ' + esc(x.kind === "opencode" ? "opencode" : KIND_CHIP[x.kind] || x.kind) + '<small>' + (x.mcp ? (x.mcp.connected ? "verbunden" : esc(x.mcp.status || "nicht verbunden")) + (x.mcp.version ? " · @playwright/mcp " + esc(x.mcp.version) : "") : "nicht eingetragen") + '</small></div>' + (i === 0 ? '<button type="button" class="btn" data-brefresh>Prüfen</button>' : "") + '</div>').join("") +
+      // Version und Adresse ändern geht über "claude mcp", also nur mit Claude Code; sonst über install.sh
+      (!(b.mcps || [{ kind: "claude" }]).some(x => x.kind === "claude") ? '<div class="row"><small class="muted">Version und Adresse ändert install.sh, wenn du es erneut ausführst.</small></div>' : '<div class="row col">' +
+        field("bVer", "Version von @playwright/mcp", m && m.version) +
+        (b.latest ? '<div class="btnrow"><small class="muted">Neueste: ' + esc(b.latest) + '</small>' + (m && m.version === b.latest ? "" : '<button type="button" class="btn" data-blatest>Übernehmen</button>') + '</div>' : "") +
+        field("bCdp", "DevTools-Adresse", (m && m.cdp) || "http://127.0.0.1:9222", ' inputmode="url"') +
+        '<div class="btnrow"><button type="button" class="btn primary" data-bsave>MCP-Server neu eintragen</button></div>' +
+        '<small class="muted">Gilt für Claude Code. Neue Agents nutzen das sofort, laufende erst nach einem Neustart.</small>' +
+      '</div>');
+  }
+  // E-Mail per SMTP: die App verschickt Ergebnisse von Aufträgen selbst, egal welche KI sie erarbeitet hat
+  const MAIL_PRESET = { gmail: ["smtp.gmail.com", 465, "tls"], outlook: ["smtp.office365.com", 587, "starttls"] };
+  function mailSetHTML() {
+    const m = integ.mail;
+    if (!m) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    const s = m.smtp || { host: "", port: 465, security: "tls", user: "", from: "" };
+    const sec = (k, l) => '<button type="button" data-mail-sec="' + k + '" aria-pressed="' + (s.security === k) + '">' + l + '</button>';
+    return '<div class="row col">' +
+      '<div class="lbl">Mailserver (SMTP)<small>' + (m.smtp ? "Ergebnisse von Aufträgen gehen von " + esc(s.from) + " aus raus." : "Noch keiner. Gmail: App-Passwort unter myaccount.google.com/apppasswords anlegen.") + '</small></div>' +
+      '<div class="chips"><button type="button" data-mail-preset="gmail">Gmail</button><button type="button" data-mail-preset="outlook">Microsoft 365</button></div>' +
+      field("mHost", "Server", s.host, ' inputmode="url" placeholder="smtp.example.com"') +
+      field("mPort", "Port", String(s.port || ""), ' inputmode="numeric"') +
+      '<div class="chips">' + sec("tls", "TLS (465)") + sec("starttls", "STARTTLS (587)") + sec("none", "ohne (Relay im Netz)") + '</div>' +
+      field("mFrom", "Absender", s.from, ' inputmode="email" placeholder="ich@example.com"') +
+      field("mUser", "Benutzer (leer: ohne Anmeldung)", s.user, ' inputmode="email"') +
+      field("mPass", "Passwort bzw. App-Passwort", "", ' type="password" placeholder="' + (m.hasPass ? "gespeichert, leer lassen zum Behalten" : "Passwort") + '"') +
+      '<div class="btnrow"><button type="button" class="btn primary" data-mail-save>Speichern</button>' + (m.smtp ? '<button type="button" class="btn" data-mail-test>Testmail an mich</button><button type="button" class="btn" data-mail-off>Entfernen</button>' : "") + '</div>' +
+    '</div>';
+  }
+  function saveMailSet(extra) {
+    const m = integ.mail, cur = (m && m.smtp) || {};
+    const body = Object.assign({ host: val("mHost"), port: Number(val("mPort")) || 0, security: (integ.mailSec || cur.security || ""), from: val("mFrom"), user: val("mUser") }, extra || {});
+    const pass = $("#mPass") ? $("#mPass").value : ""; if (pass) body.pass = pass;
+    return API.put("/api/settings/mail", body).then(v => { integ.mail = v; integ.mailSec = null; paintInteg("mailGroup"); API.get("/api/settings/features").then(f => { integ.feat = f; paintInteg(); }); toast(body.host ? "Gespeichert" : "Mailserver entfernt"); });
+  }
+  // Hintergrund-KI: wer Optimierer, Zusammenfassung, Gespräch und Aufträge übernimmt
+  const AI_NAME = { claude: "Claude Code", codex: "Codex", opencode: "Lokale KI (opencode)", openai: "Eigene API" };
+  function aiSetHTML() {
+    const a = integ.ai;
+    if (!a) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    const eff = a.effective ? AI_NAME[a.effective] : "keiner";
+    const chip = (k, l) => '<button type="button" data-ai-prov="' + k + '" aria-pressed="' + (a.provider === k) + '">' + l + '</button>';
+    return '<div class="row col">' +
+      '<div class="lbl">Anbieter<small>Für Nachricht verbessern, Zusammenfassen, Live-Gespräch und Aufträge. Gerade aktiv: ' + esc(eff) +
+        (a.effective && !a.jobs ? '. Aufträge brauchen Claude Code, Codex oder opencode.' : ". Aufträge wählen ihren Agent selbst.") + '</small></div>' +
+      '<div class="chips">' + chip("auto", "Automatisch") + ["claude", "codex", "opencode"].filter(k => feat().kinds.includes(k)).map(k => chip(k, AI_NAME[k])).join("") + chip("openai", "Eigene API") + '</div>' +
+      (a.provider === "openai" || a.baseUrl ? field("aiBase", "Adresse (OpenAI-kompatibel, z. B. LiteLLM, Ollama, OpenAI)", a.baseUrl, ' inputmode="url" placeholder="http://127.0.0.1:11434/v1"') +
+        field("aiModel", "Modell", a.model) +
+        field("aiKey", "API-Schlüssel (leer bei lokalen Diensten)", "", ' type="password" placeholder="' + (a.hasKey ? "gespeichert, leer lassen zum Behalten" : "kein Schlüssel") + '"') : "") +
+      '<div class="btnrow">' + (a.provider === "openai" || a.baseUrl ? '<button type="button" class="btn primary" data-ai-save>Speichern</button>' : "") +
+        '<button type="button" class="btn" data-ai-test>Testen</button>' + (a.hasKey ? '<button type="button" class="btn" data-ai-clear>Schlüssel löschen</button>' : "") + '</div>' +
+    '</div>';
+  }
+  function saveAiSet(extra) {
+    const a = integ.ai;
+    const body = Object.assign({ provider: a.provider, baseUrl: $("#aiBase") ? val("aiBase") : a.baseUrl, model: $("#aiModel") ? val("aiModel") : a.model }, extra || {});
+    const key = $("#aiKey") ? val("aiKey") : ""; if (key) body.key = key;
+    return API.put("/api/settings/ai", body).then(v => { integ.ai = v; paintInteg("aiGroup"); refreshState(); loadModels(true); toast("Gespeichert"); });
+  }
+  // Eigene Anmeldung (nur ohne Cloudflare): Passwort, Authenticator-App, Passkeys, Abmelden
+  const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
+  const pwField = (id, label, auto) => '<div class="field"><label for="' + id + '">' + label + '</label><input id="' + id + '" type="password" autocomplete="' + auto + '"></div>';
+  function secSetHTML() {
+    const s = integ.sec; if (!s) return "";
+    const st = integ.secTotp, weak = !s.totp && !s.passkeys.length;
+    const day = t => new Date(t).toLocaleDateString(I18N.dtlocale());
+    return (weak ? '<div class="row"><div class="lbl">Nur mit dem Passwort geschützt<small>Richte eine Authenticator-App oder einen Passkey ein, dann reicht ein erratenes Passwort nicht mehr.</small></div></div>' : "") +
+      '<div class="row col"><div class="lbl">Authenticator-App<small>' + (s.totp ? "Eingerichtet: nach dem Passwort fragt die Anmeldung nach einem Code." : "Code als zweiter Schritt nach dem Passwort (Google Authenticator, Aegis, 1Password …).") + '</small></div>' +
+      (s.totp
+        ? pwField("sPwT", "Passwort zum Entfernen", "current-password") + '<div class="btnrow"><button type="button" class="btn" data-sec-totp-off>Entfernen</button></div>'
+        : st
+          ? '<div class="qrbox">' + safeSvg(st.svg) + '</div><div class="hint">Mit der App scannen. Auf dem Handy selbst: <a href="' + esc(st.uri) + '">in der Authenticator-App öffnen</a>, oder den Schlüssel abtippen:</div><div class="secret">' + esc(st.secret.replace(/(.{4})/g, "$1 ").trim()) + '</div>' +
+            '<div class="field"><label for="sCode">Code aus der App</label><input id="sCode" inputmode="numeric" autocomplete="one-time-code" maxlength="7"></div><div class="btnrow"><button type="button" class="btn primary" data-sec-totp-ok>Bestätigen</button><button type="button" class="btn" data-sec-totp-cancel>Abbrechen</button></div>'
+          : '<div class="btnrow"><button type="button" class="btn primary" data-sec-totp>Einrichten</button></div>') +
+      '</div>' +
+      '<div class="row col"><div class="lbl">Passkeys<small>Anmelden mit Fingerabdruck, Gesicht oder Geräte-PIN, ganz ohne Passwort.</small></div>' +
+      s.passkeys.map(p => '<div class="pkrow"><span>' + esc(p.name) + '<small> ' + esc(p.used ? T("seit {datum}, zuletzt {zuletzt}", { datum: day(p.created), zuletzt: day(p.used) }) : T("seit {datum}", { datum: day(p.created) })) + '</small></span><button type="button" class="btn" data-sec-pk-del="' + esc(p.id) + '">Entfernen</button></div>').join("") +
+      (window.PublicKeyCredential ? '<div class="btnrow"><button type="button" class="btn' + (s.passkeys.length ? "" : " primary") + '" data-sec-pk-add>Passkey hinzufügen</button></div>' : '<div class="hint">Dieser Browser kann keine Passkeys.</div>') +
+      '</div>' +
+      '<div class="row col"><div class="lbl">Passwort ändern</div>' + pwField("sOld", "Bisheriges Passwort", "current-password") + pwField("sNew", "Neues Passwort (mindestens 10 Zeichen)", "new-password") +
+      '<div class="btnrow"><button type="button" class="btn" data-sec-pw>Ändern</button></div></div>' +
+      '<div class="row"><div class="btnrow"><button type="button" class="btn" data-sec-logout>Abmelden</button><button type="button" class="btn" data-sec-logout-all>Alle Geräte abmelden</button></div></div>';
+  }
+  const paintSec = () => { const g = $("#secGroup"); if (g) g.innerHTML = secSetHTML(); const w = $("#secWrap"); if (w) w.hidden = !integ.sec; };
+  const deviceName = () => { const u = navigator.userAgent; return /iPhone/.test(u) ? "iPhone" : /iPad/.test(u) ? "iPad" : /Android/.test(u) ? "Android" : /Mac/.test(u) ? "Mac" : /Windows/.test(u) ? "Windows" : /Linux/.test(u) ? "Linux" : "Passkey"; };
+  async function addPasskey() {
+    const o = await API.post("/api/auth/passkey/register-options");
+    const c = await navigator.credentials.create({ publicKey: { ...o, challenge: unb64u(o.challenge), user: { ...o.user, id: unb64u(o.user.id) }, excludeCredentials: o.excludeCredentials.map(x => ({ type: x.type, id: unb64u(x.id) })) } });
+    const r = c.response, pk = r.getPublicKey && r.getPublicKey();
+    if (!pk || !r.getAuthenticatorData) throw new Error("Dieser Browser ist für Passkeys zu alt");
+    integ.sec = await API.post("/api/auth/passkey/register", { id: b64u(c.rawId), clientDataJSON: b64u(r.clientDataJSON), authenticatorData: b64u(r.getAuthenticatorData()), publicKey: b64u(pk), alg: r.getPublicKeyAlgorithm(), name: deviceName() });
+    paintSec(); toast("Passkey hinzugefügt");
+  }
+  function secClick(t) {
+    const err = e => { if (e && e.name !== "NotAllowedError") toast(e.message); };
+    if (t.hasAttribute("data-sec-totp")) { API.post("/api/auth/totp/start").then(v => { integ.secTotp = v; paintSec(); }).catch(err); return true; }
+    if (t.hasAttribute("data-sec-totp-cancel")) { integ.secTotp = null; paintSec(); return true; }
+    if (t.hasAttribute("data-sec-totp-ok")) { API.post("/api/auth/totp/confirm", { code: val("sCode") }).then(v => { integ.sec = v; integ.secTotp = null; paintSec(); toast("Authenticator-App eingerichtet"); }).catch(err); return true; }
+    if (t.hasAttribute("data-sec-totp-off")) { API.post("/api/auth/totp/remove", { password: $("#sPwT").value }).then(v => { integ.sec = v; paintSec(); toast("Authenticator-App entfernt"); }).catch(err); return true; }
+    if (t.hasAttribute("data-sec-pk-add")) { addPasskey().catch(err); return true; }
+    if (t.dataset.secPkDel) { API.del("/api/auth/passkey/" + encodeURIComponent(t.dataset.secPkDel)).then(v => { integ.sec = v; paintSec(); toast("Passkey entfernt"); }).catch(err); return true; }
+    if (t.hasAttribute("data-sec-pw")) { API.put("/api/auth/password", { old: $("#sOld").value, password: $("#sNew").value }).then(() => { $("#sOld").value = ""; $("#sNew").value = ""; toast("Passwort geändert"); }).catch(err); return true; }
+    if (t.hasAttribute("data-sec-logout") || t.hasAttribute("data-sec-logout-all")) {
+      API.post(t.hasAttribute("data-sec-logout") ? "/api/auth/logout" : "/api/auth/logout-all").finally(() => location.replace("/login"));
+      return true;
+    }
+    return false;
+  }
+  // Zustand exportieren und importieren
+  const bk = { secrets: false, file: null, name: "", check: null };
+  function bkSetHTML() {
+    const c = bk.check;
+    return '<div class="row col"><div class="lbl">Exportieren<small>Einstellungen, Aufträge, angeheftete Agents und Tipps als Datei. Laufendes (Aktivität, Verläufe) bleibt draußen.</small></div>' +
+      '<div class="row"><div class="lbl">Mit Geheimnissen<small>Schlüssel, Passwörter, Push und Anmeldung, verschlüsselt mit einem eigenen Passwort</small></div><button type="button" class="switch" role="switch" data-bk-sec aria-checked="' + bk.secrets + '" aria-label="Mit Geheimnissen"></button></div>' +
+      (bk.secrets ? pwField("bkPw", "Passwort für die Datei (mindestens 10 Zeichen)", "new-password") : "") +
+      '<div class="btnrow"><button type="button" class="btn primary" data-bk-export>Exportieren</button></div></div>' +
+      '<div class="row col"><div class="lbl">Importieren<small>Ersetzt die enthaltenen Einstellungen, danach startet die App neu.</small></div>' +
+      '<input type="file" id="bkFile" accept="application/json,.json" hidden><div class="btnrow"><button type="button" class="btn" data-bk-pick>' + (bk.name ? esc(bk.name) : "Datei wählen") + '</button></div>' +
+      (c ? '<div class="hint">Export vom ' + esc(new Date(c.created).toLocaleString(I18N.dtlocale())) + ': ' + (Array.isArray(c.files) ? c.files.length : 0) + ' Dateien' + (Number(c.jobs) > 0 ? ", " + (Number(c.jobs) || 0) + " Aufträge" : "") + (c.hasSecrets ? (c.secret ? ", mit Geheimnissen" : ", Geheimnisse werden übersprungen") : "") + '</div>' : "") +
+      (bk.needPw ? pwField("bkInPw", "Passwort der Datei (leer: ohne Geheimnisse)", "current-password") + '<div class="btnrow"><button type="button" class="btn" data-bk-check>Prüfen</button></div>' : "") +
+      (c ? '<div class="btnrow"><button type="button" class="btn primary" data-bk-import>Importieren und neu starten</button></div>' : "") + '</div>';
+  }
+  const paintBk = () => { const g = $("#bkGroup"); if (g) g.innerHTML = bkSetHTML(); };
+  function bkCheck() {
+    const pw = $("#bkInPw") ? $("#bkInPw").value : "";
+    return API.post("/api/backup/check", { file: bk.file, password: pw || undefined, skipSecrets: !pw }).then(c => {
+      bk.check = c; bk.pw = pw; bk.needPw = c.hasSecrets && !c.secret; paintBk();
+    });
+  }
+  function bkClick(t) {
+    const err = e => toast(e.message);
+    if (t.hasAttribute("data-bk-sec")) { bk.secrets = !bk.secrets; paintBk(); return true; }
+    if (t.hasAttribute("data-bk-export")) {
+      const pw = $("#bkPw") ? $("#bkPw").value : "";
+      API.post("/api/backup/export", { secrets: bk.secrets, password: pw }).then(e => {
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([JSON.stringify(e, null, 1)], { type: "application/json" }));
+        a.download = "herdr-export-" + e.created.slice(0, 10) + ".json"; document.body.append(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        toast("Export erstellt");
+      }).catch(err);
+      return true;
+    }
+    if (t.hasAttribute("data-bk-pick")) {
+      const inp = $("#bkFile");
+      inp.onchange = () => {
+        const f = inp.files && inp.files[0]; if (!f) return;
+        f.text().then(txt => { bk.file = JSON.parse(txt); bk.name = f.name; bk.check = null; bk.needPw = !!bk.file.secrets; return bkCheck(); }).catch(e => { bk.file = null; bk.check = null; paintBk(); toast(e instanceof SyntaxError ? "Keine gültige Datei" : e.message); });
+      };
+      inp.click(); return true;
+    }
+    if (t.hasAttribute("data-bk-check")) { bkCheck().catch(err); return true; }
+    if (t.hasAttribute("data-bk-import")) {
+      API.post("/api/backup/import", { file: bk.file, password: bk.pw || undefined, skipSecrets: !bk.pw }).then(r => {
+        toast(r.done.length + " Dateien übernommen, die App startet neu");
+        setTimeout(() => location.reload(), 6000);
+      }).catch(err);
+      return true;
+    }
+    return false;
+  }
+  // Gruppen der Einstellungen einzeln neu zeichnen, nur wenn sich ihr Inhalt geändert hat. Ungespeicherte Eingaben und der
+  // Fokus bleiben stehen (Ladevorgänge, Browser-Fortschritt alle 1,5 s); nur die gerade gespeicherte Gruppe (fresh) zeigt
+  // wieder den Stand vom Server.
+  const painted = {};
+  function paintGroup(id, fn, fresh) {
+    const g = $("#" + id); if (!g) return;
+    const html = fn();
+    if (painted[id] === html && g.dataset.painted === "1" && !fresh) return;
+    const keep = {};
+    if (!fresh) g.querySelectorAll("input[id],textarea[id],select[id]").forEach(e => {
+      const dirty = e.tagName === "SELECT" ? [...e.options].some(o => o.selected !== o.defaultSelected) : e.type === "checkbox" ? e.checked !== e.defaultChecked : e.value !== e.defaultValue;
+      if (dirty) keep[e.id] = e.type === "checkbox" ? e.checked : e.value;
+    });
+    const ae = document.activeElement, focusId = ae && g.contains(ae) && ae.id ? ae.id : null;
+    const selr = focusId && typeof ae.selectionStart === "number" ? [ae.selectionStart, ae.selectionEnd] : null;
+    keepFocus(g, () => { g.innerHTML = html; });
+    painted[id] = html; g.dataset.painted = "1";
+    reSearch();
+    for (const k in keep) { const e = document.getElementById(k); if (e && g.contains(e)) { if (e.type === "checkbox") e.checked = keep[k]; else e.value = keep[k]; } }
+    if (focusId && !fresh) { const e = document.getElementById(focusId); if (e && g.contains(e) && document.activeElement !== e) { try { e.focus({ preventScroll: true }); if (selr) e.setSelectionRange(selr[0], selr[1]); } catch (_) {} } }
+  }
+  // Nach dem Neuzeichnen einer Gruppe die Suche erneut anwenden, sonst tauchen versteckte Zeilen wieder auf
+  const reSearch = () => { const q = $("#sSearch"); if (q && q.value) setSearch(q.value); setBadges(); };
+  function paintInteg(fresh) {
+    const f = id => fresh === id;
+    paintGroup("mailGroup", mailSetHTML, f("mailGroup"));
+    paintGroup("aiGroup", aiSetHTML, f("aiGroup"));
+    paintGroup("voiceGroup", voiceSetHTML, f("voiceGroup"));
+    paintGroup("browserSetGroup", browserSetHTML, f("browserSetGroup"));
+    paintGroup("ttsGroup", ttsSetHTML, f("ttsGroup"));
+    paintGroup("tgGroup", tgSetHTML, f("tgGroup"));
+    paintGroup("storeGroup", storeSetHTML, f("storeGroup"));
+    paintGroup("featGroup", featSetHTML, f("featGroup"));
+  }
+  function loadInteg() {
+    loadDoctor();
+    API.get("/api/settings/voice").then(v => { integ.voice = v; paintInteg(); }).catch(e => toast(e.message));
+    if (H.S.browser) API.get("/api/settings/browser").then(b => { integ.browser = b; paintInteg(); }).catch(e => toast(e.message));
+    API.get("/api/settings/tts").then(v => { integ.tts = v; paintInteg(); }).catch(e => toast(e.message));
+    API.get("/api/settings/telegram").then(v => { integ.tg = v; paintInteg(); }).catch(e => toast(e.message));
+    API.get("/api/settings/storage").then(v => { integ.store = v; paintInteg(); }).catch(e => toast(e.message));
+    API.get("/api/settings/features").then(v => { integ.feat = v; paintInteg(); if (bBusy(v.browserJob)) browserPoll(); }).catch(e => toast(e.message));
+    API.get("/api/settings/ai").then(v => { integ.ai = v; paintInteg(); }).catch(e => toast(e.message));
+    API.get("/api/settings/mail").then(v => { integ.mail = v; paintInteg(); }).catch(e => toast(e.message));
+    API.get("/api/auth/security").then(v => { integ.sec = v; paintSec(); }).catch(() => { integ.sec = null; paintSec(); });
+  }
+  function saveTtsSet(extra) {
+    const body = Object.assign({ baseUrl: val("tBase"), model: val("tModel"), instructions: val("tInstr"), voice: integ.tts.voice }, extra || {});
+    const key = val("tKey"); if (key) body.key = key;
+    return API.put("/api/settings/tts", body).then(v => { integ.tts = v; paintInteg("ttsGroup"); toast("Gespeichert"); });
+  }
+  const val = id => { const e = $("#" + id); return e ? e.value.trim() : ""; };
+  function saveVoiceSet(extra) {
+    const body = { baseUrl: val("vBase"), model: val("vModel"), language: val("vLang") };
+    const key = val("vKey"); if (key) body.key = key;
+    return API.put("/api/settings/voice", Object.assign(body, extra || {})).then(v => { integ.voice = v; paintInteg("voiceGroup"); H.S.voice = !!v.keyHint; toast("Gespeichert"); });
+  }
+  let restartArmed = 0;
+  function integClick(t) {
+    if (t.hasAttribute("data-doctor-run")) { loadDoctor(); return true; }
+    if (t.dataset.mailPreset) {
+      const [h, p, sec] = MAIL_PRESET[t.dataset.mailPreset];
+      $("#mHost").value = h; $("#mPort").value = p; integ.mailSec = sec;
+      document.querySelectorAll("[data-mail-sec]").forEach(b => b.setAttribute("aria-pressed", b.dataset.mailSec === sec));
+      return true;
+    }
+    if (t.dataset.mailSec) { integ.mailSec = t.dataset.mailSec; document.querySelectorAll("[data-mail-sec]").forEach(b => b.setAttribute("aria-pressed", b === t)); return true; }
+    if (t.hasAttribute("data-mail-save")) { saveMailSet().catch(e => toast(e.message)); return true; }
+    if (t.hasAttribute("data-mail-off")) { saveMailSet({ host: "" }).catch(e => toast(e.message)); return true; }
+    if (t.hasAttribute("data-mail-test")) { toast("Sende Testmail …"); API.post("/api/settings/mail/test", {}).then(r => toast(T("Testmail an {an} verschickt", { an: r.to }))).catch(e => toast(e.message)); return true; }
+    if (t.dataset.aiProv) {
+      integ.ai.provider = t.dataset.aiProv;
+      // Eigene API ohne Adresse: erst die Felder zeigen, gespeichert wird mit "Speichern"
+      if (t.dataset.aiProv === "openai" && !integ.ai.baseUrl) { paintInteg(); return true; }
+      saveAiSet().catch(e => { toast(e.message); API.get("/api/settings/ai").then(v => { integ.ai = v; paintInteg(); }); });
+      return true;
+    }
+    if (t.hasAttribute("data-ai-save")) { saveAiSet().catch(e => toast(e.message)); return true; }
+    if (t.hasAttribute("data-ai-clear")) { saveAiSet({ key: "" }).catch(e => toast(e.message)); return true; }
+    if (t.hasAttribute("data-ai-test")) {
+      toast("Frage an " + (integ.ai.effective ? AI_NAME[integ.ai.effective] : "…") + " …");
+      API.post("/api/settings/ai/test", {}).then(r => toast(T("{ki} antwortet: {text}", { ki: AI_NAME[r.provider] || r.provider, text: r.text }))).catch(e => toast(e.message));
+      return true;
+    }
+    if (t.dataset.ttsVoice) { integ.tts.voice = t.dataset.ttsVoice; saveTtsSet().catch(e => toast(e.message)); return true; }
+    if (t.hasAttribute("data-tsave")) { saveTtsSet().catch(e => toast(e.message)); return true; }
+    if (t.hasAttribute("data-tclear")) { saveTtsSet({ clearKey: true }).catch(e => toast(e.message)); return true; }
+    if (t.hasAttribute("data-ttest")) { saveTtsSet().then(() => window.HerdrTalk && window.HerdrTalk.sample(T("Hallo, so klinge ich im Gespräch. Frag mich einfach, was dein Agent gerade macht."))).catch(e => toast(e.message)); return true; }
+    const setTg = v => { integ.tg = v; paintInteg("tgGroup"); };
+    if (t.hasAttribute("data-gsave")) {
+      const tk = val("gToken"); if (!tk) { toast("Erst einen Token eintragen"); return true; }
+      API.put("/api/settings/telegram", { token: tk }).then(v => { setTg(v); toast("Gespeichert"); }).catch(e => toast(e.message));
+      return true;
+    }
+    if (t.hasAttribute("data-gadd") || t.dataset.gname) {
+      const id = t.dataset.gname || val("gNew"); if (!id) { toast("Chat-ID fehlt"); return true; }
+      const had = !t.dataset.gname && ((integ.tg && integ.tg.groups) || []).some(x => x.id === id);
+      t.disabled = true;
+      API.post("/api/settings/telegram/groups", { id }).then(v => { setTg(v); const g = (v.groups || []).find(x => x.id === id); toast("Die ID " + id + " ist die Gruppe „" + (g && g.title || id) + "“, " + (t.dataset.gname ? "Name aktualisiert" : had ? "sie war schon eingetragen" : "hinzugefügt")); }).catch(e => { t.disabled = false; toast(e.message); });
+      return true;
+    }
+    if (t.dataset.gdef) { API.put("/api/settings/telegram", { chat: t.dataset.gdef }).then(v => { setTg(v); toast("Standardgruppe geändert"); }).catch(e => toast(e.message)); return true; }
+    if (t.dataset.gtest) { API.post("/api/settings/telegram/test", { chat: t.dataset.gtest }).then(() => toast("Testnachricht gesendet")).catch(e => toast(e.message)); return true; }
+    if (t.dataset.gdel) {
+      if (t.dataset.armed !== "1") { t.dataset.armed = "1"; t.textContent = "Wirklich entfernen?"; setTimeout(() => { if (t.isConnected) { t.dataset.armed = ""; t.textContent = "Entfernen"; } }, 4000); return true; }
+      API.del("/api/settings/telegram/groups/" + encodeURIComponent(t.dataset.gdel)).then(v => { setTg(v); toast("Entfernt"); }).catch(e => toast(e.message));
+      return true;
+    }
+    if (t.dataset.storeDays !== undefined) { API.put("/api/settings/storage", { days: Number(t.dataset.storeDays) }).then(v => { integ.store = v; paintInteg(); toast("Gespeichert"); }, e => toast(e.message)); return true; }
+    if (t.hasAttribute("data-vpreset")) { const p = VPRESET[t.dataset.vpreset]; $("#vBase").value = p[0]; $("#vModel").value = p[1]; return true; }
+    if (t.hasAttribute("data-vsave")) { saveVoiceSet().catch(e => toast(e.message)); return true; }
+    if (t.hasAttribute("data-vclear")) { saveVoiceSet({ clearKey: true }).catch(e => toast(e.message)); return true; }
+    if (t.hasAttribute("data-vtest")) {
+      toast("Teste …");
+      // Ungespeicherte Änderungen zuerst speichern, sonst testet man den alten Stand
+      saveVoiceSet().then(() => API.post("/api/settings/voice/test")).then(r => toast("Klappt (" + r.ms + " ms)"), e => toast(e.message));
+      return true;
+    }
+    if (t.hasAttribute("data-blatest")) { $("#bVer").value = integ.browser.latest; return true; }
+    if (t.hasAttribute("data-brefresh")) { toast("Prüfe …"); API.get("/api/settings/browser").then(b => { integ.browser = b; paintInteg(); toast("Aktualisiert"); }, e => toast(e.message)); return true; }
+    if (t.hasAttribute("data-bsave")) {
+      toast("Trage den MCP-Server ein …");
+      API.put("/api/settings/browser/mcp", { version: val("bVer"), cdp: val("bCdp") }).then(r => {
+        integ.browser = Object.assign({}, integ.browser, { mcp: r.mcp }); paintInteg("browserSetGroup"); toast("MCP-Server eingetragen");
+      }, e => toast(e.message));
+      return true;
+    }
+    if (t.hasAttribute("data-brestart")) {
+      // Zweimal tippen statt Bestätigungsdialog
+      if (Date.now() - restartArmed > 4000) { restartArmed = Date.now(); t.textContent = "Wirklich neu starten?"; t.classList.add("warn"); setTimeout(() => { if (t.isConnected) { t.textContent = "Neu starten"; t.classList.remove("warn"); } }, 4000); return true; }
+      restartArmed = 0; t.textContent = "Startet neu …"; t.disabled = true;
+      API.post("/api/settings/browser/restart").then(() => { toast("Chrome neu gestartet"); return API.get("/api/settings/browser"); }).then(b => { integ.browser = b; paintInteg(); }, e => { toast(e.message); paintInteg(); });
+      return true;
+    }
+    return false;
+  }
+  async function refreshPushStatus() {
+    const info = $("#pushInfo"), actEl = $("#pushAction");
+    if (!info) return;
+    const supported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+    if (!supported || !standalone()) {
+      info.textContent = /iPhone|iPad/.test(navigator.userAgent) && !standalone() ? "Erst über Teilen, „Zum Home-Bildschirm“ installieren und von dort öffnen" : supported ? "Für Push die App installieren" : "Dieser Browser kann keine Push-Nachrichten";
+      actEl.innerHTML = ""; return;
+    }
+    let sub = null;
+    try { const reg = await navigator.serviceWorker.ready; sub = await reg.pushManager.getSubscription(); } catch (_) {}
+    if (Notification.permission === "denied") { info.textContent = "In den Systemeinstellungen blockiert"; actEl.innerHTML = ""; return; }
+    if (sub && Notification.permission === "granted") {
+      info.textContent = "Aktiv auf diesem Gerät";
+      actEl.innerHTML = '<button type="button" class="btn" data-push-test>Test senden</button>';
+    } else {
+      info.textContent = "Aus";
+      actEl.innerHTML = '<button type="button" class="btn primary" data-push-on>Einschalten</button>';
+    }
+  }
+  async function enablePush() {
+    const perm = await Notification.requestPermission();
+    if (perm !== "granted") { toast("Benachrichtigungen nicht erlaubt"); refreshPushStatus(); return; }
+    const { key } = await API.get("/api/push/key");
+    const raw = Uint8Array.from(atob(key.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((key.length + 3) % 4)), c => c.charCodeAt(0));
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
+    await API.post("/api/push/subscribe", sub.toJSON());
+    toast("Push ist an");
+    refreshPushStatus();
+  }
+
+  // Dialoge (Sheets)
+  function cfgFields(c, pre) {
+    const m = MODE[c.mode] || MODE.default;
+    const gid = "cf-" + (pre || "x");
+    return '<div class="field" role="group" aria-labelledby="' + gid + 'o"><label id="' + gid + 'o">Modus</label><div class="segw">' + MODES.map(x => '<button type="button" data-set="' + pre + 'mode" data-val="' + x.v + '" aria-pressed="' + (c.mode === x.v) + '">' + esc(x.s) + '</button>').join("") + '</div><div class="hint">' + esc(m.d) + '</div></div>' +
+      '<div class="field" role="group" aria-labelledby="' + gid + 'm"><label id="' + gid + 'm">Modell</label><div class="radios">' + (pre ? '<button type="button" data-set="' + pre + 'model" data-val="" aria-pressed="' + !c.model + '"><span class="r"></span><span><b>Standardmodell</b></span></button>' : "") + MODELS.map(x => '<button type="button" data-set="' + pre + 'model" data-val="' + x.v + '" aria-pressed="' + (c.model === x.v) + '"><span class="r"></span><span><b>' + esc(x.n) + '</b>' + (x.d ? '<small>' + esc(x.d) + '</small>' : "") + '</span></button>').join("") + '</div></div>' +
+      '<div class="field" role="group" aria-labelledby="' + gid + 'e"><label id="' + gid + 'e">Effort</label><div class="segw">' + EFFORTS.map(e => '<button type="button" data-set="' + pre + 'effort" data-val="' + e[0] + '" aria-pressed="' + (c.effort === e[0]) + '">' + esc(e[1]) + '</button>').join("") + '</div><div class="hint">Mehr Effort heißt gründlicher, aber langsamer und teurer.</div></div>';
+  }
+  // Laufender Agent ohne Claude (Codex, opencode): ein Tipp auf Modell oder Effort setzt die Sitzung mit den neuen Werten fort
+  async function openEngineCfg(a) {
+    await loadModels();
+    const busy = a.status === "working" || a.status === "blocked";
+    $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Agent einstellen"><div class="grab"></div><h2>' + esc(a.project) + '</h2><div class="hint">' + esc(a.title) + '</div>' +
+      pickFields("cfg", a.kind, { model: a.model, effort: a.effort }) +
+      '<div class="hint">' + (busy ? "Der Agent arbeitet gerade. Änderungen gehen erst, wenn er fertig ist." : "Modell und Effort starten die Sitzung kurz neu, der Verlauf bleibt. Gilt nur für diesen Agent.") + '</div>' +
+      '<div class="btnrow"><button type="button" class="btn primary" data-close-btn style="flex:1">Fertig</button></div></div></div>';
+  }
+  // Modell wählbar: Claude immer, die anderen mit Sitzung (der Wechsel setzt sie fort)
+  const canCfg = a => isClaude(a) || ((a.kind === "codex" || a.kind === "opencode") && !!a.sessionId);
+  function openCfg(id) {
+    H.cfgAgent = id || state.agent;
+    const a = byId(H.cfgAgent); if (!a) return;
+    if (!isClaude(a)) { if (canCfg(a)) openEngineCfg(a); return; }
+    const c = { mode: a.mode || "default", model: modelKey(a.model), effort: a.effort || "high" };
+    const busy = a.status === "working" || a.status === "blocked";
+    $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Agent einstellen"><div class="grab"></div><h2>' + esc(a.project) + '</h2><div class="hint">' + esc(a.title) + '</div>' +
+      cfgFields(c, "") +
+      '<div class="hint">' + (busy ? "Der Agent arbeitet gerade. Änderungen gehen erst, wenn er fertig ist." : "Modell und Effort starten die Sitzung kurz neu, der Verlauf bleibt. Gilt nur für diesen Agent.") + '</div>' +
+      '<div class="btnrow"><button type="button" class="btn primary" data-close-btn style="flex:1">Fertig</button></div></div></div>';
+  }
+  // Für die anderen Teile: Konstanten
+  Object.assign(H, { AI_NAME, applyUpd, canCfg, integ, KIND_CHIP, trustSetHTML });
+})();

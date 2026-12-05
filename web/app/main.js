@@ -1,0 +1,301 @@
+// herdr App, Teil main.js. Hauptbereich: Plan, schonendes Neuzeichnen (Fokus, Scrollen, Auswahl), renderMain, Shell, Aktivität, Kosten.
+// Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
+(function () {
+  const H = window.HerdrApp;
+  const { $, API, BACK, CHEV, CLEARX, EFF, IOS_APP, KIND_LONG, MODE, PL, RANK, SEND, SPEAK, SPEAK_SVG, T, TERM_SVG,
+    ago, app, autoRead, byId, catOf, changesHTML, engModelName, esc, feedHTML, hasAi, hasChat, home, isClaude, isDesk,
+    loadModels, modelName, optSelect, previewBtns, readKey, shellById, shown, state, store, toast } = H;
+  // Aus späteren Teilen, aufgelöst erst beim Aufruf
+  const applySec = (...a) => H.applySec(...a);
+  const canCfg = (...a) => H.canCfg(...a);
+  const exactModel = (...a) => H.exactModel(...a);
+  const hereLabel = (...a) => H.hereLabel(...a);
+  const loadFeed = (...a) => H.loadFeed(...a);
+  const loadInteg = (...a) => H.loadInteg(...a);
+  const loadPr = (...a) => H.loadPr(...a);
+  const markVoice = (...a) => H.markVoice(...a);
+  const refreshPushStatus = (...a) => H.refreshPushStatus(...a);
+  const renderSide = (...a) => H.renderSide(...a);
+  const setTab = (...a) => H.setTab(...a);
+  const settingsPane = (...a) => H.settingsPane(...a);
+  const tok = (...a) => H.tok(...a);
+  const usd = (...a) => H.usd(...a);
+  // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
+  H.share({ autoGrow, get costDays() { return costDays; }, set costDays(v) { costDays = v; },
+    get costs() { return costs; }, set costs(v) { costs = v; },
+    get costSel() { return costSel; }, set costSel(v) { costSel = v; }, costsHTML,
+    get feedStick() { return feedStick; }, set feedStick(v) { feedStick = v; }, focusSel, keepFocus, loadCosts,
+    openCosts, renderMain, scrollTerm, syncClear, tlHTML });
+  function ringSVG(p) {
+    const r = 7, c = 2 * Math.PI * r;
+    return '<svg viewBox="0 0 18 18"><circle cx="9" cy="9" r="' + r + '" fill="none" stroke="var(--surface-2)" stroke-width="3"/><circle cx="9" cy="9" r="' + r + '" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-dasharray="' + (c * p / 100).toFixed(1) + ' ' + c.toFixed(1) + '" transform="rotate(-90 9 9)"/></svg>';
+  }
+  function planHTML(a) {
+    const p = a.plan || [];
+    if (!p.length && !a.subs) return "";
+    const done = p.filter(x => x[1] === "done").length, cur = (p.find(x => x[1] === "run") || [""])[0];
+    return '<div class="planbar gutter"><button type="button" data-plan aria-expanded="' + !!state.planOpen + '">' +
+      (p.length ? '<span class="lbl">Plan ' + done + '/' + p.length + '</span><span class="cur" data-noi18n>' + esc(cur) + '</span>' : '<span class="cur"></span>') +
+      (a.subs ? '<span class="pill working subs">' + esc(PL(Number(a.subs), "{n} Subagent", "{n} Subagents")) + '</span>' : "") + (p.length ? CHEV : "") + '</button>' +
+      (p.length ? '<div class="bar"><i style="width:' + Math.round(done / p.length * 100) + '%"></i></div>' : "") +
+      (state.planOpen && p.length ? '<ol data-noi18n>' + p.map(x => '<li class="' + esc(x[1]) + '"><span class="m">' + (x[1] === "done" ? "✓" : x[1] === "run" ? "●" : "○") + '</span>' + esc(x[0]) + '</li>').join("") + '</ol>' : "") + '</div>';
+  }
+
+  // Hauptbereich
+  // Neu zeichnen, ohne das Eingabefeld anzufassen: wird es ersetzt, schließt iOS die Tastatur und öffnet sie wieder.
+  // Gleicher Agent (bzw. gleiche Shell) und gleiche Knöpfe neben dem Feld: alles außer der Eingabezeile wird getauscht,
+  // in der Eingabezeile nur die Tastenleiste und der Platzhalter. Liefert true, wenn das alte Feld geblieben ist.
+  const rowSig = c => { const r = c.querySelector(".inrow"); return r ? [...r.children].map(e => e.tagName + "|" + [...e.attributes].filter(x => x.name.startsWith("data-")).map(x => x.name).join(",")).join(";") : ""; };
+  function patchMain(m, html, key) {
+    const comp = el => [...el.children].find(c => c.classList.contains("composer"));
+    const old = comp(m);
+    const tpl = document.createElement("div"); tpl.innerHTML = html;
+    const nc = comp(tpl);
+    if (nc) nc.dataset.key = key;
+    if (!old || !nc || old.dataset.key !== key || rowSig(old) !== rowSig(nc)) { m.replaceChildren(...tpl.childNodes); return false; }
+    [...m.childNodes].forEach(n => { if (n !== old) n.remove(); });
+    let after = false;
+    [...tpl.childNodes].forEach(n => { if (n === nc) { after = true; return; } if (after) m.appendChild(n); else m.insertBefore(n, old); });
+    const ok = old.querySelector(".keys"), nk = nc.querySelector(".keys");
+    if (ok && nk && ok.innerHTML !== nk.innerHTML) ok.innerHTML = nk.innerHTML;
+    const ota = old.querySelector("#msg"), nta = nc.querySelector("#msg");
+    if (ota && nta) { ota.dataset.ph = nta.placeholder; if (!H.voice && !H.voiceBusy) ota.placeholder = nta.placeholder; }
+    return true;
+  }
+  // Scrollstand des Chats merken, solange er sichtbar ist. Ein ausgeblendeter Chat (z. B. hinter dem Browser-Tab)
+  // meldet Höhe und Position 0, dann gilt der zuletzt gemerkte Stand.
+  let feedStick = true, feedTop = 0;
+  const feedVisible = fs => fs && fs.clientHeight > 0;
+  document.addEventListener("scroll", e => {
+    const fs = e.target;
+    if (!fs || fs.id !== "feedScroll" || !feedVisible(fs)) return;
+    feedStick = fs.scrollHeight - fs.scrollTop - fs.clientHeight < 60; feedTop = fs.scrollTop;
+  }, true);
+  function applyFeedScroll(atBottom, top) {
+    const nfs = $("#feedScroll"); if (!nfs) return;
+    if (feedVisible(nfs)) { nfs.scrollTop = atBottom ? nfs.scrollHeight : top; feedStick = atBottom; feedTop = nfs.scrollTop; }
+    else requestAnimationFrame(() => { const f = $("#feedScroll"); if (feedVisible(f)) f.scrollTop = atBottom ? f.scrollHeight : top; });
+  }
+  // Fokus über ein Neuzeichnen retten: Element über sein erstes data-Attribut (sonst die id) wiederfinden
+  function focusSel(el) {
+    if (!el || !el.attributes) return null;
+    const q = v => '"' + String(v).replace(/["\\]/g, "\\$&") + '"';
+    for (const a of el.attributes) if (a.name.startsWith("data-") && a.name !== "data-noi18n") return el.tagName.toLowerCase() + "[" + a.name + "=" + q(a.value) + "]";
+    return el.id ? "#" + el.id.replace(/[^\w-]/g, "\\$&") : null;
+  }
+  function keepFocus(box, fn) {
+    const ae = document.activeElement;
+    const sel = box && ae && ae !== document.body && box.contains(ae) ? focusSel(ae) : null;
+    const r = fn();
+    if (sel && !box.contains(document.activeElement)) { const n = box.querySelector(sel); if (n) try { n.focus({ preventScroll: true }); } catch (_) {} }
+    return r;
+  }
+  // Auf- und zugeklappte Abschnitte im Chat (Arbeitsschritte, Ausgaben, Zusammenfassungen) je Agent merken, wenn man sie selbst
+  // umschaltet; sonst gilt die Vorgabe (laufende Schritte offen)
+  const detOpen = {};
+  const detAttr = (dk, def) => { const m = detOpen[state.agent]; const on = m && dk in m ? m[dk] : def; return ' data-dk="' + esc(dk) + '"' + (on ? " open" : ""); };
+  document.addEventListener("click", e => {
+    const sm = e.target.closest && e.target.closest("summary"), d = sm && sm.parentElement;
+    if (!d || !d.dataset || !d.dataset.dk || !state.agent) return;
+    (detOpen[state.agent] || (detOpen[state.agent] = {}))[d.dataset.dk] = !d.open;
+  }, true);
+  // Markierter Text im Chat (zum Zitieren oder Kopieren): Neuzeichnen kurz aufschieben, höchstens 20 s
+  let feedHold = 0, feedHeld = false;
+  function feedSelected() {
+    const sel = window.getSelection && window.getSelection(), fs = $("#feedScroll");
+    if (!sel || sel.isCollapsed || !sel.rangeCount || !fs) return false;
+    const n = sel.getRangeAt(0).commonAncestorContainer;
+    return fs.contains(n.nodeType === 1 ? n : n.parentNode);
+  }
+  document.addEventListener("selectionchange", () => { if (feedHeld && !feedSelected()) { feedHeld = false; feedHold = 0; renderMain(); } });
+  function keepComposer(fn) {
+    const m = $("#p-main");
+    const ae = document.activeElement;
+    const fsel = ae && ae.id !== "msg" && m.contains(ae) ? focusSel(ae) : null;
+    const sc = [...m.querySelectorAll(".scroll")].find(x => x.id !== "feedScroll");
+    const scTop = sc ? sc.scrollTop : 0;
+    const ta = $("#msg");
+    const hadFocus = ta && document.activeElement === ta;
+    const sel = ta ? [ta.selectionStart, ta.selectionEnd] : null;
+    const fs = $("#feedScroll");
+    const vis = feedVisible(fs);
+    const atBottom = !fs || (vis ? fs.scrollHeight - fs.scrollTop - fs.clientHeight < 60 : feedStick);
+    const top = fs ? (vis ? fs.scrollTop : feedTop) : 0;
+    const kept = fn() === true;
+    const nt = $("#msg");
+    const key = state.shell ? "s:" + state.shell : state.agent;
+    const mic = document.querySelector("[data-mic]"); if (mic) mic.classList.toggle("rec", !!(H.rec || H.voice));
+    if (H.voice || H.voiceBusy) markVoice();
+    if (nt && key && !kept) { nt.value = H.drafts[key] || ""; autoGrow(nt); if (hadFocus) { nt.focus(); try { nt.setSelectionRange(sel[0], sel[1]); } catch (_) {} } }
+    applyFeedScroll(atBottom, top);
+    const nsc = sc && [...m.querySelectorAll(".scroll")].find(x => x.id !== "feedScroll");
+    if (nsc && nsc !== sc && nsc.className === sc.className) nsc.scrollTop = scTop;
+    if (fsel && !m.contains(document.activeElement)) { const n = m.querySelector(fsel); if (n) try { n.focus({ preventScroll: true }); } catch (_) {} }
+  }
+  function syncClear() { const t = $("#msg"), b = document.querySelector("[data-clear-msg]"); if (t && b) b.hidden = !t.value; }
+  function autoGrow(t) { setTimeout(syncClear, 0); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 140) + "px"; }
+
+  // Wie patchMain, nur bleibt der Dateien-Bereich (#fpane) desselben Agents stehen und alles darum herum wird neu
+  function keepFiles(m, html, key) {
+    const old = [...m.children].find(c => c.id === "fpane");
+    const tpl = document.createElement("div"); tpl.innerHTML = html;
+    const nw = [...tpl.children].find(c => c.id === "fpane");
+    if (!old || old.dataset.key !== key) { m.replaceChildren(...tpl.childNodes); return; }
+    [...m.childNodes].forEach(n => { if (n !== old) n.remove(); });
+    let after = false;
+    [...tpl.childNodes].forEach(n => { if (n === nw) { after = true; return; } if (after) m.appendChild(n); else m.insertBefore(n, old); });
+  }
+  function renderMain() {
+    const m = $("#p-main");
+    const was = m.dataset.pane; m.dataset.pane = state.tab;
+    if (state.tab === "browser") return;
+    if (state.tab === "activity") { m.innerHTML = activityPane(); return; }
+    if (state.tab === "settings") {
+      // Nur beim Öffnen bauen. Neue Chat-Nachrichten oder Zustände (laufend, solange ein Agent arbeitet) rufen
+      // renderMain auch auf; ein Neuaufbau ließe die Seite nach oben springen und Eingaben in Feldern verschwinden.
+      // Klicks in den Einstellungen aktualisieren ihre Elemente selbst.
+      if (was === "settings" && m.querySelector(".set")) return;
+      m.innerHTML = settingsPane(); applySec(); refreshPushStatus(); loadInteg(); if (H.upd && !H.upd.docker) loadPr(); return;
+    }
+    if (state.tab === "jobs") { m.innerHTML = window.HerdrJobs ? window.HerdrJobs.html() : ""; return; }
+    if (state.shell) {
+      const x = shellById(state.shell);
+      if (x) { keepComposer(() => patchMain(m, shellPane(x), "s:" + x.id)); scrollTerm(); return; }
+      state.shell = null;
+    }
+    let a = byId(state.agent);
+    if (!a && isDesk() && H.S.agents.length) { a = [...H.S.agents].sort((x, y) => RANK[shown(x)] - RANK[shown(y)])[0]; state.agent = a.id; loadFeed(a.id); }
+    if (!a) {
+      if (state.agent && !isDesk()) { state.agent = null; app.dataset.mview = "list"; }
+      m.innerHTML = isDesk() ? '<div class="empty">Wähle links einen Agent.</div>' : "";
+      return;
+    }
+    const oc = m.querySelector(".composer");
+    if (state.view === "chat" && was === state.tab && oc && oc.dataset.key === a.id && feedSelected()) {
+      if (!feedHold) feedHold = Date.now();
+      if (Date.now() - feedHold < 20000) { feedHeld = true; return; }
+    }
+    feedHold = 0; feedHeld = false;
+    const mode = MODE[a.mode] || MODE.default;
+    const headHTML = '<div class="dhead gutter">' + BACK +
+          '<span class="dot ' + esc(shown(a)) + '" style="margin-top:0"></span>' +
+          '<div class="t"><b data-noi18n>' + esc(a.title || a.project) + '</b><small data-noi18n>' + esc(home(a.cwd)) + '</small></div>' +
+          (a.status === "working" ? '<button type="button" class="btn danger stopbtn" data-stop title="Agent unterbrechen">Stopp</button>' : "") +
+          (hasChat(a) && hasAi() ? '<button type="button" class="iconbtn" data-talk title="Live-Gespräch über diesen Agent" aria-label="Live-Gespräch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg></button>' : "") +
+          (SPEAK && hasChat(a) ? '<button type="button" class="iconbtn readtg" data-autoread aria-pressed="' + !!autoRead[readKey(a)] + '" title="Antworten automatisch vorlesen">' + SPEAK_SVG + '</button>' : "") +
+          '<button type="button" class="iconbtn" data-agent-menu title="Mehr"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>' +
+        '</div>';
+    const segHTML = '<div class="gutter" style="padding-block:8px 0;background:var(--bg)"><div class="segw"><button type="button" data-view="chat" aria-pressed="' + (state.view === "chat") + '">Chat</button><button type="button" data-view="changes" aria-pressed="' + (state.view === "changes") + '">Änderungen</button><button type="button" data-view="files" class="' + (window.HerdrFiles && HerdrFiles.dirty(a.id) ? "dirty" : "") + '" aria-pressed="' + (state.view === "files") + '">Dateien</button><button type="button" data-view="term" aria-pressed="' + (state.view === "term") + '">Terminal</button></div></div>';
+    // Dateien: eigener Bereich ohne Eingabefeld, der beim Neuzeichnen stehen bleibt (Editor, Auswahl, Tastatur)
+    if (state.view === "files") {
+      keepFiles(m, headHTML + segHTML + '<div class="fpane" id="fpane" data-key="' + esc(a.id) + '"></div>', a.id);
+      if (window.HerdrFiles) HerdrFiles.mount($("#fpane"), a);
+      return;
+    }
+    keepComposer(() => patchMain(m, headHTML + segHTML +
+        (!isClaude(a) ? '<div class="cfgrow gutter"><span class="cfg kind-' + esc(a.kind) + '">' + esc(KIND_LONG[a.kind] || a.kind) + '</span>' + previewBtns(a) +
+          (canCfg(a) ? (H.MC ? "" : (loadModels(), "")) + '<button type="button" class="cfg" data-cfg><span class="k">Modell</span><span data-noi18n>' + esc(engModelName(a.kind, a.model)) + '</span>' + CHEV + '</button>' +
+            ((catOf(a.kind) && (catOf(a.kind).models.find(x => x.id === a.model) || {}).efforts || []).length || (a.effort && a.kind === "codex") ? '<button type="button" class="cfg" data-cfg><span class="k">Effort</span>' + esc(EFF[a.effort] || a.effort || "?") + CHEV + '</button>' : "") : "") + '</div>' : '<div class="cfgrow gutter">' + previewBtns(a) +
+          '<button type="button" class="cfg ctx' + (a.ctx >= 80 ? " hot" : "") + '" data-ctx title="Kontext-Füllstand">' + ringSVG(Number(a.ctx) || 0) + (Number(a.ctx) || 0) + ' %</button>' +
+          (a.usage && a.usage.msgs ? '<button type="button" class="cfg" data-usage title="Token-Verbrauch und Kosten zu API-Preisen"><span class="k">API</span>' + usd(a.usage.cost) + '</button>' : "") +
+          '<button type="button" class="cfg mode-' + esc(a.mode === "acceptEdits" ? "edits" : a.mode) + '" data-cfg><span class="k">Modus</span>' + esc(mode.s) + CHEV + '</button>' +
+          '<button type="button" class="cfg" data-cfg><span class="k">Modell</span>' + esc(modelName(a.model)) + CHEV + '</button>' +
+          '<button type="button" class="cfg" data-cfg><span class="k">Effort</span>' + esc(EFF[a.effort] || a.effort || "?") + CHEV + '</button>' +
+        '</div>') +
+        planHTML(a) +
+        (state.view === "chat"
+          ? '<div class="scroll gutter" id="feedScroll"><div class="feed">' + feedHTML(a) + '</div></div>'
+          : state.view === "changes"
+          ? '<div class="scroll gutter">' + changesHTML(a) + '</div>'
+          : '<pre class="term" id="term">' + esc(H.screens[a.id] || "Lade …") + '</pre>') +
+        '<div class="composer gutter">' +
+          '<div class="keys">' +
+            (a.status === "blocked" && a.dialog && a.dialog.kind !== "trust" ? a.dialog.options.map((o, i) => i + 1 === a.dialog.freeText ? "" : '<button type="button" data-opt="' + (i + 1) + '" data-hash="' + esc(a.dialog.hash) + '" data-noi18n>' + (i + 1) + ' ' + esc(o.split(/[ ,]/)[0]) + '</button>').join("") + (a.dialog.multi ? '<button type="button" data-opt="submit" data-hash="' + esc(a.dialog.hash) + '">✓ Absenden</button>' : "") : "") +
+            '<button type="button" data-snippets title="Gespeicherte Vorlagen einfügen">Vorlagen</button>' +
+            (!hasAi() ? "" : '<button type="button" class="opt" data-optimize' + (H.optBusy === a.id ? " disabled" : "") + ' title="Nachricht von der KI verbessern lassen">' + (H.optBusy === a.id ? "Verbessere …" : "✨ Optimieren") + '</button>') +
+            optSelect("", H.optBusy === a.id) +
+            (H.optUndo && H.optUndo.key === a.id && H.optBusy !== a.id ? '<button type="button" data-optimize-undo>↶ Rückgängig</button>' : "") +
+            '<button type="button" data-key="Enter">⏎ Enter</button><button type="button" data-key="Esc">Esc</button><button type="button" data-key="/compact">/compact</button><button type="button" data-key="/clear">/clear</button>' +
+            // Pfeile wirken nur im Terminal sichtbar (Verlauf, Menüs), im Chat passiert scheinbar nichts
+            (state.view === "term" ? '<button type="button" data-key="↑">↑</button><button type="button" data-key="↓">↓</button>' : "") +
+            '<button type="button" class="warn" data-key="Strg+C">Strg+C</button>' +
+          '</div>' +
+          '<div class="inrow">' +
+            '<button type="button" class="round" data-photo title="Bild oder Datei anhängen" aria-label="Bild oder Datei anhängen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21 11.5-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.6 8.6a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/></svg></button>' +
+            '<div class="msgwrap"><textarea id="msg" rows="1" placeholder="' + (a.status === "blocked" && a.dialog && a.dialog.freeText ? "Eigene Antwort" : "Nachricht") + '"></textarea>' + CLEARX + '</div>' +
+            (IOS_APP && !H.S.voice ? "" : '<button type="button" class="round" data-mic title="' + (H.S.voice ? "Sprachnachricht" : "Diktieren") + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>') +
+            SEND +
+          '</div>' +
+        '</div>', a.id));
+    if (state.view === "term") scrollTerm();
+  }
+  function scrollTerm() { const t = $("#term"); if (t) t.scrollTop = t.scrollHeight; }
+
+  function shellPane(x) {
+    return '<div class="dhead gutter">' + BACK +
+        '<span class="sh-ic">' + TERM_SVG + '</span>' +
+        '<div class="t"><b>Shell</b><small data-noi18n>' + esc(home(x.cwd)) + '</small></div>' +
+        '<button type="button" class="btn primary" data-agent-here="' + esc(x.id) + '" style="padding:7px 12px;font-size:13.5px">' + esc(hereLabel(false)) + '</button>' +
+      '</div>' +
+      '<pre class="term" id="term">' + esc(H.screens[x.id] || "Lade …") + '</pre>' +
+      '<div class="composer gutter">' +
+        '<div class="keys"><button type="button" data-key="Tab">Tab</button><button type="button" data-key="↑">↑</button><button type="button" data-key="↓">↓</button><button type="button" data-key="Esc">Esc</button><button type="button" class="warn" data-key="Strg+C">Strg+C</button><button type="button" data-key="Strg+D">Strg+D</button><button type="button" class="warn" data-close-shell="' + esc(x.id) + '">Schließen</button></div>' +
+        '<div class="inrow"><div class="msgwrap"><textarea id="msg" rows="1" placeholder="Befehl an die Shell" style="font-family:var(--font-mono);font-size:14px"></textarea>' + CLEARX + '</div>' + SEND + '</div>' +
+      '</div>';
+  }
+
+  const TL_DOT = { blocked: "blocked", done: "done", working: "working", idle: "idle", end: "idle", sleep: "idle", push: "done", update: "done", commit: "done", notify: "working", answer: "blocked", file: "done" };
+  function tlHTML() {
+    if (!H.activity.length) return '<div class="empty">Noch keine Aktivität seit dem Start der App.</div>';
+    // Farbe je Art: wie verwandte Einträge, Unbekanntes grau. Bei „Beantwortet“ ist d ein App-Text (übersetzen), sonst Inhalt.
+    return H.activity.map(e => '<button type="button" class="tl-item" data-agent="' + esc(e.pane) + '"><span class="when">' + new Date(e.t).toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) + '</span><span class="dot ' + esc(TL_DOT[e.s] || "idle") + '"></span><span class="what"><b data-noi18n>' + esc(e.project) + '</b> · ' + esc(e.w) + '<div data-noi18n>' + esc(e.s === "answer" ? I18N.tr(String(e.d || "")) : e.d) + '</div></span></button>').join("");
+  }
+  function activityPane() {
+    const v = state.actView || "tl";
+    return '<div class="topbar gutter"><div class="brand"><b style="font-size:20px">Aktivität</b><span>' + (v === "costs" ? "Kosten" : "zuletzt") + '</span></div>' + (v === "costs" ? "" : '<a class="actexp" href="/api/activity/export" download title="Aktivität als JSONL herunterladen">Exportieren</a>') + '</div>' +
+      '<div class="gutter actseg"><div class="segw"><button type="button" data-actview="tl" aria-pressed="' + (v !== "costs") + '">Zeitleiste</button><button type="button" data-actview="costs" aria-pressed="' + (v === "costs") + '">Kosten</button></div></div>' +
+      '<div class="scroll gutter">' + (v === "costs" ? costsHTML() : '<div class="tl">' + tlHTML() + '</div>') + '</div>';
+  }
+
+  // Kosten über die Zeit zu API-Listenpreisen: Balken je Tag (antippen zeigt den Tag), Projekte, teuerste Sitzungen, Modelle
+  let costs = null, costDays = store.get("costDays", 30), costSel = null;
+  async function loadCosts() {
+    const days = costDays;
+    try { const r = await API.get("/api/costs?days=" + days); if (days === costDays) costs = r; } catch (e) { toast(e.message || "Kosten gingen nicht"); }
+    if (state.tab === "activity" && state.actView === "costs") renderMain();
+    if (state.sideView === "costs") renderSide();
+  }
+  function openCosts() {
+    if (matchMedia("(min-width: 1320px)").matches) { state.sideView = "costs"; renderSide(); }
+    else { state.actView = "costs"; setTab("activity"); }
+    loadCosts();
+  }
+  const dShort = k => new Date(k + "T12:00:00").toLocaleDateString(I18N.dtlocale(), { weekday: "short", day: "numeric", month: "numeric" });
+  function costsHTML() {
+    let h = '<div class="costs"><div class="segw crange">' + [7, 30, 90].map(d => '<button type="button" data-cdays="' + d + '" aria-pressed="' + (costDays === d) + '">' + d + ' Tage</button>').join("") + '</div>';
+    const c = costs;
+    if (!c || c.days !== costDays) return h + '<div class="loading">Lade Kosten … (beim ersten Mal ein paar Sekunden)</div></div>';
+    const n = c.byDay.length, max = Math.max(0.01, ...c.byDay.map(d => d.cost));
+    const delta = c.prevTotal > 0.5 ? Math.round((c.total / c.prevTotal - 1) * 100) : null;
+    h += '<div class="chero"><b>' + usd(c.total) + '</b><small>zu API-Listenpreisen in ' + n + ' Tagen</small>' +
+      '<span>Ø ' + usd(c.total / n) + ' pro Tag · ' + tok(c.msgs) + ' Antworten' + (delta != null ? ' · ' + (delta >= 0 ? "+" : "−") + Math.abs(delta) + ' % zum Zeitraum davor' : "") + '</span></div>';
+    const sel = c.byDay.find(d => d.day === costSel) || c.byDay[n - 1];
+    h += '<div class="cchart"><div class="cgrid"><span>' + usd(max) + '</span></div><div class="cbars' + (n > 40 ? " dense" : "") + '" role="img" aria-label="Kosten pro Tag">' +
+      c.byDay.map(d => '<button type="button" class="cbar' + (d.day === sel.day ? " sel" : "") + '" data-cday="' + esc(d.day) + '" title="' + esc(dShort(d.day)) + ': ' + usd(d.cost) + '" aria-label="' + esc(dShort(d.day)) + ': ' + usd(d.cost) + '"><i style="height:' + (d.cost > 0 ? Math.max(1.5, d.cost / max * 100).toFixed(1) : 0) + '%"></i></button>').join("") + '</div>' +
+      '<div class="caxis"><span>' + esc(dShort(c.byDay[0].day)) + '</span><span>' + esc(dShort(c.byDay[n - 1].day)) + '</span></div></div>' +
+      '<div class="cday"><b>' + esc(dShort(sel.day)) + '</b><span>' + usd(sel.cost) + '</span>' + (sel.top.length ? '<small data-noi18n>' + sel.top.map(t => esc(t.project) + " " + usd(t.cost)).join(" · ") + '</small>' : '<small>nichts gelaufen</small>') + '</div>';
+    if (c.byProject.length) {
+      const top = c.byProject.slice(0, 10), rest = c.byProject.slice(10), pmax = top[0].cost || 1;
+      const row = (name, cost, own) => '<div class="crow"><span class="cn"' + (own ? "" : " data-noi18n") + '>' + esc(name) + '</span><span class="cv">' + usd(cost) + '<small>' + (c.total ? Math.round(cost / c.total * 100) : 0) + ' %</small></span><span class="ctrack"><i style="width:' + (cost / pmax * 100).toFixed(1) + '%"></i></span></div>';
+      h += '<div class="gsec">Projekte</div><div class="cbox">' + top.map(p => row(p.project, p.cost)).join("") +
+        (rest.length ? row(T("Weitere ({n})", { n: rest.length }), rest.reduce((x, p) => x + p.cost, 0), true) : "") + '</div>';
+    }
+    if (c.bySession.length) h += '<div class="gsec">Teuerste Sitzungen</div><div class="cbox">' + c.bySession.slice(0, 10).map(x =>
+      '<button type="button" class="csess" data-cost-session="' + esc(x.sessionId) + '"><span class="cn"><b data-noi18n>' + esc(x.project) + '</b>' + (x.pane ? '<span class="pill working">läuft</span>' : x.sleeping ? '<span class="pill">schläft</span>' : "") + '</span>' +
+      '<span class="cv">' + usd(x.cost) + '</span><small>' + esc(T("zuletzt {wann}", { wann: ago(x.last) }) + (x.sub >= 0.01 ? " · " + T("davon Subagents {betrag}", { betrag: usd(x.sub) }) : "")) + '</small></button>').join("") + '</div>';
+    if (c.byModel.length) h += '<div class="gsec">Modelle</div><div class="cbox">' + c.byModel.map(m => '<div class="crow plain"><span class="cn">' + esc(exactModel(m.model)) + '</span><span class="cv">' + usd(m.cost) + '<small>' + tok(m.msgs) + ' Antworten</small></span></div>').join("") + '</div>';
+    return h + '<div class="hint">Mit dem Abo zahlst du das nicht. So viel würde dieselbe Arbeit über die API kosten, samt Subagents.</div></div>';
+  }
+  // Für die anderen Teile: Konstanten
+  Object.assign(H, { detAttr, dShort });
+})();

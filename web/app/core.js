@@ -1,0 +1,229 @@
+// herdr App, Teil core.js. Grundlagen: Hilfsfunktionen (Escaping, Markdown), feste Tabellen, gemeinsamer Zustand, Entwurf für neue Agents.
+// Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
+(function () {
+  const H = window.HerdrApp = {
+    // Namen eines Teils für die anderen. Mit Getter und Setter teilt ein Teil eine Variable (let), die andere ändern
+    share: o => Object.defineProperties(H, Object.getOwnPropertyDescriptors(o)),
+  };
+  // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
+  H.share({ get activity() { return activity; }, set activity(v) { activity = v; },
+    get armed() { return armed; }, set armed(v) { armed = v; }, get armT() { return armT; }, set armT(v) { armT = v; },
+    get cfgAgent() { return cfgAgent; }, set cfgAgent(v) { cfgAgent = v; },
+    get changes() { return changes; }, set changes(v) { changes = v; },
+    get drafts() { return drafts; }, set drafts(v) { drafts = v; },
+    get loaded() { return loaded; }, set loaded(v) { loaded = v; }, markRunSent, mdText,
+    get optBusy() { return optBusy; }, set optBusy(v) { optBusy = v; },
+    get optUndo() { return optUndo; }, set optUndo(v) { optUndo = v; },
+    get pending() { return pending; }, set pending(v) { pending = v; }, runBtnHTML,
+    get S() { return S; }, set S(v) { S = v; }, get screens() { return screens; }, set screens(v) { screens = v; },
+    get seenDone() { return seenDone; }, set seenDone(v) { seenDone = v; },
+    get settings() { return settings; }, set settings(v) { settings = v; }, showName, syncAppIcon,
+    get toastT() { return toastT; }, set toastT(v) { toastT = v; },
+    get undoFn() { return undoFn; }, set undoFn(v) { undoFn = v; },
+    get undoT() { return undoT; }, set undoT(v) { undoT = v; },
+    get wsOnline() { return wsOnline; }, set wsOnline(v) { wsOnline = v; } });
+  // Kein Zoom am Handy: Safari auf dem iPhone übergeht user-scalable=no im Viewport, die Pinch-Geste kommt als
+  // gesturestart/gesturechange und wird hier abgefangen. Der Browser-Tab zoomt mit eigenen Touch-Events, das bleibt.
+  for (const ev of ["gesturestart", "gesturechange"]) document.addEventListener(ev, e => e.preventDefault(), { passive: false });
+  const API = window.HerdrApi;
+  const $ = s => document.querySelector(s);
+  const app = $("#app");
+  const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;", "'": "&#39;" }[c]));
+  // Texte der Oberfläche mit Platzhaltern (i18n.js): T("{n} Dateien", { n }), PL(n, "{n} Datei", "{n} Dateien")
+  const T = (s, v) => I18N.t(s, v);
+  const PL = (n, one, other, v) => I18N.pl(n, one, other, v);
+  // Adressen vom Server oder von Agents nur als Link, wenn sie mit http(s) beginnen (kein javascript: und Ähnliches)
+  const webUrl = u => (/^https?:\/\//i.test(String(u || "")) ? String(u) : "");
+  // QR-Code vom Server: nur ein reines SVG ohne Skript und ohne Ereignis-Attribute einsetzen
+  const safeSvg = s => (typeof s === "string" && /^\s*<svg[\s>]/i.test(s) && !/<script|<foreignObject|<iframe|\son[a-z]+\s*=|javascript:/i.test(s) ? s : "");
+  // Links (http/https) anklickbar; Satzzeichen am Ende gehören nicht zum Link
+  const linkify = h => h.replace(/\bhttps?:\/\/(?:[^\s<>"`*&]|&amp;)+/g, u => { const m = u.match(/^(.*?)([.,;:!?)\]]*)$/); const url = m[1]; return '<a href="' + (IOS_APP ? "x-safari-" : "") + url + '" target="_blank" rel="noopener noreferrer">' + url + '</a>' + m[2]; });
+  // In der iPhone-App vom Home-Bildschirm öffnet x-safari-https:// den Link im echten Safari (iOS 17+), nicht im eingebetteten Fenster
+  const md = s => linkify(esc(s)).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/`([^`]+)`/g, "<code>$1</code>");
+  // Markdown-Tabellen (| a | b | mit Trennzeile |---|) als echte Tabelle, Rest wie gehabt
+  const TROW = /^\s*\|.*\|\s*$/, TSEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
+  const cells = l => l.trim().replace(/^\|/, "").replace(/\|$/, "").replace(/\\\|/g, "\u0000").split("|").map(c => c.trim().replace(/\u0000/g, "|"));
+  function mdTables(s) {
+    const lines = s.split("\n"), out = [];
+    let buf = [];
+    const flush = () => { if (buf.length) out.push(md(buf.join("\n"))); buf = []; };
+    for (let i = 0; i < lines.length; i++) {
+      if (TROW.test(lines[i]) && i + 1 < lines.length && TSEP.test(lines[i + 1]) && cells(lines[i]).length === cells(lines[i + 1]).length) {
+        flush();
+        const al = cells(lines[i + 1]).map(c => /^:-+:$/.test(c) ? "center" : /-:$/.test(c) ? "right" : "");
+        const st = k => al[k] ? ' style="text-align:' + al[k] + '"' : "";
+        let h = '<div class="tablewrap"><table><thead><tr>' + cells(lines[i]).map((c, k) => "<th" + st(k) + ">" + md(c) + "</th>").join("") + "</tr></thead><tbody>";
+        i += 2;
+        for (; i < lines.length && TROW.test(lines[i]); i++) h += "<tr>" + cells(lines[i]).map((c, k) => "<td" + st(k) + ">" + md(c) + "</td>").join("") + "</tr>";
+        i--;
+        out.push(h + "</tbody></table></div>");
+      } else buf.push(lines[i]);
+    }
+    flush();
+    return out.join("");
+  }
+  // Senden-Knopf einer "!"-Zeile: nach dem Senden steht dort, wann (der Server merkt es sich je Sitzung, also auf
+  // jedem Gerät); nochmal senden nur mit zweitem Tippen
+  const runSentAt = line => { const f = feeds[state.agent]; return (f && f.runsent && f.runsent[line]) || 0; };
+  function markRunSent(line) { const f = feeds[state.agent]; if (f) (f.runsent = f.runsent || {})[line] = Date.now(); }
+  function sentLabel(ts) {
+    const d = new Date(ts), hm = d.toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" });
+    return T("✓ Gesendet {zeit}", { zeit: new Date().toDateString() === d.toDateString() ? hm : d.toLocaleDateString(I18N.dtlocale(), { day: "2-digit", month: "2-digit" }) + " " + hm });
+  }
+  function runBtnHTML(line) {
+    const ts = runSentAt(line);
+    return ts
+      ? '<button type="button" class="btn sent" data-runline="' + esc(line) + '" data-sent="1" title="' + esc(T("Gesendet am {zeit}, nochmal senden mit zweitem Tippen", { zeit: new Date(ts).toLocaleString(I18N.dtlocale()) })) + '">' + esc(sentLabel(ts)) + '</button>'
+      : '<button type="button" class="btn primary" data-runline="' + esc(line) + '">Senden</button>';
+  }
+  // Antworttext mit Codeblöcken (```): eigener Kasten mit Kopieren; eine einzelne "!"-Zeile bekommt einen Senden-Knopf
+  const FENCE = /^([ \t]*)```[^\n]*\n([\s\S]*?)\n[ \t]*```[ \t]*$/gm;
+  function mdText(s) {
+    let out = "", last = 0, m;
+    FENCE.lastIndex = 0;
+    while ((m = FENCE.exec(s))) {
+      out += mdTables(s.slice(last, m.index).replace(/\n$/, ""));
+      const ind = m[1].length;
+      const code = m[2].split("\n").map(l => l.slice(Math.min(ind, l.length - l.trimStart().length))).join("\n");
+      const one = code.trim(), run = !one.includes("\n") && /^!\s*\S/.test(one);
+      out += '<div class="codewrap"><pre class="codeblock"><code>' + esc(code) + '</code></pre><div class="cbtns" data-i18n>' +
+        (run ? runBtnHTML(one) : "") +
+        '<button type="button" class="btn" data-copy="' + esc(code) + '">Kopieren</button></div></div>';
+      last = FENCE.lastIndex;
+    }
+    return out + mdTables(s.slice(last).replace(/^\n/, ""));
+  }
+  const isDesk = () => matchMedia("(min-width: 960px)").matches;
+  // iPhone/iPad-App vom Home-Bildschirm: dort liefert die Spracherkennung nichts, also kein Mikrofon-Knopf
+  const IOS_APP = /iPhone|iPad|iPod/.test(navigator.userAgent) && (navigator.standalone === true || matchMedia("(display-mode: standalone)").matches);
+  const store = {
+    get(k, d) { try { const v = localStorage.getItem("herdr:" + k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } },
+    set(k, v) { try { localStorage.setItem("herdr:" + k, JSON.stringify(v)); } catch (_) {} },
+  };
+
+  // Anzeige-Texte
+  const MODES = [
+    { v: "default", s: "Fragt", l: "Fragt nach", d: "Fragt vor jeder Änderung und jedem Befehl" },
+    { v: "acceptEdits", s: "Edits auto", l: "Änderungen automatisch", d: "Dateien ändern ohne Rückfrage, Befehle mit Rückfrage" },
+    { v: "plan", s: "Plan", l: "Nur planen", d: "Liest und plant, ändert nichts" },
+    { v: "auto", s: "Auto", l: "Auto-Modus", d: "Arbeitet selbstständig, fragt nur bei riskanten Schritten" },
+  ];
+  const MODE = Object.fromEntries(MODES.map(m => [m.v, m]));
+  const MODELS = [
+    { v: "opus", n: "Opus 5.5", d: "Standard für anspruchsvolle Aufgaben" },
+    { v: "sonnet", n: "Sonnet 5.5", d: "Schneller, für Routinearbeit" },
+    { v: "haiku", n: "Haiku 5.5", d: "Am schnellsten, für Kleinkram" },
+    { v: "fable", n: "Fable 5.2", d: "" },
+  ];
+  const EFFORTS = [["low", "niedrig"], ["medium", "mittel"], ["high", "hoch"], ["xhigh", "sehr hoch"], ["max", "max"]];
+  const EFF = Object.fromEntries(EFFORTS);
+  const ST = { blocked: "Wartet auf dich", working: "Arbeitet", done: "Fertig", idle: "Bereit" };
+  const SHORT = { blocked: "wartet", working: "arbeitet", done: "fertig", idle: "bereit" };
+  const RANK = { blocked: 0, working: 1, done: 2, idle: 3 };
+  const KEYMAP = { "Enter": "enter", "Esc": "esc", "Tab": "tab", "↑": "up", "↓": "down", "Strg+C": "ctrl+c", "Strg+D": "ctrl+d" };
+  const CAPPED = /^(Strg\+C|\/clear)$/;
+  const MUTE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.7 3.9A6 6 0 0 1 18 9c0 3.3.7 5.4 1.5 6.7M6.3 6.3C6.1 7.1 6 8 6 9c0 4.6-1.5 6.9-2.4 8H17"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/><path d="m3 3 18 18"/></svg>';
+  const PIN_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.8V4h6v6.8l3 3.2v2H6v-2z"/></svg>';
+  const CHEV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>';
+  const BACK = '<button type="button" class="iconbtn mobile-only" data-back title="Zurück"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m15 18-6-6 6-6"/></svg></button>';
+  // Kleines ✕ im Eingabefeld: leert den noch nicht gesendeten Text
+  const CLEARX = '<button type="button" class="clearmsg" data-clear-msg title="Eingabe leeren" aria-label="Eingabe leeren" hidden>✕</button>';
+  const SEND = '<button type="button" class="round send" data-send title="Senden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5M5 12l7-7 7 7"/></svg></button>';
+  const GLOBE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>';
+  const TERM_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3M13 15h4"/></svg>';
+  const countText = (a, sh) => (a ? PL(a, "{n} Agent", "{n} Agents") : T("keine Agents")) + (sh ? " · " + PL(sh, "{n} Shell", "{n} Shells") : "");
+  const modelName = id => { if (!id) return "unbekannt"; const m = MODELS.find(x => id.includes(x.v)); return m ? m.n : id.replace(/^claude-/, ""); };
+  const modelKey = id => { const m = MODELS.find(x => (id || "").includes(x.v)); return m ? m.v : "opus"; };
+  // Agent-Arten: Claude, Codex (ChatGPT-Abo), opencode mit lokalem Modell
+  const KIND_NAME = { claude: "Claude", codex: "Codex", opencode: "Lokale KI" };
+  // Eingerichtete Bausteine vom Server (features.json oder Erkennung); ohne Angabe gilt alles als da (ältere Server)
+  const feat = () => S.features || { kinds: ["claude", "codex", "opencode"], localModel: "", telegram: true, mail: true, search: true, gh: true };
+  // Aufträge, Optimierer, Zusammenfassung und Gespräch laufen über "claude -p": ohne Claude ausgeblendet
+  const hasClaude = () => feat().kinds.includes("claude");
+  // Hintergrund-KI (Optimierer, Zusammenfassung, Gespräch): Claude, Codex oder eigene API; Aufträge nur Claude oder Codex
+  const aiProv = () => (S.ai ? S.ai.provider : hasClaude() ? "claude" : null);
+  const hasAi = () => !!aiProv();
+  const hasJobs = () => (S.ai ? !!S.ai.jobs : hasClaude());
+  const localName = () => "Lokale KI" + (feat().localModel ? " · " + feat().localModel : "");
+  const KIND_LONG = { codex: "Codex · ChatGPT-Abo", get opencode() { return localName(); } };
+  const isClaude = a => !a.kind || a.kind === "claude";
+  // Chatverlauf gibt es für Claude und, sobald die Sitzung bekannt ist, für Codex und opencode
+  // Agents, die eine Sitzung fortsetzen können (claude --resume, codex resume, opencode --session)
+  const RESUMABLE = a => !!a && (isClaude(a) || a.kind === "codex" || a.kind === "opencode");
+  const kindName = a => (!a || isClaude(a) ? "Claude" : a.kind === "codex" ? "Codex" : a.kind === "opencode" ? "opencode" : "Der Agent");
+  const hasChat = a => !!a && (isClaude(a) || ((a.kind === "codex" || a.kind === "opencode") && !!a.sessionId));
+  // Agent arbeitet und hat in den letzten 3 Minuten den Browser bedient (Browser-MCP oder früher Claude in Chrome)
+  const BROWSER_WINDOW = 3 * 60 * 1000;
+  const usesBrowser = a => !!(a && a.status === "working" && a.browserAt && Date.now() - a.browserAt < BROWSER_WINDOW);
+  const browserTool = k => k.startsWith("mcp__browser__browser_") ? k.slice(22) : k.startsWith("mcp__claude-in-chrome__") ? k.slice(23) : null;
+  const BROWSER_VERB = { click: "Klickt", type: "Tippt", snapshot: "Liest Seite", take_screenshot: "Bildschirmfoto", fill_form: "Füllt aus", select_option: "Wählt aus",
+    press_key: "Taste", hover: "Zeigt auf", drag: "Zieht", wait_for: "Wartet", tabs: "Tabs", navigate_back: "Zurück", evaluate: "Skript", run_code: "Skript",
+    console_messages: "Konsole", network_requests: "Netzwerk", handle_dialog: "Dialog", resize: "Fenstergröße", close: "Schließt", install: "Installiert",
+    navigate: "Öffnet", computer: "Bedient", browser_batch: "Mehrere Schritte", find: "Sucht", form_input: "Füllt aus", read_page: "Liest Seite", get_page_text: "Liest Text",
+    javascript_tool: "Skript", tabs_create_mcp: "Neuer Tab", tabs_close_mcp: "Schließt Tab", tabs_context_mcp: "Tabs", read_console_messages: "Konsole", read_network_requests: "Netzwerk",
+    gif_creator: "Aufnahme", upload_image: "Lädt hoch", file_upload: "Lädt hoch", resize_window: "Fenstergröße", list_connected_browsers: "Browserwahl", select_browser: "Browserwahl", switch_browser: "Browserwahl" };
+  const home = p => String(p || "").replace(/^\/home\/[^/]+/, "~");
+
+  // Zustand
+  let S = { ok: false, agents: [], shells: [], spaces: [], sleeping: [] };
+  let wsOnline = false, loaded = false;
+  const state = { tab: "agents", list: "agents", project: null, agent: null, shell: null, filter: null, q: "", view: "chat", planOpen: false };
+  const feeds = {};        // pane -> { feed, screen, dialog }
+  let changes = {};        // pane -> diff-Liste
+  let screens = {};        // pane -> Bildschirmtext
+  let activity = [];
+  let settings = { notify: { blocked: true, done: true, working: false }, quiet: true, sleepHours: 12 };
+  // Name der App: vom Server, bis dahin der zuletzt bekannte (sonst springt der Titel beim Laden)
+  function showName(n) {
+    n = n || "herdr";
+    try { localStorage.setItem("herdr-name", n); } catch (_) {}
+    $("#appName").textContent = n;
+    document.querySelectorAll("[data-appname]").forEach(e => { e.textContent = n; });
+    document.title = n;
+    const icon = document.querySelector('link[rel="icon"][type="image/svg+xml"]');
+    if (icon) icon.href = "/favicon.svg?name=" + encodeURIComponent(n);
+    const m = document.querySelector('meta[name="apple-mobile-web-app-title"]'); if (m) m.content = n;
+  }
+  try { const n = localStorage.getItem("herdr-name"); if (n) showName(n); } catch (_) {}
+  // App-Icons fürs iPhone und die installierte App: PNG mit dem Buchstaben des Namens. Der Server zeichnet nicht selbst
+  // (siehe server/appicon.ts); fehlen passende, malt die Seite sie per Canvas (volle Fläche, Plattformen runden selbst,
+  // Buchstabe in der sicheren Mitte für maskierbare Icons) und schickt sie.
+  let iconBusy = false;
+  function drawIcon(letter, size) {
+    const c = document.createElement("canvas"); c.width = c.height = size;
+    const x = c.getContext && c.getContext("2d"); if (!x) return null;
+    x.fillStyle = "#0d7a70"; x.fillRect(0, 0, size, size);
+    x.fillStyle = "#fff"; x.textAlign = "center"; x.textBaseline = "middle";
+    x.font = "700 " + Math.round(size * 0.56) + 'px -apple-system, "Segoe UI", Roboto, Arial, sans-serif';
+    x.fillText(letter, size / 2, size * 0.53);
+    const u = c.toDataURL("image/png");
+    return typeof u === "string" && u.startsWith("data:image/png;base64,") ? u.slice(22) : null;
+  }
+  function syncAppIcon() {
+    if (iconBusy) return;
+    iconBusy = true;
+    API.get("/api/app-icon").then(r => {
+      if (!r || r.v || !r.letter) return;
+      const p192 = drawIcon(r.letter, 192), p512 = drawIcon(r.letter, 512);
+      if (p192 && p512) return API.post("/api/app-icon", { letter: r.letter, png192: p192, png512: p512 });
+    }).catch(() => {}).finally(() => { iconBusy = false; });
+  }
+  let seenDone = store.get("seenDone", {});
+  let drafts = store.get("drafts", {});
+  // Nachricht im Eingabefeld von der Hintergrund-KI verbessern lassen: Modell je KI gemerkt, Rückgängig je Agent
+  let optBusy = null, optUndo = null;
+  let armed = null, armT, toastT, undoT, undoFn = null, pending = [], cfgAgent = null;
+  // Zuletzt gewählte Einstellungen beim neuen Agent: Claude (mode, model, effort) und je weiterer Engine (eng.codex, eng.opencode)
+  const draft = Object.assign({ mode: "auto", model: "", effort: "high" }, store.get("newDraft", {}));
+  draft.eng = Object.assign({}, draft.eng);
+  if (draft.cxModel && !draft.eng.codex) draft.eng.codex = { model: draft.cxModel, effort: draft.cxEffort };
+  delete draft.cxModel; delete draft.cxEffort;
+  // Einmalig: Früher stand im Entwurf immer ein Modell (Claude "opus", andere KIs ihre Vorgabe), auch ohne bewusste Wahl.
+  // Damit "Standardmodell" (Einstellungen, KI-Standardmodelle) greift, diese Vorbelegung einmal leeren; danach bleibt jede Wahl.
+  if (draft.v !== 2) { if (draft.model === "opus") draft.model = ""; draft.eng = {}; draft.v = 2; store.set("newDraft", draft); }
+  // Für die anderen Teile: Konstanten
+  Object.assign(H, { $, aiProv, API, app, BACK, BROWSER_VERB, browserTool, CAPPED, CHEV, CLEARX, countText, draft, EFF,
+    EFFORTS, esc, feat, feeds, GLOBE_SVG, hasAi, hasChat, hasJobs, home, IOS_APP, isClaude, isDesk, KEYMAP, KIND_LONG,
+    KIND_NAME, kindName, md, MODE, modelKey, modelName, MODELS, MODES, MUTE_SVG, PIN_SVG, PL, RANK, RESUMABLE, safeSvg,
+    SEND, SHORT, ST, state, store, T, TERM_SVG, usesBrowser, webUrl });
+})();

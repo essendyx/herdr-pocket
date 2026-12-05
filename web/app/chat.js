@@ -1,0 +1,341 @@
+// herdr App, Teil chat.js. Chat-Darstellung: Nachrichten, Bilder, Diffs, Dialoge, Tipps, Denkzeit, Verlauf (feedHTML).
+// Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
+(function () {
+  const H = window.HerdrApp;
+  const { $, BROWSER_VERB, CHEV, EFF, GLOBE_SVG, IOS_APP, MODE, PL, T, browserTool, byId, esc, feeds, home, kindName,
+    md, mdText, state, store, usesBrowser, webUrl } = H;
+  // Aus späteren Teilen, aufgelöst erst beim Aufruf
+  const autoGrow = (...a) => H.autoGrow(...a);
+  const cap = (...a) => H.cap(...a);
+  const detAttr = (...a) => H.detAttr(...a);
+  const gitHTML = (...a) => H.gitHTML(...a);
+  const hashStr = (...a) => H.hashStr(...a);
+  const relPath = (...a) => H.relPath(...a);
+  const reviewBarHTML = (...a) => H.reviewBarHTML(...a);
+  const reviewOf = (...a) => H.reviewOf(...a);
+  const whenShort = (...a) => H.whenShort(...a);
+  // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
+  H.share({ autoBlockHTML, changesHTML, delImgToken, diffBody, feedHTML, fmtDur, showImage });
+  // Bildpfade in eigenen Nachrichten wie in der Konsole als [Bild N] zeigen
+  const IMG_PATH = /(?:Bild:\s*)?(\/[^\s"'<>]+\.(?:png|jpe?g|gif|webp|heic|heif))\b/gi;
+  // Angehängte Dateien liegen in <uploads>/<Zeitstempel>/<Name>: als Dateiname zeigen, Antippen lädt sie herunter
+  const FILE_PATH = /\/[^\s"'<>]*\/uploads\/\d{4}-\d\d-\d\dT[\d-]+Z(?:-\d+)?\/([^\s"'<>/]+)/;
+  // Anklickbar: öffnet das Bild groß
+  function imgHTML(s) {
+    let out = "", last = 0, n = 0, m;
+    s = String(s);
+    const re = new RegExp(FILE_PATH.source + "|" + IMG_PATH.source, "gi");
+    while ((m = re.exec(s))) {
+      out += esc(s.slice(last, m.index));
+      if (m[1]) out += '<a class="imgref fileref" href="/api/file?path=' + encodeURIComponent(m[0]) + '" download="' + esc(m[1]) + '">📎 ' + esc(m[1]) + '</a>';
+      else out += '<button type="button" class="imgref" data-img="' + esc(m[2]) + '">[Bild ' + ++n + ']</button>';
+      last = re.lastIndex;
+    }
+    return out + esc(s.slice(last));
+  }
+  function showImage(path) {
+    $("#sheetHost").innerHTML = '<div class="lightbox" role="dialog" aria-label="Bild"><img alt="Angehängtes Bild" src="/api/image?path=' + encodeURIComponent(path) + '"><button type="button" class="lbx" data-close-btn aria-label="Schließen">✕</button></div>';
+    const img = $("#sheetHost .lightbox img");
+    if (img) img.onerror = () => { const l = $("#sheetHost .lightbox"); if (l) l.innerHTML = '<div class="lbmiss">Bild nicht mehr vorhanden</div><button type="button" class="lbx" data-close-btn aria-label="Schließen">✕</button>'; };
+  }
+  // Platzhalter [Bild N] und [Datei N] im Eingabefeld als Ganzes löschen (Backspace dahinter oder Entf davor)
+  function delImgToken(ta, back) {
+    const pos = ta.selectionStart;
+    if (pos !== ta.selectionEnd) return false;
+    const re = /\[(?:Bild|Datei) (\d+)\]/g; let m;
+    while ((m = re.exec(ta.value))) {
+      const a = m.index, b = a + m[0].length;
+      if (back ? (pos > a && pos <= b) : (pos >= a && pos < b)) {
+        let before = ta.value.slice(0, a), after = ta.value.slice(b);
+        if ((!before || / $/.test(before)) && after[0] === " ") after = after.slice(1);
+        else if (/ $/.test(before) && !after) before = before.slice(0, -1);
+        ta.value = before + after;
+        ta.setSelectionRange(before.length, before.length);
+        const key = state.shell ? "s:" + state.shell : state.agent;
+        if (imgs[key]) { delete imgs[key][m[1]]; store.set("imgs", imgs); }
+        if (key) { H.drafts[key] = ta.value; store.set("drafts", H.drafts); }
+        autoGrow(ta);
+        return true;
+      }
+    }
+    return false;
+  }
+  // Angehängte Bilder und Dateien im Eingabefeld: Platzhalter [Bild N] bzw. [Datei N] (eine Zählung), beim Senden durch den Pfad ersetzt
+  const imgs = store.get("imgs", {});
+  const uploading = {};   // Agent -> laufende Uploads
+  const withPaths = (key, v) => v.replace(/\[(?:Bild|Datei) (\d+)\](?=(\S?))/g, (m, n, next) => { const p = imgs[key] && imgs[key][n]; return p ? p + (next ? " " : "") : m; });
+
+  // Feed
+  // Zeit einer Nachricht: von heute nur die Uhrzeit, sonst mit Datum; ohne Zeit (ältere Verläufe) nichts
+  function msgTime(at) {
+    if (!at) return "";
+    const d = new Date(at), now = new Date(), o = { hour: "2-digit", minute: "2-digit" };
+    if (d.toDateString() !== now.toDateString()) { o.day = "2-digit"; o.month = "2-digit"; if (d.getFullYear() !== now.getFullYear()) o.year = "numeric"; }
+    return '<time class="msgtime" datetime="' + d.toISOString() + '" data-noi18n>' + esc(d.toLocaleString(I18N.dtlocale(), o)) + '</time>';
+  }
+  function itemHTML(x, speakable) {
+    if (x.t === "user") return '<div class="msg-user">' + imgHTML(x.v) + msgTime(x.at) + '</div>';
+    if (x.t === "bash") {
+      const tm = x.at ? new Date(x.at).toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) : "";
+      const out = [x.out || "", x.err || ""].filter(Boolean).join("\n"), n = out ? out.split("\n").length : 0;
+      const body = x.out === undefined ? '<div class="bash-run">läuft …</div>'
+        : !out ? '<div class="bash-run">keine Ausgabe</div>'
+        : '<details class="bash-out"' + detAttr("b" + hashStr(x.cmd + "|" + (x.at || "")), n <= 8) + '><summary>' + esc(PL(n, "Ausgabe, {n} Zeile", "Ausgabe, {n} Zeilen") + (x.more ? ", " + PL(x.more, "{n} ältere ausgeblendet", "{n} ältere ausgeblendet") : "")) + '</summary>' +
+          (x.out ? '<pre>' + esc(x.out) + '</pre>' : "") + (x.err ? '<pre class="err">' + esc(x.err) + '</pre>' : "") + '</details>';
+      return '<div class="msg-bash"><div class="bash-cmd"><code>' + esc(x.cmd.startsWith("!") ? x.cmd : "! " + x.cmd) + '</code>' + (tm ? '<small>' + tm + '</small>' : "") + '</div>' + body + '</div>';
+    }
+    if (x.t === "text") {
+      // Zitieren an jeder Antwort, Vorlesen an der letzten einer Runde
+      const k = hashStr(x.v); delete H.quoteTexts[k]; H.quoteTexts[k] = x.v; cap(H.quoteTexts, 600);
+      let btns = '<button type="button" class="speakbtn quotebtn" data-quote="' + k + '" title="Zitieren und antworten (markierter Teil oder ganze Antwort)" aria-label="Zitieren" data-i18n>' + H.QUOTE_SVG + '</button>';
+      if (speakable && H.SPEAK) {
+        delete H.speakTexts[k]; H.speakTexts[k] = x.v; cap(H.speakTexts, 600);
+        btns = '<button type="button" class="speakbtn' + (H.speaking === k ? " on" : "") + '" data-speak="' + k + '" title="' + (H.speaking === k ? "Vorlesen stoppen" : "Vorlesen") + '" aria-label="Vorlesen" data-i18n>' + H.SPEAK_SVG + '</button>' + btns;
+      }
+      return '<div class="msg-text" data-qk="' + k + '">' + mdText(x.v) + btns + msgTime(x.at) + '</div>';
+    }
+    if (x.t === "compact") return '<details class="compact"' + detAttr("c" + hashStr(x.v || ""), false) + '><summary><span>' + (x.trigger === "manual" ? "Unterhaltung komprimiert" : "Unterhaltung automatisch komprimiert") + '</span><small>Zusammenfassung</small></summary><div class="msg-text">' + mdText(x.v || "") + '</div></details>';
+    const tk = x.t === "tool" ? browserTool(x.k) : null;
+    if (tk) {
+      return '<div class="tool btool"><span class="k">' + GLOBE_SVG + esc(BROWSER_VERB[tk] || tk) + '</span><code>' + esc(x.a) + '</code>' + (x.s === "ok" ? '<span class="ok">✓</span>' : x.s === "err" ? '<span class="err">Fehler</span>' : '<span class="run">läuft</span>') +
+        (H.S.browser ? '<button type="button" class="blive" data-open-browser title="Browser live ansehen">Live</button>' : "") + '</div>';
+    }
+    if (x.t === "tool") return '<div class="tool"><span class="k">' + esc(x.k) + '</span><code>' + esc(x.a) + '</code>' + (x.s === "ok" ? '<span class="ok">✓</span>' : x.s === "err" ? '<span class="err">Fehler</span>' : '<span class="run">läuft</span>') + '</div>';
+    if (x.t === "diff") return diffHTML(x, false);
+    return "";
+  }
+  function diffHTML(x, withComment, file) {
+    // Im Chat kurz und untereinander, im Tab Änderungen vollständig in der gewählten Ansicht
+    const lines = withComment ? x.lines : x.lines.slice(0, 40), more = (x.more || 0) + x.lines.length - lines.length;
+    return '<div class="diff"><div class="h"><span class="k" style="font-weight:600">' + (/^@@ -0,0 /.test(x.lines[0] || "") ? "Neu" : "Bearbeitet") + '</span><code>' + esc(home(x.f)) + '</code><span class="add">+' + x.add + '</span><span class="del">−' + x.del + '</span>' + (withComment ? '<button type="button" data-comment="' + esc(home(x.f)) + '">Kommentieren</button>' : "") + '</div>' +
+      diffBody(lines, withComment ? diffMode() : "unified", file) + (more > 0 ? '<div class="hint gdpad">' + esc(PL(more, "… und {n} weitere Zeile", "… und {n} weitere Zeilen")) + '</div>' : "") + '</div>';
+  }
+  // Diff-Ansicht: "split" (vorher links, nachher rechts) oder "unified" (untereinander). Ohne Wahl: breit nebeneinander.
+  const diffMode = () => store.get("diffMode", null) || (innerWidth >= 900 ? "split" : "unified");
+  // Unified-Diff (git oder Sitzung) in Zeilen zerlegen: Abschnitt, Kontext, Änderung (gelöschte und neue Zeile paarweise)
+  function diffRows(lines) {
+    const rows = []; let o = null, n = null, del = [], add = [];
+    const flush = () => { for (let i = 0; i < Math.max(del.length, add.length); i++) rows.push({ t: "c", l: del[i] || null, r: add[i] || null }); del = []; add = []; };
+    for (const l of lines) {
+      const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(l);
+      if (h) { flush(); o = +h[1]; n = +h[2]; rows.push({ t: "h", v: h[3].trim() }); continue; }
+      if (l.startsWith("\\")) continue;
+      if (l[0] === "-") { del.push({ n: o != null ? o++ : null, v: l.slice(1) }); continue; }
+      if (l[0] === "+") { add.push({ n: n != null ? n++ : null, v: l.slice(1) }); continue; }
+      flush(); rows.push({ t: "s", l: { n: o != null ? o++ : null, v: l.slice(1) }, r: { n: n != null ? n++ : null, v: l.slice(1) } });
+    }
+    flush(); return rows;
+  }
+  // Geänderte Wörter markieren (LCS über Wörter, Leerraum und Zeichen); bei kaum Gemeinsamkeit bleibt die Zeile ohne Markierung
+  function wordDiff(a, b) {
+    const ta = a.match(/\w+|\s+|[^\w\s]/g) || [], tb = b.match(/\w+|\s+|[^\w\s]/g) || [], m = ta.length, n = tb.length;
+    if (!m || !n || m * n > 60000) return [esc(a), esc(b)];
+    const dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+    for (let i = m - 1; i >= 0; i--) for (let j = n - 1; j >= 0; j--) dp[i][j] = ta[i] === tb[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+    if (dp[0][0] * 3 < Math.max(m, n)) return [esc(a), esc(b)];
+    let i = 0, j = 0, A = "", B = "";
+    while (i < m || j < n) {
+      if (i < m && j < n && ta[i] === tb[j]) { A += esc(ta[i++]); B += esc(tb[j++]); }
+      else if (j >= n || (i < m && dp[i + 1][j] >= dp[i][j + 1])) A += "<mark>" + esc(ta[i++]) + "</mark>";
+      else B += "<mark>" + esc(tb[j++]) + "</mark>";
+    }
+    return [A.replace(/<\/mark><mark>/g, ""), B.replace(/<\/mark><mark>/g, "")];
+  }
+  // file: Pfad für Zeilenkommentare (Review); ohne file sind die Zeilen nicht antippbar
+  function diffBody(lines, mode, file) {
+    const rows = diffRows(lines), num = v => v == null ? "" : String(v);
+    if (!rows.length) return "";
+    const pair = r => r.l && r.r ? wordDiff(r.l.v, r.r.v) : [r.l ? esc(r.l.v) : "", r.r ? esc(r.r.v) : ""];
+    // Review: Zeile antippbar machen (Art, Nummer, Inhalt) und vorhandene Kommentare darunter zeigen
+    const cms = file ? reviewOf(state.agent).filter(c => c.f === file) : [];
+    const hit = (k, x) => x ? cms.filter(c => c.k === k && c.n === x.n && c.line === x.v) : [];
+    const rv = (k, x, extra) => file && x ? ' data-rvk="' + k + '" data-rvn="' + esc(num(x.n)) + '" data-rvl="' + esc(x.v) + '" data-rvf="' + esc(file) + '"' + (hit(k, x).length ? ' class="' + (extra ? extra + " " : "") + 'rvon"' : extra ? ' class="' + extra + '"' : "") : extra ? ' class="' + extra + '"' : "";
+    const cmRows = (list, span) => list.map(c => '<tr class="rvc"><td colspan="' + span + '"><span class="rvt" data-noi18n>' + esc(c.text) + '</span><button type="button" class="rvdel" data-rvdel="' + esc(c.id) + '" data-i18n title="Kommentar löschen" aria-label="Kommentar löschen">×</button></td></tr>').join("");
+    let h = "";
+    if (mode === "split") {
+      for (const r of rows) {
+        if (r.t === "h") { h += '<tr class="hk"><td colspan="4">' + (r.v ? esc(r.v) : "⋯") + '</td></tr>'; continue; }
+        if (r.t === "s") { h += '<tr' + rv(" ", r.r) + '><td class="ln">' + num(r.l.n) + '</td><td>' + esc(r.l.v) + '</td><td class="ln">' + num(r.r.n) + '</td><td>' + esc(r.r.v) + '</td></tr>' + cmRows(hit(" ", r.r), 4); continue; }
+        const [A, B] = pair(r), cl = r.l ? "m" : "e", cr = r.r ? "p" : "e";
+        h += '<tr><td' + rv("-", r.l, "ln " + cl) + '>' + (r.l ? num(r.l.n) : "") + '</td><td' + rv("-", r.l, cl) + '>' + A + '</td><td' + rv("+", r.r, "ln " + cr) + '>' + (r.r ? num(r.r.n) : "") + '</td><td' + rv("+", r.r, cr) + '>' + B + '</td></tr>' +
+          cmRows(hit("-", r.l).concat(hit("+", r.r)), 4);
+      }
+      return '<div class="dwrap"><table class="dt split"><colgroup><col class="lnc"><col><col class="lnc"><col></colgroup>' + h + '</table></div>';
+    }
+    // Untereinander: je Änderungsblock erst alle alten, dann alle neuen Zeilen, Wortmarkierung über die Paare
+    for (let k = 0; k < rows.length; k++) {
+      const r = rows[k];
+      if (r.t === "h") { h += '<tr class="hk"><td colspan="3">' + (r.v ? esc(r.v) : "⋯") + '</td></tr>'; continue; }
+      if (r.t === "s") { h += '<tr' + rv(" ", r.r) + '><td class="ln">' + num(r.l.n) + '</td><td class="ln">' + num(r.r.n) + '</td><td> ' + esc(r.l.v) + '</td></tr>' + cmRows(hit(" ", r.r), 3); continue; }
+      const blk = []; while (k < rows.length && rows[k].t === "c") blk.push(rows[k++]); k--;
+      const ps = blk.map(pair);
+      blk.forEach((b, i) => { if (b.l) h += '<tr' + rv("-", b.l) + '><td class="ln m">' + num(b.l.n) + '</td><td class="ln m"></td><td class="m">-' + ps[i][0] + '</td></tr>' + cmRows(hit("-", b.l), 3); });
+      blk.forEach((b, i) => { if (b.r) h += '<tr' + rv("+", b.r) + '><td class="ln p"></td><td class="ln p">' + num(b.r.n) + '</td><td class="p">+' + ps[i][1] + '</td></tr>' + cmRows(hit("+", b.r), 3); });
+    }
+    return '<div class="dwrap"><table class="dt uni"><colgroup><col class="lnc"><col class="lnc"><col></colgroup>' + h + '</table></div>';
+  }
+  // Tipp des Plugins "You should know": Text, Erklärung zum Aufklappen, Knöpfe wie im Terminal (1, 2, 0 ...)
+  // Von einem Plugin verworfene Nachricht (cache-tax bei kaltem Cache): Claude Code behält den Text nicht, die App schon
+  function dropHTML(x) {
+    return '<div class="tipcard dropcard"><div class="tiph"><span class="spark">⏸</span>' + esc(x.title) + '</div>' +
+      (x.msg ? '<div class="dropq" data-noi18n>' + esc(x.msg) + '</div>' : "") + '<div class="tipt">' + esc(x.text) + '</div>' +
+      (x.msg ? '<div class="btnrow"><button type="button" class="btn primary" data-dropsend>Trotzdem senden' + (x.cost ? " (≈ " + esc(x.cost) + ")" : "") + '</button><button type="button" class="btn" data-dropno>Nicht senden</button></div>'
+        : '<div class="hint">Die Nachricht wurde im Terminal getippt oder ist der App nicht mehr bekannt. Schreib sie nochmal und sende, dann geht sie durch.</div><div class="btnrow"><button type="button" class="btn" data-dropno>Ausblenden</button></div>') + '</div>';
+  }
+  const TIP_LABEL = { "Learn more": "Mehr erfahren", "Knew this already": "Wusste ich schon", "Dismiss": "Ausblenden", "Understood": "Verstanden", "Chat in main session": "Im Chat besprechen" };
+  const tipOpen = {};
+  function tipHTML(t) {
+    const a = byId(state.agent) || { id: "" }, opts = t.options || [];
+    // "Wusste ich schon" bzw. "Verstanden" blendet den Tipp schon aus, "Ausblenden" daneben wäre doppelt
+    const ack = opts.some(o => /^(Knew this already|Understood)$/i.test(o.label));
+    const ex = t.explanation ? t.explanation.split("\n").map(l => l.trim()).filter(Boolean).map(l => /^[*-]\s+/.test(l) ? "<li>" + md(l.replace(/^[*-]\s+/, "")) + "</li>" : "<p>" + md(l) + "</p>").join("").replace(/(<li>.*?<\/li>)+/gs, m => "<ul>" + m + "</ul>") : "";
+    return '<div class="tipcard"><div class="tiph"><span class="spark">✦</span>' + (t.tag ? '<span data-noi18n>' + esc(t.tag) + '</span>' : "Hinweis") + '</div><div class="tipt" data-noi18n>' + md(t.line) + '</div>' +
+      (ex ? '<details class="tipx"' + (tipOpen[a.id] ? " open" : "") + ' data-tipx="' + esc(a.id) + '"><summary>Erklärung</summary><div data-noi18n>' + ex + '</div></details>' : "") +
+      (opts.length ? '<div class="btnrow">' + opts.filter(o => !(ex && /^Learn more$/i.test(o.label)) && !(ack && /^Dismiss$/i.test(o.label))).map((o, i) => '<button type="button" class="btn' + (i === 0 ? " primary" : "") + '" data-tipkey="' + esc(o.key) + '">' + esc(TIP_LABEL[o.label] || o.label) + '</button>').join("") +
+        // "Mehr erfahren" entfällt, wenn die Erklärung schon aufklappbar ist. Besprechen geht immer.
+        (opts.some(o => /^Chat in main session$/i.test(o.label)) ? "" : '<button type="button" class="btn" data-tipchat>Im Chat besprechen</button>') + '</div>'
+        : '<div class="hint">Lade Auswahl …</div>') + '</div>';
+  }
+  // MCP-Anmeldung: Link öffnen, bestätigen, danach die Adresse aus der Adresszeile hier einfügen
+  function authHTML(au) {
+    const href = webUrl(au.url) ? (IOS_APP ? "x-safari-" : "") + webUrl(au.url) : "#";
+    return '<div class="perm authcard"><div class="q"><span data-noi18n>' + esc(T("{server} anmelden", { server: au.server })) + '</span><small>MCP-Dienst braucht eine Anmeldung im Browser</small></div>' +
+      '<div class="opts"><a class="btn primary" href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">Anmeldung öffnen</a></div>' +
+      (au.paste ? '<ol class="authsteps"><li>Oben auf „Anmeldung öffnen“ tippen und den Zugriff bestätigen.</li><li>Danach zeigt der Browser eine Fehlerseite (localhost). Das ist normal.</li><li>Die komplette Adresse aus der Adresszeile kopieren, unten ins Eingabefeld einfügen und senden.</li></ol>' : '<div class="hint">Nach dem Bestätigen im Browser geht es hier von selbst weiter.</div>') +
+      '<div class="btnrow"><button type="button" class="btn ghost" data-authcancel>Anmeldung abbrechen</button></div></div>';
+  }
+  // Offenes Menü im Terminal (z. B. /mcp): Inhalt zeigen und mit Tasten bedienen
+  function panelHTML(p) {
+    const K = [["left", "←"], ["up", "↑"], ["down", "↓"], ["right", "→"], ["enter", "Enter"], ["tab", "Tab"], ["esc", "Esc"]];
+    return '<div class="perm panelcard"><div class="q">Menü im Terminal<small' + (p.footer ? " data-noi18n" : "") + '>' + esc(p.footer || "Mit den Pfeiltasten bedienen, Esc schließt") + '</small></div><pre>' + esc(p.text) + '</pre>' +
+      '<div class="btnrow">' + K.map(([k, l]) => '<button type="button" class="btn" data-pkey="' + k + '">' + l + '</button>').join("") + '</div></div>';
+  }
+  // Countdown "wird automatisch abgelehnt": Ende einmal je Dialog merken, die Uhr läuft dann lokal, ohne neu zu zeichnen
+  const autoEnd = {};
+  const mmss = s => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  function autoBlockHTML(d) {
+    if (d.autoBlock == null) return "";
+    const end = autoEnd[d.hash] || (autoEnd[d.hash] = Date.now() + d.autoBlock * 1000);
+    cap(autoEnd, 100);
+    const left = Math.max(0, Math.round((end - Date.now()) / 1000));
+    const [pre, post] = T("⚠ Wird in {zeit} automatisch abgelehnt").split("{zeit}");
+    return '<div class="autoblock" data-noi18n>' + esc(pre) + '<span class="cd" data-end="' + Number(end) + '">' + mmss(left) + '</span>' + esc(post || "") + '</div>';
+  }
+  function dialogHTML(d, a) {
+    if (d.kind === "trust") {
+      // Erster Start in einem Ordner: der Agent fragt, ob er dem Ordner vertrauen darf
+      return '<div class="perm trust"><div class="q">Diesem Ordner vertrauen?<small data-noi18n>' + esc(T("{agent} darf hier Dateien lesen, ändern und Befehle ausführen", { agent: kindName(a) })) + '</small></div>' + (d.detail ? '<code>' + esc(d.detail) + '</code>' : "") +
+        '<div class="opts"><button type="button" class="primary" data-opt="2" data-hash="' + esc(d.hash) + '">Ja, vertrauen</button><button type="button" data-opt="1" data-hash="' + esc(d.hash) + '">Nein, beenden</button></div></div>';
+    }
+    if (d.kind === "question") {
+      // Mehrfachauswahl: Freitext-Zeile nur verstecken, solange dort noch kein eigener Text steht
+      const hideFree = i => i + 1 === d.freeText && (!d.multi || /^Type something\.?$/i.test(d.options[i]));
+      const opts = d.options.map((o, i) => ({ o, i, desc: (d.descs || [])[i] || "" })).filter(x => !hideFree(x.i));
+      // Mehrere Teilfragen: Fortschritt und Reiter (beantwortete abgehakt), statt der rohen Reiterzeile aus dem Terminal
+      const tabs = d.tabs && d.tabs.length > 1
+        ? '<div class="qstep">' + esc(T("Frage {n} von {m}", { n: d.step + 1, m: d.tabs.length })) + '</div><div class="qtabs" data-noi18n>' + d.tabs.map((t, i) => '<span class="' + (i === d.step ? "cur" : t.done ? "done" : "") + '">' + (t.done && i !== d.step ? "✓ " : "") + esc(t.label) + '</span>').join("") + '</div>'
+        : "";
+      return '<div class="perm ask-q">' + tabs + '<div class="q">' + (d.question ? '<span data-noi18n>' + esc(d.question) + '</span>' : "Frage") + (d.title && !tabs ? '<small data-noi18n>' + esc(d.title) + '</small>' : "") + '</div>' +
+        '<div class="opts' + (d.multi ? ' multi' : "") + '">' + opts.map(x => {
+          const box = d.multi && d.checked && x.i + 1 <= (d.submitAt || d.options.length);
+          const on = box && d.checked[x.i];
+          return '<button type="button" class="' + (on ? "on" : "") + '" data-opt="' + (x.i + 1) + '" data-hash="' + esc(d.hash) + '"' + (box ? ' aria-pressed="' + on + '"' : "") + '><kbd>' + (box ? (on ? "☑" : "☐") : x.i + 1) + '</kbd><span class="ot" data-noi18n>' + esc(x.o) + (x.desc ? '<small>' + esc(x.desc) + '</small>' : "") + '</span></button>';
+        }).join("") + '</div>' +
+        (d.multi ? '<div class="opts"><button type="button" class="primary" data-opt="submit" data-hash="' + esc(d.hash) + '">' + (d.tabs && d.step < d.tabs.length - 1 ? "Weiter zur nächsten Frage" : "Auswahl absenden") + '</button></div>' : "") +
+        (d.freeText ? '<div class="hint">' + (d.multi ? "Mehrere antippen, dann absenden. Eigene Antwort unten ins Eingabefeld schreiben und senden, sie wird mit angehakt." : "Oder eigene Antwort unten ins Eingabefeld schreiben und senden.") + '</div>' : "") + '</div>';
+    }
+    return '<div class="perm"><div class="q">' + (d.question ? '<span data-noi18n>' + esc(d.question) + '</span>' : "Freigabe nötig") + (d.title ? '<small data-noi18n>' + esc(d.title) + '</small>' : "") + '</div>' + (d.detail ? '<code>' + esc(d.detail) + '</code>' : "") + autoBlockHTML(d) +
+      '<div class="opts">' + d.options.map((o, i) => '<button type="button" data-opt="' + (i + 1) + '" data-hash="' + esc(d.hash) + '"><kbd>' + (i + 1) + '</kbd><span data-noi18n>' + esc(o) + '</span></button>').join("") + '</div></div>';
+  }
+  function fmtDur(s) {
+    s = Math.max(0, Math.floor(s));
+    if (s < 60) return T("{s} s", { s });
+    if (s < 3600) return T("{m} Min {s} s", { m: Math.floor(s / 60), s: s % 60 });
+    return T("{h} Std {m} Min", { h: Math.floor(s / 3600), m: Math.floor((s % 3600) / 60) });
+  }
+  // Laufende Runde: seit wann, wie viele Tokens, was Claude gerade tut (aus der Statuszeile im Terminal)
+  function thinkingHTML(a, F) {
+    const sp = F.spinner;
+    const start = F.startAt || a.since || Date.now();
+    const bits = [];
+    if (sp && sp.tokens) bits.push(esc(T("{n} Tokens", { n: I18N.lang === "de" ? String(sp.tokens).replace(".", ",") : String(sp.tokens) })));
+    if (sp && sp.note) { const th = /^thought for (\d+)s$/.exec(sp.note); bits.push(esc(sp.note === "thinking" ? T("denkt nach") : th ? T("hat {n} s nachgedacht", { n: Number(th[1]) }) : sp.note)); }
+    const [pre, post] = T("Arbeitet seit {dauer}").split("{dauer}");
+    return '<div class="thinking" data-noi18n><i></i><i></i><i></i><span>' + esc(pre) + '<span class="dur" data-start="' + Number(start) + '">' + fmtDur((Date.now() - start) / 1000) + '</span>' + esc(post || "") + '</span>' +
+      (bits.length ? '<small>' + bits.join(" · ") + '</small>' : "") +
+      (usesBrowser(a) && H.S.browser ? '<button type="button" class="btn blivebtn" data-open-browser>' + GLOBE_SVG + esc(T("Browser live ansehen")) + '</button>' : "") + '</div>';
+  }
+  // Neue Claude-Sitzung ohne Nachricht: Startkarte statt des rohen Terminals (das bleibt im Tab Terminal)
+  function welcomeHTML(a) {
+    const w = a.welcome;
+    return '<div class="welcomecard">' +
+      '<b data-noi18n>' + esc(a.project) + '</b><small data-noi18n>' + esc(home(a.cwd)) + '</small>' +
+      '<div class="wmeta"><span data-noi18n>' + esc(w.model) + '</span>' + (w.effort ? '<span>' + esc(EFF[w.effort] || w.effort) + '</span>' : "") + '<span>' + esc((MODE[a.mode] || MODE.default).s) + '</span></div>' +
+      '<p data-noi18n>' + esc(T("Bereit. Schreib die erste Nachricht, dann legt {agent} los.", { agent: kindName(a) })) + '</p>' +
+      '<small class="wver" data-noi18n>' + esc(H.KIND_CHIP[a.kind] || "Claude Code") + ' ' + esc(w.version) + (w.plan ? ' · ' + esc(w.plan) : "") + '</small></div>';
+  }
+  // Schnellantwort: endet die letzte Antwort mit einer Ja/Nein-Frage ("Soll ich …?"), Knöpfe Ja und Nein darunter
+  const YESNO = /^(soll|sollen|möchtest|willst|darf|dürfen|kann|können|passt|ist|sind|machen|mache|nehme|nehmen|lege|legen|starte|starten|baue|bauen|räume|übernehme|wollen|magst|hast|habe|gibt|klingt)\b/i;
+  function quickQuestion(v) {
+    const lines = String(v || "").trim().split("\n").map(l => l.trim()).filter(Boolean);
+    const last = (lines[lines.length - 1] || "").replace(/[*_`]/g, "");
+    if (!/\?$/.test(last) || last.length > 240) return null;
+    const q = last.split(/(?<=[.!:])\s+/).pop();
+    return YESNO.test(q) ? q : null;
+  }
+  // opts: [{label, text}] aus dem antworten-Block der Antwort; sonst Ja/Nein mit der Frage als Zusammenhang
+  function quickHTML(opts) {
+    return '<div class="quick" data-noi18n>' + opts.map((o, i) => '<button type="button" class="btn' + (i === 0 ? " primary" : "") + '" data-quick="' + esc(o.text) + '" data-qlabel="' + esc(o.label) + '" title="' + esc(o.text) + '">' + esc(o.label) + '</button>').join("") + '</div>';
+  }
+  const yesNo = q => [{ label: T("Ja"), text: T("Ja (zu: „{q}“)", { q }) }, { label: T("Nein"), text: T("Nein (zu: „{q}“)", { q }) }];
+  function feedHTML(a) {
+    const F = feeds[a.id];
+    if (!F) return '<div class="loading">Lade Verlauf …</div>';
+    let h = "", grp = [];
+    const seenGk = {};
+    const flush = (live) => {
+      if (!grp.length) return;
+      if (grp.length === 1) { h += itemHTML(grp[0]); grp = []; return; }
+      const run = live || grp.some(x => x.s === "run");
+      const nd = grp.filter(x => x.t === "diff").length;
+      const g0 = grp[0], gk = "w" + hashStr([g0.t, g0.k, g0.a, g0.f].join("|")), gn = (seenGk[gk] = (seenGk[gk] || 0) + 1);
+      h += '<details class="work"' + detAttr(gk + "." + gn, run) + '><summary><b>' + (run ? "Arbeitet gerade" : "Hat gearbeitet") + '</b>' + esc(PL(grp.length, "{n} Schritt", "{n} Schritte") + (nd ? " · " + PL(nd, "{n} Datei geändert", "{n} Dateien geändert") : "")) + CHEV + '</summary><div>' + grp.map(itemHTML).join("") + '</div></details>';
+      grp = [];
+    };
+    if (!F.feed.length && a.welcome) h += welcomeHTML(a);
+    else if (!F.feed.length && F.screen) h += '<div class="screenfeed">' + esc(F.screen) + '</div>';
+    if (!F.feed.length && !F.screen) h += '<div class="empty">Noch kein Verlauf. Schreib die erste Nachricht.</div>';
+    // Vorlese-Knopf an der letzten Antwort jeder Runde (danach kommt deine nächste Nachricht oder nichts mehr)
+    const endsTurn = i => { for (let j = i + 1; j < F.feed.length; j++) { const t = F.feed[j].t; if (t === "user" || t === "compact") return true; if (t === "text") return false; } return a.status !== "working"; };
+    F.feed.forEach((x, i) => { if (x.t === "tool" || x.t === "diff") grp.push(x); else { flush(); h += itemHTML(x, x.t === "text" && endsTurn(i)); } });
+    // Die letzte Gruppe gehört zur laufenden Runde, auch wenn gerade kein Werkzeug läuft (Claude denkt zwischen zwei Schritten)
+    flush(a.status === "working" && F.feed.length && (F.feed[F.feed.length - 1].t === "tool" || F.feed[F.feed.length - 1].t === "diff"));
+    if (a.status === "working") h += thinkingHTML(a, F);
+    const lastIt = F.feed[F.feed.length - 1];
+    if (lastIt && lastIt.t === "text" && a.status !== "working" && a.status !== "blocked" && !(F.pending || []).length && !(a.queue || []).length) {
+      if (lastIt.opts && lastIt.opts.length) h += quickHTML(lastIt.opts);
+      else { const q = quickQuestion(lastIt.v); if (q) h += quickHTML(yesNo(q)); }
+    }
+    // Während der Arbeit geschickt: Claude Code hat sie eingereiht und nimmt sie nach dem laufenden Schritt auf
+    (F.pending || []).forEach(v => { h += '<div class="msg-user pending">' + imgHTML(v) + '<small data-i18n>' + esc(T("wartet, {agent} liest sie nach dem laufenden Schritt", { agent: kindName(a) })) + '</small></div>'; });
+    if (a.status === "blocked" && a.dialog) h += dialogHTML(a.dialog, a);
+    if (F.auth) h += authHTML(F.auth);
+    if (F.panel) h += panelHTML(F.panel);
+    if (F.tip) h += tipHTML(F.tip);
+    if (F.dropped && a.status !== "working") h += dropHTML(F.dropped);
+    h += (a.queue || []).map(q => '<div class="queued"><div data-noi18n>' + esc(q.text) + '</div><small>' + (q.at ? esc(T("Wird um {zeit} gesendet", { zeit: whenShort(q.at) })) : esc(T("Wird nach diesem Zug gesendet"))) + '<button type="button" data-qnow="' + esc(q.id) + '">Jetzt senden</button><button type="button" data-qdel="' + esc(q.id) + '">Verwerfen</button></small></div>').join("");
+    return h;
+  }
+  function changesHTML(a) {
+    const d = H.changes[a.id];
+    const dm = diffMode();
+    let h = '<div class="changes' + (dm === "split" ? " wide" : "") + '"><div class="segw dmode"><button type="button" data-diffmode="split" aria-pressed="' + (dm === "split") + '">Nebeneinander</button><button type="button" data-diffmode="unified" aria-pressed="' + (dm === "unified") + '">Untereinander</button></div>' + reviewBarHTML(a) + gitHTML(a) + '<div class="gsec">In dieser Sitzung</div>';
+    if (!d) return h + '<div class="loading">Lade …</div></div>';
+    if (!d.length) return h + '<div class="empty">Seit Beginn der Sitzung hat dieser Agent keine Dateien geändert.</div></div>';
+    const add = d.reduce((n, x) => n + x.add, 0), del = d.reduce((n, x) => n + x.del, 0);
+    return h + '<div class="sum"><b>' + esc(PL(d.length, "{n} Datei", "{n} Dateien")) + '</b><span style="color:var(--done);font-weight:600">+' + add + '</span><span style="color:#d14343;font-weight:600">−' + del + '</span><span class="hint">Bearbeitungen von Claude, nur lesen</span></div>' +
+      d.map(x => diffHTML(x, true, relPath(a, x.f))).join("") + '</div>';
+  }
+  // Für die anderen Teile: Konstanten
+  Object.assign(H, { diffMode, imgs, mmss, tipOpen, uploading, withPaths });
+})();

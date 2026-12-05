@@ -1,0 +1,441 @@
+// herdr App, Teil actions.js. Aktionen: Dialoge beantworten, Senden, Später senden, Agent hier starten, Diktat, Übergabe, Kopieren.
+// Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
+(function () {
+  const H = window.HerdrApp;
+  const { $, API, EFF, KEYMAP, KIND_CHIP, KIND_NAME, MODE, MODELS, T, act, autoGrow, byId, closeSheet, confirmSheet,
+    draft, engModelName, esc, feat, feeds, goBack, imgs, isClaude, loadFeed, loadModels, normPick, openAgent,
+    openShell, optPick, pickOf, projName, renderList, renderMain, setProjects, shellById, showUndo, state, store,
+    syncClear, toast, uploading, withPaths } = H;
+  // Aus späteren Teilen, aufgelöst erst beim Aufruf
+  const closeSlash = (...a) => H.closeSlash(...a);
+  const onState = (...a) => H.onState(...a);
+  const refreshState = (...a) => H.refreshState(...a);
+  // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
+  H.share({ agentHereAsk, answer, closeProject, closeShell, commentOn, copyText, dictate, endAgent,
+    get handoffCmd() { return handoffCmd; }, set handoffCmd(v) { handoffCmd = v; }, handoffSheet,
+    get laterFired() { return laterFired; }, set laterFired(v) { laterFired = v; }, laterPick, markVoice, noteDialogs,
+    optimizeMsg, get rec() { return rec; }, set rec(v) { rec = v; }, restartAgent, send, sendKey, setCfg, sleepAgent,
+    startNew, stopAgent, unqueue, get voice() { return voice; }, set voice(v) { voice = v; },
+    get voiceBusy() { return voiceBusy; }, set voiceBusy(v) { voiceBusy = v; }, whenShort });
+  // Aktionen
+  const enc = encodeURIComponent;
+  // Wann welcher Dialog zuerst angezeigt wurde: frisch erschienene Dialoge sind kurz gesperrt
+  const dialogSeen = {};
+  const SETTLE_MS = 700;
+  function noteDialogs() {
+    H.S.agents.forEach(a => {
+      if (a.dialog && (!dialogSeen[a.id] || dialogSeen[a.id].hash !== a.dialog.hash)) dialogSeen[a.id] = { hash: a.dialog.hash, at: Date.now() };
+      if (!a.dialog) delete dialogSeen[a.id];
+    });
+  }
+  async function answer(id, option, hash) {
+    const a = byId(id);
+    if (!a || !a.dialog) { toast("Kein Dialog offen"); return; }
+    const seen = dialogSeen[id];
+    if (!hash || hash !== a.dialog.hash || !seen || Date.now() - seen.at < SETTLE_MS) { toast("Neuer Dialog, bitte erst lesen"); return; }
+    try {
+      await API.post("/api/agents/" + enc(id) + "/answer", { hash, option });
+      const msg = option === "esc" ? "Abgelehnt" : option === "submit" ? "Abgesendet" : a.dialog.multi ? "" : a.dialog.kind === "question" ? "Gesendet" : "Erlaubt";
+      if (msg) toast(msg);
+    } catch (e) {
+      toast(e.status === 409 ? "Frage hat sich geändert, Ansicht aktualisiert" : e.message);
+    }
+    // Neuen Stand holen: bei Teilfragen kommt sofort die nächste Frage, ohne Statuswechsel
+    refreshState(); loadFeed(id);
+  }
+  // Senden: Ziel (Agent oder Shell) gilt ab dem Tippen auf Senden, auch wenn man danach woanders hinwechselt.
+  // Der Text wird nach dem Warten auf Sprachnachricht und Anhänge übernommen und das Feld sofort geleert; was man
+  // während der Anfrage weitertippt, bleibt stehen. Geht das Senden schief, kommt der Text zurück. Kein Doppelversand.
+  let sending = false;
+  const keyNow = () => (state.shell ? "s:" + state.shell : state.agent);
+  function markSending(on) { document.querySelectorAll("[data-send]").forEach(b => { b.disabled = on; b.setAttribute("aria-busy", String(on)); }); }
+  // Eingabe des Ziels: das offene Feld, wenn es noch zu ihm gehört, sonst der gemerkte Entwurf
+  const readDraft = key => { const ta = $("#msg"); return ta && keyNow() === key ? ta.value : H.drafts[key] || ""; };
+  function writeDraft(key, v) {
+    const ta = $("#msg");
+    if (ta && keyNow() === key) { ta.value = v; autoGrow(ta); }
+    if (v) H.drafts[key] = v; else delete H.drafts[key];
+    store.set("drafts", H.drafts);
+  }
+  // Zeitpunkt kurz: heute nur die Uhrzeit, sonst mit Wochentag
+  function whenShort(ms) {
+    const d = new Date(ms), hm = d.toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" });
+    return d.toDateString() === new Date().toDateString() ? hm : d.toLocaleDateString(I18N.dtlocale(), { weekday: "short" }) + " " + hm;
+  }
+  // Später senden: langes Drücken (oder Kontextmenü) am Senden-Knopf. Nach dem Zurücksetzen eines Limits nur bei
+  // Claude-Agents (die Abo-Anzeige ist die von Claude), eine feste Uhrzeit bei jedem Agent.
+  let laterTimer = null, laterFired = false;
+  function openLater() {
+    const a = byId(state.agent); if (!a || state.shell || !$("#msg")) return;
+    if (!readDraft(a.id).trim()) { toast("Erst eine Nachricht eintippen"); return; }
+    // Abo der Agent-Art: Claude und Codex haben je eigene Limits, opencode keins
+    const U = isClaude(a) ? H.S.usage : a.kind === "codex" ? H.S.usageCodex : null, now = Date.now(), btn = [];
+    if (U && U.five && U.five.resetsAt > now) btn.push('<button type="button" class="btn" data-later="five">' + esc(T("Wenn das 5-Stunden-Limit zurückgesetzt ist (um {zeit})", { zeit: whenShort(U.five.resetsAt) })) + '</button>');
+    if (U && U.week && U.week.resetsAt > now) btn.push('<button type="button" class="btn" data-later="week">' + esc(T("Wenn das Wochenlimit zurückgesetzt ist ({zeit})", { zeit: whenShort(U.week.resetsAt) })) + '</button>');
+    const d = new Date(now + 3600_000), z = n => String(n).padStart(2, "0");
+    $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Später senden"><div class="grab"></div><h2>Später senden</h2>' +
+      '<div class="hint">Die Nachricht wartet in der Warteschlange und geht raus, sobald der Zeitpunkt da und der Agent frei ist.</div>' +
+      (btn.length ? '<div class="stack">' + btn.join("") + '</div>' : "") +
+      '<div class="field"><label for="laterTime">Um Uhrzeit …</label><div class="laterrow"><input type="time" id="laterTime" value="' + z(d.getHours()) + ':' + z(d.getMinutes()) + '"><button type="button" class="btn primary" data-later="at">Um diese Uhrzeit senden</button></div></div>' +
+      '<div class="stack"><button type="button" class="btn" data-close-btn>Abbrechen</button></div></div></div>';
+  }
+  function laterPick(kind) {
+    if (kind === "at") {
+      const m = /^(\d{1,2}):(\d{2})$/.exec(($("#laterTime") || {}).value || "");
+      if (!m) { toast("Bitte eine Uhrzeit wählen"); return; }
+      const d = new Date(); d.setHours(Number(m[1]), Number(m[2]), 0, 0);
+      if (d.getTime() <= Date.now()) d.setDate(d.getDate() + 1);
+      closeSheet(); send({ at: d.getTime() });
+    } else { closeSheet(); send({ afterReset: kind }); }
+  }
+  document.addEventListener("pointerdown", e => {
+    const b = e.target.closest && e.target.closest("[data-send]");
+    if (!b || state.shell || !state.agent) return;
+    clearTimeout(laterTimer); laterFired = false;
+    laterTimer = setTimeout(() => { laterFired = true; openLater(); }, 550);
+  });
+  ["pointerup", "pointercancel", "pointerleave"].forEach(t => document.addEventListener(t, () => { clearTimeout(laterTimer); laterTimer = null; }, true));
+  document.addEventListener("contextmenu", e => {
+    const b = e.target.closest && e.target.closest("[data-send]");
+    if (!b || state.shell || !state.agent) return;
+    e.preventDefault(); clearTimeout(laterTimer); laterFired = false; openLater();
+  });
+  async function send(later) {
+    if (sending || !$("#msg")) return;
+    const key = keyNow(), shell = state.shell, agent = shell ? null : state.agent;
+    if (!key) return;
+    sending = true; markSending(true);
+    let raw = null;
+    try {
+      // Senden während einer Sprachnachricht: Aufnahme beenden, auf den Text warten und dann alles zusammen schicken
+      const job = voice && voice.key === key ? (voice.stop(), voice.done) : voiceBusy && voiceJob ? voiceJob : null;
+      if (job) { toast("Sprachnachricht wird umgewandelt …"); if (!(await job)) return; }
+      if (uploading[key] && uploading[key].length) { toast("Anhang lädt noch …"); await Promise.all(uploading[key]); }
+      const text = readDraft(key);
+      const v = withPaths(key, text.trim());
+      if (!v) { const ta = $("#msg"); if (ta && keyNow() === key) ta.focus(); return; }
+      const a = agent && byId(agent);
+      if (a && a.status === "blocked" && (a.dialog || {}).freeText) {
+        const seen = dialogSeen[agent];
+        if (!seen || Date.now() - seen.at < SETTLE_MS) { toast("Neue Frage, bitte erst lesen"); return; }
+      }
+      raw = text; writeDraft(key, ""); closeSlash();
+      const auth = agent && (feeds[agent] || {}).auth;
+      if (shell) { await API.post("/api/panes/" + enc(shell) + "/line", { text: v }); }
+      else if (auth && auth.paste) {
+        // MCP-Anmeldung wartet auf die Adresse aus dem Browser: direkt dorthin, nicht in die Warteschlange
+        await API.post("/api/agents/" + enc(agent) + "/auth", { text: v });
+        toast("Adresse an die Anmeldung geschickt"); setTimeout(() => loadFeed(agent), 1500);
+      }
+      else if (a && a.status === "blocked" && (a.dialog || {}).freeText) {
+        await API.post("/api/agents/" + enc(agent) + "/answer", { hash: a.dialog.hash, text: v });
+        toast("Antwort gesendet"); setTimeout(refreshState, 600);
+      } else {
+        const r = await API.post("/api/agents/" + enc(agent) + "/prompt", Object.assign({ text: v }, later || {}));
+        toast(r.queued && r.at ? T("Wird um {zeit} gesendet", { zeit: whenShort(r.at) }) : r.queued ? "In der Warteschlange" : "Gesendet");
+        if (later) setTimeout(refreshState, 400);
+        // Slash-Befehle öffnen oft ein Menü im Terminal: gleich nachsehen
+        if (v.startsWith("/")) { setTimeout(() => loadFeed(agent), 700); setTimeout(() => loadFeed(agent), 2000); }
+      }
+      // Gesendete Anhänge vergessen, inzwischen neu angehängte bleiben
+      const m = imgs[key];
+      if (m) { raw.replace(/\[(?:Bild|Datei) (\d+)\]/g, (_, n) => { delete m[n]; return ""; }); if (!Object.keys(m).length) delete imgs[key]; store.set("imgs", imgs); }
+      raw = null;
+      if (H.optUndo && H.optUndo.key === key) { H.optUndo = null; renderMain(); }
+    } catch (e) { toast(e.message); }
+    finally {
+      // Nicht gesendet: Text zurück, davor, was inzwischen dazugekommen ist, dahinter
+      if (raw !== null) { const now = readDraft(key); writeDraft(key, now.trim() ? raw.replace(/\s*$/, "") + "\n\n" + now : raw); }
+      sending = false; markSending(false);
+    }
+  }
+  async function optimizeMsg() {
+    const ta = $("#msg"), key = state.agent, a = byId(key);
+    if (!ta || !a || state.shell || H.optBusy) return;
+    const before = ta.value;
+    if (!before.trim()) { toast("Erst eine Nachricht eintippen"); return; }
+    H.optBusy = key; renderMain();
+    try {
+      const op = optPick();
+      const r = await API.post("/api/optimize", { prompt: before, engine: op.engine, model: op.model, cwd: a.cwd });
+      const el = $("#msg");
+      if (state.agent === key && el && el.value === before) { el.value = r.prompt; autoGrow(el); }
+      else if (state.agent === key && el) { toast("Text wurde inzwischen geändert, Vorschlag verworfen"); return; }
+      H.drafts[key] = r.prompt; store.set("drafts", H.drafts);
+      H.optUndo = { key, text: before };
+    } catch (e) { toast(e.message); }
+    finally { H.optBusy = null; renderMain(); }
+  }
+  async function sendKey(label) {
+    const id = state.shell || state.agent; if (!id) return;
+    try {
+      if (label.startsWith("/")) { await API.post("/api/agents/" + enc(id) + "/prompt", { text: label, now: true }); setTimeout(() => loadFeed(id), 700); setTimeout(() => loadFeed(id), 2000); }
+      else await API.post("/api/panes/" + enc(id) + "/keys", { keys: [KEYMAP[label] || label] });
+      toast("Gesendet: " + label);
+    } catch (e) { toast(e.message); }
+  }
+  // Stopp: unterbricht den laufenden Schritt mit Esc (Claude Code und Codex einmal; opencode will Esc zweimal,
+  // das erste zeigt nur "esc again to interrupt")
+  // Vor jedem Esc den Status frisch holen: während der Rückfrage kann der Agent fertig geworden sein, und Esc
+  // im Leerlauf löscht bei manchen Agents die Eingabe oder öffnet ein Menü
+  async function stillWorking(id) {
+    try { onState(await API.get("/api/state")); } catch (_) {}
+    const a = byId(id);
+    return !!a && a.status === "working";
+  }
+  async function stopAgent(id) {
+    const a = byId(id); if (!a) return;
+    try {
+      if (!(await stillWorking(id))) { toast("Der Agent arbeitet nicht mehr"); return; }
+      await API.post("/api/panes/" + enc(id) + "/keys", { keys: ["esc"] });
+      if (a.kind === "opencode") { await new Promise(r => setTimeout(r, 300)); if (await stillWorking(id)) await API.post("/api/panes/" + enc(id) + "/keys", { keys: ["esc"] }); }
+      toast("Unterbrochen");
+      setTimeout(() => loadFeed(id), 600); setTimeout(refreshState, 1200);
+    } catch (e) { toast(e.message); }
+  }
+  // Beendet Claude und schließt das Fenster, die Sitzung steht danach unter "Schlafend"
+  async function sleepAgent(id) {
+    const a = byId(id); if (!a) return;
+    if (a.status === "working" || a.status === "blocked") { toast("Der Agent arbeitet gerade oder wartet auf dich"); return; }
+    toast("Lege schlafen …");
+    try { await API.post("/api/agents/" + enc(id) + "/sleep"); if (state.agent === id) goBack(); toast(a.project + " schläft, aufwecken unter „Schlafend“"); }
+    catch (e) { toast(e.message); }
+  }
+  async function restartAgent(id, fresh) {
+    const a = byId(id); if (!a) return;
+    toast("Starte neu …");
+    try { await API.post("/api/agents/" + enc(id) + "/restart", { fresh }); toast(a.project + (fresh ? " startet mit neuer Sitzung" : " neu gestartet")); refreshState(); }
+    catch (e) { toast(e.message || "Neu starten ging nicht"); }
+  }
+  async function endAgent(id, keepShell) {
+    const a = byId(id); if (!a) return;
+    toast("Beende …");
+    try {
+      const r = await API.post("/api/agents/" + enc(id) + "/end", { keepShell });
+      if (state.agent === id) goBack();
+      showUndo(a.project + " beendet", async () => {
+        try { const u = await API.post("/api/undo/" + r.undo); toast("Sitzung fortgesetzt"); setTimeout(() => openAgent(u.pane), 1500); }
+        catch (e) { toast(e.message); }
+      });
+    } catch (e) { toast(e.message); }
+  }
+  // Projekt beenden: alle Fenster in diesem Ordner, leere Spaces räumt der Server mit weg
+  async function closeProject(dir) {
+    try { const r = await API.post("/api/projects/close", { dir }); if (state.project === dir) state.project = null; toast(r.closed ? "Projekt beendet" : "Nichts mehr offen"); renderList(); } catch (e) { toast(e.message); }
+  }
+  async function closeShell(id) {
+    const x = shellById(id);
+    try {
+      await API.del("/api/panes/" + enc(id));
+      if (state.shell === id) goBack();
+      toast("Shell geschlossen");
+    } catch (e) { toast(e.message); }
+  }
+  // Agent in der Shell starten: bei einem eingerichteten Agent direkt, sonst erst fragen welcher.
+  // Modell und Effort wie zuletzt im Dialog "Neuer Agent" gewählt.
+  const hereKinds = () => feat().kinds.filter(k => KIND_NAME[k]);
+  const hereLabel = long => { const k = hereKinds(); const n = k.length === 1 ? KIND_NAME[k[0]] : "Agent"; return n + (long ? " hier starten" : " starten"); };
+  function agentHereAsk(id) {
+    const k = hereKinds();
+    if (k.length === 1) { agentHere(id, k[0]); return; }
+    confirmSheet("Welcher Agent?", "Startet ihn in dieser Shell, mit Modell und Effort wie zuletzt beim neuen Agent.", [
+      ...k.map((x, i) => ({ l: KIND_CHIP[x] || KIND_NAME[x], kind: i === 0 ? "primary" : undefined, act: () => agentHere(id, x) })), { l: "Abbrechen" }]);
+  }
+  async function agentHere(id, kind) {
+    toast("Starte " + (KIND_NAME[kind] || "Agent") + " …");
+    const body = { agent: kind };
+    if (kind === "claude") Object.assign(body, { mode: draft.mode, model: draft.model, effort: draft.effort });
+    if (kind !== "claude") { await loadModels(); const p = pickOf(kind, draft.eng[kind]); Object.assign(body, { model: p.model, effort: p.effort }); }
+    try {
+      await API.post("/api/shells/" + enc(id) + "/agent", body);
+      state.shell = null;
+      setTimeout(() => { if (byId(id)) openAgent(id); else goBack(); }, 2000);
+    } catch (e) { toast(e.message); }
+  }
+  async function setCfg(id, k, v) {
+    const a = byId(id); if (!a) return;
+    toast(k === "mode" ? "Modus wird gesetzt …" : "Sitzung startet mit neuen Einstellungen …");
+    if (!isClaude(a)) {
+      // Beides mitschicken: Fortsetzen ohne Modell nähme sonst die Vorgabe des Agents statt des bisherigen Modells
+      const p = normPick(a.kind, { model: k === "model" ? v : a.model, effort: k === "effort" ? v : a.effort });
+      try {
+        await API.post("/api/agents/" + enc(id) + "/config", { model: p.model, effort: p.effort });
+        toast(k === "model" ? "Modell: " + engModelName(a.kind, v) : "Effort: " + (EFF[v] || v));
+      } catch (e) { toast(e.message); }
+      return;
+    }
+    try {
+      await API.post("/api/agents/" + enc(id) + "/config", { [k]: v });
+      toast(k === "mode" ? "Modus: " + MODE[v].l : k === "model" ? "Modell: " + MODELS.find(m => m.v === v).n : "Effort: " + EFF[v]);
+    } catch (e) { toast(e.message); }
+  }
+  async function startNew() {
+    const kind = document.querySelector('#kindChips [aria-pressed="true"]').dataset.kind;
+    const np = $("#np").value === "__new__" ? $("#newProjectName").value.trim() : "";
+    if ($("#np").value === "__new__" && !np) { toast("Name für das neue Projekt fehlt"); return; }
+    if (np && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(np)) { toast("Projektname: nur Buchstaben, Ziffern, Punkt, - und _"); return; }
+    if (np && H.projects.includes(np)) { toast("Projekt „" + np + "“ gibt es schon"); return; }
+    const withId = !np && !$("#wtWith").hidden ? $("#wtAgent").value : "", mate = withId ? byId(withId) : null;
+    if (withId && !mate) { toast("Der gewählte Agent läuft nicht mehr"); return; }
+    const wtOn = !np && !mate && $("#np").value !== "__new__" && !$("#wtBox").hidden && !!document.querySelector('[data-wt][aria-checked="true"]');
+    const wt = wtOn ? $("#wtBranch").value.trim() : "";
+    if (wtOn && !wt) { toast("Name für den Branch fehlt"); return; }
+    if (wt && (wt.length > 100 || wt.startsWith("-") || !/^[A-Za-z0-9._\/-]+$/.test(wt))) { toast("Branch-Name ungültig"); return; }
+    // Zusammen mit einem Agent: in dessen Ordner (Hauptordner oder sein Worktree), der Server kennt ihn als Ordner unter root
+    const body = { agent: kind === "shell" ? undefined : kind, project: np || (mate ? projName(mate.home || mate.cwd) : $("#np").value), newProject: np || undefined, mode: draft.mode, model: draft.model, effort: draft.effort, prompt: kind === "shell" ? "" : $("#nt").value, shell: kind === "shell" };
+    // Modell und Effort gehören zum gewählten Agent: bei Claude die Claude-Wahl samt Modus, sonst die der Engine
+    if (wt) body.worktree = wt;
+    if (kind !== "claude" && kind !== "shell") { const p = pickOf(kind, draft.eng[kind]); draft.eng[kind] = p; Object.assign(body, { mode: undefined, model: p.model, effort: p.effort }); }
+    store.set("newDraft", draft);
+    closeSheet(); toast("Starte …");
+    try {
+      const r = await API.post("/api/agents", body);
+      if (np) H.projects = [];
+      // Neuer Worktree-Ordner: Projektliste gleich neu laden, damit er beim nächsten Mal zur Wahl steht
+      if (r.worktree) API.get("/api/projects").then(setProjects).catch(() => { H.projects = []; });
+      toast(r.worktree ? T(kind === "shell" ? "Shell geöffnet in {ordner}" : "Agent gestartet in {ordner}", { ordner: r.worktree }) : kind === "shell" ? "Shell geöffnet" : "Agent gestartet");
+      setTimeout(() => (kind === "shell" ? openShell(r.pane) : byId(r.pane) ? openAgent(r.pane) : null), 1500);
+    } catch (e) { toast(e.message); }
+  }
+
+  // Sprachnachricht: im Browser aufnehmen, der Server lässt sie von Groq Whisper abschreiben (wie Riffado).
+  // Tippen startet, nochmal tippen stoppt und wandelt um; der Text kommt ans Ende des Eingabefelds.
+  // voiceJob: laufende Umwandlung, liefert true, wenn der Text im Feld steht (oder nichts gesagt wurde), false bei Fehler
+  let voice = null, voiceBusy = false, voiceFailed = null, voiceJob = null;
+  const fmtSecs = s => Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  function markVoice() {
+    const b = document.querySelector("[data-mic]"); if (b) { b.classList.toggle("rec", !!voice); b.classList.toggle("busy", voiceBusy); }
+    const ta = $("#msg"); if (!ta) return;
+    if (!ta.dataset.ph) ta.dataset.ph = ta.placeholder;
+    ta.placeholder = voice ? "Aufnahme " + fmtSecs(Math.floor((Date.now() - voice.start) / 1000)) + ", nochmal tippen zum Beenden" : voiceBusy ? "Wird in Text umgewandelt …" : voiceFailed && voiceFailed.key === state.agent ? "Umwandeln ging nicht, Mikrofon tippen sendet die Aufnahme nochmal" : ta.dataset.ph;
+  }
+  async function voiceToggle() {
+    if (voice) { voice.stop(); return; }
+    if (voiceBusy) { toast("Die letzte Aufnahme wird noch umgewandelt"); return; }
+    const key = state.agent; if (!key) return;
+    if (voiceFailed && voiceFailed.key === key) { const f = voiceFailed; voiceFailed = null; sendVoice(f.blob, key); return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { toast("Aufnehmen geht in diesem Browser nicht"); return; }
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+    catch (e) { toast(e && e.name === "NotAllowedError" ? "Mikrofon nicht erlaubt (Einstellungen > Safari > Mikrofon)" : "Kein Mikrofon (" + ((e && e.message) || e) + ")"); return; }
+    const type = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
+    let mr;
+    try { mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined); }
+    catch (e) { stream.getTracks().forEach(t => t.stop()); toast("Aufnehmen ging nicht"); return; }
+    const chunks = [];
+    let done;
+    const v = voice = { start: Date.now(), key, done: new Promise(r => { done = r; }), stop: () => { try { mr.stop(); } catch (_) {} } };
+    mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    mr.onstop = () => {
+      clearInterval(v.tick); stream.getTracks().forEach(t => t.stop());
+      if (voice === v) voice = null;
+      const blob = new Blob(chunks, { type: mr.mimeType || type || "audio/webm" });
+      if (Date.now() - v.start < 700 || !blob.size) { markVoice(); toast("Zu kurz, nichts aufgenommen"); done(true); return; }
+      done(sendVoice(blob, key));
+    };
+    v.tick = setInterval(markVoice, 500);
+    try { mr.start(1000); } catch (e) { clearInterval(v.tick); voice = null; stream.getTracks().forEach(t => t.stop()); toast("Aufnehmen ging nicht"); done(true); }
+    markVoice();
+  }
+  function sendVoice(blob, key) {
+    voiceBusy = true; markVoice();
+    const ext = (/(webm|mp4|ogg|wav|mpeg|aac)/.exec(blob.type || "") || [, "mp4"])[1];
+    const form = new FormData(); form.append("audio", blob, "aufnahme." + ext);
+    return voiceJob = API.upload("/api/transcribe", form).then(r => {
+      const text = (r.text || "").trim();
+      if (!text) { toast("Nichts verstanden"); return true; }
+      const add = v => (v ? v.replace(/\s*$/, " ") : "") + text;
+      const ta = $("#msg");
+      if (ta && state.agent === key) { ta.value = add(ta.value); autoGrow(ta); H.drafts[key] = ta.value; }
+      else H.drafts[key] = add(H.drafts[key] || "");
+      store.set("drafts", H.drafts);
+      return true;
+    }, err => { voiceFailed = { blob, key }; toast(err.message); return false; }).finally(() => { voiceBusy = false; voiceJob = null; markVoice(); });
+  }
+
+  // Diktieren über die Spracherkennung des Browsers (iPhone: Apple-Diktat). Tippen startet, nochmal tippen stoppt.
+  // Nur noch ohne Groq-Schlüssel auf dem Server; mit Schlüssel nimmt der Knopf eine Sprachnachricht auf.
+  let rec = null, recWatch = 0;
+  function dictate(btn) {
+    if (H.S.voice) { voiceToggle(); return; }
+    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    const ta = $("#msg");
+    if (!ta) return;
+    // iPhone-App vom Home-Bildschirm: Erkennung startet, liefert aber nie Text. Gleich auf die Tastatur verweisen.
+    const iosApp = /iPhone|iPad|iPod/.test(navigator.userAgent) && (navigator.standalone || matchMedia("(display-mode: standalone)").matches);
+    if (!SR || iosApp) { ta.focus(); toast("Zum Diktieren das Mikrofon der Tastatur nehmen"); return; }
+    // Zweites Tippen beendet sofort, auch wenn der Browser kein "end" mehr meldet (iPhone-App vom Home-Bildschirm)
+    if (rec) { const r = rec; rec = null; clearTimeout(recWatch); try { r.abort(); } catch (_) {} const b = document.querySelector("[data-mic]"); if (b) b.classList.remove("rec"); return; }
+    const base = ta.value ? ta.value.replace(/\s*$/, " ") : "";
+    let finalText = "";
+    rec = new SR();
+    rec.lang = I18N.locale(); rec.continuous = true; rec.interimResults = true;
+    const mark = on => { const b = document.querySelector("[data-mic]"); if (b) b.classList.toggle("rec", on); };
+    rec.onresult = ev => {
+      clearTimeout(recWatch);
+      let interim = "";
+      for (let i = ev.resultIndex; i < ev.results.length; i++) {
+        const r = ev.results[i];
+        if (r.isFinal) finalText += r[0].transcript; else interim += r[0].transcript;
+      }
+      const v = base + (finalText + interim).replace(/^\s+/, "");
+      // Entwurf mitführen, damit ein Neuzeichnen während des Diktierens nichts verliert
+      const k = state.shell ? "s:" + state.shell : state.agent; if (k) H.drafts[k] = v;
+      const el = $("#msg"); if (!el) return;
+      el.value = v; autoGrow(el);
+    };
+    rec.onerror = ev => {
+      if (ev.error === "aborted") return;
+      const msg = { "not-allowed": "Mikrofon nicht erlaubt (Einstellungen > Safari > Mikrofon)", "service-not-allowed": "Diktieren ist in dieser Ansicht gesperrt, nimm das Mikrofon der Tastatur", "no-speech": "Nichts gehört", "audio-capture": "Kein Mikrofon gefunden", "network": "Diktieren braucht Internet" }[ev.error];
+      toast(msg || "Diktieren ging nicht (" + ev.error + ")");
+    };
+    const self = rec;
+    rec.onend = () => { if (rec !== self) return; clearTimeout(recWatch); rec = null; mark(false); const el = $("#msg"); if (el) { const k = state.shell ? "s:" + state.shell : state.agent; H.drafts[k] = el.value; store.set("drafts", H.drafts); } };
+    // Kommt nach 8 s gar nichts an, hängt die Erkennung: abbrechen statt ewig rot zu pulsieren
+    const mine = rec;
+    recWatch = setTimeout(() => { if (rec !== mine) return; rec = null; try { mine.abort(); } catch (_) {} mark(false); toast("Diktieren liefert hier nichts, nimm das Mikrofon der Tastatur"); }, 8000);
+    try { rec.start(); mark(true); toast("Sprich jetzt, nochmal tippen zum Beenden"); }
+    catch (e) { clearTimeout(recWatch); rec = null; mark(false); toast("Diktieren ging nicht"); }
+  }
+
+  // Am Rechner weitermachen: Befehl, der dieselbe Sitzung im Terminal fortsetzt (claude --resume, codex resume, opencode --session)
+  let handoffCmd = "";
+  function handoffSheet(a) {
+    handoffCmd = a.handoff || "";
+    $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Am Rechner weitermachen"><div class="grab"></div><h2>Am Rechner weitermachen</h2>' +
+      '<pre class="codeblock handoff" data-noi18n><code>' + esc(handoffCmd) + '</code></pre>' +
+      '<div class="hint">Vorher den Agent hier schlafen legen oder beenden, sonst arbeiten zwei Programme an derselben Sitzung.</div>' +
+      '<div class="btnrow"><button type="button" class="btn primary" data-handoff-copy style="flex:1">Kopieren</button><button type="button" class="btn" data-close-btn>Schließen</button></div></div></div>';
+  }
+  // Tippen auf Code im Text (Befehle, Codes) kopiert ihn
+  // „Zu {datei}: “ an den Entwurf des Agents hängen (nicht ersetzen) und in den Chat wechseln
+  // Wartende Nachricht verwerfen: aus der Warteschlange nehmen und ihren Text zum Anpassen ins Eingabefeld holen
+  // (hinter schon Getipptes, mit Leerzeile). Erst nach dem Löschen, sonst ginge sie womöglich doch noch raus.
+  async function unqueue(key, qid) {
+    const a = byId(key), q = a && (a.queue || []).find(x => x.id === qid);
+    try { await act(() => API.del("/api/agents/" + enc(key) + "/queue/" + enc(qid))); } catch (_) { return; }
+    if (!q || !q.text) return;
+    const ta = state.agent === key ? $("#msg") : null;
+    const add = v => (v.trim() ? v.replace(/\s*$/, "") + "\n\n" : "") + q.text;
+    if (ta) {
+      ta.value = add(ta.value); autoGrow(ta); H.drafts[key] = ta.value; syncClear();
+      ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (_) {}
+    } else H.drafts[key] = add(H.drafts[key] || "");
+    store.set("drafts", H.drafts);
+  }
+  function commentOn(path) {
+    const key = state.agent; state.view = "chat"; renderMain();
+    const ta = $("#msg"); if (!ta || !key) return;
+    const pre = I18N.t("Zu {datei}: ", { datei: path });
+    ta.value = ta.value.trim() ? ta.value.replace(/\s*$/, "") + "\n\n" + pre : pre;
+    H.drafts[key] = ta.value; store.set("drafts", H.drafts); autoGrow(ta);
+    ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch (_) {}
+  }
+  function copyText(v, okText) {
+    const ok = () => toast(okText || "Kopiert: " + (v.length > 30 ? v.slice(0, 30) + "…" : v));
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(v).then(ok, () => toast("Kopieren ging nicht"));
+    else { const ta = document.createElement("textarea"); ta.value = v; document.body.appendChild(ta); ta.select(); try { document.execCommand("copy"); ok(); } catch (_) { toast("Kopieren ging nicht"); } ta.remove(); }
+  }
+  // Für die anderen Teile: Konstanten
+  Object.assign(H, { enc, hereLabel });
+})();
