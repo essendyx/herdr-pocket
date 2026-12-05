@@ -2104,21 +2104,25 @@
     return API.put("/api/settings/mail", body).then(v => { integ.mail = v; integ.mailSec = null; paintInteg("mailGroup"); API.get("/api/settings/features").then(f => { integ.feat = f; paintInteg(); }); toast(body.host ? "Gespeichert" : "Mailserver entfernt"); });
   }
   // Hintergrund-KI: wer Optimierer, Zusammenfassung, Gespräch und Aufträge übernimmt
-  const AI_NAME = { claude: "Claude Code", codex: "Codex", opencode: "Lokale KI (opencode)", openai: "Eigene API" };
+  const AI_NAME = { claude: "Claude Code", codex: "Codex", opencode: "opencode", openai: "Eigene API" };
   function aiSetHTML() {
     const a = integ.ai;
     if (!a) return '<div class="row"><div class="lbl">Lade …</div></div>';
     const eff = a.effective ? AI_NAME[a.effective] : "keiner";
+    // Adresse, Modell und Schlüssel gehören nur zur eigenen API; sonst höchstens ein Hinweis, dass eine gespeichert ist
+    const own = a.provider === "openai";
+    const hostOf = u => { try { return new URL(u).host; } catch (_) { return u; } };
     const chip = (k, l) => '<button type="button" data-ai-prov="' + k + '" aria-pressed="' + (a.provider === k) + '">' + l + '</button>';
     return '<div class="row col">' +
       '<div class="lbl">Anbieter<small>Für Nachricht verbessern, Zusammenfassen, Live-Gespräch und Aufträge. Gerade aktiv: ' + esc(eff) +
         (a.effective && !a.jobs ? '. Aufträge brauchen Claude Code, Codex oder opencode.' : ". Aufträge wählen ihren Agent selbst.") + '</small></div>' +
       '<div class="chips">' + chip("auto", "Automatisch") + ["claude", "codex", "opencode"].filter(k => feat().kinds.includes(k)).map(k => chip(k, AI_NAME[k])).join("") + chip("openai", "Eigene API") + '</div>' +
-      (a.provider === "openai" || a.baseUrl ? field("aiBase", "Adresse (OpenAI-kompatibel, z. B. LiteLLM, Ollama, OpenAI)", a.baseUrl, ' inputmode="url" placeholder="http://127.0.0.1:11434/v1"') +
+      (own ? field("aiBase", "Adresse (OpenAI-kompatibel, z. B. LiteLLM, Ollama, OpenAI)", a.baseUrl, ' inputmode="url" placeholder="http://127.0.0.1:11434/v1"') +
         field("aiModel", "Modell", a.model) +
-        field("aiKey", "API-Schlüssel (leer bei lokalen Diensten)", "", ' type="password" placeholder="' + (a.hasKey ? "gespeichert, leer lassen zum Behalten" : "kein Schlüssel") + '"') : "") +
-      '<div class="btnrow">' + (a.provider === "openai" || a.baseUrl ? '<button type="button" class="btn primary" data-ai-save>Speichern</button>' : "") +
-        '<button type="button" class="btn" data-ai-test>Testen</button>' + (a.hasKey ? '<button type="button" class="btn" data-ai-clear>Schlüssel löschen</button>' : "") + '</div>' +
+        field("aiKey", "API-Schlüssel (leer bei lokalen Diensten)", "", ' type="password" placeholder="' + (a.hasKey ? "gespeichert, leer lassen zum Behalten" : "kein Schlüssel") + '"')
+        : a.baseUrl ? '<div class="hint">' + esc(T(a.effective === "openai" ? "Eigene API: {modell} auf {adresse}" : "Eigene API gespeichert, gerade nicht in Gebrauch: {modell} auf {adresse}", { modell: a.model || "?", adresse: hostOf(a.baseUrl) })) + '</div>' : "") +
+      '<div class="btnrow">' + (own ? '<button type="button" class="btn primary" data-ai-save>Speichern</button>' : "") +
+        '<button type="button" class="btn" data-ai-test>Testen</button>' + (own && a.hasKey ? '<button type="button" class="btn" data-ai-clear>Schlüssel löschen</button>' : "") + '</div>' +
     '</div>';
   }
   function saveAiSet(extra) {

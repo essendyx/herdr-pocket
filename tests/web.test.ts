@@ -58,6 +58,7 @@ beforeAll(() => {
       if (u.pathname === "/api/update/failed/dismiss") return J({ ...UPD, failed: undefined });
       if (u.pathname === "/api/app-icon") return J(req.method === "POST" ? { letter: body.letter, v: "neu1" } : { letter: ICON.letter, v: ICON.v });
       if (u.pathname === "/api/codex/models") return J(CODEX_MODELS);
+      if (u.pathname === "/api/settings/ai" && AI_SET) { if (req.method === "PUT") AI_SET = { ...AI_SET, ...body, effective: body.provider }; return J(AI_SET); }
       if (u.pathname === "/api/models") return J({ ai: null, engines: [claudeCatalog(),
         { engine: "codex", name: "Codex", hint: "", model: CODEX_MODELS.model, models: CODEX_MODELS.models.map(m => ({ id: m.slug, name: m.name, desc: m.desc, efforts: m.efforts, effort: m.effort })) },
         { engine: "opencode", name: "opencode", hint: "", model: "litellm/qwen", models: [{ id: "litellm/qwen", name: "Qwen lokal", desc: "litellm", efforts: [], effort: null }, { id: "ollama/llama", name: "Llama", desc: "ollama", efforts: [], effort: null }] }] });
@@ -163,6 +164,8 @@ const JOBS = [{ id: "j1", name: "Morgen-Briefing", cwd: "/home/alex/src/idlegame
 const SHARE = { at: 1, title: "", text: "Schau dir das an", url: "https://example.org/x", files: [{ path: "/home/alex/bilder/herdr-app-1.png", name: "foto.png", img: true }, { path: "/home/alex/.config/herdr-app/uploads/2026-11-26T10-00-00-000Z/plan.pdf", name: "plan.pdf", img: false }] };
 let authRedirect = false;
 let promptDelay = 0;
+// Hintergrund-KI für einzelne Tests (null: Antwort wie bisher)
+let AI_SET: any = null;
 let uploadDelay = 0;
 let totpSvg = '<svg id="qr"></svg>';
 let bkCheckOverride: any = null;
@@ -345,7 +348,7 @@ test("Eingabefeld optimieren: Opus vorausgewählt, Modell gemerkt, Text ersetzt,
   const sel = d.querySelector("[data-optmodel]") as any;
   expect(sel.value).toBe("");
   // alle eingerichteten KIs mit ihren Modellen, nach KI gruppiert
-  expect([...sel.querySelectorAll("optgroup")].map((g: any) => g.label)).toEqual(["Claude Code", "Codex", "Lokale KI (opencode)"]);
+  expect([...sel.querySelectorAll("optgroup")].map((g: any) => g.label)).toEqual(["Claude Code", "Codex", "opencode"]);
   sel.value = "claude|haiku"; sel.dispatchEvent(new w.Event("change", { bubbles: true }));
   const ta = d.getElementById("msg") as any;
   ta.value = "mach login [Bild 1]"; ta.dispatchEvent(new w.Event("input", { bubbles: true }));
@@ -1451,6 +1454,48 @@ async function openSettings() {
   await new Promise(r => setTimeout(r, 150));
   return w;
 }
+
+test("Hintergrund-KI: Felder der eigenen API nur bei Eigene API, sonst ein Hinweis; Überschrift auf Englisch", async () => {
+  AI_SET = { provider: "claude", effective: "claude", jobs: true, baseUrl: "http://192.168.30.55:11434/v1", model: "qwen3.5:9b", hasKey: true };
+  try {
+    const w = await openSettings();
+    const d = w.document;
+    const g = () => d.getElementById("aiGroup")!;
+    // Claude gewählt: keine Felder, kein Speichern, kein Schlüssel löschen, aber der Hinweis auf die gespeicherte API
+    expect(g().querySelector("#aiBase")).toBeNull();
+    expect(g().querySelector("[data-ai-save]")).toBeNull();
+    expect(g().querySelector("[data-ai-clear]")).toBeNull();
+    expect(g().querySelector(".hint")!.textContent).toBe("Eigene API gespeichert, gerade nicht in Gebrauch: qwen3.5:9b auf 192.168.30.55:11434");
+    expect([...g().querySelectorAll("[data-ai-prov]")].map((b: any) => b.textContent)).toContain("opencode");
+    // Eigene API wählen: Felder mit den gespeicherten Werten, Adresse bleibt beim Speichern erhalten
+    (g().querySelector('[data-ai-prov="openai"]') as any).click();
+    await new Promise(r => setTimeout(r, 50));
+    expect((g().querySelector("#aiBase") as any).value).toBe("http://192.168.30.55:11434/v1");
+    expect(g().querySelector("[data-ai-clear]")).not.toBeNull();
+    expect(g().querySelector(".hint")).toBeNull();
+    // Zurück zu Claude: Adresse und Modell bleiben gespeichert, Felder verschwinden wieder
+    (g().querySelector('[data-ai-prov="claude"]') as any).click();
+    await new Promise(r => setTimeout(r, 50));
+    expect(AI_SET).toMatchObject({ provider: "claude", baseUrl: "http://192.168.30.55:11434/v1", model: "qwen3.5:9b" });
+    expect(g().querySelector("#aiBase")).toBeNull();
+    await w.happyDOM.abort(); w.close();
+  } finally { AI_SET = null; }
+});
+
+test("Hintergrund-KI auf Englisch: Überschrift und Hinweis übersetzt", async () => {
+  AI_SET = { provider: "auto", effective: "openai", jobs: false, baseUrl: "http://192.168.30.55:11434/v1", model: "qwen3.5:9b", hasKey: false };
+  LANG = "en";
+  try {
+    const w = await openSettings();
+    const d = w.document;
+    await new Promise(r => setTimeout(r, 50));
+    const blk = d.getElementById("aiGroup")!.closest(".sblock")!;
+    expect(blk.querySelector(".gh")!.textContent).toBe("Background AI");
+    // Automatisch mit eigener API in Gebrauch: kein "nicht in Gebrauch"
+    expect(blk.querySelector(".hint")!.textContent).toBe("Custom API: qwen3.5:9b at 192.168.30.55:11434");
+    await w.happyDOM.abort(); w.close();
+  } finally { AI_SET = null; LANG = "de"; }
+});
 
 test("Einstellungen in Bereichen: Übersicht am Handy, Bereich öffnen und zurück, Suche über alle Bereiche", async () => {
   const w = await boot(w => { try { w.sessionStorage.removeItem("herdr-setsec"); } catch (_) {} });
