@@ -173,9 +173,10 @@ let FSF: Record<string, any> = {};
 let fsConflict = false, fsSaves = 0;
 function fsReset() {
   FSL = { "": [{ name: "src", type: "dir", size: 0, mtime: Date.now() }, { name: "README.md", type: "file", size: 12, mtime: Date.now() - 60_000 }, { name: "neu.md", type: "file", size: 3, mtime: Date.now() }],
-    "src": [{ name: "a.ts", type: "file", size: 20, mtime: Date.now() }, { name: "bild.png", type: "file", size: 2048, mtime: Date.now() }] };
+    "src": [{ name: "a.ts", type: "file", size: 20, mtime: Date.now() }, { name: "bild.png", type: "file", size: 2048, mtime: Date.now() }, { name: "plan.pdf", type: "file", size: 4096, mtime: Date.now() }] };
   FSF = { "README.md": { text: "# Hallo\n", hash: "h1", writable: true, eol: "lf" }, "src/a.ts": { text: "const a = 1;\nif (a) {\n  run();\n}\n", hash: "ha", writable: true, eol: "lf" },
-    "src/bild.png": { image: true, binary: true, hash: "hb", writable: true } };
+    "src/bild.png": { image: true, binary: true, kind: "image", hash: "hb", writable: true },
+    "src/plan.pdf": { binary: true, kind: "pdf", hash: "hp", size: 4096, writable: true } };
   fsConflict = false; fsSaves = 0;
 }
 fsReset();
@@ -191,6 +192,7 @@ function fsApi(u: URL, body: any) {
     FSF[body.path] = { text: body.text, hash, writable: true, eol: "lf" };
     return Response.json({ path: body.path, hash, size: body.text.length, mtime: 2, created: !!body.create });
   }
+  if (op === "zip") return Response.json({ url: "/api/agents/w1%3Ap2/fs/zip?t=abc", files: body.paths.length + 1, bytes: 100 });
   return Response.json({ error: "Nicht gefunden" }, { status: 404 });
 }
 const COSTS = { days: 7, from: 0, total: 120.5, prevTotal: 100, msgs: 4200,
@@ -405,7 +407,7 @@ test("Neuer Dialog: Freigabe-Knöpfe sind kurz gesperrt, danach geht der angezei
   await w.happyDOM.abort(); w.close();
 });
 
-test("Warteschlange: Verwerfen schickt die ID des Eintrags", async () => {
+test("Warteschlange: Verwerfen schickt die ID des Eintrags und holt den Text ins Eingabefeld", async () => {
   const w = await boot();
   const d = w.document;
   const st = { ...STATE, agents: [STATE.agents[0], { ...STATE.agents[1], queue: [{ id: "q-1", text: "Danach Tests" }] }] };
@@ -416,6 +418,25 @@ test("Warteschlange: Verwerfen schickt die ID des Eintrags", async () => {
   (d.querySelector("[data-qdel]") as any).click();
   await new Promise(r => setTimeout(r, 30));
   expect(calls.find(c => c.m === "DELETE")!.p).toBe("/api/agents/w1:p2/queue/q-1");
+  const ta = d.getElementById("msg") as any;
+  expect(ta.value).toBe("Danach Tests");
+  expect(d.activeElement).toBe(ta);
+  expect(ta.selectionStart).toBe(ta.value.length);
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Warteschlange: Verwerfen hängt den Text an schon Getipptes an", async () => {
+  const w = await boot();
+  const d = w.document;
+  const st = { ...STATE, agents: [STATE.agents[0], { ...STATE.agents[1], queue: [{ id: "q-1", text: "Danach Tests" }] }] };
+  FakeWS.last!.push({ type: "state", data: st });
+  (d.querySelector('[data-agent="w1:p2"]') as any).click();
+  await new Promise(r => setTimeout(r, 100));
+  const ta = d.getElementById("msg") as any;
+  ta.value = "Erst das  "; ta.dispatchEvent(new w.Event("input", { bubbles: true }));
+  (d.querySelector("[data-qdel]") as any).click();
+  await new Promise(r => setTimeout(r, 30));
+  expect(ta.value).toBe("Erst das\n\nDanach Tests");
   await w.happyDOM.abort(); w.close();
 });
 
@@ -1429,6 +1450,58 @@ async function openSettings() {
   await new Promise(r => setTimeout(r, 150));
   return w;
 }
+
+test("Einstellungen in Bereichen: Übersicht am Handy, Bereich öffnen und zurück, Suche über alle Bereiche", async () => {
+  const w = await boot(w => { try { w.sessionStorage.removeItem("herdr-setsec"); } catch (_) {} });
+  const d = w.document;
+  (d.querySelector('[data-tab="settings"]') as any).click();
+  await new Promise(r => setTimeout(r, 150));
+  const wrap = d.querySelector(".setwrap")!;
+  const on = () => [...d.querySelectorAll(".ssec.on")].map((x: any) => x.dataset.sec);
+  // Übersicht: acht Bereiche, keiner offen, Titel "Einstellungen"
+  expect([...d.querySelectorAll(".snav")].map((b: any) => b.dataset.sset)).toEqual(["general", "notify", "agents", "voice", "features", "data", "system", "help"]);
+  expect(on()).toEqual([]);
+  expect(wrap.classList.contains("insec")).toBe(false);
+  // Jede Gruppe steckt in genau einem Bereich
+  for (const id of ["pushGroup", "tgGroup", "mailGroup", "aiGroup", "modelDefaultsGroup", "trustGroup", "sleepGroup", "voiceGroup", "ttsGroup", "featGroup", "bkGroup", "storeGroup", "doctorGroup", "updGroup"])
+    expect(d.getElementById(id)?.closest(".ssec")).not.toBeNull();
+  expect(d.getElementById("aiGroup")!.closest(".ssec")!.getAttribute("data-sec")).toBe("agents");
+  expect(d.querySelector('[data-clock="24"]')!.closest(".ssec")!.getAttribute("data-sec")).toBe("general");
+  // Bereich öffnen: Titel wechselt, Zurück führt zur Übersicht
+  (d.querySelector('[data-sset="notify"]') as any).click();
+  await new Promise(r => setTimeout(r, 20));
+  expect(on()).toEqual(["notify"]);
+  expect(wrap.classList.contains("insec")).toBe(true);
+  expect(d.querySelector(".stitle")!.textContent).toBe("Benachrichtigungen");
+  expect(w.sessionStorage.getItem("herdr-setsec")).toBe("notify");
+  (d.querySelector(".sback") as any).click();
+  await new Promise(r => setTimeout(r, 20));
+  expect(on()).toEqual([]);
+  expect(d.querySelector(".stitle")!.textContent).toBe("Einstellungen");
+  // Suche: Treffer aus allen Bereichen, nur passende Gruppen und Zeilen
+  const q = d.getElementById("sSearch") as any;
+  q.value = "telegram"; q.dispatchEvent(new w.Event("input", { bubbles: true }));
+  expect(wrap.classList.contains("searching")).toBe(true);
+  expect([...d.querySelectorAll(".ssec.shit")].map((x: any) => x.dataset.sec)).toEqual(["notify", "features"]);
+  const tgBlock = d.getElementById("tgGroup")!.closest(".sblock")!;
+  expect(tgBlock.classList.contains("snomatch")).toBe(false);
+  expect(d.getElementById("mailGroup")!.closest(".sblock")!.classList.contains("snomatch")).toBe(true);
+  const featRows = [...d.querySelectorAll("#featGroup .row")].filter((r: any) => !r.classList.contains("snomatch"));
+  expect(featRows.length).toBe(1);
+  expect(featRows[0].textContent).toContain("Telegram");
+  q.value = "gibtsnichtxyz"; q.dispatchEvent(new w.Event("input", { bubbles: true }));
+  expect((d.querySelector(".snone") as any).hidden).toBe(false);
+  q.value = ""; q.dispatchEvent(new w.Event("input", { bubbles: true }));
+  expect(wrap.classList.contains("searching")).toBe(false);
+  expect(d.querySelectorAll(".snomatch").length).toBe(0);
+  // Breit genug: Leiste links und immer ein Bereich offen (ohne Wahl der erste)
+  Object.defineProperty(d.getElementById("p-main"), "clientWidth", { configurable: true, value: 1100 });
+  w.dispatchEvent(new w.Event("resize"));
+  expect(wrap.classList.contains("wide")).toBe(true);
+  expect(on()).toEqual(["general"]);
+  expect(d.querySelector('.snav[aria-current="page"]')!.getAttribute("data-sset")).toBe("general");
+  await w.happyDOM.abort(); w.close();
+});
 
 test("Einstellungen bleiben stehen, wenn ein Agent arbeitet: kein Neuaufbau, Eingabe und Scrollstand bleiben", async () => {
   const w = await boot();
@@ -2747,6 +2820,29 @@ test("Englisch ist Standard: Oberfläche übersetzt, Chat-Inhalte bleiben, Umsch
     expect(w.localStorage.getItem("herdr-lang")).toBe("de");
     expect(reloaded).toBe(true);
   } finally { LANG = "de"; }
+});
+
+test("Zeitformat 12h/24h: pro Gerät umschaltbar, Uhrzeiten folgen der Wahl", async () => {
+  const w = await boot();
+  const d = w.document;
+  (d.querySelector('[data-tab="settings"]') as any).click();
+  await new Promise(r => setTimeout(r, 200));
+  expect(d.querySelector('[data-clock=""]')!.getAttribute("aria-pressed")).toBe("true");
+  let reloaded = 0;
+  (w as any).location.reload = () => { reloaded++; };
+  (d.querySelector('[data-clock="12"]') as any).click();
+  expect(w.localStorage.getItem("herdr-clock")).toBe("12");
+  (d.querySelector('[data-clock=""]') as any).click();   // schon aktiv (kein echter Reload im Test): nichts passiert
+  expect(reloaded).toBe(1);
+  // Die Gebietsschema-Erweiterung erzwingt die Stundenzählung, unabhängig von der Sprache
+  const at = new Date(2026, 0, 1, 15, 5);
+  expect(at.toLocaleTimeString("de-DE-u-hc-h12", { hour: "2-digit", minute: "2-digit" })).toMatch(/03:05|3:05/);
+  expect(at.toLocaleTimeString("en-US-u-hc-h23", { hour: "2-digit", minute: "2-digit" })).toBe("15:05");
+  w.localStorage.setItem("herdr-clock", "24");
+  (w as any).eval(await Bun.file(join(WEB, "i18n.js")).text());
+  expect((w as any).I18N.dtlocale()).toBe("de-DE-u-hc-h23");
+  expect((w as any).I18N.locale()).toBe("de-DE");
+  w.localStorage.removeItem("herdr-clock");
 });
 
 test.skipIf(!process.env.I18N_SCAN)("Sammeln: deutsche Reste in der englischen Oberfläche", async () => {
@@ -5421,7 +5517,7 @@ test("Dateien: vierter Tab, Ordner durchblättern, Git-Markierung, Datei öffnen
   expect(d.querySelector('[data-fdir="src"] .fgit.dot')).not.toBeNull();
   (d.querySelector('[data-fdir="src"]') as any).click();
   await tick(60);
-  expect(rowNames(d)).toEqual(["a.ts", "bild.png"]);
+  expect(rowNames(d)).toEqual(["a.ts", "bild.png", "plan.pdf"]);
   expect(d.querySelector(".fcrumbs")!.textContent).toBe("idlegame/src");
   expect(d.querySelector('[data-fopen="src/a.ts"] .fgit')!.textContent).toBe("M");
   (d.querySelector('[data-fopen="src/a.ts"]') as any).click();
@@ -5439,6 +5535,62 @@ test("Dateien: vierter Tab, Ordner durchblättern, Git-Markierung, Datei öffnen
   await tick(60);
   expect(d.querySelector(".fimg img")!.getAttribute("src")).toContain("/api/agents/w1%3Ap2/fs/raw?path=src%2Fbild.png");
   expect(d.querySelector("textarea.fcode")).toBeNull();
+  // PDF: eingebettet, dazu im neuen Tab öffnen und herunterladen
+  (d.querySelector("[data-fclose]") as any).click();
+  await tick(30);
+  (d.querySelector('[data-fopen="src/plan.pdf"]') as any).click();
+  await tick(60);
+  expect(d.querySelector(".fpdf iframe")!.getAttribute("src")).toBe("/api/agents/w1%3Ap2/fs/raw?path=src%2Fplan.pdf&h=hp");
+  const links = [...d.querySelectorAll(".facts a")] as any[];
+  expect(links.map(l => l.getAttribute("href"))).toEqual(["/api/agents/w1%3Ap2/fs/raw?path=src%2Fplan.pdf&h=hp", "/api/agents/w1%3Ap2/fs/raw?path=src%2Fplan.pdf&dl=1"]);
+  expect(links[0].getAttribute("target")).toBe("_blank");
+  expect(links[1].getAttribute("download")).toBe("plan.pdf");
+  expect(d.querySelector("textarea.fcode")).toBeNull();
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Dateien: Auswählen mit Häkchen, eine Datei direkt, mehrere als ZIP", async () => {
+  const { w, d } = await openFiles();
+  const clicked: string[] = [];
+  (w as any).HTMLAnchorElement.prototype.click = function () { clicked.push(this.getAttribute("href") + "|" + (this.getAttribute("download") || "")); };
+  expect(d.querySelector(".fselbar")!.hasAttribute("hidden")).toBe(true);
+  (d.querySelector(".fbar [data-fselmode]") as any).click();
+  await tick(20);
+  expect(d.querySelector(".fpane")!.classList.contains("picking")).toBe(true);
+  expect(d.querySelectorAll(".flist [data-fsel]").length).toBe(3);
+  expect(d.querySelector("[data-fseldl]")!.hasAttribute("disabled")).toBe(true);
+  // Tippen auf eine Datei hakt sie an statt sie zu öffnen
+  (d.querySelector('.flist [data-fopen="README.md"]') as any).click();
+  await tick(20);
+  expect(d.querySelector(".fpane")!.classList.contains("open")).toBe(false);
+  expect(d.querySelector('[data-fsel="README.md"]')!.getAttribute("aria-checked")).toBe("true");
+  expect(d.querySelector(".fseln")!.textContent).toBe("1 ausgewählt");
+  (d.querySelector("[data-fseldl]") as any).click();
+  await tick(20);
+  expect(clicked).toEqual(["/api/agents/w1%3Ap2/fs/raw?path=README.md&dl=1|README.md"]);
+  // Ordner per Häkchen dazu, dann in einen Ordner wechseln: Auswahl bleibt, "Alle" nimmt die sichtbaren dazu
+  (d.querySelector('[data-fsel="src"]') as any).click();
+  await tick(20);
+  (d.querySelector('.flist [data-fdir="src"]') as any).click();
+  await tick(60);
+  expect(rowNames(d)).toEqual(["a.ts", "bild.png", "plan.pdf"]);
+  (d.querySelector("[data-fselall]") as any).click();
+  await tick(20);
+  expect(d.querySelector(".fseln")!.textContent).toBe("5 ausgewählt");
+  expect(d.querySelector("[data-fselall]")!.textContent).toBe("Keine");
+  calls.length = 0; clicked.length = 0;
+  (d.querySelector("[data-fseldl]") as any).click();
+  await tick(60);
+  expect(calls.find(c => c.p === "/api/agents/w1:p2/fs/zip")!.body).toEqual({ paths: ["README.md", "src", "src/a.ts", "src/bild.png", "src/plan.pdf"] });
+  expect(clicked).toEqual(["/api/agents/w1%3Ap2/fs/zip?t=abc|"]);
+  // Beenden: Häkchen weg, Tippen öffnet wieder
+  (d.querySelector(".fselbar [data-fselmode]") as any).click();
+  await tick(20);
+  expect(d.querySelector(".flist [data-fsel]")).toBeNull();
+  expect(d.querySelector(".fselbar")!.hasAttribute("hidden")).toBe(true);
+  (d.querySelector('.flist [data-fopen="src/a.ts"]') as any).click();
+  await tick(60);
+  expect(d.querySelector("textarea.fcode")).not.toBeNull();
   await w.happyDOM.abort(); w.close();
 });
 

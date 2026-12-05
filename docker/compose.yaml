@@ -111,7 +111,10 @@ services:
       - "127.0.0.1:${BROWSER_PORT:-7684}:3000"
       - "127.0.0.1:${CDP_PORT:-9222}:9223"
     shm_size: "1gb"
-    mem_limit: 4g
+    # Grenze aus install.sh (40 % des RAM, 1 bis 4 GB, eigener Wert: BROWSER_MEM in install.conf); ohne Swap, damit
+    # Chrome zu große Tabs selbst schließt, statt die VM in den Swap zu treiben
+    mem_limit: ${BROWSER_MEM:-4g}
+    memswap_limit: ${BROWSER_MEM:-4g}
     # s6-overlay des Images startet als root und wechselt selbst auf PUID; seccomp aus, weil Chrome seine eigene Sandbox braucht
     security_opt: ["seccomp:unconfined"]
     healthcheck:

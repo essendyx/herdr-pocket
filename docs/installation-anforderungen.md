@@ -108,6 +108,7 @@ Die App kann in die Terminals tippen und startet ohne Anmeldung nicht.
 
 - Dienst `browser` im Compose-Projekt (Profil `browser`), in der App ein- und ausgeschaltet (über ctl), nur auf x86_64.
 - Image `lscr.io/linuxserver/chrome` (feste Version), Selkies-Oberfläche auf `127.0.0.1:7684`, DevTools über einen kleinen Weiterleiter auf `127.0.0.1:9222`, Profil unter `/config/cdp-profile` (Chrome ab 136), `SELKIES_ALLOWED_ORIGINS` = Adresse der App, `shm_size: 1gb`.
+- Speichergrenze: 40 % des RAM, mindestens 1 GB, höchstens 4 GB, ohne Swap (`mem_limit` = `memswap_limit`). Wird sie erreicht, schließt Chrome zu große Tabs selbst, die VM bleibt erreichbar. Eigener Wert in MB: `BROWSER_MEM=2048` in `install.conf`, danach `bash install.sh --yes`.
 - MCP-Server in Claude Code, Codex und opencode trägt die Einrichtung im Container ein (`npx -y @playwright/mcp@<Version> --cdp-endpoint http://127.0.0.1:9222`).
 - App: `HERDR_APP_BROWSER_UPSTREAM=http://127.0.0.1:7684`. Ohne den Wert gibt es keinen Browser-Tab.
 - Optional eine Regel in `~/.claude/CLAUDE.md`, dass Agents für Browser-Aufgaben `mcp__browser__*` nutzen.

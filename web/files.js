@@ -11,7 +11,7 @@
   const esc = s => U().esc(s);
   const enc = encodeURIComponent;
   const LS = "herdr-fdraft:";
-  const S = {};            // Agent -> { dir, lists, q, hits, open, checkAt }
+  const S = {};            // Agent -> { dir, lists, q, hits, open, checkAt, sel }; sel = Map Pfad -> "file"|"dir" im Auswählmodus
   let busySave = false, searchT = null, draftT = null, posRaf = 0;
 
   const ICON = {
@@ -29,11 +29,19 @@
     more: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg>',
     up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m6 15 6-6 6 6"/></svg>',
     down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>',
+    pdf: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 16.5h4"/></svg>',
+    media: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M10 11.5v6l5-3z"/></svg>',
+    ext: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>',
+    pick: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="17" height="17" rx="3.5"/><path d="m8 12.5 2.8 2.8L16.5 9"/></svg>',
+    box: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="4" y="4" width="16" height="16" rx="4"/></svg>',
+    boxOn: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="4.5" fill="currentColor"/><path d="m7.8 12.4 2.9 2.9 5.6-6" fill="none" stroke="var(--accent-fg)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    dl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg>',
   };
   const CODE_EXT = /\.(m?[jt]sx?|c?js|json5?|py|rb|go|rs|java|kt|swift|c|h|cc|cpp|hpp|cs|php|sh|bash|zsh|fish|ps1|lua|sql|ya?ml|toml|ini|conf|cfg|env|xml|html?|css|scss|less|vue|svelte|astro|dart|ex|exs|erl|hs|ml|scala|r|pl|nix|tf|gradle|lock|dockerfile|makefile)$/i;
   const IMG_EXT = /\.(png|jpe?g|gif|webp|avif|bmp|ico)$/i;
+  const MEDIA_EXT = /\.(mp4|m4v|webm|mov|ogv|mp3|m4a|aac|wav|ogg|oga|opus|flac)$/i;
 
-  const st = id => S[id] || (S[id] = { dir: "", lists: {}, q: "", hits: null, open: null, checkAt: 0 });
+  const st = id => S[id] || (S[id] = { dir: "", lists: {}, q: "", hits: null, open: null, checkAt: 0, sel: null });
   const agentOf = id => U().agent(id);
   const homeOf = a => (a && (a.home || a.cwd)) || "";
   const baseName = p => p.slice(p.lastIndexOf("/") + 1);
@@ -41,13 +49,15 @@
   const fsUrl = (id, op, q) => "/api/agents/" + enc(id) + "/fs/" + op + (q ? "?" + q : "");
   const coarse = () => !!(window.matchMedia && matchMedia("(pointer: coarse)").matches);
   const norm = s => String(s).replace(/\r\n?/g, "\n");
+  // Rohe Datei: zum Ansehen (Prüfsumme im Link, damit eine geänderte Datei neu lädt) oder zum Herunterladen
+  const rawUrl = (id, o, dl) => fsUrl(id, "raw", "path=" + enc(o.path) + (dl ? "&dl=1" : "&h=" + enc((o.view && (o.view.hash || o.view.mtime)) || "")));
   function size(n) {
     if (n < 1024) return T("{n} B", { n });
     if (n < 1024 * 1024) return I18N.num(n / 1024, { maximumFractionDigits: 1 }) + " KB";
     return I18N.num(n / 1024 / 1024, { maximumFractionDigits: 1 }) + " MB";
   }
   // Änderungszeit: kürzlich relativ, sonst Datum
-  const when = ms => (Date.now() - ms < 2 * 86400_000 ? U().ago(ms) : new Date(ms).toLocaleDateString(I18N.locale(), { day: "numeric", month: "short", year: new Date(ms).getFullYear() === new Date().getFullYear() ? undefined : "numeric" }));
+  const when = ms => (Date.now() - ms < 2 * 86400_000 ? U().ago(ms) : new Date(ms).toLocaleDateString(I18N.dtlocale(), { day: "numeric", month: "short", year: new Date(ms).getFullYear() === new Date().getFullYear() ? undefined : "numeric" }));
   const wrapPref = () => { try { const v = localStorage.getItem("herdr-fwrap"); if (v) return v === "1"; } catch (_) {} return coarse(); };
 
   // Ungespeicherte Fassung im Browser, Schlüssel aus Ordner und Pfad (die Fenster-ID eines Agents wechselt beim Neustart)
@@ -220,10 +230,12 @@
     el.dataset.mounted = id; cur = { el, id };
     el.innerHTML = '<div class="fwrap"><div class="fbrowse">' +
         '<div class="fbar"><label class="search fsearch">' + ICON.search + '<input type="search" data-fq placeholder="Datei suchen" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></label>' +
+        '<button type="button" class="iconbtn" data-fselmode title="Auswählen" aria-label="Auswählen">' + ICON.pick + '</button>' +
         '<button type="button" class="iconbtn" data-fnew title="Neue Datei" aria-label="Neue Datei">' + ICON.plus + '</button>' +
         '<button type="button" class="iconbtn" data-freload title="Neu laden" aria-label="Neu laden">' + ICON.reload + '</button></div>' +
         '<nav class="fcrumbs" aria-label="Ordner"></nav>' +
         '<div class="flist" role="list"></div>' +
+        '<div class="fselbar" hidden></div>' +
       '</div><div class="fedit"></div></div>';
     el.querySelector("[data-fq]").value = F.q;
     paint(id, true);
@@ -255,7 +267,7 @@
     });
     return h;
   }
-  function fileIcon(name) { return IMG_EXT.test(name) ? ICON.img : CODE_EXT.test(name) || /^(Dockerfile|Makefile)$/.test(name) ? ICON.code : ICON.file; }
+  function fileIcon(name) { return IMG_EXT.test(name) ? ICON.img : /\.pdf$/i.test(name) ? ICON.pdf : MEDIA_EXT.test(name) ? ICON.media : CODE_EXT.test(name) || /^(Dockerfile|Makefile)$/.test(name) ? ICON.code : ICON.file; }
   function hl(name, q) {
     const i = name.toLowerCase().indexOf(q.toLowerCase().split(/\s+/).filter(Boolean)[0] || "\0");
     if (i < 0 || !q) return esc(name);
@@ -277,9 +289,9 @@
       else if (!r.hits.length) h = '<div class="fempty">' + esc(T("Keine Datei passt zu „{q}“", { q: r.q })) + '</div>';
       else h = r.hits.map(f => {
         const m = marks.files[f];
-        return '<button type="button" class="frow" role="listitem" data-fopen="' + esc(f) + '"' + (f === openPath ? ' aria-current="true"' : "") + '><span class="fic">' + fileIcon(baseName(f)) + '</span>' +
+        return pickWrap(F, f, "file", true) + '<button type="button" class="frow" role="listitem" data-fopen="' + esc(f) + '"' + (f === openPath ? ' aria-current="true"' : "") + '><span class="fic">' + fileIcon(baseName(f)) + '</span>' +
           '<span class="fn"><b data-noi18n>' + hl(baseName(f), r.q) + '</b><small data-noi18n>' + esc(dirName(f) || "./") + '</small></span>' +
-          (m ? '<span class="fgit ' + MARK_CLS[m] + '" title="' + esc(T(MARK_TITLE[m])) + '">' + m + '</span>' : "") + '</button>';
+          (m ? '<span class="fgit ' + MARK_CLS[m] + '" title="' + esc(T(MARK_TITLE[m])) + '">' + m + '</span>' : "") + '</button>' + pickEnd(F);
       }).join("") + (r.truncated ? '<div class="hint fpad">Nur die besten Treffer. Genauer suchen für mehr.</div>' : "");
     } else {
       const l = F.lists[F.dir];
@@ -291,18 +303,83 @@
         h = l.entries.map(e => {
           const p = pre + e.name;
           const dot = e.name.startsWith(".") ? " dim" : "";
-          if (e.outside) return '<div class="frow off' + dot + '" role="listitem"><span class="fic">' + ICON.link + '</span><span class="fn"><b data-noi18n>' + esc(e.name) + '</b><small>Link aus dem Projekt hinaus</small></span></div>';
-          if (e.type === "dir") return '<button type="button" class="frow dir' + dot + '" role="listitem" data-fdir="' + esc(p) + '"><span class="fic">' + ICON.dir + '</span><span class="fn"><b data-noi18n>' + esc(e.name) + '</b>' + (e.link ? '<small>Link</small>' : "") + '</span>' +
-            (marks.dirs[p] ? '<span class="fgit dot" title="' + esc(T("enthält Änderungen")) + '"></span>' : "") + '<span class="fchev">' + ICON.right + '</span></button>';
-          if (e.type !== "file") return '<div class="frow off' + dot + '" role="listitem"><span class="fic">' + ICON.file + '</span><span class="fn"><b data-noi18n>' + esc(e.name) + '</b><small>Keine normale Datei</small></span></div>';
+          if (e.outside) return pickWrap(F, p, "", false) + '<div class="frow off' + dot + '" role="listitem"><span class="fic">' + ICON.link + '</span><span class="fn"><b data-noi18n>' + esc(e.name) + '</b><small>Link aus dem Projekt hinaus</small></span></div>' + pickEnd(F);
+          if (e.type === "dir") return pickWrap(F, p, "dir", true) + '<button type="button" class="frow dir' + dot + '" role="listitem" data-fdir="' + esc(p) + '"><span class="fic">' + ICON.dir + '</span><span class="fn"><b data-noi18n>' + esc(e.name) + '</b>' + (e.link ? '<small>Link</small>' : "") + '</span>' +
+            (marks.dirs[p] ? '<span class="fgit dot" title="' + esc(T("enthält Änderungen")) + '"></span>' : "") + '<span class="fchev">' + ICON.right + '</span></button>' + pickEnd(F);
+          if (e.type !== "file") return pickWrap(F, p, "", false) + '<div class="frow off' + dot + '" role="listitem"><span class="fic">' + ICON.file + '</span><span class="fn"><b data-noi18n>' + esc(e.name) + '</b><small>Keine normale Datei</small></span></div>' + pickEnd(F);
           const m = marks.files[p];
-          return '<button type="button" class="frow' + dot + '" role="listitem" data-fopen="' + esc(p) + '"' + (p === openPath ? ' aria-current="true"' : "") + '><span class="fic">' + fileIcon(e.name) + '</span>' +
+          return pickWrap(F, p, "file", true) + '<button type="button" class="frow' + dot + '" role="listitem" data-fopen="' + esc(p) + '"' + (p === openPath ? ' aria-current="true"' : "") + '><span class="fic">' + fileIcon(e.name) + '</span>' +
             '<span class="fn"><b data-noi18n>' + esc(e.name) + '</b><small data-noi18n>' + esc(size(e.size) + (e.mtime ? " · " + when(e.mtime) : "")) + '</small></span>' +
-            (m ? '<span class="fgit ' + MARK_CLS[m] + '" title="' + esc(T(MARK_TITLE[m])) + '">' + m + '</span>' : "") + '</button>';
+            (m ? '<span class="fgit ' + MARK_CLS[m] + '" title="' + esc(T(MARK_TITLE[m])) + '">' + m + '</span>' : "") + '</button>' + pickEnd(F);
         }).join("") + (l.truncated ? '<div class="hint fpad">Sehr viele Einträge, nicht alle gezeigt. Über die Suche findest du jede Datei.</div>' : "");
       }
     }
     if (list.innerHTML !== h) { const top = list.scrollTop; list.innerHTML = h; list.scrollTop = top; }
+    p.classList.toggle("picking", !!F.sel);
+    paintSelbar(id);
+  }
+
+  // ---------- Auswählen und herunterladen ----------
+  // Im Auswählmodus steht vor jeder Zeile ein Häkchen; Tippen auf eine Datei hakt sie an, Ordner öffnen sich weiter
+  function pickWrap(F, p, type, ok) {
+    if (!F.sel) return "";
+    const on = F.sel.has(p);
+    return '<div class="fsrow' + (on ? " on" : "") + '">' + (ok ? '<button type="button" class="fchk" role="checkbox" aria-checked="' + on + '" data-fsel="' + esc(p) + '" data-ftype="' + type + '" aria-label="' + esc(T("{datei} auswählen", { datei: baseName(p) })) + '" data-noi18n>' + (on ? ICON.boxOn : ICON.box) + '</button>' : '<span class="fchk"></span>');
+  }
+  const pickEnd = F => (F.sel ? "</div>" : "");
+  // Was gerade in der Liste steht und sich auswählen lässt
+  function visible(id) {
+    const F = st(id);
+    if (F.q.trim()) return F.hits && F.hits.hits ? F.hits.hits.map(f => [f, "file"]) : [];
+    const l = F.lists[F.dir], pre = F.dir ? F.dir + "/" : "";
+    return l && l.entries ? l.entries.filter(e => !e.outside && (e.type === "dir" || e.type === "file")).map(e => [pre + e.name, e.type]) : [];
+  }
+  function paintSelbar(id) {
+    const p = pane(id); if (!p) return;
+    const F = st(id), bar = p.querySelector(".fselbar"); if (!bar) return;
+    bar.hidden = !F.sel;
+    if (!F.sel) { if (bar.innerHTML) bar.innerHTML = ""; return; }
+    const n = F.sel.size, vis = visible(id), all = vis.length && vis.every(([f]) => F.sel.has(f));
+    const h = '<span class="fseln" data-noi18n>' + esc(n ? I18N.pl(n, "{n} ausgewählt", "{n} ausgewählt") : T("Nichts ausgewählt")) + '</span>' +
+      (vis.length ? '<button type="button" class="btn ghost" data-fselall>' + esc(T(all ? "Keine" : "Alle")) + '</button>' : "") +
+      '<button type="button" class="btn primary" data-fseldl' + (n && !busyZip ? "" : " disabled") + '>' + ICON.dl + '<span>' + esc(T(busyZip ? "Packe …" : "Herunterladen")) + '</span></button>' +
+      '<button type="button" class="iconbtn" data-fselmode title="' + esc(T("Auswahl beenden")) + '" aria-label="' + esc(T("Auswahl beenden")) + '">' + ICON.close + '</button>';
+    if (bar.innerHTML !== h) bar.innerHTML = h;
+  }
+  function togglePick(id, path, type) {
+    const F = st(id); if (!F.sel) return;
+    if (F.sel.has(path)) F.sel.delete(path); else F.sel.set(path, type);
+    paintList(id);
+  }
+  function pickAll(id) {
+    const F = st(id); if (!F.sel) return;
+    const vis = visible(id), all = vis.every(([f]) => F.sel.has(f));
+    for (const [f, t] of vis) { if (all) F.sel.delete(f); else F.sel.set(f, t); }
+    paintList(id);
+  }
+  function clickLink(href, name) {
+    const a = document.createElement("a");
+    a.href = href; if (name) a.download = name; a.rel = "noopener";
+    document.body.appendChild(a); a.click(); a.remove();
+  }
+  let busyZip = false;
+  // Eine einzelne Datei kommt direkt, sonst holt die App einen ZIP-Link (der Server prüft die Auswahl vorher)
+  async function downloadPicked(id) {
+    const F = st(id); if (!F.sel || !F.sel.size || busyZip) return;
+    const list = [...F.sel.entries()];
+    if (list.length === 1 && list[0][1] === "file") { clickLink(rawUrl(id, { path: list[0][0] }, true), baseName(list[0][0])); return; }
+    busyZip = true; paintSelbar(id);
+    try {
+      const r = await U().API.post(fsUrl(id, "zip"), { paths: list.map(x => x[0]) });
+      clickLink(r.url);
+      U().toast(T("ZIP mit {n} wird geladen", { n: I18N.pl(r.files, "einer Datei", "{n} Dateien") }));
+    } catch (e) { U().toast(e.message || "ZIP ging nicht"); }
+    finally { busyZip = false; paintSelbar(id); }
+  }
+  function setPicking(id, on) {
+    const F = st(id);
+    F.sel = on ? new Map() : null;
+    paintList(id);
   }
 
   function noteHTML(o) {
@@ -341,11 +418,18 @@
       fe.innerHTML = head + '<span class="fgrow"></span></div>' + (o.error ? '<div class="hint fpad" data-noi18n>' + esc(T(o.error)) + '</div>' : '<div class="loading">Lade …</div>');
       return;
     }
-    const v = o.view, text = v.text != null;
+    const v = o.view, text = v.text != null, kind = v.kind || (v.image ? "image" : "");
+    const src = esc(rawUrl(id, o)), dl = esc(rawUrl(id, o, true));
+    // Öffnen im eigenen Tab (dort zeigt auch ein Handy ohne eingebettete PDF-Anzeige die Datei) und Herunterladen
+    const acts = (open) => '<div class="facts">' + (open ? '<a class="btn" href="' + src + '" target="_blank" rel="noopener">' + ICON.ext + '<span>' + esc(T("Im neuen Tab öffnen")) + '</span></a>' : "") +
+      '<a class="btn" href="' + dl + '" download="' + esc(name) + '">' + ICON.dl + '<span>' + esc(T("Herunterladen")) + '</span></a><small data-noi18n>' + esc(size(v.size)) + '</small></div>';
     let body;
-    if (v.image) body = '<div class="fimg"><img alt="' + esc(name) + '" src="' + esc(fsUrl(id, "raw", "path=" + enc(o.path) + "&h=" + enc(v.hash || v.mtime))) + '"><small data-noi18n>' + esc(size(v.size)) + '</small></div>';
-    else if (v.tooLarge) body = '<div class="fplace">' + ICON.file + '<b>Zu groß zum Bearbeiten</b><span>' + esc(T("{größe}, bearbeiten geht bis 2 MB.", { "größe": size(v.size) })) + '</span></div>';
-    else if (!text) body = '<div class="fplace">' + ICON.file + '<b>Binärdatei</b><span>' + esc(T("{größe}, kein Text in UTF-8. Ansehen und bearbeiten geht hier nicht.", { "größe": size(v.size) })) + '</span></div>';
+    if (kind === "image") body = '<div class="fimg"><img alt="' + esc(name) + '" src="' + src + '"><small data-noi18n>' + esc(size(v.size)) + '</small></div>';
+    else if (kind === "pdf") body = '<div class="fview fpdf"><iframe src="' + src + '" title="' + esc(name) + '" data-noi18n></iframe></div>' + acts(true);
+    else if (kind === "video") body = '<div class="fview fmedia"><video src="' + src + '" controls playsinline preload="metadata"></video></div>' + acts(false);
+    else if (kind === "audio") body = '<div class="fview fmedia"><audio src="' + src + '" controls preload="metadata"></audio></div>' + acts(false);
+    else if (v.tooLarge) body = '<div class="fplace">' + ICON.file + '<b>Zu groß zum Bearbeiten</b><span>' + esc(T("{größe}, bearbeiten geht bis 2 MB.", { "größe": size(v.size) })) + '</span></div>' + acts(false);
+    else if (!text) body = '<div class="fplace">' + ICON.file + '<b>Binärdatei</b><span>' + esc(T("{größe}, kein Text in UTF-8. Bearbeiten geht hier nicht.", { "größe": size(v.size) })) + '</span></div>' + acts(false);
     else body = '<div class="fbody' + (o.wrap ? " wrap" : "") + '"><pre class="fgutter" aria-hidden="true"></pre>' +
         '<textarea class="fcode" data-fcode spellcheck="false" autocapitalize="off" autocomplete="off" autocorrect="off" wrap="' + (o.wrap ? "soft" : "off") + '"' + (v.writable ? "" : " readonly") + ' aria-label="' + esc(T("Inhalt von {datei}", { datei: name })) + '"></textarea></div>';
     fe.innerHTML = head +
@@ -530,10 +614,13 @@
       ...(text ? [{ l: o.wrap ? "Zeilen nicht umbrechen" : "Lange Zeilen umbrechen", act: () => setWrap(id, !o.wrap) }] : []),
       { l: "Im Chat ansprechen", act: () => U().comment(o.path) },
       { l: "Pfad kopieren", act: () => U().copy(o.path, "Pfad kopiert") },
+      ...(o.view ? [{ l: "Herunterladen", act: () => download(id, o) }] : []),
       ...(text ? [{ l: o.dirty ? "Neu laden, Änderungen verwerfen" : "Neu laden", kind: o.dirty ? "danger" : undefined, act: () => { draftDrop(id, o.path); openFile(id, o.path, true); } }] : []),
       { l: "Schließen", act: () => closeFile(id) },
       { l: "Abbrechen" }]);
   }
+
+  const download = (id, o) => clickLink(rawUrl(id, o, true), baseName(o.path));
 
   function newFileSheet(id) {
     const F = st(id), pre = F.dir ? F.dir + "/" : "";
@@ -560,6 +647,11 @@
     if (t.hasAttribute("data-fnew-ok")) { newFileOk(id); return true; }
     if (!cur.el.contains(t)) return false;
     const F = st(id);
+    if (t.hasAttribute("data-fselmode")) { setPicking(id, !F.sel); return true; }
+    if (t.dataset.fsel != null) { togglePick(id, t.dataset.fsel, t.dataset.ftype); return true; }
+    if (t.hasAttribute("data-fselall")) { pickAll(id); return true; }
+    if (t.hasAttribute("data-fseldl")) { downloadPicked(id); return true; }
+    if (F.sel && t.dataset.fopen != null && t.closest(".flist")) { togglePick(id, t.dataset.fopen, "file"); return true; }
     if (t.dataset.fdir != null && t.closest(".fpane")) { F.dir = t.dataset.fdir; F.q = ""; F.hits = null; const q = cur.el.querySelector("[data-fq]"); if (q) q.value = ""; cur.el.querySelector(".flist").scrollTop = 0; loadList(id, F.dir, !!F.lists[F.dir]); paintList(id); return true; }
     if (t.dataset.fopen != null) { openFile(id, t.dataset.fopen); return true; }
     if (t.hasAttribute("data-fnew")) { newFileSheet(id); return true; }

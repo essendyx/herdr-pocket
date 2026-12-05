@@ -6,7 +6,7 @@
   const $ = s => document.querySelector(s);
   let data = null, loading = false;
   // Kurznamen der Wochentage aus der Sprache der App (2. Januar 2023 war ein Montag)
-  const DAYS = () => [1, 2, 3, 4, 5, 6, 0].map(d => [d, new Date(2023, 0, 1 + (d || 7)).toLocaleDateString(I18N.locale(), { weekday: "short" }).replace(/\.$/, "")]);
+  const DAYS = () => [1, 2, 3, 4, 5, 6, 0].map(d => [d, new Date(2023, 0, 1 + (d || 7)).toLocaleDateString(I18N.dtlocale(), { weekday: "short" }).replace(/\.$/, "")]);
   // Agents, die Aufträge ausführen können (wie JOB_ENGINES im Server), soweit eingerichtet
   const ENGINES = ["claude", "codex", "opencode"];
   const engines = () => ENGINES.filter(k => (F().kinds || ["claude"]).includes(k));
@@ -19,12 +19,12 @@
   }
   const when = ts => {
     if (!ts) return "";
-    const d = new Date(ts), now = new Date(), tm = d.toLocaleTimeString(I18N.locale(), { hour: "2-digit", minute: "2-digit" });
+    const d = new Date(ts), now = new Date(), tm = d.toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" });
     const day = new Date(d).setHours(0, 0, 0, 0), today = new Date(now).setHours(0, 0, 0, 0);
     if (day === today) return I18N.t("heute {zeit}", { zeit: tm });
     if (day === today + 86400_000) return I18N.t("morgen {zeit}", { zeit: tm });
     if (day === today - 86400_000) return I18N.t("gestern {zeit}", { zeit: tm });
-    return d.toLocaleDateString(I18N.locale(), { weekday: "short", day: "numeric", month: "numeric" }) + " " + tm;
+    return d.toLocaleDateString(I18N.dtlocale(), { weekday: "short", day: "numeric", month: "numeric" }) + " " + tm;
   };
   const dur = ms => ms < 60_000 ? I18N.t("{n} s", { n: Math.round(ms / 1000) }) : I18N.t("{n} min", { n: Math.round(ms / 60_000) });
   const home = p => String(p || "").replace(/^\/home\/[^/]+/, "~");
@@ -32,7 +32,7 @@
   function card(j) {
     const esc = U().esc;
     const last = j.last;
-    const state = j.running ? '<span class="jstate run" data-noi18n>' + esc(I18N.t("läuft seit {zeit}", { zeit: new Date(j.running).toLocaleTimeString(I18N.locale(), { hour: "2-digit", minute: "2-digit" }) })) + '</span>'
+    const state = j.running ? '<span class="jstate run" data-noi18n>' + esc(I18N.t("läuft seit {zeit}", { zeit: new Date(j.running).toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) })) + '</span>'
       : last ? '<span class="jstate ' + (last.ok ? "ok" : "err") + '" data-noi18n>' + esc((last.ok ? "✓" : "⚠") + " " + when(last.at) + " · " + dur(last.ms) + (last.cost ? " · " + U().usd(last.cost) : "") + (last.silent ? " · " + I18N.t("still") : "")) + '</span>' : '<span class="jstate">noch nie gelaufen</span>';
     const tg = j.tgChat && data.tgGroups ? (data.tgGroups.find(g => g.id === j.tgChat) || {}).title || j.tgChat : "";
     const to = [j.telegram ? "Telegram" + (tg ? " (" + tg + ")" : "") : "", j.email ? I18N.t("Mail an {an}", { an: j.email }) : ""].filter(Boolean).join(", ");

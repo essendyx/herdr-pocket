@@ -16,7 +16,7 @@
 
 # Antworten in install.conf: nur diese Schlüssel, nie als Shell-Code ausgeführt (die Datei liegt im Heimatordner,
 # den die Agents im Container schreiben können). Dieselbe Liste steht in docker/pocket-setup.sh.
-CONF_KEYS="AG_CLAUDE AG_CODEX AG_OPENCODE LOCAL_MODEL ACCESS LOGIN PROJECTS PORT HOST ORIGIN PREVIEW ZONE CF_TEAM CF_EMAIL BROWSER VOICE TELEGRAM MAIL ANSWERS TIPS AGENT_TIPS USAGE GH SEARCH AI_BASE AI_MODEL SMTP_HOST SMTP_PORT SMTP_FROM SMTP_USER"
+CONF_KEYS="AG_CLAUDE AG_CODEX AG_OPENCODE LOCAL_MODEL ACCESS LOGIN PROJECTS PORT HOST ORIGIN PREVIEW ZONE CF_TEAM CF_EMAIL BROWSER VOICE TELEGRAM MAIL ANSWERS TIPS AGENT_TIPS USAGE GH SEARCH AI_BASE AI_MODEL SMTP_HOST SMTP_PORT SMTP_FROM SMTP_USER BROWSER_MEM"
 CONF_BAD=()
 
 # Wert aus install.conf lesen wie die Shell, aber ohne sie: 'a'\''b', a\ b, '' und einfache Zeichen; alles andere ist ungültig
@@ -46,6 +46,7 @@ conf_valid() { # conf_valid SCHLÜSSEL wert
     ACCESS) case "$2" in cloudflare|vpn|lokal|'') return 0 ;; esac; return 1 ;;
     LOGIN) case "$2" in passwort|access|keine|'') return 0 ;; esac; return 1 ;;
     PORT|SMTP_PORT) case "$2" in *[!0-9]*) return 1 ;; esac; return 0 ;;
+    BROWSER_MEM) case "$2" in '') return 0 ;; *[!0-9]*) return 1 ;; esac; [ "${#2}" -le 6 ] && [ "$((10#$2))" -ge 256 ] ;;
     *) case "$2" in *[[:cntrl:]]*) return 1 ;; esac; return 0 ;;
   esac
 }
@@ -87,6 +88,18 @@ port_busy() {
 }
 
 # Adresse im Browser wie server/config.ts sie verlangt; HOST als IPv4-Adresse oder Name (IPv6 bräuchte eckige Klammern in URLs)
+# Speichergrenze des Browser-Containers in MB: eigener Wert (BROWSER_MEM in install.conf) oder 40 % des RAM,
+# mindestens 1024, höchstens 4096. Ohne Grenze darf Chrome mit vielen offenen Tabs eine kleine VM ganz belegen.
+browser_mem() { # browser_mem [eigener Wert in MB]; liest MEMINFO (Standard /proc/meminfo)
+  local kb mb
+  if [ -n "${1:-}" ]; then printf '%s' "$((10#$1))"; return; fi
+  kb=$(sed -n 's/^MemTotal:[[:space:]]*\([0-9]\{1,12\}\) kB$/\1/p' "${MEMINFO:-/proc/meminfo}" 2>/dev/null | head -1)
+  [ -n "$kb" ] || { printf 4096; return; }
+  mb=$((kb * 40 / 100 / 1024))
+  [ "$mb" -lt 1024 ] && mb=1024
+  [ "$mb" -gt 4096 ] && mb=4096
+  printf '%s' "$mb"
+}
 valid_origin() { [[ "$1" =~ ^https?://[^/[:space:]]+$ ]]; }
 # Eigene Adresse für die Vorschau der Dev-Server: leer oder eine Adresse mit anderem Hostnamen als die App
 valid_preview() {
@@ -637,6 +650,7 @@ ENV_OLD=$(cat "$D/.env" "$D/app.env" 2>/dev/null || true)
   echo "BROWSER_DIR=$BROWSER_DIR"
   echo "BROWSER_ORIGIN=$ORIGIN"
   echo "BROWSER_PORT=$BPORT"
+  echo "BROWSER_MEM=$(browser_mem "${BROWSER_MEM:-}")m"
   echo "CDP_PORT=$CPORT"
   echo "TZ=$(detect_tz)"
   if [ -n "$SRCDIR" ]; then echo "POCKET_SRC=$SRCDIR"; fi

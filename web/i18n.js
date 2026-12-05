@@ -46,6 +46,12 @@
   }
   // Für Code: t("Noch {n} Minuten", { n: 5 }). Zahlen in den Platzhaltern werden nach der Sprache formatiert.
   const loc = () => (lang === "de" ? "de-DE" : "en-US");
+  // Zeitformat je Gerät: "12" oder "24" erzwingt die Stundenzählung, sonst gilt die der Sprache (de 24h, en 12h)
+  const CKEY = "herdr-clock";
+  let clock = "";
+  try { clock = localStorage.getItem(CKEY) || ""; } catch (_) {}
+  if (clock !== "12" && clock !== "24") clock = "";
+  const dtloc = () => loc() + (clock === "12" ? "-u-hc-h12" : clock === "24" ? "-u-hc-h23" : "");
   const nf = {};
   function num(x, opts) {
     const k = JSON.stringify(opts || {});
@@ -118,5 +124,6 @@
   }
 
   function set(l) { try { localStorage.setItem(KEY, l === "de" ? "de" : "en"); } catch (_) {} location.reload(); }
-  window.I18N = { t, tr, pl, num, apply, set, get lang() { return lang; }, locale: loc };
+  function setClock(c) { try { if (c === "12" || c === "24") localStorage.setItem(CKEY, c); else localStorage.removeItem(CKEY); } catch (_) {} location.reload(); }
+  window.I18N = { t, tr, pl, num, apply, set, setClock, get lang() { return lang; }, get clock() { return clock; }, locale: loc, dtlocale: dtloc };
 })();
