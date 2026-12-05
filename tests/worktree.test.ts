@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, writeFileSync, rmSync, existsSync, mkdirSync, readFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { addWorktree, dropWorktree, baseRef, copyIncluded, checkSaved, removeWorktree, WorktreeError } from "../server/worktree.ts";
+import { addWorktree, dropWorktree, baseRef, copyIncluded, checkSaved, removeWorktree, forgetWorktree, WorktreeError } from "../server/worktree.ts";
 import type { Exec } from "../server/git.ts";
 
 const realExec: Exec = async (cmd, o = {}) => {
@@ -177,7 +177,7 @@ test("copyIncluded überschreibt nichts", async () => {
 
 async function savedSetup() {
   const s = await withOrigin();
-  writeFileSync(join(s.repo, ".gitignore"), ".env*\nnode_modules/\n");
+  writeFileSync(join(s.repo, ".gitignore"), ".env*\nnode_modules/\ndist/\n__pycache__/\n*.pyc\ndocs/superpowers/\nsecrets/\n*.log\n");
   await s.g("add", "."); await s.g("commit", "-q", "-m", "ignore"); await s.g("push", "-q", "origin", "main");
   const wt = await addWorktree(realExec, s.repo, s.root, "agent/s");
   return { ...s, wt };
@@ -195,11 +195,25 @@ test("checkSaved: geänderte Datei", async () => {
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test("checkSaved: nur ignorierte Dateien", async () => {
+const put = (dir: string, ...files: string[]) => { for (const f of files) { mkdirSync(join(dir, f, ".."), { recursive: true }); writeFileSync(join(dir, f), "x"); } };
+
+test("checkSaved: nur kopierte .env und Abhängigkeits- und Build-Ordner sind gesichert", async () => {
+  const { root, wt, repo } = await savedSetup();
+  try {
+    writeFileSync(join(repo, ".worktreeinclude"), "secrets/\n");
+    put(wt.dir, ".env", "node_modules/i.js", "web/node_modules/x/i.js", "dist/app.js", "pkg/__pycache__/m.cpython-312.pyc", "pkg/m.pyc", "secrets/key.txt");
+    expect(await checkSaved(ghExec("[]"), wt.dir, wt.branch)).toEqual({ saved: true, ownCommits: 0, reason: null });
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("checkSaved: ignorierte Datei des Agents (z. B. eine Spec unter docs/superpowers/) ist nicht gesichert", async () => {
   const { root, wt } = await savedSetup();
   try {
-    writeFileSync(join(wt.dir, ".env"), "x"); mkdirSync(join(wt.dir, "node_modules")); writeFileSync(join(wt.dir, "node_modules/i.js"), "x");
-    expect(await checkSaved(ghExec("[]"), wt.dir, wt.branch)).toEqual({ saved: true, ownCommits: 0, reason: null });
+    put(wt.dir, ".env", "node_modules/i.js", "docs/superpowers/specs/x.md");
+    expect(await checkSaved(ghExec("[]"), wt.dir, wt.branch)).toEqual({ saved: false, ownCommits: 0, reason: "1 ignorierte Datei nicht gesichert" });
+    // secrets/ steht hier nicht in .worktreeinclude, zählt also; dazu eine ignorierte Datei direkt im Ordner
+    put(wt.dir, "secrets/key.txt", "lauf.log");
+    expect((await checkSaved(ghExec("[]"), wt.dir, wt.branch)).reason).toBe("3 ignorierte Dateien nicht gesichert");
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -238,6 +252,78 @@ test("checkSaved: nach dem Merge weiter committet", async () => {
   try {
     await commitIn(wt.dir); const alt = await sha(wt.dir); await commitIn(wt.dir);
     expect((await checkSaved(ghExec(JSON.stringify([{ headRefOid: alt }])), wt.dir, wt.branch)).saved).toBe(false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("checkSaved: Agent wechselt den Branch, der App-Branch hat ungepushte Commits: nicht gesichert, Branch bleibt", async () => {
+  const { root, repo, g, wt } = await savedSetup();
+  try {
+    await commitIn(wt.dir);
+    await gitIn(wt.dir, "switch", "-q", "-c", "next", "origin/main");
+    expect(await checkSaved(ghExec("[]"), wt.dir, wt.branch)).toEqual({ saved: false, ownCommits: 1, reason: "1 Commit nicht gepusht" });
+    // Auch wenn removeWorktree mit 0 eigenen Commits gerufen wird: der Branch trägt Arbeit und bleibt
+    await removeWorktree(realExec, repo, wt, 0);
+    expect(existsSync(wt.dir)).toBe(false);
+    expect((await g("show-ref", "--verify", "--quiet", "refs/heads/" + wt.branch)).code).toBe(0);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("checkSaved: Agent wechselt den Branch, der App-Branch ist gepusht: gesichert", async () => {
+  const { root, wt } = await savedSetup();
+  try {
+    await commitIn(wt.dir, 2); await gitIn(wt.dir, "push", "-q", "-u", "origin", wt.branch);
+    await gitIn(wt.dir, "switch", "-q", "-c", "next", "origin/main");
+    expect((await checkSaved(ghExec("[]"), wt.dir, wt.branch)).saved).toBe(true);
+    // Danach doch noch ein Commit auf dem App-Branch (z. B. über den Hauptordner): nicht mehr gesichert
+    await gitIn(wt.dir, "switch", "-q", wt.branch); await commitIn(wt.dir); await gitIn(wt.dir, "switch", "-q", "next");
+    expect((await checkSaved(ghExec("[]"), wt.dir, wt.branch)).reason).toBe("3 Commits nicht gepusht");
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("checkSaved: squash-gemergter eigener Branch des Agents, gh fragt nach dem ausgecheckten Branch", async () => {
+  const { root, wt } = await savedSetup();
+  try {
+    await gitIn(wt.dir, "switch", "-q", "-c", "fix-x");
+    await commitIn(wt.dir); await gitIn(wt.dir, "push", "-q", "-u", "origin", "fix-x");
+    await gitIn(wt.dir, "push", "-q", "origin", "--delete", "fix-x");
+    const head = await sha(wt.dir);
+    const asked: string[] = [];
+    const ex: Exec = async (cmd, o) => {
+      if (cmd[0] !== "gh") return realExec(cmd, o);
+      const h = cmd[cmd.indexOf("--head") + 1]; asked.push(h);
+      return { code: 0, out: h === "fix-x" ? JSON.stringify([{ headRefOid: head }]) : "[]", err: "" };
+    };
+    expect((await checkSaved(ex, wt.dir, wt.branch)).saved).toBe(true);
+    expect(asked).toContain("fix-x");
+    // Weiter committet: der gemergte Stand ist nicht mehr HEAD
+    await commitIn(wt.dir);
+    expect((await checkSaved(ex, wt.dir, wt.branch)).saved).toBe(false);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("removeWorktree: von der App angelegter Branch mit eigenen Commits bleibt trotz ownCommits 0", async () => {
+  const { root, repo, g, wt } = await savedSetup();
+  try {
+    await commitIn(wt.dir);
+    await removeWorktree(realExec, repo, wt, 0);
+    expect((await g("show-ref", "--verify", "--quiet", "refs/heads/" + wt.branch)).code).toBe(0);
+  } finally { rmSync(root, { recursive: true, force: true }); }
+});
+
+test("forgetWorktree: vergisst nur den eigenen fehlenden Worktree, andere verwaiste bleiben", async () => {
+  const { root, repo, g } = await setup();
+  try {
+    const a = await addWorktree(realExec, repo, root, "agent/a");
+    const other = join(root, "fremd");
+    await g("worktree", "add", "-q", "-b", "fremd", other);
+    rmSync(a.dir, { recursive: true, force: true }); rmSync(other, { recursive: true, force: true });
+    expect(await forgetWorktree(realExec, repo, a.dir)).toBeNull();
+    const list = (await g("worktree", "list", "--porcelain")).out;
+    expect(list).not.toContain(a.dir);
+    expect(list).toContain(other);
+    // Nichts mehr zu tun ist kein Fehler; der Branch ist wieder frei
+    expect(await forgetWorktree(realExec, repo, a.dir)).toBeNull();
+    expect((await addWorktree(realExec, repo, root, "agent/a")).created).toBe(false);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

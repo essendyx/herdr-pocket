@@ -47,7 +47,7 @@ import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Setti
 import { call } from "./herdr.ts";
 import { browserHealth, subPath, proxyHttp, isUpgrade, protocolsOf, targetUrl, openBridge, type Bridge } from "./browser.ts";
 import { PushHub, setupVapid, shouldNotify, pushPayload as basePayload, waitingCount } from "./push.ts";
-import { addWorktree, dropWorktree, copyIncluded, checkSaved, removeWorktree, WorktreeError } from "./worktree.ts";
+import { addWorktree, dropWorktree, copyIncluded, checkSaved, removeWorktree, forgetWorktree, WorktreeError } from "./worktree.ts";
 import { ownerOf, mainOf, usedDirs, markFree, sweep, prune, costsByMain, type WtEntry } from "./wtstore.ts";
 import { handoffCommand } from "./handoff.ts";
 import { listDir, searchFiles, readFile, rawFile, rawHeaders, parseRange, saveFile, rootOf, dropFileCache, FileError } from "./files.ts";
@@ -724,9 +724,11 @@ setTimeout(sweepIdle, 60_000);
 // App-Worktrees aufräumen: belegt ist ein Worktree durch Agents, Shells, Schläfer und offene Rückgängig-Token darin.
 // Ist er UNDO_MS lang frei und alles gesichert (checkSaved), wird er entfernt, sonst bleibt er mit Grund stehen.
 const wtGit = (dir: string, ...a: string[]) => exec(["git", "-C", dir, ...SAFE, ...a], { timeoutMs: 30_000, env: { GIT_TERMINAL_PROMPT: "0" } });
-async function wtPrune(main: string) {
-  const r = await wtGit(main, "worktree", "prune");
-  if (r.code !== 0) console.error("Worktree aufräumen: git worktree prune in " + main + ":", r.err.trim().slice(0, 300));
+// Von Hand gelöschter Ordner: nur diesen einen Worktree bei git austragen (sonst bleibt sein Branch belegt).
+// Kein git worktree prune, das träfe auch fremde verwaiste Worktrees des Repos.
+async function wtForget(e: WtEntry) {
+  const err = await forgetWorktree(exec, e.main, e.dir);
+  if (err) console.error("Worktree aufräumen: " + e.dir + ":", err);
 }
 function wtUsed(): Set<string> {
   const s = poller.snapshot, now = Date.now();
@@ -749,7 +751,7 @@ async function tidyWorktrees() {
     for (const e of wts) {
       if (e.removedAt || existsSync(e.dir)) continue;
       e.removedAt = now; e.blocked = null; changed = true;
-      if (existsSync(e.main)) await wtPrune(e.main);
+      if (existsSync(e.main)) await wtForget(e);
     }
     changed = markFree(wts, wtUsed(), now) || changed;
     const retaken = new Set<WtEntry>();
@@ -795,7 +797,7 @@ async function ensureWorktree(raw: string): Promise<string> {
     p = (async () => {
       const has = async (ref: string) => (await wtGit(e.main, "show-ref", "--verify", "--quiet", ref)).code === 0;
       if (!(await has("refs/heads/" + e.branch)) && !(await has("refs/remotes/origin/" + e.branch))) throw new ActionError(410, "Der Worktree und sein Branch sind schon aufgeräumt");
-      await wtPrune(e.main); // von Hand gelöschter Ordner: git hält ihn sonst noch für belegt
+      await wtForget(e); // von Hand gelöschter Ordner: git hält ihn sonst noch für belegt
       const wt = await addWorktree(exec, e.main, projectsReal(), e.branch);
       await copyIncluded(exec, e.main, wt.dir).catch(() => []);
       Object.assign(e, { name: wt.name, dir: wt.dir, removedAt: null, freeSince: null, blocked: null, checkedAt: 0 });
@@ -1063,7 +1065,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (existsSync(e.dir)) {
       const rm = await wtGit(e.main, "worktree", "remove", "--force", e.dir);
       if (rm.code !== 0) return fail(500, "Worktree ließ sich nicht entfernen: " + rm.err.trim().split("\n").slice(-2).join(" ").slice(0, 300));
-    } else await wtPrune(e.main);
+    } else await wtForget(e);
     e.removedAt = Date.now(); e.blocked = null;
     saveWts(); scheduleState();
     return json({ ok: true });

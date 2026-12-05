@@ -4620,6 +4620,37 @@ test("Startdialog: belegtes Projekt hat eigenen Worktree vorausgewählt", async 
   }, { agents: [WT_AGENT], sleeping: [{ sessionId: "s9", project: "smarthome", cwd: "/home/alex/src/smarthome", title: "Schläft", kind: "claude", sleptAt: Date.now(), lastActive: Date.now() }] });
 });
 
+test("Startdialog: Projektordner mit Schrägstrich am Ende, belegtes Projekt hat trotzdem eigenen Worktree vorausgewählt", async () => {
+  PROJ = { root: "/home/alex/src/", shown: "~/src/", projects: ["idlegame", "smarthome"], repos: ["idlegame", "smarthome"] };
+  try {
+    await withWt(async () => {
+      const w = await boot(); const d = w.document;
+      await openProject(w, "/home/alex/src/smarthome");
+      (d.querySelector("[data-new]") as any).click();
+      await tick(150);
+      expect((d.getElementById("np") as any).value).toBe("smarthome");
+      expect(d.querySelector("[data-wt]")!.getAttribute("aria-checked")).toBe("true");
+      expect((d.getElementById("wtWith") as any).hidden).toBe(false);
+      await w.happyDOM.abort(); w.close();
+    });
+  } finally { PROJ = null; }
+});
+
+test("Englisch: Grund „ignorierte Dateien nicht gesichert“ beim übrigen Worktree übersetzt", async () => {
+  LANG = "en";
+  try {
+    const worktrees = [{ name: "smarthome-ign", main: "/home/alex/src/smarthome", branch: "agent/ign", blocked: "2 ignorierte Dateien nicht gesichert" },
+      { name: "smarthome-ein", main: "/home/alex/src/smarthome", branch: "agent/ein", blocked: "1 ignorierte Datei nicht gesichert" }];
+    await withWt(async () => {
+      const w = await boot(); const d = w.document;
+      await openProject(w, "/home/alex/src/smarthome");
+      const rows = [...d.querySelectorAll(".wtleft .wtwhy")].map((x: any) => x.textContent);
+      expect(rows).toEqual(["2 ignored files not saved", "1 ignored file not saved"]);
+      await w.happyDOM.abort(); w.close();
+    }, { worktrees });
+  } finally { LANG = "de"; }
+});
+
 test("Startdialog: freies Projekt (idlegame ohne Agent im Hauptordner) startet ohne Worktree", async () => {
   await withWt(async () => {
     const w = await boot(); const d = w.document;

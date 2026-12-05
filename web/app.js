@@ -369,9 +369,10 @@
 
   // Übrig gebliebener App-Worktree: nicht aufgeräumt, weil darin noch ungesicherte Arbeit liegt (Grund vom Server)
   const wtReason = s => {
-    const m = /^(\d+) (Datei|Dateien|Commit|Commits) /.exec(s || "");
+    const m = /^(\d+) (ignorierte )?(Datei|Dateien|Commit|Commits) /.exec(s || "");
     if (!m) return T(s || "");
-    return m[2].startsWith("Datei") ? PL(+m[1], "{n} Datei geändert", "{n} Dateien geändert") : PL(+m[1], "{n} Commit nicht gepusht", "{n} Commits nicht gepusht");
+    if (m[2]) return PL(+m[1], "{n} ignorierte Datei nicht gesichert", "{n} ignorierte Dateien nicht gesichert");
+    return m[3].startsWith("Datei") ? PL(+m[1], "{n} Datei geändert", "{n} Dateien geändert") : PL(+m[1], "{n} Commit nicht gepusht", "{n} Commits nicht gepusht");
   };
   function wtLeftHTML(x) {
     return '<div class="shell wtleft"><div class="shell-main"><span class="sh-ic">' + TERM_SVG + '</span><span class="sh-t"><b>Worktree <span data-noi18n>' + esc(x.branch) + '</span></b>' +
@@ -2427,7 +2428,8 @@
   }
   // repos: Projekte mit Git (nur dort gibt es Worktrees), projRootAbs: Projektordner als voller Pfad für die Belegt-Prüfung
   let projects = [], repos = [], projRoot = "~/src", projRootAbs = "", newKind = null;
-  const setProjects = r => { projects = r.projects || []; repos = r.repos || []; projRoot = r.shown || r.root || projRoot; projRootAbs = r.root || projRootAbs; };
+  // Ohne Schrägstrich am Ende (HERDR_APP_PROJECTS darf auf "/" enden), sonst passte "root//projekt" zu keinem Agent
+  const setProjects = r => { projects = r.projects || []; repos = r.repos || []; projRoot = r.shown || r.root || projRoot; projRootAbs = (r.root || projRootAbs).replace(/\/+$/, ""); };
   // Katalog geladen: offene Wähler neu zeichnen
   mcHooks.push(() => { const b = $("#engCfg"); if (b && newKind && newKind !== "claude" && newKind !== "shell") b.innerHTML = pickFields("new", newKind, draft.eng[newKind]); });
   mcHooks.push(() => { if (state.tab === "agent" || state.agent) renderMain(); });

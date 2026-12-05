@@ -1722,5 +1722,7 @@ window.I18N_EN = {
 "Worktree gelöscht": "Worktree deleted",
 "Prüfung fehlgeschlagen": "Check failed",
 "{n} Commit nicht gepusht": "{n} commit not pushed",
-"{n} Commits nicht gepusht": "{n} commits not pushed"
+"{n} Commits nicht gepusht": "{n} commits not pushed",
+"{n} ignorierte Datei nicht gesichert": "{n} ignored file not saved",
+"{n} ignorierte Dateien nicht gesichert": "{n} ignored files not saved"
 };
