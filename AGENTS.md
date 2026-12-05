@@ -32,3 +32,10 @@ Ausnahmen:
 PRs, die nicht du in dieser Sitzung angelegt hast (Forks, andere Autoren), bekommen **nie** Auto-Merge und werden **nie**
 von einem Agent gemergt. Prüfen ja: Code lesen, auf Sicherheit achten (der Code läuft mit den Anmeldungen des Nutzers),
 gern lokal testen, dann dem Nutzer eine Bewertung mit Empfehlung geben. Mergen entscheidet der Nutzer.
+
+## Datenformat des Zustandsordners
+
+Die App kann auf ältere Releases zurückspringen. Speichert eine Änderung Daten so, dass eine ältere Version sie falsch
+liest oder nicht mehr startet (Feld umbenannt, Bedeutung geändert, Datei ersetzt), `STATE_FORMAT` in
+`server/stateformat.ts` um eins erhöhen. Dann lehnt die App den Rücksprung auf Versionen davor ab. Neue, optionale
+Felder brauchen das nicht.

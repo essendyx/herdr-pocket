@@ -78,6 +78,7 @@ import { tr, setAppLang } from "./i18n.ts";
 import { qrSvg } from "./qr.ts";
 import { makeExport, readExport, applyImport, BackupError } from "./backup.ts";
 import { githubRepo } from "./update.ts";
+import { markStateFormat, stateFormat } from "./stateformat.ts";
 import { checkReleaseImage, checkReleaseGit, channelFor, installReleaseGit, installReleaseImage, listReleases } from "./release.ts";
 import { appState, checkPrUpdate, canTestPrs, listPrs, switchPr, leavePr, guardReady, unitOf, markHealthy, takeRollback, readMarker, worktreeLock, viewState, isHealthy, aliveFromThisBoot, switchGate, HEALTHY_AFTER, PR_CHANGED, type AppState } from "./prtest.ts";
 import { dockerMode, checkImageUpdate, applyImageUpdate, restartAgents, syncBusy } from "./dockerops.ts";
@@ -131,6 +132,8 @@ const TOOL_ENV = { ...process.env, PATH: toolPath(homedir(), process.env.PATH ||
 // Eingerichtete Bausteine (features.json vom Installationsassistenten, sonst erkannt); gilt bis zum Neustart der App
 const whichTool = (c: string) => Bun.which(c, { PATH: TOOL_ENV.PATH });
 let FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool);
+// Datenformat vermerken, damit ein Rücksprung auf eine Version, die es nicht lesen kann, abgelehnt wird
+try { markStateFormat(STATE_DIR); } catch (e) { console.error("Datenformat:", e); }
 const APP_ROOT = join(import.meta.dir, "..");
 // Docker-Betrieb: "image" (App aus dem Image, Update über ctl), "dev" (Quellordner eingehängt), null (ohne Docker)
 const DOCKER = dockerMode(process.env);
@@ -1326,8 +1329,8 @@ async function route(req: Request, url: URL): Promise<Response> {
     updateBusy = true; broadcast({ type: "update", data: updateView() });
     try {
       const r = DOCKER === "image"
-        ? await installReleaseImage(STATE_DIR, process.env.HERDR_POCKET_COMMIT!, POCKET_REPO, tag)
-        : await installReleaseGit(exec, APP_ROOT, process.execPath, await releaseRepo(), tag);
+        ? await installReleaseImage(STATE_DIR, process.env.HERDR_POCKET_COMMIT!, POCKET_REPO, tag, stateFormat(STATE_DIR))
+        : await installReleaseGit(exec, APP_ROOT, process.execPath, await releaseRepo(), tag, stateFormat(STATE_DIR));
       activity.add({ s: "update", pane: "", project: "herdr-pocket", w: "Version gewechselt", d: r.tag + " (" + r.to.slice(0, 7) + ")" });
       // Docker: ctl startet die App mit dem Image neu; scheitert das, läuft dieser Prozess weiter und gibt wieder frei.
       // Ohne Docker: Antwort noch rausschicken, dann beenden, systemd startet mit dem neuen Stand (Restart=on-failure)
