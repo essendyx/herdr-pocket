@@ -270,6 +270,9 @@
             if (!full && e.text) { line = log("ai", e.text); t.speaker.say(e.text); setState("speaking"); }
           } else if (e.t === "handoff") {
             log("sys", I18N.t("→ An den Agent: {text}", { text: e.v }), "handoff");
+          } else if (e.t === "confirm") {
+            // Im Gespräch war Verlauf des Agents (fremde Inhalte möglich): Auftrag nur nach Tipp auf den Knopf
+            proposal(t, e.v);
           } else if (e.t === "error") {
             log("sys", e.v, "err");
           }
@@ -282,6 +285,23 @@
     } finally { if (t.ctl === ctl) t.ctl = null; if (t.cur === line && !t.speaker.busy) t.cur = null; }
     if (T === t && !t.speaker.busy) setState(t.muted ? "muted" : "listening");
     maybeDone();
+  }
+
+  // Vorgeschlagener Auftrag: Text zeigen, erst "An Agent senden" schickt ihn ab
+  function proposal(t, text) {
+    const d = log("sys", I18N.t("Vorschlag an den Agent (bitte prüfen, das Gespräch kannte fremde Inhalte aus dem Verlauf): {text}", { text }), "handoff confirm");
+    if (!d) return;
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "btn primary"; b.textContent = I18N.t("An Agent senden");
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      try {
+        await U().API.post("/api/talk/" + enc(t.agent) + "/forward", { text });
+        d.textContent = I18N.t("→ An den Agent: {text}", { text }); d.className = "tline handoff";
+      } catch (err) { b.disabled = false; log("sys", err.message, "err"); }
+    });
+    d.appendChild(document.createElement("br")); d.appendChild(b);
+    const el = $(".talk .tlog"); if (el) el.scrollTop = el.scrollHeight;
   }
 
   // Agent fertig geworden, während wir reden: kurz Bescheid geben, sobald gerade nichts läuft

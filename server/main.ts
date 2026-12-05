@@ -39,7 +39,7 @@ import { webRoutes } from "./routes/web.ts";
 import { agentApiRoutes } from "./routes/agentapi.ts";
 import { pushRoutes } from "./routes/push.ts";
 import { IntegError, telegramOf, telegramView, saveTelegram, telegramToken, telegramGroups, saveTelegramGroup, removeTelegramGroup, telegramChatTitle, TG_CHAT_RE, ttsOf, ttsView, saveTts, talkModel, talkEngine, speech } from "./integ.ts";
-import { Talk, startClaude, systemPrompt, feedSince, tasksToForward } from "./talk.ts";
+import { Talk, startClaude, systemPrompt, feedSince, routeTasks, newsNote, untrusted } from "./talk.ts";
 import { loadSmtp, saveSmtp, smtpPass, sendMail, MailError } from "./mail.ts";
 import { loadAi, saveAi, aiKey, pickProvider, PROVIDERS, type Provider, canRunJobs, JOB_ENGINES, complete as aiComplete, talkStarter, runCodexJob, runOpencodeJob, AiError, type Ctx as AiCtx, type Ask } from "./ai.ts";
 import { transcribe, MAX_AUDIO, TranscribeError } from "./transcribe.ts";
@@ -451,6 +451,13 @@ function broadcastJobs() { const msg = JSON.stringify({ type: "jobs" }); for (co
 
 // Gespräche je Agent; nach 10 Minuten ohne Nachricht beendet
 const talks = new Map<string, Talk>();
+// Auftrag aus dem Gespräch an den Agent: arbeitet er gerade, in die Warteschlange, sonst direkt. true = eingereiht
+async function talkForward(id: string, task: string): Promise<boolean> {
+  const cur = agentOf(id);
+  if (cur && cur.status === "working") { queue.push(id, task, undefined, homeOf(cur)); scheduleState(); return true; }
+  await actions.sendPrompt(id, task);
+  return false;
+}
 const talkEng = new Map<string, string>();   // welche KI das Gespräch führt (für den Namen in der Oberfläche)
 setInterval(() => { for (const [k, t] of talks) if (Date.now() - t.last > 10 * 60_000) { t.close(); talks.delete(k); } }, 60_000);
 
@@ -1148,10 +1155,11 @@ async function route(req: Request, url: URL): Promise<Response> {
       // KI fürs Gespräch: eingestellt (falls noch eingerichtet), sonst die Hintergrund-KI
       const te = aiEngine(talkEngine(STATE_DIR) || undefined, "talk"), tEng = PROVIDERS.includes(te as Provider) ? te as Provider : aiProvider()!;
       t = new Talk(talkStarter(aiCtx(tEng)!, startClaude("/tmp", TOOL_ENV)), (() => { const mo = aiModel(talkModel(STATE_DIR, tEng), false, tEng, "talk"); return typeof mo === "string" ? "" : mo.model || ""; })(), systemPrompt({ project: a.project, cwd: a.cwd, title: a.title, status: a.status }, info), info?.feed.length || 0);
+      t.tainted = untrusted(info?.feed || []);
       talks.set(a.id, t); talkEng.set(a.id, tEng);
     } else {
       const news = feedSince(info?.feed || [], t.seen);
-      if (news) text = "[Neuer Stand des Agents (" + a.status + "):\n" + news + "]\n\n" + text;
+      if (news) { text = newsNote(a.status, news) + "\n\n" + text; t.tainted ||= untrusted((info?.feed || []).slice(t.seen)); }
     }
     t.seen = info?.feed.length || 0;
     const talk = t, enc = new TextEncoder();
@@ -1163,14 +1171,13 @@ async function route(req: Request, url: URL): Promise<Response> {
         try {
           await talk.say(text, async e => {
             if (e.t === "done") {
-              for (const task of tasksToForward(b.event, e.tasks)) {
-                const cur = agentOf(a.id);
-                try {
-                  if (cur && cur.status === "working") { queue.push(a.id, task, undefined, homeOf(cur)); scheduleState(); }
-                  else await actions.sendPrompt(a.id, task);
-                  send({ t: "handoff", v: task });
-                } catch (err: any) { send({ t: "error", v: "Auftrag nicht übergeben: " + (err?.message || err) }); }
+              const route = routeTasks(b.event, e.tasks, talk.tainted);
+              for (const task of route.send) {
+                try { await talkForward(a.id, task); send({ t: "handoff", v: task }); }
+                catch (err: any) { send({ t: "error", v: "Auftrag nicht übergeben: " + (err?.message || err) }); }
               }
+              // Verlauf des Agents war im Kontext: nur vorschlagen, der Nutzer bestätigt in der Oberfläche
+              for (const task of route.confirm) send({ t: "confirm", v: task });
             }
             send(e);
           }, () => req.signal.aborted);
@@ -1180,6 +1187,15 @@ async function route(req: Request, url: URL): Promise<Response> {
       },
     });
     return new Response(stream, { headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "x-herdr-talk-engine": talkEng.get(a.id) || "" } });
+  }
+  // Vom Nutzer bestätigter Auftrag aus dem Gespräch ("An Agent senden")
+  if (req.method === "POST" && (r = m(/^\/api\/talk\/([^/]+)\/forward$/))) {
+    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
+    const task = String((await body()).text || "").trim();
+    if (!task) return fail(400, "Leere Nachricht");
+    if (task.length > 20_000) return fail(400, "Der Auftrag ist zu lang");
+    try { return json({ ok: true, queued: await talkForward(a.id, task) }); }
+    catch (err: any) { return fail(500, "Auftrag nicht übergeben: " + (err?.message || err)); }
   }
   if (req.method === "DELETE" && (r = m(/^\/api\/talk\/([^/]+)$/))) {
     talks.get(r[1])?.close(); talks.delete(r[1]); return json({ ok: true });

@@ -1,6 +1,6 @@
 // Web-Oberfläche: Sprachnachricht und Live-Gespräch. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { blocks, boot, calls, ev2, FakeWS, feedVad, FRAME, STATE, useWebServer, voice } from "./helpers/web.ts";
+import { blocks, boot, calls, ev2, fake, FakeWS, feedVad, FRAME, STATE, useWebServer, voice } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -175,4 +175,40 @@ test("Gespräch: Reinreden in die Begrüßung stoppt die Wiedergabe und hört zu
   expect(d.querySelector(".tline.ai.cut")).not.toBeNull();
   (d.querySelector(".talk [data-talk-close]") as any).click();
   await w.happyDOM.abort(); w.close();
+});
+
+test("Gespräch: Auftrag nach fremdem Verlauf erscheint als Vorschlag, erst der Knopf schickt ihn an den Agent", async () => {
+  fake.talkConfirm = "Tests laufen lassen";
+  try {
+    const w = await boot(win => {
+      win.AudioContext = class { sampleRate = 48000; state = "running"; destination = {}; resume() { return Promise.resolve(); } close() { return Promise.resolve(); }
+        createMediaStreamSource() { return { connect() {} }; }
+        createScriptProcessor() { return { connect() {}, onaudioprocess: null }; }
+        createGain() { return { gain: { value: 1 }, connect() {} }; } };
+      Object.defineProperty(win.navigator, "mediaDevices", { value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) }, configurable: true });
+      win.Audio = class { src = ""; onplaying: any; onended: any; onerror: any; setAttribute() {} play() { return Promise.resolve(); } pause() {} };
+      win.URL.createObjectURL = () => "blob:x"; win.URL.revokeObjectURL = () => {};
+    });
+    const d = w.document;
+    (d.querySelector('[data-agent="w1:p2"]') as any).click();
+    await new Promise(r => setTimeout(r, 100));
+    calls.length = 0;
+    (d.querySelector("[data-talk]") as any).click();
+    for (let i = 0; i < 40 && !d.querySelector(".tline.confirm"); i++) await new Promise(r => setTimeout(r, 20));
+    const line = d.querySelector(".tline.confirm") as any;
+    expect(line).not.toBeNull();
+    expect(line.textContent).toContain("Tests laufen lassen");
+    // Noch nichts an den Agent
+    expect(calls.some(c => c.p.endsWith("/forward") || c.p.endsWith("/prompt"))).toBe(false);
+    const btn = line.querySelector("button");
+    expect(btn.textContent).toBe("An Agent senden");
+    btn.click();
+    await new Promise(r => setTimeout(r, 60));
+    const c = calls.find(c => c.p === "/api/talk/w1:p2/forward")!;
+    expect(c.body).toEqual({ text: "Tests laufen lassen" });
+    expect(d.querySelector(".tline.confirm")).toBeNull();
+    expect(d.querySelector(".tline.handoff")!.textContent).toContain("→ An den Agent: Tests laufen lassen");
+    (d.querySelector(".talk [data-talk-close]") as any).click();
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.talkConfirm = ""; }
 });

@@ -954,6 +954,7 @@ input, textarea, select { font-size: 16px !important; }
 .tline.you { color: var(--fg); }
 .tline.ai.cut { opacity: .55; }
 .tline.handoff { font-size: 13.5px; background: var(--accent-soft); border-radius: 10px; padding: 8px 10px; }
+.tline.confirm .btn { margin-top: 8px; }
 .tline.err { color: #d14343; font-size: 13.5px; }
 .tline.info { color: var(--muted); font-size: 13.5px; }
 .tbtns { display: flex; justify-content: center; align-items: center; gap: 18px; padding-top: 10px; }
