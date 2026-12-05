@@ -278,6 +278,16 @@ export function browserApi(m: string, body: any) {
   return fake.SETUP.browser;
 }
 export const tick = (ms = 60) => new Promise(r => setTimeout(r, ms));
+// Wartet, bis fn() etwas liefert (statt fester Wartezeit, die unter Last in der CI zu kurz sein kann)
+export async function until<T>(fn: () => T, ms = 3000): Promise<NonNullable<T>> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = fn();
+    if (v) return v as NonNullable<T>;
+    if (Date.now() > end) throw new Error("until: Bedingung nach " + ms + " ms nicht erfüllt");
+    await tick(10);
+  }
+}
 fake.LANG = "de";
 fake.noProjects = false;
 fake.PROJ = null;
