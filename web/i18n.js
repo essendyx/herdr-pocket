@@ -11,14 +11,27 @@
   try { lang = localStorage.getItem(KEY) || "en"; } catch (_) {}
   if (lang !== "de") lang = "en";
   document.documentElement.lang = lang;
-  const EN = window.I18N_EN || {};
-  const has = k => Object.prototype.hasOwnProperty.call(EN, k);
+  // Die englischen Texte (lang-en.js, gut 100 KB) lädt nur, wer Englisch nutzt. Die Seite nennt die Datei in
+  // <template id="lang-en"> (dort hängt der Server die Version an, ausgeführt wird im template nichts). i18n.js läuft
+  // ohne defer und schreibt das Skript direkt hinter sich, so steht window.I18N_EN vor allen Skripten mit defer bereit.
+  // Umschalten der Sprache lädt die Seite neu (set), dann greift das hier wieder.
+  if (lang === "en" && !window.I18N_EN && document.readyState === "loading") {
+    const tpl = document.getElementById("lang-en");
+    const s = tpl && tpl.content && tpl.content.querySelector("script[src]");
+    if (s) document.write('<script src="' + s.getAttribute("src").replace(/[&"<>]/g, "") + '"><\/script>');
+  }
+  // Erst beim ersten Gebrauch nachsehen: lang-en.js läuft nach diesem Skript
+  let EN0 = null;
+  const en = () => EN0 || (EN0 = window.I18N_EN || null) || {};
+  const has = k => Object.prototype.hasOwnProperty.call(en(), k);
   const SKIP = ".msg-text,.msg-user,.term,.screenfeed,.codeblock,.dwrap,.tablewrap,.prt,.rp-body,.secret,.title,.space-h,.nm,pre,code,textarea,input,script,style,[data-noi18n]";
 
   // Teilstücke, längste zuerst; an Wortgrenzen nur, wenn das Stück dort mit einem Buchstaben beginnt oder endet
   let frag = null;
   function fragments() {
     if (frag !== null) return frag;
+    const EN = en();
+    if (!EN0) return false;
     // Einzelne Wörter erst ab 4 Buchstaben als Teilstück (sonst träfe z. B. "aus" zu viel), ganze Wendungen immer
     const keys = Object.keys(EN).filter(k => EN[k] !== k && !k.includes("{") && (/\s/.test(k.trim()) ? k.trim().length >= 3 : k.trim().length >= 4)).sort((a, b) => b.length - a.length);
     if (!keys.length) return (frag = false);
@@ -39,10 +52,10 @@
     if (lang !== "en" || !s) return s;
     const t = s.trim();
     if (!t) return s;
-    if (has(t)) return s.replace(t, () => EN[t]);
+    if (has(t)) return s.replace(t, () => en()[t]);
     for (const [re, f] of PATTERNS) if (re.test(t)) return s.replace(t, () => t.replace(re, f));
     const re = fragments();
-    return re ? s.replace(re, m => (has(m) ? EN[m] : m)) : s;
+    return re ? s.replace(re, m => (has(m) ? en()[m] : m)) : s;
   }
   // Für Code: t("Noch {n} Minuten", { n: 5 }). Zahlen in den Platzhaltern werden nach der Sprache formatiert.
   const loc = () => (lang === "de" ? "de-DE" : "en-US");
@@ -59,7 +72,7 @@
     return nf[k].format(x);
   }
   function t(s, vars) {
-    let r = lang === "en" && has(s) ? EN[s] : s;
+    let r = lang === "en" && has(s) ? en()[s] : s;
     if (vars) r = r.replace(/\{(\w+)\}/g, (m, k) => (vars[k] === undefined ? m : typeof vars[k] === "number" ? num(vars[k]) : vars[k]));
     return r;
   }
@@ -120,7 +133,8 @@
       });
       document.body._i18nObserver.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTRS });
     };
-    if (document.body) start(); else document.addEventListener("DOMContentLoaded", start);
+    // Während die Seite noch lädt, erst wenn sie steht: dann sind lang-en.js und die Skripte mit defer durch
+    if (document.readyState === "loading" || !document.body) document.addEventListener("DOMContentLoaded", start); else start();
   }
 
   function set(l) { try { localStorage.setItem(KEY, l === "de" ? "de" : "en"); } catch (_) {} location.reload(); }

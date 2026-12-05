@@ -278,7 +278,8 @@ async function boot(pre?: (w: any) => void, path = "/") {
   // Die Tests prüfen die deutschen Texte; Englisch hat einen eigenen Test
   if (!(w as any).__lang) w.localStorage.setItem("herdr-lang", LANG);
   (w as any).eval(await Bun.file(join(WEB, "theme.js")).text());
-  (w as any).eval(await Bun.file(join(WEB, "lang-en.js")).text());
+  // Wie im Browser: die englischen Texte nur bei Englisch
+  if (w.localStorage.getItem("herdr-lang") !== "de") (w as any).eval(await Bun.file(join(WEB, "lang-en.js")).text());
   (w as any).eval(await Bun.file(join(WEB, "i18n.js")).text());
   (w as any).eval(await Bun.file(join(WEB, "api.js")).text());
   (w as any).__authLost = 0;
@@ -3711,6 +3712,34 @@ test("Englisch: Inhalte bleiben unberührt, App-Texte darin werden übersetzt, Z
     expect(Object.keys((w as any).I18N_EN).filter(k => k.includes("' + ")).length).toBe(0);
     await w.happyDOM.abort(); w.close();
   } finally { LANG = "de"; }
+});
+
+test("lang-en.js nur bei Englisch: Seiten nennen es im template, i18n.js schreibt es mit Version dahinter", async () => {
+  const { versionAssets, localAssets } = await import("../server/assets.ts");
+  for (const page of ["index.html", "login.html"]) {
+    const html = await Bun.file(join(WEB, page)).text();
+    // Kein direktes Skript mehr, nur das template (das der Server mit versioniert)
+    expect(html.match(/lang-en\.js/g)!.length).toBe(1);
+    expect(html).toContain('<template id="lang-en"><script src="/lang-en.js"></script></template>');
+    expect(localAssets(html)).toContain("/lang-en.js");
+    // i18n.js ohne defer, sonst ginge document.write ins Leere
+    expect(html).toMatch(/<script src="\/i18n\.js"><\/script>/);
+  }
+  const src = await Bun.file(join(WEB, "i18n.js")).text();
+  const run = (lang: string | null) => {
+    const w = new Window({ url: "http://127.0.0.1/", settings: { enableJavaScriptEvaluation: true, suppressInsecureJavaScriptEnvironmentWarning: true } as any });
+    w.document.write(versionAssets('<html><body><template id="lang-en"><script src="/lang-en.js"></script></template></body></html>', { "/lang-en.js": "abc1" }));
+    if (lang) w.localStorage.setItem("herdr-lang", lang);
+    const written: string[] = [];
+    Object.defineProperty(w.document, "readyState", { value: "loading", configurable: true });
+    (w.document as any).write = (h: string) => { written.push(h); };
+    (w as any).eval(src);
+    w.close();
+    return written;
+  };
+  expect(run("de")).toEqual([]);
+  expect(run(null)).toEqual(['<script src="/lang-en.js?v=abc1"></script>']);
+  expect(run("en")).toEqual(['<script src="/lang-en.js?v=abc1"></script>']);
 });
 
 test("Deutsch: Zahlen und Kosten mit Komma", async () => {

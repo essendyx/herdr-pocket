@@ -79,8 +79,9 @@
   <input type="file" id="photoInput" multiple hidden>
 </div>
 
-<script defer src="/lang-en.js"></script>
-<script defer src="/i18n.js"></script>
+<!-- Englische Texte: lädt i18n.js nur bei Englisch nach (ohne defer, damit es vor den übrigen Skripten bereitsteht) -->
+<template id="lang-en"><script src="/lang-en.js"></script></template>
+<script src="/i18n.js"></script>
 <script defer src="/api.js"></script>
 <script defer src="/app.js"></script>
 <script defer src="/jobs.js"></script>
