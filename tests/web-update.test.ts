@@ -376,3 +376,52 @@ test("PR testen: ein schon offener Tab meldet nach dem Neustart in den PR kein a
     await w.happyDOM.abort(); w.close();
   } finally { fake.UPD = wu; }
 });
+
+// Alle Versionen: Liste mit Änderungen zum Aufklappen, Rückkehr zu einer älteren Version mit Bestätigung
+test("Versionen: Liste mit Änderungen, ältere Version installieren mit Warnung", async () => {
+  const was = fake.UPD;
+  fake.UPD = { ...fake.UPD, channel: "release", state: "production", available: false, blocker: "Schon auf dem neuesten Stand", behind: 0, version: "v1.1.0" };
+  fake.RELS = { version: "v1.1.0", releases: [
+    { tag: "v1.2.0", sha: "", name: "v1.2.0", notes: "## Neu\n- **Kalender**", url: "https://github.com/x/y/releases/tag/v1.2.0", at: Date.parse("2026-12-05T12:00:00Z") },
+    { tag: "v1.1.0", sha: "", name: "v1.1.0", notes: "- Projekte", url: "https://github.com/x/y/releases/tag/v1.1.0", at: Date.parse("2026-12-04T12:00:00Z") },
+    { tag: "v1.0.0", sha: "", name: "v1.0.0", notes: "", url: "", at: Date.parse("2026-12-01T12:00:00Z") }] };
+  try {
+    const w = await openSettings(); const d = w.document;
+    (d.querySelector("[data-rel-open]") as any).click();
+    await new Promise(r => setTimeout(r, 80));
+    const items = [...d.querySelectorAll(".relsheet .relitem")] as any[];
+    expect(items.map(x => x.querySelector("summary b").textContent)).toEqual(["v1.2.0", "v1.1.0", "v1.0.0"]);
+    // Installierte Version ist offen und markiert, Änderungen als Markdown
+    expect(items[1].open).toBe(true);
+    expect(items[1].textContent).toContain("Installiert");
+    expect(items[1].querySelector("[data-rel-install]")).toBeNull();
+    expect(items[0].querySelector("strong").textContent).toBe("Kalender");
+    expect(items[2].textContent).toContain("Keine Änderungen beschrieben");
+    // Neuere heißt installieren, ältere zurück
+    expect(items[0].querySelector("[data-rel-install]").textContent).toBe("v1.2.0 installieren");
+    const back = items[2].querySelector("[data-rel-install]");
+    expect(back.textContent).toBe("Zu v1.0.0 zurück");
+    calls.length = 0;
+    back.click(); await new Promise(r => setTimeout(r, 30));
+    expect(d.querySelector("#sheetHost")!.textContent).toContain("Ältere Versionen kennen neuere Einstellungen nicht");
+    expect(calls.some(c => c.p === "/api/update/install")).toBe(false);
+    (d.querySelector('#sheetHost [data-act="0"]') as any).click();
+    await new Promise(r => setTimeout(r, 50));
+    expect(calls.find(c => c.p === "/api/update/install")?.body).toEqual({ tag: "v1.0.0" });
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.UPD = was; delete fake.RELS; }
+});
+
+test("Versionen: während eines Updates nur nachlesen, nicht installieren", async () => {
+  const was = fake.UPD;
+  fake.UPD = { ...fake.UPD, channel: "release", state: "production", available: false, busy: true, version: "v1.1.0" };
+  fake.RELS = { version: "v1.1.0", releases: [{ tag: "v1.0.0", sha: "", name: "v1.0.0", notes: "Alt", url: "", at: 1 }] };
+  try {
+    const w = await openSettings(); const d = w.document;
+    (d.querySelector("[data-rel-open]") as any).click();
+    await new Promise(r => setTimeout(r, 80));
+    expect((d.querySelector("[data-rel-install]") as any).disabled).toBe(true);
+    expect(d.querySelector(".relsheet")!.textContent).toContain("nur nachlesen");
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.UPD = was; delete fake.RELS; }
+});

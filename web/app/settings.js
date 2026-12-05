@@ -13,7 +13,7 @@
   const refreshState = (...a) => H.refreshState(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ applySec, bkClick, browserPower, cfgFields, enablePush, integClick, kindChips, kindHint, loadInteg, loadPr,
-    loadUpd, openCfg, openSec, prAlive, prLeave, prSwitch, refreshPushStatus, saveFeat, saveTtsSet, secClick,
+    loadUpd, openCfg, openSec, prAlive, relInstall, relOpen, prLeave, prSwitch, refreshPushStatus, saveFeat, saveTtsSet, secClick,
     setSearch, settingsPane, setUpd, sleepSetHTML, get upd() { return upd; }, set upd(v) { upd = v; } });
   // Einstellungen und Push
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
@@ -274,6 +274,8 @@
         (u.blocker ? '<div class="hint">' + esc(u.blocker) + '</div>' : "") +
         '<button type="button" class="btn primary" data-upd-apply' + (u.blocker || u.busy || updApplying ? " disabled" : "") + '>' + (u.busy || updApplying ? "Aktualisiere …" : "Jetzt aktualisieren") + '</button></div>';
     }
+    // Alle Versionen: Änderungen nachlesen, eine bestimmte (auch ältere) installieren
+    if (rel && u.docker !== "dev" && !unk && !prt) h += '<div class="row"><div class="lbl">Alle Versionen<small>Änderungen jeder Version nachlesen oder zu einer älteren zurückkehren</small></div><button type="button" class="btn" data-rel-open>Anzeigen</button></div>';
     // Im Container: herdr und die Werkzeuge der Agents neu starten (beendet alle Sitzungen, herdr stellt sie wieder her)
     if (u.docker && u.ctl) h += '<div class="row"><div class="lbl">Agents neu starten<small>Startet herdr neu, die Sitzungen kommen danach wieder. Geht nur, wenn kein Agent arbeitet.</small></div><button type="button" class="btn" data-agents-restart>Neu starten</button></div>';
     else if (u.docker) h += '<div class="row"><div class="lbl">Steuerdienst läuft nicht<small>Update und Neustarts gehen erst, wenn der Dienst ctl läuft (docker compose up -d).</small></div></div>';
@@ -371,6 +373,40 @@
       }
       location.reload();
     } catch (e) { updApplying = false; toast(e.message || failText); loadUpd(); }
+  }
+  // Fenster Versionen: alle Releases, neueste zuerst, jede mit ihren Änderungen zum Aufklappen und einem Knopf
+  let rels = null;
+  const relCan = () => { const u = upd; return !!(u && u.state === "production" && u.channel === "release" && u.docker !== "dev" && !(u.docker && !u.ctl) && !u.busy && !updApplying); };
+  function relSheetHTML() {
+    const head = '<div class="sheet-wrap" data-close><div class="sheet gutter relsheet" role="dialog" aria-label="' + esc(T("Versionen")) + '"><div class="grab"></div><h2>Versionen</h2>';
+    const foot = '<div class="btnrow"><button type="button" class="btn" data-close-btn>Schließen</button></div></div></div>';
+    if (!rels) return head + '<div class="hint">Lade …</div>' + foot;
+    if (rels.error) return head + '<div class="hint">' + esc(rels.error) + '</div>' + foot;
+    const list = rels.releases || [], cur = rels.version, ci = list.findIndex(r => r.tag === cur), can = relCan();
+    if (!list.length) return head + '<div class="hint">Noch kein Release veröffentlicht</div>' + foot;
+    return head + (can ? "" : '<div class="hint">Eine andere Version installieren geht gerade nicht, nur nachlesen.</div>') + '<div class="rellist">' + list.map((r, i) => {
+      const date = r.at ? new Date(r.at).toLocaleDateString(I18N.dtlocale(), { day: "2-digit", month: "2-digit", year: "numeric" }) : "";
+      const here = r.tag === cur, older = ci >= 0 && i > ci;
+      return '<details class="relitem"' + (here || (ci < 0 && i === 0) ? " open" : "") + '><summary data-noi18n><b>' + esc(r.tag) + '</b><small>' + esc(date) + '</small>' +
+        (here ? '<span class="relcur">' + esc(T("Installiert")) + '</span>' : i === 0 ? '<span class="relnew">' + esc(T("Neueste")) + '</span>' : "") + '</summary>' +
+        '<div class="relnotes msg-text">' + (r.notes ? mdText(String(r.notes).slice(0, 12000)) : esc(T("Keine Änderungen beschrieben"))) + '</div>' +
+        '<div class="btnrow">' + (webUrl(r.url) ? '<a class="btn" href="' + esc(webUrl(r.url)) + '" target="_blank" rel="noopener">' + esc(T("Auf GitHub ansehen")) + '</a>' : "") +
+        (here ? "" : '<button type="button" class="btn' + (older ? "" : " primary") + '" data-rel-install="' + esc(r.tag) + '" data-older="' + (older ? 1 : 0) + '"' + (can ? "" : " disabled") + '>' +
+          esc(older ? T("Zu {v} zurück", { v: r.tag }) : T("{v} installieren", { v: r.tag })) + '</button>') + '</div></details>';
+    }).join("") + '</div>' + foot;
+  }
+  function relOpen() {
+    rels = null; H.pending = [];
+    $("#sheetHost").innerHTML = relSheetHTML();
+    API.get("/api/releases").then(v => { rels = v; }).catch(e => { rels = { error: e.message || T("Das ging nicht") }; })
+      .then(() => { if ($(".relsheet")) $("#sheetHost").innerHTML = relSheetHTML(); });
+  }
+  function relInstall(tag, older) {
+    const go = () => restartFlow(() => API.post("/api/update/install", { tag }), "Wechsle die Version, das dauert etwas …", "Die App startet mit der anderen Version neu …", "Wechsel ging nicht");
+    confirmSheet(older ? T("Zurück zu {v}?", { v: tag }) : T("{v} installieren?", { v: tag }),
+      older ? T("Die App startet mit {v} neu. Ältere Versionen kennen neuere Einstellungen nicht, sicher ist ein Export unter Sichern und umziehen vorher. Danach bietet das Update wieder die neueste Version an.", { v: tag })
+        : T("Die App startet mit {v} neu.", { v: tag }),
+      [{ l: older ? T("Zurück zu {v}", { v: tag }) : T("{v} installieren", { v: tag }), kind: "primary", act: go }, { l: "Abbrechen" }]);
   }
   const applyUpd = () => restartFlow(() => API.post("/api/update/apply"), "Aktualisiere, das dauert etwas …", "Aktualisiert, die App startet neu …", "Update ging nicht");
   function prSwitch(n, sha) {

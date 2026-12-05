@@ -1,8 +1,8 @@
 import { test, expect } from "bun:test";
-import { mkdtempSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { latestRelease, checkReleaseImage, checkReleaseGit } from "../server/release.ts";
+import { latestRelease, checkReleaseImage, checkReleaseGit, listReleases, pickRelease, installReleaseGit, installReleaseImage } from "../server/release.ts";
 import { blocker, applyUpdate } from "../server/update.ts";
 
 const A = "a".repeat(40), B = "b".repeat(40), T = "f".repeat(40);
@@ -125,4 +125,57 @@ test("checkReleaseImage: Release ohne fertiges Image wird nicht angeboten", asyn
   // Version und Notizen bleiben sichtbar, Übernehmen ist gesperrt
   expect(u).toMatchObject({ behind: 2, ci: "pending" });
   expect(blocker(u)).toContain("Image");
+});
+
+// ---------- Alle Versionen: Liste und Installieren einer bestimmten (auch älteren) ----------
+const LIST = [
+  { tag_name: "v1.0.0", name: "v1.0.0", body: "Alt", html_url: "u0", published_at: "2026-12-01T12:00:00Z" },
+  { tag_name: "v1.1.0", name: "v1.1.0", body: "Neu", html_url: "u1", published_at: "2026-12-04T12:00:00Z" },
+  { tag_name: "v1.2.0", draft: true, published_at: null },
+  { tag_name: "v1.2.0-rc1", prerelease: true, published_at: "2026-12-05T12:00:00Z" },
+  { tag_name: "kaputt", published_at: "2026-12-05T12:00:00Z" },
+];
+const withList = (base: typeof fetch, list = LIST) => (async (u: any) => String(u).includes("/repos/o/r/releases?") ? j(list) : base(u)) as typeof fetch;
+
+test("listReleases: nur veröffentlichte Versionen, neueste zuerst; pickRelease nur aus der Liste", async () => {
+  const f = withList(gh().f);
+  const l = await listReleases(f, "o/r");
+  expect(l.map(r => r.tag)).toEqual(["v1.1.0", "v1.0.0"]);
+  expect(l[1]).toMatchObject({ notes: "Alt", url: "u0", sha: "" });
+  expect((await pickRelease(f, "o/r", "v1.0.0")).tag).toBe("v1.0.0");
+  await expect(pickRelease(f, "o/r", "v1.2.0")).rejects.toThrow("gibt es nicht");
+  await expect(pickRelease(f, "o/r", "main")).rejects.toThrow("Ungültige Version");
+});
+
+test("installReleaseImage: startet das Image der gewählten Version über ctl, nicht ohne Image, nicht dieselbe", async () => {
+  const d = mkdtempSync(join(tmpdir(), "ctl-"));
+  mkdirSync(join(d, "ctl")); writeFileSync(join(d, "ctl/alive"), "");
+  const sent: string[] = [];
+  const ctl = (async (_s: string, cmd: string, tag?: string) => { sent.push(cmd + " " + tag); return { ok: true, msg: "" }; }) as any;
+  const f = withList(gh().f);
+  expect(await installReleaseImage(d, A, "o/r", "v1.1.0", f, ctl)).toEqual({ from: A, to: B, tag: "v1.1.0" });
+  expect(sent).toEqual(["update-app sha-" + B]);
+  await expect(installReleaseImage(d, B, "o/r", "v1.1.0", f, ctl)).rejects.toThrow("läuft schon");
+  await expect(installReleaseImage(d, A, "o/r", "v1.1.0", withList(gh({ image: false }).f), ctl)).rejects.toThrow("kein Image");
+});
+
+test("installReleaseGit: zurück auf eine ältere Version, danach bietet das Update wieder die neueste an", async () => {
+  const { app, c1, c2, c3 } = await setup();
+  // App auf dem neuesten Stand, Release v1.0.0 liegt auf c2
+  await sh(app, "git", "fetch", "-q", "origin"); await sh(app, "git", "merge", "-q", "--ff-only", c3);
+  const f = withList((async () => new Response("", { status: 404 })) as typeof fetch, [LIST[0]]);
+  const r = await installReleaseGit(exec, app, "true", "o/r", "v1.0.0", f, async () => null);
+  expect(r).toEqual({ from: c3, to: c2, tag: "v1.0.0" });
+  expect(await sh(app, "git", "rev-parse", "HEAD")).toBe(c2);
+  expect(await sh(app, "git", "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
+  await expect(installReleaseGit(exec, app, "true", "o/r", "v1.0.0", f, async () => null)).rejects.toThrow("läuft schon");
+  // Probestart scheitert: alter Stand bleibt
+  await sh(app, "git", "reset", "-q", "--hard", c1);
+  await expect(installReleaseGit(exec, app, "true", "o/r", "v1.0.0", f, async () => "kaputt")).rejects.toThrow("Alter Stand bleibt");
+  expect(await sh(app, "git", "rev-parse", "HEAD")).toBe(c1);
+  // Lokale Änderungen und eigene Commits werden nie überschrieben
+  writeFileSync(join(app, "a.txt"), "lokal\n");
+  await expect(installReleaseGit(exec, app, "true", "o/r", "v1.0.0", f, async () => null)).rejects.toThrow("lokale Änderungen");
+  await sh(app, "git", "commit", "-qam", "eigen");
+  await expect(installReleaseGit(exec, app, "true", "o/r", "v1.0.0", f, async () => null)).rejects.toThrow("eigene Commits");
 });
