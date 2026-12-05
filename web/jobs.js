@@ -1,5 +1,5 @@
 // Aufträge: geplante Läufe (Cron) anlegen, ansehen, sofort starten. Jeder Auftrag wählt seinen Agent (Claude, Codex, opencode)
-// mit Modell und Effort aus dem gemeinsamen Modellkatalog. Nutzt window.HerdrUI aus app.js.
+// mit Modell und Effort aus dem gemeinsamen Modellkatalog. Nutzt window.HerdrUI aus app/start.js.
 (function () {
   const U = () => window.HerdrUI;
   const F = () => (U() && U().features ? U().features() : { telegram: true, mail: true });

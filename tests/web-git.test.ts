@@ -1,0 +1,303 @@
+// Web-Oberfläche: Git und Review. Server-Attrappe und Hilfen in helpers/web.ts
+import { test, expect } from "bun:test";
+import { boot, calls, fake, FakeWS, GIT, lastQuery, rvComment, STATE, tick, useWebServer } from "./helpers/web.ts";
+
+useWebServer();
+
+test("Git im Tab Änderungen: Branch, PR mit Checks, Diff auf Antippen, Push mit Rückfrage, Commit als Auftrag", async () => {
+  const w = await boot();
+  const d = w.document;
+  (d.querySelector('[data-agent="w1:p2"]') as any).click();
+  await new Promise(r => setTimeout(r, 60));
+  (d.querySelector('[data-view="changes"]') as any).click();
+  await new Promise(r => setTimeout(r, 80));
+  const g = d.querySelector(".gitcard")!;
+  expect(g.querySelector(".branch")!.textContent).toBe("feat/login");
+  expect(g.textContent).toContain("2 zum Pushen");
+  expect(g.querySelector(".prrow")!.getAttribute("href")).toBe("https://github.com/a/b/pull/12");
+  expect(g.querySelector(".checks")!.textContent).toBe("✗ 1✓ 1");
+  expect(g.querySelectorAll(".gfile").length).toBe(2);
+  expect(g.querySelector("[data-git-pr]")).toBeNull();
+  expect(g.querySelectorAll(".gcommit b").length).toBe(1);
+  (d.querySelector('[data-gfile="src/a.ts"]') as any).click();
+  await new Promise(r => setTimeout(r, 60));
+  expect(lastQuery).toBe("?path=src%2Fa.ts");
+  expect(d.querySelectorAll(".gdiff tr.hk").length).toBe(1);
+  expect(d.querySelectorAll(".gdiff td.m:not(.ln)").length).toBe(1);
+  expect(d.querySelectorAll(".gdiff td.p:not(.ln)").length).toBe(1);
+  calls.length = 0;
+  (d.querySelector("[data-git-push]") as any).click();
+  expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Pushen?");
+  ([...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Push") as any).click();
+  await new Promise(r => setTimeout(r, 60));
+  expect(calls.some(c => c.p === "/api/agents/w1:p2/git/push" && c.m === "POST")).toBe(true);
+  (d.querySelector("[data-git-commit]") as any).click();
+  await new Promise(r => setTimeout(r, 60));
+  expect(calls.find(c => c.p === "/api/agents/w1:p2/prompt")!.body.text).toContain("committe");
+  expect(d.querySelector(".feed")).not.toBeNull();
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Kommentieren am Diff hängt an den Entwurf an", async () => {
+  const w = await boot();
+  const d = w.document;
+  (d.querySelector('[data-agent="w1:p2"]') as any).click();
+  await tick(100);
+  const ta = d.getElementById("msg") as any;
+  ta.value = "Vorher"; ta.dispatchEvent(new w.Event("input", { bubbles: true }));
+  (d.querySelector('[data-view="changes"]') as any).click();
+  await tick(150);
+  const b = d.querySelector("[data-comment]") as any;
+  b.click();
+  await tick(30);
+  const v = (d.getElementById("msg") as any).value;
+  expect(v.startsWith("Vorher\n\nZu ")).toBe(true);
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Git: Selbst committen mit eigener Nachricht, alle oder gewählte Dateien, Fehler als Toast", async () => {
+  const w = await boot();
+  const d = w.document;
+  (d.querySelector('[data-agent="w1:p2"]') as any).click();
+  await tick(60);
+  (d.querySelector('[data-view="changes"]') as any).click();
+  await tick(80);
+  const open = () => (d.querySelector("[data-git-selfcommit]") as any).click();
+  open();
+  expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Selbst committen");
+  const boxes = () => [...d.querySelectorAll("#sheetHost [data-gc-path]")] as any[];
+  expect(boxes().map(b => b.dataset.gcPath)).toEqual(["src/a.ts", "neu.md"]);
+  expect(boxes().every(b => b.checked)).toBe(true);
+  calls.length = 0;
+  // Ohne Nachricht geht nichts raus
+  (d.querySelector("#sheetHost [data-gc-send]") as any).click();
+  await tick(40);
+  expect(calls.some(c => c.p.endsWith("/git/commit"))).toBe(false);
+  expect(d.querySelector("#toast")!.textContent).toBe("Bitte eine Nachricht für den Commit angeben");
+  (d.getElementById("gcMsg") as any).value = "Login fertig";
+  (d.querySelector("#sheetHost [data-gc-send]") as any).click();
+  await tick(80);
+  expect(calls.find(c => c.p === "/api/agents/w1:p2/git/commit")).toEqual({ m: "POST", p: "/api/agents/w1:p2/git/commit", body: { message: "Login fertig" } });
+  expect(calls.some(c => c.m === "GET" && c.p === "/api/agents/w1:p2/git")).toBe(true);
+  expect(d.querySelector("#sheetHost .sheet")).toBeNull();
+  // Nur eine Datei gewählt: paths geht mit
+  open();
+  boxes()[1].checked = false;
+  (d.getElementById("gcMsg") as any).value = "Nur a";
+  calls.length = 0;
+  (d.querySelector("#sheetHost [data-gc-send]") as any).click();
+  await tick(80);
+  expect(calls.find(c => c.p === "/api/agents/w1:p2/git/commit")!.body).toEqual({ message: "Nur a", paths: ["src/a.ts"] });
+  // Keine Datei gewählt: Hinweis statt Anfrage
+  open();
+  boxes().forEach(b => { b.checked = false; });
+  (d.getElementById("gcMsg") as any).value = "x";
+  calls.length = 0;
+  (d.querySelector("#sheetHost [data-gc-send]") as any).click();
+  await tick(40);
+  expect(calls.some(c => c.p.endsWith("/git/commit"))).toBe(false);
+  expect(d.querySelector("#toast")!.textContent).toBe("Keine Datei gewählt");
+  // Fehler vom Server: Toast, Sheet bleibt offen
+  boxes().forEach(b => { b.checked = true; });
+  (d.getElementById("gcMsg") as any).value = "fail";
+  (d.querySelector("#sheetHost [data-gc-send]") as any).click();
+  await tick(80);
+  expect(d.querySelector("#toast")!.textContent).toBe("Nichts zu committen");
+  expect(d.querySelector("#sheetHost .sheet")).not.toBeNull();
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Review: Zeilenkommentare im Diff sammeln, markieren, löschen und als eine Nachricht senden", async () => {
+  const w = await boot(); const d = w.document;
+  (d.querySelector('[data-agent="w1:p2"]') as any).click();
+  await tick(100);
+  (d.querySelector('[data-view="changes"]') as any).click();
+  await tick(150);
+  // Sitzungs-Diff (a.ts im Projektordner): Tippen auf die neue Zeile
+  const plus = d.querySelector('.changes .diff:not(.gdiff) [data-rvk="+"]') as any;
+  expect(plus).not.toBeNull();
+  expect(d.querySelector("[data-rv-send]")).toBeNull();
+  await rvComment(w, plus, "Bitte <umbenennen>");
+  expect(d.querySelector(".rvc")!.textContent).toContain("Bitte <umbenennen>");
+  expect(d.querySelector(".rvc")!.closest("[data-noi18n], .dwrap")).not.toBeNull();
+  expect(d.querySelector('[data-rvk="+"].rvon')).not.toBeNull();
+  expect(d.querySelector("[data-rv-send]")!.textContent).toBe("Review senden (1)");
+  // Git-Diff einer anderen Datei: gelöschte Zeile kommentieren
+  (d.querySelector('[data-gfile="src/a.ts"]') as any).click();
+  await tick(120);
+  await rvComment(w, d.querySelector('.gdiff [data-rvk="-"]'), "Warum weg?");
+  // Leerer Kommentar wird nicht gespeichert
+  await rvComment(w, d.querySelector('.gdiff [data-rvk="+"]'), "   ");
+  (d.querySelector("[data-close-btn]") as any)?.click();
+  await tick(20);
+  await rvComment(w, d.querySelector('.gdiff [data-rvk="+"]'), "Gleich wieder weg");
+  expect(d.querySelector("[data-rv-send]")!.textContent).toBe("Review senden (3)");
+  const saved = JSON.parse(w.localStorage.getItem("herdr:reviews")!)["w1:p2"];
+  expect(saved.length).toBe(3);
+  // Einzeln löschen
+  const del = [...d.querySelectorAll("[data-rvdel]")].find((b: any) => b.closest(".rvc")!.textContent.includes("Gleich wieder weg")) as any;
+  del.click();
+  await tick(30);
+  expect(d.querySelector("[data-rv-send]")!.textContent).toBe("Review senden (2)");
+  expect(JSON.parse(w.localStorage.getItem("herdr:reviews")!)["w1:p2"].length).toBe(2);
+  // Nebeneinander: Zellen der jeweiligen Seite antippbar, Kommentare bleiben sichtbar
+  (d.querySelector('[data-diffmode="split"]') as any).click();
+  await tick(30);
+  expect(d.querySelector('.dt.split td[data-rvk="+"].rvon')).not.toBeNull();
+  expect(d.querySelector('.dt.split td[data-rvk="-"].rvon')).not.toBeNull();
+  expect(d.querySelectorAll(".rvc").length).toBe(2);
+  (d.querySelector('[data-diffmode="unified"]') as any).click();
+  await tick(30);
+  calls.length = 0;
+  (d.querySelector("[data-rv-send]") as any).click();
+  await tick(60);
+  const sent = calls.find(c => c.p === "/api/agents/w1:p2/prompt")!;
+  expect(sent.body).toEqual({ text: "Review deiner Änderungen:\n\na.ts:1\n> +b\nBitte <umbenennen>\n\nsrc/a.ts, entfernte Zeile 1 (alter Stand)\n> -alt\nWarum weg?\n\nBitte arbeite die Punkte ab." });
+  // Nach dem Senden leer, zurück im Chat
+  expect(JSON.parse(w.localStorage.getItem("herdr:reviews")!)["w1:p2"]).toBeUndefined();
+  expect(d.querySelector('[data-view="chat"]')!.getAttribute("aria-pressed")).toBe("true");
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Review: Kommentare bleiben bis zum Senden pro Agent erhalten; auf Englisch englische Nachricht", async () => {
+  fake.LANG = "en";
+  try {
+    const w = await boot(w => { w.localStorage.setItem("herdr:reviews", JSON.stringify({ "w1:p2": [{ id: "r1", f: "a.ts", k: "+", n: 1, line: "b", text: "Rename it" }], "w1:p1": [{ id: "r2", f: "x.ts", k: " ", n: 3, line: "c", text: "Anderer Agent" }] })); });
+    const d = w.document;
+    (d.querySelector('[data-agent="w1:p2"]') as any).click();
+    await tick(100);
+    (d.querySelector('[data-view="changes"]') as any).click();
+    await tick(150);
+    (w as any).I18N.apply();
+    expect(d.querySelector("[data-rv-send]")!.textContent).toBe("Send review (1)");
+    expect(d.querySelector(".rvc")!.textContent).toContain("Rename it");
+    calls.length = 0;
+    (d.querySelector("[data-rv-send]") as any).click();
+    await tick(60);
+    expect(calls.find(c => c.p === "/api/agents/w1:p2/prompt")!.body.text).toBe("Review of your changes:\n\na.ts:1\n> +b\nRename it\n\nPlease work through these points.");
+    // Der andere Agent behält seine Kommentare
+    expect(JSON.parse(w.localStorage.getItem("herdr:reviews")!)["w1:p1"].length).toBe(1);
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.LANG = "de"; }
+});
+
+test("Review: Kommentare gehören zu Pane und festem Ordner, fremde und alte werden verworfen", async () => {
+  const day = 86_400_000, now = Date.now();
+  const RV = (id: string, home: string | undefined, at: number) => ({ id, f: "a.ts", k: "+", n: 1, line: "b", text: id, ...(home ? { home } : {}), at });
+  const seed = {
+    "w1:p2": [RV("eigen", "/home/alex/src/idlegame", now), RV("fremd", "/home/alex/src/anderes", now), RV("alt", undefined, now)],
+    "w1:p7": [RV("neu", "/home/alex/src/weg", now - day), RV("uralt", "/home/alex/src/weg", now - 8 * day)],
+  };
+  const a2 = STATE.agents[1] as any;
+  // Agent sitzt fest in idlegame, sein Befehl läuft gerade in einem Unterordner
+  a2.home = "/home/alex/src/idlegame"; a2.cwd = "/home/alex/src/idlegame/web";
+  try {
+    const w = await boot(w => { w.localStorage.setItem("herdr:reviews", JSON.stringify(seed)); });
+    const d = w.document;
+    const saved = () => JSON.parse(w.localStorage.getItem("herdr:reviews")!);
+    // Fremder Ordner weg, Eintrag ohne Ordner (ältere App) gehört jetzt diesem Agent, verschwundene Pane: nur über 7 Tage alte weg
+    expect(saved()["w1:p2"].map((c: any) => c.id)).toEqual(["eigen", "alt"]);
+    expect(saved()["w1:p2"][1].home).toBe("/home/alex/src/idlegame");
+    expect(saved()["w1:p7"].map((c: any) => c.id)).toEqual(["neu"]);
+    (d.querySelector('[data-agent="w1:p2"]') as any).click();
+    await tick(100);
+    (d.querySelector('[data-view="changes"]') as any).click();
+    await tick(150);
+    expect(d.querySelector("[data-rv-send]")!.textContent).toBe("Review senden (2)");
+    // Pfad relativ zum festen Ordner, nicht zum wandernden cwd
+    await rvComment(w, d.querySelector('.changes .diff:not(.gdiff) [data-rvk="+"]'), "x".repeat(5000));
+    const mine = saved()["w1:p2"];
+    expect(mine.length).toBe(3);
+    expect(mine[2].f).toBe("a.ts");
+    expect(mine[2].home).toBe("/home/alex/src/idlegame");
+    expect(mine[2].text.length).toBe(4000);
+    expect(typeof mine[2].at).toBe("number");
+    // Leerer Zustand oder herdr weg: nichts verwerfen
+    FakeWS.last!.push({ type: "state", data: { ...STATE, agents: [] } });
+    await tick(30);
+    FakeWS.last!.push({ type: "state", data: { ...STATE, ok: false, agents: [{ ...a2, id: "w1:p7" }] } });
+    await tick(30);
+    expect(saved()["w1:p7"].length).toBe(1);
+    expect(saved()["w1:p2"].length).toBe(3);
+    // Neuer Agent mit anderem Ordner auf derselben Pane: alte Kommentare weg
+    FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map(a => a.id === "w1:p2" ? { ...a, home: "/home/alex/src/neu", cwd: "/home/alex/src/neu" } : a) } });
+    await tick(30);
+    expect(saved()["w1:p2"]).toBeUndefined();
+    await w.happyDOM.abort(); w.close();
+  } finally { delete a2.home; a2.cwd = "/home/alex/src/idlegame"; }
+});
+
+test("Review: gespeicherte Zeile gekürzt, höchstens 200 Kommentare insgesamt", async () => {
+  const longLine = "y".repeat(900);
+  const open = async (w: any) => {
+    (w.document.querySelector('[data-agent="w1:p2"]') as any).click();
+    await tick(100);
+    (w.document.querySelector('[data-view="changes"]') as any).click();
+    await tick(150);
+    const row = w.document.querySelector('.changes .diff:not(.gdiff) [data-rvk="+"]') as any;
+    row.dataset.rvl = longLine;
+    return row;
+  };
+  let w = await boot();
+  await rvComment(w, await open(w), "Kurz");
+  expect(JSON.parse(w.localStorage.getItem("herdr:reviews")!)["w1:p2"][0].line.length).toBe(500);
+  await w.happyDOM.abort(); w.close();
+  const many = Array.from({ length: 200 }, (_, i) => ({ id: "r" + i, f: "a.ts", k: "+", n: 1, line: "b", text: "t", home: "/home/alex/src/smarthome", at: Date.now() }));
+  w = await boot(w => { w.localStorage.setItem("herdr:reviews", JSON.stringify({ "w1:p1": many })); });
+  await rvComment(w, await open(w), "Zu viel");
+  expect(w.document.getElementById("toast")!.textContent).toBe("Höchstens 200 Kommentare, bitte erst senden oder verwerfen");
+  expect(JSON.parse(w.localStorage.getItem("herdr:reviews")!)["w1:p2"]).toBeUndefined();
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Git: Datei verwerfen nur nach Rückfrage, danach lädt Git neu, Fehler als Toast", async () => {
+  const w = await boot();
+  const d = w.document;
+  (d.querySelector('[data-agent="w1:p2"]') as any).click();
+  await tick(60);
+  (d.querySelector('[data-view="changes"]') as any).click();
+  await tick(80);
+  // Erst im aufgeklappten Diff
+  expect(d.querySelector('[data-gdiscard="src/a.ts"]')).toBeNull();
+  (d.querySelector('[data-gfile="src/a.ts"]') as any).click();
+  await tick(60);
+  calls.length = 0;
+  (d.querySelector('[data-gdiscard="src/a.ts"]') as any).click();
+  expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Änderungen an src/a.ts verwerfen?");
+  expect(d.querySelector("#sheetHost .hint")!.textContent).toBe("Das lässt sich nicht rückgängig machen.");
+  expect(calls.some(c => c.p.endsWith("/git/discard"))).toBe(false);
+  ([...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Verwerfen") as any).click();
+  await tick(80);
+  expect(calls.find(c => c.p === "/api/agents/w1:p2/git/discard")).toEqual({ m: "POST", p: "/api/agents/w1:p2/git/discard", body: { path: "src/a.ts" } });
+  expect(calls.some(c => c.m === "GET" && c.p === "/api/agents/w1:p2/git")).toBe(true);
+  expect(d.querySelector("#toast")!.textContent).toBe("Änderung verworfen");
+  // Abbrechen schickt nichts, Fehler erscheint als Toast
+  (d.querySelector('[data-gfile="neu.md"]') as any).click();
+  await tick(60);
+  calls.length = 0;
+  (d.querySelector('[data-gdiscard="neu.md"]') as any).click();
+  ([...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Abbrechen") as any).click();
+  await tick(30);
+  expect(calls.some(c => c.p.endsWith("/git/discard"))).toBe(false);
+  (d.querySelector('[data-gdiscard="neu.md"]') as any).click();
+  ([...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Verwerfen") as any).click();
+  await tick(80);
+  expect(d.querySelector("#toast")!.textContent).toBe("Konflikte bitte den Agent lösen lassen");
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Git ohne Repository: Hinweis nennt den festen Ordner des Agents, nicht den Ordner des laufenden Befehls", async () => {
+  const G = GIT as any, wasRepo = G.repo, a2 = STATE.agents[1] as any, was = { cwd: a2.cwd, home: a2.home };
+  G.repo = false; a2.home = "/home/alex/src/idlegame"; a2.cwd = "/tmp/build-xyz";
+  try {
+    const w = await boot(); const d = w.document;
+    (d.querySelector('[data-agent="w1:p2"]') as any).click();
+    await tick(60);
+    (d.querySelector('[data-view="changes"]') as any).click();
+    await tick(80);
+    const t = d.querySelector(".gitcard")!.textContent!;
+    expect(t).toContain("idlegame");
+    expect(t).not.toContain("build-xyz");
+    await w.happyDOM.abort(); w.close();
+  } finally { G.repo = wasRepo; a2.cwd = was.cwd; a2.home = was.home; }
+});

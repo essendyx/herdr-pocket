@@ -1,0 +1,378 @@
+// Web-Oberfläche: Update, Docker und PR testen. Server-Attrappe und Hilfen in helpers/web.ts
+import { test, expect } from "bun:test";
+import { boot, BSTAT, calls, fake, FakeWS, FEAT, openSettings, PRODUCTION, PRS, setupReset, STATE, tick,
+  useWebServer, withPr } from "./helpers/web.ts";
+
+useWebServer();
+
+test("Update: Punkt am Tab, Commits und Knopf, gesperrt mit Grund", async () => {
+  let w = await openSettings();
+  let d = w.document;
+  expect(d.querySelector('.tabbar [data-tab="settings"]')!.classList.contains("upd")).toBe(true);
+  const g = d.getElementById("updGroup")!;
+  expect(g.textContent).toContain("Neuer Stand verfügbar");
+  expect(g.textContent).toContain("Installiert: aaaaaaa");
+  expect([...g.querySelectorAll(".updlist li")].map(x => x.textContent)).toEqual(["bbbbbbb Neue Funktion", "ccccccc Fehler behoben"]);
+  expect(g.textContent).toContain("Tests auf GitHub bestanden");
+  calls.length = 0;
+  (g.querySelector("[data-upd-apply]") as any).click();
+  await new Promise(r => setTimeout(r, 50));
+  expect(calls.some(c => c.p === "/api/update/apply" && c.m === "POST")).toBe(true);
+  await w.happyDOM.abort(); w.close();
+  const was = fake.UPD;
+  fake.UPD = { ...fake.UPD, ci: "fail", blocker: "Die Tests auf GitHub sind für diesen Stand fehlgeschlagen" };
+  try {
+    w = await openSettings(); d = w.document;
+    expect(d.querySelector('.tabbar [data-tab="settings"]')!.classList.contains("upd")).toBe(false);
+    expect((d.querySelector("[data-upd-apply]") as any).disabled).toBe(true);
+    expect(d.getElementById("updGroup")!.textContent).toContain("fehlgeschlagen");
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.UPD = was; }
+});
+
+test("Docker: Update zeigt das Image, Agents neu starten mit Bestätigung, Codex mit Container als Sandbox", async () => {
+  const was = fake.UPD, wasF = JSON.parse(JSON.stringify(FEAT));
+  fake.UPD = { ...fake.UPD, docker: "image", ctl: true };
+  FEAT.features.kinds = ["claude", "codex"]; (FEAT.avail as any).codex = true; (FEAT as any).docker = "image";
+  try {
+    const w = await openSettings(); const d = w.document;
+    const g = d.getElementById("updGroup")!;
+    expect(g.textContent).toContain("Installiert: aaaaaaa (Image)");
+    const b = g.querySelector("[data-agents-restart]") as any;
+    expect(b).toBeTruthy();
+    calls.length = 0;
+    b.click(); await new Promise(r => setTimeout(r, 30));
+    expect(calls.some(c => c.p === "/api/agents/restart-all")).toBe(false);
+    expect(b.textContent).toContain("Wirklich");
+    b.click(); await new Promise(r => setTimeout(r, 60));
+    expect(calls.some(c => c.p === "/api/agents/restart-all" && c.m === "POST")).toBe(true);
+    const codex = d.querySelector('[data-feat="kind:codex"]')!.closest(".row")!;
+    expect(codex.textContent).toContain("Sandbox: Container");
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.UPD = was; Object.assign(FEAT, wasF); }
+});
+
+test("Docker: ohne Steuerdienst kein Neustart der Agents, Entwicklungsmodus ohne Update-Knopf", async () => {
+  const was = fake.UPD;
+  try {
+    fake.UPD = { ...fake.UPD, docker: "image", ctl: false };
+    let w = await openSettings(); let g = w.document.getElementById("updGroup")!;
+    expect(g.querySelector("[data-agents-restart]")).toBeNull();
+    expect(g.textContent).toContain("Steuerdienst läuft nicht");
+    await w.happyDOM.abort(); w.close();
+    fake.UPD = { ...fake.UPD, docker: "dev", ctl: true, available: false, behind: 0 };
+    w = await openSettings(); g = w.document.getElementById("updGroup")!;
+    expect(g.querySelector("[data-upd-apply]")).toBeNull();
+    expect(g.textContent).toContain("Entwicklungsmodus");
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.UPD = was; }
+});
+
+test("Docker: Browser-Neustart nur mit Steuerdienst", async () => {
+  const was = { ...BSTAT };
+  (BSTAT as any).canRestart = false;
+  (STATE as any).browser = true;
+  try {
+    const w = await openSettings();
+    (STATE as any).browser = false;
+    await new Promise(r => setTimeout(r, 100));
+    expect(w.document.getElementById("browserSetGroup")!.textContent).toContain("Chrome/158.0.1");
+    expect(w.document.querySelector("[data-brestart]")).toBeNull();
+    await w.happyDOM.abort(); w.close();
+  } finally { delete (BSTAT as any).canRestart; Object.assign(BSTAT, was); }
+});
+
+test("Einstellungen im Docker-Betrieb: Schalter Browser lädt und startet Chrome über die App", async () => {
+  const keep = JSON.parse(JSON.stringify(FEAT));
+  Object.assign(FEAT, { docker: "image", browserX64: true, browserJob: null });
+  FEAT.features.browser = false; FEAT.avail.browser = true;
+  setupReset(false);
+  fake.SETUP.browser = { docker: true, available: true, reason: null, on: false, running: false, job: null, ctl: true };
+  try {
+    const w = await openSettings();
+    const d = w.document;
+    const sw = () => d.getElementById("featGroup")!.querySelector('[data-feat="browser"]') as any;
+    expect(d.getElementById("featGroup")!.textContent).toContain("rund 4,5 GB");
+    expect(sw().disabled).toBe(false);
+    calls.length = 0;
+    sw().click();
+    await tick(100);
+    expect(calls.find(c => c.m === "POST" && c.p === "/api/browser/power")!.body).toEqual({ on: true });
+    expect(calls.some(c => c.m === "PUT" && c.p === "/api/settings/features")).toBe(false);
+    await w.happyDOM.abort(); w.close();
+  } finally {
+    fake.SETUP = null;
+    for (const k of Object.keys(FEAT)) delete (FEAT as any)[k];
+    Object.assign(FEAT, keep);
+  }
+});
+
+test("Update fehlgeschlagen: Warnhinweis in der Update-Gruppe, auf Englisch übersetzt", async () => {
+  const was = fake.UPD;
+  fake.UPD = { ...fake.UPD, failed: "Die App startete mit sha-abc1234 nicht, zurück auf den vorigen Stand" };
+  try {
+    for (const lang of ["de", "en"]) {
+      fake.LANG = lang;
+      const w = await openSettings(); const d = w.document, I = (w as any).I18N;
+      await tick(80);
+      I.apply();
+      const f = d.querySelector("#updGroup .updfail") as any;
+      expect(f).not.toBeNull();
+      expect(f.textContent).toBe(lang === "de" ? "Update fehlgeschlagenDie App startete mit sha-abc1234 nicht, zurück auf den vorigen StandAusblenden" : "Update failedThe app did not start with sha-abc1234, back to the previous versionHide");
+      await w.happyDOM.abort(); w.close();
+    }
+    fake.UPD = was;
+    const w = await openSettings(); await tick(80);
+    expect(w.document.querySelector("#updGroup .updfail")).toBeNull();
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.UPD = was; fake.LANG = "de"; }
+});
+
+// Kanal Releases: Version und Release-Notizen statt Commits und CI; Kanal umschaltbar
+test("Update: Kanal Releases zeigt Version und Notizen, Entwicklung die Commits", async () => {
+  const was = fake.UPD;
+  fake.UPD = { ...fake.UPD, channel: "release", available: true, blocker: null, behind: 3, version: "v1.0.0", newer: false, ci: "ok",
+    release: { tag: "v1.1.0", sha: "b".repeat(40), name: "v1.1.0", notes: "## Neu\n- **Projekte** statt Spaces", url: "https://github.com/x/y/releases/tag/v1.1.0", at: Date.parse("2026-12-04T12:00:00Z") } };
+  try {
+    let w = await openSettings(); let d = w.document;
+    const g = d.getElementById("updGroup")!;
+    expect(g.textContent).toContain("v1.1.0");
+    expect(g.textContent).toContain("Projekte");
+    expect(g.querySelector("strong")!.textContent).toBe("Projekte");
+    expect(g.textContent).toContain("v1.0.0");
+    expect(g.textContent).not.toContain("laufen noch");
+    expect(g.querySelector(".updlist")).toBeNull();
+    expect(g.querySelector('a[href="https://github.com/x/y/releases/tag/v1.1.0"]')).not.toBeNull();
+    expect((g.querySelector("[data-upd-apply]") as any).disabled).toBe(false);
+    expect(g.querySelector("[data-upd-channel]")).toBeNull();
+    await w.happyDOM.abort(); w.close();
+    // Laufender Stand ist neuer als der Release: kein Knopf, Hinweis
+    fake.UPD = { ...fake.UPD, available: false, behind: 0, newer: true, version: null, blocker: "Dieser Stand ist neuer als der letzte Release (v1.1.0)" };
+    w = await openSettings(); d = w.document;
+    expect(d.querySelector("[data-upd-apply]")).toBeNull();
+    expect(d.getElementById("updGroup")!.textContent).toContain("neuer als der letzte Release");
+    await w.happyDOM.abort(); w.close();
+    // Ordner folgt nicht main: Hinweis ohne Kanalbezeichnung
+    fake.UPD = { ...was, channel: "dev", note: "Releases gibt es nur auf main, dieser Ordner folgt docker" };
+    w = await openSettings(); d = w.document;
+    expect(d.querySelector("[data-upd-channel]")).toBeNull();
+    expect(d.getElementById("updGroup")!.textContent).toContain("dieser Ordner folgt docker");
+    expect(d.getElementById("updGroup")!.textContent).not.toContain("Kanal");
+    expect(d.querySelector(".updlist")).not.toBeNull();
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.UPD = was; }
+});
+
+test("PR testen: ohne Berechtigung kein Bereich und kein Banner, keine Kanalwahl", async () => {
+  await withPr(PRODUCTION, { allowed: false }, async w => {
+    const d = w.document;
+    expect(d.getElementById("prWrap")!.textContent).toBe("");
+    expect(d.getElementById("prBanner")!.hidden).toBe(true);
+    expect(d.querySelector("[data-upd-channel]")).toBeNull();
+  });
+});
+
+test("PR testen: zwei und mehr PRs, rote Tests, fremder Code und zu alter Zweig sind gesperrt oder gekennzeichnet", async () => {
+  await withPr(PRODUCTION, { allowed: true, guard: true, lock: null, state: {}, prs: PRS }, async w => {
+    const g = w.document.getElementById("prWrap")!;
+    const rows = [...g.querySelectorAll("[data-pr-row]")] as any[];
+    expect(rows.length).toBe(4);
+    const btn = (n: number) => g.querySelector('[data-pr-switch="' + n + '"]') as any;
+    expect(btn(26).disabled).toBe(false);
+    expect(btn(27).disabled).toBe(true);
+    expect(rows[2].textContent).toContain("Fremder Code: läuft mit deinen Anmeldungen (Claude, GitHub, Telegram …)");
+    expect(btn(28).disabled).toBe(false);
+    expect(btn(29).disabled).toBe(true);
+    expect(rows[3].textContent).toContain("Zu alt zum Testen, erst auf main aktualisieren");
+    expect(rows[0].textContent).not.toContain("Fremder Code");
+  });
+});
+
+test("PR testen: die Liste lädt beim Öffnen der Einstellungen neu und fragt nach, solange Tests laufen", async () => {
+  const wu = fake.UPD, wp = fake.PRT;
+  const pending = PRS.map(p => p.number === 26 ? { ...p, ci: "pending" } : p);
+  fake.UPD = { ...fake.UPD, ...PRODUCTION }; fake.PRT = { allowed: true, guard: true, lock: null, state: {}, prs: pending };
+  try {
+    const w = await boot(w => { w.HERDR_PR_POLL = 60; });
+    const d = w.document;
+    await tick(80);
+    calls.length = 0;
+    (d.querySelector('[data-tab="settings"]') as any).click();
+    await tick(40);
+    // Öffnen der Einstellungen holt die Liste frisch
+    expect(calls.filter(c => c.p === "/api/prtest").length).toBeGreaterThanOrEqual(1);
+    const btn = () => d.querySelector('#prWrap [data-pr-switch="26"]') as any;
+    expect(btn().disabled).toBe(true);
+    // CI wird grün: die nächste Abfrage gibt den Knopf frei, danach fragt die Seite nicht weiter nach
+    fake.PRT = { ...fake.PRT, prs: PRS };
+    await tick(200);
+    expect(btn().disabled).toBe(false);
+    const n = calls.filter(c => c.p === "/api/prtest").length;
+    await tick(200);
+    expect(calls.filter(c => c.p === "/api/prtest").length).toBe(n);
+    // Außerhalb der Einstellungen keine Abfragen
+    fake.PRT = { ...fake.PRT, prs: pending };
+    (d.querySelector('[data-tab="settings"]') as any).click();
+    await tick(40);
+    (d.querySelector('.tabbar [data-tab="agents"]') as any).click();
+    await tick(40);
+    const m = calls.filter(c => c.p === "/api/prtest").length;
+    await tick(200);
+    expect(calls.filter(c => c.p === "/api/prtest").length).toBe(m);
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.UPD = wu; fake.PRT = wp; }
+});
+
+test("PR testen: Tipp auf Testen fragt nach und schickt number und sha", async () => {
+  await withPr(PRODUCTION, { allowed: true, guard: true, lock: null, state: {}, prs: PRS }, async w => {
+    const d = w.document;
+    calls.length = 0;
+    (d.querySelector('[data-pr-switch="26"]') as any).click();
+    await tick(30);
+    expect(d.getElementById("sheetHost")!.textContent).toContain("App startet mit PR #26 neu. Deine Daten werden vorher gesichert.");
+    expect(calls.some(c => c.p === "/api/prtest/switch")).toBe(false);
+    ([...d.querySelectorAll("#sheetHost [data-act]")].find((b: any) => b.textContent === "Testen") as any).click();
+    await tick(60);
+    const c = calls.find(c => c.p === "/api/prtest/switch");
+    expect(c.m).toBe("POST");
+    expect(c.body).toEqual({ number: 26, sha: "a".repeat(40) });
+  });
+});
+
+test("PR testen: Wächter fehlt, Hinweis statt freier Knöpfe; Sperre, Hinweis statt Liste", async () => {
+  await withPr(PRODUCTION, { allowed: true, guard: false, lock: null, state: {}, prs: PRS }, async w => {
+    const g = w.document.getElementById("prWrap")!;
+    expect(g.textContent).toContain("Der Wächter ist nicht eingerichtet. install-legacy.sh erneut ausführen.");
+    expect((g.querySelector('[data-pr-switch="26"]') as any).disabled).toBe(true);
+  });
+  const LOCK = "Die App läuft aus einem Entwicklungsordner. install-legacy.sh erneut ausführen, dann bekommt sie einen eigenen Ordner.";
+  await withPr({ ...PRODUCTION, lock: LOCK }, { allowed: true, guard: true, lock: LOCK, state: {}, prs: PRS }, async w => {
+    const g = w.document.getElementById("prWrap")!;
+    expect(g.textContent).toContain(LOCK);
+    expect(g.querySelector("[data-pr-row]")).toBeNull();
+  });
+});
+
+test("PR testen: Banner im Zustand PR-Test, Tipp öffnet den Bereich, Zurück fragt nach Daten", async () => {
+  const U = { state: "prtest", pr: { number: 26, title: "KI-Standardmodelle", state: "open" }, available: false, behind: 0, blocker: null };
+  await withPr(U, { allowed: true, guard: true, lock: null, state: {}, prs: PRS }, async w => {
+    const d = w.document;
+    const b = d.getElementById("prBanner") as any;
+    expect(b.hidden).toBe(false);
+    expect(b.textContent).toContain("Testversion: PR #26 KI-Standardmodelle");
+    (d.querySelector('.tabbar [data-tab="agents"]') as any)?.click();
+    await tick(30);
+    expect(d.querySelector(".set")).toBeNull();
+    b.click();
+    await tick(50);
+    expect(d.querySelector("#prWrap [data-pr-leave]")).not.toBeNull();
+    expect(d.getElementById("app")!.classList.contains("has-prbanner")).toBe(true);
+    expect(d.querySelector(".set")).not.toBeNull();
+    calls.length = 0;
+    (d.querySelector("[data-pr-leave]") as any).click();
+    await tick(30);
+    expect(d.getElementById("sheetHost")!.textContent).toContain("Daten von vor dem Test zurückspielen? Änderungen aus der Testphase (neue Aufträge, Einstellungen) gehen dann verloren.");
+    const labels = [...d.querySelectorAll("#sheetHost [data-act]")].map((x: any) => x.textContent);
+    expect(labels).toEqual(["Zurückspielen", "Behalten", "Abbrechen"]);
+    ([...d.querySelectorAll("#sheetHost [data-act]")][0] as any).click();
+    await tick(60);
+    expect(calls.find(c => c.p === "/api/prtest/leave")!.body).toEqual({ restore: true });
+  });
+});
+
+test("PR testen: Banner bei unbekanntem Zustand, geschlossenem und gemergtem PR", async () => {
+  await withPr({ state: "unknown", pr: null, branch: "feature/x", current: "abcdef1234", note: "Der App-Ordner steht auf feature/x, Updates gibt es nur auf main", blocker: "Noch kein Release veröffentlicht" }, { allowed: true, guard: true, lock: null, state: {}, prs: [] }, async w => {
+    const d = w.document;
+    expect((d.getElementById("prBanner") as any).textContent).toContain("App-Ordner nicht auf Production");
+    const t = d.getElementById("updGroup")!.textContent!;
+    expect(t).toContain("Der App-Ordner steht auf feature/x, Updates gibt es nur auf main");
+    expect(t).not.toContain("Noch kein Release veröffentlicht");
+    expect(d.querySelector("[data-pr-leave]")).not.toBeNull();
+  });
+  await withPr({ state: "unknown", pr: null, branch: "feature/x", current: "abcdef1234", note: "x", blocker: null }, { allowed: true, guard: true, lock: null, state: {}, prs: [] }, async w => {
+    expect(w.document.getElementById("updGroup")!.textContent).toContain("The app folder is on feature/x, updates only exist on main");
+  }, "en");
+  for (const [st, txt] of [["closed", "PR #26 ist geschlossen"], ["merged", "PR #26 ist gemergt"]]) {
+    await withPr({ state: "prtest", pr: { number: 26, title: "T", state: st }, available: false, blocker: null }, { allowed: true, guard: true, lock: null, state: {}, prs: [] }, async w => {
+      expect((w.document.getElementById("prBanner") as any).textContent).toContain(txt);
+    });
+  }
+});
+
+test("PR testen: Update für neuen PR-Stand läuft über Jetzt aktualisieren", async () => {
+  await withPr({ state: "prtest", pr: { number: 26, title: "T", state: "open" }, available: true, behind: 3, blocker: null, release: null }, { allowed: true, guard: true, lock: null, state: {}, prs: PRS }, async w => {
+    const g = w.document.getElementById("updGroup")!;
+    expect(g.textContent).toContain("Update für PR #26");
+    calls.length = 0;
+    (g.querySelector("[data-upd-apply]") as any).click();
+    await tick(50);
+    expect(calls.some(c => c.p === "/api/update/apply")).toBe(true);
+  });
+});
+
+test("Update fehlgeschlagen: Ausblenden schickt dismiss", async () => {
+  await withPr({ ...PRODUCTION, failed: "PR #26 ließ sich nicht starten, zurück auf Production. Grund: x Code nicht zurückgesetzt, bitte von Hand." }, { allowed: false }, async w => {
+    const d = w.document;
+    const row = d.querySelector("#updGroup .updfail") as any;
+    expect(row.textContent).toContain("Update fehlgeschlagen");
+    calls.length = 0;
+    (row.querySelector("[data-upd-dismiss]") as any).click();
+    await tick(50);
+    expect(calls.some(c => c.p === "/api/update/failed/dismiss" && c.m === "POST")).toBe(true);
+    expect(d.querySelector("#updGroup .updfail")).toBeNull();
+  });
+});
+
+test("PR testen: Banner reserviert Platz (Klasse am App-Element), Zurück auch ohne Berechtigung", async () => {
+  await withPr({ ...PRODUCTION }, { allowed: false }, async w => {
+    expect(w.document.getElementById("app")!.classList.contains("has-prbanner")).toBe(false);
+  });
+  await withPr({ state: "prtest", pr: { number: 26, title: "T", state: "open" }, available: false, blocker: null }, { allowed: false }, async w => {
+    const d = w.document;
+    expect(d.getElementById("app")!.classList.contains("has-prbanner")).toBe(true);
+    expect(d.querySelector("#prWrap [data-pr-row]")).toBeNull();
+    calls.length = 0;
+    (d.querySelector("[data-pr-leave]") as any).click();
+    await tick(30);
+    ([...d.querySelectorAll("#sheetHost [data-act]")][1] as any).click();
+    await tick(60);
+    expect(calls.find(c => c.p === "/api/prtest/leave")!.body).toEqual({ restore: false });
+  });
+});
+
+test("PR testen: nach dem ersten Laden meldet die Oberfläche einmal alive, nur im Zustand PR-Test", async () => {
+  const wu = fake.UPD;
+  try {
+    for (const [upd, want] of [[{ boot: "b1", state: "prtest", pr: { number: 26, title: "T", state: "open" }, available: false, blocker: null }, 1], [{ ...PRODUCTION, boot: "b1" }, 0], [{ boot: "b1", state: undefined, pr: null }, 0]] as const) {
+      fake.UPD = { ...wu, ...upd };
+      calls.length = 0;
+      const w = await boot();
+      await tick(120);
+      // eine weitere Update-Nachricht (z. B. Prüfung nach 20 s) meldet nicht noch einmal
+      FakeWS.last!.push({ type: "update", data: fake.UPD });
+      FakeWS.last!.push({ type: "state", data: STATE });
+      await tick(60);
+      const alive = calls.filter(c => c.p === "/api/prtest/alive");
+      expect(alive.length).toBe(want);
+      if (want) { expect(alive[0].m).toBe("POST"); expect(alive[0].body).toEqual({ boot: "b1" }); }
+      await w.happyDOM.abort(); w.close();
+    }
+  } finally { fake.UPD = wu; }
+});
+
+test("PR testen: ein schon offener Tab meldet nach dem Neustart in den PR kein alive (andere Startkennung)", async () => {
+  const wu = fake.UPD;
+  try {
+    fake.UPD = { ...wu, ...PRODUCTION, boot: "alt" };
+    calls.length = 0;
+    const w = await boot();
+    await tick(120);
+    // Neustart: der neue Prozess meldet prtest mit neuer Startkennung, die alte Seite hört es per WebSocket
+    fake.UPD = { ...wu, boot: "neu", state: "prtest", pr: { number: 26, title: "T", state: "open" }, available: false, blocker: null };
+    FakeWS.last!.push({ type: "update", data: fake.UPD });
+    FakeWS.last!.push({ type: "state", data: STATE });
+    await tick(120);
+    expect(calls.filter(c => c.p === "/api/prtest/alive").length).toBe(0);
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.UPD = wu; }
+});
