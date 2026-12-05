@@ -9,7 +9,7 @@
     integClick, isClaude, isDesk, isListTab, kindHint, kindName, laterPick, loadBrief, loadChanges, loadCosts,
     loadDiff, loadFeed, loadGit, loadUpd, markRunSent, newReport, normPick, openAgent, openBrowser, openCfg, openCosts,
     openHit, openPreview, openSec, openSession, openSheet, openShell, optimizeMsg, paintReport, pickFields, PL,
-    pollScreen, postSeen, PR_PROMPT, relInstall, relOpen, previewLogin, previewSignin, prLeave, projName, prSwitch, quoteInto, readKey,
+    pollScreen, postSeen, PR_PROMPT, rbDrop, rbRestore, relInstall, relOpen, previewLogin, previewSignin, prLeave, projName, prSwitch, quoteInto, readKey,
     renderAll, renderBrowser, renderList, renderMain, renderSide, reportStep, restartAgent, RESUMABLE, reviewOf,
     reviewSave, reviewSend, runBtnHTML, runSearch, saveFeat, saveReviews, secClick, send, sendKey, setCfg, setSearch,
     setTab, setUpd, showImage, shown, showName, sleepAgent, sleepers, sleepSetHTML, snipClick, speak, speakTexts,
@@ -337,6 +337,8 @@
     if (t.hasAttribute("data-upd-check") && !t.disabled) { t.disabled = true; API.post("/api/update/check").then(setUpd).catch(e => { toast(e.message); loadUpd(); }); return; }
     if (t.hasAttribute("data-upd-apply") && !t.disabled) { applyUpd(); return; }
     if (t.hasAttribute("data-rel-open")) { relOpen(); return; }
+    if (t.hasAttribute("data-rb-restore") && !t.disabled) { rbRestore(); return; }
+    if (t.hasAttribute("data-rb-drop")) { rbDrop(); return; }
     if (t.dataset.relInstall && !t.disabled) { relInstall(t.dataset.relInstall, t.dataset.older === "1"); return; }
     if (t.hasAttribute("data-upd-dismiss")) { API.post("/api/update/failed/dismiss").then(setUpd).catch(e => toast(e.message)); return; }
     if (t.dataset.prSwitch && !t.disabled) { prSwitch(Number(t.dataset.prSwitch), t.dataset.sha || ""); return; }
