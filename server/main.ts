@@ -10,6 +10,7 @@ import { AppIcons, IconError, iconLetter, ICON_SIZES, type IconSize } from "./ap
 import { statSync, statfsSync, mkdirSync, readFileSync, readdirSync, existsSync, realpathSync } from "fs";
 import { homedir } from "os";
 import { join, extname, normalize, basename } from "path";
+import { randomBytes } from "crypto";
 import { Poller } from "./poller.ts";
 import { Actions, ActionError } from "./actions.ts";
 import { PromptQueue } from "./queue.ts";
@@ -71,7 +72,7 @@ import { readTail } from "./transcript.ts";
 import type { Agent, Status } from "./model.ts";
 import { lookForQuestion, homeOf } from "./model.ts";
 import { checkUpdate, applyUpdate, blocker, UpdateError, type Release, type UpdateInfo } from "./update.ts";
-import { redact, prepare, submit, ghReady, newIssueUrl, ReportError, kindOf } from "./bugreport.ts";
+import { redact, prepare, submit, ghReady, newIssueUrl, ReportError, kindOf, sealReport, unsealReport, type RedactCtx } from "./bugreport.ts";
 import { hostname, userInfo } from "os";
 import { LocalAuth, AuthError } from "./localauth.ts";
 import { tr, setAppLang } from "./i18n.ts";
@@ -147,7 +148,18 @@ for (const lvl of ["warn", "error"] as const) {
     orig(...a);
   };
 }
-const REDACT_CTX = { home: homedir(), user: (() => { try { return userInfo().username; } catch { return ""; } })(), host: hostname() };
+const REDACT_BASE = { home: homedir(), user: (() => { try { return userInfo().username; } catch { return ""; } })(), host: hostname() };
+const hostOf = (u: string) => { try { return u ? new URL(u).hostname : ""; } catch { return ""; } };
+// Was zusätzlich aus einer Meldung fliegt: Hostnamen der App, des Vorschau-Hosts und der Cloudflare-Team-Domain,
+// Ordnernamen der Projekte, in denen Agents laufen
+function redactCtx(): RedactCtx {
+  const names = new Set<string>();
+  for (const a of poller.snapshot.agents) for (const d of [a.proj, homeOf(a), a.cwd]) if (d) names.add(basename(d));
+  for (const a of poller.snapshot.agents) if (a.project) names.add(a.project);
+  return { ...REDACT_BASE, hosts: [hostOf(ORIGIN), hostOf(PREVIEW_ORIGIN), CFG.auth.kind === "cloudflare" ? hostOf(CFG.auth.issuer) : ""], names: [...names] };
+}
+// Siegel für die Vorschau einer Meldung (nur im Speicher: nach einem Neustart die Vorschau einfach neu laden)
+const REPORT_KEY = randomBytes(32);
 const REPORT_REPO = process.env.HERDR_APP_REPORT_REPO || "essendyx/herdr-pocket";
 async function reportRepo(): Promise<string> {
   const r = await exec(["git", "-C", APP_ROOT, "remote", "get-url", "origin"], { timeoutMs: 5000 });
@@ -1261,8 +1273,12 @@ async function route(req: Request, url: URL): Promise<Response> {
     try {
       const diag = b.diag ? await diagnostics(String(req.headers.get("user-agent") || "")) : undefined;
       const gh = FEATURES.gh ? whichTool("gh") : null;
-      const prep = prepare({ title: String(b.title || ""), text: String(b.text || ""), diag, kind: kindOf(b.kind) }, await reportRepo(), REDACT_CTX, await ghReady(exec, gh));
-      if (p === "/api/report/preview" || prep.via === "web") return json({ ...prep, url: prep.via === "web" ? newIssueUrl(prep.repo, prep.title, prep.body, undefined, prep.label) : undefined });
+      // Vorschau: geschwärzter Text plus Siegel. Absenden: genau dieser Text, nur mit gültigem Siegel.
+      const prep = p === "/api/report/preview"
+        ? prepare({ title: String(b.title || ""), text: String(b.text || ""), diag, kind: kindOf(b.kind) }, await reportRepo(), redactCtx(), await ghReady(exec, gh))
+        : unsealReport(REPORT_KEY, b, await reportRepo(), await ghReady(exec, gh));
+      const sig = sealReport(REPORT_KEY, prep);
+      if (p === "/api/report/preview" || prep.via === "web") return json({ ...prep, sig, url: prep.via === "web" ? newIssueUrl(prep.repo, prep.title, prep.body, undefined, prep.label) : undefined });
       const issue = await submit(exec, gh!, prep);
       return json({ ...prep, created: true, url: issue });
     } catch (e: any) { if (e instanceof ReportError) return fail(e.status, e.message); return fail(500, e?.message || String(e)); }

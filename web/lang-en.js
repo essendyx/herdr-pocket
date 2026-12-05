@@ -43,6 +43,8 @@ window.I18N_EN = {
 "Achtung: PR #{n} stammt von jemandem ohne Schreibrecht oder aus einem Fork. Sein Code liefe mit deinen Anmeldungen (Claude, GitHub, Telegram …) und könnte sie missbrauchen. Nur testen, wenn du den Code gelesen hast. Zur Bestätigung die PR-Nummer eintippen.": "Warning: PR #{n} comes from someone without write access or from a fork. Its code would run with your logins (Claude, GitHub, Telegram …) and could misuse them. Only test it if you have read the code. Type the PR number to confirm.",
 "Fremden Code testen": "Test foreign code",
 "PR-Nummer": "PR number",
+"Bitte zuerst die Vorschau ansehen": "Please look at the preview first",
+"Die Meldung passt nicht zur Vorschau, bitte Vorschau neu laden": "The report does not match the preview, please load the preview again",
 "Aktuelles Passwort zur Bestätigung": "Current password to confirm",
 "Aktuelles Passwort": "Current password",
 "Passkey hinzufügen?": "Add passkey?",

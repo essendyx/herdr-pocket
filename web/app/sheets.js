@@ -175,7 +175,10 @@
     readReport(); report.busy = true; paintReport();
     try {
       const idea = report.kind === "idea";
-      const r = await API.post(send ? "/api/report" : "/api/report/preview", { title: report.title, text: report.text, diag: report.diag, ...(idea ? { kind: "idea" } : {}) });
+      // Absenden schickt genau den Text der Vorschau mit dem Siegel des Servers, nichts wird neu erzeugt
+      const pv = report.prev;
+      const r = send && pv ? await API.post("/api/report", { title: pv.title, body: pv.body, sig: pv.sig, ...(idea ? { kind: "idea" } : {}) })
+        : await API.post("/api/report/preview", { title: report.title, text: report.text, diag: report.diag, ...(idea ? { kind: "idea" } : {}) });
       if (send && r.created) { report = newReport(report.kind); closeSheet(); toast((idea ? "Vorgeschlagen, danke: " : "Gemeldet, danke: ") + r.url); return; }
       if (send && webUrl(r.url)) { window.open(webUrl(r.url), "_blank", "noopener"); report = newReport(report.kind); closeSheet(); return; }
       report.prev = r;
