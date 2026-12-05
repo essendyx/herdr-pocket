@@ -72,6 +72,8 @@ function startServer() {
       if (u.pathname === "/api/report/preview") return J({ repo: "o/r", title: "Titel", body: "Text\n<details><summary>Diagnose</summary>", via: "gh" });
       if (u.pathname === "/api/report") return J({ repo: "o/r", title: "Titel", body: "x", via: "gh", created: true, url: "https://github.com/o/r/issues/9" });
       if (u.pathname === "/api/update/apply") return J({ ok: true, restarting: true });
+      if (u.pathname === "/api/update/install") return J({ ok: true, restarting: true, tag: body && body.tag });
+      if (u.pathname === "/api/releases") return J(fake.RELS ?? { releases: [], version: null });
       if (u.pathname.startsWith("/api/auth/") || u.pathname.startsWith("/api/backup/")) calls.push({ m: req.method, p: u.pathname, body });
       if (u.pathname === "/api/auth/security") return SEC.local ? J(SEC.state) : Response.json({ error: "Eigene Anmeldung ist nicht eingeschaltet" }, { status: 404 });
       if (u.pathname === "/api/auth/totp/start") return J({ secret: "JBSWY3DPEHPK3PXP", uri: "otpauth://totp/herdr?secret=JBSWY3DPEHPK3PXP", svg: fake.totpSvg });

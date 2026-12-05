@@ -70,7 +70,7 @@ import { CostIndex } from "./costs.ts";
 import { readTail } from "./transcript.ts";
 import type { Agent, Status } from "./model.ts";
 import { lookForQuestion, homeOf } from "./model.ts";
-import { checkUpdate, applyUpdate, blocker, UpdateError, type UpdateInfo } from "./update.ts";
+import { checkUpdate, applyUpdate, blocker, UpdateError, type Release, type UpdateInfo } from "./update.ts";
 import { redact, prepare, submit, ghReady, newIssueUrl, ReportError, kindOf } from "./bugreport.ts";
 import { hostname, userInfo } from "os";
 import { LocalAuth, AuthError } from "./localauth.ts";
@@ -78,7 +78,7 @@ import { tr, setAppLang } from "./i18n.ts";
 import { qrSvg } from "./qr.ts";
 import { makeExport, readExport, applyImport, BackupError } from "./backup.ts";
 import { githubRepo } from "./update.ts";
-import { checkReleaseImage, checkReleaseGit, channelFor } from "./release.ts";
+import { checkReleaseImage, checkReleaseGit, channelFor, installReleaseGit, installReleaseImage, listReleases } from "./release.ts";
 import { appState, checkPrUpdate, canTestPrs, listPrs, switchPr, leavePr, guardReady, unitOf, markHealthy, takeRollback, readMarker, worktreeLock, viewState, isHealthy, aliveFromThisBoot, switchGate, HEALTHY_AFTER, PR_CHANGED, type AppState } from "./prtest.ts";
 import { dockerMode, checkImageUpdate, applyImageUpdate, restartAgents, syncBusy } from "./dockerops.ts";
 import { ctlRequest, ctlAvailable, ctlFailure } from "./ctlclient.ts";
@@ -237,6 +237,20 @@ async function prSwitch(number: number, sha: string): Promise<Response> {
     if (e instanceof UpdateError) return fail(e.status, e.message);
     throw e;
   }
+}
+// Versionsliste (alle Releases mit Änderungen): Repo wie beim Update, zehn Minuten im Speicher
+let relCache: { repo: string; at: number; list: Release[] } | null = null;
+async function releaseRepo(): Promise<string> {
+  if (DOCKER) return POCKET_REPO;
+  const o = await exec(["git", "-C", APP_ROOT, "remote", "get-url", "origin"], { timeoutMs: 10_000 });
+  const r = o.code === 0 ? githubRepo(o.out.trim()) : null;
+  if (!r) throw new UpdateError(409, "Releases gibt es nur mit GitHub als origin");
+  return r;
+}
+async function releasesView() {
+  const repo = await releaseRepo();
+  if (!relCache || relCache.repo !== repo || Date.now() - relCache.at > 10 * 60_000) relCache = { repo, at: Date.now(), list: await listReleases(fetch, repo) };
+  return { releases: relCache.list, version: update?.version ?? null };
 }
 async function runUpdateCheck() {
   try { update = await checkNow(); updateErr = ""; } catch (e: any) { updateErr = e.message || "Prüfen ging nicht"; }
@@ -1286,6 +1300,39 @@ async function route(req: Request, url: URL): Promise<Response> {
       activity.add({ s: "update", pane: "", project: "herdr-pocket", w: "Aktualisiert", d: r.from.slice(0, 7) + " auf " + r.to.slice(0, 7) });
       // Antwort noch rausschicken, dann beenden: systemd startet mit dem neuen Stand (Restart=on-failure)
       setTimeout(() => process.exit(75), 800);
+      return json({ ok: true, ...r, restarting: true });
+    } catch (e: any) {
+      updateBusy = false; broadcast({ type: "update", data: updateView() });
+      if (e instanceof UpdateError) return fail(e.status, e.message);
+      throw e;
+    }
+  }
+  // Versionen: alle Releases mit ihren Änderungen, und eine davon installieren (auch zurück auf eine ältere)
+  if (req.method === "GET" && p === "/api/releases") {
+    try { return json(await releasesView()); }
+    catch (e: any) { if (e instanceof UpdateError) return fail(e.status, e.message); return fail(502, e?.message || String(e)); }
+  }
+  if (req.method === "POST" && p === "/api/update/install") {
+    const tag = String((await body()).tag || "");
+    if (updateBusy) return fail(409, "Update läuft schon");
+    if (DOCKER === "dev") return fail(409, "Entwicklungsmodus, Update über git im Quellordner");
+    if (!DOCKER) {
+      // Nur auf Production: im PR-Test oder auf einem fremden Zweig gibt es keinen Versionswechsel
+      const st = await appState(exec, APP_ROOT, STATE_DIR);
+      if (st.lock) return fail(409, st.lock);
+      if (st.kind !== "production") return fail(409, "Versionen wechseln geht nur auf Production");
+      if (updateBusy) return fail(409, "Update läuft schon");
+    }
+    updateBusy = true; broadcast({ type: "update", data: updateView() });
+    try {
+      const r = DOCKER === "image"
+        ? await installReleaseImage(STATE_DIR, process.env.HERDR_POCKET_COMMIT!, POCKET_REPO, tag)
+        : await installReleaseGit(exec, APP_ROOT, process.execPath, await releaseRepo(), tag);
+      activity.add({ s: "update", pane: "", project: "herdr-pocket", w: "Version gewechselt", d: r.tag + " (" + r.to.slice(0, 7) + ")" });
+      // Docker: ctl startet die App mit dem Image neu; scheitert das, läuft dieser Prozess weiter und gibt wieder frei.
+      // Ohne Docker: Antwort noch rausschicken, dann beenden, systemd startet mit dem neuen Stand (Restart=on-failure)
+      if (DOCKER === "image") setTimeout(() => { updateBusy = false; broadcast({ type: "update", data: updateView() }); }, 3 * 60_000);
+      else setTimeout(() => process.exit(75), 800);
       return json({ ok: true, ...r, restarting: true });
     } catch (e: any) {
       updateBusy = false; broadcast({ type: "update", data: updateView() });

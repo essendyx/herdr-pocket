@@ -133,15 +133,20 @@ export async function smokeTest(root: string, bun: string, timeoutMs = 20_000): 
 
 export async function applyUpdate(exec: Exec, root: string, bun: string, u: UpdateInfo, smoke = smokeTest): Promise<{ from: string; to: string }> {
   const why = blocker(u); if (why) throw new UpdateError(409, why);
+  return moveTested(exec, root, bun, ["merge", "--ff-only", "--quiet", u.latest], u.latest, smoke);
+}
+
+// App-Ordner auf einen anderen Stand bringen (move: git-Befehl), bun install, probeweise starten; sonst zurück
+export async function moveTested(exec: Exec, root: string, bun: string, move: string[], to: string, smoke = smokeTest): Promise<{ from: string; to: string }> {
   const prev = await git(exec, root, ["rev-parse", "HEAD"]);
   const back = async () => {
     await exec(["git", "-C", root, "reset", "--hard", "--quiet", prev], { timeoutMs: 30_000 });
     await exec([bun, "install", "--frozen-lockfile"], { cwd: root, timeoutMs: 300_000 });
   };
-  await git(exec, root, ["merge", "--ff-only", "--quiet", u.latest]);
+  await git(exec, root, move);
   const inst = await exec([bun, "install", "--frozen-lockfile"], { cwd: root, timeoutMs: 300_000 });
   if (inst.code !== 0) { await back(); throw new UpdateError(500, "bun install ging nicht, alter Stand bleibt: " + (inst.err || inst.out).trim().slice(-300)); }
   const bad = await smoke(root, bun);
   if (bad) { await back(); throw new UpdateError(500, bad + ". Alter Stand bleibt."); }
-  return { from: prev, to: u.latest };
+  return { from: prev, to };
 }
