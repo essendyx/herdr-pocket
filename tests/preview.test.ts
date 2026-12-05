@@ -1,5 +1,5 @@
 import { test, expect, afterAll } from "bun:test";
-import { parseSs, matchPreviews, parsePath, cookiePort, previewCookie, previewRequestHeaders, proxyPreview } from "../server/preview.ts";
+import { parseSs, matchPreviews, parsePath, cookiePort, previewCookie, previewRequestHeaders, proxyPreview, previewBlocked } from "../server/preview.ts";
 
 const SS = `LISTEN 0      512        127.0.0.1:36605 0.0.0.0:* users:(("claude",pid=8562,fd=26))
 LISTEN 0      4096         0.0.0.0:22    0.0.0.0:*
@@ -100,4 +100,25 @@ test("proxyPreview: keine Cookies mit Namen der App oder von Access, kein Servic
   expect(r.headers.get("service-worker-allowed")).toBeNull();
   const sw = await proxyPreview(new Request("https://app/sw.js", { headers: { "service-worker": "script" } }), P, "/sw.js", false, true);
   expect(sw.status).toBe(403);
+});
+
+test("previewBlocked: 403 mit kurzer Erklärung, ohne Skripte", async () => {
+  const r = previewBlocked();
+  expect(r.status).toBe(403);
+  expect(r.headers.get("content-type")).toContain("text/html");
+  expect(r.headers.get("content-security-policy")).toContain("default-src 'none'");
+  const t = await r.text();
+  expect(t).toContain("Vorschau gesperrt");
+  expect(t).toContain("HERDR_APP_PREVIEW_ORIGIN");
+  expect(t).not.toContain("<script");
+});
+
+test("main.ts: Vorschau im Origin der App prüft Sec-Fetch-Site vor dem Dev-Server (auch WebSocket)", async () => {
+  const src = await Bun.file(new URL("../server/main.ts", import.meta.url)).text();
+  const i = src.indexOf("previewSiteOk(req, ORIGIN, ALLOWED_HOSTS)");
+  expect(i).toBeGreaterThan(0);
+  // vor dem Aufbau der Verbindung zum Dev-Server und vor dem WebSocket-Upgrade
+  expect(i).toBeLessThan(src.indexOf("return proxyPreview(req, target, path"));
+  const block = src.slice(i, src.indexOf("return proxyPreview(req, target, path", i));
+  expect(block).toContain("srv.upgrade(req");
 });

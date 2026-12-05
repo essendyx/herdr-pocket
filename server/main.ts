@@ -22,7 +22,7 @@ import { nextTip, answerTip } from "./agenttips.ts";
 import { describeDrop, matchSent, pruneDismissed } from "./dropped.ts";
 import { sessionUsage } from "./cost.ts";
 import { accessVerifier } from "./auth.ts";
-import { allowedHosts, hostOk, originOk, checkCsrf as csrfOk, clientIp, behindTunnel, shareOk } from "./security.ts";
+import { allowedHosts, hostOk, originOk, checkCsrf as csrfOk, clientIp, behindTunnel, shareOk, previewSiteOk } from "./security.ts";
 import { loadConfig, ConfigError } from "./config.ts";
 import { imagePath, imageName } from "./images.ts";
 import { MAX_UPLOAD, saveUpload, uploadPath } from "./uploads.ts";
@@ -59,7 +59,7 @@ import { ownerOf, mainOf, usedDirs, markFree, sweep, prune, costsByMain, type Wt
 import { handoffCommand } from "./handoff.ts";
 import { GitError, SAFE, type Exec } from "./git.ts";
 import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
-import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, proxyPreview, upstreamOf, type Preview } from "./preview.ts";
+import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, proxyPreview, previewBlocked, upstreamOf, type Preview } from "./preview.ts";
 import { activitySince, commitsSince, briefSince, summarize, summaryKey, cachedSummary, mapLimit, type BriefItem, type BriefSource } from "./brief.ts";
 import { searchTranscripts, SearchError } from "./search.ts";
 import { runCmd } from "./proc.ts";
@@ -1810,6 +1810,8 @@ export const server = Bun.serve({
     const toDev = !!cport && (isUpgrade(req) ? url.pathname !== "/ws" && subPath(url.pathname) === null : !(await isAppPath(url.pathname)));
     if (pv || toDev) {
       if (toDev) srv.timeout(req, 0);
+      // Fremde Seiten dürfen nicht in die Vorschau springen: sie liefe im Origin der App (gilt auch für HMR-WebSockets)
+      if (!previewSiteOk(req, ORIGIN, ALLOWED_HOSTS)) return previewBlocked();
       const target = await previewOf(pv ? pv.port : cport!);
       if (!target) return pv ? fail(404, "Kein Dev-Server auf diesem Port") : fail(404, "Nicht gefunden");
       if (pv && pv.rest === null) return new Response(null, { status: 308, headers: { location: url.pathname + "/" + url.search } });
