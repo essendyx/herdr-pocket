@@ -1,6 +1,7 @@
 // Englische Fassung der Oberflächentexte (Schlüssel: deutscher Text im Code), siehe i18n.js
 window.I18N_EN = {
 "Der App-Ordner hat eigene Commits, die nicht auf GitHub sind": "The app folder has its own commits that are not on GitHub",
+"Diese Version kann die gespeicherten Daten nicht lesen, sie sind in einem neueren Format": "This version cannot read the saved data, it is in a newer format",
 "Ungültige Version": "Invalid version",
 "Diese Version gibt es nicht als Release": "This version does not exist as a release",
 "Diese Version läuft schon": "This version is already running",

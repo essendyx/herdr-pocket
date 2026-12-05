@@ -6,6 +6,12 @@ import { githubRepo, moveTested, smokeTest, UpdateError, type UpdateInfo, type R
 import type { Exec } from "./git.ts";
 import { imageExists, imageTag } from "./dockerops.ts";
 import { ctlAvailable, ctlRequest } from "./ctlclient.ts";
+import { formatOfSource } from "./stateformat.ts";
+
+// Kann die Zielversion die vorhandenen Daten lesen? Ihr Format muss mindestens so hoch sein wie das der Daten.
+export function formatBlock(target: number, data: number): UpdateError | null {
+  return target < data ? new UpdateError(409, "Diese Version kann die gespeicherten Daten nicht lesen, sie sind in einem neueren Format") : null;
+}
 
 const H = { headers: { accept: "application/vnd.github+json", "user-agent": "herdr-pocket" } };
 async function ghJson(f: typeof fetch, path: string): Promise<any> {
@@ -127,13 +133,17 @@ export function channelFor(_docker: "image" | "dev" | null, github = true): { ch
 // GitHub, im Container nur mit fertigem Image, ohne Docker nur Tags, die auf main liegen.
 
 // Im Container: Image der Version über den Steuerdienst starten (ctl prüft den Healthcheck und geht sonst zurück)
-export async function installReleaseImage(stateDir: string, commit: string, repo: string, tag: string, f: typeof fetch = fetch,
+export async function installReleaseImage(stateDir: string, commit: string, repo: string, tag: string, dataFormat: number, f: typeof fetch = fetch,
   ctl: typeof ctlRequest = ctlRequest): Promise<{ from: string; to: string; tag: string }> {
   if (!ctlAvailable(stateDir)) throw new UpdateError(503, "Steuerdienst läuft nicht");
   const rel = await pickRelease(f, repo, tag);
   const sha = await tagSha(f, repo, rel.tag);
   if (sha === commit) throw new UpdateError(409, "Diese Version läuft schon");
   if (!(await imageExists(f, repo.toLowerCase(), imageTag(sha)))) throw new UpdateError(409, "Für diese Version gibt es kein Image");
+  const src = await f("https://raw.githubusercontent.com/" + repo + "/" + sha + "/server/stateformat.ts", { headers: { "user-agent": "herdr-pocket" } });
+  if (!src.ok && src.status !== 404) throw new UpdateError(502, "GitHub antwortet mit " + src.status);
+  const block = formatBlock(formatOfSource(src.ok ? await src.text() : null), dataFormat);
+  if (block) throw block;
   const r = await ctl(stateDir, "update-app", imageTag(sha));
   if (!r.ok) throw new UpdateError(502, r.msg);
   return { from: commit, to: sha, tag: rel.tag };
@@ -141,7 +151,7 @@ export async function installReleaseImage(stateDir: string, commit: string, repo
 
 // Ohne Docker: App-Ordner (Zweig main) auf den Tag setzen, bun install, probeweise starten, sonst zurück. Danach
 // steht main hinter origin/main, das normale Update bietet die neueste Version wieder an.
-export async function installReleaseGit(exec: Exec, root: string, bun: string, repo: string, tag: string, f: typeof fetch = fetch,
+export async function installReleaseGit(exec: Exec, root: string, bun: string, repo: string, tag: string, dataFormat: number, f: typeof fetch = fetch,
   smoke = smokeTest): Promise<{ from: string; to: string; tag: string }> {
   const rel = await pickRelease(f, repo, tag);
   if (await must(exec, root, ["status", "--porcelain", "--untracked-files=no"])) throw new UpdateError(409, "Im App-Ordner gibt es lokale Änderungen, erst committen oder verwerfen");
@@ -150,6 +160,9 @@ export async function installReleaseGit(exec: Exec, root: string, bun: string, r
   if (sha === await must(exec, root, ["rev-parse", "HEAD"])) throw new UpdateError(409, "Diese Version läuft schon");
   if (!(await git(exec, root, ["merge-base", "--is-ancestor", sha, "origin/main"])).ok) throw new UpdateError(409, "Diese Version liegt nicht auf main");
   // Eigene Commits, die nicht auf GitHub sind, gingen beim Zurücksetzen verloren
+  const src = await git(exec, root, ["show", sha + ":server/stateformat.ts"]);
+  const block = formatBlock(formatOfSource(src.ok ? src.out : null), dataFormat);
+  if (block) throw block;
   if (Number(await must(exec, root, ["rev-list", "--count", "origin/main..HEAD"])) > 0) throw new UpdateError(409, "Der App-Ordner hat eigene Commits, die nicht auf GitHub sind");
   const r = await moveTested(exec, root, bun, ["reset", "--hard", "--quiet", sha], sha, smoke);
   return { ...r, tag: rel.tag };
