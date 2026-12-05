@@ -3,7 +3,7 @@
 // absolute Pfade und Links, deren Ziel außerhalb des Ordners liegt. Gespeichert wird atomar (atomic.ts) und nur,
 // wenn die Datei seit dem Öffnen unverändert ist (Prüfsumme), sonst meldet der Server einen Konflikt.
 import { statSync, lstatSync, realpathSync, readdirSync, readFileSync, writeFileSync, mkdirSync, accessSync, constants } from "fs";
-import { join, sep, extname, dirname } from "path";
+import { join, sep, extname, dirname, relative } from "path";
 import { createHash } from "crypto";
 import { writeAtomic } from "./atomic.ts";
 import type { Exec } from "./git.ts";
@@ -18,8 +18,6 @@ const MAX_HITS = 80;                         // Treffer der Suche
 const WALK_MAX = 60_000;                     // so viele Dateien höchstens für die Suche einsammeln
 // Ohne ripgrep: diese Ordner bei der Suche überspringen (mit rg gilt .gitignore)
 const WALK_SKIP = new Set([".git", "node_modules", ".venv", "venv", "__pycache__", ".next", ".nuxt", ".svelte-kit", ".turbo", ".cache", "dist", "build", "target", "coverage", ".tox", ".mypy_cache", ".pytest_cache"]);
-// Immer ausgeblendet: das Innere von git
-const HIDDEN = new Set([".git"]);
 export const IMAGE_TYPES: Record<string, string> = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif", ".bmp": "image/bmp", ".ico": "image/x-icon", ".svg": "image/svg+xml" };
 // Was die App selbst anzeigen kann (Art der Vorschau und Inhaltstyp)
 export type Kind = "image" | "pdf" | "video" | "audio";
@@ -39,6 +37,13 @@ export type FileView = {
 };
 
 const inside = (root: string, p: string) => p === root || p.startsWith(root.endsWith(sep) ? root : root + sep);
+// Das Innere von git ist gesperrt (Lesen, Rohauslieferung, Speichern, Auflisten, ZIP): .git/config kann Tokens in
+// Remote-URLs tragen, Hooks und Konfiguration starten Programme. Jeder Bestandteil zählt, ohne Rücksicht auf Groß- und
+// Kleinschreibung (".GIT" ist auf macOS derselbe Ordner); im Worktree ist .git eine Datei, auch die ist gesperrt.
+export const isGitName = (x: string) => x.toLowerCase() === ".git";
+// Liegt der (aufgelöste) Pfad p im Projektordner root unter .git? Prüft den echten Ort, ein Link auf .git zählt also mit.
+export const inGit = (root: string, p: string) => relative(root, p).split(sep).some(isGitName);
+const GIT_LOCKED = "Der Ordner .git ist für die App gesperrt";
 export const hashOf = (b: Uint8Array | string) => createHash("sha256").update(b).digest("hex").slice(0, 32);
 
 // Relativen Pfad prüfen und zerlegen: keine "..", keine Steuerzeichen, Schrägstriche vereinheitlicht
@@ -57,13 +62,16 @@ export function rootOf(dir: string): string {
 }
 
 // Pfad innerhalb des Ordners auflösen. Gibt es ihn (noch) nicht, muss der nächste vorhandene Ordner darüber drinnen liegen.
+// .git ist gesperrt, im angegebenen wie im aufgelösten Pfad (root ist schon aufgelöst, siehe rootOf).
 export function resolveIn(root: string, rel: unknown, mustExist = true): { rel: string; abs: string; real: string | null } {
   const r = cleanRel(rel);
+  if (r.split("/").some(isGitName)) throw new FileError(403, GIT_LOCKED);
   const abs = r ? join(root, r) : root;
   let real: string | null = null;
   try { real = realpathSync(abs); } catch {}
   if (real) {
     if (!inside(root, real)) throw new FileError(403, "Der Pfad zeigt aus dem Projektordner hinaus");
+    if (inGit(root, real)) throw new FileError(403, GIT_LOCKED);
     return { rel: r, abs, real };
   }
   if (mustExist) throw new FileError(404, "Datei oder Ordner gibt es nicht");
@@ -71,7 +79,12 @@ export function resolveIn(root: string, rel: unknown, mustExist = true): { rel: 
   try { if (lstatSync(abs).isSymbolicLink()) throw new FileError(409, "Link zeigt ins Leere"); } catch (e) { if (e instanceof FileError) throw e; }
   let up = dirname(abs);
   while (inside(root, up) && up !== root) {
-    try { const rr = realpathSync(up); if (!inside(root, rr)) throw new FileError(403, "Der Pfad zeigt aus dem Projektordner hinaus"); break; }
+    try {
+      const rr = realpathSync(up);
+      if (!inside(root, rr)) throw new FileError(403, "Der Pfad zeigt aus dem Projektordner hinaus");
+      if (inGit(root, rr)) throw new FileError(403, GIT_LOCKED);
+      break;
+    }
     catch (e) { if (e instanceof FileError) throw e; up = dirname(up); }
   }
   return { rel: r, abs, real: null };
@@ -86,12 +99,16 @@ export function listDir(root: string, rel: unknown): Listing {
   try { dirents = readdirSync(real!, { withFileTypes: true }); } catch { throw new FileError(403, "Ordner lässt sich nicht lesen"); }
   const entries: Entry[] = [];
   for (const d of dirents) {
-    if (HIDDEN.has(d.name)) continue;
+    if (isGitName(d.name)) continue;
     const p = join(real!, d.name);
     const e: Entry = { name: d.name, type: "other", size: 0, mtime: 0 };
     if (d.isSymbolicLink()) {
       e.link = true;
-      try { if (!inside(root, realpathSync(p))) e.outside = true; } catch { e.outside = true; }
+      let to: string | null = null;
+      try { to = realpathSync(p); } catch {}
+      // Link auf .git: ausblenden wie .git selbst
+      if (to && inside(root, to) && inGit(root, to)) continue;
+      if (!to || !inside(root, to)) e.outside = true;
     }
     try {
       const st = statSync(p);
@@ -170,7 +187,6 @@ export function saveFile(root: string, rel: unknown, o: SaveOpts): { path: strin
   if (typeof o.text !== "string") throw new FileError(400, "Inhalt fehlt");
   const { rel: r, abs, real } = resolveIn(root, rel, false);
   if (!r) throw new FileError(400, "Pfad ungültig");
-  if (r.split("/").some(x => HIDDEN.has(x))) throw new FileError(403, "Im Ordner .git speichert die App nichts");
   const data = o.eol === "crlf" ? o.text.replace(/\r?\n/g, "\r\n") : o.text;
   const bytes = Buffer.from(data, "utf8");
   if (bytes.length > MAX_EDIT) throw new FileError(413, "Datei zu groß zum Speichern (höchstens 2 MB)");
@@ -214,7 +230,7 @@ export async function allFiles(root: string, exec?: Exec): Promise<{ files: stri
     try {
       const r = await exec(["rg", "--files", "--hidden", "--no-require-git", "--no-messages", "-g", "!.git/"], { cwd: root, timeoutMs: 10_000 });
       if (r.code === 0 || (r.code === 1 && r.out)) {
-        files = r.out.split("\n").filter(Boolean).map(f => f.replace(/^\.\//, ""));
+        files = r.out.split("\n").filter(Boolean).map(f => f.replace(/^\.\//, "")).filter(f => !f.split("/").some(isGitName));
         if (files.length > WALK_MAX) { files.length = WALK_MAX; truncated = true; }
       }
     } catch {}
@@ -226,8 +242,8 @@ export async function allFiles(root: string, exec?: Exec): Promise<{ files: stri
       let ds; try { ds = readdirSync(dir, { withFileTypes: true }); } catch { return; }
       for (const d of ds) {
         if (files!.length >= WALK_MAX) { truncated = true; return; }
-        if (d.isDirectory()) { if (!WALK_SKIP.has(d.name)) walk(join(dir, d.name), pre + d.name + "/", depth + 1); }
-        else if (d.isFile()) files!.push(pre + d.name);
+        if (d.isDirectory()) { if (!WALK_SKIP.has(d.name) && !isGitName(d.name)) walk(join(dir, d.name), pre + d.name + "/", depth + 1); }
+        else if (d.isFile() && !isGitName(d.name)) files!.push(pre + d.name);
       }
     };
     walk(root, "", 0);

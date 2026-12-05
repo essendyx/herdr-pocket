@@ -49,6 +49,9 @@ export function checkCsrf(req: Request, origin: string, allowed: Set<string>): b
 
 // Seiten der App: nur eigene Skripte, Stile mit style-Attributen (die Oberfläche setzt sie), Bilder auch als data:/blob:,
 // Frames nur aus der App selbst (Vorschau und Browser laufen unter /preview und /browser), dazu der eigene Vorschau-Host.
+// Verbindungen nur zur App selbst ('self' deckt nach CSP 3 auch ws:/wss: zum eigenen Host ab, das braucht /ws) und zum
+// Vorschau-Host (Anmeldung dort per fetch); kein ws:/wss: zu beliebigen Hosts, über die eingeschleustes Skript Daten
+// hinausschicken könnte.
 export function pageHeaders(previewOrigin = ""): Record<string, string> {
   const csp = [
     "default-src 'self'",
@@ -57,7 +60,7 @@ export function pageHeaders(previewOrigin = ""): Record<string, string> {
     "img-src 'self' data: blob:",
     "media-src 'self' blob:",
     "font-src 'self' data:",
-    "connect-src 'self' ws: wss:" + (previewOrigin ? " " + previewOrigin : ""),
+    "connect-src 'self'" + (previewOrigin ? " " + previewOrigin : ""),
     "worker-src 'self'",
     "frame-src 'self'" + (previewOrigin ? " " + previewOrigin : ""),
     "manifest-src 'self'",

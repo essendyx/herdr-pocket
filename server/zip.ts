@@ -5,13 +5,12 @@
 import { statSync, lstatSync, realpathSync, readdirSync, readFileSync } from "fs";
 import { join, extname } from "path";
 import { deflateRawSync, crc32 } from "zlib";
-import { resolveIn, FileError } from "./files.ts";
+import { resolveIn, FileError, isGitName, inGit } from "./files.ts";
 
 export const ZIP_MAX_FILES = 20_000;
 export const ZIP_MAX_BYTES = 2 * 1024 * 1024 * 1024;   // ohne ZIP64 höchstens 4 GB, mit Luft
 const PACK_MAX = 16 * 1024 * 1024;                     // größere Dateien ungepackt und gestreamt
 const STORED = /\.(png|jpe?g|gif|webp|avif|ico|mp4|m4v|webm|mov|ogv|mp3|m4a|aac|ogg|oga|opus|flac|zip|gz|tgz|bz2|xz|zst|7z|rar|jar|apk|pdf|woff2?|br)$/i;
-const SKIP = new Set([".git"]);
 
 export type ZipItem = { name: string; abs?: string; size: number; mtime: number; dir?: boolean };
 
@@ -49,7 +48,8 @@ export function collectZip(root: string, rels: unknown): { items: ZipItem[]; byt
   const walk = (abs: string, name: string, depth: number) => {
     let real: string;
     try { real = realpathSync(abs); } catch { return; }
-    if (!inside(root, real) || depth > 40) return;
+    // Auch über Links nie in .git hinein
+    if (!inside(root, real) || inGit(root, real) || depth > 40) return;
     let st;
     try { st = statSync(real); } catch { return; }
     if (st.isFile()) { add({ name, abs: real, size: st.size, mtime: st.mtimeMs }); return; }
@@ -60,14 +60,13 @@ export function collectZip(root: string, rels: unknown): { items: ZipItem[]; byt
     let ds: string[] = [];
     try { ds = readdirSync(real); } catch { return; }
     for (const d of ds.sort()) {
-      if (SKIP.has(d)) continue;
+      if (isGitName(d)) continue;
       const p = join(abs, d);
       try { if (lstatSync(p).isSymbolicLink() && !inside(root, realpathSync(p))) continue; } catch { continue; }
       walk(p, name ? name + "/" + d : d, depth + 1);
     }
   };
   for (const r of rel) {
-    if (r.split("/").some(x => SKIP.has(x))) throw new FileError(403, "Den Ordner .git gibt die App nicht heraus");
     walk(join(root, r), strip(r), 0);
   }
   if (!items.some(i => !i.dir)) throw new FileError(400, "In der Auswahl ist keine Datei");
