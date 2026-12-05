@@ -1501,7 +1501,11 @@ test("Später senden bei Codex: Knöpfe nach dem Zurücksetzen aus Codex' eigene
     expect(b.textContent).toContain(hhmm);
     expect(d.querySelector('#sheetHost [data-later="week"]')).toBeNull();
     await w.happyDOM.abort(); w.close();
-  } finally { Object.assign(ag, was); st.usage = wasU; st.usageCodex = wasC; }
+  } finally {
+    // Felder, die es vorher nicht gab (kind), wieder entfernen: sonst bleibt der Agent für spätere Dateien ein Codex-Agent
+    for (const k of Object.keys(ag)) if (!(k in was)) delete ag[k];
+    Object.assign(ag, was); st.usage = wasU; st.usageCodex = wasC;
+  }
 });
 
 // Jede Nachricht zeigt ihre Zeit: deine und die des Agents; von heute nur die Uhrzeit, ältere mit Datum
