@@ -7,7 +7,7 @@ import { ensureAgentToken, agentAuthOk, NotifyLimit } from "./agentapi.ts";
 import { parseTip, tipInfo, tipStoreFile } from "./tip.ts";
 import { createProject, ProjectError } from "./projects.ts";
 import { faviconSvg, versionPage } from "./assets.ts";
-import { readWebFile, webFileResponse } from "./static.ts";
+import { readWebFile, webFileResponse, textResponse, PackCache } from "./static.ts";
 import { AppIcons, IconError, iconLetter, manifestFor, pngToIco, ICON_SIZES, type IconSize } from "./appicon.ts";
 import { statSync, statfsSync, mkdirSync, readFileSync, readdirSync, existsSync, realpathSync } from "fs";
 import { homedir } from "os";
@@ -1809,6 +1809,8 @@ async function route(req: Request, url: URL): Promise<Response> {
 }
 export const extraRoutes: ((req: Request, url: URL) => Promise<Response | null>)[] = [];
 
+// Gepackte Fassungen der Web-Dateien (nur web/, nicht API, Vorschau oder Datei-Downloads)
+const PACKS = new PackCache();
 async function serveStatic(p: string, req?: Request): Promise<Response> {
   if (p === "/favicon.svg") return new Response(faviconSvg(appName()), { headers: { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "no-store" } });
   // App-Icons mit dem Buchstaben des Namens (von der Seite gezeichnet, siehe appicon.ts), sonst die festen aus web/
@@ -1823,16 +1825,16 @@ async function serveStatic(p: string, req?: Request): Promise<Response> {
   }
   if (p === "/manifest.webmanifest") {
     const base = await Bun.file(join(WEB, "manifest.webmanifest")).json();
-    return new Response(JSON.stringify(manifestFor(base, appName(), appIcons.version(iconLetter(appName())))), { headers: { "content-type": "application/manifest+json", "cache-control": "no-cache" } });
+    return textResponse(req, "/manifest.webmanifest", JSON.stringify(manifestFor(base, appName(), appIcons.version(iconLetter(appName())))), { "content-type": "application/manifest+json", "cache-control": "no-cache" }, PACKS);
   }
   const rel = normalize(p === "/" ? "/index.html" : p).replace(/^(\.\.[/\\])+/, "");
   const f = rel.startsWith("/") ? await readWebFile(join(WEB, rel)) : null;
   if (!f) return new Response("Nicht gefunden", { status: 404 });
   if (rel.endsWith(".html")) {
     const html = versionPage(new TextDecoder().decode(f.body), WEB);
-    return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...pageHeaders(PREVIEW_ORIGIN) } });
+    return textResponse(req, rel, html, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...pageHeaders(PREVIEW_ORIGIN) }, PACKS, false);
   }
-  return webFileResponse(req, rel, f, MIME[extname(rel)] || "application/octet-stream");
+  return webFileResponse(req, rel, f, MIME[extname(rel)] || "application/octet-stream", PACKS);
 }
 
 export const server = Bun.serve({
