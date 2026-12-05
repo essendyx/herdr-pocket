@@ -57,7 +57,7 @@ import { PushHub, setupVapid, shouldNotify, pushPayload as basePayload, waitingC
 import { addWorktree, dropWorktree, copyIncluded, checkSaved, removeWorktree, forgetWorktree, WorktreeError } from "./worktree.ts";
 import { ownerOf, mainOf, usedDirs, markFree, sweep, prune, costsByMain, type WtEntry } from "./wtstore.ts";
 import { handoffCommand } from "./handoff.ts";
-import { GitError, SAFE, type Exec } from "./git.ts";
+import { GitError, SAFE, hardened, type Exec } from "./git.ts";
 import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
 import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, proxyPreview, previewBlocked, upstreamOf, type Preview } from "./preview.ts";
 import { activitySince, commitsSince, briefSince, summarize, summaryKey, cachedSummary, mapLimit, type BriefItem, type BriefSource } from "./brief.ts";
@@ -744,7 +744,10 @@ setTimeout(sweepIdle, 60_000);
 
 // App-Worktrees aufräumen: belegt ist ein Worktree durch Agents, Shells, Schläfer und offene Rückgängig-Token darin.
 // Ist er UNDO_MS lang frei und alles gesichert (checkSaved), wird er entfernt, sonst bleibt er mit Grund stehen.
-const wtGit = (dir: string, ...a: string[]) => exec(["git", "-C", dir, ...SAFE, ...a], { timeoutMs: 30_000, env: { GIT_TERMINAL_PROMPT: "0" } });
+// tree: der Befehl liest oder ändert den Arbeitsordner (worktree remove liest den Status): dann mit hardened(), das auch die
+// Filter des Repositories neutralisiert; reine Abfragen von Refs reicht SAFE.
+const wtGit = async (dir: string, ...a: string[]) => exec(["git", "-C", dir, ...SAFE, ...a], { timeoutMs: 30_000, env: { GIT_TERMINAL_PROMPT: "0" } });
+const wtGitTree = async (dir: string, ...a: string[]) => exec(["git", "-C", dir, ...(await hardened(exec, dir)), ...a], { timeoutMs: 30_000, env: { GIT_TERMINAL_PROMPT: "0" } });
 // Von Hand gelöschter Ordner: nur diesen einen Worktree bei git austragen (sonst bleibt sein Branch belegt).
 // Kein git worktree prune, das träfe auch fremde verwaiste Worktrees des Repos.
 async function wtForget(e: WtEntry) {
@@ -1082,7 +1085,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (!poller.snapshot.ok) return fail(503, "herdr nicht erreichbar");
     if (wtUsed().has(e.dir)) return fail(409, "Der Worktree ist noch belegt");
     if (existsSync(e.dir)) {
-      const rm = await wtGit(e.main, "worktree", "remove", "--force", e.dir);
+      const rm = await wtGitTree(e.main, "worktree", "remove", "--force", e.dir);
       if (rm.code !== 0) return fail(500, "Worktree ließ sich nicht entfernen: " + rm.err.trim().split("\n").slice(-2).join(" ").slice(0, 300));
     } else await wtForget(e);
     e.removedAt = Date.now(); e.blocked = null;
