@@ -22,12 +22,17 @@ export function versionAssets(html: string, versions: Record<string, string>): s
   return html.replace(REF, (all, attr, p) => versions[p] ? `${attr}="${p}?v=${versions[p]}"` : all);
 }
 
-// Version aus Änderungszeit und Größe, ohne die Datei zu lesen
+// Version aus Änderungszeit und Größe, ohne die Datei zu lesen; null, wenn es keine Datei ist
+export function fileVersion(path: string): string | null {
+  try { const s = statSync(path); return s.isFile() ? Math.floor(s.mtimeMs).toString(36) + s.size.toString(36) : null; } catch { return null; }
+}
+
 export function assetVersions(webDir: string, paths: string[]): Record<string, string> {
   const v: Record<string, string> = {};
   for (const p of paths) {
     if (p.includes("..")) continue;
-    try { const s = statSync(join(webDir, p)); v[p] = Math.floor(s.mtimeMs).toString(36) + s.size.toString(36); } catch {}
+    const ver = fileVersion(join(webDir, p));
+    if (ver) v[p] = ver;
   }
   return v;
 }

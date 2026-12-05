@@ -7,6 +7,7 @@ import { ensureAgentToken, agentAuthOk, NotifyLimit } from "./agentapi.ts";
 import { parseTip, tipInfo, tipStoreFile } from "./tip.ts";
 import { createProject, ProjectError } from "./projects.ts";
 import { faviconSvg, versionPage } from "./assets.ts";
+import { readWebFile, webFileResponse } from "./static.ts";
 import { AppIcons, IconError, iconLetter, manifestFor, pngToIco, ICON_SIZES, type IconSize } from "./appicon.ts";
 import { statSync, statfsSync, mkdirSync, readFileSync, readdirSync, existsSync, realpathSync } from "fs";
 import { homedir } from "os";
@@ -478,8 +479,8 @@ if (LOCAL) {
 const LOGIN_FILES = new Set(["/login.js", "/theme.js", "/app.css", "/favicon.svg", "/favicon.ico", "/icon-192.png", "/icon-512.png", "/manifest.webmanifest", "/i18n.js", "/lang-en.js"]);
 async function loginRoute(req: Request, url: URL, ok: boolean, ip: string): Promise<Response | null> {
   const p = url.pathname;
-  if (req.method === "GET" && p === "/login") return ok ? new Response(null, { status: 302, headers: { location: "/" } }) : serveStatic("/login.html");
-  if (req.method === "GET" && (LOGIN_FILES.has(p) || /^\/fonts\/[a-z0-9-]+\.woff2$/.test(p))) return serveStatic(p);
+  if (req.method === "GET" && p === "/login") return ok ? new Response(null, { status: 302, headers: { location: "/" } }) : serveStatic("/login.html", req);
+  if (req.method === "GET" && (LOGIN_FILES.has(p) || /^\/fonts\/[a-z0-9-]+\.woff2$/.test(p))) return serveStatic(p, req);
   if (!p.startsWith("/api/auth/") || req.method !== "POST" || ["/api/auth/logout-all"].includes(p) || p.startsWith("/api/auth/passkey/register") || p.startsWith("/api/auth/totp")) return null;
   if (!checkCsrf(req)) return fail(403, "Anfrage abgelehnt");
   const b: any = await req.json().catch(() => ({}));
@@ -1808,7 +1809,7 @@ async function route(req: Request, url: URL): Promise<Response> {
 }
 export const extraRoutes: ((req: Request, url: URL) => Promise<Response | null>)[] = [];
 
-async function serveStatic(p: string): Promise<Response> {
+async function serveStatic(p: string, req?: Request): Promise<Response> {
   if (p === "/favicon.svg") return new Response(faviconSvg(appName()), { headers: { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "no-store" } });
   // App-Icons mit dem Buchstaben des Namens (von der Seite gezeichnet, siehe appicon.ts), sonst die festen aus web/
   const ic = /^\/icon-(192|512)\.png$/.exec(p);
@@ -1825,13 +1826,13 @@ async function serveStatic(p: string): Promise<Response> {
     return new Response(JSON.stringify(manifestFor(base, appName(), appIcons.version(iconLetter(appName())))), { headers: { "content-type": "application/manifest+json", "cache-control": "no-cache" } });
   }
   const rel = normalize(p === "/" ? "/index.html" : p).replace(/^(\.\.[/\\])+/, "");
-  const f = Bun.file(join(WEB, rel));
-  if (!rel.startsWith("/") || !(await f.exists())) return new Response("Nicht gefunden", { status: 404 });
+  const f = rel.startsWith("/") ? await readWebFile(join(WEB, rel)) : null;
+  if (!f) return new Response("Nicht gefunden", { status: 404 });
   if (rel.endsWith(".html")) {
-    const html = versionPage(await f.text(), WEB);
+    const html = versionPage(new TextDecoder().decode(f.body), WEB);
     return new Response(html, { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...pageHeaders(PREVIEW_ORIGIN) } });
   }
-  return new Response(f, { headers: { "content-type": MIME[extname(rel)] || "application/octet-stream", "cache-control": rel.startsWith("/fonts/") ? "public, max-age=31536000, immutable" : "no-cache", "x-content-type-options": "nosniff" } });
+  return webFileResponse(req, rel, f, MIME[extname(rel)] || "application/octet-stream");
 }
 
 export const server = Bun.serve({
@@ -1937,7 +1938,7 @@ export const server = Bun.serve({
     if (!checkCsrf(req)) return fail(403, "Anfrage abgelehnt");
     if (url.pathname === "/ws" && !sameOrigin(req)) return fail(403, "Anfrage abgelehnt");
     if (url.pathname === "/ws") return srv.upgrade(req) ? undefined as any : fail(400, "WebSocket erwartet");
-    if (!url.pathname.startsWith("/api/")) return serveStatic(url.pathname);
+    if (!url.pathname.startsWith("/api/")) return serveStatic(url.pathname, req);
     try {
       return await route(req, url);
     } catch (e: any) {
