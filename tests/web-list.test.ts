@@ -325,6 +325,7 @@ test("Listenkarten: keine Knöpfe im Knopf, Nadel und Freigabe sind echte Knöpf
   FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map(a => ({ ...a, lastActive: Date.now() })) } });
   await tick(30);
   expect((d.activeElement as any).getAttribute("data-pin-agent")).toBe("w1:p2");
-  expect(d.activeElement).not.toBe(pin);
+  // Die Karte hat sich nicht geändert: sie wird nicht neu gebaut, der Knopf bleibt dasselbe Element
+  expect(d.activeElement === pin).toBe(true);
   await w.happyDOM.abort(); w.close();
 });

@@ -2,7 +2,7 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, API, CHEV, IOS_APP, PL, T, act, ago, byId, diffBody, diffMode, esc, home, state, store, toast,
+  const { $, act, ago, API, byId, CHEV, diffBody, diffMode, esc, home, IOS_APP, PL, state, store, T, toast,
     webUrl } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const closeSheet = (...a) => H.closeSheet(...a);

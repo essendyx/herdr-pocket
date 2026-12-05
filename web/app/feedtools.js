@@ -2,8 +2,8 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, API, CHEV, PL, T, act, ago, byId, engModelName, esc, feat, feeds, hasAi, home, isClaude, kindName,
-    modelName, paneHome, relPath, renderList, state, store, toast, waitMs, wake } = H;
+  const { $, act, ago, API, byId, CHEV, engModelName, esc, feat, feeds, hasAi, home, isClaude, kindName, modelName,
+    paneHome, PL, relPath, renderList, state, store, T, toast, waitMs, wake } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const closeSheet = (...a) => H.closeSheet(...a);
   const confirmSheet = (...a) => H.confirmSheet(...a);

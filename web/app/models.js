@@ -2,7 +2,7 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, API, EFF, T, aiProv, esc, feat, modelName, store } = H;
+  const { $, aiProv, API, EFF, esc, feat, modelName, store, T } = H;
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ areaPick, engPick, engSelect, loadModels, get MC() { return MC; }, set MC(v) { MC = v; },
     modelDefaultsHTML, normPick, optPick, pickFields, pickOf });

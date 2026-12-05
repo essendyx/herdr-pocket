@@ -2,8 +2,8 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, API, IOS_APP, app, byId, costsHTML, feeds, fmtDur, hasChat, hasJobs, isDesk, loadCosts, loadGit, mmss,
-    renderMain, scrollTerm, state, store, tlHTML, toast } = H;
+  const { $, API, app, byId, costsHTML, feeds, fmtDur, hasChat, hasJobs, IOS_APP, isDesk, loadCosts, loadGit, mmss,
+    morph, renderMain, scrollTerm, state, store, tlHTML, toast } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const renderAll = (...a) => H.renderAll(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
@@ -110,7 +110,8 @@
     const c = state.sideView === "costs";
     $("#sideTl").hidden = c; $("#sideCosts").hidden = !c;
     document.querySelectorAll("#sideSeg [data-sideview]").forEach(b => b.setAttribute("aria-pressed", String((b.dataset.sideview === "costs") === c)));
-    if (c) $("#sideCosts").innerHTML = costsHTML(); else $("#sideTl").innerHTML = tlHTML();
+    // Zeitleiste: neue Einträge kommen oben dazu, die übrigen bleiben stehen
+    if (c) $("#sideCosts").innerHTML = costsHTML(); else morph($("#sideTl"), tlHTML());
   }
   // Geöffneter Chat zählt als gesehen, wie das Fokussieren in herdr: "fertig" wird "bereit"
   function markSeen() {

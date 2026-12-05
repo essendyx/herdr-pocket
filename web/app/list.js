@@ -2,8 +2,8 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, API, EFF, GLOBE_SVG, KIND_NAME, MODE, MUTE_SVG, PIN_SVG, PL, RANK, SHORT, ST, T, TERM_SVG, countText, esc,
-    home, isClaude, isDesk, modelName, state, store, usesBrowser } = H;
+  const { $, API, countText, EFF, esc, GLOBE_SVG, home, isClaude, isDesk, KIND_NAME, MODE, modelName, morph, MUTE_SVG,
+    PIN_SVG, PL, RANK, SHORT, ST, state, store, T, TERM_SVG, usesBrowser } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const autoBlockHTML = (...a) => H.autoBlockHTML(...a);
   const briefHTML = (...a) => H.briefHTML(...a);
@@ -152,7 +152,7 @@
     const C = H.S.usageCodex, line = (name, u) => '<div class="qline"><span>' + name + '</span>' + (qw("5 h", u.five) || '<span class="q"></span>') + (qw("Woche", u.week) || '<span class="q"></span>') + '</div>';
     $("#quota").innerHTML = (U ? line("Claude", U) : "") + (C ? line("ChatGPT", C) : "");
     $("#quota").hidden = !U && !C;
-    $("#tabBadge").textContent = c.blocked;
+    if ($("#tabBadge").textContent !== String(c.blocked)) $("#tabBadge").textContent = c.blocked;
     $("#tabBadge").hidden = !c.blocked;
     $("#counts").hidden = state.list === "projects";
     $("#q").placeholder = state.list === "projects" ? "Projekt suchen" : "Projekt oder Thema suchen";
@@ -202,7 +202,7 @@
       const grp = store.get("group", "status");
       h += briefHTML();
       h += '<div class="groupby" role="group" aria-label="Gruppieren"><button type="button" data-group="status" aria-pressed="' + (grp !== "project") + '">Nach Status</button><button type="button" data-group="project" aria-pressed="' + (grp === "project") + '">Nach Projekt</button></div>';
-      if (pinned.length) h += '<div class="section-h"><span>Angeheftet</span></div><div class="list">' + pinned.map(a => cardHTML(a)).join("") + '</div>';
+      if (pinned.length) h += '<div class="section-h" data-k="h-pin"><span>Angeheftet</span></div><div class="list" data-k="l-pin">' + pinned.map(a => cardHTML(a)).join("") + '</div>';
       if (grp === "project") {
         // Zuletzt aktives Projekt oben, in der Gruppe der zuletzt aktive Agent oben
         const by = new Map();
@@ -210,17 +210,18 @@
         const recent = g => Math.max(0, ...g.map(recency));
         [...by.entries()].sort((x, y) => recent(y[1]) - recent(x[1]) || x[0].localeCompare(y[0], "de")).forEach(([p, g]) => {
           g.sort((x, y) => recency(y) - recency(x));
-          h += '<div class="proj-h"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="pname" data-noi18n>' + esc(p) + '</span><span class="pn">' + g.length + '</span></div><div class="list">' + g.map(a => cardHTML(a, true)).join("") + '</div>';
+          h += '<div class="proj-h" data-k="h-p-' + esc(p) + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="pname" data-noi18n>' + esc(p) + '</span><span class="pn">' + g.length + '</span></div><div class="list" data-k="l-p-' + esc(p) + '">' + g.map(a => cardHTML(a, true)).join("") + '</div>';
         });
       } else ["blocked", "working", "done", "idle"].forEach(s => {
         const g = list.filter(a => shown(a) === s).sort((x, y) => recency(y) - recency(x));
         if (!g.length) return;
-        h += '<div class="section-h"><span>' + ST[s] + '</span>' + (s === "done" ? '<button type="button" data-clear>Als gesehen markieren</button>' : "") + '</div><div class="list">' + g.map(a => cardHTML(a)).join("") + '</div>';
+        h += '<div class="section-h" data-k="h-' + s + '"><span>' + ST[s] + '</span>' + (s === "done" ? '<button type="button" data-clear>Als gesehen markieren</button>' : "") + '</div><div class="list" data-k="l-' + s + '">' + g.map(a => cardHTML(a)).join("") + '</div>';
       });
       if (!all.length) h += '<div class="empty">' + (q || state.filter ? 'Kein Agent passt.' : "Gerade läuft kein Agent. Starte einen mit dem Plus.") + '</div>';
       h += tsearchHTML();
     }
-    keepFocus($("#listBody"), () => { $("#listBody").innerHTML = h; });
+    // Nur Geändertes neu: unveränderte Karten bleiben dieselben Elemente (Fokus, Bilder, keine Arbeit für i18n)
+    keepFocus($("#listBody"), () => morph($("#listBody"), h));
   }
   // Für die anderen Teile: Konstanten
   Object.assign(H, { byId, projDir, projName, shellById, shown, sleepers, waitMs });

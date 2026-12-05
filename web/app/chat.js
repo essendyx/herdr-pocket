@@ -1,9 +1,9 @@
-// herdr App, Teil chat.js. Chat-Darstellung: Nachrichten, Bilder, Diffs, Dialoge, Tipps, Denkzeit, Verlauf (feedHTML).
+// herdr App, Teil chat.js. Chat-Darstellung: Nachrichten, Bilder, Diffs, Dialoge, Tipps, Denkzeit, Verlauf (feedParts).
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, BROWSER_VERB, CHEV, EFF, GLOBE_SVG, IOS_APP, MODE, PL, T, browserTool, byId, esc, feeds, home, kindName,
-    md, mdText, state, store, usesBrowser, webUrl } = H;
+  const { $, BROWSER_VERB, browserTool, byId, CHEV, EFF, esc, feeds, GLOBE_SVG, home, IOS_APP, kindName, md, mdText,
+    MODE, PL, state, store, T, usesBrowser, webUrl } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const autoGrow = (...a) => H.autoGrow(...a);
   const cap = (...a) => H.cap(...a);
@@ -15,7 +15,7 @@
   const reviewOf = (...a) => H.reviewOf(...a);
   const whenShort = (...a) => H.whenShort(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
-  H.share({ autoBlockHTML, changesHTML, delImgToken, diffBody, feedHTML, fmtDur, showImage });
+  H.share({ autoBlockHTML, changesHTML, delImgToken, diffBody, feedParts, fmtDur, showImage });
   // Bildpfade in eigenen Nachrichten wie in der Konsole als [Bild N] zeigen
   const IMG_PATH = /(?:Bild:\s*)?(\/[^\s"'<>]+\.(?:png|jpe?g|gif|webp|heic|heif))\b/gi;
   // Angehängte Dateien liegen in <uploads>/<Zeitstempel>/<Name>: als Dateiname zeigen, Antippen lädt sie herunter
@@ -288,42 +288,45 @@
     return '<div class="quick" data-noi18n>' + opts.map((o, i) => '<button type="button" class="btn' + (i === 0 ? " primary" : "") + '" data-quick="' + esc(o.text) + '" data-qlabel="' + esc(o.label) + '" title="' + esc(o.text) + '">' + esc(o.label) + '</button>').join("") + '</div>';
   }
   const yesNo = q => [{ label: T("Ja"), text: T("Ja (zu: „{q}“)", { q }) }, { label: T("Nein"), text: T("Nein (zu: „{q}“)", { q }) }];
-  function feedHTML(a) {
+  // Verlauf als Liste von Stücken (je eine Nachricht, Gruppe, Karte): renderMain gleicht sie einzeln ab, so wird bei
+  // neuen Einträgen nur Neues eingelesen
+  function feedParts(a) {
     const F = feeds[a.id];
-    if (!F) return '<div class="loading">Lade Verlauf …</div>';
-    let h = "", grp = [];
+    if (!F) return ['<div class="loading">Lade Verlauf …</div>'];
+    const h = [];
+    let grp = [];
     const seenGk = {};
     const flush = (live) => {
       if (!grp.length) return;
-      if (grp.length === 1) { h += itemHTML(grp[0]); grp = []; return; }
+      if (grp.length === 1) { h.push(itemHTML(grp[0])); grp = []; return; }
       const run = live || grp.some(x => x.s === "run");
       const nd = grp.filter(x => x.t === "diff").length;
       const g0 = grp[0], gk = "w" + hashStr([g0.t, g0.k, g0.a, g0.f].join("|")), gn = (seenGk[gk] = (seenGk[gk] || 0) + 1);
-      h += '<details class="work"' + detAttr(gk + "." + gn, run) + '><summary><b>' + (run ? "Arbeitet gerade" : "Hat gearbeitet") + '</b>' + esc(PL(grp.length, "{n} Schritt", "{n} Schritte") + (nd ? " · " + PL(nd, "{n} Datei geändert", "{n} Dateien geändert") : "")) + CHEV + '</summary><div>' + grp.map(itemHTML).join("") + '</div></details>';
+      h.push('<details class="work"' + detAttr(gk + "." + gn, run) + '><summary><b>' + (run ? "Arbeitet gerade" : "Hat gearbeitet") + '</b>' + esc(PL(grp.length, "{n} Schritt", "{n} Schritte") + (nd ? " · " + PL(nd, "{n} Datei geändert", "{n} Dateien geändert") : "")) + CHEV + '</summary><div>' + grp.map(itemHTML).join("") + '</div></details>');
       grp = [];
     };
-    if (!F.feed.length && a.welcome) h += welcomeHTML(a);
-    else if (!F.feed.length && F.screen) h += '<div class="screenfeed">' + esc(F.screen) + '</div>';
-    if (!F.feed.length && !F.screen) h += '<div class="empty">Noch kein Verlauf. Schreib die erste Nachricht.</div>';
+    if (!F.feed.length && a.welcome) h.push(welcomeHTML(a));
+    else if (!F.feed.length && F.screen) h.push('<div class="screenfeed">' + esc(F.screen) + '</div>');
+    if (!F.feed.length && !F.screen) h.push('<div class="empty">Noch kein Verlauf. Schreib die erste Nachricht.</div>');
     // Vorlese-Knopf an der letzten Antwort jeder Runde (danach kommt deine nächste Nachricht oder nichts mehr)
     const endsTurn = i => { for (let j = i + 1; j < F.feed.length; j++) { const t = F.feed[j].t; if (t === "user" || t === "compact") return true; if (t === "text") return false; } return a.status !== "working"; };
-    F.feed.forEach((x, i) => { if (x.t === "tool" || x.t === "diff") grp.push(x); else { flush(); h += itemHTML(x, x.t === "text" && endsTurn(i)); } });
+    F.feed.forEach((x, i) => { if (x.t === "tool" || x.t === "diff") grp.push(x); else { flush(); h.push(itemHTML(x, x.t === "text" && endsTurn(i))); } });
     // Die letzte Gruppe gehört zur laufenden Runde, auch wenn gerade kein Werkzeug läuft (Claude denkt zwischen zwei Schritten)
     flush(a.status === "working" && F.feed.length && (F.feed[F.feed.length - 1].t === "tool" || F.feed[F.feed.length - 1].t === "diff"));
-    if (a.status === "working") h += thinkingHTML(a, F);
+    if (a.status === "working") h.push(thinkingHTML(a, F));
     const lastIt = F.feed[F.feed.length - 1];
     if (lastIt && lastIt.t === "text" && a.status !== "working" && a.status !== "blocked" && !(F.pending || []).length && !(a.queue || []).length) {
-      if (lastIt.opts && lastIt.opts.length) h += quickHTML(lastIt.opts);
-      else { const q = quickQuestion(lastIt.v); if (q) h += quickHTML(yesNo(q)); }
+      if (lastIt.opts && lastIt.opts.length) h.push(quickHTML(lastIt.opts));
+      else { const q = quickQuestion(lastIt.v); if (q) h.push(quickHTML(yesNo(q))); }
     }
     // Während der Arbeit geschickt: Claude Code hat sie eingereiht und nimmt sie nach dem laufenden Schritt auf
-    (F.pending || []).forEach(v => { h += '<div class="msg-user pending">' + imgHTML(v) + '<small data-i18n>' + esc(T("wartet, {agent} liest sie nach dem laufenden Schritt", { agent: kindName(a) })) + '</small></div>'; });
-    if (a.status === "blocked" && a.dialog) h += dialogHTML(a.dialog, a);
-    if (F.auth) h += authHTML(F.auth);
-    if (F.panel) h += panelHTML(F.panel);
-    if (F.tip) h += tipHTML(F.tip);
-    if (F.dropped && a.status !== "working") h += dropHTML(F.dropped);
-    h += (a.queue || []).map(q => '<div class="queued"><div data-noi18n>' + esc(q.text) + '</div><small>' + (q.at ? esc(T("Wird um {zeit} gesendet", { zeit: whenShort(q.at) })) : esc(T("Wird nach diesem Zug gesendet"))) + '<button type="button" data-qnow="' + esc(q.id) + '">Jetzt senden</button><button type="button" data-qdel="' + esc(q.id) + '">Verwerfen</button></small></div>').join("");
+    (F.pending || []).forEach(v => { h.push('<div class="msg-user pending">' + imgHTML(v) + '<small data-i18n>' + esc(T("wartet, {agent} liest sie nach dem laufenden Schritt", { agent: kindName(a) })) + '</small></div>'); });
+    if (a.status === "blocked" && a.dialog) h.push(dialogHTML(a.dialog, a));
+    if (F.auth) h.push(authHTML(F.auth));
+    if (F.panel) h.push(panelHTML(F.panel));
+    if (F.tip) h.push(tipHTML(F.tip));
+    if (F.dropped && a.status !== "working") h.push(dropHTML(F.dropped));
+    h.push((a.queue || []).map(q => '<div class="queued"><div data-noi18n>' + esc(q.text) + '</div><small>' + (q.at ? esc(T("Wird um {zeit} gesendet", { zeit: whenShort(q.at) })) : esc(T("Wird nach diesem Zug gesendet"))) + '<button type="button" data-qnow="' + esc(q.id) + '">Jetzt senden</button><button type="button" data-qdel="' + esc(q.id) + '">Verwerfen</button></small></div>').join(""));
     return h;
   }
   function changesHTML(a) {

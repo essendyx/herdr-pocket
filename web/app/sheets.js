@@ -2,8 +2,8 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, API, T, app, areaPick, byId, cfgFields, closePreview, draft, esc, feat, focusSel, kindChips, kindHint,
-    loadModels, mcHooks, pickFields, projDir, projName, renderMain, sleepers, state, toast, webUrl } = H;
+  const { $, API, app, areaPick, byId, cfgFields, closePreview, draft, esc, feat, focusSel, kindChips, kindHint,
+    loadModels, mcHooks, pickFields, projDir, projName, renderMain, sleepers, state, T, toast, webUrl } = H;
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ banner, confirmSheet, get newKind() { return newKind; }, set newKind(v) { newKind = v; }, openModal,
     openSheet, get projects() { return projects; }, set projects(v) { projects = v; },

@@ -2,9 +2,10 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, API, BACK, CHEV, CLEARX, EFF, IOS_APP, KIND_LONG, MODE, PL, RANK, SEND, SPEAK, SPEAK_SVG, T, TERM_SVG,
-    ago, app, autoRead, byId, catOf, changesHTML, engModelName, esc, feedHTML, hasAi, hasChat, home, isClaude, isDesk,
-    loadModels, modelName, optSelect, previewBtns, readKey, shellById, shown, state, store, toast } = H;
+  const { $, ago, API, app, autoRead, BACK, byId, catOf, changesHTML, CHEV, chunks, CLEARX, EFF, engModelName, esc,
+    feedParts, fill, hasAi, hasChat, home, IOS_APP, isClaude, isDesk, KIND_LONG, loadModels, MODE, modelName, morph,
+    optSelect, PL, previewBtns, RANK, readKey, SEND, shellById, shown, SPEAK, SPEAK_SVG, state, store, T, TERM_SVG,
+    toast } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const applySec = (...a) => H.applySec(...a);
   const canCfg = (...a) => H.canCfg(...a);
@@ -46,20 +47,26 @@
   // Gleicher Agent (bzw. gleiche Shell) und gleiche Knöpfe neben dem Feld: alles außer der Eingabezeile wird getauscht,
   // in der Eingabezeile nur die Tastenleiste und der Platzhalter. Liefert true, wenn das alte Feld geblieben ist.
   const rowSig = c => { const r = c.querySelector(".inrow"); return r ? [...r.children].map(e => e.tagName + "|" + [...e.attributes].filter(x => x.name.startsWith("data-")).map(x => x.name).join(",")).join(";") : ""; };
-  function patchMain(m, html, key) {
+  // keepEl: Element, das an der Stelle mit data-keepfeed stehen bleibt (der Verlauf, den renderMain selbst abgleicht)
+  function patchMain(m, html, key, keepEl) {
     const comp = el => [...el.children].find(c => c.classList.contains("composer"));
     const old = comp(m);
+    const ph = ota => { if (ota && m._ph != null) { ota.dataset.ph = m._ph; if (!H.voice && !H.voiceBusy) ota.placeholder = m._ph; } };
+    // Gleiches HTML wie zuletzt (Neuzeichnen ohne Änderung): nichts tauschen, nur den Platzhalter wie unten
+    if (old && old.dataset.key === key && m._main === html) { ph(old.querySelector("#msg")); return true; }
     const tpl = document.createElement("div"); tpl.innerHTML = html;
     const nc = comp(tpl);
     if (nc) nc.dataset.key = key;
-    if (!old || !nc || old.dataset.key !== key || rowSig(old) !== rowSig(nc)) { m.replaceChildren(...tpl.childNodes); return false; }
-    [...m.childNodes].forEach(n => { if (n !== old) n.remove(); });
-    let after = false;
-    [...tpl.childNodes].forEach(n => { if (n === nc) { after = true; return; } if (after) m.appendChild(n); else m.insertBefore(n, old); });
+    const nta = nc && nc.querySelector("#msg");
+    m._ph = nta ? nta.placeholder : null;
+    const ph0 = keepEl && tpl.querySelector("[data-keepfeed]");
+    if (!old || !nc || old.dataset.key !== key || rowSig(old) !== rowSig(nc)) { if (ph0) ph0.replaceWith(keepEl); fill(m, tpl); m._main = html; return false; }
+    // Alles außer der Eingabezeile abgleichen statt ersetzen: im Chat kommen so nur neue oder geänderte Einträge dazu
+    morph(m, tpl, { keep: (o, n) => (o === old && n === nc) || (o === keepEl && n === ph0) });
+    m._main = html;
     const ok = old.querySelector(".keys"), nk = nc.querySelector(".keys");
     if (ok && nk && ok.innerHTML !== nk.innerHTML) ok.innerHTML = nk.innerHTML;
-    const ota = old.querySelector("#msg"), nta = nc.querySelector("#msg");
-    if (ota && nta) { ota.dataset.ph = nta.placeholder; if (!H.voice && !H.voiceBusy) ota.placeholder = nta.placeholder; }
+    ph(old.querySelector("#msg"));
     return true;
   }
   // Scrollstand des Chats merken, solange er sichtbar ist. Ein ausgeblendeter Chat (z. B. hinter dem Browser-Tab)
@@ -192,7 +199,12 @@
       if (window.HerdrFiles) HerdrFiles.mount($("#fpane"), a);
       return;
     }
-    keepComposer(() => patchMain(m, headHTML + segHTML +
+    // Der Verlauf steht nicht im HTML des Hauptbereichs: sein Element bleibt (gleicher Agent), danach gleicht chunks()
+    // ihn Stück für Stück ab. Neue Einträge werden so nur angehängt, unveränderte nicht neu eingelesen.
+    const parts = state.view === "chat" ? feedParts(a) : null;
+    const of = parts && m.querySelector("#feedScroll > .feed");
+    const keepFeed = of && of._feedKey === a.id ? of : null;
+    keepComposer(() => { const kept = patchMain(m, headHTML + segHTML +
         (!isClaude(a) ? '<div class="cfgrow gutter"><span class="cfg kind-' + esc(a.kind) + '">' + esc(KIND_LONG[a.kind] || a.kind) + '</span>' + previewBtns(a) +
           (canCfg(a) ? (H.MC ? "" : (loadModels(), "")) + '<button type="button" class="cfg" data-cfg><span class="k">Modell</span><span data-noi18n>' + esc(engModelName(a.kind, a.model)) + '</span>' + CHEV + '</button>' +
             ((catOf(a.kind) && (catOf(a.kind).models.find(x => x.id === a.model) || {}).efforts || []).length || (a.effort && a.kind === "codex") ? '<button type="button" class="cfg" data-cfg><span class="k">Effort</span>' + esc(EFF[a.effort] || a.effort || "?") + CHEV + '</button>' : "") : "") + '</div>' : '<div class="cfgrow gutter">' + previewBtns(a) +
@@ -204,7 +216,7 @@
         '</div>') +
         planHTML(a) +
         (state.view === "chat"
-          ? '<div class="scroll gutter" id="feedScroll"><div class="feed">' + feedHTML(a) + '</div></div>'
+          ? '<div class="scroll gutter" id="feedScroll"><div class="feed" data-keepfeed></div></div>'
           : state.view === "changes"
           ? '<div class="scroll gutter">' + changesHTML(a) + '</div>'
           : '<pre class="term" id="term">' + esc(H.screens[a.id] || "Lade …") + '</pre>') +
@@ -226,7 +238,11 @@
             (IOS_APP && !H.S.voice ? "" : '<button type="button" class="round" data-mic title="' + (H.S.voice ? "Sprachnachricht" : "Diktieren") + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>') +
             SEND +
           '</div>' +
-        '</div>', a.id));
+        '</div>', a.id, keepFeed);
+      const fe = parts && m.querySelector("#feedScroll > .feed");
+      if (fe) { fe._feedKey = a.id; chunks(fe, parts); }
+      return kept;
+    });
     if (state.view === "term") scrollTerm();
   }
   function scrollTerm() { const t = $("#term"); if (t) t.scrollTop = t.scrollHeight; }
@@ -248,7 +264,7 @@
   function tlHTML() {
     if (!H.activity.length) return '<div class="empty">Noch keine Aktivität seit dem Start der App.</div>';
     // Farbe je Art: wie verwandte Einträge, Unbekanntes grau. Bei „Beantwortet“ ist d ein App-Text (übersetzen), sonst Inhalt.
-    return H.activity.map(e => '<button type="button" class="tl-item" data-agent="' + esc(e.pane) + '"><span class="when">' + new Date(e.t).toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) + '</span><span class="dot ' + esc(TL_DOT[e.s] || "idle") + '"></span><span class="what"><b data-noi18n>' + esc(e.project) + '</b> · ' + esc(e.w) + '<div data-noi18n>' + esc(e.s === "answer" ? I18N.tr(String(e.d || "")) : e.d) + '</div></span></button>').join("");
+    return H.activity.map(e => '<button type="button" class="tl-item" data-agent="' + esc(e.pane) + '" data-k="' + esc(e.t + ":" + e.pane + ":" + e.s) + '"><span class="when">' + new Date(e.t).toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) + '</span><span class="dot ' + esc(TL_DOT[e.s] || "idle") + '"></span><span class="what"><b data-noi18n>' + esc(e.project) + '</b> · ' + esc(e.w) + '<div data-noi18n>' + esc(e.s === "answer" ? I18N.tr(String(e.d || "")) : e.d) + '</div></span></button>').join("");
   }
   function activityPane() {
     const v = state.actView || "tl";

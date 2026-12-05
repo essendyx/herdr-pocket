@@ -2,19 +2,19 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, API, CAPPED, COMMIT_PROMPT, PL, PR_PROMPT, RESUMABLE, T, act, agentHereAsk, answer, app, applySec,
-    applyUpd, autoGrow, autoRead, bkClick, briefSummarize, browserPower, byId, canCfg, cfgFields, chatMarkdown,
-    chatTitle, closePreview, closeProject, closeSheet, closeShell, commentOn, confirmSheet, copyText, dShort,
-    delImgToken, dictate, draft, enablePush, enc, endAgent, esc, feeds, gdiff, gitCommitSend, gitCommitSheet,
-    gitPrompt, gits, goBack, handoffSheet, imgs, integ, integClick, isClaude, isDesk, isListTab, kindHint, kindName,
-    laterPick, loadBrief, loadChanges, loadCosts, loadDiff, loadFeed, loadGit, loadUpd, markRunSent, newReport,
-    normPick, openAgent, openBrowser, openCfg, openCosts, openHit, openPreview, openSec, openSession, openSheet,
-    openShell, optimizeMsg, paintReport, pickFields, pollScreen, postSeen, prLeave, prSwitch, previewLogin,
-    previewSignin, projName, quoteInto, readKey, renderAll, renderBrowser, renderList, renderMain, renderSide,
-    reportStep, restartAgent, reviewOf, reviewSave, reviewSend, runBtnHTML, runSearch, saveFeat, saveReviews, secClick,
-    send, sendKey, setCfg, setSearch, setTab, setUpd, showImage, showName, shown, sleepAgent, sleepSetHTML, sleepers,
-    snipClick, speak, speakTexts, startNew, state, stopAgent, stopSpeak, store, syncAppIcon, syncClear, tipOpen, toast,
-    toggleBZoom, toggleKbd, unqueue, uploading, usageSheet, usd, wake, wtAlone } = H;
+  const { $, act, agentHereAsk, answer, API, app, applySec, applyUpd, autoGrow, autoRead, bkClick, briefSummarize,
+    browserPower, byId, canCfg, CAPPED, cfgFields, chatMarkdown, chatTitle, closePreview, closeProject, closeSheet,
+    closeShell, commentOn, COMMIT_PROMPT, confirmSheet, copyText, delImgToken, dictate, draft, dShort, enablePush, enc,
+    endAgent, esc, feeds, gdiff, gitCommitSend, gitCommitSheet, gitPrompt, gits, goBack, handoffSheet, imgs, integ,
+    integClick, isClaude, isDesk, isListTab, kindHint, kindName, laterPick, loadBrief, loadChanges, loadCosts,
+    loadDiff, loadFeed, loadGit, loadUpd, markRunSent, newReport, normPick, openAgent, openBrowser, openCfg, openCosts,
+    openHit, openPreview, openSec, openSession, openSheet, openShell, optimizeMsg, paintReport, pickFields, PL,
+    pollScreen, postSeen, PR_PROMPT, previewLogin, previewSignin, prLeave, projName, prSwitch, quoteInto, readKey,
+    renderAll, renderBrowser, renderList, renderMain, renderSide, reportStep, restartAgent, RESUMABLE, reviewOf,
+    reviewSave, reviewSend, runBtnHTML, runSearch, saveFeat, saveReviews, secClick, send, sendKey, setCfg, setSearch,
+    setTab, setUpd, showImage, shown, showName, sleepAgent, sleepers, sleepSetHTML, snipClick, speak, speakTexts,
+    stale, startNew, state, stopAgent, stopSpeak, store, syncAppIcon, syncClear, T, tipOpen, toast, toggleBZoom,
+    toggleKbd, unqueue, uploading, usageSheet, usd, wake, wtAlone } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const refreshState = (...a) => H.refreshState(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
@@ -292,7 +292,7 @@
       t.textContent = "Sende …";
       act(() => API.post("/api/agents/" + enc(id) + "/prompt", { text: v }), "Gesendet: " + (t.dataset.qlabel || v))
         .then(() => { setTimeout(() => loadFeed(id), 700); })
-        .catch(() => { renderMain(); });
+        .catch(() => { stale(t); renderMain(); });
       return;
     }
     if (t.dataset.runline) {

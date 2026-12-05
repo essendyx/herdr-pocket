@@ -2,8 +2,8 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, API, EFFORTS, MODE, MODELS, MODES, PL, T, aiProv, app, byId, catOf, engPick, engSelect, esc, feat,
-    isClaude, keepFocus, loadModels, mdText, modelDefaultsHTML, modelKey, pickFields, safeSvg, sleepers, state, toast,
+  const { $, aiProv, API, app, byId, catOf, EFFORTS, engPick, engSelect, esc, feat, isClaude, keepFocus, loadModels,
+    mdText, MODE, modelDefaultsHTML, modelKey, MODELS, MODES, pickFields, PL, safeSvg, sleepers, state, T, toast,
     webUrl } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const aiName = (...a) => H.aiName(...a);

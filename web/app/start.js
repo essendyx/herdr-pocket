@@ -2,13 +2,13 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, API, KIND_CHIP, T, ago, aiProv, app, appVoice, areaPick, autoSpeak, banner, byId, catOf, closeSheet,
-    commentOn, confirmSheet, copyText, engModelName, esc, feat, feeds, focusSel, gits, goBack, hasJobs, integ, isDesk,
+  const { $, ago, aiProv, API, app, appVoice, areaPick, autoSpeak, banner, byId, catOf, closeSheet, commentOn,
+    confirmSheet, copyText, engModelName, esc, feat, feeds, focusSel, gits, goBack, hasJobs, integ, isDesk, KIND_CHIP,
     loadActivity, loadBrief, loadChanges, loadFeed, loadGit, loadModels, loadPr, loadShare, loadUpd, markTabs, mdText,
     modelDefaultsHTML, normPick, noteDialogs, openAgent, openBrowser, openModal, openSheet, optPick, optSelect,
     pickFields, pickOf, pollScreen, prAlive, pruneReviews, renderAll, renderBrowser, renderConn, renderList,
     renderMain, renderSide, saveFeat, saveTtsSet, setHash, setTab, setUpd, shellById, showName, splitPick, state,
-    store, syncAppIcon, tipOpen, toast, trustSetHTML, usd, wtSync, wtWithSync } = H;
+    store, syncAppIcon, T, tipOpen, toast, trustSetHTML, usd, wtSync, wtWithSync } = H;
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ onState, refreshState });
   // Live-Daten

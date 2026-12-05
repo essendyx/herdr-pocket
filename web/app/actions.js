@@ -2,10 +2,10 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, API, EFF, KEYMAP, KIND_CHIP, KIND_NAME, MODE, MODELS, T, act, autoGrow, byId, closeSheet, confirmSheet,
-    draft, engModelName, esc, feat, feeds, goBack, imgs, isClaude, loadFeed, loadModels, normPick, openAgent,
-    openShell, optPick, pickOf, projName, renderList, renderMain, setProjects, shellById, showUndo, state, store,
-    syncClear, toast, uploading, withPaths } = H;
+  const { $, act, API, autoGrow, byId, closeSheet, confirmSheet, draft, EFF, engModelName, esc, feat, feeds, goBack,
+    imgs, isClaude, KEYMAP, KIND_CHIP, KIND_NAME, loadFeed, loadModels, MODE, MODELS, normPick, openAgent, openShell,
+    optPick, pickOf, projName, renderList, renderMain, setProjects, shellById, showUndo, state, store, syncClear, T,
+    toast, uploading, withPaths } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const closeSlash = (...a) => H.closeSlash(...a);
   const onState = (...a) => H.onState(...a);
