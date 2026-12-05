@@ -73,8 +73,6 @@ function startServer() {
       if (u.pathname === "/api/report") return J({ repo: "o/r", title: "Titel", body: "x", via: "gh", created: true, url: "https://github.com/o/r/issues/9" });
       if (u.pathname === "/api/update/apply") return J({ ok: true, restarting: true });
       if (u.pathname === "/api/update/install") return J({ ok: true, restarting: true, tag: body && body.tag });
-      if (u.pathname === "/api/update/rollback-backup/restore") return J({ ok: true, restarting: true });
-      if (u.pathname === "/api/update/rollback-backup") return J({ ok: true });
       if (u.pathname === "/api/releases") return J(fake.RELS ?? { releases: [], version: null });
       if (u.pathname.startsWith("/api/auth/") || u.pathname.startsWith("/api/backup/")) calls.push({ m: req.method, p: u.pathname, body });
       if (u.pathname === "/api/auth/security") return SEC.local ? J(SEC.state) : Response.json({ error: "Eigene Anmeldung ist nicht eingeschaltet" }, { status: 404 });

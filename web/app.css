@@ -1018,9 +1018,6 @@ input, textarea, select { font-size: 16px !important; }
 .relitem .relcur { background: var(--accent); color: var(--accent-fg, #fff); }
 .relitem .relnew { border: 1px solid var(--accent); color: var(--accent); }
 .relitem .relnotes { max-height: none; }
-.relsheet .relbackup { border: 1px solid var(--accent); border-radius: 10px; padding: 8px 10px; margin: 8px 0; display: grid; gap: 6px; }
-.relsheet .relbackup .lbl small { display: block; }
-.relsheet .relbackup .btnrow { justify-content: flex-end; }
 .relitem .btnrow { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 
 /* Zitieren an jeder Antwort: dezent, beim Überfahren deutlich */
