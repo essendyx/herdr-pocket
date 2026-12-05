@@ -115,6 +115,26 @@ async function hasGuard(exec: Exec, root: string, n: number, sha: string): Promi
   return has();
 }
 
+// Hat dieser GitHub-Nutzer Schreibrecht auf das Repo der App? Im Zweifel nein.
+function isWriter(exec: Exec, repo: string, login: string): Promise<boolean> {
+  if (!/^[\w.-]+$/.test(login)) return Promise.resolve(false);
+  return safe(exec)(["gh", "api", "repos/" + repo + "/collaborators/" + login + "/permission", "--jq", ".permission"], { timeoutMs: 15_000 })
+    .then(x => x.code === 0 && ["admin", "maintain", "write"].includes(x.out.trim()));
+}
+
+export type PrTrust = { author: string; foreign: boolean; fork: boolean };
+// Fremder PR: Autor ohne Schreibrecht oder Stand aus einem Fork. Frisch bei GitHub gefragt (nicht aus der Liste der
+// Oberfläche); geht die Abfrage schief, gilt der PR als fremd.
+export async function prTrust(exec: Exec, repo: string, n: number): Promise<PrTrust> {
+  const r = await safe(exec)(["gh", "pr", "view", String(n), "--repo", repo, "--json", "author,isCrossRepository"], { timeoutMs: 30_000 });
+  let o: any = null;
+  if (r.code === 0) { try { o = JSON.parse(r.out); } catch {} }
+  if (!o || typeof o !== "object") return { author: "", foreign: true, fork: true };
+  const author = String(o.author?.login || "");
+  return { author, foreign: !(await isWriter(exec, repo, author)), fork: o.isCrossRepository !== false };
+}
+export const FOREIGN_PR = "Fremder PR: sein Code liefe mit deinen Anmeldungen (Claude, GitHub, Telegram …). Testen nur mit ausdrücklicher Bestätigung";
+
 export async function listPrs(exec: Exec, root: string, repo: string): Promise<PrItem[]> {
   const r = await safe(exec)(["gh", "pr", "list", "--repo", repo, "--state", "open", "--json", "number,title,author,headRefOid,isCrossRepository,statusCheckRollup,updatedAt"], { timeoutMs: 30_000 });
   if (r.code !== 0) throw new UpdateError(502, "gh pr list ging nicht: " + (r.err || r.out).trim().slice(0, 300));
@@ -124,8 +144,7 @@ export async function listPrs(exec: Exec, root: string, repo: string): Promise<P
   // Schreibrecht je Autor nur einmal fragen; im Zweifel gilt der Autor als fremd
   const perm = new Map<string, Promise<boolean>>();
   const writer = (login: string) => {
-    if (!perm.has(login)) perm.set(login, safe(exec)(["gh", "api", "repos/" + repo + "/collaborators/" + login + "/permission", "--jq", ".permission"], { timeoutMs: 15_000 })
-      .then(x => x.code === 0 && ["admin", "maintain", "write"].includes(x.out.trim())));
+    if (!perm.has(login)) perm.set(login, isWriter(exec, repo, login));
     return perm.get(login)!;
   };
   const out: PrItem[] = [];
@@ -134,7 +153,7 @@ export async function listPrs(exec: Exec, root: string, repo: string): Promise<P
     const author = String(p.author?.login || "");
     out.push({
       number: p.number, title: String(p.title || ""), author, sha: p.headRefOid, fork: p.isCrossRepository === true,
-      ci: rollupCi(p.statusCheckRollup), foreign: !/^[\w.-]+$/.test(author) || !(await writer(author)),
+      ci: rollupCi(p.statusCheckRollup), foreign: !(await writer(author)),
       tooOld: !(await hasGuard(exec, root, p.number, p.headRefOid)), updatedAt: String(p.updatedAt || ""),
     });
   }
@@ -215,6 +234,10 @@ function installGuard(home: string, content: string): void {
 export type SwitchOpts = {
   root: string; stateDir: string; repo: string; bun: string; unit: string; number: number; expectSha: string;
   smoke?: typeof smokeTest; title?: string; home?: string; maxBackup?: number;
+  // Ausdrückliche Bestätigung für einen fremden PR: genau die PR-Nummer (die Oberfläche fragt vorher nach)
+  confirmForeign?: number;
+  // Nur für Tests: Herkunft des PRs ohne gh
+  trust?: (n: number) => Promise<PrTrust>;
 };
 
 // Auf den Kopf eines PRs wechseln (Spec Abschnitt 5). Alle Prüfungen vor der ersten Änderung; scheitert danach etwas,
@@ -223,6 +246,9 @@ export async function switchPr(exec: Exec, o: SwitchOpts): Promise<PrMarker> {
   const g = (args: string[], t?: number) => git(exec, o.root, args, t);
   const n = o.number;
   if (!Number.isInteger(n) || n <= 0) throw new UpdateError(400, "PR-Nummer oder Stand fehlt");
+  // Fremder Code nur mit Bestätigung, serverseitig geprüft: die Warnung der Oberfläche allein hält keinen Aufruf auf
+  const t = await (o.trust ? o.trust(n) : prTrust(exec, o.repo, n));
+  if ((t.foreign || t.fork) && o.confirmForeign !== n) throw new UpdateError(403, FOREIGN_PR);
   const lock = await worktreeLock(exec, o.root);
   if (lock) throw new UpdateError(409, lock);
   if (await g(["status", "--porcelain", "--untracked-files=no"])) throw new UpdateError(409, "Im App-Ordner gibt es lokale Änderungen, erst committen oder verwerfen");

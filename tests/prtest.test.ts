@@ -150,7 +150,9 @@ test("listPrs: CI aus dem Rollup, fremde Autoren, zu alte PRs", async () => {
   await expect(listPrs(ghExec({}), app, "o/r")).rejects.toThrow("gh");
 });
 
-const opts = (x: Awaited<ReturnType<typeof setupPr>>, extra: any = {}) => ({ root: x.app, stateDir: x.state, repo: "o/r", bun: "true", unit: "herdr-app.service", home: x.home, title: "Sieben", number: 7, expectSha: x.pr7, smoke: ok, ...extra });
+// Eigener PR (Schreibrecht, kein Fork); fremde PRs prüft tests/prtest-foreign.test.ts
+const own = async () => ({ author: "chef", foreign: false, fork: false });
+const opts = (x: Awaited<ReturnType<typeof setupPr>>, extra: any = {}) => ({ root: x.app, stateDir: x.state, repo: "o/r", bun: "true", unit: "herdr-app.service", home: x.home, title: "Sieben", number: 7, expectSha: x.pr7, smoke: ok, trust: own, ...extra });
 
 test("switchPr: wechselt, sichert Daten, schreibt Marker", async () => {
   const x = await setupPr();
