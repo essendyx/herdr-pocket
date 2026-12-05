@@ -4,7 +4,7 @@ import { basename } from "path";
 export type Status = "blocked" | "working" | "done" | "idle";
 // kind: Programm laut herdr (claude, codex, opencode ...)
 // cwd: Ordner des Vordergrundprozesses (wandert mit laufenden Befehlen); home: Ordner der Pane, aus dem der Agent startete
-export type Agent = { id: string; kind: string; ws: string; tab: string; project: string; cwd: string; home?: string; title: string; status: Status; sessionId: string | null; since: number };
+export type Agent = { id: string; kind: string; ws: string; tab: string; project: string; cwd: string; home?: string; proj?: string; branch?: string; title: string; status: Status; sessionId: string | null; since: number };
 export type Shell = { id: string; ws: string; cwd: string; title: string };
 export type Space = { id: string; label: string; number: number };
 export type Snapshot = { ok: boolean; error?: string; agents: Agent[]; shells: Shell[]; spaces: Space[] };
