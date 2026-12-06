@@ -48,6 +48,9 @@ export class ActionError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
+// So lange gilt ein getippter, aber nicht abgeschickter Text noch als im Eingabefeld stehend
+const TYPED_TTL_MS = 10 * 60_000;
+
 // Ziffern fehlen bewusst: Freigaben laufen nur über answer() mit Hash-Prüfung
 export const KEYS = new Set(["enter", "esc", "tab", "shift+tab", "up", "down", "left", "right", "ctrl+c", "ctrl+d"]);
 export const AGENT_KINDS = new Set(["claude", "codex", "opencode"]);
@@ -137,6 +140,8 @@ export class Actions {
 
   // Je Pane nur ein Senden zur Zeit: sonst tippt Codex/opencode "A", "B", Enter, Enter und bekommt "AB" als eine Nachricht
   private sending = new Map<string, Promise<unknown>>();
+  // Codex/opencode: Text getippt, Enter gescheitert. Die Warteschlange versucht es erneut, dann nur noch Enter
+  private typed = new Map<string, { text: string; at: number }>();
   // force: ohne Prüfung auf blockierende Anzeigen (Beenden mit /exit muss immer gehen)
   async sendPrompt(pane: string, text: string, force = false) {
     if (!text.trim()) throw new ActionError(400, "Leere Nachricht");
@@ -154,15 +159,24 @@ export class Actions {
     // herdr nimmt agent.prompt bei opencode nicht an ("not an active named agent"): bei Nicht-Claude direkt tippen
     const a = this.snapshot().agents.find(x => x.id === pane);
     if (a && a.kind && a.kind !== "claude") return this.wrap((async () => {
-      await this.callFn("pane.send_input", { pane_id: pane, text });
-      await this.sleep(this.waitMs ? 300 : 0);
-      await this.callFn("pane.send_keys", { pane_id: pane, keys: ["enter"] });
+      // Letzter Versuch mit demselben Text hat getippt, aber Enter ging schief (z. B. Zeitüberschreitung bei herdr):
+      // der Text steht noch im Eingabefeld, also nur Enter nachschieben, sonst steht er doppelt drin
+      const typed = this.typed.get(pane);
+      this.typed.delete(pane);
+      if (!(typed && typed.text === text && Date.now() - typed.at < TYPED_TTL_MS)) {
+        await this.callFn("pane.send_input", { pane_id: pane, text });
+        await this.sleep(this.waitMs ? 300 : 0);
+      }
+      try { await this.callFn("pane.send_keys", { pane_id: pane, keys: ["enter"] }); }
+      catch (e) { this.typed.set(pane, { text, at: Date.now() }); throw e; }
     })());
     return this.wrap(this.callFn("agent.prompt", { target: pane, text }));
   }
 
   async sendKeys(pane: string, keys: string[]) {
     if (!keys.length || keys.some(k => !KEYS.has(k))) throw new ActionError(400, "Taste nicht erlaubt");
+    // Strg+C leert das Eingabefeld: ein liegengebliebener Text ist dann weg und muss neu getippt werden
+    if (keys.includes("ctrl+c")) this.typed.delete(pane);
     return this.wrap(this.callFn("pane.send_keys", { pane_id: pane, keys }));
   }
 

@@ -3,7 +3,7 @@
 import { existsSync, realpathSync, mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, copyFileSync, constants } from "fs";
 import { tmpdir } from "os";
 import { basename, dirname, join } from "path";
-import { SAFE, type Exec } from "./git.ts";
+import { SAFE, hardened, fetchAllowed, type Exec } from "./git.ts";
 
 export class WorktreeError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 
@@ -15,7 +15,8 @@ export async function baseRef(exec: Exec, root: string): Promise<string> {
   const git = (...a: string[]) => exec(["git", "-C", root, ...SAFE, ...a], { timeoutMs: 30_000, env: ENV });
   const hasOrigin = (await git("remote", "get-url", "origin")).code === 0;
   if (hasOrigin) {
-    await git("fetch", "-q", "origin"); // Fehler (offline) egal, dann gilt der letzte bekannte Stand
+    // Fehler (offline) egal, dann gilt der letzte bekannte Stand; ebenso, wenn fetchAllowed den Fetch ablehnt
+    if (await fetchAllowed(exec, root)) await git("fetch", "-q", "origin");
     let h = await git("rev-parse", "--abbrev-ref", "origin/HEAD");
     if (h.code !== 0) { await git("remote", "set-head", "origin", "--auto"); h = await git("rev-parse", "--abbrev-ref", "origin/HEAD"); }
     const ref = h.out.trim();
@@ -44,7 +45,10 @@ export async function addWorktree(exec: Exec, repoDir: string, projectsRoot: str
   const created = has.code !== 0 && !remote;
   const base = created ? await baseRef(exec, root) : "";
   const args = remote ? ["worktree", "add", "-q", "--track", "-b", b, dir, "origin/" + b] : created ? ["worktree", "add", "-q", "--no-track", "-b", b, dir, base] : ["worktree", "add", "-q", dir, b];
-  const r = await exec(["git", "-C", root, ...SAFE, ...args], { timeoutMs: 120_000, env: ENV });
+  // Auschecken startet smudge-Filter: die des Repositories neutralisiert (hardened)
+  let S: string[];
+  try { S = await hardened(exec, root); } catch (e: any) { throw new WorktreeError(409, String(e?.message || e)); }
+  const r = await exec(["git", "-C", root, ...S, ...args], { timeoutMs: 120_000, env: ENV });
   if (r.code !== 0) throw new WorktreeError(r.err.includes("already") ? 409 : 500, "Worktree ließ sich nicht anlegen: " + r.err.trim().split("\n").slice(-2).join(" ").slice(0, 300));
   return { name, dir, branch: b, created };
 }
@@ -169,14 +173,16 @@ export async function checkSaved(exec: Exec, dir: string, branch: string): Promi
   const fail = no(0, "Prüfung fehlgeschlagen");
   const commits = (n: number) => no(n, n === 1 ? "1 Commit nicht gepusht" : n + " Commits nicht gepusht");
   try {
-    const st = await git("status", "--porcelain", "--untracked-files=all");
+    const S = await hardened(exec, dir);
+    const st = await exec(["git", "-C", dir, ...S, "status", "--porcelain", "--untracked-files=all"], { timeoutMs: 30_000, env: ENV });
     if (st.code !== 0) return fail;
     const n = st.out.split("\n").filter(Boolean).length;
     if (n > 0) return no(0, n === 1 ? "1 Datei geändert" : n + " Dateien geändert");
     const ig = await lostIgnored(git);
     if (ig === null) return fail;
     if (ig > 0) return no(0, ig === 1 ? "1 ignorierte Datei nicht gesichert" : ig + " ignorierte Dateien nicht gesichert");
-    await git("fetch", "--prune", "-q", "origin"); // Fehler egal, ein gelöschter Remote-Branch soll aber auffallen
+    // Fehler egal, ein gelöschter Remote-Branch soll aber auffallen
+    if (await fetchAllowed(exec, dir)) await git("fetch", "--prune", "-q", "origin");
     const base = await baseRef(exec, dir);
     // "HEAD" ist nur als Startpunkt für neue Branches gültig; als Vergleichsstand zählte HEAD..HEAD immer 0 und alles wäre "gesichert"
     if (base === "HEAD") return no(-1, "Prüfung fehlgeschlagen");

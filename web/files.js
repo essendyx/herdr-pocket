@@ -1,10 +1,10 @@
 // Tab Dateien: Dateien im Ordner des Agents durchblättern und nach Namen suchen, öffnen, bearbeiten und speichern.
 // Am Handy eine Ansicht zur Zeit (Liste oder Editor), auf breiten Flächen Liste links und Editor rechts.
-// Der Bereich bleibt beim Neuzeichnen der App stehen (app.js lässt #fpane in Ruhe), damit Eingabe, Auswahl und
+// Der Bereich bleibt beim Neuzeichnen der App stehen (die App lässt #fpane in Ruhe), damit Eingabe, Auswahl und
 // Tastatur erhalten bleiben. Ungespeicherte Änderungen bleiben je Agent im Speicher und zusätzlich im Browser
 // (localStorage), so gehen sie auch nicht verloren, wenn das Handy die App im Hintergrund beendet.
 // Gespeichert wird nur, wenn die Datei seit dem Öffnen unverändert ist; sonst fragt die App (der Agent schreibt mit).
-// Nutzt window.HerdrUI aus app.js.
+// Nutzt window.HerdrUI aus app/start.js.
 (function () {
   const U = () => window.HerdrUI;
   const T = (s, v) => I18N.t(s, v);
@@ -57,7 +57,7 @@
     return I18N.num(n / 1024 / 1024, { maximumFractionDigits: 1 }) + " MB";
   }
   // Änderungszeit: kürzlich relativ, sonst Datum
-  const when = ms => (Date.now() - ms < 2 * 86400_000 ? U().ago(ms) : new Date(ms).toLocaleDateString(I18N.dtlocale(), { day: "numeric", month: "short", year: new Date(ms).getFullYear() === new Date().getFullYear() ? undefined : "numeric" }));
+  const when = ms => (Date.now() - ms < 2 * 86400_000 ? U().ago(ms) : I18N.date(new Date(ms), { day: "numeric", month: "short", year: new Date(ms).getFullYear() === new Date().getFullYear() ? undefined : "numeric" }));
   const wrapPref = () => { try { const v = localStorage.getItem("herdr-fwrap"); if (v) return v === "1"; } catch (_) {} return coarse(); };
 
   // Ungespeicherte Fassung im Browser, Schlüssel aus Ordner und Pfad (die Fenster-ID eines Agents wechselt beim Neustart)

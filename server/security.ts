@@ -49,6 +49,9 @@ export function checkCsrf(req: Request, origin: string, allowed: Set<string>): b
 
 // Seiten der App: nur eigene Skripte, Stile mit style-Attributen (die Oberfläche setzt sie), Bilder auch als data:/blob:,
 // Frames nur aus der App selbst (Vorschau und Browser laufen unter /preview und /browser), dazu der eigene Vorschau-Host.
+// Verbindungen nur zur App selbst ('self' deckt nach CSP 3 auch ws:/wss: zum eigenen Host ab, das braucht /ws) und zum
+// Vorschau-Host (Anmeldung dort per fetch); kein ws:/wss: zu beliebigen Hosts, über die eingeschleustes Skript Daten
+// hinausschicken könnte.
 export function pageHeaders(previewOrigin = ""): Record<string, string> {
   const csp = [
     "default-src 'self'",
@@ -57,7 +60,7 @@ export function pageHeaders(previewOrigin = ""): Record<string, string> {
     "img-src 'self' data: blob:",
     "media-src 'self' blob:",
     "font-src 'self' data:",
-    "connect-src 'self' ws: wss:" + (previewOrigin ? " " + previewOrigin : ""),
+    "connect-src 'self'" + (previewOrigin ? " " + previewOrigin : ""),
     "worker-src 'self'",
     "frame-src 'self'" + (previewOrigin ? " " + previewOrigin : ""),
     "manifest-src 'self'",
@@ -82,23 +85,40 @@ export function stripOwnCookies(cookie: string | null): string {
   return (cookie || "").split(";").map(s => s.trim()).filter(s => s && !OWN.test(s.split("=")[0].trim())).join("; ");
 }
 
-// Fehlversuche je Adresse plus eine globale Obergrenze; Speicher begrenzt (älteste Adresse fliegt zuerst)
+// Fehlversuche je Adresse plus eine globale Obergrenze; Speicher begrenzt (älteste Adresse fliegt zuerst).
+// Laufende Prüfungen zählen mit (begin/end): sonst kämen parallele Anfragen alle durch allowed(), bevor die erste
+// nach dem await als Fehlversuch zählt, und die Bremse wäre wirkungslos.
 export class LoginThrottle {
   private ips = new Map<string, number[]>();
   private all: number[] = [];
+  private busy = new Map<string, number>();
+  private busyAll = 0;
   constructor(private o: { perIp: number; global: number; windowMs: number; now?: () => number; maxIps?: number }) {}
   private t() { return (this.o.now || Date.now)(); }
   private prune(a: number[]) { const t = this.t(); return a.filter(x => t - x < this.o.windowMs); }
   allowed(ip: string): boolean {
     this.all = this.prune(this.all);
-    if (this.all.length >= this.o.global) return false;
+    if (this.all.length + this.busyAll >= this.o.global) return false;
     const a = this.prune(this.ips.get(ip) || []);
     if (a.length) this.ips.set(ip, a); else this.ips.delete(ip);
-    return a.length < this.o.perIp;
+    return a.length + (this.busy.get(ip) || 0) < this.o.perIp;
   }
-  fail(ip: string) {
+  // Versuch vorab belegen; false: Grenze erreicht. Danach genau einmal end() aufrufen.
+  begin(ip: string): boolean {
+    if (!this.allowed(ip)) return false;
+    this.busy.set(ip, (this.busy.get(ip) || 0) + 1); this.busyAll++;
+    return true;
+  }
+  end(ip: string, failed: boolean) {
+    const n = (this.busy.get(ip) || 0) - 1;
+    if (n > 0) this.busy.set(ip, n); else this.busy.delete(ip);
+    this.busyAll = Math.max(0, this.busyAll - 1);
+    if (failed) this.fail(ip);
+  }
+  // global: false zählt nur für die Adresse (Fehlschläge, mit denen sich nichts erraten lässt, sollen nicht alle sperren)
+  fail(ip: string, global = true) {
     const t = this.t();
-    this.all.push(t);
+    if (global) this.all.push(t);
     const a = this.ips.get(ip) || [];
     this.ips.delete(ip); a.push(t); this.ips.set(ip, a);
     const max = this.o.maxIps ?? 10_000;

@@ -282,7 +282,7 @@ bun test            # server and UI tests (happy-dom)
 HERDR_APP_DEV=1 HOST=127.0.0.1 PORT=7699 bun server/main.ts
 ```
 
-No build step: `web/` is served as is. Server code is in `server/`, the UI in `web/app.js` and `web/app.css`.
+No build step: `web/` is served as is. Server code is in `server/`, the UI in `web/app/` (plain scripts in the order of `web/index.html`) and `web/app.css`.
 
 The screenshots in this README are generated with made-up data, no server or herdr needed:
 

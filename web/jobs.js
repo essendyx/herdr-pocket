@@ -1,12 +1,12 @@
 // Aufträge: geplante Läufe (Cron) anlegen, ansehen, sofort starten. Jeder Auftrag wählt seinen Agent (Claude, Codex, opencode)
-// mit Modell und Effort aus dem gemeinsamen Modellkatalog. Nutzt window.HerdrUI aus app.js.
+// mit Modell und Effort aus dem gemeinsamen Modellkatalog. Nutzt window.HerdrUI aus app/start.js.
 (function () {
   const U = () => window.HerdrUI;
   const F = () => (U() && U().features ? U().features() : { telegram: true, mail: true });
   const $ = s => document.querySelector(s);
   let data = null, loading = false;
   // Kurznamen der Wochentage aus der Sprache der App (2. Januar 2023 war ein Montag)
-  const DAYS = () => [1, 2, 3, 4, 5, 6, 0].map(d => [d, new Date(2023, 0, 1 + (d || 7)).toLocaleDateString(I18N.dtlocale(), { weekday: "short" }).replace(/\.$/, "")]);
+  const DAYS = () => [1, 2, 3, 4, 5, 6, 0].map(d => [d, I18N.date(new Date(2023, 0, 1 + (d || 7)), { weekday: "short" }).replace(/\.$/, "")]);
   // Agents, die Aufträge ausführen können (wie JOB_ENGINES im Server), soweit eingerichtet
   const ENGINES = ["claude", "codex", "opencode"];
   const engines = () => ENGINES.filter(k => (F().kinds || ["claude"]).includes(k));
@@ -24,7 +24,7 @@
     if (day === today) return I18N.t("heute {zeit}", { zeit: tm });
     if (day === today + 86400_000) return I18N.t("morgen {zeit}", { zeit: tm });
     if (day === today - 86400_000) return I18N.t("gestern {zeit}", { zeit: tm });
-    return d.toLocaleDateString(I18N.dtlocale(), { weekday: "short", day: "numeric", month: "numeric" }) + " " + tm;
+    return I18N.date(d, { weekday: "short", day: "numeric", month: "numeric" }) + " " + tm;
   };
   const dur = ms => ms < 60_000 ? I18N.t("{n} s", { n: Math.round(ms / 1000) }) : I18N.t("{n} min", { n: Math.round(ms / 60_000) });
   const home = p => String(p || "").replace(/^\/home\/[^/]+/, "~");

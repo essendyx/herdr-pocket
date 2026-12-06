@@ -2,9 +2,16 @@
 // den gerade gepushten Code. Ein Release entsteht nur aus einem Stand mit grüner CI und fertigem Image
 // (.github/workflows/release.yml), darum gibt es hier keine CI-Prüfung. Ein Stand, der schon neuer ist als der
 // Release (z. B. vorher im Kanal "Entwicklung"), wird nie angeboten und nie zurückgesetzt.
-import { githubRepo, UpdateError, type UpdateInfo, type Release } from "./update.ts";
+import { githubRepo, moveTested, smokeTest, UpdateError, type UpdateInfo, type Release } from "./update.ts";
 import type { Exec } from "./git.ts";
 import { imageExists, imageTag } from "./dockerops.ts";
+import { ctlAvailable, ctlRequest } from "./ctlclient.ts";
+import { formatOfSource } from "./stateformat.ts";
+
+// Kann die Zielversion die vorhandenen Daten lesen? Ihr Format muss mindestens so hoch sein wie das der Daten.
+export function formatBlock(target: number, data: number): UpdateError | null {
+  return target < data ? new UpdateError(409, "Diese Version kann die gespeicherten Daten nicht lesen, sie sind in einem neueren Format") : null;
+}
 
 const H = { headers: { accept: "application/vnd.github+json", "user-agent": "herdr-pocket" } };
 async function ghJson(f: typeof fetch, path: string): Promise<any> {
@@ -22,15 +29,41 @@ export async function latestRelease(f: typeof fetch, repo: string, withSha = tru
   const x = (await r.json()) as any;
   const tag = String(x.tag_name || "");
   if (!/^v\d+\.\d+\.\d+$/.test(tag)) return null;
-  let sha = "";
-  if (withSha) {
-    let o = (await ghJson(f, "/repos/" + repo + "/git/ref/tags/" + tag)).object || {};
-    // Annotierter Tag: zeigt auf ein Tag-Objekt, der Commit steht dort
-    if (o.type === "tag") o = (await ghJson(f, "/repos/" + repo + "/git/tags/" + o.sha)).object || {};
-    sha = String(o.sha || "");
-    if (!sha) throw new UpdateError(502, "Commit zu " + tag + " nicht gefunden");
-  }
-  return { tag, sha, name: String(x.name || tag), notes: String(x.body || ""), url: String(x.html_url || ""), at: Date.parse(x.published_at || "") || 0 };
+  const rel = relOf(x);
+  if (withSha) rel.sha = await tagSha(f, repo, tag);
+  return rel;
+}
+
+const relOf = (x: any): Release => {
+  const tag = String(x.tag_name || "");
+  return { tag, sha: "", name: String(x.name || tag), notes: String(x.body || ""), url: String(x.html_url || ""), at: Date.parse(x.published_at || "") || 0 };
+};
+
+// Commit zu einem Release-Tag über die API
+export async function tagSha(f: typeof fetch, repo: string, tag: string): Promise<string> {
+  let o = (await ghJson(f, "/repos/" + repo + "/git/ref/tags/" + tag)).object || {};
+  // Annotierter Tag: zeigt auf ein Tag-Objekt, der Commit steht dort
+  if (o.type === "tag") o = (await ghJson(f, "/repos/" + repo + "/git/tags/" + o.sha)).object || {};
+  const sha = String(o.sha || "");
+  if (!/^[0-9a-f]{40}$/.test(sha)) throw new UpdateError(502, "Commit zu " + tag + " nicht gefunden");
+  return sha;
+}
+
+// Alle veröffentlichten Releases, neueste zuerst (ohne Entwürfe und Vorabversionen), für die Versionsliste mit
+// Änderungen und den Rücksprung auf eine ältere Version. Commits stehen nicht drin (sha leer).
+export async function listReleases(f: typeof fetch, repo: string, max = 50): Promise<Release[]> {
+  const list = (await ghJson(f, "/repos/" + repo + "/releases?per_page=" + Math.min(100, max))) as any[];
+  return (Array.isArray(list) ? list : [])
+    .filter(x => x && !x.draft && !x.prerelease && /^v\d+\.\d+\.\d+$/.test(String(x.tag_name || "")))
+    .map(relOf).sort((a, b) => b.at - a.at).slice(0, max);
+}
+
+// Eine bestimmte Version wählen: nur ein Tag aus der Liste der veröffentlichten Releases, nie ein beliebiger Ref
+export async function pickRelease(f: typeof fetch, repo: string, tag: string): Promise<Release> {
+  if (!/^v\d+\.\d+\.\d+$/.test(tag)) throw new UpdateError(400, "Ungültige Version");
+  const rel = (await listReleases(f, repo, 100)).find(r => r.tag === tag);
+  if (!rel) throw new UpdateError(404, "Diese Version gibt es nicht als Release");
+  return rel;
 }
 
 function base(current: string, repo: string | null, now: number, release: Release | null): UpdateInfo {
@@ -93,4 +126,51 @@ export async function checkReleaseGit(exec: Exec, root: string, f: typeof fetch 
 export function channelFor(_docker: "image" | "dev" | null, github = true): { channel: "release" | "dev"; note?: string } {
   if (!_docker && !github) return { channel: "dev", note: "Releases gibt es nur mit GitHub als origin" };
   return { channel: "release" };
+}
+
+// ---------- Bestimmte Version installieren (auch eine ältere) ----------
+// Ein Stand, der nicht aus einem Release stammt, kommt so nie auf die Platte: nur Tags aus der Release-Liste von
+// GitHub, im Container nur mit fertigem Image, ohne Docker nur Tags, die auf main liegen.
+
+// Im Container: Image der Version über den Steuerdienst starten (ctl prüft den Healthcheck und geht sonst zurück)
+// before(older): kurz vor dem Wechsel, nach allen Prüfungen; older = die Zielversion ist älter als die laufende
+export type BeforeSwitch = (older: boolean) => void;
+
+export async function installReleaseImage(stateDir: string, commit: string, repo: string, tag: string, dataFormat: number, f: typeof fetch = fetch,
+  ctl: typeof ctlRequest = ctlRequest, before: BeforeSwitch = () => {}): Promise<{ from: string; to: string; tag: string }> {
+  if (!ctlAvailable(stateDir)) throw new UpdateError(503, "Steuerdienst läuft nicht");
+  const rel = await pickRelease(f, repo, tag);
+  const sha = await tagSha(f, repo, rel.tag);
+  if (sha === commit) throw new UpdateError(409, "Diese Version läuft schon");
+  if (!(await imageExists(f, repo.toLowerCase(), imageTag(sha)))) throw new UpdateError(409, "Für diese Version gibt es kein Image");
+  const src = await f("https://raw.githubusercontent.com/" + repo + "/" + sha + "/server/stateformat.ts", { headers: { "user-agent": "herdr-pocket" } });
+  if (!src.ok && src.status !== 404) throw new UpdateError(502, "GitHub antwortet mit " + src.status);
+  const block = formatBlock(formatOfSource(src.ok ? await src.text() : null), dataFormat);
+  if (block) throw block;
+  // Laufender Stand vor der Zielversion: Rücksprung
+  const cmp = await ghJson(f, "/repos/" + repo + "/compare/" + sha + "..." + commit);
+  before(cmp.status === "ahead");
+  const r = await ctl(stateDir, "update-app", imageTag(sha));
+  if (!r.ok) throw new UpdateError(502, r.msg);
+  return { from: commit, to: sha, tag: rel.tag };
+}
+
+// Ohne Docker: App-Ordner (Zweig main) auf den Tag setzen, bun install, probeweise starten, sonst zurück. Danach
+// steht main hinter origin/main, das normale Update bietet die neueste Version wieder an.
+export async function installReleaseGit(exec: Exec, root: string, bun: string, repo: string, tag: string, dataFormat: number, f: typeof fetch = fetch,
+  smoke = smokeTest, before: BeforeSwitch = () => {}): Promise<{ from: string; to: string; tag: string }> {
+  const rel = await pickRelease(f, repo, tag);
+  if (await must(exec, root, ["status", "--porcelain", "--untracked-files=no"])) throw new UpdateError(409, "Im App-Ordner gibt es lokale Änderungen, erst committen oder verwerfen");
+  await must(exec, root, ["fetch", "--quiet", "--tags", "origin", "main"], 60_000);
+  const sha = await must(exec, root, ["rev-parse", "refs/tags/" + rel.tag + "^{commit}"]);
+  if (sha === await must(exec, root, ["rev-parse", "HEAD"])) throw new UpdateError(409, "Diese Version läuft schon");
+  if (!(await git(exec, root, ["merge-base", "--is-ancestor", sha, "origin/main"])).ok) throw new UpdateError(409, "Diese Version liegt nicht auf main");
+  const src = await git(exec, root, ["show", sha + ":server/stateformat.ts"]);
+  const block = formatBlock(formatOfSource(src.ok ? src.out : null), dataFormat);
+  if (block) throw block;
+  // Eigene Commits, die nicht auf GitHub sind, gingen beim Zurücksetzen verloren
+  if (Number(await must(exec, root, ["rev-list", "--count", "origin/main..HEAD"])) > 0) throw new UpdateError(409, "Der App-Ordner hat eigene Commits, die nicht auf GitHub sind");
+  before((await git(exec, root, ["merge-base", "--is-ancestor", sha, "HEAD"])).ok);
+  const r = await moveTested(exec, root, bun, ["reset", "--hard", "--quiet", sha], sha, smoke);
+  return { ...r, tag: rel.tag };
 }

@@ -76,10 +76,62 @@ export function parsePr(out: string): PullRequest | null {
 }
 
 // Abfragen der App (status, log, diff) laufen ständig in Ordnern der Agents, auch in fremden Repositories: deren
-// .git/config darf dabei keine Programme starten (fsmonitor, Hooks; beim Diff zusätzlich --no-ext-diff und --no-textconv).
-// Nur push behält die Hooks des Repositories (pre-push ist gewollt, push löst man selbst aus).
+// .git/config darf dabei keine Programme starten (fsmonitor, Hooks, Signaturprüfung im Log über gpg.program, Protokoll
+// ext::; beim Diff zusätzlich --no-ext-diff und --no-textconv). Filter (clean/smudge/process) lassen sich nicht pauschal
+// abschalten, die neutralisiert hardened() je Treiber. Nur commit und push behalten die Hooks des Repositories
+// (pre-commit und pre-push sind gewollt, beides löst man selbst aus).
 // --literal-pathspecs: Dateinamen wie ":(glob)**" sind Namen, keine Muster (sonst träfe Verwerfen oder Commit das ganze Repo)
-export const SAFE = ["--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"];
+export const SAFE = [
+  "--literal-pathspecs", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "log.showSignature=false",
+  "-c", "protocol.allow=user", "-c", "protocol.ext.allow=never",
+];
+
+// Einträge der Konfiguration, die aus dem Repository selbst stammen (.git/config, config.worktree, auch über include).
+// Globale und System-Konfiguration gehören dem Nutzer und bleiben unangetastet.
+export async function repoConfig(exec: Exec, dir: string, re: string): Promise<[string, string][]> {
+  const r = await exec(["git", "-C", dir, "config", "--show-scope", "--includes", "--get-regexp", re], { timeoutMs: 5000 }).catch(() => null);
+  if (!r || r.code !== 0) return [];
+  const out: [string, string][] = [];
+  for (const l of r.out.split("\n")) {
+    const m = /^(local|worktree)\t(\S+)(?: (.*))?$/.exec(l);
+    if (m) out.push([m[2], m[3] ?? ""]);
+  }
+  return out;
+}
+
+// Filter, die die App trotzdem laufen lässt: git-lfs und git-crypt mit ihren üblichen Aufrufen (Programm aus PATH oder
+// einem Systemordner, den ein Agent nicht beschreiben kann). Ohne sie stünden Zeiger bzw. verschlüsselte Inhalte im Ordner.
+const TRUSTED_FILTER = /^"?(?:\/usr\/bin\/|\/usr\/local\/bin\/|\/opt\/homebrew\/bin\/)?git-(?:lfs|crypt)"?(?: (?:clean|smudge|filter-process|--|%f|--key-name=[\w.-]+))*$/;
+
+// SAFE plus Neutralisierung der Filter, die das Repository selbst definiert: clean, smudge und process leer,
+// required aus. Ein Treibername, den -c nicht eindeutig setzen kann, bricht ab, statt den Filter laufen zu lassen.
+export async function hardened(exec: Exec, dir: string): Promise<string[]> {
+  const drivers = new Set<string>();
+  for (const [k, v] of await repoConfig(exec, dir, "^filter\\.")) {
+    const m = /^filter\.(.+)\.(clean|smudge|process)$/.exec(k);
+    if (m && v && !TRUSTED_FILTER.test(v)) drivers.add(m[1]);
+  }
+  const extra: string[] = [];
+  for (const d of drivers) {
+    if (d.includes("=")) throw new GitError(409, "Das Repository definiert einen Filter mit ungültigem Namen, die App fasst es nicht an");
+    for (const f of ["clean", "smudge", "process"]) extra.push("-c", "filter." + d + "." + f + "=");
+    extra.push("-c", "filter." + d + ".required=false");
+  }
+  return [...SAFE, ...extra];
+}
+
+// Fetch nur über https, ssh oder ein lokales Repository und nur, wenn das Repository keine eigenen Programme für die
+// Verbindung festlegt (sshCommand, askPass, Proxy, Credential-Helper, Remote-Helper, upload-pack). Die URL kommt aus
+// git remote get-url, also schon mit insteadOf umgeschrieben. Abgelehnt heißt: kein Fetch, der letzte Stand gilt.
+const FETCH_URL = /^(?:https:\/\/|ssh:\/\/|[\w.-]+@[\w.-]+:(?!:)|\/|file:\/\/\/)/;
+const FETCH_RISKY = /^(?:core\.(?:sshcommand|askpass|gitproxy)|credential\..*|remote\..*\.(?:vcs|uploadpack))$/;
+export async function fetchAllowed(exec: Exec, dir: string, remote = "origin"): Promise<boolean> {
+  const u = await exec(["git", "-C", dir, ...SAFE, "remote", "get-url", "--", remote], { timeoutMs: 5000 }).catch(() => null);
+  if (!u || u.code !== 0) return false;
+  const url = u.out.trim();
+  if (!url || /\s/.test(url) || !FETCH_URL.test(url)) return false;
+  return !(await repoConfig(exec, dir, ".")).some(([k]) => FETCH_RISKY.test(k));
+}
 
 // PR-Abfrage braucht Netz und dauert: je Ordner und Branch eine Minute zwischengespeichert
 const prCache = new Map<string, { at: number; pr: PullRequest | null; gh: boolean }>();
@@ -88,10 +140,11 @@ export async function gitInfo(exec: Exec, cwd: string, withPr = true, now = Date
   const top = await exec(["git", "-C", cwd, ...SAFE, "rev-parse", "--show-toplevel"], { timeoutMs: 5000 });
   if (top.code !== 0) return { repo: false };
   const root = top.out.trim();
-  const st = await exec(["git", "-C", cwd, ...SAFE, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"], { timeoutMs: 15_000 });
+  const S = await hardened(exec, cwd);
+  const st = await exec(["git", "-C", cwd, ...S, "status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"], { timeoutMs: 15_000 });
   if (st.code !== 0) throw new GitError(500, "git status ging nicht: " + st.err.trim().slice(0, 200));
   const status = parseStatus(st.out);
-  const log = await exec(["git", "-C", cwd, ...SAFE, "log", "-8", "--format=%H%x1f%ct%x1f%an%x1f%s%x1e"], { timeoutMs: 5000 });
+  const log = await exec(["git", "-C", cwd, ...S, "log", "-8", "--format=%H%x1f%ct%x1f%an%x1f%s%x1e"], { timeoutMs: 5000 });
   const commits = log.code === 0 ? parseLog(log.out, status.upstream ? status.ahead : 99) : [];
   let pr: PullRequest | null = null, gh = false;
   if (withPr && status.branch) {
@@ -115,9 +168,10 @@ export async function fileDiff(exec: Exec, cwd: string, path: string): Promise<{
   if (!info.repo) throw new GitError(404, "Kein Git-Repository");
   const f = info.status.files.find(x => x.path === path);
   if (!f) throw new GitError(404, "Datei ist nicht (mehr) geändert");
+  const S = await hardened(exec, info.root);
   const args = f.kind === "unverfolgt"
-    ? ["git", "-C", info.root, ...SAFE, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-index", "--", "/dev/null", path]
-    : ["git", "-C", info.root, ...SAFE, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "HEAD", "--", ...(f.from ? [f.from] : []), path];
+    ? ["git", "-C", info.root, ...S, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--no-index", "--", "/dev/null", path]
+    : ["git", "-C", info.root, ...S, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "HEAD", "--", ...(f.from ? [f.from] : []), path];
   const r = await exec(args, { timeoutMs: 15_000 });
   // --no-index meldet 1, wenn es Unterschiede gibt
   if (r.code > 1) throw new GitError(500, "git diff ging nicht: " + r.err.trim().slice(0, 200));
@@ -168,6 +222,8 @@ export async function commit(exec: Exec, cwd: string, message: string, paths?: s
     // Umbenennung: alter oder neuer Name wählt beide Seiten
     sel = info.status.files.filter(f => paths.includes(f.path) || (f.from !== undefined && paths.includes(f.from))).flatMap(f => f.from ? [f.path, f.from] : [f.path]);
     if (!sel.length) throw new GitError(400, "Keine der gewählten Dateien ist geändert");
+    // Hinzufügen ohne hardened(): der Commit danach führt die Hooks des Repositories ohnehin aus (gewollt), und leere
+    // Filter würden z. B. Dateien eines eigenen Verschlüsselungsfilters im Klartext committen.
     // Hinzufügen nur unter dem aktuellen Namen (der alte einer Umbenennung existiert nicht mehr)
     add = ["git", "-C", info.root, ...SAFE, "add", "-A", "--", ...info.status.files.filter(f => sel.includes(f.path)).map(f => f.path)];
   } else add = ["git", "-C", info.root, ...SAFE, "add", "-A"];
@@ -189,6 +245,7 @@ export async function discard(exec: Exec, cwd: string, path: string): Promise<vo
   if (!f) throw new GitError(404, "Datei ist nicht geändert: " + String(path).slice(0, 200));
   if (f.kind === "konflikt") throw new GitError(409, "Konflikte bitte den Agent lösen lassen");
   const env = { GIT_TERMINAL_PROMPT: "0" };
+  const S = await hardened(exec, info.root);
   let r;
   if (f.kind === "unverfolgt") {
     const { lstatSync, realpathSync, unlinkSync } = await import("fs");
@@ -203,13 +260,13 @@ export async function discard(exec: Exec, cwd: string, path: string): Promise<vo
     unlinkSync(abs);
     return;
   }
-  if (f.kind === "neu") r = await exec(["git", "-C", info.root, ...SAFE, "rm", "-f", "-q", "--", f.path], { timeoutMs: 15_000, env });
-  else r = await exec(["git", "-C", info.root, ...SAFE, "restore", "--source=HEAD", "--staged", "--worktree", "--", ...(f.from ? [f.from] : []), f.path], { timeoutMs: 15_000, env });
+  if (f.kind === "neu") r = await exec(["git", "-C", info.root, ...S, "rm", "-f", "-q", "--", f.path], { timeoutMs: 15_000, env });
+  else r = await exec(["git", "-C", info.root, ...S, "restore", "--source=HEAD", "--staged", "--worktree", "--", ...(f.from ? [f.from] : []), f.path], { timeoutMs: 15_000, env });
   if (r.code !== 0) {
     // Umbenannt: die neue Datei gibt es in HEAD nicht, restore meldet das; dann neue Datei entfernen, alte zurückholen
     if (f.kind === "umbenannt" && f.from) {
-      const a = await exec(["git", "-C", info.root, ...SAFE, "rm", "-f", "-q", "--", f.path], { timeoutMs: 15_000, env });
-      const b = await exec(["git", "-C", info.root, ...SAFE, "restore", "--source=HEAD", "--staged", "--worktree", "--", f.from], { timeoutMs: 15_000, env });
+      const a = await exec(["git", "-C", info.root, ...S, "rm", "-f", "-q", "--", f.path], { timeoutMs: 15_000, env });
+      const b = await exec(["git", "-C", info.root, ...S, "restore", "--source=HEAD", "--staged", "--worktree", "--", f.from], { timeoutMs: 15_000, env });
       if (a.code === 0 && b.code === 0) return;
     }
     throw new GitError(500, "Verwerfen ging nicht: " + r.err.trim().slice(0, 200));

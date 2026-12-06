@@ -1,0 +1,194 @@
+// herdr App, Teil sheets.js. Fenster: Neuer Agent, Verbrauch, Bestätigen, Modale Fenster, Fehler melden, Rückgängig, Banner.
+// Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
+(function () {
+  const H = window.HerdrApp;
+  const { $, API, app, areaPick, byId, cfgFields, closePreview, draft, esc, feat, focusSel, kindChips, kindHint,
+    loadModels, mcHooks, pickFields, projDir, projName, renderMain, sleepers, state, T, toast, webUrl } = H;
+  // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
+  H.share({ banner, confirmSheet, get newKind() { return newKind; }, set newKind(v) { newKind = v; }, openModal,
+    openSheet, get projects() { return projects; }, set projects(v) { projects = v; },
+    get report() { return report; }, set report(v) { report = v; }, reportStep, showUndo, usageSheet, wtSync,
+    wtWithSync });
+  // repos: Projekte mit Git (nur dort gibt es Worktrees), projRootAbs: Projektordner als voller Pfad für die Belegt-Prüfung
+  let projects = [], repos = [], projRoot = "~/src", projRootAbs = "", newKind = null;
+  // Ohne Schrägstrich am Ende (HERDR_APP_PROJECTS darf auf "/" enden), sonst passte "root//projekt" zu keinem Agent
+  const setProjects = r => { projects = r.projects || []; repos = r.repos || []; projRoot = r.shown || r.root || projRoot; projRootAbs = (r.root || projRootAbs).replace(/\/+$/, ""); };
+  // Katalog geladen: offene Wähler neu zeichnen
+  mcHooks.push(() => { const b = $("#engCfg"); if (b && newKind && newKind !== "claude" && newKind !== "shell") b.innerHTML = pickFields("new", newKind, draft.eng[newKind]); });
+  mcHooks.push(() => { if (state.tab === "agent" || state.agent) renderMain(); });
+  const wtSuggest = () => { const d = new Date(), z = n => String(n).padStart(2, "0"); return "agent/" + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + "-" + z(d.getHours()) + z(d.getMinutes()); };
+  // folder: Ordner vorwählen, auch wenn /api/projects ihn nicht zeigt (übrig gebliebener Worktree), dann ohne eigenen Worktree
+  async function openSheet(folder) {
+    await loadModels();
+    const preferred = areaPick("agent", { engines: feat().kinds })?.engine, initialKind = feat().kinds.includes(preferred) ? preferred : feat().kinds[0];
+    if (!projects.length) { try { setProjects(await API.get("/api/projects")); } catch (_) {} }
+    // Projekt vorbelegen: das gerade geöffnete Projekt oder das des offenen Agents
+    const here = state.list === "projects" && state.project ? projName(state.project) : (byId(state.agent) ? projName(projDir(byId(state.agent))) : "");
+    const pp = folder || (here && projects.includes(here) ? here : projects[0]);
+    const opts = folder && !projects.includes(folder) ? [folder, ...projects] : projects;
+    $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Neuer Agent"><div class="grab"></div><h2>Neuer Agent</h2>' +
+      '<div class="field"><label for="np">Projekt</label><select id="np">' + opts.map(p => '<option' + (p === pp ? " selected" : "") + '>' + esc(p) + '</option>').join("") + '<option value="__new__">+ Neues Projekt …</option></select>' +
+        // Noch kein Projekt: "+ Neues Projekt" ist schon gewählt, ohne Wechsel kommt kein change-Ereignis, also Feld gleich zeigen
+        '<div class="newspace' + (projects.length ? "" : " on") + '" id="newProjectBox"><input id="newProjectName" placeholder="Name des Projekts, z. B. mein-tool" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="hint" style="margin-top:6px">Legt den Ordner ' + esc(projRoot) + '/&lt;Name&gt; an. Erlaubt: Buchstaben, Ziffern, Punkt, - und _.</div></div></div>' +
+      // Eigener Worktree: nur für bestehende Projekte mit Git; Schalter, Feld und "Mit Agent zusammen" setzt wtSync
+      '<div class="field" id="wtBox" hidden><div class="wtrow"><span id="wtL">In eigenem Worktree (eigener Branch)</span><button type="button" class="switch" role="switch" data-wt aria-checked="false" aria-labelledby="wtL"></button></div>' +
+        '<div class="newspace" id="wtNameBox"><input id="wtBranch" value="' + esc(wtSuggest()) + '" aria-label="Name des Branches" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="hint" style="margin-top:6px">Legt den Ordner &lt;Projekt&gt;-&lt;Branch&gt; im Projektordner als git worktree an und startet den Agent dort. Einen vorhandenen Branch checkt er aus, sonst entsteht er neu vom aktuellen Stand von main auf GitHub.</div></div></div>' +
+      '<div class="field" id="wtWith" hidden><label for="wtAgent">Mit Agent zusammen</label><select id="wtAgent"></select></div>' +
+      '<div class="field"><label>Agent</label><div class="chips" id="kindChips">' + kindChips(initialKind) + '</div><div class="hint" id="kindHint">' + esc(kindHint(initialKind)) + '</div></div>' +
+      '<div id="draftCfg" style="display:grid;gap:14px"' + (initialKind === "claude" ? "" : " hidden") + '>' + cfgFields(draft, "new-") + '</div>' +
+      '<div id="engCfg" style="display:grid;gap:14px"' + (initialKind === "claude" ? " hidden" : "") + '>' + (initialKind === "claude" ? "" : pickFields("new", initialKind, draft.eng[initialKind])) + '</div>' +
+      '<div class="field" id="firstMsg"><label for="nt">Erste Nachricht (optional)</label><textarea id="nt" rows="3" placeholder="Was soll der Agent tun?"></textarea></div>' +
+      '<div class="btnrow"><button type="button" class="btn primary" data-start style="flex:1">Starten</button><button type="button" class="btn" data-close-btn>Abbrechen</button></div></div></div>';
+    newKind = initialKind;
+    wtSync();
+    loadModels(true);
+  }
+  // Belegt: ein Agent ohne eigenen Worktree oder ein Schläfer genau in diesem Ordner (voller Pfad, kein Präfix: idlegame-x
+  // belegt idlegame nicht). Dann startet ein neuer Agent standardmäßig in einem eigenen Worktree.
+  // Erster Eintrag von "Mit Agent zusammen" folgt dem Schalter: eigener Worktree oder allein im Projektordner
+  const wtAlone = on => T(on ? "Eigener Worktree" : "Keiner");
+  const occupied = dir => H.S.agents.some(a => (a.home || a.cwd) === dir && !a.proj) || sleepers().some(x => x.cwd === dir);
+  // Startdialog nach dem gewählten Projekt einstellen: beim Öffnen und bei jedem Projektwechsel
+  function wtSync() {
+    const v = $("#np").value, box = $("#wtBox"), withBox = $("#wtWith"), sw = document.querySelector("[data-wt]");
+    const git = v !== "__new__" && repos.includes(v), dir = projRootAbs + "/" + v;
+    const on = git && occupied(dir);
+    box.hidden = !git;
+    sw.disabled = false; sw.setAttribute("aria-checked", String(on)); $("#wtNameBox").classList.toggle("on", on);
+    const list = git ? H.S.agents.filter(a => projDir(a) === dir) : [];
+    withBox.hidden = !list.length;
+    $("#wtAgent").innerHTML = '<option value="">' + esc(wtAlone(on)) + '</option>' + list.map(a => '<option value="' + esc(a.id) + '" data-noi18n>' + esc((a.title || a.project) + (a.branch ? " (" + a.branch + ")" : "")) + '</option>').join("");
+  }
+  // Mit einem Agent zusammen: kein eigener Worktree, also Schalter aus und gesperrt; zurück auf "Eigener Worktree" wie beim Öffnen
+  function wtWithSync() {
+    if (!$("#wtAgent").value) { wtSync(); return; }
+    const sw = document.querySelector("[data-wt]");
+    sw.setAttribute("aria-checked", "false"); sw.disabled = true; $("#wtNameBox").classList.remove("on");
+  }
+  // Verbrauch: Zahlen kurz in der Sprache der App ("241,7 Mio" oder "241.7M", "818k"), Kosten in US-Dollar wie in der API-Preisliste
+  const de = (x, d) => I18N.num(x, { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: false });
+  const tok = x => x >= 1e6 ? de(x / 1e6, 1) + (I18N.lang === "de" ? " Mio" : "M") : x >= 1e4 ? Math.round(x / 1000) + "k" : x >= 1000 ? de(x / 1000, 1) + "k" : String(x);
+  const usd = x => {
+    const v = x >= 100 ? String(Math.round(x)) : x >= 0.01 ? de(x, 2) : x > 0 ? "< " + de(0.01, 2) : "0";
+    return I18N.lang === "de" ? v + " $" : v.startsWith("<") ? "< $" + v.slice(2) : "$" + v;
+  };
+  const exactModel = id => { const m = String(id).match(/(opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d)(?!\d))?/); return m ? m[1][0].toUpperCase() + m[1].slice(1) + " " + m[2] + (m[3] ? "." + m[3] : "") : id; };
+  function usageSheet(u) {
+    H.pending = [null];
+    const row = (k, v, cls) => '<div class="urow' + (cls ? " " + cls : "") + '"><span>' + k + '</span><b>' + v + '</b></div>';
+    const input = u.in + u.cr + u.cw;
+    $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter usage" role="dialog" aria-label="Verbrauch"><div class="grab"></div><h2>Verbrauch dieser Sitzung</h2>' +
+      '<div class="ubig">' + usd(u.cost) + '<small>zu API-Listenpreisen</small></div>' +
+      '<div class="ubox">' + row("Input gesamt", tok(input) + " Tokens") + row("davon aus dem Cache gelesen", tok(u.cr), "sub") + row("in den Cache geschrieben", tok(u.cw), "sub") + row("neu, ohne Cache", tok(u.in), "sub") +
+        row("Output", tok(u.out) + " Tokens") + row("Antworten", String(u.msgs) + (u.subMsgs ? " · " + u.subMsgs + " von Subagents" : "")) + '</div>' +
+      (u.models && u.models.length > 1 ? '<div class="ubox">' + u.models.map(m => row(esc(exactModel(m.model)), usd(m.cost) + '<small>' + tok(m.in + m.cr + m.cw) + " rein · " + tok(m.out) + " raus</small>")).join("") + '</div>' : "") +
+      '<div class="hint">Mit dem Abo zahlst du das nicht. So viel würde dieselbe Arbeit über die API kosten. Gelesener Cache ist sehr günstig, deshalb kosten die vielen Input-Tokens vergleichsweise wenig.</div>' +
+      '<div class="stack"><button type="button" class="btn" data-open-costs>Kosten über die Zeit</button><button type="button" class="btn" data-act="0">Schließen</button></div></div></div>';
+  }
+  function confirmSheet(title, text, btns) {
+    H.pending = btns.map(b => b.act || null);
+    $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="' + esc(title) + '"><div class="grab"></div><h2>' + esc(title) + '</h2>' + (text ? '<div class="hint">' + esc(text) + '</div>' : "") +
+      '<div class="stack">' + btns.map((b, i) => '<button type="button" class="btn ' + (b.kind || "") + '" data-act="' + i + '">' + esc(b.l) + '</button>').join("") + '</div></div></div>';
+  }
+  const closeSheet = () => { $("#sheetHost").innerHTML = ""; sheetChanged(); };
+
+  // Dialoge (Sheets, Lightbox, Vorschau, Live-Gespräch, Einrichtungsassistent): Fokus hinein und beim Schließen zurück,
+  // Tab bleibt im Dialog, Escape schließt, alles dahinter ist inert (auch für Screenreader weg). Toast und Rückgängig bleiben.
+  const modals = [];
+  const FOCUSABLE = 'a[href], button:not([disabled]), input:not([type="hidden"]):not([disabled]), select:not([disabled]), textarea:not([disabled]), iframe, [tabindex]:not([tabindex="-1"])';
+  function setInert() {
+    const tops = modals.map(m => m.el);
+    [...document.body.children, ...app.children].forEach(e => {
+      if (e === app || /^(SCRIPT|STYLE)$/.test(e.tagName) || e.id === "toast" || e.id === "undo") return;
+      const on = modals.length > 0 && !tops.some(t => e === t || e.contains(t));
+      if (on) e.setAttribute("inert", ""); else e.removeAttribute("inert");
+    });
+  }
+  function focusInto(el) {
+    const d = el.querySelector('[role="dialog"]') || el;
+    if (d.contains(document.activeElement) && document.activeElement !== document.body) return;
+    if (!d.hasAttribute("tabindex") && !d.matches(FOCUSABLE)) d.setAttribute("tabindex", "-1");
+    try { d.focus({ preventScroll: true }); } catch (_) {}
+  }
+  function openModal(el, close) {
+    const m = { el, close, prev: document.activeElement, prevSel: focusSel(document.activeElement) };
+    modals.push(m); setInert(); focusInto(el);
+    return () => {
+      const i = modals.indexOf(m); if (i < 0) return;
+      modals.splice(i, 1); setInert();
+      let t = m.prev && m.prev.isConnected && m.prev !== document.body ? m.prev : m.prevSel ? document.querySelector(m.prevSel) : null;
+      if (t && !t.closest("[inert]")) try { t.focus({ preventScroll: true }); } catch (_) {}
+    };
+  }
+  document.addEventListener("keydown", e => {
+    const m = modals[modals.length - 1]; if (!m) return;
+    if (e.key === "Escape" && !e.isComposing) { e.preventDefault(); e.stopPropagation(); m.close(); return; }
+    if (e.key !== "Tab") return;
+    const f = [...m.el.querySelectorAll(FOCUSABLE)].filter(x => !x.closest("[hidden]"));
+    if (!f.length) { e.preventDefault(); return; }
+    const a = document.activeElement, i = f.indexOf(a);
+    if (!m.el.contains(a) || (e.shiftKey && i <= 0)) { e.preventDefault(); f[e.shiftKey ? f.length - 1 : 0].focus(); }
+    else if (!e.shiftKey && i === f.length - 1) { e.preventDefault(); f[0].focus(); }
+  }, true);
+  // Sheets landen in #sheetHost (auch aus jobs.js): Inhalt da heißt Dialog offen
+  let sheetRelease = null;
+  function sheetChanged() {
+    const host = $("#sheetHost"), d = host.firstElementChild;
+    host.querySelectorAll('[role="dialog"]').forEach(x => x.setAttribute("aria-modal", "true"));
+    if (d && !sheetRelease) sheetRelease = openModal(host, () => { if (host.querySelector(".pview")) closePreview(); else closeSheet(); });
+    else if (d) focusInto(host);
+    else if (sheetRelease) { const r = sheetRelease; sheetRelease = null; r(); }
+  }
+  // Beobachter festhalten: ohne Referenz darf die Speicherbereinigung ihn einsammeln (happy-dom tut das, Browser nicht)
+  const sheetObserver = new MutationObserver(sheetChanged);
+  sheetObserver.observe($("#sheetHost"), { childList: true });
+  $("#sheetHost")._observer = sheetObserver;
+
+  // Fehler melden oder Idee vorschlagen: Formular, dann Vorschau des geschwärzten Texts, dann senden (gh) oder GitHub-Seite öffnen
+  const newReport = kind => ({ kind, title: "", text: "", diag: kind !== "idea", prev: null, busy: false });
+  let report = newReport("bug");
+  function reportHTML() {
+    const r = report, p = r.prev, idea = r.kind === "idea";
+    const head = idea ? "Idee vorschlagen" : "Fehler melden";
+    return '<div class="sheet-wrap" data-close><div class="sheet gutter report" role="dialog" aria-label="' + head + '"><div class="grab"></div><h2>' + head + '</h2>' +
+      (p ? '<div class="hint">' + (p.via === "gh" ? "Wird mit deinem GitHub-Konto als Issue in " + esc(p.repo) + " angelegt." : "Öffnet GitHub mit dieser Meldung, dort nur noch auf „Create“ tippen (" + esc(p.why || "") + ").") + ' Öffentlich sichtbar.</div>' +
+          '<div class="field"><label>Titel</label><div class="rp-title">' + esc(p.title) + '</div></div>' +
+          '<div class="field"><label>Text, wie er gesendet wird</label><pre class="rp-body">' + esc(p.body) + '</pre></div>' +
+          '<div class="stack"><button type="button" class="btn primary" data-report-send' + (r.busy ? " disabled" : "") + '>' + (r.busy ? "Sende …" : p.via === "gh" ? (idea ? "Jetzt vorschlagen" : "Jetzt melden") : "Auf GitHub öffnen") + '</button>' +
+          '<button type="button" class="btn" data-report-edit>Zurück und ändern</button></div>'
+        : '<div class="field"><label for="rpTitle">Titel</label><input id="rpTitle" maxlength="200" placeholder="' + (idea ? "Kurz: was soll die App können?" : "Kurz: was geht nicht?") + '" value="' + esc(r.title) + '"></div>' +
+          '<div class="field"><label for="rpText">' + (idea ? "Was wünschst du dir?" : "Was ist passiert?") + '</label><textarea id="rpText" rows="6" placeholder="' + (idea ? "Was möchtest du tun können, und wofür brauchst du es?" : "Was hast du gemacht, was hast du erwartet, was kam stattdessen?") + '">' + esc(r.text) + '</textarea></div>' +
+          '<label class="rp-diag"><input type="checkbox" id="rpDiag"' + (r.diag ? " checked" : "") + '> Diagnosedaten anhängen (App-Stand, System, Versionen, eingeschaltete Funktionen, letzte Serverfehler)</label>' +
+          '<div class="stack"><button type="button" class="btn primary" data-report-preview' + (r.busy ? " disabled" : "") + '>' + (r.busy ? "Bereite vor …" : "Vorschau") + '</button></div>') +
+      '</div></div>';
+  }
+  const paintReport = () => { $("#sheetHost").innerHTML = reportHTML(); };
+  function readReport() { const t = $("#rpTitle"), x = $("#rpText"), d = $("#rpDiag"); if (t) report.title = t.value; if (x) report.text = x.value; if (d) report.diag = d.checked; }
+  async function reportStep(send) {
+    readReport(); report.busy = true; paintReport();
+    try {
+      const idea = report.kind === "idea";
+      const r = await API.post(send ? "/api/report" : "/api/report/preview", { title: report.title, text: report.text, diag: report.diag, ...(idea ? { kind: "idea" } : {}) });
+      if (send && r.created) { report = newReport(report.kind); closeSheet(); toast((idea ? "Vorgeschlagen, danke: " : "Gemeldet, danke: ") + r.url); return; }
+      if (send && webUrl(r.url)) { window.open(webUrl(r.url), "_blank", "noopener"); report = newReport(report.kind); closeSheet(); return; }
+      report.prev = r;
+    } catch (e) { toast(e.message); }
+    report.busy = false; paintReport();
+  }
+  function showUndo(text, fn) {
+    $("#undoText").textContent = text; H.undoFn = fn; $("#undo").hidden = false;
+    clearTimeout(H.undoT); H.undoT = setTimeout(() => { $("#undo").hidden = true; H.undoFn = null; }, 10000);
+  }
+  let bannerT = null;
+  function banner(title, body, pane) {
+    const b = $("#banner");
+    b.querySelector(".a").textContent = title;
+    $("#bannerText").textContent = body;
+    b.dataset.pane = pane || "";
+    b.classList.add("show");
+    // Ein neuer Hinweis bekommt seine vollen sechs Sekunden
+    clearTimeout(bannerT); bannerT = setTimeout(() => b.classList.remove("show"), 6000);
+  }
+  // Für die anderen Teile: Konstanten
+  Object.assign(H, { closeSheet, de, exactModel, newReport, paintReport, setProjects, tok, usd, wtAlone });
+})();

@@ -1,0 +1,623 @@
+// herdr App, Teil events.js. Ereignisse: Klicks, Tastatur, Slash-Befehle, Teilen, Anhänge.
+// Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
+(function () {
+  const H = window.HerdrApp;
+  const { $, act, agentHereAsk, answer, API, app, applySec, applyUpd, autoGrow, autoRead, bkClick, briefSummarize,
+    browserPower, byId, canCfg, CAPPED, cfgFields, chatMarkdown, chatTitle, closePreview, closeProject, closeSheet,
+    closeShell, commentOn, COMMIT_PROMPT, confirmSheet, copyText, delImgToken, dictate, draft, dShort, enablePush, enc,
+    endAgent, esc, feeds, gdiff, gitCommitSend, gitCommitSheet, gitPrompt, gits, goBack, handoffSheet, imgs, integ,
+    integClick, isClaude, isDesk, isListTab, kindHint, kindName, laterPick, loadBrief, loadChanges, loadCosts,
+    loadDiff, loadFeed, loadGit, loadUpd, markRunSent, newReport, normPick, openAgent, openBrowser, openCfg, openCosts,
+    openHit, openPreview, openSec, openSession, openSheet, openShell, optimizeMsg, paintReport, pickFields, PL,
+    pollScreen, postSeen, PR_PROMPT, rbDrop, rbRestore, relInstall, relOpen, previewLogin, previewSignin, prLeave, projName, prSwitch, quoteInto, readKey,
+    renderAll, renderBrowser, renderList, renderMain, renderSide, reportStep, restartAgent, RESUMABLE, reviewOf,
+    reviewSave, reviewSend, runBtnHTML, runSearch, saveFeat, saveReviews, secClick, send, sendKey, setCfg, setSearch,
+    setTab, setUpd, showImage, shown, showName, sleepAgent, sleepers, sleepSetHTML, snipClick, speak, speakTexts,
+    stale, startNew, state, stopAgent, stopSpeak, store, syncAppIcon, syncClear, T, tipOpen, toast, toggleBZoom,
+    toggleKbd, unqueue, uploading, usageSheet, usd, wake, wtAlone } = H;
+  // Aus späteren Teilen, aufgelöst erst beim Aufruf
+  const refreshState = (...a) => H.refreshState(...a);
+  // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
+  H.share({ closeSlash, loadShare });
+  document.addEventListener("click", e => {
+    const c = e.target.closest && e.target.closest(".msg-text code, .tipcard code");
+    if (!c || c.closest("pre") || e.target.closest("a")) return;
+    copyText(c.textContent);
+  });
+  // Klicks
+  // Tipp auf eine Karte außerhalb ihrer Knöpfe: wie der Knopf über die ganze Fläche
+  document.addEventListener("click", e => {
+    const c = e.target.closest && e.target.closest("[data-card]");
+    if (c && !e.target.closest("button, a")) { const h = c.querySelector(".cardhit"); if (h) h.click(); }
+  });
+  document.addEventListener("click", e => {
+    const t = e.target.closest("[data-cfgfor], [data-pin-agent], [data-pin-session], [data-forget], button, [data-approve], [data-deny], [data-close], [data-open-browser], [data-preview]");
+    if (!t) return;
+    if (t.dataset.preview) { e.stopPropagation(); openPreview(Number(t.dataset.preview)); return; }
+    if (t.hasAttribute("data-talk")) { const a = byId(state.agent); if (a && window.HerdrTalk) window.HerdrTalk.open(a); return; }
+    if (t.dataset.shareTo) { shareTo(t.dataset.shareTo); return; }
+    if (window.HerdrJobs && window.HerdrJobs.click(t)) return;
+    if (window.HerdrFiles && window.HerdrFiles.click(t)) return;
+    if (t.hasAttribute("data-pv-close")) { closePreview(); return; }
+    if (t.hasAttribute("data-pv-reload")) { if ($(".pview .pvbody")) previewLogin(); else { const f = $(".pview iframe"); if (f) f.src = f.src; } return; }
+    if (t.hasAttribute("data-pv-signin")) { previewSignin(); return; }
+    if (t.dataset.quote) { quoteInto(t.dataset.quote); return; }
+    if (t.dataset.speak) { if (H.speaking === t.dataset.speak) stopSpeak(); else speak(speakTexts[t.dataset.speak] || "", t.dataset.speak); return; }
+    if (t.hasAttribute("data-autoread")) {
+      const a = byId(state.agent); if (!a) return;
+      const k = readKey(a), on = !autoRead[k];
+      if (on) autoRead[k] = 1; else delete autoRead[k];
+      store.set("autoRead", autoRead); t.setAttribute("aria-pressed", String(on));
+      // iOS gibt die Sprachausgabe erst nach einem Tippen frei: gleich hier etwas sagen
+      if (on) speak(T("Vorlesen an. Ich lese die Antworten von {projekt} vor, sobald {agent} fertig ist.", { projekt: a.project, agent: kindName(a) }), "hint"); else { stopSpeak(); toast("Vorlesen aus"); }
+      return;
+    }
+    if (t.dataset.diffmode) { store.set("diffMode", t.dataset.diffmode); renderMain(); return; }
+    if (t.hasAttribute("data-rv-save")) { reviewSave(); return; }
+    if (t.hasAttribute("data-rv-send")) { reviewSend(); return; }
+    if (t.dataset.rvdel) { const id = state.agent; saveReviews(id, reviewOf(id).filter(c => c.id !== t.dataset.rvdel)); renderMain(); return; }
+    if (t.hasAttribute("data-rv-clear")) {
+      const id = state.agent, n = reviewOf(id).length;
+      confirmSheet(PL(n, "{n} Kommentar verwerfen?", "{n} Kommentare verwerfen?"), "", [
+        { l: "Verwerfen", kind: "danger", act: () => { saveReviews(id, []); renderMain(); } }, { l: "Abbrechen" }]);
+      return;
+    }
+    if (t.hasAttribute("data-git-reload")) { loadGit(state.agent, true); return; }
+    if (t.dataset.gfile != null) {
+      const k = state.agent + "\0" + t.dataset.gfile;
+      if (gdiff[k]) { delete gdiff[k]; renderMain(); } else loadDiff(state.agent, t.dataset.gfile);
+      return;
+    }
+    if (snipClick(t)) return;
+    if (t.dataset.gdiscard != null) {
+      const id = state.agent, path = t.dataset.gdiscard; if (!id) return;
+      confirmSheet(T("Änderungen an {datei} verwerfen?", { datei: path }), "Das lässt sich nicht rückgängig machen.", [
+        { l: "Verwerfen", kind: "danger", act: () => act(() => API.post("/api/agents/" + enc(id) + "/git/discard", { path }), "Änderung verworfen").then(() => { delete gdiff[id + "\0" + path]; loadGit(id, true); }).catch(() => loadGit(id, true)) },
+        { l: "Abbrechen" }]);
+      return;
+    }
+    if (t.hasAttribute("data-git-selfcommit")) { gitCommitSheet(state.agent); return; }
+    if (t.hasAttribute("data-gc-send")) { gitCommitSend(t); return; }
+    if (t.hasAttribute("data-git-commit")) { gitPrompt(COMMIT_PROMPT, "Auftrag zum Commit gesendet"); return; }
+    if (t.hasAttribute("data-git-pr")) { gitPrompt(PR_PROMPT, "Auftrag für den PR gesendet"); return; }
+    if (t.hasAttribute("data-git-push")) {
+      const id = state.agent, g = gits[id]; if (!g || !g.repo) return;
+      const s = g.status;
+      confirmSheet("Pushen?", (s.upstream ? s.ahead + (s.ahead === 1 ? " Commit" : " Commits") + " nach " + s.upstream : "Branch " + s.branch + " neu nach origin") + ". Das geht direkt raus, ohne den Agent.", [
+        { l: "Push", kind: "primary", act: () => act(() => API.post("/api/agents/" + enc(id) + "/git/push"), "Gepusht").then(() => loadGit(id, true)).catch(() => loadGit(id, true)) }, { l: "Abbrechen" }]);
+      return;
+    }
+    if (t.hasAttribute("data-brief-toggle")) { store.set("briefOpen", !store.get("briefOpen", true)); renderList(); return; }
+    if (t.hasAttribute("data-brief-seen")) { H.brief = null; renderList(); API.post("/api/brief/seen").then(loadBrief).catch(err => toast(err.message)); return; }
+    if (t.hasAttribute("data-brief-sum")) { briefSummarize(); return; }
+    if (t.dataset.briefOpen) { openAgent(t.dataset.briefOpen); return; }
+    if (t.hasAttribute("data-tsearch")) { runSearch(); return; }
+    if (t.dataset.tsOpen) { openHit(t.dataset.tsOpen); return; }
+    if (t.dataset.sideview) { state.sideView = t.dataset.sideview; renderSide(); if (state.sideView === "costs") loadCosts(); return; }
+    if (t.hasAttribute("data-open-costs")) { closeSheet(); openCosts(); return; }
+    if (t.dataset.actview) { state.actView = t.dataset.actview; renderMain(); if (state.actView === "costs") loadCosts(); return; }
+    if (t.dataset.cdays) { H.costDays = Number(t.dataset.cdays); H.costSel = null; store.set("costDays", H.costDays); renderMain(); loadCosts(); return; }
+    if (t.dataset.cday) {
+      H.costSel = t.dataset.cday;
+      document.querySelectorAll(".cbar").forEach(b => b.classList.toggle("sel", b.dataset.cday === H.costSel));
+      const d = H.costs && H.costs.byDay.find(x => x.day === H.costSel);
+      if (d) document.querySelectorAll(".cday").forEach(box => box.innerHTML = '<b>' + esc(dShort(d.day)) + '</b><span>' + usd(d.cost) + '</span>' + (d.top.length ? '<small>' + d.top.map(x => esc(x.project) + " " + usd(x.cost)).join(" · ") + '</small>' : '<small>nichts gelaufen</small>'));
+      return;
+    }
+    if (t.dataset.costSession) { const x = H.costs && H.costs.bySession.find(y => y.sessionId === t.dataset.costSession); if (x) openSession(x); return; }
+    if (t.hasAttribute("data-open-browser")) { e.stopPropagation(); openBrowser(); return; }
+    if (t.hasAttribute("data-browser-kbd")) { toggleKbd(); return; }
+    if (t.hasAttribute("data-browser-zoom")) { toggleBZoom(); return; }
+    if (t.hasAttribute("data-browser-reload")) { $("#browserFrame").innerHTML = ""; renderBrowser(); return; }
+    if (t.dataset.approve) { e.stopPropagation(); answer(t.dataset.approve, 1, t.dataset.hash); return; }
+    if (t.dataset.deny) { e.stopPropagation(); answer(t.dataset.deny, "esc", t.dataset.hash); return; }
+    if (t.dataset.cfgfor) { e.stopPropagation(); openCfg(t.dataset.cfgfor); return; }
+    if (t.id === "banner") { t.classList.remove("show"); if (t.dataset.pane) openAgent(t.dataset.pane); return; }
+    if (t.dataset.act != null) { const f = H.pending[+t.dataset.act]; closeSheet(); if (f) f(); return; }
+    if (t.id === "undoBtn") { $("#undo").hidden = true; if (H.undoFn) H.undoFn(); H.undoFn = null; return; }
+    if (t.dataset.pinAgent || t.dataset.pinSession) {
+      e.stopPropagation();
+      const a = t.dataset.pinAgent ? byId(t.dataset.pinAgent) : (H.S.sleeping || []).find(x => x.sessionId === t.dataset.pinSession);
+      if (!a) return;
+      const on = !a.pinned; a.pinned = on; renderList();
+      const path = t.dataset.pinAgent ? "/api/agents/" + enc(t.dataset.pinAgent) + "/pin" : "/api/sessions/" + enc(t.dataset.pinSession) + "/pin";
+      const pk = t.dataset.pinAgent ? "a" + t.dataset.pinAgent : "s" + t.dataset.pinSession;
+      H.pinPending[pk] = on;
+      API.put(path, { pinned: on }).then(() => { delete H.pinPending[pk]; refreshState(); })
+        .catch(err => { delete H.pinPending[pk]; const b = t.dataset.pinAgent ? byId(t.dataset.pinAgent) : (H.S.sleeping || []).find(x => x.sessionId === t.dataset.pinSession); if (b) b.pinned = !on; renderList(); toast(err.message); });
+      return;
+    }
+    if (t.dataset.wake) { wake(t.dataset.wake, t.closest(".card") || t); return; }
+    if (t.dataset.forget) {
+      e.stopPropagation();
+      const x = sleepers().find(y => y.sessionId === t.dataset.forget); if (!x) return;
+      confirmSheet("Aus der Liste entfernen?", "„" + (x.title || x.project) + "“ verschwindet aus der Liste. Die Sitzung selbst bleibt erhalten, fortsetzen geht dann nur noch im Terminal mit claude --resume.", [
+        { l: "Entfernen", kind: "danger", act: () => act(() => API.del("/api/sleeping/" + enc(x.sessionId))).then(refreshState).catch(() => {}) }, { l: "Abbrechen" }]);
+      return;
+    }
+    if (t.dataset.sleepHours != null) {
+      H.settings.sleepHours = Number(t.dataset.sleepHours);
+      $("#sleepGroup").innerHTML = sleepSetHTML();
+      API.put("/api/settings", H.settings).catch(err => toast(err.message));
+      return;
+    }
+    if (t.dataset.agent) { openAgent(t.dataset.agent); return; }
+    if (t.dataset.filter) { state.filter = state.filter === t.dataset.filter ? null : t.dataset.filter; renderList(); return; }
+    if (t.dataset.shell) { openShell(t.dataset.shell); return; }
+    if (t.dataset.agentHere) { agentHereAsk(t.dataset.agentHere); return; }
+    if (t.dataset.closeShell) { closeShell(t.dataset.closeShell); return; }
+    if (t.dataset.closeProject) {
+      const dir = t.dataset.closeProject;
+      confirmSheet(T("Projekt „{name}“ beenden?", { name: projName(dir) }), "Alle Agents und Shells in diesem Ordner werden beendet.", [
+        { l: "Projekt beenden", kind: "danger", act: () => closeProject(dir) }, { l: "Abbrechen" }]);
+      return;
+    }
+    if (t.hasAttribute("data-stop")) {
+      const id = state.agent; if (!id) return;
+      confirmSheet("Den Agent unterbrechen?", "Er hört mitten im Schritt auf.", [{ l: "Unterbrechen", kind: "danger", act: () => stopAgent(id) }, { l: "Abbrechen" }]);
+      return;
+    }
+    if (t.hasAttribute("data-agent-menu")) {
+      const a = byId(state.agent); if (!a) return;
+      confirmSheet(a.project, a.title, [
+        { l: "Verlauf als Markdown kopieren", act: () => chatMarkdown(a).then(md => copyText(md, "Verlauf als Markdown kopiert")) },
+        ...(navigator.share ? [{ l: "Verlauf als Markdown teilen", act: () => chatMarkdown(a).then(md => navigator.share({ title: chatTitle(a), text: md })).catch(e => { if (e && e.name !== "AbortError") toast("Teilen ging nicht"); }) }] : []),
+        { l: a.pinned ? "Nicht mehr anheften" : "Anheften", act: () => act(() => API.put("/api/agents/" + enc(a.id) + "/pin", { pinned: !a.pinned }), a.pinned ? "Gelöst" : "Angeheftet").then(refreshState).catch(() => {}) },
+        // Stumm: keine Push-Nachrichten für diesen Agent, er bleibt sonst wie er ist
+        { l: a.muted ? "Mitteilungen an" : "Mitteilungen aus", act: () => act(() => API.put("/api/agents/" + enc(a.id) + "/mute", { muted: !a.muted }), a.muted ? "Mitteilungen wieder an" : "Keine Mitteilungen mehr von diesem Agent").then(refreshState).catch(() => {}) },
+        ...(a.handoff ? [{ l: "Am Rechner weitermachen", act: () => handoffSheet(a) }] : []),
+        ...(isClaude(a) ? [{ l: "Modus, Modell, Effort", act: () => openCfg(a.id) }] : canCfg(a) ? [{ l: "Modell, Effort", act: () => openCfg(a.id) }] : []),
+        ...(RESUMABLE(a) && a.sessionId ? [{ l: "Schlafen legen", act: () => sleepAgent(a.id) }] : []),
+        ...(RESUMABLE(a) ? [{ l: "Neu starten", act: () => confirmSheet(kindName(a) + " neu starten?", "Beendet " + kindName(a) + " in diesem Fenster, notfalls hart, auch wenn er gerade arbeitet oder hängt." + (isClaude(a) ? " Modell, Effort und Modus bleiben." : " Modell und Effort bleiben."), [
+          ...(a.sessionId ? [{ l: "Neu starten und Sitzung fortsetzen", kind: "primary", act: () => restartAgent(a.id, false) }] : []),
+          { l: "Neu starten mit neuer Sitzung", kind: a.sessionId ? undefined : "primary", act: () => restartAgent(a.id, true) },
+          { l: "Abbrechen" }]) }] : []),
+        { l: "Agent beenden", kind: "danger", act: () => confirmSheet("Agent beenden?", kindName(a) + " wird beendet. Die Sitzung lässt sich später fortsetzen.", [
+          { l: "Beenden, Shell offen lassen", kind: "primary", act: () => endAgent(a.id, true) },
+          { l: "Beenden und Fenster schließen", kind: "danger", act: () => endAgent(a.id, false) },
+          { l: "Abbrechen" }]) },
+        { l: "Abbrechen" },
+      ]);
+      return;
+    }
+    if (t.hasAttribute("data-cfg")) { openCfg(); return; }
+    if (t.dataset.pick === "new") {
+      // Anderes Modell: bisheriger Effort bleibt, wenn das neue Modell ihn kennt, sonst dessen Vorgabe
+      // "Standardmodell" gewählt: Modell bleibt leer, ein Effort-Tipp setzt nur den Effort
+      const e = t.dataset.eng, cur = draft.eng[e] || {};
+      draft.eng[e] = t.dataset.k === "model" && !t.dataset.val ? {} : t.dataset.k === "effort" && !cur.model ? { effort: t.dataset.val } : normPick(e, Object.assign(normPick(e, cur), { [t.dataset.k]: t.dataset.val }));
+      $("#engCfg").innerHTML = pickFields("new", e, draft.eng[e]); return;
+    }
+    if (t.dataset.pick === "cfg") {
+      const a = byId(H.cfgAgent);
+      if (a && (a.status === "working" || a.status === "blocked")) { toast("Der Agent arbeitet gerade"); return; }
+      closeSheet(); setCfg(H.cfgAgent, t.dataset.k, t.dataset.val); return;
+    }
+    if (t.dataset.set) {
+      const k = t.dataset.set, v = t.dataset.val;
+      if (k.startsWith("new-")) { draft[k.slice(4)] = v; $("#draftCfg").innerHTML = cfgFields(draft, "new-"); return; }
+      const a = byId(H.cfgAgent);
+      if (a && (a.status === "working" || a.status === "blocked")) { toast("Der Agent arbeitet gerade"); return; }
+      closeSheet(); setCfg(H.cfgAgent, k, v); return;
+    }
+    if (t.dataset.project) { state.project = t.dataset.project; state.q = ""; $("#q").value = ""; $("#listScroll").scrollTop = 0; renderList(); return; }
+    if (t.hasAttribute("data-projects-back")) { state.project = null; renderList(); return; }
+    if (t.hasAttribute("data-clear")) { const ids = H.S.agents.filter(a => a.status === "done").map(a => a.id); H.S.agents.forEach(a => { if (a.status === "done") H.seenDone[a.id] = a.since; }); store.set("seenDone", H.seenDone); postSeen(ids); toast("Als gesehen markiert"); renderAll(); return; }
+    if (t.dataset.tab) { setTab(t.dataset.tab); return; }
+    if (t.hasAttribute("data-new")) { openSheet(); return; }
+    if (t.dataset.wtStart) { openSheet(t.dataset.wtStart); return; }
+    if (t.dataset.wtDel) {
+      const x = (H.S.worktrees || []).find(w => w.name === t.dataset.wtDel); if (!x) return;
+      confirmSheet(T("Worktree {branch} löschen?", { branch: x.branch }), T("Der Ordner {name} wird entfernt, ungesicherte Änderungen darin gehen verloren. Der Branch bleibt.", { name: x.name }), [
+        { l: "Trotzdem löschen", kind: "danger", act: () => act(() => API.del("/api/worktrees/" + enc(x.name), { force: true }), "Worktree gelöscht").catch(() => {}) }, { l: "Abbrechen" }]);
+      return;
+    }
+    if (t.hasAttribute("data-back")) { goBack(); return; }
+    if (t.dataset.view) {
+      state.view = t.dataset.view; renderMain();
+      if (state.view === "changes") loadChanges(state.agent);
+      if (state.view === "term") pollScreen();
+      return;
+    }
+    if (t.dataset.opt) { answer(state.agent, t.dataset.opt === "submit" ? "submit" : Number(t.dataset.opt), t.dataset.hash); return; }
+    if (t.hasAttribute("data-plan")) { state.planOpen = !state.planOpen; renderMain(); return; }
+    if (t.hasAttribute("data-usage")) { const a = byId(state.agent); if (a && a.usage) usageSheet(a.usage); return; }
+    if (t.hasAttribute("data-ctx")) {
+      const a = byId(state.agent); if (!a) return;
+      if (a.ctx >= 80) confirmSheet("Kontext fast voll", I18N.t("Noch {n} % frei. /compact fasst den bisherigen Verlauf zusammen und macht Platz.", { n: 100 - a.ctx }), [
+        { l: "/compact senden", kind: "primary", act: () => sendKey("/compact") }, { l: "Später" }]);
+      else toast("Kontext: " + a.ctx + " % belegt");
+      return;
+    }
+    if (t.dataset.comment) { commentOn(t.dataset.comment); return; }
+    if (t.dataset.qnow != null) { act(() => API.post("/api/agents/" + enc(state.agent) + "/queue/" + enc(t.dataset.qnow) + "/send"), "Sofort gesendet"); return; }
+    if (t.dataset.qdel != null) { unqueue(state.agent, t.dataset.qdel); return; }
+    if (t.dataset.key && CAPPED.test(t.dataset.key) && H.armed !== t.dataset.key) {
+      // Gefährliche Tasten brauchen ein zweites Tippen
+      document.querySelectorAll(".keys .armed").forEach(b => b.classList.remove("armed"));
+      H.armed = t.dataset.key; t.classList.add("armed"); toast("Nochmal tippen: " + t.dataset.key);
+      clearTimeout(H.armT); H.armT = setTimeout(() => { H.armed = null; t.classList.remove("armed"); }, 2500);
+      return;
+    }
+    if (t.dataset.key) { H.armed = null; sendKey(t.dataset.key); return; }
+    // iOS öffnet die Tastatur nur direkt nach einem Tippen: Feld jetzt fokussieren, dann bleibt es nach der Fotoauswahl aktiv
+    if (t.hasAttribute("data-photo")) { const ta = $("#msg"); if (ta) ta.focus(); $("#photoInput").click(); return; }
+    if (t.dataset.img) { showImage(t.dataset.img); return; }
+    if (t.dataset.group) { store.set("group", t.dataset.group); renderList(); return; }
+    if (t.dataset.slash) { pickSlash(t.dataset.slash); return; }
+    if (t.dataset.pkey) { const id = state.agent; if (id) API.post("/api/panes/" + enc(id) + "/keys", { keys: [t.dataset.pkey] }).then(() => { setTimeout(() => loadFeed(id), 400); setTimeout(() => loadFeed(id), 1200); }, e => toast(e.message)); return; }
+    if (t.hasAttribute("data-authcancel")) { const id = state.agent; if (id) API.post("/api/panes/" + enc(id) + "/keys", { keys: ["esc"] }).then(() => { toast("Anmeldung abgebrochen"); setTimeout(() => loadFeed(id), 800); }, e => toast(e.message)); return; }
+    if (t.hasAttribute("data-dropsend") || t.hasAttribute("data-dropno")) {
+      const id = state.agent, x = (feeds[id] || {}).dropped; if (!x) return;
+      const send = t.hasAttribute("data-dropsend");
+      act(() => API.post("/api/agents/" + enc(id) + "/dropped", { id: x.id, send }), send ? "Gesendet" : "").then(r => {
+        // Nicht senden: der Text kommt zurück ins Eingabefeld, nichts geht verloren
+        const ta = $("#msg");
+        if (!send && r && r.text && ta) {
+          ta.value = ta.value.trim() ? ta.value.replace(/\s*$/, "") + "\n\n" + r.text : r.text;
+          H.drafts[id] = ta.value; store.set("drafts", H.drafts); autoGrow(ta); syncClear();
+          toast("Text ist wieder im Eingabefeld");
+        }
+        if (feeds[id]) { feeds[id].dropped = null; feeds[id].sig = null; }
+        renderMain(); refreshState(); setTimeout(() => loadFeed(id), 700);
+      }).catch(() => { loadFeed(id); });
+      return;
+    }
+    if (t.dataset.tipkey != null || t.hasAttribute("data-tipchat")) {
+      const id = state.agent, tip = (feeds[id] || {}).tip, opts = (tip && tip.options) || [];
+      let key = t.dataset.tipkey;
+      const opt = opts.find(o => o.key === key);
+      if (tip && (t.hasAttribute("data-tipchat") || (opt && /^Chat in main session$/i.test(opt.label)))) {
+        // Nicht an Claude schicken: Hinweis als Zitat ins Eingabefeld, du ergänzt und sendest selbst. Der Tipp gilt als verstanden.
+        const body = [(tip.tag || "Hinweis") + " · " + tip.line].concat(tip.explanation ? ["", ...tip.explanation.split("\n").map(l => l.trim()).filter(Boolean)] : []);
+        const ta = $("#msg");
+        if (ta) {
+          ta.value = (ta.value.trim() ? ta.value.replace(/\s*$/, "") + "\n\n" : "") + T("Zu diesem Hinweis:") + "\n\n" + body.map(l => l ? "> " + l : ">").join("\n") + "\n\n";
+          H.drafts[id] = ta.value; store.set("drafts", H.drafts); autoGrow(ta);
+          ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length);
+        }
+        const done = tip.own ? { key: "known" } : opts.find(o => /^Understood$/i.test(o.label)) || opts.find(o => /^Dismiss$/i.test(o.label)) || opts.find(o => o.key === "0");
+        if (!done) return;
+        key = done.key;
+        toast("Im Eingabefeld, ergänze und sende selbst");
+      }
+      if (key === "1" && !(opt && /^Chat/i.test(opt.label))) tipOpen[id] = true;
+      if (tip && tip.own) { feeds[id].tip = null; feeds[id].sig = null; renderMain(); }
+      act(() => API.post("/api/agents/" + enc(id) + "/tip", tip && tip.own ? { key, own: true, id: tip.id } : { key })).then(() => { setTimeout(() => loadFeed(id), 700); setTimeout(() => loadFeed(id), 2000); }).catch(() => {});
+      return;
+    }
+    if (t.dataset.quick) {
+      const id = state.agent, v = t.dataset.quick; if (!id || t.disabled) return;
+      t.closest(".quick").querySelectorAll("button").forEach(b => { b.disabled = true; });
+      t.textContent = "Sende …";
+      act(() => API.post("/api/agents/" + enc(id) + "/prompt", { text: v }), "Gesendet: " + (t.dataset.qlabel || v))
+        .then(() => { setTimeout(() => loadFeed(id), 700); })
+        .catch(() => { stale(t); renderMain(); });
+      return;
+    }
+    if (t.dataset.runline) {
+      const id = state.agent, line = t.dataset.runline; if (!id || t.disabled) return;
+      const again = t.dataset.sent === "1";
+      if (again && t.dataset.armed !== "1") {
+        const was = t.textContent;
+        t.dataset.armed = "1"; t.classList.add("armed"); t.textContent = "Nochmal senden?";
+        setTimeout(() => { if (t.isConnected && t.dataset.armed === "1") { t.dataset.armed = ""; t.classList.remove("armed"); t.textContent = was; } }, 4000);
+        return;
+      }
+      t.disabled = true; t.dataset.armed = ""; t.classList.remove("armed"); t.textContent = "Sende …";
+      act(() => API.post("/api/agents/" + enc(id) + "/prompt", { text: line, runline: true }), (again ? "Erneut gesendet: " : "Gesendet: ") + line.slice(0, 40))
+        .then(() => { markRunSent(line); document.querySelectorAll(".feed [data-runline]").forEach(b => { if (b.dataset.runline === line) b.outerHTML = runBtnHTML(line); }); })
+        .catch(() => { if (t.isConnected) t.outerHTML = runBtnHTML(line); });
+      return;
+    }
+    if (t.dataset.copy != null) {
+      copyText(t.dataset.copy);
+      return;
+    }
+    if (t.hasAttribute("data-clear-msg")) {
+      const ta = $("#msg"); if (!ta) return;
+      ta.value = ""; const key = state.shell ? "s:" + state.shell : state.agent;
+      if (key) { delete H.drafts[key]; store.set("drafts", H.drafts); delete imgs[key]; store.set("imgs", imgs); }
+      autoGrow(ta); ta.focus(); return;
+    }
+    if (t.hasAttribute("data-mic")) { dictate(t); return; }
+    if (t.hasAttribute("data-send")) { if (H.laterFired) { H.laterFired = false; return; } send(); return; }
+    if (t.hasAttribute("data-handoff-copy")) { copyText(H.handoffCmd); return; }
+    if (t.dataset.later) { laterPick(t.dataset.later); return; }
+    if (t.hasAttribute("data-optimize")) { optimizeMsg(); return; }
+    if (t.hasAttribute("data-optimize-undo")) {
+      const ta = $("#msg"), u = H.optUndo; H.optUndo = null;
+      if (ta && u && u.key === state.agent) { ta.value = u.text; autoGrow(ta); H.drafts[u.key] = u.text; store.set("drafts", H.drafts); }
+      renderMain(); return;
+    }
+    if (t.hasAttribute("data-report")) { const k = t.dataset.report === "idea" ? "idea" : "bug"; if (H.report.kind !== k) H.report = newReport(k); H.report.prev = null; paintReport(); return; }
+    if (t.hasAttribute("data-report-preview") && !t.disabled) { reportStep(false); return; }
+    if (t.hasAttribute("data-report-send") && !t.disabled) { reportStep(true); return; }
+    if (t.hasAttribute("data-report-edit")) { H.report.prev = null; paintReport(); return; }
+    if (t.hasAttribute("data-upd-check") && !t.disabled) { t.disabled = true; API.post("/api/update/check").then(setUpd).catch(e => { toast(e.message); loadUpd(); }); return; }
+    if (t.hasAttribute("data-upd-apply") && !t.disabled) { applyUpd(); return; }
+    if (t.hasAttribute("data-rel-open")) { relOpen(); return; }
+    if (t.hasAttribute("data-rb-restore") && !t.disabled) { rbRestore(); return; }
+    if (t.hasAttribute("data-rb-drop")) { rbDrop(); return; }
+    if (t.dataset.relInstall && !t.disabled) { relInstall(t.dataset.relInstall, t.dataset.older === "1"); return; }
+    if (t.hasAttribute("data-upd-dismiss")) { API.post("/api/update/failed/dismiss").then(setUpd).catch(e => toast(e.message)); return; }
+    if (t.dataset.prSwitch && !t.disabled) { prSwitch(Number(t.dataset.prSwitch), t.dataset.sha || ""); return; }
+    if (t.hasAttribute("data-pr-leave") && !t.disabled) { prLeave(); return; }
+    if (t.id === "prBanner") { setTab("settings"); openSec("system"); const w = $("#prWrap"); if (w && w.scrollIntoView) w.scrollIntoView({ block: "start" }); return; }
+    if (t.dataset.sset != null && t.closest(".setwrap")) { openSec(t.dataset.sset); return; }
+    if (t.hasAttribute("data-agents-restart") && !t.disabled) {
+      if (!t.dataset.armed) { t.dataset.armed = "1"; t.textContent = "Wirklich neu starten?"; t.classList.add("warn"); setTimeout(() => { if (t.isConnected) { delete t.dataset.armed; t.textContent = "Neu starten"; t.classList.remove("warn"); } }, 4000); return; }
+      t.disabled = true;
+      API.post("/api/agents/restart-all").then(() => toast("Agents starten neu …"), e => { toast(e.message || "Neu starten ging nicht"); t.disabled = false; });
+      return;
+    }
+    if (t.dataset.feat && integ.feat && !t.disabled) {
+      const k = t.dataset.feat, on = t.getAttribute("aria-checked") !== "true";
+      if (k === "browser" && integ.feat.docker) { t.disabled = true; browserPower(on); return; }
+      if (k.startsWith("kind:")) {
+        const kind = k.slice(5), cur = integ.feat.features.kinds;
+        saveFeat({ kinds: on ? [...cur, kind] : cur.filter(x => x !== kind) });
+      } else saveFeat({ [k]: on });
+      t.setAttribute("aria-checked", String(on));
+      return;
+    }
+    if (t.dataset.sw) {
+      const k = t.dataset.sw;
+      // detail fehlt bei alten Einstellungen und gilt dann als an
+      if (k === "quiet" || k === "autoTrust") H.settings[k] = !H.settings[k]; else if (k === "detail") H.settings.notify.detail = H.settings.notify.detail !== true; else H.settings.notify[k] = !H.settings.notify[k];
+      t.setAttribute("aria-checked", k === "quiet" || k === "autoTrust" ? H.settings[k] : k === "detail" ? H.settings.notify.detail === true : H.settings.notify[k]);
+      API.put("/api/settings", H.settings).catch(err => toast(err.message));
+      return;
+    }
+    if (integClick(t)) return;
+    if (secClick(t)) return;
+    if (t.closest("[data-name-save]")) {
+      const n = $("#sName").value;
+      API.put("/api/settings", { ...H.settings, name: n }).then(s => { H.settings = s; $("#sName").value = s.name; showName(s.name); syncAppIcon(); toast("Gespeichert"); }).catch(err => toast(err.message));
+      return;
+    }
+    if (t.dataset.clock !== undefined && t.closest(".set")) {
+      if (t.dataset.clock !== I18N.clock) I18N.setClock(t.dataset.clock);
+      return;
+    }
+    if (t.dataset.datefmt !== undefined && t.closest(".set")) {
+      if (t.dataset.datefmt !== I18N.datefmt) I18N.setDateFmt(t.dataset.datefmt);
+      return;
+    }
+    if (t.dataset.themeSet) {
+      THEME.set(t.dataset.themeSet);
+      t.parentNode.querySelectorAll("[data-theme-set]").forEach(b => b.setAttribute("aria-pressed", String(b === t)));
+      return;
+    }
+    if (t.dataset.lang) {
+      // Der Server schickt Push-Nachrichten und Mails in der zuletzt gewählten Sprache
+      if (t.dataset.lang !== I18N.lang) { const l = t.dataset.lang; H.settings.lang = l; API.put("/api/settings", H.settings).catch(() => {}).finally(() => I18N.set(l)); }
+      return;
+    }
+    if (bkClick(t)) return;
+    if (t.hasAttribute("data-push-on")) { enablePush().catch(err => toast(err.message || "Push ging nicht")); return; }
+    if (t.hasAttribute("data-push-test")) { act(() => API.post("/api/push/test"), "Testnachricht gesendet"); return; }
+    if (t.hasAttribute("data-chip")) {
+      t.parentElement.querySelectorAll("[data-chip]").forEach(c => c.setAttribute("aria-pressed", c === t));
+      if (t.dataset.kind) {
+        const k = t.dataset.kind;
+        H.newKind = k;
+        $("#draftCfg").hidden = k !== "claude"; $("#engCfg").hidden = k === "claude" || k === "shell"; $("#firstMsg").hidden = k === "shell";
+        if (!$("#engCfg").hidden) $("#engCfg").innerHTML = pickFields("new", k, draft.eng[k]);
+        $("#kindHint").textContent = kindHint(k);
+      }
+      return;
+    }
+    if (t.hasAttribute("data-wt")) {
+      if (t.disabled) return;
+      const on = t.getAttribute("aria-checked") !== "true";
+      t.setAttribute("aria-checked", String(on)); $("#wtNameBox").classList.toggle("on", on);
+      const o = $("#wtAgent") && $("#wtAgent").options[0]; if (o) o.textContent = wtAlone(on);
+      if (on) $("#wtBranch").focus();
+      return;
+    }
+    if (t.hasAttribute("data-start")) { startNew(); return; }
+    if (t.hasAttribute("data-close-btn") || (t.hasAttribute("data-close") && e.target === t)) { closeSheet(); return; }
+  });
+  // iPhone-Tastatur meldet Löschen oft nur als beforeinput
+  document.addEventListener("beforeinput", e => {
+    if (e.target.id === "msg" && (e.inputType === "deleteContentBackward" || e.inputType === "deleteContentForward") && delImgToken(e.target, e.inputType === "deleteContentBackward")) e.preventDefault();
+  });
+  document.addEventListener("click", e => {
+    if (e.target.closest && e.target.closest("#sheetHost .lightbox")) { closeSheet(); return; }
+    const w = e.target.closest("[data-close]");
+    if (w && e.target === w) closeSheet();
+  });
+  // Einstellungen: Leiste oder Übersicht je nach Breite
+  window.addEventListener("resize", () => { if (state.tab === "settings") applySec(); });
+  document.addEventListener("input", e => {
+    if (e.target.id === "sSearch") { setSearch(e.target.value); return; }
+    if (e.target.id === "q") { state.q = e.target.value; renderList(); }
+    if (e.target.id === "msg") {
+      autoGrow(e.target); updateSlash(e.target);
+      const key = state.shell ? "s:" + state.shell : state.agent;
+      if (key) { H.drafts[key] = e.target.value; store.set("drafts", H.drafts); }
+    }
+  });
+  document.addEventListener("keydown", e => {
+    if (e.target.id === "q" && e.key === "Enter" && !e.isComposing) { e.preventDefault(); runSearch(); return; }
+    if (e.target.id === "msg" && (e.key === "Backspace" || e.key === "Delete") && !e.ctrlKey && !e.altKey && !e.metaKey && delImgToken(e.target, e.key === "Backspace")) { e.preventDefault(); return; }
+    if (e.isComposing || e.altKey) return;
+    const inMsg = e.target.id === "msg", ta = inMsg ? e.target : null;
+    // Vorschläge für Slash-Befehle: Pfeile wählen, Enter/Tab übernimmt, Esc schließt
+    if (ta && slash && !e.shiftKey && !e.ctrlKey && !e.metaKey) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); slash.i = (slash.i + (e.key === "ArrowDown" ? 1 : -1) + slash.items.length) % slash.items.length; drawSlash(); return; }
+      // Steht der gewählte Befehl schon vollständig da, schickt Enter ihn direkt ab
+      if (e.key === "Enter" && ta.value.trim() === "/" + slash.items[slash.i].name) { e.preventDefault(); closeSlash(); send(); return; }
+      if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pickSlash(slash.items[slash.i].name); return; }
+      if (e.key === "Escape") { e.preventDefault(); closeSlash(); return; }
+    }
+    const typing = !inMsg && e.target.closest && e.target.closest("input, textarea, select, [contenteditable]");
+    // Offenes Menü im Terminal: Pfeile, Enter, Esc, Tab gehen dorthin, solange im Feld nichts steht
+    const F = state.agent && !state.shell && state.view === "chat" && feeds[state.agent];
+    const PK = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "enter", Escape: "esc", Tab: "tab" };
+    if (F && F.panel && PK[e.key] && !e.shiftKey && !e.ctrlKey && !e.metaKey && !typing && (!ta || !ta.value.trim())) {
+      e.preventDefault();
+      const id = state.agent;
+      API.post("/api/panes/" + enc(id) + "/keys", { keys: [PK[e.key]] }).then(() => { setTimeout(() => loadFeed(id), 400); setTimeout(() => loadFeed(id), 1200); }, err => toast(err.message));
+      return;
+    }
+    if (!ta) return;
+    // Enter schickt ab, Shift+Enter macht eine neue Zeile
+    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); return; }
+    // Frühere eigene Nachrichten mit den Pfeiltasten holen, nur bei leerem Feld oder unveränderter geholter Nachricht
+    if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.ctrlKey && !e.metaKey && state.agent && !state.shell) {
+      const on = hist.key === state.agent && hist.i >= 0 && ta.value === hist.val;
+      if (ta.value && !on) return;
+      const list = ((feeds[state.agent] || {}).feed || []).filter(x => x.t === "user").map(x => x.v);
+      if (!list.length) return;
+      let i;
+      if (e.key === "ArrowUp") i = on ? Math.max(0, hist.i - 1) : list.length - 1;
+      else { if (!on) return; i = hist.i + 1; }
+      e.preventDefault();
+      if (i >= list.length) { hist = { key: "", i: -1, val: "" }; ta.value = ""; }
+      else { hist = { key: state.agent, i, val: list[i] }; ta.value = list[i]; }
+      autoGrow(ta); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch {}
+    }
+  });
+  let hist = { key: "", i: -1, val: "" };
+
+  // Autovervollständigung für Slash-Befehle (eingebaut, eigene, Projekt, Plugins), Liste pro Agent einmal vom Server
+  const cmds = {};
+  let slash = null;   // { items, i }
+  function closeSlash() {
+    slash = null; const el = $(".slash"); if (el) el.remove();
+    const ta = $("#msg"); if (ta) { ta.setAttribute("aria-expanded", "false"); ta.removeAttribute("aria-activedescendant"); }
+  }
+  function updateSlash(ta) {
+    const id = state.agent, m = !state.shell && id && ta.value.match(/^\/(\S*)$/);
+    if (!m) { closeSlash(); return; }
+    if (!cmds[id]) {
+      cmds[id] = [];
+      API.get("/api/agents/" + enc(id) + "/commands").then(r => { cmds[id] = r.commands || []; const t = $("#msg"); if (t && state.agent === id) updateSlash(t); }, () => { delete cmds[id]; });
+      return;
+    }
+    const q = m[1].toLowerCase(), list = cmds[id];
+    const starts = c => c.name.toLowerCase().startsWith(q) || c.name.toLowerCase().split(":").pop().startsWith(q);
+    const items = list.filter(starts).concat(list.filter(c => !starts(c) && c.name.toLowerCase().includes(q)));
+    if (!items.length) { closeSlash(); return; }
+    const prev = slash && slash.items[slash.i];
+    const i = prev ? Math.max(0, items.findIndex(c => c.name === prev.name)) : 0;
+    slash = { items, i };
+    drawSlash();
+  }
+  function drawSlash() {
+    // Über die ganze Eingabezeile, nicht nur so breit wie das Textfeld (am Handy sitzen Foto- und Mikrofon-Knopf daneben)
+    const ta0 = $("#msg"), wrap = ta0 && (ta0.closest(".inrow") || ta0.closest(".msgwrap")); if (!wrap || !slash) return;
+    let el = $(".slash");
+    if (!el) { el = document.createElement("div"); el.className = "slash"; el.id = "slashList"; el.setAttribute("role", "listbox"); el.setAttribute("aria-label", T("Befehle")); el.setAttribute("data-noi18n", ""); el.addEventListener("mousedown", e => e.preventDefault()); wrap.appendChild(el); }
+    // Das Textfeld bleibt im Fokus; Screenreader folgen der markierten Zeile über aria-activedescendant
+    ta0.setAttribute("aria-controls", "slashList"); ta0.setAttribute("aria-expanded", "true"); ta0.setAttribute("aria-activedescendant", "slash" + slash.i);
+    el.innerHTML = slash.items.map((c, k) => '<button type="button" role="option" id="slash' + k + '" tabindex="-1" aria-selected="' + (k === slash.i) + '" class="' + (k === slash.i ? "on" : "") + '" data-slash="' + esc(c.name) + '"><b>/' + esc(c.name) + '</b>' + (c.desc ? '<small>' + esc(c.desc) + '</small>' : "") + '</button>').join("");
+    const on = el.querySelector(".on"); if (on && on.scrollIntoView) on.scrollIntoView({ block: "nearest" });
+  }
+  function pickSlash(name) {
+    const ta = $("#msg"); if (!ta) return;
+    ta.value = "/" + name + " "; closeSlash(); autoGrow(ta);
+    const key = state.agent; if (key) { H.drafts[key] = ta.value; store.set("drafts", H.drafts); }
+    ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch {}
+  }
+  // Aus einer anderen App geteilt (Teilen-Menü der installierten App): erst den Agent wählen, dann landen Text und Anhänge im Eingabefeld
+  let shared = null;
+  async function loadShare() {
+    const id = new URLSearchParams(location.search).get("share"); if (!id) return;
+    try { history.replaceState(null, "", "/" + location.hash); } catch (_) {}
+    try { shared = await API.get("/api/share/" + encodeURIComponent(id)); } catch (e) { toast(e.message); return; }
+    for (let i = 0; i < 80 && !H.loaded; i++) await new Promise(r => setTimeout(r, 100));
+    const n = shared.files.length, txt = !!(shared.text || shared.url);
+    const what = txt && n ? PL(n, "Text und {n} Anhang", "Text und {n} Anhänge") : txt ? T("Text") : n ? PL(n, "{n} Anhang", "{n} Anhänge") : T("Inhalt");
+    const list = H.S.agents;
+    $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Teilen"><div class="grab"></div><h2>An welchen Agent?</h2><div class="hint" data-noi18n>' + esc(T("{was} landet im Eingabefeld, du kannst vor dem Senden noch etwas dazuschreiben.", { was: what })) + '</div>' +
+      '<div class="sharelist">' + (list.length ? list.map(a => '<button type="button" class="sharepick" data-share-to="' + esc(a.id) + '"><span class="dot ' + esc(shown(a)) + '"></span><b data-noi18n>' + esc(a.project) + '</b><small data-noi18n>' + esc(a.title || "") + '</small></button>').join("") : '<div class="hint">Gerade läuft kein Claude-Agent. Starte erst einen, dann noch einmal teilen.</div>') + '</div>' +
+      '<div class="btnrow"><button type="button" class="btn" data-close-btn>Abbrechen</button></div></div></div>';
+  }
+  function shareTo(id) {
+    const sh = shared; if (!sh || !byId(id)) return;
+    $("#sheetHost").innerHTML = "";
+    const m = imgs[id] || (imgs[id] = {});
+    let n = Math.max(0, ...Object.keys(m).map(Number));
+    const toks = sh.files.map(f => { m[++n] = f.path; return (f.img ? "[Bild " : "[Datei ") + n + "]"; });
+    store.set("imgs", imgs);
+    const parts = [sh.title && !(sh.text || "").includes(sh.title) ? sh.title : "", sh.text, sh.url && !(sh.text || "").includes(sh.url) ? sh.url : ""].filter(Boolean);
+    const add = [parts.join("\n"), toks.join(" ")].filter(Boolean).join(" ");
+    H.drafts[id] = ((H.drafts[id] || "").replace(/\s*$/, H.drafts[id] ? " " : "") + add + " ");
+    store.set("drafts", H.drafts);
+    shared = null;
+    openAgent(id);
+    setTimeout(() => { const ta = $("#msg"); if (ta) { ta.value = H.drafts[id]; autoGrow(ta); ta.focus(); } }, 50);
+  }
+  // Platzhalter sofort und in Reihenfolge, die Uploads laufen parallel dahinter
+  const attachAll = fs => Promise.all(fs.map(attach));
+  $("#photoInput").addEventListener("change", e => {
+    const fs = [...(e.target.files || [])]; e.target.value = "";
+    attachAll(fs);
+  });
+  // Bild oder Datei aus der Zwischenablage (Strg+V) oder per Ziehen ins Eingabefeld: hochladen und den Pfad einfügen
+  const pastedFiles = dt => {
+    if (!dt) return [];
+    const fromItems = [...(dt.items || [])].filter(i => i.kind === "file").map(i => i.getAsFile()).filter(Boolean);
+    return fromItems.length ? fromItems : [...(dt.files || [])];
+  };
+  document.addEventListener("paste", e => {
+    if (e.target.id !== "msg" || !state.agent) return;
+    const fs = pastedFiles(e.clipboardData);
+    if (!fs.length) return;
+    e.preventDefault();
+    attachAll(fs);
+  });
+  document.addEventListener("dragover", e => { if (e.target.id === "msg") e.preventDefault(); });
+  document.addEventListener("drop", e => {
+    if (e.target.id !== "msg" || !state.agent) return;
+    const fs = pastedFiles(e.dataTransfer);
+    if (!fs.length) return;
+    e.preventDefault();
+    attachAll(fs);
+  });
+  // Platzhalter sofort einsetzen und ins Eingabefeld springen (am Handy öffnet sich die Tastatur nur direkt nach dem Antippen), Upload läuft dahinter
+  // Bilder, die der Agent lesen kann, als Bild (Vorschau im Verlauf), alles andere als Datei mit Originalnamen
+  const IMG_TYPE = /^image\/(png|jpeg|gif|webp|heic|heif)$/;
+  function attach(f) {
+    if (!f || !state.agent) return Promise.resolve();
+    const img = IMG_TYPE.test(f.type || "");
+    const key = state.agent, m = imgs[key] || (imgs[key] = {});
+    const n = Math.max(0, ...Object.keys(m).map(Number)) + 1, tok = (img ? "[Bild " : "[Datei ") + n + "]";
+    m[n] = "";
+    const ta = $("#msg");
+    if (ta) {
+      ta.value = (ta.value ? ta.value.replace(/\s*$/, " ") : "") + tok + " "; autoGrow(ta);
+      H.drafts[key] = ta.value; store.set("drafts", H.drafts);
+      ta.focus(); try { ta.setSelectionRange(ta.value.length, ta.value.length); } catch {}
+    }
+    const form = new FormData();
+    if (img) form.append("image", f, f.name || "bild." + (f.type.split("/")[1] || "png"));
+    else form.append("file", f, f.name || "datei");
+    toast(img ? "Lade Bild hoch …" : "Lade " + (f.name || "Datei") + " hoch …");
+    const job = API.upload("/api/agents/" + enc(key) + (img ? "/image" : "/file"), form).then(r => {
+      m[n] = r.path; store.set("imgs", imgs);
+      toast(img ? "Bild angehängt" : "Datei angehängt");
+    }, err => {
+      delete m[n]; store.set("imgs", imgs);
+      const drop = v => v.replace(tok + " ", "").replace(tok, "");
+      const t = $("#msg");
+      if (t && state.agent === key) { t.value = drop(t.value); autoGrow(t); H.drafts[key] = t.value; }
+      else if (H.drafts[key]) H.drafts[key] = drop(H.drafts[key]);
+      store.set("drafts", H.drafts);
+      toast(err.message);
+    }).finally(() => { uploading[key] = (uploading[key] || []).filter(x => x !== job); });
+    (uploading[key] || (uploading[key] = [])).push(job);
+    return job;
+  }
+  // Zurück in die App mit offenem Chat: der gilt jetzt als gesehen
+  // Zurück aus dem Hintergrund: offenen Chat nachladen, im Hintergrund kamen evtl. keine Nachrichten an
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && state.agent) { renderAll(); loadFeed(state.agent); } });
+  addEventListener("resize", () => {
+    if (isDesk()) app.dataset.mview = "main";
+    else if (isListTab(state.tab)) app.dataset.mview = state.agent || state.shell ? "main" : "list";
+    renderAll();
+  });
+})();

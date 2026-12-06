@@ -11,14 +11,27 @@
   try { lang = localStorage.getItem(KEY) || "en"; } catch (_) {}
   if (lang !== "de") lang = "en";
   document.documentElement.lang = lang;
-  const EN = window.I18N_EN || {};
-  const has = k => Object.prototype.hasOwnProperty.call(EN, k);
+  // Die englischen Texte (lang-en.js, gut 100 KB) lädt nur, wer Englisch nutzt. Die Seite nennt die Datei in
+  // <template id="lang-en"> (dort hängt der Server die Version an, ausgeführt wird im template nichts). i18n.js läuft
+  // ohne defer und schreibt das Skript direkt hinter sich, so steht window.I18N_EN vor allen Skripten mit defer bereit.
+  // Umschalten der Sprache lädt die Seite neu (set), dann greift das hier wieder.
+  if (lang === "en" && !window.I18N_EN && document.readyState === "loading") {
+    const tpl = document.getElementById("lang-en");
+    const s = tpl && tpl.content && tpl.content.querySelector("script[src]");
+    if (s) document.write('<script src="' + s.getAttribute("src").replace(/[&"<>]/g, "") + '"><\/script>');
+  }
+  // Erst beim ersten Gebrauch nachsehen: lang-en.js läuft nach diesem Skript
+  let EN0 = null;
+  const en = () => EN0 || (EN0 = window.I18N_EN || null) || {};
+  const has = k => Object.prototype.hasOwnProperty.call(en(), k);
   const SKIP = ".msg-text,.msg-user,.term,.screenfeed,.codeblock,.dwrap,.tablewrap,.prt,.rp-body,.secret,.title,.space-h,.nm,pre,code,textarea,input,script,style,[data-noi18n]";
 
   // Teilstücke, längste zuerst; an Wortgrenzen nur, wenn das Stück dort mit einem Buchstaben beginnt oder endet
   let frag = null;
   function fragments() {
     if (frag !== null) return frag;
+    const EN = en();
+    if (!EN0) return false;
     // Einzelne Wörter erst ab 4 Buchstaben als Teilstück (sonst träfe z. B. "aus" zu viel), ganze Wendungen immer
     const keys = Object.keys(EN).filter(k => EN[k] !== k && !k.includes("{") && (/\s/.test(k.trim()) ? k.trim().length >= 3 : k.trim().length >= 4)).sort((a, b) => b.length - a.length);
     if (!keys.length) return (frag = false);
@@ -39,10 +52,10 @@
     if (lang !== "en" || !s) return s;
     const t = s.trim();
     if (!t) return s;
-    if (has(t)) return s.replace(t, () => EN[t]);
+    if (has(t)) return s.replace(t, () => en()[t]);
     for (const [re, f] of PATTERNS) if (re.test(t)) return s.replace(t, () => t.replace(re, f));
     const re = fragments();
-    return re ? s.replace(re, m => (has(m) ? EN[m] : m)) : s;
+    return re ? s.replace(re, m => (has(m) ? en()[m] : m)) : s;
   }
   // Für Code: t("Noch {n} Minuten", { n: 5 }). Zahlen in den Platzhaltern werden nach der Sprache formatiert.
   const loc = () => (lang === "de" ? "de-DE" : "en-US");
@@ -52,6 +65,32 @@
   try { clock = localStorage.getItem(CKEY) || ""; } catch (_) {}
   if (clock !== "12" && clock !== "24") clock = "";
   const dtloc = () => loc() + (clock === "12" ? "-u-hc-h12" : clock === "24" ? "-u-hc-h23" : "");
+  // Datumsformat je Gerät: Reihenfolge und Trenner der Zahlen (Tag, Monat, Jahr); leer heißt wie die Sprache.
+  // Nur Daten mit Monat als Zahl ändern sich, ausgeschriebene Monate ("6. Dez.") und Wochentage bleiben, wie die Sprache sie setzt.
+  const DKEY = "herdr-datefmt";
+  const DFMT = { "dmy.": ["dmy", "."], "dmy/": ["dmy", "/"], "mdy/": ["mdy", "/"], "ymd-": ["ymd", "-"] };
+  let datefmt = "";
+  try { datefmt = localStorage.getItem(DKEY) || ""; } catch (_) {}
+  if (!DFMT[datefmt]) datefmt = "";
+  const FIELDS = ["weekday", "year", "month", "day", "hour", "minute", "second"];
+  const dtf = {};
+  // fmt(d, o, mitZeit): wie toLocaleString bzw. toLocaleDateString mit dtlocale(), aber mit dem gewählten Datumsformat
+  function fmt(d, o, withTime) {
+    o = o || {};
+    if (!FIELDS.some(k => o[k])) o = { ...o, year: "numeric", month: "numeric", day: "numeric", ...(withTime ? { hour: "numeric", minute: "2-digit", second: "2-digit" } : {}) };
+    const k = JSON.stringify(o);
+    if (!dtf[k]) try { dtf[k] = new Intl.DateTimeFormat(dtloc(), o); } catch (_) { dtf[k] = new Intl.DateTimeFormat(loc(), o); }
+    d = d instanceof Date ? d : new Date(d);
+    if (!datefmt || !(o.month === "numeric" || o.month === "2-digit") || !o.day) return dtf[k].format(d);
+    const parts = dtf[k].formatToParts(d), idx = parts.map((p, i) => (p.type === "day" || p.type === "month" || p.type === "year" ? i : -1)).filter(i => i >= 0);
+    if (!idx.length) return dtf[k].format(d);
+    const [order, sep] = DFMT[datefmt], two = n => String(n).padStart(2, "0");
+    const v = { d: two(d.getDate()), m: two(d.getMonth() + 1), y: String(d.getFullYear()) };
+    const ds = order.split("").filter(c => c !== "y" || o.year).map(c => v[c]).join(sep) + (sep === "." && !o.year ? "." : "");
+    const a = idx[0], b = idx[idx.length - 1];
+    // Ein Punkt direkt hinter dem Datum gehört zum deutschen Format ("06.12."), der neue Text bringt seinen eigenen mit
+    return parts.slice(0, a).map(p => p.value).join("") + ds + parts.slice(b + 1).map(p => p.value).join("").replace(/^\./, "");
+  }
   const nf = {};
   function num(x, opts) {
     const k = JSON.stringify(opts || {});
@@ -59,7 +98,7 @@
     return nf[k].format(x);
   }
   function t(s, vars) {
-    let r = lang === "en" && has(s) ? EN[s] : s;
+    let r = lang === "en" && has(s) ? en()[s] : s;
     if (vars) r = r.replace(/\{(\w+)\}/g, (m, k) => (vars[k] === undefined ? m : typeof vars[k] === "number" ? num(vars[k]) : vars[k]));
     return r;
   }
@@ -120,10 +159,13 @@
       });
       document.body._i18nObserver.observe(document.body, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ATTRS });
     };
-    if (document.body) start(); else document.addEventListener("DOMContentLoaded", start);
+    // Während die Seite noch lädt, erst wenn sie steht: dann sind lang-en.js und die Skripte mit defer durch
+    if (document.readyState === "loading" || !document.body) document.addEventListener("DOMContentLoaded", start); else start();
   }
 
   function set(l) { try { localStorage.setItem(KEY, l === "de" ? "de" : "en"); } catch (_) {} location.reload(); }
+  function setDateFmt(f) { try { if (DFMT[f]) localStorage.setItem(DKEY, f); else localStorage.removeItem(DKEY); } catch (_) {} location.reload(); }
   function setClock(c) { try { if (c === "12" || c === "24") localStorage.setItem(CKEY, c); else localStorage.removeItem(CKEY); } catch (_) {} location.reload(); }
-  window.I18N = { t, tr, pl, num, apply, set, setClock, get lang() { return lang; }, get clock() { return clock; }, locale: loc, dtlocale: dtloc };
+  window.I18N = { t, tr, pl, num, apply, set, setClock, setDateFmt, get lang() { return lang; }, get clock() { return clock; }, get datefmt() { return datefmt; }, locale: loc, dtlocale: dtloc,
+    date: (d, o) => fmt(d, o, false), dt: (d, o) => fmt(d, o, true) };
 })();

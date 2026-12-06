@@ -1,0 +1,124 @@
+// herdr App, Teil nav.js. Navigation und Laden: Tabs, Agent öffnen, zurück, Feed, Änderungen, Aktivität, Bildschirm, Seitenleiste.
+// Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
+(function () {
+  const H = window.HerdrApp;
+  const { $, API, app, byId, costsHTML, feeds, fmtDur, hasChat, hasJobs, IOS_APP, isDesk, loadCosts, loadGit, mmss,
+    morph, renderMain, scrollTerm, state, store, tlHTML, toast } = H;
+  // Aus späteren Teilen, aufgelöst erst beim Aufruf
+  const renderAll = (...a) => H.renderAll(...a);
+  // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
+  H.share({ goBack, loadActivity, loadChanges, loadFeed, markSeen, markTabs, openAgent, openShell, pollScreen,
+    postSeen, renderSide, setHash, setTab });
+  // Navigation
+  const isListTab = t => t === "agents" || t === "projects";
+  function markTabs() {
+    document.querySelectorAll(".tabbar [data-tab]").forEach(b => { b.removeAttribute("aria-current"); if (b.dataset.tab === state.tab) b.setAttribute("aria-current", "page"); });
+    document.querySelectorAll("#listSeg [data-tab]").forEach(b => b.setAttribute("aria-pressed", b.dataset.tab === (state.tab === "browser" ? "browser" : state.list)));
+  }
+  function setTab(t) {
+    if (isListTab(t)) {
+      if (state.tab === t && state.list === "projects") state.project = null;
+      state.list = t; state.tab = t;
+      if (!isDesk()) { state.agent = null; state.shell = null; }
+      app.dataset.mview = isDesk() ? "main" : "list";
+      $("#listScroll").scrollTop = 0;
+    } else {
+      if ((t === "browser" && !H.S.browser) || (t === "jobs" && !hasJobs())) return;
+      state.tab = t;
+      app.dataset.mview = "main";
+      if (t === "activity") { loadActivity(); if (state.actView === "costs") loadCosts(); }
+      if (t === "jobs" && window.HerdrJobs) window.HerdrJobs.load();
+    }
+    if (t === "browser") setHash("#browser"); else if (location.hash === "#browser") setHash("#");
+    markTabs(); renderAll();
+  }
+  // Offene Ansicht in der Adresse, damit Neuladen und Links passen. Nicht in der iPhone-App vom Home-Bildschirm:
+  // dort nimmt iOS bei jeder Änderung der Adresse die Mikrofon-Erlaubnis zurück (WebKit-Bug 215884).
+  function setHash(h) { if (IOS_APP) return; try { history.replaceState(null, "", h); } catch (_) {} }
+  function openAgent(id) {
+    if (!byId(id)) { toast("Agent läuft nicht mehr"); return; }
+    state.shell = null; state.agent = id; state.view = hasChat(byId(id)) ? "chat" : "term"; state.planOpen = false; H.feedStick = true;
+    if (!isListTab(state.tab)) state.tab = state.list;
+    markTabs(); app.dataset.mview = "main";
+    setHash("#agent-" + id.replace(/:/g, "-"));
+    renderAll(); loadFeed(id);
+  }
+  function openShell(id) {
+    state.shell = id; state.agent = null;
+    if (!isListTab(state.tab)) state.tab = state.list;
+    markTabs(); app.dataset.mview = "main"; renderAll(); pollScreen();
+  }
+  function goBack() {
+    state.agent = null; state.shell = null; app.dataset.mview = "list";
+    setHash("#");
+    renderAll();
+  }
+
+  // Daten laden
+  async function loadFeed(id) {
+    const prev = feeds[id];
+    let sig;
+    try { const r = await API.get("/api/agents/" + encodeURIComponent(id) + "/feed"); sig = JSON.stringify(r); if (prev && prev.sig === sig) return; feeds[id] = r; r.sig = sig; } catch (_) { return; }
+    // Beginn der laufenden Runde aus der Statuszeile; kleine Abweichungen beim Nachladen nicht übernehmen, sonst springt die Uhr
+    const sp = feeds[id].spinner;
+    if (sp && sp.secs != null) {
+      const start = Date.now() - sp.secs * 1000;
+      feeds[id].startAt = prev && prev.startAt && Math.abs(prev.startAt - start) < 3000 ? prev.startAt : start;
+    }
+    if (state.agent === id) renderMain();
+  }
+  // Anmeldefenster u. Ä. stehen nur im Terminal und ändern den Verlauf nicht: bei offenem, laufendem Agent regelmäßig nachsehen
+  // Laufzeit im Chat jede Sekunde weiterzählen, ohne den Verlauf neu zu zeichnen
+  setInterval(() => {
+    document.querySelectorAll(".thinking .dur").forEach(el => { el.textContent = fmtDur((Date.now() - Number(el.dataset.start)) / 1000); });
+    document.querySelectorAll(".autoblock .cd").forEach(el => { el.textContent = mmss(Math.max(0, Math.round((Number(el.dataset.end) - Date.now()) / 1000))); });
+  }, 1000);
+  setInterval(() => {
+    const a = state.agent && byId(state.agent);
+    if (a && state.view === "chat" && document.visibilityState === "visible" && (a.status === "working" || (feeds[a.id] || {}).auth || (feeds[a.id] || {}).panel)) loadFeed(a.id);
+  }, 4000);
+  async function loadChanges(id) {
+    loadGit(id);
+    try { H.changes[id] = (await API.get("/api/agents/" + encodeURIComponent(id) + "/changes")).changes; } catch (_) { H.changes[id] = []; }
+    if (state.agent === id && state.view === "changes") renderMain();
+  }
+  async function loadActivity() {
+    try { H.activity = (await API.get("/api/activity")).entries; } catch (_) {}
+    renderSide(); if (state.tab === "activity") renderMain();
+  }
+  // Genau eine Abfrageschleife: jeder Aufruf startet eine neue Generation, ältere Läufe enden nach ihrem await
+  let screenTimer = null, screenGen = 0;
+  async function pollScreen() {
+    clearTimeout(screenTimer);
+    const gen = ++screenGen;
+    const id = state.shell || (state.view === "term" ? state.agent : null);
+    if (!id || document.visibilityState !== "visible") { screenTimer = setTimeout(pollScreen, 1500); return; }
+    try {
+      const r = await API.get("/api/panes/" + encodeURIComponent(id) + "/screen?source=" + (state.shell ? "recent" : "visible"));
+      if (gen !== screenGen) return;
+      if (H.screens[id] !== r.text) {
+        H.screens[id] = r.text;
+        const t = $("#term");
+        if (t && (state.shell === id || state.agent === id)) { t.textContent = r.text; scrollTerm(); }
+      }
+    } catch (_) {}
+    if (gen !== screenGen) return;
+    screenTimer = setTimeout(pollScreen, 1000);
+  }
+  // Rechte Spalte (breite Bildschirme): Zeitleiste oder Kosten
+  function renderSide() {
+    const c = state.sideView === "costs";
+    $("#sideTl").hidden = c; $("#sideCosts").hidden = !c;
+    document.querySelectorAll("#sideSeg [data-sideview]").forEach(b => b.setAttribute("aria-pressed", String((b.dataset.sideview === "costs") === c)));
+    // Zeitleiste: neue Einträge kommen oben dazu, die übrigen bleiben stehen
+    if (c) $("#sideCosts").innerHTML = costsHTML(); else morph($("#sideTl"), tlHTML());
+  }
+  // Geöffneter Chat zählt als gesehen, wie das Fokussieren in herdr: "fertig" wird "bereit"
+  function markSeen() {
+    const a = state.agent && document.visibilityState !== "hidden" && byId(state.agent);
+    if (a && a.status === "done" && !a.seen && H.seenDone[a.id] !== a.since) { H.seenDone[a.id] = a.since; store.set("seenDone", H.seenDone); postSeen([a.id]); }
+  }
+  function postSeen(ids) { if (ids.length) API.post("/api/seen", { ids }).catch(() => {}); }
+  // Für die anderen Teile: Konstanten
+  Object.assign(H, { isListTab });
+})();

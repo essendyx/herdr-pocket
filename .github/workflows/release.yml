@@ -40,8 +40,8 @@ jobs:
     if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # GH_TOKEN nur in den Schritten, die gh aufrufen, nicht im ganzen Job
     env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       REPO: ${{ github.repository }}
       EREIGNIS: ${{ github.event_name }}
       STUFE_HAND: ${{ inputs.stufe }}
@@ -51,9 +51,13 @@ jobs:
         with:
           ref: main
           fetch-depth: 0
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
       - name: Stand prüfen
         id: pruefen
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           # Von Hand: der aktuelle Stand von main. Automatisch: genau der Stand, für den das Image gebaut wurde.
           if [ "$EREIGNIS" = workflow_dispatch ]; then SHA=$(git rev-parse HEAD); else SHA="$SHA_IMAGE"; fi
@@ -101,6 +105,7 @@ jobs:
       - name: Tag und Release
         if: steps.pruefen.outputs.weiter == 'ja'
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SHA: ${{ steps.pruefen.outputs.sha }}
           VER: ${{ steps.pruefen.outputs.version }}
         run: |
