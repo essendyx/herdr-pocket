@@ -48,10 +48,10 @@ export class ActionError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
-// Ziffern fehlen bewusst: Freigaben laufen nur über answer() mit Hash-Prüfung
 // So lange gilt ein getippter, aber nicht abgeschickter Text noch als im Eingabefeld stehend
 const TYPED_TTL_MS = 10 * 60_000;
 
+// Ziffern fehlen bewusst: Freigaben laufen nur über answer() mit Hash-Prüfung
 export const KEYS = new Set(["enter", "esc", "tab", "shift+tab", "up", "down", "left", "right", "ctrl+c", "ctrl+d"]);
 export const AGENT_KINDS = new Set(["claude", "codex", "opencode"]);
 // Claude: aus dem zentralen Katalog (models.ts)
