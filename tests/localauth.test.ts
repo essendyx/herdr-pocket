@@ -272,3 +272,25 @@ test("Bremse: höchstens 10 gesperrte Versuche warten, weitere sofort abgelehnt 
   expect(rs.filter(s => s === 429).length).toBe(5);
   expect(rs.filter(s => s === 401).length).toBe(10);
 }, 60_000);
+
+// Parallele Anfragen: Ohne Vorab-Belegung kämen alle durch die Prüfung, bevor die erste nach dem await als
+// Fehlversuch zählt (50 statt 10 Versuche)
+test("Gegen Durchprobieren: parallele falsche Passwörter zählen sofort, höchstens 10 werden geprüft", async () => {
+  const { a } = make();
+  await a.setPassword("ein langes passwort");
+  const r = await Promise.allSettled(Array.from({ length: 30 }, () => a.login("falsch falsch", undefined, undefined, "", "1.2.3.4")));
+  const status = r.map(x => (x as PromiseRejectedResult).reason?.status);
+  expect(status.filter(s => s === 401).length).toBe(10);
+  expect(status.filter(s => s === 429).length).toBe(20);
+  // Eine andere Adresse kommt weiter herein, die Belegung ist wieder frei
+  expect((await a.login("ein langes passwort", undefined, undefined, "", "5.6.7.8")).token).toBeTruthy();
+});
+
+test("Gegen Aussperren: erfundene Passkey-IDs einer Adresse füllen die globale Grenze nicht", async () => {
+  const { a } = make();
+  await a.setPassword("ein langes passwort");
+  for (let i = 0; i < 100; i++) await expect(a.passkeyLogin({ id: "erfunden", clientDataJSON: "", authenticatorData: "", signature: "" }, "", "6.6.6.6")).rejects.toThrow("nicht eingetragen");
+  expect((await a.login("ein langes passwort", undefined, undefined, "", "1.2.3.4")).token).toBeTruthy();
+  // Die Adresse selbst ist für Passwörter gebremst
+  await expect(a.login("ein langes passwort", undefined, undefined, "", "6.6.6.6")).rejects.toThrow("Zu viele");
+});
