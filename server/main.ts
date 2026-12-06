@@ -79,6 +79,8 @@ import { tr, setAppLang } from "./i18n.ts";
 import { qrSvg } from "./qr.ts";
 import { makeExport, readExport, applyImport, BackupError } from "./backup.ts";
 import { githubRepo } from "./update.ts";
+import { markStateFormat, STATE_FORMAT, stateFormat } from "./stateformat.ts";
+import { dropRollbackBackup, makeRollbackBackup, restoreRollbackBackup, rollbackInfo } from "./rollback.ts";
 import { checkReleaseImage, checkReleaseGit, channelFor, installReleaseGit, installReleaseImage, listReleases } from "./release.ts";
 import { appState, checkPrUpdate, canTestPrs, listPrs, switchPr, leavePr, guardReady, unitOf, markHealthy, takeRollback, readMarker, worktreeLock, viewState, isHealthy, aliveFromThisBoot, switchGate, HEALTHY_AFTER, PR_CHANGED, FOREIGN_PR, type AppState } from "./prtest.ts";
 import { dockerMode, checkImageUpdate, applyImageUpdate, restartAgents, syncBusy } from "./dockerops.ts";
@@ -132,6 +134,8 @@ const TOOL_ENV = { ...process.env, PATH: toolPath(homedir(), process.env.PATH ||
 // Eingerichtete Bausteine (features.json vom Installationsassistenten, sonst erkannt); gilt bis zum Neustart der App
 const whichTool = (c: string) => Bun.which(c, { PATH: TOOL_ENV.PATH });
 let FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool);
+// Datenformat vermerken, damit ein Rücksprung auf eine Version, die es nicht lesen kann, abgelehnt wird
+try { markStateFormat(STATE_DIR); } catch (e) { console.error("Datenformat:", e); }
 const APP_ROOT = join(import.meta.dir, "..");
 // Docker-Betrieb: "image" (App aus dem Image, Update über ctl), "dev" (Quellordner eingehängt), null (ohne Docker)
 const DOCKER = dockerMode(process.env);
@@ -261,10 +265,12 @@ async function releaseRepo(): Promise<string> {
   if (!r) throw new UpdateError(409, "Releases gibt es nur mit GitHub als origin");
   return r;
 }
+// Sicherung vor dem letzten Rücksprung; canRestore: diese Version kann ihr Datenformat lesen
+const rollbackView = () => { const m = rollbackInfo(STATE_DIR); return m ? { ...m, canRestore: m.format <= STATE_FORMAT } : null; };
 async function releasesView() {
   const repo = await releaseRepo();
   if (!relCache || relCache.repo !== repo || Date.now() - relCache.at > 10 * 60_000) relCache = { repo, at: Date.now(), list: await listReleases(fetch, repo) };
-  return { releases: relCache.list, version: update?.version ?? null };
+  return { releases: relCache.list, version: update?.version ?? null, backup: rollbackView() };
 }
 async function runUpdateCheck() {
   try { update = await checkNow(); updateErr = ""; } catch (e: any) { updateErr = e.message || "Prüfen ging nicht"; }
@@ -349,7 +355,7 @@ const dropWt = (dir: string) => { for (let i = wts.length - 1; i >= 0; i--) if (
 poller.projectOf = a => { const e = ownerOf(wts, canon(a.home || a.cwd)); return e ? { main: e.main, branch: e.branch } : null; };
 const actions = new Actions(undefined as any, () => poller.snapshot);
 let settings: Settings = { ...DEFAULT_SETTINGS, ...readJson<Partial<Settings>>("settings.json", {}) };
-actions.beforeClaude = () => { prepareClaude(homedir(), PROJECTS_ROOT); };
+actions.beforeClaude = () => { prepareClaude(homedir(), PROJECTS_ROOT, !!settings.autoTrust); };
 // Ein Modellkatalog für alle Stellen, an denen ein Modell gewählt wird (models.ts)
 // Abo-Verbrauch je Agent-Art (Senden nach dem Zurücksetzen, Warnung bei 80 und 95 Prozent)
 const USAGE_SRC = { claude: () => usageView(readJson("usage.json", null)), codex: () => (FEATURES.kinds || []).includes("codex") ? codexUsage() : null };
@@ -1363,10 +1369,16 @@ async function route(req: Request, url: URL): Promise<Response> {
       if (updateBusy) return fail(409, "Update läuft schon");
     }
     updateBusy = true; broadcast({ type: "update", data: updateView() });
+    // Vor einem Rücksprung den Zustandsordner sichern (ersetzt eine ältere Sicherung)
+    const backupFirst = (older: boolean) => {
+      if (!older) return;
+      try { makeRollbackBackup(STATE_DIR, { at: Date.now(), from: update?.version || (DOCKER === "image" ? process.env.HERDR_POCKET_COMMIT! : update?.current || "").slice(0, 7), to: tag, format: stateFormat(STATE_DIR) }); }
+      catch (e: any) { throw new UpdateError(500, "Sicherung ging nicht, Version bleibt: " + (e?.message || e)); }
+    };
     try {
       const r = DOCKER === "image"
-        ? await installReleaseImage(STATE_DIR, process.env.HERDR_POCKET_COMMIT!, POCKET_REPO, tag)
-        : await installReleaseGit(exec, APP_ROOT, process.execPath, await releaseRepo(), tag);
+        ? await installReleaseImage(STATE_DIR, process.env.HERDR_POCKET_COMMIT!, POCKET_REPO, tag, stateFormat(STATE_DIR), fetch, undefined, backupFirst)
+        : await installReleaseGit(exec, APP_ROOT, process.execPath, await releaseRepo(), tag, stateFormat(STATE_DIR), fetch, undefined, backupFirst);
       activity.add({ s: "update", pane: "", project: "herdr-pocket", w: "Version gewechselt", d: r.tag + " (" + r.to.slice(0, 7) + ")" });
       // Docker: ctl startet die App mit dem Image neu; scheitert das, läuft dieser Prozess weiter und gibt wieder frei.
       // Ohne Docker: Antwort noch rausschicken, dann beenden, systemd startet mit dem neuen Stand (Restart=on-failure)
@@ -1379,6 +1391,22 @@ async function route(req: Request, url: URL): Promise<Response> {
       throw e;
     }
   }
+  // Sicherung vor dem letzten Rücksprung: zurückspielen (dann Neustart) oder löschen
+  if (req.method === "POST" && p === "/api/update/rollback-backup/restore") {
+    if (updateBusy) return fail(409, "Update läuft schon");
+    if (!rollbackInfo(STATE_DIR)) return fail(404, "Keine Sicherung vorhanden");
+    if (rollbackInfo(STATE_DIR)!.format > STATE_FORMAT) return fail(409, "Diese Sicherung ist in einem neueren Format, erst die Version installieren, von der sie stammt");
+    updateBusy = true; broadcast({ type: "update", data: updateView() });
+    // Antwort raus, dann in einem Zug zurückspielen und beenden: kein anderer Schreiber kommt dazwischen.
+    // Neustart: systemd (Restart=on-failure) bzw. Docker (restart: unless-stopped)
+    setTimeout(() => {
+      try { const m = restoreRollbackBackup(STATE_DIR, STATE_FORMAT); console.log("Sicherung vom " + new Date(m.at).toISOString() + " zurückgespielt"); }
+      catch (e) { console.error("Sicherung zurückspielen:", e); updateFailed = "Sicherung zurückspielen ging nicht"; updateBusy = false; broadcast({ type: "update", data: updateView() }); return; }
+      process.exit(75);
+    }, 800);
+    return json({ ok: true, restarting: true });
+  }
+  if (req.method === "DELETE" && p === "/api/update/rollback-backup") { dropRollbackBackup(STATE_DIR); return json({ ok: true }); }
   // Hinweis auf ein gescheitertes Update oder einen Rückfall aus dem PR-Test bleibt, bis er weggetippt wird
   if (req.method === "POST" && p === "/api/update/failed/dismiss") { updateFailed = ""; broadcast({ type: "update", data: updateView() }); return json(updateView()); }
   // ---------- PR testen (nur ohne Docker, nur mit Schreibrecht auf das Repo der App) ----------

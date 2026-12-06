@@ -75,6 +75,8 @@ function startServer() {
       if (u.pathname === "/api/update/apply" && fake.applyForeign && body?.confirmForeign !== fake.applyForeign) return Response.json({ error: "Fremder PR", foreignPr: fake.applyForeign }, { status: 403 });
       if (u.pathname === "/api/update/apply") return J({ ok: true, restarting: true });
       if (u.pathname === "/api/update/install") return J({ ok: true, restarting: true, tag: body && body.tag });
+      if (u.pathname === "/api/update/rollback-backup/restore") return J({ ok: true, restarting: true });
+      if (u.pathname === "/api/update/rollback-backup") return J({ ok: true });
       if (u.pathname === "/api/releases") return J(fake.RELS ?? { releases: [], version: null });
       if (u.pathname.startsWith("/api/auth/") || u.pathname.startsWith("/api/backup/")) calls.push({ m: req.method, p: u.pathname, body });
       if (u.pathname === "/api/auth/security") return SEC.local ? J(SEC.state) : Response.json({ error: "Eigene Anmeldung ist nicht eingeschaltet" }, { status: 404 });
@@ -280,6 +282,16 @@ export function browserApi(m: string, body: any) {
   return fake.SETUP.browser;
 }
 export const tick = (ms = 60) => new Promise(r => setTimeout(r, ms));
+// Wartet, bis fn() etwas liefert (statt fester Wartezeit, die unter Last in der CI zu kurz sein kann)
+export async function until<T>(fn: () => T, ms = 3000): Promise<NonNullable<T>> {
+  const end = Date.now() + ms;
+  for (;;) {
+    const v = fn();
+    if (v) return v as NonNullable<T>;
+    if (Date.now() > end) throw new Error("until: Bedingung nach " + ms + " ms nicht erfüllt");
+    await tick(10);
+  }
+}
 fake.LANG = "de";
 fake.noProjects = false;
 fake.PROJ = null;

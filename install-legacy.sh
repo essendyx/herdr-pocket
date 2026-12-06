@@ -125,15 +125,53 @@ write_if_changed() { # write_if_changed datei modus  (Inhalt von stdin), gibt 0 
   mkdir -p "$(dirname "$f")"; install -m "$mode" "$tmp" "$f"; rm -f "$tmp"; return 0
 }
 
+# install.conf nie als Shell-Code ausführen (die Datei kann von Agents geschrieben werden), sondern wie install.sh lesen:
+# nur bekannte Schlüssel mit gültigem Wert. Dieselben Schlüssel, die unten beim Speichern geschrieben werden.
+CONF_KEYS="AG_CLAUDE AG_CODEX AG_OPENCODE LOCAL_MODEL ACCESS LOGIN PROJECTS PORT HOST ORIGIN CF_TEAM CF_EMAIL BROWSER VOICE TELEGRAM MAIL ANSWERS TIPS AGENT_TIPS USAGE GH SEARCH FIREWALL FW_FROM AI_BASE AI_MODEL SMTP_HOST SMTP_PORT SMTP_FROM SMTP_USER"
+CONF_BAD=()
+# Wert lesen wie die Shell, aber ohne sie: 'a'\''b', a\ b, '' und einfache Zeichen; alles andere ist ungültig
+conf_unquote() {
+  local v=$1 out=""
+  while [ -n "$v" ]; do
+    case "$v" in
+      \'*) v=${v#\'}; case "$v" in *\'*) ;; *) return 1 ;; esac; out+=${v%%\'*}; v=${v#*\'} ;;
+      \\?*) out+=${v:1:1}; v=${v:2} ;;
+      [\"\$\`\;\&\|\<\>\(\)\ \	]*) return 1 ;;
+      *) out+=${v:0:1}; v=${v:1} ;;
+    esac
+  done
+  printf '%s' "$out"
+}
+conf_valid() { # conf_valid SCHLÜSSEL wert
+  case "$1" in
+    AG_*|BROWSER|VOICE|TELEGRAM|MAIL|ANSWERS|TIPS|AGENT_TIPS|USAGE|GH|SEARCH|FIREWALL) case "$2" in j|n|'') return 0 ;; esac; return 1 ;;
+    ACCESS) case "$2" in cloudflare|vpn|lokal|'') return 0 ;; esac; return 1 ;;
+    LOGIN) case "$2" in passwort|access|keine|'') return 0 ;; esac; return 1 ;;
+    PORT|SMTP_PORT) case "$2" in *[!0-9]*) return 1 ;; esac; return 0 ;;
+    *) case "$2" in *[[:cntrl:]]*) return 1 ;; esac; return 0 ;;
+  esac
+}
+# parse_conf datei: setzt nur bekannte Schlüssel mit gültigem Wert; Unbekanntes wird übergangen, Ungültiges landet in CONF_BAD
+parse_conf() {
+  local line k v
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in ''|\#*) continue ;; esac
+    k=${line%%=*}; [ "$k" != "$line" ] || continue
+    case " $CONF_KEYS " in *" $k "*) ;; *) continue ;; esac
+    if v=$(conf_unquote "${line#*=}") && conf_valid "$k" "$v"; then printf -v "$k" '%s' "$v"; else CONF_BAD+=("$k"); fi
+  done < "$1"
+}
 # ---------- Gespeicherte Antworten ----------
 mkdir -p "$STATE"; chmod 700 "$STATE"
-# shellcheck disable=SC1090
 # Voraussetzungen vor den Fragen prüfen
 [ "$(uname -s)" = Linux ] || die "Läuft nur unter Linux (mit systemd). macOS und Windows werden noch nicht unterstützt, unter Windows geht WSL2 mit systemd."
 have systemctl || die "systemd fehlt: die App und herdr laufen als systemd-Benutzerdienste"
 [ -n "$PM" ] || warn "Keine bekannte Paketverwaltung (apt, dnf, pacman, zypper): fehlende Pakete musst du selbst installieren"
 ARCH=$(uname -m)
-[ -f "$CONF" ] && . "$CONF"
+if [ -f "$CONF" ]; then
+  parse_conf "$CONF"
+  [ ${#CONF_BAD[@]} -eq 0 ] || warn "Ungültige Werte in $CONF übergangen: ${CONF_BAD[*]}"
+fi
 # Was in der App unter Einstellungen, Funktionen umgeschaltet wurde, gilt als neue Vorgabe (sonst drehte ein zweiter Lauf es zurück)
 if [ -f "$CONF" ] && [ -s "$STATE/features.json" ] && command -v jq >/dev/null; then
   fj() { jq -r "$1" "$STATE/features.json" 2>/dev/null; }

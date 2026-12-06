@@ -29,9 +29,12 @@ export function redact(t: string, ctx: RedactCtx = {}): string {
     [/\bxox[abposr]-[A-Za-z0-9-]{10,}/g, "<schlüssel>"],
     [/\bAKIA[0-9A-Z]{16}\b/g, "<schlüssel>"],
     [/\bAIza[0-9A-Za-z_-]{30,}/g, "<schlüssel>"],
-    [/\b\d{6,12}:AA[A-Za-z0-9_-]{30,}/g, "<telegram-token>"],
+    // Telegram-Bot-Token auch mitten in Adressen (…/bot123456:AA…/sendMessage), daher kein \b davor
+    [/(?<!\d)\d{6,12}:[A-Za-z0-9_-]{30,}/g, "<telegram-token>"],
     [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, "<jwt>"],
     [/\b(Bearer|Basic|token)\s+[A-Za-z0-9._~+/=-]{16,}/gi, "$1 <geheim>"],
+    // Variablen wie CLOUDFLARE_API_TOKEN=… oder DB_PASSWORD=…: \b greift nach "_" nicht, daher eigene Regel
+    [/\b((?:[A-Za-z0-9]+_)+(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD)(?:_[A-Za-z0-9]+)*["']?\s*[:=]\s*["']?)[^\s"',;]{4,}/gi, "$1<geheim>"],
     [/\b((?:api[_-]?key|secret|token|password|passwort|pwd|auth)["']?\s*[:=]\s*["']?)[^\s"',;]{6,}/gi, "$1<geheim>"],
     [/(https?:\/\/)[^\s/:@]+:[^\s/@]+@/g, "$1<zugang>@"],
     [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "<e-mail>"],

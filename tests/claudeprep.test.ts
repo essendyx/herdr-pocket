@@ -7,11 +7,12 @@ import { prepareClaude } from "../server/claudeprep.ts";
 const read = (h: string) => JSON.parse(readFileSync(join(h, ".claude.json"), "utf8"));
 
 // Nach "claude auth login" fehlen Einrichtung und Theme: Claude zeigt beim ersten Start sonst die Theme-Auswahl
-// und für jeden neuen Projektordner die Vertrauensfrage. Vertrauen erbt Claude vom übergeordneten Ordner.
-test("Claude-Erststart: Einrichtung und Vertrauen in den Projektordner werden vorbelegt", () => {
+// und für jeden neuen Projektordner die Vertrauensfrage. Vertrauen erbt Claude vom übergeordneten Ordner, deshalb nur
+// mit "Ordner-Vertrauen selbst bestätigen".
+test("Claude-Erststart: Einrichtung und (mit Einstellung) Vertrauen in den Projektordner werden vorbelegt", () => {
   const h = mkdtempSync(join(tmpdir(), "cprep-"));
   writeFileSync(join(h, ".claude.json"), JSON.stringify({ oauthAccount: { emailAddress: "a@b.c" }, projects: { "/x/alt": { allowedTools: ["Bash"] } } }), { mode: 0o600 });
-  expect(prepareClaude(h, "/home/alex/src")).toBe(true);
+  expect(prepareClaude(h, "/home/alex/src", true)).toBe(true);
   const d = read(h);
   expect(d.hasCompletedOnboarding).toBe(true);
   // Theme nicht: Claude schreibt es beim Start nicht zurück, die Datei würde sonst vor jedem Start neu geschrieben
@@ -22,21 +23,40 @@ test("Claude-Erststart: Einrichtung und Vertrauen in den Projektordner werden vo
   expect(d.projects["/x/alt"].allowedTools).toEqual(["Bash"]);
   expect(statSync(join(h, ".claude.json")).mode & 0o077).toBe(0);
   // Zweiter Aufruf ändert nichts, auch wenn Claude inzwischen Felder entfernt hat, die uns nicht kümmern
-  expect(prepareClaude(h, "/home/alex/src")).toBe(false);
+  expect(prepareClaude(h, "/home/alex/src", true)).toBe(false);
 });
 
 test("Claude-Erststart: eigenes Theme bleibt unberührt, kaputte Datei wird nicht überschrieben, fehlende angelegt", () => {
   const h = mkdtempSync(join(tmpdir(), "cprep-"));
   writeFileSync(join(h, ".claude.json"), JSON.stringify({ theme: "light", hasCompletedOnboarding: true, projects: { "/r": { hasTrustDialogAccepted: false } } }));
-  expect(prepareClaude(h, "/r")).toBe(true);
+  expect(prepareClaude(h, "/r", true)).toBe(true);
   expect(read(h).theme).toBe("light");
   // false legt Claude für jeden Ordner an, in dem noch nicht gefragt wurde
   expect(read(h).projects["/r"].hasTrustDialogAccepted).toBe(true);
   const k = mkdtempSync(join(tmpdir(), "cprep-"));
   writeFileSync(join(k, ".claude.json"), "{kaputt");
-  expect(prepareClaude(k, "/r")).toBe(false);
+  expect(prepareClaude(k, "/r", true)).toBe(false);
   expect(readFileSync(join(k, ".claude.json"), "utf8")).toBe("{kaputt");
   const n = mkdtempSync(join(tmpdir(), "cprep-"));
-  expect(prepareClaude(n, "/r")).toBe(true);
+  expect(prepareClaude(n, "/r", true)).toBe(true);
   expect(read(n)).toMatchObject({ hasCompletedOnboarding: true, projects: { "/r": { hasTrustDialogAccepted: true } } });
+});
+
+// Ohne die Einstellung darf kein Eintrag für den Projektordner das Vertrauen für alle Repos darunter vorwegnehmen:
+// sonst starten Hooks und MCP-Server eines fremden Repos ohne Rückfrage
+test("Claude-Erststart: ohne Ordner-Vertrauen kein Vertrauen für den Projektordner, altes wird zurückgenommen", () => {
+  const n = mkdtempSync(join(tmpdir(), "cprep-"));
+  expect(prepareClaude(n, "/r")).toBe(true);
+  expect(read(n).hasCompletedOnboarding).toBe(true);
+  expect(read(n).projects?.["/r"]).toBeUndefined();
+  // Frühere Versionen haben es immer gesetzt: nur der Projektordner verliert es, einzelne Projekte behalten ihres
+  const h = mkdtempSync(join(tmpdir(), "cprep-"));
+  writeFileSync(join(h, ".claude.json"), JSON.stringify({ hasCompletedOnboarding: true, projects: { "/r": { hasTrustDialogAccepted: true, allowedTools: ["Bash"] }, "/r/eigen": { hasTrustDialogAccepted: true } } }));
+  expect(prepareClaude(h, "/r")).toBe(true);
+  expect(read(h).projects["/r"]).toEqual({ hasTrustDialogAccepted: false, allowedTools: ["Bash"] });
+  expect(read(h).projects["/r/eigen"].hasTrustDialogAccepted).toBe(true);
+  expect(prepareClaude(h, "/r")).toBe(false);
+  // Einstellung wieder an: Vertrauen kommt zurück
+  expect(prepareClaude(h, "/r", true)).toBe(true);
+  expect(read(h).projects["/r"].hasTrustDialogAccepted).toBe(true);
 });

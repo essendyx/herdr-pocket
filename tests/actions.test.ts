@@ -224,6 +224,36 @@ test("sendPrompt an Codex oder opencode tippt den Text ins Eingabefeld und drüc
   expect(calls.slice(-2)).toEqual([{ m: "pane.send_input", p: { pane_id: "w1:p1", text: "Hallo" } }, { m: "pane.send_keys", p: { pane_id: "w1:p1", keys: ["enter"] } }]);
 });
 
+test("sendPrompt an Codex/opencode: scheitert nur Enter, tippt die Wiederholung den Text nicht doppelt", async () => {
+  for (const kind of ["codex", "opencode"]) {
+    let failEnter = true;
+    const { calls, fn } = fake(() => idle, { "pane.send_keys": () => { if (failEnter) throw new Error("timeout"); return {}; } });
+    const s = snap("idle"); s.agents[0].kind = kind as any;
+    const a = new Actions(fn as any, () => s, 0);
+    expect(await a.sendPrompt("w1:p1", "Hallo").catch(e => e)).toBeInstanceOf(Error);
+    failEnter = false;
+    await a.sendPrompt("w1:p1", "Hallo");
+    const sent = calls.filter(c => c.m === "pane.send_input" || c.m === "pane.send_keys");
+    expect(sent.filter(c => c.m === "pane.send_input").length).toBe(1);
+    expect(sent.at(-1)).toEqual({ m: "pane.send_keys", p: { pane_id: "w1:p1", keys: ["enter"] } });
+    // Danach wieder normal: neuer Text wird getippt
+    await a.sendPrompt("w1:p1", "Weiter");
+    expect(calls.filter(c => c.m === "pane.send_input").map(c => c.p.text)).toEqual(["Hallo", "Weiter"]);
+  }
+});
+
+test("sendPrompt an Codex: scheitert schon das Tippen, tippt die Wiederholung neu", async () => {
+  let failInput = true;
+  const { calls, fn } = fake(() => idle, { "pane.send_input": () => { if (failInput) throw new Error("timeout"); return {}; } });
+  const s = snap("idle"); s.agents[0].kind = "codex";
+  const a = new Actions(fn as any, () => s, 0);
+  expect(await a.sendPrompt("w1:p1", "Hallo").catch(e => e)).toBeInstanceOf(Error);
+  failInput = false;
+  await a.sendPrompt("w1:p1", "Hallo");
+  expect(calls.filter(c => c.m === "pane.send_input").length).toBe(2);
+  expect(calls.filter(c => c.m === "pane.send_keys").length).toBe(1);
+});
+
 test("sendPrompt an Claude bleibt bei agent.prompt", async () => {
   const { calls, fn } = fake(() => idle);
   const s = snap("idle"); s.agents[0].kind = "claude";

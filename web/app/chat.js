@@ -71,7 +71,7 @@
     if (!at) return "";
     const d = new Date(at), now = new Date(), o = { hour: "2-digit", minute: "2-digit" };
     if (d.toDateString() !== now.toDateString()) { o.day = "2-digit"; o.month = "2-digit"; if (d.getFullYear() !== now.getFullYear()) o.year = "numeric"; }
-    return '<time class="msgtime" datetime="' + d.toISOString() + '" data-noi18n>' + esc(d.toLocaleString(I18N.dtlocale(), o)) + '</time>';
+    return '<time class="msgtime" datetime="' + d.toISOString() + '" data-noi18n>' + esc(I18N.dt(d, o)) + '</time>';
   }
   function itemHTML(x, speakable) {
     if (x.t === "user") return '<div class="msg-user">' + imgHTML(x.v) + msgTime(x.at) + '</div>';

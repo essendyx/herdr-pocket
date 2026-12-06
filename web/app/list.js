@@ -37,7 +37,7 @@
     if (h < 24) return T(since ? "seit {n} Std" : "vor {n} Std", { n: h });
     const d = new Date(ms);
     if (h < 48) return T("gestern");
-    return d.toLocaleDateString(I18N.dtlocale(), { weekday: "short" }).replace(".", "");
+    return I18N.date(d, { weekday: "short" }).replace(".", "");
   }
 
   function toast(t) { const el = $("#toast"); t = T(String(t)); el.textContent = t; el.classList.add("show"); clearTimeout(H.toastT); H.toastT = setTimeout(() => el.classList.remove("show"), Math.min(8000, Math.max(2200, String(t).length * 65))); }
@@ -145,7 +145,7 @@
     const U = H.S.usage, qw = (label, w) => {
       if (!w) return "";
       const d = new Date(w.resetsAt), soon = w.resetsAt - Date.now() < 86400000;
-      const when = soon ? d.toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) : d.toLocaleDateString(I18N.dtlocale(), { weekday: "short" }) + " " + d.toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" });
+      const when = soon ? d.toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) : I18N.date(d, { weekday: "short" }) + " " + d.toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" });
       return '<span class="q" title="Zurückgesetzt ' + esc(when) + '">' + label + ' <span class="mini' + (w.pct >= 80 ? " hot" : "") + '"><i style="width:' + w.pct + '%"></i></span>' + w.pct + ' %<small>' + esc(when) + '</small></span>';
     };
     // Je Abo eine Zeile: Claude (Statuszeile) und ChatGPT (aus den Codex-Verläufen)

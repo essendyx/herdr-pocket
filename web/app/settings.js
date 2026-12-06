@@ -13,7 +13,7 @@
   const refreshState = (...a) => H.refreshState(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ applySec, bkClick, browserPower, cfgFields, enablePush, integClick, kindChips, kindHint, loadInteg, loadPr,
-    loadUpd, openCfg, openSec, prAlive, relInstall, relOpen, prLeave, prSwitch, refreshPushStatus, saveFeat, saveTtsSet, secClick,
+    loadUpd, openCfg, openSec, prAlive, rbDrop, rbRestore, relInstall, relOpen, prLeave, prSwitch, refreshPushStatus, saveFeat, saveTtsSet, secClick,
     setSearch, settingsPane, setUpd, sleepSetHTML, get upd() { return upd; }, set upd(v) { upd = v; } });
   // Einstellungen und Push
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
@@ -55,6 +55,8 @@
           '<button type="button" data-lang="en" aria-pressed="' + (I18N.lang === "en") + '">English</button><button type="button" data-lang="de" aria-pressed="' + (I18N.lang === "de") + '">Deutsch</button></div></div>' +
           '<div class="row"><div class="lbl">Zeitformat<small>Gilt für dieses Gerät</small></div><div class="chips">' +
           [["", "Automatisch"], ["24", "24h"], ["12", "12h"]].map(([v, l]) => '<button type="button" data-clock="' + v + '" aria-pressed="' + (I18N.clock === v) + '">' + l + '</button>').join("") + '</div></div>' +
+          '<div class="row col"><div class="lbl">Datumsformat<small>Gilt für dieses Gerät</small></div><div class="chips">' +
+          [["", "Automatisch"], ["dmy.", "31.12.2026"], ["dmy/", "31/12/2026"], ["mdy/", "12/31/2026"], ["ymd-", "2026-12-31"]].map(([v, l]) => '<button type="button" data-datefmt="' + v + '" aria-pressed="' + (I18N.datefmt === v) + '">' + l + '</button>').join("") + '</div></div>' +
           '<div class="row"><div class="field" style="flex:1;margin:0"><label for="sName">Name der App</label><input id="sName" maxlength="30" autocomplete="off" value="' + esc(H.settings.name || "herdr") + '"><small>Oben links, im Titel des Tabs und in Push-Nachrichten, auf allen Geräten</small></div><button type="button" class="btn" data-name-save>Speichern</button></div></div>') +
         sblock("Dieses Gerät", '<div class="group" id="pushGroup"><div class="row"><div class="lbl">Push-Nachrichten<small id="pushInfo">Prüfe …</small></div><span id="pushAction"></span></div>' +
           '<div class="row"><div class="lbl">Darstellung<small>Hell oder dunkel, gilt für dieses Gerät</small></div><div class="chips">' +
@@ -63,7 +65,7 @@
         sblock("Benachrichtigen, wenn ein Agent", '<div class="group">' + sw("blocked", "auf eine Freigabe wartet", "Kommt immer, auch nachts", H.settings.notify.blocked) + sw("done", "fertig ist", "", H.settings.notify.done) + sw("working", "anfängt zu arbeiten", "Meist zu viel, darum aus", H.settings.notify.working) +
           sw("detail", "Befehl und Antwort in der Mitteilung zeigen", "Bei Freigaben der Befehl mit Erlauben und Ablehnen direkt in der Mitteilung, bei „fertig“ der Anfang der Antwort. Aus: nur Projekt und Status.", H.settings.notify.detail === true) + '</div>') +
         sblock("Ruhe", '<div class="group">' + sw("quiet", "Nachts nur Freigaben, 22:00 bis 7:00", "„Fertig“ und „Arbeitet“ kommen dann nicht", H.settings.quiet) + '</div>') +
-        sblock("So sieht eine Push-Nachricht aus", '<div class="lock"><div class="clock">' + new Date().toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) + '</div><div class="date">' + new Date().toLocaleDateString(I18N.dtlocale(), { weekday: "long", day: "numeric", month: "long" }) + '</div>' +
+        sblock("So sieht eine Push-Nachricht aus", '<div class="lock"><div class="clock">' + new Date().toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) + '</div><div class="date">' + I18N.date(new Date(), { weekday: "long", day: "numeric", month: "long" }) + '</div>' +
           '<div class="notif"><div class="ic">' + esc((H.settings.name || "h").charAt(0).toLowerCase()) + '</div><div class="a">' + esc(ex) + ' wartet auf dich</div><div class="w">jetzt</div><div class="b">Titel der Sitzung</div></div></div>') +
         (feat().telegram ? sblock("Telegram", sgroup("tgGroup", tgSetHTML())) : "") +
         sblock("E-Mail", sgroup("mailGroup", mailSetHTML())),
@@ -237,7 +239,7 @@
   function updSetHTML() {
     const u = upd;
     if (!u) return '<div class="row"><div class="lbl">Prüfe …</div></div>';
-    const when = u.checkedAt ? new Date(u.checkedAt).toLocaleString(I18N.dtlocale(), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+    const when = u.checkedAt ? I18N.dt(new Date(u.checkedAt), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
     const cur = u.current ? u.current.slice(0, 7) : "?";
     const rel = u.channel === "release";
     // Im Kanal Releases zählt die Version; ein Stand ohne Release-Tag heißt Entwicklungsstand
@@ -260,7 +262,7 @@
         '<button type="button" class="btn primary" data-upd-apply' + (u.blocker || u.busy || updApplying ? " disabled" : "") + '>' + (u.busy || updApplying ? "Aktualisiere …" : "Jetzt aktualisieren") + '</button></div>';
     }
     else if (rel && u.available && u.release) {
-      const r = u.release, date = r.at ? new Date(r.at).toLocaleDateString(I18N.dtlocale(), { day: "2-digit", month: "2-digit", year: "numeric" }) : "";
+      const r = u.release, date = r.at ? I18N.date(new Date(r.at), { day: "2-digit", month: "2-digit", year: "numeric" }) : "";
       h += '<div class="row col"><div class="lbl" data-noi18n>' + esc(T("Version {v}", { v: r.tag })) + '<small>' + esc(date) + (webUrl(r.url) ? ' · <a href="' + esc(webUrl(r.url)) + '" target="_blank" rel="noopener">' + esc(T("Auf GitHub ansehen")) + '</a>' : "") + '</small></div>' +
         (r.notes ? '<div class="relnotes msg-text">' + mdText(String(r.notes).slice(0, 6000)) + '</div>' : "") +
         (u.blocker ? '<div class="hint">' + esc(u.blocker) + '</div>' : "") +
@@ -400,8 +402,12 @@
     if (rels.error) return head + '<div class="hint">' + esc(rels.error) + '</div>' + foot;
     const list = rels.releases || [], cur = rels.version, ci = list.findIndex(r => r.tag === cur), can = relCan();
     if (!list.length) return head + '<div class="hint">Noch kein Release veröffentlicht</div>' + foot;
-    return head + (can ? "" : '<div class="hint">Eine andere Version installieren geht gerade nicht, nur nachlesen.</div>') + '<div class="rellist">' + list.map((r, i) => {
-      const date = r.at ? new Date(r.at).toLocaleDateString(I18N.dtlocale(), { day: "2-digit", month: "2-digit", year: "numeric" }) : "";
+    const b = rels.backup, bDate = b ? I18N.dt(new Date(b.at), { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
+    const backup = b ? '<div class="relbackup"><div class="lbl" data-noi18n>' + esc(T("Sicherung vor dem Rücksprung")) + '<small>' + esc(T("{d}, von {a} auf {b}", { d: bDate, a: b.from, b: b.to })) + '</small>' +
+      (b.canRestore ? "" : '<small>' + esc(T("Zurückspielen geht erst wieder mit {a} oder neuer", { a: b.from })) + '</small>') + '</div>' +
+      '<div class="btnrow"><button type="button" class="btn" data-rb-drop>Löschen</button><button type="button" class="btn primary" data-rb-restore' + (b.canRestore && !(upd && upd.busy) && !updApplying ? "" : " disabled") + '>Zurückspielen</button></div></div>' : "";
+    return head + backup + (can ? "" : '<div class="hint">Eine andere Version installieren geht gerade nicht, nur nachlesen.</div>') + '<div class="rellist">' + list.map((r, i) => {
+      const date = r.at ? I18N.date(new Date(r.at), { day: "2-digit", month: "2-digit", year: "numeric" }) : "";
       const here = r.tag === cur, older = ci >= 0 && i > ci;
       return '<details class="relitem"' + (here || (ci < 0 && i === 0) ? " open" : "") + '><summary data-noi18n><b>' + esc(r.tag) + '</b><small>' + esc(date) + '</small>' +
         (here ? '<span class="relcur">' + esc(T("Installiert")) + '</span>' : i === 0 ? '<span class="relnew">' + esc(T("Neueste")) + '</span>' : "") + '</summary>' +
@@ -420,9 +426,17 @@
   function relInstall(tag, older) {
     const go = () => restartFlow(() => API.post("/api/update/install", { tag }), "Wechsle die Version, das dauert etwas …", "Die App startet mit der anderen Version neu …", "Wechsel ging nicht");
     confirmSheet(older ? T("Zurück zu {v}?", { v: tag }) : T("{v} installieren?", { v: tag }),
-      older ? T("Die App startet mit {v} neu. Ältere Versionen kennen neuere Einstellungen nicht, sicher ist ein Export unter Sichern und umziehen vorher. Danach bietet das Update wieder die neueste Version an.", { v: tag })
+      older ? T("Die App startet mit {v} neu. Vorher sichert sie deine Daten, unter Alle Versionen lassen sie sich nach der Rückkehr auf die neuere Version zurückspielen.", { v: tag })
         : T("Die App startet mit {v} neu.", { v: tag }),
       [{ l: older ? T("Zurück zu {v}", { v: tag }) : T("{v} installieren", { v: tag }), kind: "primary", act: go }, { l: "Abbrechen" }]);
+  }
+  function rbRestore() {
+    confirmSheet("Sicherung zurückspielen?", "Deine Daten werden durch den Stand vor dem Rücksprung ersetzt, Änderungen seitdem gehen verloren. Anhänge bleiben. Die App startet danach neu.", [
+      { l: "Zurückspielen", kind: "primary", act: () => restartFlow(() => API.post("/api/update/rollback-backup/restore"), "Spiele die Sicherung zurück …", "Die App startet mit den gesicherten Daten neu …", "Zurückspielen ging nicht") },
+      { l: "Abbrechen" }]);
+  }
+  function rbDrop() {
+    API.del("/api/update/rollback-backup").then(() => { if (rels) rels.backup = null; if ($(".relsheet")) $("#sheetHost").innerHTML = relSheetHTML(); toast("Sicherung gelöscht"); }).catch(e => toast(e.message));
   }
   function prSwitch(n, sha) {
     const go = cf => restartFlow(() => API.post("/api/prtest/switch", cf ? { number: n, sha, confirmForeign: cf } : { number: n, sha }), "Wechsle, das dauert etwas …", "Die App startet mit der Testversion neu …", "Wechsel ging nicht",
@@ -529,7 +543,7 @@
     const b = integ.browser;
     if (!b) return '<div class="row"><div class="lbl">Lade …</div></div>';
     const c = b.container, m = b.mcp;
-    const since = c.since ? new Date(c.since).toLocaleString(I18N.dtlocale(), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
+    const since = c.since ? I18N.dt(new Date(c.since), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
     return '<div class="row"><div class="lbl">Chrome-Container<small>' + (c.state === "running" ? "läuft seit " + esc(since) : esc(c.state)) + '</small></div>' + (b.canRestart === false ? "" : '<button type="button" class="btn" data-brestart>Neu starten</button>') + '</div>' +
       '<div class="row"><div class="lbl">DevTools-Port<small>' + (b.cdp.ok ? esc(b.cdp.browser || "erreichbar") : "nicht erreichbar") + '</small></div></div>' +
       // Je eingerichtetem Agent ein Eintrag; ältere Server liefern nur den von Claude Code
@@ -599,7 +613,7 @@
   function secSetHTML() {
     const s = integ.sec; if (!s) return "";
     const st = integ.secTotp, weak = !s.totp && !s.passkeys.length;
-    const day = t => new Date(t).toLocaleDateString(I18N.dtlocale());
+    const day = t => I18N.date(new Date(t));
     return (weak ? '<div class="row"><div class="lbl">Nur mit dem Passwort geschützt<small>Richte eine Authenticator-App oder einen Passkey ein, dann reicht ein erratenes Passwort nicht mehr.</small></div></div>' : "") +
       '<div class="row col"><div class="lbl">Authenticator-App<small>' + (s.totp ? "Eingerichtet: nach dem Passwort fragt die Anmeldung nach einem Code." : "Code als zweiter Schritt nach dem Passwort (Google Authenticator, Aegis, 1Password …).") + '</small></div>' +
       (s.totp
@@ -668,7 +682,7 @@
       '<div class="btnrow"><button type="button" class="btn primary" data-bk-export>Exportieren</button></div></div>' +
       '<div class="row col"><div class="lbl">Importieren<small>Ersetzt die enthaltenen Einstellungen, danach startet die App neu.</small></div>' +
       '<input type="file" id="bkFile" accept="application/json,.json" hidden><div class="btnrow"><button type="button" class="btn" data-bk-pick>' + (bk.name ? esc(bk.name) : "Datei wählen") + '</button></div>' +
-      (c ? '<div class="hint">Export vom ' + esc(new Date(c.created).toLocaleString(I18N.dtlocale())) + ': ' + (Array.isArray(c.files) ? c.files.length : 0) + ' Dateien' + (Number(c.jobs) > 0 ? ", " + (Number(c.jobs) || 0) + " Aufträge" : "") + (c.hasSecrets ? (c.secret ? ", mit Geheimnissen" : ", Geheimnisse werden übersprungen") : "") + '</div>' : "") +
+      (c ? '<div class="hint">Export vom ' + esc(I18N.dt(new Date(c.created))) + ': ' + (Array.isArray(c.files) ? c.files.length : 0) + ' Dateien' + (Number(c.jobs) > 0 ? ", " + (Number(c.jobs) || 0) + " Aufträge" : "") + (c.hasSecrets ? (c.secret ? ", mit Geheimnissen" : ", Geheimnisse werden übersprungen") : "") + '</div>' : "") +
       (bk.needPw ? pwField("bkInPw", "Passwort der Datei (leer: ohne Geheimnisse)", "current-password") + '<div class="btnrow"><button type="button" class="btn" data-bk-check>Prüfen</button></div>' : "") +
       (c ? '<div class="btnrow"><button type="button" class="btn primary" data-bk-import>Importieren und neu starten</button></div>' : "") + '</div>';
   }

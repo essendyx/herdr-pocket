@@ -20,6 +20,28 @@ test("Schwärzen: Schlüssel, Tokens, Adressen, Pfade, Nutzer und Rechner", () =
   expect(r).toContain("<user> auf <host>");
 });
 
+test("Schwärzen: Variablen mit Präfix und Telegram-Token in Adressen", () => {
+  // Erfundenes Token, zur Laufzeit zusammengesetzt: im Quelltext hielte es der Secret-Scan von GitHub für echt
+  const TG = ["AAHdqTcvCH1v", "GWJxfSeofSAs", "0K5PALDsaw"].join("");
+  const t = [
+    "CLOUDFLARE_API_TOKEN=abcdef1234567890xyz", "DB_PASSWORD=hunter2secret", "HERDR_APP_AI_KEY=sk-abc123456789",
+    "export my_secret: 'geheimwert99'",
+    "https://api.telegram.org/bot123456789:" + TG + "/sendMessage",
+  ].join("\n");
+  const r = redact(t, ctx);
+  for (const bad of ["abcdef1234567890xyz", "hunter2secret", "sk-abc123456789", "geheimwert99", TG])
+    expect(r).not.toContain(bad);
+  expect(r).toContain("CLOUDFLARE_API_TOKEN=<geheim>");
+  expect(r).toContain("DB_PASSWORD=<geheim>");
+  expect(r).toContain("HERDR_APP_AI_KEY=<geheim>");
+  expect(r).toContain("https://api.telegram.org/bot<telegram-token>/sendMessage");
+});
+
+test("Schwärzen: normaler Text mit Token, Schlüssel und Passwort bleibt stehen", () => {
+  const t = "Das token ist abgelaufen, der KEY_PATH fehlt und das Passwort wurde nicht gespeichert. Um 12:30 ging es wieder.";
+  expect(redact(t, ctx)).toBe(t);
+});
+
 test("Vorbereiten: Pflichtfelder, geschwärzter Text, Weg gh oder Webseite", () => {
   expect(() => prepare({ title: "x", text: "lang genug hier" }, "o/r", ctx, null)).toThrow("Titel");
   expect(() => prepare({ title: "Geht nicht", text: "kurz" }, "o/r", ctx, null)).toThrow("beschreiben");

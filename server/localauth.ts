@@ -205,8 +205,13 @@ export class LocalAuth {
     if (ticket) {
       passed = this.ticketOk(ticket);
       if (!passed) throw new AuthError(401, "Anmeldung abgelaufen, bitte Passwort noch einmal");
-    } else passed = await Bun.password.verify(String(pw || ""), s.pass);
-    if (!passed) { this.failed(ip); throw new AuthError(401, "Passwort stimmt nicht"); }
+    } else {
+      // Den Versuch vor dem await belegen: parallele Anfragen zählen sofort, nicht erst nach der Prüfung
+      if (!this.fails.begin(ip)) throw new AuthError(429, "Zu viele Fehlversuche, bitte in 15 Minuten noch einmal", !!s.totp);
+      try { passed = await Bun.password.verify(String(pw || ""), s.pass); }
+      finally { this.fails.end(ip, !passed); }
+    }
+    if (!passed) throw new AuthError(401, "Passwort stimmt nicht");
     if (s.totp) {
       if (!code) { const tk = b64u(randomBytes(24)); this.tickets.set(tk, this.now()); return { ticket: tk }; }
       if (!this.useCode(code)) { this.failed(ip); throw new AuthError(401, "Code stimmt nicht"); }
@@ -330,12 +335,14 @@ export class LocalAuth {
   async passkeyLogin(b: { id: string; clientDataJSON: string; authenticatorData: string; signature: string }, ua: string, ip = "?"): Promise<string> {
     const s = this.read(); if (!s) throw new AuthError(409, "Noch kein Passwort gesetzt");
     const pk = s.passkeys.find(p => p.id === b.id);
-    if (!pk) { this.failed(ip); throw new AuthError(401, "Dieser Passkey ist hier nicht eingetragen"); }
+    // Fehlschläge mit Passkeys zählen nur für die Adresse: sonst sperrte ein einzelner Client mit erfundenen IDs über die
+    // globale Grenze jeden aus, und erraten lässt sich mit einem Passkey ohnehin nichts
+    if (!pk) { this.fails.fail(ip, false); throw new AuthError(401, "Dieser Passkey ist hier nicht eingetragen"); }
     const cd = unb64u(b.clientDataJSON), ad = unb64u(b.authenticatorData);
     clientData(cd, "webauthn.get", this.takeChallenge(cd), this.origin);
     const { count } = authData(ad, this.rpId);
     const data = new Uint8Array(ad.length + 32); data.set(ad); data.set(sha256(cd), ad.length);
-    if (!(await verifySig(pk, data, unb64u(b.signature)))) { this.failed(ip); throw new AuthError(401, "Passkey-Signatur stimmt nicht"); }
+    if (!(await verifySig(pk, data, unb64u(b.signature)))) { this.fails.fail(ip, false); throw new AuthError(401, "Passkey-Signatur stimmt nicht"); }
     // Zähler: bei Passkeys meist 0; zählt das Gerät, muss er steigen (sonst wurde der Schlüssel kopiert)
     if ((count || pk.count) && count <= pk.count) throw new AuthError(401, "Passkey-Zähler stimmt nicht");
     pk.count = count; pk.used = this.now(); this.write(s);
