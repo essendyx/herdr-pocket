@@ -4,6 +4,16 @@ import { boot, calls, fake, lastQuery, tick, useWebServer } from "./helpers/web.
 
 useWebServer();
 
+// Wartet, bis das Element da ist (feste Pausen reichen auf langsamen CI-Runnern nicht)
+async function bis(d: any, sel: string, ms = 3000) {
+  const ende = Date.now() + ms;
+  while (!d.querySelector(sel)) {
+    if (Date.now() > ende) throw new Error("nicht erschienen: " + sel);
+    await new Promise(r => setTimeout(r, 10));
+  }
+  return d.querySelector(sel);
+}
+
 test("Kosten unter Aktivität: Zeitraum, Summe mit Vergleich, Balken je Tag antippbar, Projekte, Sitzungen öffnen", async () => {
   const w = await boot();
   const d = w.document;
@@ -51,12 +61,10 @@ test("Kosten auch in der rechten Spalte und über den Verbrauch eines Agents err
   (d.querySelector('#sideSeg [data-sideview="tl"]') as any).click();
   expect((d.getElementById("sideCosts") as any).hidden).toBe(true);
   (d.querySelector('.card[data-card="w1:p2"]') as any).click();
-  await new Promise(r => setTimeout(r, 60));
-  (d.querySelector("[data-usage]") as any).click();
-  (d.querySelector("#sheetHost [data-open-costs]") as any).click();
-  await new Promise(r => setTimeout(r, 60));
+  (await bis(d, "[data-usage]")).click();
+  (await bis(d, "#sheetHost [data-open-costs]")).click();
+  expect((await bis(d, "#p-main .chero b")).textContent).toBe("121 $");
   expect(d.querySelector("#sheetHost .sheet")).toBeNull();
-  expect(d.querySelector("#p-main .chero b")!.textContent).toBe("121 $");
   await w.happyDOM.abort(); w.close();
 });
 
