@@ -113,6 +113,9 @@ for o in '' herdr.example.com https://x/pfad 'https://a b' ftp://x; do check "OR
 ORIGIN=https://herdr.example.com
 for o in '' https://preview.example.com; do check "Vorschau-Adresse gültig [$o]" valid_preview "$o"; done
 for o in https://herdr.example.com https://x/pfad herdr; do check "Vorschau-Adresse ungültig [$o]" not valid_preview "$o"; done
+check "Vorschlag Vorschau-Host aus der Adresse der App" test "$(preview_suggest https://herdr.example.com)" = https://preview-herdr.example.com
+check "kein Vorschlag bei IP-Adresse" test -z "$(preview_suggest http://192.168.1.5:7683)"
+check "kein Vorschlag bei Namen ohne Punkt" test -z "$(preview_suggest http://herdr:7683)"
 check "json_str escapt" test "$(json_str 'a"b\c')" = '"a\"b\\c"'
 check "json_str lehnt Steuerzeichen ab" not json_str $'a\nb'
 check "Port gültig" valid_port 7683
@@ -276,6 +279,7 @@ inst --yes; c=$?
 check "eigener Tunnel-Container: Lauf endet mit 0" test $c = 0
 check "eigener Tunnel-Container: App glaubt cf-connecting-ip" grep -qx 'HERDR_APP_TRUST_CF_IP=1' "$D/app.env"
 check "ohne Vorschau-Adresse: keine eigene Vorschau" not grep -q 'HERDR_APP_PREVIEW_ORIGIN' "$D/app.env"
+check "ohne Vorschau-Adresse: Empfehlung mit Vorschlag" out "PREVIEW=https://preview-herdr.example.com"
 echo "PREVIEW=https://preview.example.com" >> "$S/install.conf"
 inst --yes; c=$?
 check "Vorschau-Adresse: Lauf endet mit 0" test $c = 0

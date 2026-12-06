@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { allowedHosts, hostOk, originOk, pageHeaders, stripOwnCookies, shareOk, LoginThrottle } from "../server/security.ts";
+import { allowedHosts, hostOk, originOk, pageHeaders, stripOwnCookies, shareOk, previewSiteOk, LoginThrottle } from "../server/security.ts";
 
 const req = (h: Record<string, string>) => new Request("http://x/", { headers: h });
 
@@ -110,4 +110,27 @@ test("CSP der App: Vorschau-Host als Frame erlaubt, nur wenn gesetzt", () => {
   // Die App fragt vorher /__herdr/ping am Vorschau-Host ab
   expect(pageHeaders("https://pv.example")["content-security-policy"]).toContain("connect-src 'self' https://pv.example;");
   expect(pageHeaders()["content-security-policy"]).toContain("connect-src 'self';");
+});
+
+test("previewSiteOk: fremde Seiten dürfen nicht in die Vorschau im Origin der App springen", () => {
+  const a = allowedHosts({ origin: "https://h.example", host: "127.0.0.1", port: 7683, extra: "" });
+  const ok = (h: Record<string, string>) => previewSiteOk(req(h), "https://h.example", a);
+  // Aus der App selbst und vom Browser selbst (Adresszeile, Lesezeichen)
+  expect(ok({ "sec-fetch-site": "same-origin" })).toBe(true);
+  expect(ok({ "sec-fetch-site": "none" })).toBe(true);
+  // Fremde Seite, auch eine Subdomain derselben Domain
+  expect(ok({ "sec-fetch-site": "cross-site" })).toBe(false);
+  expect(ok({ "sec-fetch-site": "same-site" })).toBe(false);
+  expect(ok({ "sec-fetch-site": "cross-site", origin: "https://h.example" })).toBe(false);
+  // Alte Browser ohne Sec-Fetch-Site: Origin bzw. Referer müssen passen, ganz ohne beides erlaubt
+  expect(ok({})).toBe(true);
+  expect(ok({ origin: "https://h.example" })).toBe(true);
+  expect(ok({ origin: "https://evil.example" })).toBe(false);
+  expect(ok({ referer: "https://h.example/preview/5173/" })).toBe(true);
+  expect(ok({ referer: "https://evil.example/x" })).toBe(false);
+  expect(ok({ referer: "kein url" })).toBe(false);
+  // Lokaler Betrieb ohne ORIGIN: erlaubte Hosts
+  const l = allowedHosts({ origin: "", host: "127.0.0.1", port: 7683, extra: "" });
+  expect(previewSiteOk(req({ referer: "http://localhost:7683/" }), "", l)).toBe(true);
+  expect(previewSiteOk(req({ referer: "http://evil.example/" }), "", l)).toBe(false);
 });

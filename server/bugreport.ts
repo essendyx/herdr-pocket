@@ -2,6 +2,7 @@
 // Weg 1: "gh issue create" mit dem angemeldeten GitHub-Konto dieses Rechners.
 // Weg 2 (Rückfall): vorausgefüllte Seite "Neues Issue", die der Browser öffnet.
 // Das Repo ist öffentlich: vor dem Senden wird alles Persönliche geschwärzt, und der Nutzer sieht vorher genau den Text.
+import { createHmac, timingSafeEqual } from "crypto";
 import type { Exec } from "./git.ts";
 
 export type Kind = "bug" | "idea";
@@ -13,8 +14,10 @@ export class ReportError extends Error { constructor(public status: number, msg:
 
 const ESC = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// Schlüssel, Tokens, Adressen und persönliche Pfade durch Platzhalter ersetzen
-export function redact(t: string, ctx: { home?: string; user?: string; host?: string } = {}): string {
+// Schlüssel, Tokens, Adressen und persönliche Pfade durch Platzhalter ersetzen.
+// hosts: weitere Hostnamen (Adresse der App, Vorschau-Host, Cloudflare-Team-Domain), names: Ordnernamen der Projekte
+export type RedactCtx = { home?: string; user?: string; host?: string; hosts?: string[]; names?: string[] };
+export function redact(t: string, ctx: RedactCtx = {}): string {
   let s = t;
   const rules: [RegExp, string][] = [
     [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "<privater-schlüssel>"],
@@ -44,6 +47,11 @@ export function redact(t: string, ctx: { home?: string; user?: string; host?: st
   s = s.replace(/\/home\/[^/\s]+/g, "/home/<user>").replace(/\/Users\/[^/\s]+/g, "/Users/<user>");
   if (ctx.user && ctx.user.length > 2) s = s.replace(new RegExp("\\b" + ESC(ctx.user) + "\\b", "gi"), "<user>");
   if (ctx.host && ctx.host.length > 2 && ctx.host !== "localhost") s = s.replace(new RegExp("\\b" + ESC(ctx.host) + "\\b", "gi"), "<host>");
+  // Längere zuerst: aus "preview-herdr.example.com" darf nicht "preview-<host>" werden, nur weil "herdr.example.com" auch drinsteht
+  const words = (list: string[] | undefined) => [...new Set((list || []).map(x => String(x || "").trim()).filter(x => x.length > 2 && x !== "localhost"))].sort((a, b) => b.length - a.length);
+  // Nur ganze Wörter (kein Buchstabe davor oder danach), aber auch in "name-agent-1" oder "preview-host"
+  for (const h of words(ctx.hosts)) s = s.replace(new RegExp("(?<![\\p{L}\\p{N}_])" + ESC(h) + "(?![\\p{L}\\p{N}_])", "giu"), "<host>");
+  for (const n of words(ctx.names)) s = s.replace(new RegExp("(?<![\\p{L}\\p{N}_])" + ESC(n) + "(?![\\p{L}\\p{N}_])", "giu"), "<projekt>");
   return s;
 }
 
@@ -67,7 +75,7 @@ export async function ghReady(exec: Exec, gh: string | null): Promise<string | n
   return r.code === 0 ? null : "gh ist nicht angemeldet";
 }
 
-export function prepare(r: Report, repo: string, ctx: Parameters<typeof redact>[1], ghWhy: string | null): Prepared {
+export function prepare(r: Report, repo: string, ctx: RedactCtx, ghWhy: string | null): Prepared {
   const title = redact(String(r.title || "").trim(), ctx).slice(0, 200);
   const text = String(r.text || "").trim();
   if (title.length < 4) throw new ReportError(400, "Bitte einen kurzen Titel angeben");
@@ -77,6 +85,21 @@ export function prepare(r: Report, repo: string, ctx: Parameters<typeof redact>[
   const body = issueBody({ title, kind, text: redact(text, ctx), diag: r.diag ? redact(r.diag, ctx).slice(-12_000) : undefined });
   const label = LABEL[kind];
   return ghWhy ? { repo, title, body, via: "web", why: ghWhy, label } : { repo, title, body, via: "gh", label };
+}
+
+// Vorschau und Absenden: gesendet wird genau der Text der Vorschau. Der Server versiegelt ihn (HMAC mit einem Schlüssel,
+// den nur er kennt), der Client schickt Text und Siegel zurück. So weicht nichts ab (Diagnose neu erzeugt, Uhrzeit,
+// Protokoll), und der Client kann keinen ungeschwärzten oder beliebigen Text unterschieben.
+type Sealed = { repo: string; title: string; body: string; label?: string };
+export function sealReport(key: Uint8Array, p: Sealed): string {
+  return createHmac("sha256", key).update(JSON.stringify([p.repo, p.title, p.body, p.label || ""])).digest("base64url");
+}
+export function unsealReport(key: Uint8Array, b: { title?: unknown; body?: unknown; sig?: unknown; kind?: unknown }, repo: string, ghWhy: string | null): Prepared {
+  if (typeof b.body !== "string" || typeof b.sig !== "string" || typeof b.title !== "string") throw new ReportError(400, "Bitte zuerst die Vorschau ansehen");
+  const p: Sealed = { repo, title: b.title, body: b.body, label: LABEL[kindOf(b.kind)] };
+  const want = Buffer.from(sealReport(key, p)), got = Buffer.from(b.sig);
+  if (want.length !== got.length || !timingSafeEqual(want, got)) throw new ReportError(409, "Die Meldung passt nicht zur Vorschau, bitte Vorschau neu laden");
+  return ghWhy ? { ...p, via: "web", why: ghWhy } : { ...p, via: "gh" };
 }
 
 export async function submit(exec: Exec, gh: string, p: Prepared): Promise<string> {

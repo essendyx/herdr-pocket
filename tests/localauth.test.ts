@@ -6,6 +6,7 @@ import { createHash } from "crypto";
 import { LocalAuth, base32, unbase32, totpCode, totpMatch, SESSION_COOKIE } from "../server/localauth.ts";
 
 const ORIGIN = "https://herdr.example.com";
+const PW = "ein langes passwort";
 const b64u = (b: Uint8Array | ArrayBuffer) => Buffer.from(b as any).toString("base64url");
 const sha = (b: Uint8Array | string) => new Uint8Array(createHash("sha256").update(b).digest());
 const req = (token = "") => new Request(ORIGIN + "/", { headers: token ? { cookie: "a=b; " + SESSION_COOKIE + "=" + token } : {} });
@@ -39,8 +40,8 @@ test("Anmeldung mit Passwort und TOTP: Ticket nach dem Passwort, Sitzung erst mi
   const { a, now, tick } = make();
   await a.setPassword("ein langes passwort");
   const { secret } = a.totpStart();
-  expect(() => a.totpConfirm("000000")).toThrow("Code stimmt nicht");
-  a.totpConfirm(totpCode(secret, Math.floor(now() / 30_000)));
+  await expect(a.totpConfirm("000000", req(), PW)).rejects.toThrow("Code stimmt nicht");
+  await a.totpConfirm(totpCode(secret, Math.floor(now() / 30_000)), req(), PW);
   tick(30_000);
   const r1 = await a.login("ein langes passwort", undefined, undefined, "Handy");
   expect(r1.token).toBeUndefined();
@@ -102,9 +103,9 @@ test("Passkey: einrichten, damit allein anmelden, Fremde und Wiederholungen abge
   const opt = a.registerOptions();
   expect(opt.rp.id).toBe("herdr.example.com");
   expect(opt.authenticatorSelection.userVerification).toBe("required");
-  expect(() => a.register({ id: d.id, ...d.create(opt.challenge, 1) })).toThrow("ohne Bestätigung");
+  await expect(a.register({ id: d.id, ...d.create(opt.challenge, 1), password: PW }, req())).rejects.toThrow("ohne Bestätigung");
   const opt2 = a.registerOptions();
-  a.register({ id: d.id, ...d.create(opt2.challenge), name: "Pixel" });
+  await a.register({ id: d.id, ...d.create(opt2.challenge), name: "Pixel", password: PW }, req());
   expect(a.status().passkeys.map(p => p.name)).toEqual(["Pixel"]);
 
   const c = a.challenge();
@@ -121,7 +122,7 @@ test("Passkey: einrichten, damit allein anmelden, Fremde und Wiederholungen abge
   // Zähler muss steigen, sobald das Gerät zählt
   await a.passkeyLogin({ id: d.id, ...(await d.get(a.challenge(), 5)) }, "");
   await expect(a.passkeyLogin({ id: d.id, ...(await d.get(a.challenge(), 5)) }, "")).rejects.toThrow("Zähler");
-  a.removePasskey(d.id);
+  await a.removePasskey(d.id, req(), PW);
   await expect(a.passkeyLogin({ id: d.id, ...(await d.get(a.challenge(), 9)) }, "")).rejects.toThrow("nicht eingetragen");
 });
 
@@ -137,7 +138,7 @@ test("Passkey-Anfragen ohne Anmeldung: eine Flut verdrängt die Challenge des Be
   const { a, tick } = make();
   await a.setPassword("ein langes passwort");
   const d = await device();
-  a.register({ id: d.id, ...d.create(a.registerOptions().challenge), name: "Pixel" });
+  await a.register({ id: d.id, ...d.create(a.registerOptions().challenge), name: "Pixel", password: PW }, req());
   const mine = a.challenge();
   for (let i = 0; i < 5000; i++) a.challenge();
   expect(a.openChallenges()).toBe(0);
@@ -180,9 +181,9 @@ test("Gegen Aussperren des Besitzers: bei aktiver Bremse geht Passwort mit Code 
   (a as any).blockedDelayMs = 0;
   await a.setPassword("ein langes passwort");
   const { secret } = a.totpStart();
-  a.totpConfirm(totpCode(secret, Math.floor(now() / 30_000)));
+  await a.totpConfirm(totpCode(secret, Math.floor(now() / 30_000)), req(), PW);
   const d = await device();
-  a.register({ id: d.id, ...d.create(a.registerOptions().challenge), name: "Pixel" });
+  await a.register({ id: d.id, ...d.create(a.registerOptions().challenge), name: "Pixel", password: PW }, req());
   for (let i = 0; i < 60; i++) { await a.login("falsch", undefined, undefined, "", "10.1.0." + i).catch(() => {}); tick(1000); }
   tick(31_000);
   // nur Passwort (Schritt 1): weiter gesperrt
@@ -203,7 +204,7 @@ async function blockedWithTotp(delay = 0) {
   (m.a as any).blockedDelayMs = delay;
   await m.a.setPassword("ein langes passwort");
   const { secret } = m.a.totpStart();
-  m.a.totpConfirm(totpCode(secret, Math.floor(m.now() / 30_000)));
+  await m.a.totpConfirm(totpCode(secret, Math.floor(m.now() / 30_000)), req(), PW);
   m.tick(31_000);
   for (let i = 0; i < 60; i++) { await m.a.login("falsch", undefined, undefined, "", "10.2.0." + i).catch(() => {}); }
   const code = () => totpCode(secret, Math.floor(m.now() / 30_000));
@@ -237,7 +238,7 @@ test("Bremse nach dem Passwort-Schritt: Ticket mit Code geht trotzdem", async ()
   (m.a as any).blockedDelayMs = 0;
   await m.a.setPassword("ein langes passwort");
   const { secret } = m.a.totpStart();
-  m.a.totpConfirm(totpCode(secret, Math.floor(m.now() / 30_000)));
+  await m.a.totpConfirm(totpCode(secret, Math.floor(m.now() / 30_000)), req(), PW);
   m.tick(31_000);
   const r1 = await m.a.login("ein langes passwort", undefined, undefined, "", "9.9.9.9");
   for (let i = 0; i < 60; i++) { await m.a.login("falsch", undefined, undefined, "", "10.3.0." + i).catch(() => {}); }
@@ -249,7 +250,7 @@ test("Derselbe Code in zwei parallelen Anmeldungen ergibt nur eine Sitzung", asy
   const m = make();
   await m.a.setPassword("ein langes passwort");
   const { secret } = m.a.totpStart();
-  m.a.totpConfirm(totpCode(secret, Math.floor(m.now() / 30_000)));
+  await m.a.totpConfirm(totpCode(secret, Math.floor(m.now() / 30_000)), req(), PW);
   m.tick(31_000);
   const c = totpCode(secret, Math.floor(m.now() / 30_000));
   const rs = await Promise.allSettled([m.a.login("ein langes passwort", c, undefined, "", "1.1.1.1"), m.a.login("ein langes passwort", c, undefined, "", "1.1.1.2")]);
@@ -272,6 +273,45 @@ test("Bremse: höchstens 10 gesperrte Versuche warten, weitere sofort abgelehnt 
   expect(rs.filter(s => s === 429).length).toBe(5);
   expect(rs.filter(s => s === 401).length).toBe(10);
 }, 60_000);
+
+test("Konto ändern nur mit aktuellem Passwort: Authenticator-App, Passkey hinzufügen und entfernen", async () => {
+  const { a, now } = make();
+  await a.setPassword(PW);
+  expect(a.status().password).toBe(true);
+  const token = (await a.login(PW, undefined, undefined, "Handy")).token!;
+  // Authenticator-App: ohne oder mit falschem Passwort abgelehnt, auch mit offener Sitzung
+  const { secret } = a.totpStart();
+  const code = () => totpCode(secret, Math.floor(now() / 30_000));
+  await expect(a.totpConfirm(code(), req(token), undefined)).rejects.toThrow("Passwort stimmt nicht");
+  await expect(a.totpConfirm(code(), req(token), "falsch!!!!")).rejects.toThrow("Passwort stimmt nicht");
+  expect(a.status().totp).toBe(false);
+  await a.totpConfirm(code(), req(token), PW);
+  expect(a.status().totp).toBe(true);
+  // Passkey hinzufügen
+  const d = await device();
+  await expect(a.register({ id: d.id, ...d.create(a.registerOptions().challenge), name: "Angreifer" }, req(token))).rejects.toThrow("Passwort stimmt nicht");
+  await expect(a.register({ id: d.id, ...d.create(a.registerOptions().challenge), name: "Angreifer", password: "falsch!!!!" }, req(token))).rejects.toThrow("Passwort stimmt nicht");
+  expect(a.status().passkeys).toEqual([]);
+  await a.register({ id: d.id, ...d.create(a.registerOptions().challenge), name: "Pixel", password: PW }, req(token));
+  // Passkey entfernen
+  await expect(a.removePasskey(d.id, req(token), "")).rejects.toThrow("Passwort stimmt nicht");
+  expect(a.status().passkeys.length).toBe(1);
+  await a.removePasskey(d.id, req(token), PW);
+  expect(a.status().passkeys).toEqual([]);
+});
+
+test("Konto ohne Passwort: Änderungen nur mit frischer Anmeldung (höchstens 5 Minuten alt)", async () => {
+  const { a, tick } = make();
+  expect(a.status().password).toBe(false);
+  const token = (a as any).newSession("Handy");
+  await a.reauth(req(token), undefined);
+  tick(4 * 60_000);
+  await a.reauth(req(token), undefined);
+  tick(2 * 60_000);
+  await expect(a.reauth(req(token), undefined)).rejects.toThrow("Bitte ab- und wieder anmelden");
+  await expect(a.reauth(req(), undefined)).rejects.toThrow("Bitte ab- und wieder anmelden");
+  await expect(a.reauth(req("falsch"), undefined)).rejects.toThrow("Bitte ab- und wieder anmelden");
+});
 
 // Parallele Anfragen: Ohne Vorab-Belegung kämen alle durch die Prüfung, bevor die erste nach dem await als
 // Fehlversuch zählt (50 statt 10 Versuche)

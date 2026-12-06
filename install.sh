@@ -108,6 +108,39 @@ valid_preview() {
   local a=${ORIGIN#*://} b=${1#*://}
   [ "${a%%:*}" != "${b%%:*}" ]
 }
+# Vorschlag für den eigenen Vorschau-Host: "preview-" vor den Hostnamen der App (eine Ebene, passt zum Zertifikat
+# von Cloudflare für *.domain). Bei einer IP-Adresse oder einem Namen ohne Punkt gibt es keinen sinnvollen Vorschlag.
+preview_suggest() {
+  local h=${1#*://}; h=${h%%:*}
+  [[ "$h" =~ ^[0-9.]+$ ]] && return 0
+  case "$h" in *.*) printf 'https://preview-%s' "$h" ;; esac
+}
+# Eigener Vorschau-Host bei Fernzugriff: stark empfohlen, nicht erzwungen. Ohne ihn laufen Dev-Server im Origin der App,
+# ihr JavaScript hätte also dieselben Rechte wie die App (die App sperrt nur Sprünge von fremden Seiten dorthin).
+ask_preview() {
+  local q="Eigene Adresse für die Vorschau von Dev-Servern" err="Die Vorschau braucht eine eigene Adresse der Form https://name, nicht die der App" sug
+  sug=$(preview_suggest "$ORIGIN")
+  if [ $YES = 1 ]; then
+    ask_valid PREVIEW valid_preview "$err" "$q" ""
+    [ -z "$PREVIEW" ] && warn "Ohne eigenen Vorschau-Host laufen Dev-Server im Origin der App. Empfohlen: PREVIEW=${sug:-https://preview-name.example.com} in $CONF"
+    return 0
+  fi
+  echo "   Vorschau der Dev-Server (stark empfohlen bei Zugriff von unterwegs): Ohne eigenen Hostnamen läuft die Seite"
+  echo "   eines Dev-Servers im selben Origin wie die App. Ihr JavaScript (auch aus npm-Paketen oder von einem Agent"
+  echo "   geschrieben) könnte dann die App bedienen. Mit eigenem Hostnamen ist sie davon getrennt."
+  echo "   Dafür braucht es einen zweiten Hostnamen mit demselben Ziel wie die App${sug:+, z. B. $sug}."
+  if [ -z "${PREVIEW:-}" ]; then
+    local PV_SETUP=""
+    yesno PV_SETUP "Eigenen Vorschau-Host einrichten" j
+    if ! on PV_SETUP; then
+      warn "Vorschau läuft unter der App. Später einrichten: install.sh erneut starten"
+      PREVIEW=""; return 0
+    fi
+  fi
+  ask_valid PREVIEW valid_preview "$err" "$q (leer = unter der App)" "$sug"
+  [ -z "$PREVIEW" ] && warn "Vorschau läuft unter der App. Später einrichten: install.sh erneut starten"
+  return 0
+}
 valid_host() {
   if [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     local IFS=. o; for o in $1; do [ "$((10#$o))" -le 255 ] || return 1; done; return 0
@@ -442,14 +475,18 @@ in_home() { local p=${1/#\~/$PH}; case "$p" in "$PH"|"$PH"/*) return 0 ;; esac; 
 ask_valid PROJECTS in_home "Der Projektordner muss im Heimatordner $PH liegen (nur der ist im Container sichtbar)" "Ordner mit deinen Projekten (je Projekt ein Unterordner, ~ erlaubt)" "~/src"
 ask_valid PORT valid_port "Port muss eine Zahl von 1 bis 65535 sein" "Port der App" 7683
 case "$ACCESS" in
-  lokal) HOST=127.0.0.1; ORIGIN="http://127.0.0.1:$PORT" ;;
+  lokal)
+    HOST=127.0.0.1; ORIGIN="http://127.0.0.1:$PORT"
+    echo "   Hinweis: Die Vorschau der Dev-Server läuft lokal unter der App. Für Zugriff von unterwegs (cloudflare, vpn)"
+    echo "   empfiehlt der Assistent dann einen eigenen Vorschau-Host."
+    ;;
   vpn)
     ask_valid HOST valid_host "Keine gültige IPv4-Adresse und kein Rechnername" "Adresse, an die die App bindet (VPN- oder LAN-Adresse dieses Rechners)" "$(hostname -I 2>/dev/null | awk '{print $1}')"
     ask_valid ORIGIN valid_origin "Die Adresse muss die Form http://name:port oder https://name haben, ohne Pfad" "Adresse, die im Browser steht (z. B. http://$HOST:$PORT oder https://name.tailnet.ts.net)" "http://$HOST:$PORT"
     echo "   Anmeldung: passwort = eigenes Passwort plus Authenticator-App oder Passkey, keine = jeder im Netz kommt rein"
     [ -z "${LOGIN:-}" ] && { [ -f "$CONF" ] && LOGIN=keine || LOGIN=passwort; }
     choose LOGIN "Anmeldung" passwort keine
-    ask_valid PREVIEW valid_preview "Die Vorschau braucht eine eigene Adresse der Form https://name, nicht die der App" "Eigene Adresse für die Vorschau von Dev-Servern (empfohlen, z. B. https://preview-herdr.example.com; leer = unter der App)" ""
+    ask_preview
     ;;
   cloudflare)
     ask_valid HOST valid_host "Keine gültige IPv4-Adresse und kein Rechnername" "Adresse, an die die App bindet (cloudflared muss sie erreichen)" 127.0.0.1
@@ -457,7 +494,7 @@ case "$ACCESS" in
     echo "   Anmeldung: passwort = eigenes Passwort plus Authenticator-App oder Passkey, access = Cloudflare Access (Zero Trust)"
     [ -z "${LOGIN:-}" ] && { { [ -f "$CONF" ] || [ -n "${CF_TEAM:-}" ]; } && LOGIN=access || LOGIN=passwort; }
     choose LOGIN "Anmeldung" passwort access
-    ask_valid PREVIEW valid_preview "Die Vorschau braucht eine eigene Adresse der Form https://name, nicht die der App" "Eigene Adresse für die Vorschau von Dev-Servern (empfohlen, z. B. https://preview-herdr.example.com; leer = unter der App)" ""
+    ask_preview
     if [ "$LOGIN" = access ]; then
       ask CF_TEAM "Cloudflare-Access-Team, z. B. meinteam.cloudflareaccess.com" ""
       ask CF_EMAIL "Erlaubte E-Mail-Adresse(n), mehrere mit Komma" ""

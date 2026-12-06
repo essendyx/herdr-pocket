@@ -113,7 +113,16 @@
     if (t.dataset.deny) { e.stopPropagation(); answer(t.dataset.deny, "esc", t.dataset.hash); return; }
     if (t.dataset.cfgfor) { e.stopPropagation(); openCfg(t.dataset.cfgfor); return; }
     if (t.id === "banner") { t.classList.remove("show"); if (t.dataset.pane) openAgent(t.dataset.pane); return; }
-    if (t.dataset.act != null) { const f = H.pending[+t.dataset.act]; closeSheet(); if (f) f(); return; }
+    if (t.dataset.act != null) {
+      const f = H.pending[+t.dataset.act], inp = $("#sheetIn"), v = inp ? inp.value : undefined;
+      // Abtippen zur Bestätigung: falscher Wert, Dialog bleibt offen
+      if (t.dataset.match != null && String(v || "").trim() !== t.dataset.match) {
+        const er = $("#sheetInErr"); if (er) er.textContent = H.sheetMismatch || T("Eingabe stimmt nicht");
+        if (inp) inp.focus();
+        return;
+      }
+      closeSheet(); if (f) f(v); return;
+    }
     if (t.id === "undoBtn") { $("#undo").hidden = true; if (H.undoFn) H.undoFn(); H.undoFn = null; return; }
     if (t.dataset.pinAgent || t.dataset.pinSession) {
       e.stopPropagation();

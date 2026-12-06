@@ -18,7 +18,8 @@ test("Fehler melden: Formular, Vorschau mit dem gesendeten Text, dann melden", a
   expect(d.querySelector("[data-report-send]")!.textContent).toBe("Jetzt melden");
   (d.querySelector("[data-report-send]") as any).click();
   await new Promise(r => setTimeout(r, 50));
-  expect(calls.some(c => c.p === "/api/report" && c.m === "POST")).toBe(true);
+  // Absenden schickt genau den Text der Vorschau samt Siegel, nichts neu erzeugt
+  expect(calls.find(c => c.p === "/api/report" && c.m === "POST")!.body).toEqual({ title: "Titel", body: "Text\n<details><summary>Diagnose</summary>", sig: "siegel" });
   expect(d.querySelector(".report")).toBeNull();
   await w.happyDOM.abort(); w.close();
 });

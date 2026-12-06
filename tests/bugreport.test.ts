@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { redact, prepare, newIssueUrl, submit, ghReady } from "../server/bugreport.ts";
+import { redact, prepare, newIssueUrl, submit, ghReady, sealReport, unsealReport } from "../server/bugreport.ts";
 
 const ctx = { home: "/home/max", user: "max", host: "werkbank" };
 
@@ -87,4 +87,41 @@ test("gh: Label mitgeben, ohne Rechte dafür ohne Label erneut anlegen", async (
   const url = await submit(exec as any, "gh", { repo: "o/r", title: "T", body: "B", via: "gh", label: "enhancement" });
   expect(url).toBe("https://github.com/o/r/issues/8");
   expect(calls.map(c => c.includes("--label"))).toEqual([true, false]);
+});
+
+test("Schwärzen: Hostnamen der App, des Vorschau-Hosts und von Cloudflare Access, Ordnernamen der Projekte", () => {
+  const c = { ...ctx, hosts: ["herdr.example.com", "preview-herdr.example.com", "meinteam.cloudflareaccess.com", ""], names: ["kundenportal", "geheim-projekt", "ab"] };
+  const r = redact("App https://herdr.example.com/x, Vorschau preview-herdr.example.com, Login meinteam.cloudflareaccess.com, Ordner ~/src/kundenportal und geheim-projekt-2, ab und zu", c);
+  for (const bad of ["herdr.example.com", "meinteam", "kundenportal", "geheim-projekt"]) expect(r).not.toContain(bad);
+  expect(r).toContain("https://<host>/x");
+  expect(r).toContain("Vorschau <host>");
+  expect(r).toContain("~/src/<projekt>");
+  // kurze Namen bleiben (sonst wäre jedes "ab" weg)
+  expect(r).toContain("ab und zu");
+  expect(r).toContain("<projekt>-2");
+});
+
+test("Siegel: Absenden nur mit genau dem Text der Vorschau, nichts Untergeschobenes", () => {
+  const key = new Uint8Array(32).fill(7);
+  const p = prepare({ title: "Geht nicht", text: "Beschreibung hier, Pfad /home/max/x" }, "o/r", ctx, null);
+  const sig = sealReport(key, p);
+  // Unverändert: genau dieser Text, Weg nach dem aktuellen Stand von gh
+  expect(unsealReport(key, { title: p.title, body: p.body, sig }, "o/r", null)).toEqual({ repo: "o/r", title: p.title, body: p.body, label: "bug", via: "gh" });
+  expect(unsealReport(key, { title: p.title, body: p.body, sig }, "o/r", "gh ist nicht angemeldet")).toMatchObject({ via: "web", body: p.body });
+  // Text, Titel, Art oder Repo geändert, anderer Schlüssel, fehlendes Siegel: abgelehnt
+  const bad = (b: any, repo = "o/r", k = key) => { try { unsealReport(k, b, repo, null); return 0; } catch (e: any) { return e.status; } };
+  expect(bad({ title: p.title, body: p.body + "\nPfad /home/max/geheim", sig })).toBe(409);
+  expect(bad({ title: "Anders", body: p.body, sig })).toBe(409);
+  expect(bad({ title: p.title, body: p.body, sig, kind: "idea" })).toBe(409);
+  expect(bad({ title: p.title, body: p.body, sig }, "x/y")).toBe(409);
+  expect(bad({ title: p.title, body: p.body, sig }, "o/r", new Uint8Array(32))).toBe(409);
+  expect(bad({ title: p.title, body: p.body })).toBe(400);
+  expect(bad({ title: p.title, text: "neu erzeugen" })).toBe(400);
+});
+
+test("main.ts: Absenden nimmt den versiegelten Text der Vorschau, die Vorschau schwärzt mit Hosts und Projektnamen", async () => {
+  const src = await Bun.file(new URL("../server/main.ts", import.meta.url)).text();
+  expect(src).toContain("unsealReport(REPORT_KEY, b, await reportRepo(), await ghReady(exec, gh))");
+  expect(src).toContain("prepare({ title: String(b.title || \"\"), text: String(b.text || \"\"), diag, kind: kindOf(b.kind) }, await reportRepo(), redactCtx()");
+  expect(src).toMatch(/hosts: \[hostOf\(ORIGIN\), hostOf\(PREVIEW_ORIGIN\), CFG\.auth\.kind === "cloudflare"/);
 });
