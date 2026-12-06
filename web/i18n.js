@@ -65,6 +65,32 @@
   try { clock = localStorage.getItem(CKEY) || ""; } catch (_) {}
   if (clock !== "12" && clock !== "24") clock = "";
   const dtloc = () => loc() + (clock === "12" ? "-u-hc-h12" : clock === "24" ? "-u-hc-h23" : "");
+  // Datumsformat je Gerät: Reihenfolge und Trenner der Zahlen (Tag, Monat, Jahr); leer heißt wie die Sprache.
+  // Nur Daten mit Monat als Zahl ändern sich, ausgeschriebene Monate ("6. Dez.") und Wochentage bleiben, wie die Sprache sie setzt.
+  const DKEY = "herdr-datefmt";
+  const DFMT = { "dmy.": ["dmy", "."], "dmy/": ["dmy", "/"], "mdy/": ["mdy", "/"], "ymd-": ["ymd", "-"] };
+  let datefmt = "";
+  try { datefmt = localStorage.getItem(DKEY) || ""; } catch (_) {}
+  if (!DFMT[datefmt]) datefmt = "";
+  const FIELDS = ["weekday", "year", "month", "day", "hour", "minute", "second"];
+  const dtf = {};
+  // fmt(d, o, mitZeit): wie toLocaleString bzw. toLocaleDateString mit dtlocale(), aber mit dem gewählten Datumsformat
+  function fmt(d, o, withTime) {
+    o = o || {};
+    if (!FIELDS.some(k => o[k])) o = { ...o, year: "numeric", month: "numeric", day: "numeric", ...(withTime ? { hour: "numeric", minute: "2-digit", second: "2-digit" } : {}) };
+    const k = JSON.stringify(o);
+    if (!dtf[k]) try { dtf[k] = new Intl.DateTimeFormat(dtloc(), o); } catch (_) { dtf[k] = new Intl.DateTimeFormat(loc(), o); }
+    d = d instanceof Date ? d : new Date(d);
+    if (!datefmt || !(o.month === "numeric" || o.month === "2-digit") || !o.day) return dtf[k].format(d);
+    const parts = dtf[k].formatToParts(d), idx = parts.map((p, i) => (p.type === "day" || p.type === "month" || p.type === "year" ? i : -1)).filter(i => i >= 0);
+    if (!idx.length) return dtf[k].format(d);
+    const [order, sep] = DFMT[datefmt], two = n => String(n).padStart(2, "0");
+    const v = { d: two(d.getDate()), m: two(d.getMonth() + 1), y: String(d.getFullYear()) };
+    const ds = order.split("").filter(c => c !== "y" || o.year).map(c => v[c]).join(sep) + (sep === "." && !o.year ? "." : "");
+    const a = idx[0], b = idx[idx.length - 1];
+    // Ein Punkt direkt hinter dem Datum gehört zum deutschen Format ("06.12."), der neue Text bringt seinen eigenen mit
+    return parts.slice(0, a).map(p => p.value).join("") + ds + parts.slice(b + 1).map(p => p.value).join("").replace(/^\./, "");
+  }
   const nf = {};
   function num(x, opts) {
     const k = JSON.stringify(opts || {});
@@ -138,6 +164,8 @@
   }
 
   function set(l) { try { localStorage.setItem(KEY, l === "de" ? "de" : "en"); } catch (_) {} location.reload(); }
+  function setDateFmt(f) { try { if (DFMT[f]) localStorage.setItem(DKEY, f); else localStorage.removeItem(DKEY); } catch (_) {} location.reload(); }
   function setClock(c) { try { if (c === "12" || c === "24") localStorage.setItem(CKEY, c); else localStorage.removeItem(CKEY); } catch (_) {} location.reload(); }
-  window.I18N = { t, tr, pl, num, apply, set, setClock, get lang() { return lang; }, get clock() { return clock; }, locale: loc, dtlocale: dtloc };
+  window.I18N = { t, tr, pl, num, apply, set, setClock, setDateFmt, get lang() { return lang; }, get clock() { return clock; }, get datefmt() { return datefmt; }, locale: loc, dtlocale: dtloc,
+    date: (d, o) => fmt(d, o, false), dt: (d, o) => fmt(d, o, true) };
 })();

@@ -380,6 +380,10 @@
       if (t.dataset.clock !== I18N.clock) I18N.setClock(t.dataset.clock);
       return;
     }
+    if (t.dataset.datefmt !== undefined && t.closest(".set")) {
+      if (t.dataset.datefmt !== I18N.datefmt) I18N.setDateFmt(t.dataset.datefmt);
+      return;
+    }
     if (t.dataset.themeSet) {
       THEME.set(t.dataset.themeSet);
       t.parentNode.querySelectorAll("[data-theme-set]").forEach(b => b.setAttribute("aria-pressed", String(b === t)));

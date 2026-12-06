@@ -57,7 +57,7 @@
     return I18N.num(n / 1024 / 1024, { maximumFractionDigits: 1 }) + " MB";
   }
   // Änderungszeit: kürzlich relativ, sonst Datum
-  const when = ms => (Date.now() - ms < 2 * 86400_000 ? U().ago(ms) : new Date(ms).toLocaleDateString(I18N.dtlocale(), { day: "numeric", month: "short", year: new Date(ms).getFullYear() === new Date().getFullYear() ? undefined : "numeric" }));
+  const when = ms => (Date.now() - ms < 2 * 86400_000 ? U().ago(ms) : I18N.date(new Date(ms), { day: "numeric", month: "short", year: new Date(ms).getFullYear() === new Date().getFullYear() ? undefined : "numeric" }));
   const wrapPref = () => { try { const v = localStorage.getItem("herdr-fwrap"); if (v) return v === "1"; } catch (_) {} return coarse(); };
 
   // Ungespeicherte Fassung im Browser, Schlüssel aus Ordner und Pfad (die Fenster-ID eines Agents wechselt beim Neustart)
