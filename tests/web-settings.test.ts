@@ -1,9 +1,51 @@
 // Web-Oberfläche: Einstellungen. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
 import { join } from "path";
-import { boot, calls, FakeWS, FEAT, key, openSettings, SEC, STATE, tick, useWebServer, voice, WEB } from "./helpers/web.ts";
+import { boot, calls, fake, FakeWS, FEAT, key, openSettings, SEC, STATE, tick, useWebServer, voice, WEB } from "./helpers/web.ts";
 
 useWebServer();
+
+test("Hintergrund-KI: Felder der eigenen API nur bei Eigene API, sonst ein Hinweis; Überschrift auf Englisch", async () => {
+  fake.AI_SET = { provider: "claude", effective: "claude", jobs: true, baseUrl: "http://192.168.30.55:11434/v1", model: "qwen3.5:9b", hasKey: true };
+  try {
+    const w = await openSettings();
+    const d = w.document;
+    const g = () => d.getElementById("aiGroup")!;
+    // Claude gewählt: keine Felder, kein Speichern, kein Schlüssel löschen, aber der Hinweis auf die gespeicherte API
+    expect(g().querySelector("#aiBase")).toBeNull();
+    expect(g().querySelector("[data-ai-save]")).toBeNull();
+    expect(g().querySelector("[data-ai-clear]")).toBeNull();
+    expect(g().querySelector(".hint")!.textContent).toBe("Eigene API gespeichert, gerade nicht in Gebrauch: qwen3.5:9b auf 192.168.30.55:11434");
+    expect([...g().querySelectorAll("[data-ai-prov]")].map((b: any) => b.textContent)).toContain("opencode");
+    // Eigene API wählen: Felder mit den gespeicherten Werten, Adresse bleibt beim Speichern erhalten
+    (g().querySelector('[data-ai-prov="openai"]') as any).click();
+    await new Promise(r => setTimeout(r, 50));
+    expect((g().querySelector("#aiBase") as any).value).toBe("http://192.168.30.55:11434/v1");
+    expect(g().querySelector("[data-ai-clear]")).not.toBeNull();
+    expect(g().querySelector(".hint")).toBeNull();
+    // Zurück zu Claude: Adresse und Modell bleiben gespeichert, Felder verschwinden wieder
+    (g().querySelector('[data-ai-prov="claude"]') as any).click();
+    await new Promise(r => setTimeout(r, 50));
+    expect(fake.AI_SET).toMatchObject({ provider: "claude", baseUrl: "http://192.168.30.55:11434/v1", model: "qwen3.5:9b" });
+    expect(g().querySelector("#aiBase")).toBeNull();
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.AI_SET = null; }
+});
+
+test("Hintergrund-KI auf Englisch: Überschrift und Hinweis übersetzt", async () => {
+  fake.AI_SET = { provider: "auto", effective: "openai", jobs: false, baseUrl: "http://192.168.30.55:11434/v1", model: "qwen3.5:9b", hasKey: false };
+  fake.LANG = "en";
+  try {
+    const w = await openSettings();
+    const d = w.document;
+    await new Promise(r => setTimeout(r, 50));
+    const blk = d.getElementById("aiGroup")!.closest(".sblock")!;
+    expect(blk.querySelector(".gh")!.textContent).toBe("Background AI");
+    // Automatisch mit eigener API in Gebrauch: kein "nicht in Gebrauch"
+    expect(blk.querySelector(".hint")!.textContent).toBe("Custom API: qwen3.5:9b at 192.168.30.55:11434");
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.AI_SET = null; fake.LANG = "de"; }
+});
 
 test("Einstellungen in Bereichen: Übersicht am Handy, Bereich öffnen und zurück, Suche über alle Bereiche", async () => {
   const w = await boot(w => { try { w.sessionStorage.removeItem("herdr-setsec"); } catch (_) {} });

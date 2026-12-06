@@ -63,6 +63,7 @@ function startServer() {
       if (u.pathname === "/api/update/failed/dismiss") return J({ ...fake.UPD, failed: undefined });
       if (u.pathname === "/api/app-icon") return J(req.method === "POST" ? { letter: body.letter, v: "neu1" } : { letter: fake.ICON.letter, v: fake.ICON.v });
       if (u.pathname === "/api/codex/models") return J(CODEX_MODELS);
+      if (u.pathname === "/api/settings/ai" && fake.AI_SET) { if (req.method === "PUT") fake.AI_SET = { ...fake.AI_SET, ...body, effective: body.provider }; return J(fake.AI_SET); }
       if (u.pathname === "/api/models") return J({ ai: null, engines: [claudeCatalog(),
         { engine: "codex", name: "Codex", hint: "", model: CODEX_MODELS.model, models: CODEX_MODELS.models.map(m => ({ id: m.slug, name: m.name, desc: m.desc, efforts: m.efforts, effort: m.effort })) },
         { engine: "opencode", name: "opencode", hint: "", model: "litellm/qwen", models: [{ id: "litellm/qwen", name: "Qwen lokal", desc: "litellm", efforts: [], effort: null }, { id: "ollama/llama", name: "Llama", desc: "ollama", efforts: [], effort: null }] }] });
@@ -293,6 +294,8 @@ export async function until<T>(fn: () => T, ms = 3000): Promise<NonNullable<T>> 
   }
 }
 fake.LANG = "de";
+// Hintergrund-KI für einzelne Tests (null: Antwort wie bisher)
+fake.AI_SET = null;
 fake.noProjects = false;
 fake.PROJ = null;
 // Skripte mit defer aus index.html nach api.js, in ihrer Reihenfolge (so fehlt kein neuer Teil)

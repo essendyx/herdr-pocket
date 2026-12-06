@@ -42,7 +42,7 @@ test("Eingabefeld optimieren: Opus vorausgewählt, Modell gemerkt, Text ersetzt,
   const sel = d.querySelector("[data-optmodel]") as any;
   expect(sel.value).toBe("");
   // alle eingerichteten KIs mit ihren Modellen, nach KI gruppiert
-  expect([...sel.querySelectorAll("optgroup")].map((g: any) => g.label)).toEqual(["Claude Code", "Codex", "Lokale KI (opencode)"]);
+  expect([...sel.querySelectorAll("optgroup")].map((g: any) => g.label)).toEqual(["Claude Code", "Codex", "opencode"]);
   sel.value = "claude|haiku"; sel.dispatchEvent(new w.Event("change", { bubbles: true }));
   const ta = d.getElementById("msg") as any;
   ta.value = "mach login [Bild 1]"; ta.dispatchEvent(new w.Event("input", { bubbles: true }));
