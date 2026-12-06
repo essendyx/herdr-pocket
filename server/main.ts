@@ -341,7 +341,7 @@ const dropWt = (dir: string) => { for (let i = wts.length - 1; i >= 0; i--) if (
 poller.projectOf = a => { const e = ownerOf(wts, canon(a.home || a.cwd)); return e ? { main: e.main, branch: e.branch } : null; };
 const actions = new Actions(undefined as any, () => poller.snapshot);
 let settings: Settings = { ...DEFAULT_SETTINGS, ...readJson<Partial<Settings>>("settings.json", {}) };
-actions.beforeClaude = () => { prepareClaude(homedir(), PROJECTS_ROOT); };
+actions.beforeClaude = () => { prepareClaude(homedir(), PROJECTS_ROOT, !!settings.autoTrust); };
 // Ein Modellkatalog für alle Stellen, an denen ein Modell gewählt wird (models.ts)
 // Abo-Verbrauch je Agent-Art (Senden nach dem Zurücksetzen, Warnung bei 80 und 95 Prozent)
 const USAGE_SRC = { claude: () => usageView(readJson("usage.json", null)), codex: () => (FEATURES.kinds || []).includes("codex") ? codexUsage() : null };
