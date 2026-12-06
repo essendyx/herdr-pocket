@@ -21,13 +21,15 @@ test("Schwärzen: Schlüssel, Tokens, Adressen, Pfade, Nutzer und Rechner", () =
 });
 
 test("Schwärzen: Variablen mit Präfix und Telegram-Token in Adressen", () => {
+  // Erfundenes Token, zur Laufzeit zusammengesetzt: im Quelltext hielte es der Secret-Scan von GitHub für echt
+  const TG = ["AAHdqTcvCH1v", "GWJxfSeofSAs", "0K5PALDsaw"].join("");
   const t = [
     "CLOUDFLARE_API_TOKEN=abcdef1234567890xyz", "DB_PASSWORD=hunter2secret", "HERDR_APP_AI_KEY=sk-abc123456789",
     "export my_secret: 'geheimwert99'",
-    "https://api.telegram.org/bot123456789:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw/sendMessage",
+    "https://api.telegram.org/bot123456789:" + TG + "/sendMessage",
   ].join("\n");
   const r = redact(t, ctx);
-  for (const bad of ["abcdef1234567890xyz", "hunter2secret", "sk-abc123456789", "geheimwert99", "AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"])
+  for (const bad of ["abcdef1234567890xyz", "hunter2secret", "sk-abc123456789", "geheimwert99", TG])
     expect(r).not.toContain(bad);
   expect(r).toContain("CLOUDFLARE_API_TOKEN=<geheim>");
   expect(r).toContain("DB_PASSWORD=<geheim>");
