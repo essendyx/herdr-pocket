@@ -67,15 +67,23 @@ function compactText(s: string): string {
 }
 // Antwortknöpfe: Claude hängt an Rückfragen einen Block ```antworten [{"label","text"}, …]``` an (Vorgabe in der globalen
 // CLAUDE.md). Gültige Blöcke verschwinden aus dem Text und werden zu opts; ungültige bleiben sichtbar stehen.
+// Der Knopf zeigt nur das Label, gesendet wird text. Ein Agent unter Prompt Injection könnte hinter "Ja" einen Befehl
+// verstecken: "!" führt in Claude Code und opencode sofort einen Shell-Befehl aus, "/" startet Befehle der Agents,
+// "#" schreibt in Claude Code ins Gedächtnis. Solche Einträge fallen weg, ebenso Steuerzeichen (Escape-Folgen im Terminal).
 const ANSWERS_RE = /\n*```antworten[ \t]*\n([\s\S]*?)\n?```[ \t]*(?=\n|$)/g;
+const CTRL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
+const answerText = (t: string): string | null => {
+  const v = t.replace(/\r\n?/g, "\n").replace(CTRL, "").trim().slice(0, 2000);
+  return v && !/^[!/#]/.test(v) ? v : null;
+};
 export function splitAnswers(text: string): { v: string; opts?: Answer[] } {
   let opts: Answer[] | undefined;
   const v = text.replace(ANSWERS_RE, (m, body) => {
     try {
       const j = JSON.parse(body);
       if (!Array.isArray(j) || !j.length) return m;
-      const ok = j.filter((x: any) => x && typeof x.label === "string" && x.label.trim() && typeof x.text === "string" && x.text.trim())
-        .slice(0, 6).map((x: any) => ({ label: x.label.trim().slice(0, 40), text: x.text.trim() }));
+      const ok = j.filter((x: any) => x && typeof x.label === "string" && x.label.replace(CTRL, "").trim() && typeof x.text === "string" && answerText(x.text))
+        .slice(0, 6).map((x: any) => ({ label: x.label.replace(CTRL, "").trim().slice(0, 40), text: answerText(x.text)! }));
       if (!ok.length) return m;
       opts = ok;
       return "";
