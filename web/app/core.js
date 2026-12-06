@@ -68,12 +68,12 @@
   function markRunSent(line) { const f = feeds[state.agent]; if (f) (f.runsent = f.runsent || {})[line] = Date.now(); }
   function sentLabel(ts) {
     const d = new Date(ts), hm = d.toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" });
-    return T("✓ Gesendet {zeit}", { zeit: new Date().toDateString() === d.toDateString() ? hm : d.toLocaleDateString(I18N.dtlocale(), { day: "2-digit", month: "2-digit" }) + " " + hm });
+    return T("✓ Gesendet {zeit}", { zeit: new Date().toDateString() === d.toDateString() ? hm : I18N.date(d, { day: "2-digit", month: "2-digit" }) + " " + hm });
   }
   function runBtnHTML(line) {
     const ts = runSentAt(line);
     return ts
-      ? '<button type="button" class="btn sent" data-runline="' + esc(line) + '" data-sent="1" title="' + esc(T("Gesendet am {zeit}, nochmal senden mit zweitem Tippen", { zeit: new Date(ts).toLocaleString(I18N.dtlocale()) })) + '">' + esc(sentLabel(ts)) + '</button>'
+      ? '<button type="button" class="btn sent" data-runline="' + esc(line) + '" data-sent="1" title="' + esc(T("Gesendet am {zeit}, nochmal senden mit zweitem Tippen", { zeit: I18N.dt(new Date(ts)) })) + '">' + esc(sentLabel(ts)) + '</button>'
       : '<button type="button" class="btn primary" data-runline="' + esc(line) + '">Senden</button>';
   }
   // Antworttext mit Codeblöcken (```): eigener Kasten mit Kopieren; eine einzelne "!"-Zeile bekommt einen Senden-Knopf

@@ -286,7 +286,7 @@
     else { state.actView = "costs"; setTab("activity"); }
     loadCosts();
   }
-  const dShort = k => new Date(k + "T12:00:00").toLocaleDateString(I18N.dtlocale(), { weekday: "short", day: "numeric", month: "numeric" });
+  const dShort = k => I18N.date(new Date(k + "T12:00:00"), { weekday: "short", day: "numeric", month: "numeric" });
   function costsHTML() {
     let h = '<div class="costs"><div class="segw crange">' + [7, 30, 90].map(d => '<button type="button" data-cdays="' + d + '" aria-pressed="' + (costDays === d) + '">' + d + ' Tage</button>').join("") + '</div>';
     const c = costs;

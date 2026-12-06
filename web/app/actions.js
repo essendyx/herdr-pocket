@@ -60,7 +60,7 @@
   // Zeitpunkt kurz: heute nur die Uhrzeit, sonst mit Wochentag
   function whenShort(ms) {
     const d = new Date(ms), hm = d.toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" });
-    return d.toDateString() === new Date().toDateString() ? hm : d.toLocaleDateString(I18N.dtlocale(), { weekday: "short" }) + " " + hm;
+    return d.toDateString() === new Date().toDateString() ? hm : I18N.date(d, { weekday: "short" }) + " " + hm;
   }
   // Später senden: langes Drücken (oder Kontextmenü) am Senden-Knopf. Nach dem Zurücksetzen eines Limits nur bei
   // Claude-Agents (die Abo-Anzeige ist die von Claude), eine feste Uhrzeit bei jedem Agent.
