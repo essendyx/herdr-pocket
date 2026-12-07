@@ -3,10 +3,9 @@ import { tr, type Lang } from "./i18n.ts";
 import webpush from "web-push";
 import { readJson, writeJson, STATE_DIR, type Settings } from "./store.ts";
 import type { Status } from "./model.ts";
-import type { Dialog } from "./prompt.ts";
 
 // status: neuer Zustand des Agents; waiting: so viele Agents warten gerade (Zähler am App-Symbol, Service Worker)
-export type Payload = { title: string; body: string; pane: string; hash?: string; actions?: boolean; status?: Status; waiting?: number };
+export type Payload = { title: string; body: string; pane: string; status?: Status; waiting?: number };
 type Sub = { endpoint: string; keys: { p256dh: string; auth: string } };
 type Sender = (sub: Sub, data: string) => Promise<unknown>;
 
@@ -46,18 +45,12 @@ export class PushHub {
 }
 
 const PUSH_TEXT: Record<string, string> = { blocked: "wartet auf dich", done: "ist fertig", working: "arbeitet" };
-// Projekt und Status, nie Sitzungstitel. Bei einer Freigabe auf Wunsch (Einstellung notify.detail) der Befehl, gekürzt,
-// und dann Knöpfe Erlauben/Ablehnen; ohne sichtbaren oder bei gekürztem Befehl keine Knöpfe, damit niemand blind freigibt.
-// reply: letzte Antwort des Agents, bei "fertig" als Text der Mitteilung (nur mit notify.detail)
-export function pushPayload(a: { id: string; project: string }, to: Status, lang: Lang = "de", d?: Dialog | null, detail = false, reply = ""): Payload {
+// Projekt und Status, nie Sitzungstitel. Nur bei "fertig" und mit Einstellung notify.detail ein Text: der KI-Einzeiler
+// (summary), ohne ihn der Anfang der letzten Antwort (reply). Freigaben bleiben immer bei "Freigabe nötig".
+export function pushPayload(a: { id: string; project: string }, to: Status, lang: Lang = "de", detail = false, reply = "", summary = ""): Payload {
   const p: Payload = { title: `${a.project} ${tr(PUSH_TEXT[to] || to, lang)}`, body: to === "blocked" ? tr("Freigabe nötig", lang) : "", pane: a.id, status: to };
-  if (to === "done" && detail && reply) { const t = plainReply(reply); p.body = t.length > 160 ? t.slice(0, 159) + "…" : t; }
-  if (to === "blocked" && d && detail) {
-    const text = (d.detail || d.question || "").replace(/\s+/g, " ").trim();
-    if (text) p.body = text.length > 160 ? text.slice(0, 159) + "…" : text;
-    // Knöpfe nur, wenn der ganze Befehl in der Mitteilung steht: sonst könnte das Gefährliche hinter dem "…" stehen
-    if (d.kind === "permission" && text && text.length <= 160) { p.hash = d.hash; p.actions = true; }
-  }
+  if (to === "done" && detail && summary) p.body = summary;
+  else if (to === "done" && detail && reply) { const t = plainReply(reply); p.body = t.length > 160 ? t.slice(0, 159) + "…" : t; }
   return p;
 }
 
@@ -78,4 +71,31 @@ export function setupVapid(subject: string): string {
 // Markdown grob zu Klartext für eine Mitteilung: Codeblöcke weg, Links als Text, Auszeichnung und Zeilenumbrüche weg
 export function plainReply(md: string): string {
   return md.replace(/```[\s\S]*?(```|$)/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[`*_~>#|]/g, "").replace(/\s+/g, " ").trim();
+}
+
+// KI-Einzeiler für "fertig": was gemacht wurde und ob eine Frage offen ist, kurz genug für den Sperrbildschirm
+export const ONELINER_MAX = 110;
+export function oneLinerPrompt(project: string, ask: string, reply: string, lang: Lang = "de"): string {
+  const cut = (s: string, n: number) => (s.length > n ? "…" + s.slice(-n) : s);
+  return "Ein KI-Coding-Agent im Projekt \"" + project + "\" ist gerade fertig geworden.\n" +
+    (ask ? "<auftrag>\n" + cut(plainReply(ask), 1500) + "\n</auftrag>\n" : "") +
+    "<antwort>\n" + cut(plainReply(reply), 4000) + "\n</antwort>\n\n" +
+    "Schreibe " + (lang === "en" ? "auf Englisch" : "auf Deutsch") + " EINE kurze Zeile (höchstens 90 Zeichen) für eine Handy-Mitteilung: was konkret gemacht wurde oder herauskam. " +
+    "Stellt der Agent eine Frage oder wartet auf eine Entscheidung, beginne mit \"" + (lang === "en" ? "Question: " : "Frage: ") + "\" und nenne die Frage knapp. " +
+    "Nur die Zeile, ohne Einleitung, ohne Anführungszeichen, ohne Markdown, ohne Gedankenstriche.";
+}
+// Antwort der KI säubern: erste Zeile, Gedankenstriche zu Komma, Anführungszeichen weg, hart gekürzt
+export function cleanOneLiner(s: string): string {
+  let t = plainReply((s || "").trim().split("\n").find(l => l.trim()) || "").replace(/\s*[–—]\s*/g, ", ").replace(/^["'„“»«]+|["'„“»«]+$/g, "").trim();
+  if (t.length > ONELINER_MAX) t = t.slice(0, ONELINER_MAX - 1).trimEnd() + "…";
+  return t;
+}
+// run: fragt die KI; scheitert sie oder dauert zu lange, kommt "" zurück und die Mitteilung nimmt den Antwortanfang
+export async function oneLiner(run: (prompt: string) => Promise<string>, project: string, ask: string, reply: string, lang: Lang = "de", timeoutMs = 25_000): Promise<string> {
+  if (!reply.trim()) return "";
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const out = await Promise.race([run(oneLinerPrompt(project, ask, reply, lang)), new Promise<string>(r => { timer = setTimeout(() => r(""), timeoutMs); })]);
+    return cleanOneLiner(out);
+  } catch { return ""; } finally { clearTimeout(timer); }
 }

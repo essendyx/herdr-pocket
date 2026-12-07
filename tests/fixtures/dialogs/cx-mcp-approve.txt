@@ -1,0 +1,39 @@
+
+  >_ OpenAI Codex (v0.174.0)
+     /tmp/claude-1000/s/700043978864/scratchpad/cxe2e
+
+/mcp
+
+🔌  MCP Tools
+
+  • codex_apps: connected (379 tools)
+  • codex_tui: connected (13 tools)
+  • cxtest: connected (3 tools)
+
+  Use /mcp verbose for tools and resources.
+
+
+› Test: rufe das MCP-Werkzeug cxtest.loeschen mit name=probe auf. Sonst nichts.
+
+
+• Ich rufe das angegebene Werkzeug auf.
+
+    ▸ Calling cxtest.loeschen
+
+
+
+
+
+
+
+
+  Field 1/1
+  Allow the cxtest MCP server to run tool "loeschen"?
+
+  name: probe
+
+  › 1. Allow                   Run the tool and continue
+    2. Allow for this session  Run the tool and remember this choice for this session
+    3. Always allow            Run the tool and remember this choice for future tool calls
+    4. Cancel                  Cancel this tool call
+  enter to submit | esc to cancel

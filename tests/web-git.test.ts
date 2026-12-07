@@ -318,22 +318,45 @@ test("Tab CI: alle Läufe mit Status, Filter, Lauf mit Jobs und Fehlerzeilen, an
     expect(d.querySelectorAll(".cipane .cic.bad").length).toBe(1);
     expect(d.querySelectorAll(".cipane .cic.run").length).toBe(1);
     expect(d.querySelector('[data-ci-run="9"]')!.textContent).toContain("fremd");
-    // Übersprungene standardmäßig ausgeblendet, Chip zeigt sie
-    expect(d.querySelector('[data-ci-run="10"]')).toBeNull();
-    expect(d.querySelector(".cipane")!.textContent).toContain("1 übersprungene ausgeblendet");
-    (d.querySelector('[data-ci-filter="skip:show"]') as any).click();
-    await tick(30);
-    expect(d.querySelector('[data-ci-run="10"]')).not.toBeNull();
-    (d.querySelector('[data-ci-filter="skip:show"]') as any).click();
-    await tick(30);
-    expect(d.querySelector('[data-ci-run="10"]')).toBeNull();
-    // Filter: fehlgeschlagen, nochmal antippen hebt ihn auf
-    (d.querySelector('[data-ci-filter="status:failure"]') as any).click();
-    await tick(60);
-    expect(lastQuery).toContain("status=failure");
-    (d.querySelector('[data-ci-filter="status:failure"]') as any).click();
-    await tick(60);
-    expect(lastQuery).toContain("status=all");
+    const shown = () => [...d.querySelectorAll(".cipane [data-ci-run]")].map((x: any) => x.dataset.ciRun).sort().join();
+    const state = (k: string) => d.querySelector('[data-ci-state="' + k + '"]') as any;
+    // Übersprungene anfangs ausgeblendet; Status sind Häkchen mit Anzahl, mehrere gleichzeitig
+    expect(shown()).toBe("7,8,9");
+    expect(d.querySelector(".cicount")!.textContent).toContain("3 von 4 Läufen");
+    expect(state("skip").getAttribute("aria-pressed")).toBe("false");
+    expect(state("fail").textContent).toContain("Fehlgeschlagen 1");
+    state("skip").click(); await tick(10);
+    expect(shown()).toBe("10,7,8,9");
+    // Erfolgreich und Läuft abwählen: Fehlgeschlagene bleiben sichtbar, zusammen mit Übersprungenen
+    state("ok").click(); state("run").click(); await tick(10);
+    expect(shown()).toBe("10,7");
+    expect(d.querySelector("[data-ci-reset]")).not.toBeNull();
+    // Suche und Workflow
+    const q = d.querySelector("#ciq") as any;
+    state("ok").click(); state("run").click(); await tick(10);
+    q.value = "dark"; q.dispatchEvent(new w.Event("input", { bubbles: true })); await tick(10);
+    expect(shown()).toBe("9");
+    expect(d.activeElement === q || d.querySelector("#ciq") === q).toBe(true);
+    q.value = ""; q.dispatchEvent(new w.Event("input", { bubbles: true })); await tick(10);
+    const wf = d.querySelector("#ciwf") as any;
+    expect([...wf.options].map((o: any) => o.value)).toEqual(["", "CI", "Image", "Meldungen"]);
+    wf.value = "Image"; wf.dispatchEvent(new w.Event("change", { bubbles: true })); await tick(10);
+    expect(shown()).toBe("8");
+    (d.querySelector("[data-ci-reset]") as any).click(); await tick(10);
+    expect(shown()).toBe("7,8,9");
+    expect(d.querySelector("[data-ci-reset]")).toBeNull();
+    // Schnelles Umschalten: die späte Antwort des alten Bereichs überschreibt die Liste nicht
+    fake.CI_DELAY = 150;
+    (d.querySelector('[data-ci-reload]') as any).click(); await tick(10);
+    (d.querySelector('[data-ci-scope="branch"]') as any).click(); await tick(60);
+    expect(lastQuery).toContain("scope=branch");
+    expect(shown()).toBe("7");
+    await tick(200);
+    expect(shown()).toBe("7");
+    expect(d.querySelector('[data-ci-scope="branch"]')!.getAttribute("aria-pressed")).toBe("true");
+    (d.querySelector('[data-ci-scope="all"]') as any).click(); await tick(20);
+    expect(shown()).toBe("7,8,9");
+    delete fake.CI_DELAY;
     // Lauf öffnen: Kopfdaten, Jobs, Fehlerzeilen gleich geladen
     (d.querySelector('[data-ci-run="7"]') as any).click();
     await tick(120);
@@ -385,4 +408,29 @@ test("Tab CI fremder Lauf: Warnung, Rückfrage vor dem Eingabefeld, Hinweis im T
     expect(ta.value).toContain("fremder Hand");
     await w.happyDOM.abort(); w.close();
   } finally { delete fake.CI_RUN; }
+});
+
+test("Leiste: CI-Chip mit Fortschritt und Warteschlange, solange auf dem Branch etwas läuft", async () => {
+  const base = { name: "CI", title: "Login", event: "push", branch: "feat/login", pr: null, actor: "alex", fork: false, foreign: false, at: Date.now(), dur: 0, url: "", sha: "s2" };
+  fake.CI_RUNS = [
+    { ...base, id: 21, number: 1, state: "ok", conclusion: "success" },
+    { ...base, id: 22, number: 2, state: "ok", conclusion: "success" },
+    { ...base, id: 23, number: 3, state: "run", conclusion: "in_progress" },
+    { ...base, id: 24, number: 4, state: "run", conclusion: "queued" },
+    { ...base, id: 25, number: 5, state: "run", conclusion: "in_progress" },
+    { ...base, id: 26, number: 6, state: "fail", conclusion: "failure", sha: "alt" },
+  ];
+  try {
+    const w = await boot();
+    const d = w.document;
+    (d.querySelector('[data-agent="w1:p2"]') as any).click();
+    await new Promise(r => setTimeout(r, 120));
+    const chip = d.querySelector(".cfgrow .cirun")!;
+    expect(chip.textContent).toBe("CI2/5 · 1 wartet");
+    expect(chip.getAttribute("data-view")).toBe("ci");
+    const H = (w as any).HerdrApp;
+    expect(H.ciProgress([{ state: "ok", sha: "x" }])).toBeNull();
+    const after = H.ciProgress([{ state: "ok", sha: "b", branch: "feat/login" }, { state: "ok", sha: "m", branch: "main" }, { state: "run", conclusion: "queued", sha: "m", branch: "main" }], "feat/login");
+    expect([after.on, after.done, after.total, after.waiting]).toEqual(["main", 1, 2, 1]);
+  } finally { delete fake.CI_RUNS; }
 });

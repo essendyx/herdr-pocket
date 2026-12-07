@@ -316,8 +316,29 @@ test("CI: Nummern nur als Ziffern, Filter nur bekannte Werte, Branch aus git, ni
   expect((await ciRuns(exec as any, "/x", "all", "queued&x=1").catch(e => e)).status).toBe(400);
   await ciRuns(exec as any, "/y", "branch", "failure");
   const api = seen.find(c => c[0] === "gh" && String(c[2]).startsWith("repos/"))!;
-  expect(api[2]).toBe("repos/{owner}/{repo}/actions/runs?per_page=60&branch=feat%2Fx&status=failure");
+  expect(api[2]).toBe("repos/{owner}/{repo}/actions/runs?per_page=100&branch=feat%2Fx&status=failure");
   seen.length = 0;
   await ciRerun(exec as any, "/y", "77");
   expect(seen.find(c => c[0] === "gh")).toEqual(["gh", "run", "rerun", "77", "--failed"]);
+});
+
+test("CI: nach dem Merge kommen die Läufe des Merge-Commits auf main dazu, offene PRs nicht", async () => {
+  const { afterMerge } = await import("../server/git.ts");
+  const sha = "a".repeat(40);
+  const run = (id: number, branch: string, pr: number | null) => ({ id, name: "CI", display_title: "t", status: "in_progress", conclusion: null, event: "push", head_branch: branch, head_sha: sha, pull_requests: pr ? [{ number: pr }] : [], html_url: "", run_number: id });
+  let merged = false, pulls = 0;
+  const exec = async (cmd: string[]) => {
+    if (cmd.includes("--show-toplevel")) return { code: 0, out: "/r\n", err: "" };
+    if (String(cmd[2]).includes("/pulls/")) { pulls++; return { code: 0, out: JSON.stringify(merged ? { merged_at: "2026-12-07", merge_commit_sha: sha } : { merged_at: null, merge_commit_sha: sha }), err: "" }; }
+    if (String(cmd[2]).includes("head_sha=" + sha)) return { code: 0, out: JSON.stringify({ workflow_runs: [run(9, "main", null), run(10, "main", null)] }), err: "" };
+    return { code: 1, out: "", err: "" };
+  };
+  const mine = [{ id: 9, pr: 5 } as any];
+  expect(await afterMerge(exec as any, "/m", mine, "alex")).toEqual([]);
+  merged = true;
+  const r = await afterMerge(exec as any, "/m", mine, "alex");
+  expect(r.map(x => [x.id, x.branch])).toEqual([[10, "main"]]);
+  await afterMerge(exec as any, "/m", mine, "alex");
+  expect(pulls).toBe(2);
+  expect(await afterMerge(exec as any, "/m", [{ id: 1, pr: null } as any], "alex")).toEqual([]);
 });

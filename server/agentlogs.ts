@@ -15,7 +15,7 @@ const MAX_DIFF_LINES = 300;
 const MAX_FEED = 600;
 
 function blank(): SessionInfo {
-  return { last: 0, pending: [], feed: [], plan: [], subs: 0, ctx: 0, model: null, effort: null, cfgAt: 0, mode: null, changes: [], browserAt: 0, openTool: null, dropped: null };
+  return { last: 0, pending: [], feed: [], plan: [], subs: 0, ctx: 0, model: null, effort: null, cfgAt: 0, mode: null, changes: [], browserAt: 0, openTool: null, dropped: null, workDir: "" };
 }
 const oneLine = (s: unknown, n = 120) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 

@@ -54,7 +54,7 @@ import { listCommands, type Cmd } from "./commands.ts";
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName } from "./store.ts";
 import { call } from "./herdr.ts";
 import { browserHealth, subPath, proxyHttp, isUpgrade, protocolsOf, targetUrl, openBridge, type Bridge } from "./browser.ts";
-import { PushHub, setupVapid, shouldNotify, pushPayload as basePayload, waitingCount } from "./push.ts";
+import { PushHub, setupVapid, shouldNotify, pushPayload as basePayload, waitingCount, oneLiner } from "./push.ts";
 import { addWorktree, dropWorktree, copyIncluded, checkSaved, removeWorktree, forgetWorktree, WorktreeError } from "./worktree.ts";
 import { ownerOf, mainOf, usedDirs, markFree, sweep, prune, costsByMain, type WtEntry } from "./wtstore.ts";
 import { handoffCommand } from "./handoff.ts";
@@ -908,7 +908,15 @@ async function briefItems(): Promise<{ since: number; items: BriefItem[] }> {
 const agentOf = (pane: string) => poller.snapshot.agents.find(a => a.id === pane);
 
 // Routen nach Bereichen (server/routes/)
-const gitApi = gitRoutes({ agentOf, exec, activity, features: () => FEATURES });
+// Git und CI im Ordner, in dem der Agent gerade arbeitet (laut Verlauf, z. B. sein Worktree), aber nur innerhalb seines
+// Startordners und nur, wenn es ihn noch gibt; sonst der Startordner
+const gitApi = gitRoutes({ agentOf, exec, activity, features: () => FEATURES, workDir: async a => {
+  const w = (await session(a))?.workDir, h = homeOf(a);
+  if (!w || !h || w === h || !existsSync(w)) return undefined;
+  // Echte Pfade vergleichen: ".." oder Symlinks führen nicht aus dem Startordner heraus
+  const rw = realpathSync(w), rh = realpathSync(h);
+  return rw.startsWith(rh.replace(/\/$/, "") + "/") ? rw : undefined;
+} });
 const filesApi = fileRoutes({ agentOf, exec, activity });
 const previewApi = previewRoutes({ previewOrigin: PREVIEW_ORIGIN, origin: ORIGIN, gate: PV_GATE });
 const setupApi = setupRoutes({ stateDir: STATE_DIR, setupView, browserView, power, accounts });
@@ -2017,22 +2025,31 @@ if (!DOCKER) {
   void appState(exec, APP_ROOT, STATE_DIR).then(s => { if (!appSt) appSt = s; broadcast({ type: "update", data: updateView() }); }).catch(e => console.error("Zustand des App-Ordners:", e));
   if (readMarker(STATE_DIR)) setTimeout(tryHealthy, HEALTHY_AFTER);
 }
+// KI für den Einzeiler in der Mitteilung: eingerichteter Anbieter, sonst Haiku über "claude -p" mit dem Abo
+const pushAsk = async (prompt: string): Promise<string> => {
+  const ask = aiAsk();
+  if (ask) return ask({ system: "Du schreibst sehr kurze Mitteilungstexte.", user: prompt, claudeModel: "haiku", timeoutMs: 25_000 });
+  if (!aiProvider()) return "";
+  const r = await exec(["claude", "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--", prompt], { cwd: "/tmp", timeoutMs: 25_000 });
+  return r.code === 0 ? r.out : "";
+};
 hooks.onStatus.push((a, _from, to, s) => {
   if (!shouldNotify(to, s, new Date(), isPinned(mutes, a))) return;
   const waiting = waitingCount(poller.snapshot.agents, a.id, to);
   const pushPayload = (...x: Parameters<typeof basePayload>) => ({ ...basePayload(...x), waiting });
   if (to === "done" && settings.notify.detail === true) {
     // Fertig: letzte Antwort des Agents als Text, damit man ohne Öffnen sieht, was rausgekommen ist
-    void session(a).then(i => { const t = [...(i?.feed || [])].reverse().find(f => f.t === "text") as { v: string } | undefined; return pushHub.notifyAll(pushPayload(a, to, L(), null, true, t?.v || "")); }).catch(e => console.error("Push:", e));
+    // dazu ein KI-Einzeiler (was gemacht wurde, offene Frage); ohne KI oder bei Fehler der Antwortanfang
+    void session(a).then(async i => {
+      const rev = [...(i?.feed || [])].reverse();
+      const reply = (rev.find(f => f.t === "text") as { v: string } | undefined)?.v || "";
+      const ask = (rev.find(f => f.t === "user") as { v: string } | undefined)?.v || "";
+      const summary = await oneLiner(pushAsk, a.project, ask, reply, L());
+      return pushHub.notifyAll(pushPayload(a, to, L(), true, reply, summary));
+    }).catch(e => console.error("Push:", e));
     return;
   }
-  if (to !== "blocked") { pushHub.notifyAll(pushPayload(a, to, L())).catch(e => console.error("Push:", e)); return; }
-  // Freigabe: den Dialog kurz abwarten (erscheint oft erst nach dem Statuswechsel), damit Befehl und Knöpfe mitkommen
-  void (async () => {
-    let d: Awaited<ReturnType<typeof actions.dialog>> | null = null;
-    for (let i = 0; i < 4 && !d; i++) { d = await actions.dialog(a.id).catch(() => null); if (!d) await Bun.sleep(400); }
-    await pushHub.notifyAll(pushPayload(a, to, L(), d, settings.notify.detail === true));
-  })().catch(e => console.error("Push:", e));
+  pushHub.notifyAll(pushPayload(a, to, L())).catch(e => console.error("Push:", e));
 });
 // Agent-Schnittstelle und Push erst hier: sie brauchen pushHub
 agentRoute = agentApiRoutes({ poller, settings: () => settings, pushHub, activity, limit: agentNotifyLimit });

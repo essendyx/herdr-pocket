@@ -1,0 +1,39 @@
+  • codex_apps: connected (379 tools)
+  • codex_tui: connected (13 tools)
+  • cxtest: connected (3 tools)
+
+  Use /mcp verbose for tools and resources.
+
+
+› Test: rufe das MCP-Werkzeug cxtest.loeschen mit name=probe auf. Sonst nichts.
+
+
+• Ich rufe das angegebene Werkzeug auf.
+    ▸ Called cxtest.loeschen
+
+  Worked for 13s • 16:48
+
+
+› Test: rufe das MCP-Werkzeug cxtest.formular auf. Sonst nichts.
+
+
+• Ich rufe das Formularwerkzeug auf.
+    ▸ Called cxtest.formular
+
+  Worked for 29s • 16:48
+
+
+› Test: rufe das MCP-Werkzeug cxtest.bestaetigen auf. Sonst nichts.
+
+
+• Ich rufe das Bestätigungswerkzeug auf.
+
+    ▸ Calling cxtest.bestaetigen
+
+
+  Field 1/1
+  Soll der Testvorgang fortgesetzt werden?
+  › 1. Allow   Allow this request and continue
+    2. Deny    Decline this request and continue
+    3. Cancel  Cancel this request
+  enter to submit | esc to cancel

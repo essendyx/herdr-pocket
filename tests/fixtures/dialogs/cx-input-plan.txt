@@ -1,0 +1,20 @@
+  3. Backups und Wiederherstellung - unsere Daten sichern und die Wiederherstellung planen.
+  1. Meine Stimme mit Groq - Sprachgesprache mit ermöglichen.
+
+  Worked for 6s • 13:21
+
+• Ich bewerte den Plan entlang deiner Prioritäten und prüfe dabei zuerst, welche technischen Grundlagen und
+  Abhängigkeiten im Projekt bereits erkennbar sind.
+
+  • Listed files in .
+
+  Question 1/3 (3 unanswered)
+  Wie sollen die geplanten Dienste grundsätzlich betrieben werden?
+
+  › 1. Lokal bevorzugt (Recommended)  Dienste auf deiner Infrastruktur betreiben; externe Angebote nur, wenn sinnvoll
+                                      oder ausdrücklich gewünscht.
+    2. Hybrid                         Lokale und externe Dienste gleichberechtigt nach Aufwand und Nutzen auswählen.
+    3. Cloud bevorzugt                Verwaltete Cloud-Dienste bevorzugen, um eigenen Betriebsaufwand zu reduzieren.
+    4. None of the above              Optionally, add details in notes (tab)
+
+  tab to add notes | enter to submit answer | ←/→ to navigate questions | esc to interrupt

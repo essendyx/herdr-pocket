@@ -10,7 +10,7 @@
   const confirmSheet = (...a) => H.confirmSheet(...a);
   const renderMain = (...a) => H.renderMain(...a);
   const toast = (...a) => H.toast(...a);
-  H.share({ ciBadge, ciClick, ciMount, ciPrefetch, ciTab });
+  H.share({ ciBadge, ciChip, ciProgress, ciClick, ciMount, ciPrefetch, ciTab });
 
   const enc = s => encodeURIComponent(s);
   const base = id => "/api/agents/" + enc(id) + "/git/ci";
@@ -23,22 +23,30 @@
 
   // Zustand je Agent: Filter, Liste, offener Lauf samt Jobs und Logs
   const st = {};
-  // Übersprungene Läufe (etwa Meldungen ohne Anlass) sind standardmäßig ausgeblendet
-  const filt = Object.assign({ scope: "all", status: "all", skip: "hide" }, store.get("ciFilter", {}));
+  // Filter: Branch-Bereich lädt der Server (je Bereich zwischengespeichert), alles andere filtert die App sofort.
+  // Status sind Häkchen, mehrere gleichzeitig; ohne Häkchen zählt alles. Übersprungene sind anfangs ausgeblendet.
+  const STATES = ["fail", "run", "ok", "skip"];
+  const DEF = { scope: "all", states: ["fail", "run", "ok"], wf: "", q: "" };
+  const saved = store.get("ciFilter2", {});
+  const filt = { scope: saved.scope === "branch" ? "branch" : "all", states: Array.isArray(saved.states) ? saved.states.filter(x => STATES.includes(x)) : DEF.states.slice(), wf: typeof saved.wf === "string" ? saved.wf : "", q: "" };
+  const saveFilt = () => store.set("ciFilter2", { scope: filt.scope, states: filt.states, wf: filt.wf });
   function S(id) {
-    return st[id] || (st[id] = { list: null, at: 0, err: "", loading: false, run: null, detail: null, dAt: 0, logs: {}, badge: null, bAt: 0 });
+    return st[id] || (st[id] = { lists: {}, run: null, detail: null, dAt: 0, err: "", logs: {}, badge: null, bAt: 0 });
   }
-
+  // Je Bereich eine Liste; jede Antwort trägt eine laufende Nummer, nur die neueste zählt (schnelles Umschalten)
   async function loadList(id, force) {
-    const s = S(id); if (s.loading) return;
-    if (!force && s.list && Date.now() - s.at < 15_000) return;
-    s.loading = true;
+    const s = S(id), scope = filt.scope;
+    const L = s.lists[scope] || (s.lists[scope] = { data: null, at: 0, err: "", seq: 0 });
+    if (!force && L.data && Date.now() - L.at < 15_000) return;
+    const seq = ++L.seq;
+    L.busy = true; paint(id);
     try {
-      const r = await API.get(base(id) + "?scope=" + filt.scope + "&status=" + filt.status);
-      s.list = r; s.err = "";
-      if (filt.scope === "branch" && filt.status === "all") setBadge(s, r.runs);
-    } catch (e) { s.err = e.message || "Fehler"; }
-    s.loading = false; s.at = Date.now();
+      const r = await API.get(base(id) + "?scope=" + scope);
+      if (seq !== L.seq) return;
+      L.data = r; L.err = "";
+      if (scope === "branch") { const before = s.badge; setBadge(s, r.runs, r.branch); if (before !== s.badge && state.agent === id) renderMain(); }
+    } catch (e) { if (seq !== L.seq) return; L.err = e.message || "Fehler"; }
+    L.busy = false; L.at = Date.now();
     paint(id);
   }
   async function loadRun(id, run, force) {
@@ -60,23 +68,48 @@
   }
 
   // Zähler am Tab: Workflows, deren neuester Lauf auf diesem Branch fehlgeschlagen ist
-  function setBadge(s, runs) {
+  function setBadge(s, runs, br) {
     const seen = new Set(); let n = 0;
-    for (const r of runs) { if (seen.has(r.name)) continue; seen.add(r.name); if (r.state === "fail") n++; }
+    for (const r of runs) { if (br && r.branch !== br) continue; if (seen.has(r.name)) continue; seen.add(r.name); if (r.state === "fail") n++; }
     s.badge = n; s.bAt = Date.now();
+    s.prog = ciProgress(runs, br);
+    s.running = s.prog ? s.prog.total - s.prog.done : 0;
+  }
+  // Fortschritt der Commits, die gerade CI haben: fertig von gesamt, dazu wie viele noch in der Warteschlange stehen
+  // (GitHub: queued, waiting, pending, requested). Ohne laufenden Lauf null.
+  // br: Branch des Agents; laufen nur noch Läufe nach dem Merge (anderer Branch, meist main), heißt der Chip danach
+  function ciProgress(runs, br) {
+    const live = runs.filter(r => r.state === "run");
+    const shas = new Set(live.map(r => r.sha || r.id));
+    if (!shas.size) return null;
+    const grp = runs.filter(r => shas.has(r.sha || r.id));
+    const other = br && live.every(r => r.branch && r.branch !== br) ? live[0].branch : "";
+    return { done: grp.filter(r => r.state !== "run").length, total: grp.length, on: other,
+      waiting: grp.filter(r => r.state === "run" && /^(queued|waiting|pending|requested)$/.test(r.conclusion)).length };
   }
   function ciBadge(a) { const s = st[a.id]; return s && s.badge ? s.badge : 0; }
+  // Chip in der Leiste neben Modell und Effort, solange auf diesem Branch ein Lauf läuft; Tippen öffnet den Tab CI
+  function ciChip(a) {
+    const s = st[a.id], p = s && s.prog;
+    if (!ciTab() || !p) return "";
+    return '<button type="button" class="cfg cirun" data-view="ci" title="' + esc(T("CI läuft auf diesem Branch")) + '"><span class="cic run" aria-hidden="true"></span><span class="k">CI</span>' + (p.on ? '<code data-noi18n>' + esc(p.on) + '</code> ' : "") +
+      p.done + "/" + p.total + (p.waiting ? " · " + esc(T("{n} wartet", { n: p.waiting })) : "") + '</button>';
+  }
   async function ciPrefetch(a) {
     if (!ciTab()) return;
     const s = S(a.id);
-    if (s.bFetching || Date.now() - s.bAt < 60_000) return;
+    // Solange etwas läuft öfter nachsehen, damit der Chip bald nach dem Ende verschwindet
+    if (s.bFetching || Date.now() - s.bAt < (s.running ? 20_000 : 60_000)) return;
     s.bFetching = true; s.bAt = Date.now();
     try {
       const r = await API.get(base(a.id) + "?scope=branch&status=all");
-      const before = s.badge; setBadge(s, r.runs);
-      if (before !== s.badge && state.agent === a.id) renderMain();
+      const before = s.badge, wasRunning = s.running; setBadge(s, r.runs, r.branch);
+      if ((before !== s.badge || wasRunning !== s.running) && state.agent === a.id) renderMain();
     } catch (_) {}
     s.bFetching = false;
+    // Ohne neues Zeichnen käme kein weiterer Abruf: bei laufender CI selbst nachfassen, solange der Agent offen ist
+    clearTimeout(s.bT);
+    if (s.running) s.bT = setTimeout(() => { if (state.agent === a.id && document.visibilityState === "visible") ciPrefetch(a); }, 20_500);
   }
 
   // Liste
@@ -87,18 +120,59 @@
       (r.foreign ? ' · <span class="cifremd">' + esc(T("fremd")) + '</span>' : "") + '</small></span>' +
       '<span class="cim">' + esc(r.state === "run" ? T("läuft") : ago(r.at)) + '<br>' + esc(r.state === "skip" ? T("übersprungen") : dur(r.dur)) + '</span></button>';
   }
-  function listHTML(id) {
-    const s = S(id), chip = (k, v, l) => '<button type="button" class="cichip" data-ci-filter="' + k + ':' + v + '" aria-pressed="' + (filt[k] === v) + '">' + esc(T(l)) + '</button>';
-    let h = '<div class="cichips">' + chip("scope", "all", "Alle Branches") + chip("scope", "branch", "Dieser Branch") + chip("status", "failure", "Fehlgeschlagen") + chip("status", "in_progress", "Läuft") + chip("skip", "show", "Übersprungene") +
-      '<button type="button" class="iconbtn" data-ci-reload title="Neu laden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button></div>';
-    if (s.err && !s.list) return h + '<div class="hint" data-noi18n>' + esc(T(s.err)) + '</div>';
-    if (!s.list) return h + '<div class="loading">' + esc(T("Lade Läufe …")) + '</div>';
-    const all = s.list.runs, runs = filt.skip === "show" ? all : all.filter(r => r.state !== "skip");
-    const hidden = all.length - runs.length;
-    const more = hidden ? '<div class="hint cifoot">' + esc(T("{n} übersprungene ausgeblendet", { n: hidden })) + '</div>' : "";
-    if (!runs.length) return h + '<div class="hint">' + esc(T("Keine Läufe für diesen Filter.")) + '</div>' + more;
-    return h + '<div class="cicard">' + runs.map(runRow).join("") + '</div>' + more +
-      (runs.some(r => r.state === "run") ? '<div class="hint cifoot">' + esc(T("Aktualisiert sich alle 30 s, solange ein Lauf läuft.")) + '</div>' : "");
+  const curList = id => S(id).lists[filt.scope] || null;
+  function matches(r, ign) {
+    if (ign !== "state" && filt.states.length && !filt.states.includes(r.state)) return false;
+    if (filt.wf && r.name !== filt.wf) return false;
+    const q = filt.q.trim().toLowerCase();
+    if (q && !(r.title + " " + r.name + " " + r.branch + " " + (r.pr ? "#" + r.pr : "") + " " + r.actor + " " + r.sha.slice(0, 7) + " #" + r.number).toLowerCase().includes(q)) return false;
+    return true;
+  }
+  const isDefault = () => filt.wf === "" && !filt.q && filt.states.slice().sort().join() === DEF.states.slice().sort().join();
+  // Feste Zeile mit Suche und Workflow-Auswahl: wird nur einmal gebaut, damit Tippen nicht unterbrochen wird
+  function toolHTML() {
+    return '<div class="citool"><div class="segw ciseg">' +
+      '<button type="button" data-ci-scope="all">' + esc(T("Alle Branches")) + '</button><button type="button" data-ci-scope="branch">' + esc(T("Dieser Branch")) + '</button></div>' +
+      '<div class="cisearch"><input type="search" id="ciq" placeholder="' + esc(T("Suchen …")) + '" title="' + esc(T("Suchen: Titel, Branch, PR, Konto")) + '" autocomplete="off" enterkeyhint="search">' +
+      '<select id="ciwf" aria-label="' + esc(T("Workflow")) + '"></select>' +
+      '<button type="button" class="iconbtn" data-ci-reload title="' + esc(T("Neu laden")) + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button></div>' +
+      '<div class="cichips" id="cichips"></div></div><div id="cires"></div>';
+  }
+  const LBL = { fail: "Fehlgeschlagen", run: "Läuft", ok: "Erfolgreich", skip: "Übersprungen" };
+  function chipsHTML(runs) {
+    const n = k => runs.filter(r => r.state === k && matches(r, "state")).length;
+    return STATES.map(k => '<button type="button" class="cichip ' + k + '" data-ci-state="' + k + '" aria-pressed="' + filt.states.includes(k) + '">' +
+      '<span class="cick" aria-hidden="true"></span>' + esc(T(LBL[k])) + ' <span class="cin">' + n(k) + '</span></button>').join("") +
+      (isDefault() ? "" : '<button type="button" class="cireset" data-ci-reset>' + esc(T("Zurücksetzen")) + '</button>');
+  }
+  function resHTML(id) {
+    const L = curList(id);
+    if (!L || (!L.data && !L.err)) return '<div class="loading">' + esc(T("Lade Läufe …")) + '</div>';
+    if (L.err && !L.data) return '<div class="hint" data-noi18n>' + esc(T(L.err)) + '</div>';
+    const all = L.data.runs, runs = all.filter(r => matches(r));
+    let h = '<div class="cicount"><span>' + esc(T("{n} von {m} Läufen", { n: runs.length, m: all.length })) + '</span>' + (L.busy ? '<span class="cibusy">' + esc(T("aktualisiert …")) + '</span>' : "") + '</div>';
+    if (!runs.length) return h + '<div class="hint">' + esc(T("Keine Läufe für diesen Filter.")) + '</div>';
+    return h + '<div class="cicard">' + runs.map(runRow).join("") + '</div>' +
+      (all.some(r => r.state === "run") ? '<div class="hint cifoot">' + esc(T("Aktualisiert sich alle 30 s, solange ein Lauf läuft.")) + '</div>' : "");
+  }
+  function paintList(el, id) {
+    if (!el.querySelector(".citool")) {
+      el.innerHTML = toolHTML(); el._html = null;
+      const q = el.querySelector("#ciq"), wf = el.querySelector("#ciwf");
+      q.value = filt.q;
+      q.addEventListener("input", () => { filt.q = q.value; paint(id); });
+      wf.addEventListener("change", () => { filt.wf = wf.value; saveFilt(); paint(id); });
+    }
+    el.querySelectorAll("[data-ci-scope]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.ciScope === filt.scope)));
+    const L = curList(id), runs = L && L.data ? L.data.runs : [];
+    // Workflows aus den geladenen Läufen; die gewählte bleibt in der Liste, auch wenn sie gerade fehlt
+    const names = [...new Set(runs.map(r => r.name).concat(filt.wf ? [filt.wf] : []))].sort((a, b) => a.localeCompare(b));
+    const wf = el.querySelector("#ciwf"), opts = '<option value="">' + esc(T("Alle Workflows")) + '</option>' + names.map(n => '<option value="' + esc(n) + '">' + esc(n) + '</option>').join("");
+    if (wf._opts !== opts) { wf._opts = opts; wf.innerHTML = opts; }
+    wf.value = filt.wf;
+    const q = el.querySelector("#ciq"); if (q.value !== filt.q && document.activeElement !== q) q.value = filt.q;
+    const ch = chipsHTML(runs), cc = el.querySelector("#cichips"); if (cc._html !== ch) { cc._html = ch; cc.innerHTML = ch; }
+    const rh = resHTML(id), rc = el.querySelector("#cires"); if (rc._html !== rh) { rc._html = rh; rc.innerHTML = rh; }
   }
 
   // Lauf geöffnet
@@ -135,8 +209,9 @@
   // Einhängen: renderMain ruft das bei jedem Neuzeichnen; der Inhalt wird nur ersetzt, wenn er sich geändert hat
   function paint(id) {
     const el = $("#cipane"); if (!el || el.dataset.key !== id) return;
-    const s = S(id), html = s.run ? runHTML(id) : listHTML(id);
-    if (el._html !== html) { el._html = html; el.innerHTML = html; }
+    const s = S(id);
+    if (s.run) { const html = runHTML(id); if (el._html !== html) { el._html = html; el.innerHTML = html; } }
+    else paintList(el, id);
     poll(id);
   }
   function ciMount(el, a) {
@@ -149,7 +224,7 @@
   function poll(id) {
     clearTimeout(pollT);
     const s = S(id);
-    const running = s.run ? !!(s.detail && s.detail.run && s.detail.run.state === "run") : !!(s.list && s.list.runs.some(r => r.state === "run"));
+    const running = s.run ? !!(s.detail && s.detail.run && s.detail.run.state === "run") : !!(curList(id) && curList(id).data && curList(id).data.runs.some(r => r.state === "run"));
     if (!running) return;
     pollT = setTimeout(() => {
       if (state.agent !== id || state.view !== "ci" || document.visibilityState !== "visible") return;
@@ -173,15 +248,18 @@
   function ciClick(t) {
     const id = state.agent; if (!id || state.view !== "ci") return false;
     const s = S(id);
-    if (t.dataset.ciFilter) {
-      const [k, v] = t.dataset.ciFilter.split(":");
-      if (k === "skip") { filt.skip = filt.skip === "show" ? "hide" : "show"; store.set("ciFilter", filt); paint(id); return true; }
-      filt[k] = k === "status" && filt.status === v ? "all" : v; store.set("ciFilter", filt);
-      s.list = null; s.at = 0; paint(id); loadList(id, true); return true;
+    if (t.dataset.ciScope) {
+      if (filt.scope !== t.dataset.ciScope) { filt.scope = t.dataset.ciScope; saveFilt(); paint(id); loadList(id); }
+      return true;
     }
+    if (t.dataset.ciState) {
+      const k = t.dataset.ciState;
+      filt.states = filt.states.includes(k) ? filt.states.filter(x => x !== k) : filt.states.concat(k); saveFilt(); paint(id); return true;
+    }
+    if (t.hasAttribute("data-ci-reset")) { filt.states = DEF.states.slice(); filt.wf = ""; filt.q = ""; saveFilt(); const q = $("#ciq"); if (q) q.value = ""; paint(id); return true; }
     if (t.hasAttribute("data-ci-reload")) { loadList(id, true); return true; }
     if (t.dataset.ciRun) { s.run = Number(t.dataset.ciRun); s.err = ""; paint(id); loadRun(id, s.run, true); $("#cipane").scrollTop = 0; return true; }
-    if (t.hasAttribute("data-ci-back")) { s.run = null; s.err = ""; paint(id); loadList(id); return true; }
+    if (t.hasAttribute("data-ci-back")) { s.run = null; s.err = ""; $("#cipane").innerHTML = ""; $("#cipane")._html = null; paint(id); loadList(id); return true; }
     if (t.hasAttribute("data-ci-rerun")) {
       const run = s.detail && s.detail.run; if (!run) return true;
       confirmSheet(T("Fehlgeschlagene Jobs neu starten?"), T("GitHub startet die fehlgeschlagenen Jobs von {lauf} erneut.", { lauf: run.name + " #" + run.number }), [

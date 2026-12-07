@@ -44,7 +44,8 @@ export function buildSnapshot(panes: any[], workspaces: any[], prev?: Snapshot, 
 // - hochgescrollte Frage: herdr meldet "fertig", im Verlauf ist das Werkzeug aber noch offen
 // - Codex ohne Sitzung: beim Start fragt Codex, ob er dem herdr-Hook vertrauen soll ("Hooks need review").
 //   Erst dieser Hook meldet herdr Sitzung und Status, bis dahin steht der Agent auf "bereit".
+// - Codex nach dem Plan ("Implement this plan?") und Menüs wie /permissions: Codex ist fertig, die Auswahl wartet trotzdem
 export function lookForQuestion(a: Pick<Agent, "status" | "kind" | "sessionId">, openTool: boolean): boolean {
   if (a.status === "blocked" || a.status === "working") return false;
-  return openTool || (a.kind === "codex" && !a.sessionId);
+  return openTool || a.kind === "codex";
 }
