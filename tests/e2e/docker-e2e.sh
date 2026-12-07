@@ -69,7 +69,7 @@ check "herdr läuft" herdr_running
 check "Zeitzone des Hosts in herdr" test "$(in_herdr 'echo $TZ')" = "$(sed -n 's/^TZ=//p' "$D/.env")"
 logcfg() { docker inspect -f '{{.HostConfig.LogConfig.Type}} {{index .HostConfig.LogConfig.Config "max-size"}}' "$(dc ps -q "$1")"; }
 for svc in herdr app ctl; do check "Log-Rotation für $svc" test "$(logcfg $svc)" = "json-file 10m"; done
-check "Compose-Dateien kommen aus dem Image" grep -q "aus dem Image" "$T/i1.log"
+check "Compose-Dateien kommen aus dem Image" grep -q "(from the image)" "$T/i1.log"
 healthy() { for _ in $(seq 1 "$2"); do [ "$(docker inspect -f '{{.State.Health.Status}}' "$(dc ps -q "$1")" 2>/dev/null)" = healthy ] && return 0; sleep 2; done; return 1; }
 check "ctl wird gesund (Healthcheck)" healthy ctl 90
 check "herdr wird gesund (Healthcheck)" healthy herdr 90
