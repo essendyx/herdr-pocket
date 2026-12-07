@@ -1,5 +1,9 @@
 // Englische Fassung der Oberflächentexte (Schlüssel: deutscher Text im Code), siehe i18n.js
 window.I18N_EN = {
+"App wurde aktualisiert": "App updated",
+"Version {v} läuft jetzt. Lade neu, um sie zu nutzen.": "Version {v} is now running. Reload to use it.",
+"{neu} ist bereit, installiert ist {alt}.": "{neu} is ready, {alt} is installed.",
+"Was ist neu": "What's new",
 "Suchen: Titel, Branch, PR, Konto": "Search: title, branch, PR, account",
 "Alle Workflows": "All workflows",
 "Zurücksetzen": "Reset",
