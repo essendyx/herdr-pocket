@@ -141,6 +141,8 @@ try { markStateFormat(STATE_DIR); } catch (e) { console.error("Datenformat:", e)
 const APP_ROOT = join(import.meta.dir, "..");
 // Docker-Betrieb: "image" (App aus dem Image, Update über ctl), "dev" (Quellordner eingehängt), null (ohne Docker)
 const DOCKER = dockerMode(process.env);
+// Im Container läuft Codex über docker/codex-wrapper.sh schon ohne Sandbox (außer POCKET_CODEX_SANDBOX=bwrap); der Schalter zeigt das nur an
+const CODEX_CONTAINER = !!DOCKER && process.env.POCKET_CODEX_SANDBOX !== "bwrap";
 const POCKET_REPO = process.env.HERDR_POCKET_REPO || "essendyx/herdr-pocket";
 if (DOCKER) setInterval(() => { try { syncBusy(STATE_DIR, poller.snapshot.agents); } catch {} }, 3000);
 
@@ -323,7 +325,7 @@ async function browserView() {
   const on = available && FEATURES.browser;
   return { docker: !!DOCKER, available, reason, on, running: on ? await cdpReady() : false, job: power?.job() ?? null, ctl: !!DOCKER && ctlAvailable(STATE_DIR) };
 }
-const featureView = () => ({ docker: DOCKER, browserJob: power?.job() ?? null, browserX64: process.arch === "x64", features: FEATURES, avail: availability(homedir(), whichTool, !!BROWSER, STATE_DIR), answers: answersState(homedir(), FEATURES.kinds), usage: usageState(homedir()), tips: tipsState(homedir()) });
+const featureView = () => ({ docker: DOCKER, codexContainer: CODEX_CONTAINER, browserJob: power?.job() ?? null, browserX64: process.arch === "x64", features: FEATURES, avail: availability(homedir(), whichTool, !!BROWSER, STATE_DIR), answers: answersState(homedir(), FEATURES.kinds), usage: usageState(homedir()), tips: tipsState(homedir()) });
 const run: Run = async (cmd, timeoutMs = 30_000) => {
   const r = await runCmd(cmd, { env: TOOL_ENV, timeoutMs });
   return { code: r.code, out: r.out + r.err };
@@ -357,7 +359,7 @@ const dropWt = (dir: string) => { for (let i = wts.length - 1; i >= 0; i--) if (
 poller.projectOf = a => { const e = ownerOf(wts, canon(a.home || a.cwd)); return e ? { main: e.main, branch: e.branch } : null; };
 const actions = new Actions(undefined as any, () => poller.snapshot);
 let settings: Settings = { ...DEFAULT_SETTINGS, ...readJson<Partial<Settings>>("settings.json", {}) };
-actions.codexFullAccess = () => !DOCKER && !!FEATURES.codexFullAccess;
+actions.codexFullAccess = () => !CODEX_CONTAINER && !!FEATURES.codexFullAccess;
 actions.beforeClaude = () => { prepareClaude(homedir(), PROJECTS_ROOT, !!settings.autoTrust); };
 // Ein Modellkatalog für alle Stellen, an denen ein Modell gewählt wird (models.ts)
 // Abo-Verbrauch je Agent-Art (Senden nach dem Zurücksetzen, Warnung bei 80 und 95 Prozent)

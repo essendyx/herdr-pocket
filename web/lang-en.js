@@ -1323,6 +1323,7 @@ window.I18N_EN = {
 "Tipp ist nicht mehr da": "Tip is gone",
 "Tipps für Codex und opencode": "Tips for Codex and opencode",
 "Codex mit vollem Zugriff": "Codex with full access",
+"im Container immer an, die Grenze ist der Container selbst": "always on in the container, the container itself is the boundary",
 "startet und setzt Sitzungen fort mit --sandbox danger-full-access, ohne Sandbox": "starts and resumes sessions with --sandbox danger-full-access, without a sandbox",
 "Tipps in Claude Code": "Tips in Claude Code",
 "Tippt": "Typing",

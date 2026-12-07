@@ -194,7 +194,9 @@
     return '<div class="row"><div class="lbl">Einrichtungsassistent<small>Konten von Claude, Codex und GitHub anmelden</small></div><button type="button" class="btn" data-setup-open>Öffnen</button></div>' +
       kind("claude", "Claude Code", "Agent mit Claude-Abo") +
       kind("codex", "Codex", "Agent mit ChatGPT-Abo" + (v.docker ? " · Sandbox: Container" : "")) +
-      (f.kinds.includes("codex") && !v.docker ? row("codexFullAccess", "Codex mit vollem Zugriff", "startet und setzt Sitzungen fort mit --sandbox danger-full-access, ohne Sandbox", f.codexFullAccess, true) : "") +
+      (f.kinds.includes("codex") ? (v.codexContainer
+        ? row("codexFullAccess", "Codex mit vollem Zugriff", "im Container immer an, die Grenze ist der Container selbst", true, false)
+        : row("codexFullAccess", "Codex mit vollem Zugriff", "startet und setzt Sitzungen fort mit --sandbox danger-full-access, ohne Sandbox", f.codexFullAccess, true)) : "") +
       kind("opencode", "Lokale KI", "opencode mit lokalem Modell") +
       (f.kinds.includes("opencode") ? '<div class="row col">' + field("fModel", "Name des lokalen Modells", f.localModel, 'placeholder="z. B. Qwen 3.5 9B" maxlength="40"') + '</div>' : "") +
       (v.docker ? browserRow(v, row) : row("browser", "Browser-Tab", a.browser ? "Chrome der Agents ansehen und bedienen" : "nicht eingerichtet, einrichten mit install.sh", f.browser && a.browser, a.browser)) +
