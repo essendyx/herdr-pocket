@@ -16,7 +16,7 @@ import { Actions, ActionError, codexMode } from "./actions.ts";
 import { PromptQueue } from "./queue.ts";
 import { Activity, LABEL, answerLabel, toJsonl } from "./activity.ts";
 import { readSession, transcriptPath, type SessionInfo } from "./transcript.ts";
-import { readAgentLog, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, codexUsage } from "./agentlogs.ts";
+import { readAgentLog, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, codexUsage, codexHome } from "./agentlogs.ts";
 import { codexModels } from "./codexmodels.ts";
 import { catalogs, catalogOf, pick, CLAUDE_MODELS, defaultForArea, withGlobalModel, type ModelArea, type ModelDefaults } from "./models.ts";
 import { nextTip, answerTip } from "./agenttips.ts";
@@ -49,7 +49,9 @@ import { pinKey, setPin, isPinned, followSessions, type PaneSessions } from "./p
 import { markSeen, isSeen } from "./seen.ts";
 import { pickSleepers, addSleeper, dropAwake, RESUME_KINDS, SLEEP_HOURS, DEFAULT_SLEEP_HOURS, type Sleeper } from "./sleep.ts";
 import { prepareClaude } from "./claudeprep.ts";
-import { parseAuth, parsePanel, parseSpinner, parseWelcome, type Welcome } from "./prompt.ts";
+import { parseAuth, parsePanel, parseSpinner, parseWelcome, codexWaitPanel, type Welcome } from "./prompt.ts";
+import { UnknownScreens, codexVersion } from "./unknownscreen.ts";
+import { runSelftest, selftestMessage, screenSaver, type SelftestResult } from "./codexselftest.ts";
 import { listCommands, type Cmd } from "./commands.ts";
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName } from "./store.ts";
 import { call } from "./herdr.ts";
@@ -604,7 +606,8 @@ async function stateJson() {
     const hidden = lookForQuestion(a, !!i?.openTool);
     if (hidden) maybeBlocked.add(a.id); else maybeBlocked.delete(a.id);
     const dialog = a.status === "blocked" || hidden ? await actions.dialog(a.id).catch(() => null) : null;
-    if (hidden && dialog) a = { ...a, status: "blocked" };
+    // Codex mit offener, aber unbekannter Auswahl (Auffangnetz) wartet ebenso auf dich
+    if (hidden && (dialog || (a.kind === "codex" && codexWaitPanel(actions.lastScreen(a.id))))) a = { ...a, status: "blocked" };
     const tip = tipInfo(TIP_FILE, a.sessionId);
     const lastActive = i?.last || mtimeOf(a) || null;
     // Token-Verbrauch der Sitzung samt Subagents; liest nur, was seit dem letzten Mal dazugekommen ist
@@ -635,6 +638,39 @@ const dialogWatch = new DialogWatch();
 const maybeBlocked = new Set<string>();
 let dialogBusy = false;
 const trusted = new Set<string>();
+const unknownScreens = new UnknownScreens(join(STATE_DIR, "unknown-screens"), u => {
+  const msg = "Codex " + (u.version || "") + " zeigt in " + u.project + " eine Ansicht, die die App nicht kennt. Im Chat gibt es dafür vorerst nur die Tasten-Karte. Bildschirm gespeichert: " + u.file;
+  console.log("Unbekannte Codex-Ansicht:", u.pane, u.file);
+  activity.add({ s: "notify", pane: u.pane, project: u.project, w: "Unbekannte Codex-Ansicht", d: msg + "\n\n" + u.text.slice(0, 1500) });
+  const token = telegramToken(STATE_DIR), chat = telegramOf(STATE_DIR)?.chat;
+  if (token && chat) void sendTelegram(token, chat, msg + "\n\n" + u.text.slice(0, 1500)).catch(e => console.error("Telegram:", e));
+});
+// Selbsttest nach einem Codex-Update: läuft einmal je neuer Version (zwei Minuten nach dem Start, dann alle sechs Stunden geprüft)
+let selftestRunning = false;
+async function codexSelftest(why: string) {
+  if (selftestRunning) return;
+  selftestRunning = true;
+  try {
+    const version = await codexVersion();
+    const r = await runSelftest({ call, actions, version, codexHome: codexHome(), dir: join(homedir(), ".cache", "herdr-app", "codex-selbsttest-" + Date.now().toString(36)),
+      saveScreen: screenSaver(join(STATE_DIR, "unknown-screens"), version) });
+    writeJson("codex-selftest.json", r);
+    const msg = selftestMessage(r);
+    console.log("Codex-Selbsttest (" + why + "):", msg);
+    activity.add({ s: "notify", pane: "", project: "herdr-pocket", w: r.ok ? "Codex-Selbsttest bestanden" : "Codex-Selbsttest mit Problemen", d: msg });
+    const token = telegramToken(STATE_DIR), chat = telegramOf(STATE_DIR)?.chat;
+    if (token && chat) void sendTelegram(token, chat, msg).catch(e => console.error("Telegram:", e));
+    if (!r.ok) void pushHub.notifyAll({ title: tr("Codex-Selbsttest mit Problemen", L()), body: msg.slice(0, 180), pane: "" }).catch(() => {});
+  } catch (e) { console.error("Codex-Selbsttest:", e); }
+  finally { selftestRunning = false; }
+}
+async function selftestIfNewCodex() {
+  if (!(FEATURES.kinds || []).includes("codex")) return;
+  const v = await codexVersion();
+  const last = readJson<SelftestResult | null>("codex-selftest.json", null);
+  if (v && v !== last?.version) await codexSelftest("neue Version " + v);
+}
+setTimeout(() => { void selftestIfNewCodex(); setInterval(() => void selftestIfNewCodex(), 6 * 3600_000); }, 120_000);
 setInterval(async () => {
   if (dialogBusy) return; dialogBusy = true;
   try {
@@ -648,8 +684,17 @@ setInterval(async () => {
         trusted.add(a.id + d.hash);
         if (await actions.autoTrust(a.id).catch(() => false)) { console.log("Ordner-Vertrauen bestätigt:", a.id, d.detail); changed = true; continue; }
       }
-      if (dialogWatch.update(a.id, d ? d.hash : null)) { changed = true; broadcast({ type: "feed", pane: a.id }); }
+      // Codex wartet auf etwas Unbekanntes (keine Erkennung): Tasten-Karte im Chat, einmal melden
+      let key = d ? d.hash : null;
+      if (!d && a.kind === "codex") {
+        const screen = actions.lastScreen(a.id);
+        const panel = parsePanel(screen) ? null : codexWaitPanel(screen, a.status === "blocked");
+        if (panel) key = "p:" + Bun.hash(panel.text).toString(36);
+        unknownScreens.check(a.id, a.project, await codexVersion(), panel, screen);
+      }
+      if (dialogWatch.update(a.id, key)) { changed = true; broadcast({ type: "feed", pane: a.id }); }
     }
+    unknownScreens.keepOnly(blocked.map(a => a.id));
     if (changed) scheduleState();
   } finally { dialogBusy = false; }
 }, 1000);
@@ -949,7 +994,8 @@ async function route(req: Request, url: URL): Promise<Response> {
     const ownTip = (a.kind === "codex" || a.kind === "opencode") && FEATURES.agentTips && i && a.status !== "working" && a.status !== "blocked" ? nextTip(APP_ROOT, STATE_DIR, a.kind) : null;
     return json({ feed: i?.feed.slice(-300) ?? [], screen, dialog, runsent: runSentOf(a), tip: ownTip || (tipInfoNow && tipScreen ? { ...tipInfoNow, options: tipScreen.options } : null), auth,
       // Sonstiges offenes Menü im Terminal (z. B. /mcp): im Chat zeigen, sonst sieht man es nur im Terminal
-      panel: !auth && !tipScreen && !dialog ? parsePanel(visible, a.kind === "claude") : null,
+      // Codex: Auffangnetz für Auswahlen, die keine Erkennung kennt (z. B. nach einem Codex-Update), nie ohne Knöpfe
+      panel: !auth && !tipScreen && !dialog ? parsePanel(visible, a.kind === "claude") ?? (a.kind === "codex" ? codexWaitPanel(visible, a.status === "blocked") : null) : null,
       // Statuszeile beim Arbeiten (Dauer, Tokens), damit man sieht, dass wirklich noch etwas passiert
       spinner: a.status === "working" ? parseSpinner(visible) : null,
       // Eingereiht, aber von Claude noch nicht aufgenommen; nach Ende der Runde ist die Liste ohnehin leer
@@ -1624,6 +1670,14 @@ async function route(req: Request, url: URL): Promise<Response> {
   }
   // Modelle und Effort-Stufen von Codex (aus dem Cache, den Codex selbst pflegt) für den Dialog "Neuer Agent"
   if (req.method === "GET" && p === "/api/codex/models") return json(codexModels());
+  // Selbsttest nach Codex-Updates: letztes Ergebnis lesen oder von Hand starten
+  if (req.method === "GET" && p === "/api/codex/selftest") return json({ running: selftestRunning, last: readJson<SelftestResult | null>("codex-selftest.json", null) });
+  if (req.method === "POST" && p === "/api/codex/selftest") {
+    if (!(FEATURES.kinds || []).includes("codex")) return fail(409, "Codex ist nicht eingerichtet");
+    if (selftestRunning) return fail(409, "Selbsttest läuft schon");
+    void codexSelftest("von Hand");
+    return json({ running: true });
+  }
   if (req.method === "GET" && p === "/api/models") return json({ engines: modelCatalogs(), ai: aiProvider() });
   if (req.method === "GET" && p === "/api/projects") {
     const root = PROJECTS_ROOT;

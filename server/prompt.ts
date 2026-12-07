@@ -215,7 +215,8 @@ export function parseAuth(screen: string): Auth | null {
 
 // Offenes Menü im Terminal (z. B. /mcp, /model): erkennbar an der Fußzeile mit "Esc to …", "Enter to …" oder "to navigate".
 // Liefert den Block darüber ohne Rahmen, damit der Chat ihn zeigen und mit Pfeiltasten bedienen kann.
-export type Panel = { text: string; footer: string };
+// codex: Auffangnetz für eine unbekannte Codex-Ansicht (siehe codexWaitPanel)
+export type Panel = { text: string; footer: string; codex?: boolean };
 const PANEL_FOOT = /\b(Esc to \w|Enter to \w|to navigate)/;
 const SEP = /^\s*[─━▔]{10,}\s*$/;
 // claude: bei Claude Code gilt außerdem jede Anzeige als Menü, die das normale Eingabefeld (❯ zwischen zwei Linien) verdrängt hat,
@@ -485,4 +486,34 @@ export function markOpencodeCursor(text: string, ansi: string): string {
   const best = segs.reduce((a, b) => (bg(b[1]) > bg(a[1]) ? b : a));
   if (segs.filter(x => bg(x[1]) === bg(best[1])).length > 1) return text;
   return text.split("\n").map(l => (/Allow once/.test(l) && /Reject/.test(l) && !l.includes("▸") ? l.replace(new RegExp("(\\s)" + best[2] + "\\b"), "$1▸" + best[2]) : l)).join("\n");
+}
+
+// Auffangnetz für Codex: eine Auswahl oder Abfrage, die keiner der Erkenner kennt (z. B. nach einem Codex-Update).
+// Erkannt an der Fußzeile mit Tastenhinweisen (enter/esc ...), die das normale Eingabefeld ("? for shortcuts") ersetzt.
+// blocked: herdr meldet "wartet", dann zur Not auch ohne solche Fußzeile das Ende des Bildschirms zeigen.
+const CX_HINT = /\b(enter|esc|tab|space)\b/i;
+const CX_IDLE = /\bfor (?:shortcuts|agents)\b|\besc to interrupt\b/i;
+export function codexWaitPanel(screen: string, blocked = false): Panel | null {
+  const lines = screen.split("\n").map(l => l.replace(/\s+$/, ""));
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  if (!lines.length) return null;
+  const footer = lines[lines.length - 1].trim();
+  // Normales Eingabefeld (Linie, "› …", Linie) in den letzten Zeilen: Codex wartet nur auf eine neue Nachricht
+  const tail = lines.slice(-8);
+  const composer = tail.some((l, k) => /^\s*›/.test(l) && k > 0 && RULE.test(tail[k - 1]) && RULE.test(tail[k + 1] || ""));
+  const hinted = CX_HINT.test(footer) && !CX_IDLE.test(footer) && !composer;
+  if (!hinted && !blocked) return null;
+  // Block über der Fußzeile: bis zu einer Lücke von zwei Leerzeilen, höchstens 30 Zeilen
+  const end = hinted ? lines.length - 1 : lines.length;
+  let k = end - 1, gap = 0;
+  const block: string[] = [];
+  for (; k >= 0 && block.length < 30; k--) {
+    if (!lines[k].trim()) { if (++gap >= 2 && block.some(l => l.trim())) break; block.unshift(""); continue; }
+    gap = 0; block.unshift(lines[k]);
+  }
+  while (block.length && !block[0].trim()) block.shift();
+  while (block.length && !block[block.length - 1].trim()) block.pop();
+  if (!block.length) return null;
+  const ind = Math.min(...block.filter(l => l.trim()).map(l => l.match(/^\s*/)![0].length));
+  return { text: block.map(l => l.slice(ind)).join("\n"), footer: hinted ? footer : "", codex: true };
 }

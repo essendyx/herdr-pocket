@@ -207,7 +207,7 @@
   // Offenes Menü im Terminal (z. B. /mcp): Inhalt zeigen und mit Tasten bedienen
   function panelHTML(p) {
     const K = [["left", "←"], ["up", "↑"], ["down", "↓"], ["right", "→"], ["enter", "Enter"], ["tab", "Tab"], ["esc", "Esc"]];
-    return '<div class="perm panelcard"><div class="q">Menü im Terminal<small' + (p.footer ? " data-noi18n" : "") + '>' + esc(p.footer || "Mit den Pfeiltasten bedienen, Esc schließt") + '</small></div><pre>' + esc(p.text) + '</pre>' +
+    return '<div class="perm panelcard"><div class="q">' + (p.codex ? "Codex wartet auf eine Eingabe" : "Menü im Terminal") + '<small' + (p.footer ? " data-noi18n" : "") + '>' + esc(p.footer || "Mit den Pfeiltasten bedienen, Esc schließt") + '</small></div><pre>' + esc(p.text) + '</pre>' +
       '<div class="btnrow">' + K.map(([k, l]) => '<button type="button" class="btn" data-pkey="' + k + '">' + l + '</button>').join("") + '</div></div>';
   }
   // Countdown "wird automatisch abgelehnt": Ende einmal je Dialog merken, die Uhr läuft dann lokal, ohne neu zu zeichnen
