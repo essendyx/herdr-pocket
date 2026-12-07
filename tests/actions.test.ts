@@ -672,6 +672,14 @@ test("Vor dem Start von Claude läuft die Vorbelegung, bei Codex nicht", async (
 // Codex-Fußzeile, wie Codex 0.168 sie zeigt
 const CX_DEFAULT = "› Ask Codex to do anything\n\n  GPT-6.2-Sol default · ~/src/x\n  ← for agents · ? for shortcuts            ⚠ 1 warning · f2 to view\n";
 const CX_PLAN = "› Ask Codex to do anything\n\n  GPT-6.2-Sol medium · ~/src/x            Plan mode (shift+tab to cycle)\n  ← for agents · ? for shortcuts\n";
+test("codexMode mit echten Bildschirmen von Codex 0.174 (Plan mode in der unteren Zeile, auch schmal)", async () => {
+  const f = (n: string) => Bun.file(import.meta.dir + "/fixtures/screens/" + n).text();
+  expect(codexMode(await f("screen-codex-default.txt"))).toBe("default");
+  expect(codexMode(await f("screen-codex-plan.txt"))).toBe("plan");
+  expect(codexMode(await f("screen-codex-plan-narrow.txt"))).toBe("plan");
+  expect(codexMode("  ← for agents · ? for shortcuts            Plan mode (shift+tab to cycle)\n")).toBe("plan");
+});
+
 test("codexMode liest Standard und Plan aus der Fußzeile, ohne Fußzeile null", () => {
   expect(codexMode(CX_DEFAULT)).toBe("default");
   expect(codexMode(CX_PLAN)).toBe("plan");
