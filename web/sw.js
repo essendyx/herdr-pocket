@@ -1,4 +1,4 @@
-// Service Worker: zeigt Push-Nachrichten, öffnet beim Antippen den Agent und beantwortet Freigaben direkt aus der Mitteilung.
+// Service Worker: zeigt Push-Nachrichten und öffnet beim Antippen den Agent.
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
 
@@ -26,12 +26,6 @@ self.addEventListener("fetch", e => {
   e.respondWith(fetch(req).catch(() => offlinePage()));
 });
 
-// Texte des Workers in der Sprache des Geräts (die App-Einstellung kennt er nicht)
-const isDe = () => /^de\b/i.test(self.navigator.language || "");
-const swText = () => isDe()
-  ? { approve: "Erlauben", deny: "Ablehnen", approved: "Erlaubt", denied: "Abgelehnt", failed: "Ging nicht, bitte in der App antworten" }
-  : { approve: "Allow", deny: "Deny", approved: "Allowed", denied: "Denied", failed: "Did not work, please answer in the app" };
-
 self.addEventListener("push", e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (_) { d = { title: "herdr", body: e.data ? e.data.text() : "" }; }
@@ -42,39 +36,21 @@ self.addEventListener("push", e => {
     tag: d.pane || "herdr",
     data: { pane: d.pane || "" },
   };
-  // Freigabefrage mit sichtbarem Befehl: Erlauben und Ablehnen direkt an der Mitteilung
-  if (d.actions === true && typeof d.hash === "string" && d.hash && d.pane) {
-    const t = swText();
-    opts.actions = [{ action: "approve", title: t.approve }, { action: "deny", title: t.deny }];
-    opts.data.hash = d.hash;
-    opts.requireInteraction = true;
-  }
   e.waitUntil(Promise.all([self.registration.showNotification(d.title || "herdr", opts), setBadge(d)]));
 });
 
 // Zähler am App-Symbol: so viele Agents warten (vom Server mitgeschickt), bei älteren Servern nur ein Punkt für wartend.
 // Ohne Badging-API (Firefox, ältere Browser) passiert nichts.
-// badgeNow: zuletzt gesetzte Zahl (null: unbekannt), damit eine Antwort aus der Mitteilung den Zähler senken kann.
-// Geht verloren, wenn der Browser den Service Worker beendet; die App setzt beim Öffnen ohnehin den richtigen Wert.
-let badgeNow = null;
 function setBadge(d) {
   const nav = self.navigator || {};
   try {
     if (typeof d.waiting === "number") {
-      badgeNow = Math.max(0, d.waiting);
       if (d.waiting > 0 && nav.setAppBadge) return nav.setAppBadge(d.waiting).catch(() => {});
       if (d.waiting <= 0 && nav.clearAppBadge) return nav.clearAppBadge().catch(() => {});
-    } else if (d.status === "blocked" && nav.setAppBadge) { badgeNow = null; return nav.setAppBadge().catch(() => {}); }
+    } else if (d.status === "blocked" && nav.setAppBadge) { return nav.setAppBadge().catch(() => {}); }
   } catch (_) {}
   return Promise.resolve();
 }
-// Eine Freigabe weniger offen: Zähler um 1 senken, bei 0 wegräumen
-function badgeDown() {
-  if (badgeNow == null || badgeNow <= 0) return Promise.resolve();
-  badgeNow -= 1;
-  return setBadge({ waiting: badgeNow });
-}
-
 async function openApp(pane) {
   const url = pane ? "/#agent-" + pane.replace(/:/g, "-") : "/";
   const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
@@ -84,30 +60,8 @@ async function openApp(pane) {
   return self.clients.openWindow(url);
 }
 
-// Antwort auf die Freigabe an den Server; der Hash sorgt dafür, dass nur genau diese Frage beantwortet wird
-async function answerFromNotification(pane, hash, approve) {
-  const t = swText();
-  let ok = false;
-  try {
-    const r = await fetch("/api/agents/" + encodeURIComponent(pane) + "/answer", {
-      method: "POST", credentials: "same-origin",
-      headers: { "content-type": "application/json", "X-Herdr-App": "1" },
-      body: JSON.stringify({ hash, option: approve ? 1 : "esc" }),
-    });
-    ok = !!r && r.ok;
-  } catch (_) { ok = false; }
-  if (ok) return Promise.all([self.registration.showNotification(approve ? t.approved : t.denied, { icon: "/icon-192.png", badge: "/icon-192.png", tag: pane, data: { pane } }), badgeDown()]);
-  await self.registration.showNotification(t.failed, { icon: "/icon-192.png", badge: "/icon-192.png", tag: pane, data: { pane } });
-  return openApp(pane);
-}
-
 self.addEventListener("notificationclick", e => {
   e.notification.close();
   const data = e.notification.data || {};
-  const pane = data.pane || "";
-  if ((e.action === "approve" || e.action === "deny") && pane && data.hash) {
-    e.waitUntil(answerFromNotification(pane, data.hash, e.action === "approve"));
-    return;
-  }
-  e.waitUntil(openApp(pane));
+  e.waitUntil(openApp(data.pane || ""));
 });

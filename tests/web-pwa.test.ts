@@ -169,75 +169,21 @@ test("App-Kurzbefehl #waiting filtert die Liste auf wartend, #new öffnet Neuer 
   await w.happyDOM.abort(); w.close();
 });
 
-test("Service Worker: Freigabe mit Erlauben und Ablehnen direkt aus der Mitteilung", async () => {
+test("Service Worker: Mitteilung ohne Knöpfe, Antippen öffnet den Agent, Zähler am App-Symbol", async () => {
   const src = await Bun.file(join(WEB, "sw.js")).text();
-  const ok = () => Promise.resolve({ ok: true, status: 200 });
-  // Freigabefrage: Knöpfe in der Sprache des Geräts, Hash im data
-  let s = loadSw(src, "de-DE", ok);
-  await s.push({ title: "idlegame wartet auf dich", body: "rm -rf build", pane: "w1:p1", hash: "abc123", actions: true });
-  expect(s.shown[0].actions).toEqual([{ action: "approve", title: "Erlauben" }, { action: "deny", title: "Ablehnen" }]);
-  expect(s.shown[0].data).toEqual({ pane: "w1:p1", hash: "abc123" });
-  expect(s.shown[0].body).toBe("rm -rf build");
-  // Ohne actions keine Knöpfe
-  await s.push({ title: "x ist fertig", body: "", pane: "w1:p2" });
-  expect(s.shown[1].actions).toBeUndefined();
-  // Erlauben: answer mit Option 1, kurze Bestätigung, App nicht öffnen
-  expect(await s.click({ pane: "w1:p1", hash: "abc123" }, "approve")).toBe(true);
-  expect(s.fetched[0].url).toBe("/api/agents/w1%3Ap1/answer");
-  expect(s.fetched[0].method).toBe("POST");
-  expect(s.fetched[0].credentials).toBe("same-origin");
-  expect(s.fetched[0].headers).toEqual({ "content-type": "application/json", "X-Herdr-App": "1" });
-  expect(s.fetched[0].body).toEqual({ hash: "abc123", option: 1 });
-  expect(s.shown[2].title).toBe("Erlaubt");
-  expect(s.opened.length).toBe(0);
-  // Ablehnen: Option esc
-  await s.click({ pane: "w1:p1", hash: "abc123" }, "deny");
-  expect(s.fetched[1].body).toEqual({ hash: "abc123", option: "esc" });
-  expect(s.shown[3].title).toBe("Abgelehnt");
-  // Ohne action: App öffnen wie bisher, kein answer
-  await s.click({ pane: "w1:p1", hash: "abc123" });
-  expect(s.fetched.length).toBe(2);
-  expect(s.opened).toEqual(["/#agent-w1-p1"]);
-  // Fehler (Server lehnt ab oder offline): Hinweis und App öffnen
-  s = loadSw(src, "de-DE", () => Promise.resolve({ ok: false, status: 409 }));
-  await s.click({ pane: "w1:p1", hash: "abc123" }, "approve");
-  expect(s.shown[0].title).toBe("Ging nicht, bitte in der App antworten");
-  expect(s.opened).toEqual(["/#agent-w1-p1"]);
-  s = loadSw(src, "de-DE", () => Promise.reject(new TypeError("offline")));
-  await s.click({ pane: "w1:p1", hash: "abc123" }, "deny");
-  expect(s.shown[0].title).toBe("Ging nicht, bitte in der App antworten");
-  // Englisch
-  s = loadSw(src, "en-US", ok);
-  await s.push({ title: "t", body: "b", pane: "w1:p1", hash: "h", actions: true });
-  expect(s.shown[0].actions).toEqual([{ action: "approve", title: "Allow" }, { action: "deny", title: "Deny" }]);
-  await s.click({ pane: "w1:p1", hash: "h" }, "approve");
-  expect(s.shown[1].title).toBe("Allowed");
-});
-
-test("Service Worker: nach Erlauben oder Ablehnen aus der Mitteilung sinkt der Zähler am App-Symbol", async () => {
-  const src = await Bun.file(join(WEB, "sw.js")).text();
-  let okNow = true;
-  const s = loadSw(src, "de-DE", () => Promise.resolve({ ok: okNow, status: okNow ? 200 : 409 }));
+  const s = loadSw(src, "de-DE", () => Promise.resolve({ ok: true, status: 200 }));
   const badge: any[] = [];
   s.self.navigator.setAppBadge = async (n?: number) => { badge.push(n); };
   s.self.navigator.clearAppBadge = async () => { badge.push("clear"); };
-  await s.push({ title: "a wartet", body: "x", pane: "w1:p1", hash: "h1", actions: true, status: "blocked", waiting: 2 });
-  await s.click({ pane: "w1:p1", hash: "h1" }, "approve");
-  expect(badge).toEqual([2, 1]);
-  // Fehlgeschlagen: Zähler bleibt
-  okNow = false;
-  await s.click({ pane: "w1:p2", hash: "h2" }, "deny");
-  expect(badge).toEqual([2, 1]);
-  okNow = true;
-  await s.click({ pane: "w1:p2", hash: "h2" }, "deny");
-  expect(badge).toEqual([2, 1, "clear"]);
-  // Bei 0 nicht weiter nach unten
-  await s.click({ pane: "w1:p2", hash: "h3" }, "deny");
-  expect(badge).toEqual([2, 1, "clear"]);
-  // Älterer Server ohne Zahl: Wert unbekannt, nichts anfassen
-  await s.push({ title: "b wartet", body: "", pane: "w1:p3", hash: "h4", actions: true, status: "blocked" });
-  await s.click({ pane: "w1:p3", hash: "h4" }, "approve");
-  expect(badge).toEqual([2, 1, "clear", undefined]);
+  await s.push({ title: "a wartet", body: "Freigabe nötig", pane: "w1:p1", hash: "h1", actions: true, status: "blocked", waiting: 2 });
+  expect(s.shown[0].actions).toBeUndefined();
+  expect(s.shown[0].data).toEqual({ pane: "w1:p1" });
+  expect(badge).toEqual([2]);
+  await s.click({ pane: "w1:p1" }, "approve");
+  expect(s.fetched.length).toBe(0);
+  expect(s.opened).toEqual(["/#agent-w1-p1"]);
+  await s.push({ title: "a fertig", body: "", pane: "w1:p1", status: "done", waiting: 0 });
+  expect(badge).toEqual([2, "clear"]);
 });
 
 test("Login: bei Sperre (429) nach dem Passwort das Code-Feld, das Passwort und Code zusammen schickt", async () => {

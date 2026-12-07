@@ -3,10 +3,9 @@ import { tr, type Lang } from "./i18n.ts";
 import webpush from "web-push";
 import { readJson, writeJson, STATE_DIR, type Settings } from "./store.ts";
 import type { Status } from "./model.ts";
-import type { Dialog } from "./prompt.ts";
 
 // status: neuer Zustand des Agents; waiting: so viele Agents warten gerade (Zähler am App-Symbol, Service Worker)
-export type Payload = { title: string; body: string; pane: string; hash?: string; actions?: boolean; status?: Status; waiting?: number };
+export type Payload = { title: string; body: string; pane: string; status?: Status; waiting?: number };
 type Sub = { endpoint: string; keys: { p256dh: string; auth: string } };
 type Sender = (sub: Sub, data: string) => Promise<unknown>;
 
@@ -46,20 +45,12 @@ export class PushHub {
 }
 
 const PUSH_TEXT: Record<string, string> = { blocked: "wartet auf dich", done: "ist fertig", working: "arbeitet" };
-// Projekt und Status, nie Sitzungstitel. Bei einer Freigabe auf Wunsch (Einstellung notify.detail) der Befehl, gekürzt,
-// und dann Knöpfe Erlauben/Ablehnen; ohne sichtbaren oder bei gekürztem Befehl keine Knöpfe, damit niemand blind freigibt.
-// reply: letzte Antwort des Agents, bei "fertig" als Text der Mitteilung (nur mit notify.detail)
-// summary: KI-Einzeiler, ersetzt bei "fertig" den Antwortanfang
-export function pushPayload(a: { id: string; project: string }, to: Status, lang: Lang = "de", d?: Dialog | null, detail = false, reply = "", summary = ""): Payload {
+// Projekt und Status, nie Sitzungstitel. Nur bei "fertig" und mit Einstellung notify.detail ein Text: der KI-Einzeiler
+// (summary), ohne ihn der Anfang der letzten Antwort (reply). Freigaben bleiben immer bei "Freigabe nötig".
+export function pushPayload(a: { id: string; project: string }, to: Status, lang: Lang = "de", detail = false, reply = "", summary = ""): Payload {
   const p: Payload = { title: `${a.project} ${tr(PUSH_TEXT[to] || to, lang)}`, body: to === "blocked" ? tr("Freigabe nötig", lang) : "", pane: a.id, status: to };
   if (to === "done" && detail && summary) p.body = summary;
   else if (to === "done" && detail && reply) { const t = plainReply(reply); p.body = t.length > 160 ? t.slice(0, 159) + "…" : t; }
-  if (to === "blocked" && d && detail) {
-    const text = (d.detail || d.question || "").replace(/\s+/g, " ").trim();
-    if (text) p.body = text.length > 160 ? text.slice(0, 159) + "…" : text;
-    // Knöpfe nur, wenn der ganze Befehl in der Mitteilung steht: sonst könnte das Gefährliche hinter dem "…" stehen
-    if (d.kind === "permission" && text && text.length <= 160) { p.hash = d.hash; p.actions = true; }
-  }
   return p;
 }
 

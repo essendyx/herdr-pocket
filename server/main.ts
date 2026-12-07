@@ -2037,17 +2037,11 @@ hooks.onStatus.push((a, _from, to, s) => {
       const reply = (rev.find(f => f.t === "text") as { v: string } | undefined)?.v || "";
       const ask = (rev.find(f => f.t === "user") as { v: string } | undefined)?.v || "";
       const summary = await oneLiner(pushAsk, a.project, ask, reply, L());
-      return pushHub.notifyAll(pushPayload(a, to, L(), null, true, reply, summary));
+      return pushHub.notifyAll(pushPayload(a, to, L(), true, reply, summary));
     }).catch(e => console.error("Push:", e));
     return;
   }
-  if (to !== "blocked") { pushHub.notifyAll(pushPayload(a, to, L())).catch(e => console.error("Push:", e)); return; }
-  // Freigabe: den Dialog kurz abwarten (erscheint oft erst nach dem Statuswechsel), damit Befehl und Knöpfe mitkommen
-  void (async () => {
-    let d: Awaited<ReturnType<typeof actions.dialog>> | null = null;
-    for (let i = 0; i < 4 && !d; i++) { d = await actions.dialog(a.id).catch(() => null); if (!d) await Bun.sleep(400); }
-    await pushHub.notifyAll(pushPayload(a, to, L(), d, settings.notify.detail === true));
-  })().catch(e => console.error("Push:", e));
+  pushHub.notifyAll(pushPayload(a, to, L())).catch(e => console.error("Push:", e));
 });
 // Agent-Schnittstelle und Push erst hier: sie brauchen pushHub
 agentRoute = agentApiRoutes({ poller, settings: () => settings, pushHub, activity, limit: agentNotifyLimit });
