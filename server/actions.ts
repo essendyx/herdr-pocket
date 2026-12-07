@@ -417,7 +417,7 @@ export class Actions {
 
   // agent: claude (Standard), codex (ChatGPT-Abo) oder opencode (lokale KI über LiteLLM). Modus nur bei claude,
   // Modell und Effort bei claude und codex (bei codex frei aus der Liste von Codex, hier nur das Format geprüft).
-  async startAgent(o: { ws?: string; newSpace?: string; cwd: string; mode?: Mode; model?: string; effort?: string; prompt?: string; shell?: boolean; agent?: string }): Promise<string> {
+  async startAgent(o: { ws?: string; newSpace?: string; cwd: string; mode?: Mode; model?: string; effort?: string; prompt?: string; shell?: boolean; agent?: string; name?: string }): Promise<string> {
     if (!o.cwd) throw new ActionError(400, "Projektordner fehlt");
     const kind = o.agent || "claude";
     if (!o.shell && !AGENT_KINDS.has(kind)) throw new ActionError(400, "Unbekannter Agent");
@@ -447,18 +447,25 @@ export class Actions {
       if (!pane) throw new ActionError(500, "Neues Fenster nicht gefunden");
       if (o.shell) return pane;
       await this.startIn(pane, o.cwd, kind === "claude" ? this.args(o) : extra, kind);
-      if (o.prompt?.trim()) {
+      // Name (optional, Claude und Codex): als "/rename <name>" vor der ersten Nachricht, sobald der Agent bereit ist
+      const name = kind === "claude" || kind === "codex" ? cleanName(o.name) : "";
+      const first = [name ? "/rename " + name : "", o.prompt?.trim() ? o.prompt : ""].filter(Boolean);
+      if (first.length) {
         for (let i = 0; i < 40; i++) {
           await this.sleep(500);
           const a = this.snapshot().agents.find(x => x.id === pane);
           // blocked: z. B. Ordner-Vertrauen, weiter warten bringt nichts, der Auftrag kommt dann in die Warteschlange
           if (a && (a.status === "idle" || a.status === "done" || a.status === "blocked")) break;
         }
-        try { await this.sendPrompt(pane, o.prompt); }
-        catch (e) {
-          // Terminal blockt (z. B. Ordner-Vertrauen): Auftrag geht raus, sobald der Agent frei ist
-          if (e instanceof ActionError && e.status === 409 && this.onPending) this.onPending(pane, o.prompt, o.cwd);
-          else throw e;
+        for (let i = 0; i < first.length; i++) {
+          try { await this.sendPrompt(pane, first[i]); }
+          catch (e) {
+            // Terminal blockt (z. B. Ordner-Vertrauen): Name und Auftrag gehen der Reihe nach raus, sobald der Agent frei ist
+            if (e instanceof ActionError && e.status === 409 && this.onPending) { for (const t of first.slice(i)) this.onPending(pane, t, o.cwd); break; }
+            throw e;
+          }
+          // Codex braucht nach /rename einen Moment, sonst landet die Nachricht im Namensdialog
+          if (i < first.length - 1) await this.sleep(this.waitMs ? 1000 : 0);
         }
       }
       return pane;

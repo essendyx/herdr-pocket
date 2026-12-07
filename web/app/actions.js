@@ -300,7 +300,7 @@
     if (wtOn && !wt) { toast("Name für den Branch fehlt"); return; }
     if (wt && (wt.length > 100 || wt.startsWith("-") || !/^[A-Za-z0-9._\/-]+$/.test(wt))) { toast("Branch-Name ungültig"); return; }
     // Zusammen mit einem Agent: in dessen Ordner (Hauptordner oder sein Worktree), der Server kennt ihn als Ordner unter root
-    const body = { agent: kind === "shell" ? undefined : kind, project: np || (mate ? projName(mate.home || mate.cwd) : $("#np").value), newProject: np || undefined, mode: draft.mode, model: draft.model, effort: draft.effort, prompt: kind === "shell" ? "" : $("#nt").value, shell: kind === "shell" };
+    const body = { agent: kind === "shell" ? undefined : kind, project: np || (mate ? projName(mate.home || mate.cwd) : $("#np").value), newProject: np || undefined, mode: draft.mode, model: draft.model, effort: draft.effort, prompt: kind === "shell" ? "" : $("#nt").value, shell: kind === "shell", name: kind === "claude" || kind === "codex" ? $("#nn").value.trim() || undefined : undefined };
     // Modell und Effort gehören zum gewählten Agent: bei Claude die Claude-Wahl samt Modus, sonst die der Engine
     if (wt) body.worktree = wt;
     if (kind !== "claude" && kind !== "shell") { const p = pickOf(kind, draft.eng[kind]); draft.eng[kind] = p; Object.assign(body, { mode: undefined, model: p.model, effort: p.effort }); }

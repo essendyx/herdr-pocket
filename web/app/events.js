@@ -413,7 +413,7 @@
       if (t.dataset.kind) {
         const k = t.dataset.kind;
         H.newKind = k;
-        $("#draftCfg").hidden = k !== "claude"; $("#engCfg").hidden = k === "claude" || k === "shell"; $("#firstMsg").hidden = k === "shell";
+        $("#draftCfg").hidden = k !== "claude"; $("#engCfg").hidden = k === "claude" || k === "shell"; $("#firstMsg").hidden = k === "shell"; $("#nameBox").hidden = k !== "claude" && k !== "codex";
         if (!$("#engCfg").hidden) $("#engCfg").innerHTML = pickFields("new", k, draft.eng[k]);
         $("#kindHint").textContent = kindHint(k);
       }

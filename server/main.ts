@@ -1666,7 +1666,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     }
     ({ model, effort } = agentPick(agent, model, effort));
     let pane;
-    try { pane = await actions.startAgent({ ws: b.ws || undefined, newSpace: b.newSpace || undefined, cwd, mode: b.mode, model, effort, prompt: b.prompt, shell: !!b.shell, agent }); }
+    try { pane = await actions.startAgent({ ws: b.ws || undefined, newSpace: b.newSpace || undefined, cwd, mode: b.mode, model, effort, prompt: b.prompt, shell: !!b.shell, agent, name: typeof b.name === "string" ? b.name : undefined }); }
     catch (e) {
       if (wt) { await dropWorktree(exec, repoDir, wt).catch(() => {}); dropWt(wt.dir); saveWts(); }
       throw e;

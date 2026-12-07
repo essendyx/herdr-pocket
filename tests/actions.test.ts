@@ -716,3 +716,29 @@ test("rename schickt /rename mit bereinigtem Namen, nur bei Claude und Codex und
   const oc: Snapshot = { ...snap("idle"), agents: snap("idle").agents.map(x => ({ ...x, kind: "opencode" })) };
   expect((await new Actions(k.fn as any, () => oc, 0).rename("w1:p1", "x").catch(e => e)).status).toBe(400);
 });
+
+test("startAgent mit Name: erst /rename, dann die erste Nachricht; bei opencode kein Name", async () => {
+  const p9 = (kind: string): Snapshot => ({ ...snap("idle"), agents: [{ ...snap("idle").agents[0], id: "w1:p9", kind }] });
+  const cx = startFake();
+  await new Actions(cx.fn as any, () => p9("codex"), 0).startAgent({ ws: "w1", cwd: "/x", agent: "codex", name: " Login\nbauen ", prompt: "Los" } as any);
+  expect(cx.calls.filter(c => c.m === "pane.send_input").map(c => c.p.text)).toEqual(["/rename Login bauen", "Los"]);
+  const cl = startFake();
+  await new Actions(cl.fn as any, () => p9("claude"), 0).startAgent({ ws: "w1", cwd: "/x", mode: "auto", model: "sonnet", effort: "high", name: "Nur Name" });
+  expect(cl.calls.filter(c => c.m === "agent.prompt").map(c => c.p.text)).toEqual(["/rename Nur Name"]);
+  const oc = startFake();
+  await new Actions(oc.fn as any, () => p9("opencode"), 0).startAgent({ ws: "w1", cwd: "/x", agent: "opencode", name: "Egal" } as any);
+  expect(oc.calls.some(c => c.m === "pane.send_input" || c.m === "agent.prompt")).toBe(false);
+});
+
+test("startAgent mit Name bei blockiertem Terminal: Name und Nachricht der Reihe nach in die Warteschlange", async () => {
+  const p9: Snapshot = { ...snap("blocked"), agents: [{ ...snap("blocked").agents[0], id: "w1:p9", kind: "codex" }] };
+  const trust = await Bun.file(import.meta.dir + "/fixtures/screens/screen-trust.txt").text();
+  const { fn } = fake(() => trust, {
+    "tab.create": () => ({ tab: { tab_id: "w1:t9" } }), "pane.list": () => ({ panes: [{ pane_id: "w1:p9", tab_id: "w1:t9" }] }), "agent.start": () => ({}),
+  });
+  const a = new Actions(fn as any, () => p9, 0);
+  const queued: string[] = [];
+  a.onPending = (_p, t) => { queued.push(t); };
+  await a.startAgent({ ws: "w1", cwd: "/x", agent: "codex", name: "Thema", prompt: "Los" } as any);
+  expect(queued).toEqual(["/rename Thema", "Los"]);
+});

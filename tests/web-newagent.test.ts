@@ -442,3 +442,25 @@ test("Projekte statt Spaces: Übersicht je Ordner, Projekt beenden, Start ohne S
   expect(post.body.newSpace).toBeUndefined();
   await w.happyDOM.abort(); w.close();
 });
+
+test("Neuer Agent mit Name: Feld bei Claude und Codex, nicht bei opencode und Shell, geht als name mit", async () => {
+  const st = STATE as any, was = st.features;
+  st.features = { kinds: ["claude", "codex", "opencode"], localModel: "", telegram: false, mail: false, search: false, gh: false };
+  try {
+    const w = await boot(); const d = w.document;
+    (d.querySelector("[data-new]") as any).click();
+    await tick(150);
+    const box = d.getElementById("nameBox") as any;
+    expect(box.hidden).toBe(false);
+    (d.querySelector('#kindChips [data-kind="opencode"]') as any).click();
+    expect(box.hidden).toBe(true);
+    (d.querySelector('#kindChips [data-kind="codex"]') as any).click();
+    expect(box.hidden).toBe(false);
+    (d.getElementById("nn") as any).value = "  Login bauen ";
+    calls.length = 0;
+    (d.querySelector("[data-start]") as any).click();
+    await tick(100);
+    expect(calls.find(c => c.m === "POST" && c.p === "/api/agents")!.body).toMatchObject({ agent: "codex", name: "Login bauen" });
+    await w.happyDOM.abort(); w.close();
+  } finally { st.features = was; }
+});
