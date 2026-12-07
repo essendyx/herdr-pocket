@@ -263,7 +263,7 @@
       '</div>' +
       '<pre class="term" id="term">' + esc(H.screens[x.id] || "Lade …") + '</pre>' +
       '<div class="composer gutter">' +
-        '<div class="keys"><button type="button" data-key="Tab">Tab</button><button type="button" data-key="↑">↑</button><button type="button" data-key="↓">↓</button><button type="button" data-key="Esc">Esc</button><button type="button" class="warn" data-key="Strg+C">Strg+C</button><button type="button" data-key="Strg+D">Strg+D</button><button type="button" class="warn" data-close-shell="' + esc(x.id) + '">Schließen</button></div>' +
+        '<div class="keys"><button type="button" data-key="Enter">Enter</button><button type="button" data-key="Tab">Tab</button><button type="button" data-key="↑">↑</button><button type="button" data-key="↓">↓</button><button type="button" data-key="Esc">Esc</button><button type="button" class="warn" data-key="Strg+C">Strg+C</button><button type="button" data-key="Strg+D">Strg+D</button><button type="button" class="warn" data-close-shell="' + esc(x.id) + '">Schließen</button></div>' +
         '<div class="inrow"><div class="msgwrap"><textarea id="msg" rows="1" placeholder="Befehl an die Shell" style="font-family:var(--font-mono);font-size:14px"></textarea>' + CLEARX + '</div>' + SEND + '</div>' +
       '</div>';
   }
