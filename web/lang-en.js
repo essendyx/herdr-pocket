@@ -1322,6 +1322,8 @@ window.I18N_EN = {
 "Text, wie er gesendet wird": "Text as it will be sent",
 "Tipp ist nicht mehr da": "Tip is gone",
 "Tipps für Codex und opencode": "Tips for Codex and opencode",
+"Codex mit vollem Zugriff": "Codex with full access",
+"startet und setzt Sitzungen fort mit --sandbox danger-full-access, ohne Sandbox": "starts and resumes sessions with --sandbox danger-full-access, without a sandbox",
 "Tipps in Claude Code": "Tips in Claude Code",
 "Tippt": "Typing",
 "Titel": "Title",

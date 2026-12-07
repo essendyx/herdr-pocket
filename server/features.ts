@@ -14,6 +14,7 @@ export type Features = {
   gh: boolean;            // Pull Requests und CI im Tab Änderungen (GitHub CLI)
   browser: boolean;       // Browser-Tab (nur, wenn HERDR_APP_BROWSER_UPSTREAM gesetzt ist)
   agentTips: boolean;     // eigene Tipps für Codex und opencode (Claude hat dafür sein Plugin)
+  codexFullAccess: boolean; // Codex mit "--sandbox danger-full-access" starten (Standard aus)
 };
 export type Avail = { claude: boolean; codex: boolean; opencode: boolean; rg: boolean; gh: boolean; browser: boolean; mailMcp: boolean; smtp: boolean };
 const hasSmtp = (stateDir: string) => !!readObj(join(stateDir, "smtp.json")).host;
@@ -45,6 +46,7 @@ export function loadFeatures(stateDir: string, home: string, which: Which): Feat
     gh: bool("gh", () => !!which("gh")),
     browser: bool("browser", () => true),
     agentTips: bool("agentTips", () => true),
+    codexFullAccess: bool("codexFullAccess", () => false),
   };
 }
 
@@ -57,7 +59,7 @@ export function availability(home: string, which: Which, browserConfigured: bool
 export function saveFeatures(stateDir: string, patch: Record<string, unknown>): void {
   const path = join(stateDir, "features.json");
   const f = readObj(path);
-  for (const k of ["telegram", "mail", "search", "gh", "browser", "agentTips"]) if (typeof patch[k] === "boolean") f[k] = patch[k];
+  for (const k of ["telegram", "mail", "search", "gh", "browser", "agentTips", "codexFullAccess"]) if (typeof patch[k] === "boolean") f[k] = patch[k];
   if (Array.isArray(patch.kinds)) {
     const kinds = KINDS.filter(k => (patch.kinds as unknown[]).includes(k));
     if (!kinds.length) throw new Error("Mindestens ein Agent muss an bleiben");

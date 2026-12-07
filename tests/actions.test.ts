@@ -750,3 +750,21 @@ test("startAgent mit Name bei blockiertem Terminal: Name und Nachricht der Reihe
   await a.startAgent({ ws: "w1", cwd: "/x", agent: "codex", name: "Thema", prompt: "Los" } as any);
   expect(queued).toEqual(["/rename Thema", "Los"]);
 });
+
+test("Codex mit vollem Zugriff (Einstellung): neue und fortgesetzte Sitzungen mit --sandbox danger-full-access, Claude unberührt", async () => {
+  const w = startFake();
+  const a = new Actions(w.fn as any, () => snap("idle"), 0);
+  a.codexFullAccess = () => true;
+  await a.startAgent({ ws: "w1", cwd: "/x", agent: "codex" } as any);
+  expect(w.calls.find(c => c.m === "agent.start")!.p.args).toEqual(["--sandbox", "danger-full-access"]);
+  const r = startFake();
+  const b = new Actions(r.fn as any, () => snap("idle"), 0);
+  b.codexFullAccess = () => true;
+  await b.resume({ cwd: "/x", sessionId: "sid-9", kind: "codex", pane: "w1:p3", ws: "w1" }, { model: "gpt-6-luna" });
+  expect(r.calls.find(c => c.m === "agent.start")!.p.args).toEqual(["resume", "sid-9", "--sandbox", "danger-full-access", "-m", "gpt-6-luna"]);
+  const c = startFake();
+  const d = new Actions(c.fn as any, () => snap("idle"), 0);
+  d.codexFullAccess = () => true;
+  await d.resume({ cwd: "/x", sessionId: "sid-9", kind: "claude", pane: "w1:p3", ws: "w1" });
+  expect(c.calls.find(x => x.m === "agent.start")!.p.args).toEqual(["--resume", "sid-9"]);
+});

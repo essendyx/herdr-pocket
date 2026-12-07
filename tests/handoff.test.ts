@@ -13,3 +13,8 @@ test("handoffCommand: ohne Sitzung oder mit seltsamer Sitzungs-ID nichts", () =>
   expect(handoffCommand("claude", "/x", "a; rm -rf /")).toBeNull();
   expect(handoffCommand("unbekannt", "/x", "abc")).toBeNull();
 });
+
+test("handoffCommand: Codex mit vollem Zugriff setzt die Sitzung ohne Sandbox fort", () => {
+  expect(handoffCommand("codex", "/x", "0199-aa", true)).toBe("cd '/x' && codex resume --sandbox danger-full-access 0199-aa");
+  expect(handoffCommand("claude", "/x", "s", true)).toBe("cd '/x' && claude --resume s");
+});
