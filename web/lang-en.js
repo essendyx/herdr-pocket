@@ -1,5 +1,10 @@
 // Englische Fassung der Oberflächentexte (Schlüssel: deutscher Text im Code), siehe i18n.js
 window.I18N_EN = {
+"Suchen: Titel, Branch, PR, Konto": "Search: title, branch, PR, account",
+"Alle Workflows": "All workflows",
+"Zurücksetzen": "Reset",
+"{n} von {m} Läufen": "{n} of {m} runs",
+"aktualisiert …": "refreshing …",
 "Übersprungene": "Skipped",
 "{n} übersprungene ausgeblendet": "{n} skipped runs hidden",
 "Gilt sofort, nur für diesen Agent.": "Applies right away, only for this agent.",
@@ -1024,6 +1029,7 @@ window.I18N_EN = {
 "Nein, beenden": "No, end it",
 "Netzwerk": "Network",
 "Neu": "New",
+"Suchen …": "Search …",
 "Neu laden": "Reload",
 "Neu prüfen": "Check again",
 "Neu starten": "Restart",
