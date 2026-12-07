@@ -2,6 +2,14 @@
 
 **Your coding agents, in your pocket.** A phone-first web app (PWA) for [herdr](https://github.com/herdrdev/herdr): see every agent at a glance, approve tool calls, answer questions, read the chat and send prompts from your phone, or from a wide desktop layout.
 
+**The problem:** your agents run in herdr on a machine at home or in the office, and the moment you walk away from the keyboard you no longer know which one is stuck waiting for an approval or an answer. herdr-pocket puts that terminal in your pocket, so no agent sits idle for hours because nobody saw its question.
+
+- Every agent at a glance: waiting, working, done, across all projects
+- Approve tool calls and answer questions with one tap
+- Read the full chat and send prompts, images or voice messages
+- Start Claude Code, Codex or opencode agents from your phone
+- Installs as a home-screen app, runs on your own server, no account or relay service needed
+
 > Unofficial companion app. Not affiliated with or endorsed by the herdr project. The UI is currently in **German**.
 
 <p align="center">
