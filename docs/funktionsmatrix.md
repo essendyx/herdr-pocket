@@ -34,6 +34,7 @@ Zeichen: ✓ geht, ◐ teilweise, ✗ geht nicht, n/a ergibt keinen Sinn.
 | Zitieren einer älteren Antwort | ✓ | ✓ | ✓ | Chatverlauf |
 | Fehler melden, Idee vorschlagen | ✓ | ✓ | ✓ | `gh issue create` mit Label `bug` bzw. `enhancement` (ohne Rechte dafür ohne Label), sonst vorausgefüllte GitHub-Seite |
 | Git-Tab, Vorschau, Anhänge, Push, Telegram, Sprache | ✓ | ✓ | ✓ | unabhängig vom Agent |
+| Tab CI (GitHub Actions) | ✓ | ✓ | ✓ | alle Läufe des Repositorys oder nur des Branches, Filter fehlgeschlagen und läuft, Lauf mit Jobs und Fehlerzeilen, fehlgeschlagene neu starten; braucht die GitHub-Verbindung |
 
 **Stand nach Stufe 1 und 2 (Chat):** Chat, Antwortknöpfe, Zitieren, Vorlesen, Browser und Tipps gehen mit allen drei Agents. Seit Stufe 2 auch Freigaben, Neustart, Schlafen, Suche und Slash-Befehle. Seit Stufe 3 laufen Gespräch, Optimierer, Zusammenfassung und Aufträge über eine wählbare Hintergrund-KI (Einstellungen, Hintergrund-KI). Nur noch an Claude gebunden: die vier Claude-Modi und die Kostenübersicht; Codex kennt nur Standard und Plan.
 

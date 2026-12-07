@@ -3,7 +3,7 @@ import type { Agent } from "../model.ts";
 import { homeOf } from "../model.ts";
 import { Activity, LABEL } from "../activity.ts";
 import type { Features } from "../features.ts";
-import { gitInfo, fileDiff, push as gitPush, commit as gitCommit, discard as gitDiscard, ciRuns, ciJobs, ciLog, ciOrigin, type Exec } from "../git.ts";
+import { gitInfo, fileDiff, push as gitPush, commit as gitCommit, discard as gitDiscard, ciRuns, ciRun, ciRerun, ciLog, type Exec } from "../git.ts";
 import { matchRoute, type Route } from "../route.ts";
 import { json, fail } from "../http.ts";
 
@@ -25,13 +25,21 @@ export function gitRoutes(d: GitDeps): Route {
       const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
       return json(await fileDiff(exec, homeOf(a)!, url.searchParams.get("path") || ""));
     }
-    // CI-Läufe des Branches, Jobs eines Laufs, Fehlerzeilen eines Jobs (nur mit GitHub-Verbindung)
-    if (req.method === "GET" && (r = m(/^\/api\/agents\/([^/]+)\/git\/ci(?:\/(\d+))?(\/log)?$/))) {
+    // CI (GitHub Actions): Läufe des Repositorys oder des Branches, ein Lauf mit Jobs, Fehlerzeilen eines Jobs,
+    // fehlgeschlagene Jobs neu starten. Nur mit GitHub-Verbindung.
+    if ((r = m(/^\/api\/agents\/([^/]+)\/git\/ci(?:\/(\d+))?(\/log|\/rerun)?$/))) {
       const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
       if (!d.features().gh) return fail(409, "Keine GitHub-Verbindung eingerichtet");
-      if (!r[2]) return json(await ciRuns(exec, homeOf(a)!));
-      if (!r[3]) { const [jobs, origin] = await Promise.all([ciJobs(exec, homeOf(a)!, r[2]), ciOrigin(exec, homeOf(a)!, r[2])]); return json({ jobs, origin }); }
-      return json(await ciLog(exec, homeOf(a)!, r[2], url.searchParams.get("job") || ""));
+      const dir = homeOf(a)!;
+      if (req.method === "POST" && r[2] && r[3] === "/rerun") {
+        await ciRerun(exec, dir, r[2]);
+        activity.add({ s: "push", pane: a.id, project: a.project, w: "CI neu gestartet", d: "Lauf " + r[2] });
+        return json({ ok: true });
+      }
+      if (req.method !== "GET" || r[3] === "/rerun") return fail(405, "Methode nicht erlaubt");
+      if (!r[2]) return json(await ciRuns(exec, dir, url.searchParams.get("scope") === "branch" ? "branch" : "all", url.searchParams.get("status") || "all"));
+      if (!r[3]) return json(await ciRun(exec, dir, r[2]));
+      return json(await ciLog(exec, dir, r[2], url.searchParams.get("job") || ""));
     }
     if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/git\/push$/))) {
       const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");

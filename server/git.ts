@@ -294,10 +294,11 @@ export async function discard(exec: Exec, cwd: string, path: string): Promise<vo
 
 // CI-Läufe (GitHub Actions) des aktuellen Branches über gh. Lauf- und Job-Nummern nur als Ziffern, der Branch kommt
 // aus git status, nie aus der Anfrage. Wie bei gh pr view gelten die Härtungen für git über die Umgebung.
-export type CiRun = { id: number; name: string; title: string; state: Check["state"]; event: string; at: number; url: string; sha: string };
-export type CiJob = { id: number; name: string; state: Check["state"]; url: string; failedStep: string | null };
-// Lauf aus fremder Hand: aus einem Fork oder von einem anderen GitHub-Konto ausgelöst. Dann bestimmt jemand anders den Log.
-export type CiOrigin = { fork: boolean; actor: string; me: string; foreign: boolean };
+// Lauf wie bei GitHub Actions. foreign: aus einem Fork oder von einem anderen Konto als dem von gh ausgelöst (oder nicht
+// zu klären); dann bestimmt jemand anders, was im Log steht.
+export type CiRun = { id: number; name: string; title: string; number: number; state: Check["state"]; conclusion: string; event: string; branch: string;
+  pr: number | null; actor: string; fork: boolean; foreign: boolean; at: number; dur: number; url: string; sha: string };
+export type CiJob = { id: number; name: string; state: Check["state"]; url: string; failedStep: string | null; dur: number };
 export type CiLog = { lines: { step: string; text: string; hit: boolean }[]; total: number };
 
 const ID = /^\d{1,20}$/;
@@ -314,64 +315,94 @@ async function ghIn(exec: Exec, cwd: string, args: string[], timeoutMs = 20_000)
   return { root, out: r.out };
 }
 
-export function parseRuns(out: string): CiRun[] {
-  let a: any; try { a = JSON.parse(out); } catch { return []; }
-  if (!Array.isArray(a)) return [];
-  return a.filter(o => o && typeof o.databaseId === "number").map(o => ({
-    id: o.databaseId, name: String(o.workflowName || o.name || "Workflow"), title: String(o.displayTitle || ""),
-    state: o.status === "completed" ? CHECK_STATE(o) : "run", event: String(o.event || ""),
-    at: Date.parse(o.createdAt) || 0, url: String(o.url || ""), sha: String(o.headSha || "").slice(0, 40),
-  }));
+// Zustand eines Laufs oder Jobs: fertig nach conclusion, sonst (queued, in_progress, waiting …) läuft er noch
+const runState = (status: unknown, conclusion: unknown): Check["state"] =>
+  String(status || "").toLowerCase() === "completed" ? (/startup_failure/i.test(String(conclusion)) ? "fail" : CHECK_STATE({ conclusion })) : "run";
+const span = (a: unknown, b: unknown, now: number) => { const x = Date.parse(String(a || "")), y = b ? Date.parse(String(b)) : now; return x && y && y >= x ? y - x : 0; };
+
+// Ein Lauf aus der REST-API (repos/{owner}/{repo}/actions/runs)
+export function apiRun(o: any, me: string, now = Date.now()): CiRun | null {
+  if (!o || typeof o.id !== "number") return null;
+  const head = String(o.head_repository?.full_name || ""), repo = String(o.repository?.full_name || "");
+  const actor = String(o.triggering_actor?.login || o.actor?.login || "");
+  const fork = !head || !repo || head !== repo;
+  const state = runState(o.status, o.conclusion);
+  return {
+    id: o.id, name: String(o.name || "Workflow"), title: String(o.display_title || ""), number: Number(o.run_number) || 0,
+    state, conclusion: String(o.conclusion || o.status || ""), event: String(o.event || ""), branch: String(o.head_branch || ""),
+    pr: Array.isArray(o.pull_requests) && o.pull_requests[0] && typeof o.pull_requests[0].number === "number" ? o.pull_requests[0].number : null,
+    actor, fork, foreign: fork || !actor || !me || actor.toLowerCase() !== me.toLowerCase(),
+    at: Date.parse(o.run_started_at || o.created_at || "") || 0, dur: span(o.run_started_at || o.created_at, state === "run" ? null : o.updated_at, now),
+    url: String(o.html_url || ""), sha: String(o.head_sha || "").slice(0, 40),
+  };
+}
+export function parseRuns(out: string, me: string, now = Date.now()): CiRun[] {
+  let o: any; try { o = JSON.parse(out); } catch { return []; }
+  const list = Array.isArray(o?.workflow_runs) ? o.workflow_runs : [];
+  return list.map((r: any) => apiRun(r, me, now)).filter(Boolean) as CiRun[];
 }
 
-export async function ciRuns(exec: Exec, cwd: string, branch?: string): Promise<{ branch: string; runs: CiRun[] }> {
-  const st = await exec(["git", "-C", cwd, ...SAFE, "rev-parse", "--abbrev-ref", "HEAD"], { timeoutMs: 5000 });
-  const b = branch ?? (st.code === 0 ? st.out.trim() : "");
-  if (!b || b === "HEAD") throw new GitError(409, "Kein Branch ausgecheckt");
-  const { root, out } = await ghIn(exec, cwd, ["run", "list", "--branch", b, "--limit", "15", "--json", "databaseId,workflowName,name,displayTitle,status,conclusion,event,createdAt,url,headSha"]);
-  // Nur Läufe, deren Commit hier im Ordner liegt: Ein Fork-PR mit gleichem Branch-Namen bleibt so draußen
-  const runs: CiRun[] = [];
-  for (const r of parseRuns(out)) {
-    if (!/^[0-9a-f]{7,40}$/.test(r.sha)) continue;
-    const c = await exec(["git", "-C", root, ...SAFE, "cat-file", "-e", r.sha + "^{commit}"], { timeoutMs: 5000 });
-    if (c.code === 0) runs.push(r);
+let ghMe: { at: number; login: string } | null = null;
+async function meLogin(exec: Exec, cwd: string, now: number) {
+  if (!ghMe || now - ghMe.at > 3600_000) {
+    const u = await ghIn(exec, cwd, ["api", "user", "--jq", ".login"]).catch(() => null);
+    ghMe = { at: now, login: u ? u.out.trim() : "" };
   }
-  return { branch: b, runs };
+  return ghMe.login;
 }
 
-export function parseJobs(out: string): CiJob[] {
+export const CI_STATUS = new Set(["all", "failure", "in_progress"]);
+// Läufe des Repositorys, neueste zuerst. scope "branch": nur der ausgecheckte Branch (aus git, nie aus der Anfrage).
+// status: alle, fehlgeschlagen oder laufend. 15 s je Ordner und Filter zwischengespeichert, die Ansicht fragt oft.
+const runCache = new Map<string, { at: number; v: { branch: string; me: string; runs: CiRun[] } }>();
+export async function ciRuns(exec: Exec, cwd: string, scope: "all" | "branch" = "all", status = "all", now = Date.now()): Promise<{ branch: string; me: string; runs: CiRun[] }> {
+  if (!CI_STATUS.has(status)) throw new GitError(400, "Ungültiger Filter");
+  const st = await exec(["git", "-C", cwd, ...SAFE, "rev-parse", "--abbrev-ref", "HEAD"], { timeoutMs: 5000 });
+  const branch = st.code === 0 && st.out.trim() !== "HEAD" ? st.out.trim() : "";
+  if (scope === "branch" && !branch) throw new GitError(409, "Kein Branch ausgecheckt");
+  const key = cwd + "\0" + scope + "\0" + status + "\0" + branch;
+  const c = runCache.get(key);
+  if (c && now - c.at < 15_000) return c.v;
+  const q = ["per_page=40"];
+  if (scope === "branch") q.push("branch=" + encodeURIComponent(branch));
+  if (status !== "all") q.push("status=" + status);
+  const me = await meLogin(exec, cwd, now);
+  const { out } = await ghIn(exec, cwd, ["api", "repos/{owner}/{repo}/actions/runs?" + q.join("&")]);
+  const v = { branch, me, runs: parseRuns(out, me, now) };
+  runCache.set(key, { at: now, v });
+  if (runCache.size > 50) runCache.delete(runCache.keys().next().value!);
+  return v;
+}
+
+export function parseJobs(out: string, now = Date.now()): CiJob[] {
   let o: any; try { o = JSON.parse(out); } catch { return []; }
   const jobs = Array.isArray(o?.jobs) ? o.jobs : [];
   return jobs.filter((j: any) => j && typeof j.databaseId === "number").map((j: any) => {
     const steps = Array.isArray(j.steps) ? j.steps : [];
     const bad = steps.find((s: any) => /FAIL|ERROR|TIMED_OUT/i.test(String(s?.conclusion || "")));
-    return { id: j.databaseId, name: String(j.name || "Job"), state: j.status === "completed" ? CHECK_STATE(j) : "run", url: String(j.url || ""), failedStep: bad ? String(bad.name || "") : null };
+    const state = runState(j.status, j.conclusion);
+    return { id: j.databaseId, name: String(j.name || "Job"), state, url: String(j.url || ""), failedStep: bad ? String(bad.name || "") : null, dur: span(j.startedAt, state === "run" ? null : j.completedAt, now) };
   });
 }
 
-export async function ciJobs(exec: Exec, cwd: string, run: string): Promise<CiJob[]> {
+// Ein Lauf mit Kopfdaten (samt Herkunft) und Jobs
+export async function ciRun(exec: Exec, cwd: string, run: string, now = Date.now()): Promise<{ run: CiRun | null; jobs: CiJob[] }> {
   if (!ID.test(run)) throw new GitError(400, "Ungültige Lauf-Nummer");
-  return parseJobs((await ghIn(exec, cwd, ["run", "view", run, "--json", "jobs"])).out);
+  const me = await meLogin(exec, cwd, now);
+  const [r, j] = await Promise.all([
+    ghIn(exec, cwd, ["api", "repos/{owner}/{repo}/actions/runs/" + run]).catch(() => null),
+    ghIn(exec, cwd, ["run", "view", run, "--json", "jobs"]),
+  ]);
+  let o: any = null; try { o = r ? JSON.parse(r.out) : null; } catch {}
+  // Ohne Kopfdaten gilt der Lauf als fremd (apiRun ohne Repository)
+  return { run: apiRun(o ?? { id: Number(run) }, me, now), jobs: parseJobs(j.out, now) };
 }
 
-// Herkunft eines Laufs: Fork (Kopf-Repository ist ein anderes) oder ein anderes Konto als das eigene von gh.
-// Lässt sich das nicht klären, gilt der Lauf als fremd.
-let ghMe: { at: number; login: string } | null = null;
-export function parseOrigin(out: string, me: string): CiOrigin {
-  let o: any; try { o = JSON.parse(out); } catch { o = null; }
-  const head = String(o?.head_repository?.full_name || ""), repo = String(o?.repository?.full_name || "");
-  const actor = String(o?.triggering_actor?.login || o?.actor?.login || "");
-  const fork = !head || !repo || head !== repo;
-  return { fork, actor, me, foreign: fork || !actor || !me || actor.toLowerCase() !== me.toLowerCase() };
-}
-export async function ciOrigin(exec: Exec, cwd: string, run: string, now = Date.now()): Promise<CiOrigin> {
+// Fehlgeschlagene Jobs eines Laufs erneut starten
+export async function ciRerun(exec: Exec, cwd: string, run: string): Promise<void> {
   if (!ID.test(run)) throw new GitError(400, "Ungültige Lauf-Nummer");
-  if (!ghMe || now - ghMe.at > 3600_000) {
-    const u = await ghIn(exec, cwd, ["api", "user", "--jq", ".login"]).catch(() => null);
-    ghMe = { at: now, login: u ? u.out.trim() : "" };
-  }
-  const r = await ghIn(exec, cwd, ["api", "repos/{owner}/{repo}/actions/runs/" + run]).catch(() => null);
-  return parseOrigin(r ? r.out : "", ghMe.login);
+  await ghIn(exec, cwd, ["run", "rerun", run, "--failed"], 30_000);
+  runCache.clear();
 }
 
 // Ausgabe von gh run view --log-failed: "Job<TAB>Schritt<TAB>Zeitstempel Text". Gezeigt werden die Zeilen, die nach
