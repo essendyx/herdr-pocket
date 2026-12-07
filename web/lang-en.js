@@ -1,5 +1,6 @@
 // Englische Fassung der Oberflächentexte (Schlüssel: deutscher Text im Code), siehe i18n.js
 window.I18N_EN = {
+"Codex hat nicht umgeschaltet. Arbeitet er noch? Dann nach der Antwort erneut versuchen.": "Codex did not switch. Is it still working? Then try again after the reply.",
 "aus einem Fork": "from a fork",
 "von {konto}": "by {konto}",
 "aus unbekannter Quelle": "from an unknown source",

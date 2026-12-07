@@ -349,14 +349,18 @@ export class Actions {
     if (!(CODEX_MODES as readonly string[]).includes(mode)) throw new ActionError(400, "Unbekannter Modus");
     if (a.status === "working" || a.status === "blocked") throw new ActionError(409, "Geht nur, wenn der Agent nicht arbeitet");
     return this.wrap((async () => {
-      for (let i = 0; i < 3; i++) {
-        const now = codexMode(await this.screen(a.id));
-        if (now === mode) return;
-        if (now === null) throw new ActionError(409, "Modus gerade nicht erkennbar, ist ein Dialog offen?");
-        await this.callFn("pane.send_keys", { pane_id: a.id, keys: ["shift+tab"] });
-        await this.sleep(this.waitMs);
+      const now = codexMode(await this.screen(a.id));
+      if (now === mode) return;
+      if (now === null) throw new ActionError(409, "Modus gerade nicht erkennbar, ist ein Dialog offen?");
+      // Nur zwei Modi: genau ein Shift+Tab. Danach bis zu 2 s auf die Fußzeile warten statt nachzudrücken, sonst schaltet
+      // ein zweiter Druck bei langsamem Neuzeichnen gleich wieder zurück.
+      await this.callFn("pane.send_keys", { pane_id: a.id, keys: ["shift+tab"] });
+      for (let i = 0; i < 10; i++) {
+        await this.sleep(this.waitMs ? 200 : 0);
+        if (codexMode(await this.screen(a.id)) === mode) return;
       }
-      if (codexMode(await this.screen(a.id)) !== mode) throw new ActionError(500, "Modus ließ sich nicht setzen");
+      // Während einer Antwort übergeht Codex Shift+Tab ohne Meldung
+      throw new ActionError(409, "Codex hat nicht umgeschaltet. Arbeitet er noch? Dann nach der Antwort erneut versuchen.");
     })());
   }
 
