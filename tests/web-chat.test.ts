@@ -1530,3 +1530,19 @@ test("Chat: Nachrichten zeigen ihre Zeit, ältere mit Datum, ohne Zeit nichts", 
     await w.happyDOM.abort(); w.close();
   } finally { fake.quickFeed = null as any; }
 });
+
+test("Unbekannte Codex-Ansicht (Auffangnetz): Karte mit Bildschirmausschnitt und Tasten", async () => {
+  fake.quickFeed = [{ t: "user", v: "Hallo" }];
+  fake.quickFeedExtra = { panel: { text: "Neue Abfrage\n◉ Ja\n○ Nein", footer: "enter wählen · esc abbrechen", codex: true } };
+  try {
+    const w = await boot();
+    const d = w.document;
+    (d.querySelector('[data-agent="w1:p2"]') as any).click();
+    await new Promise(r => setTimeout(r, 100));
+    const card = d.querySelector(".feed .panelcard") as any;
+    expect(card.querySelector(".q").textContent).toContain("Codex wartet auf eine Eingabe");
+    expect(card.querySelector("pre").textContent).toBe("Neue Abfrage\n◉ Ja\n○ Nein");
+    expect([...card.querySelectorAll("[data-pkey]")].map((b: any) => b.dataset.pkey)).toEqual(["left", "up", "down", "right", "enter", "tab", "esc"]);
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.quickFeed = null; fake.quickFeedExtra = {}; }
+});

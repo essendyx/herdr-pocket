@@ -6,6 +6,8 @@ import { parseDialog, denyOption, parseAuth, parsePanel, markCurrentTab, markOpe
 import type { Snapshot, Agent } from "./model.ts";
 import { readFileSync, readdirSync } from "fs";
 import { catalogOf, engineArgs, pick, ENGINE_NAME, CLAUDE_MODELS, CLAUDE_EFFORTS, type Catalog, type Engine } from "./models.ts";
+import { codexPath } from "./agentlogs.ts";
+import { pendingQuestionFile, codexQuestionDialog } from "./codexask.ts";
 
 type CallFn = (method: string, params: object, opts?: object) => Promise<any>;
 export type KillFn = (pane: string, signal: "SIGTERM" | "SIGKILL", kind?: string) => number;
@@ -113,9 +115,13 @@ export class Actions {
     return a;
   }
   private sleep(ms: number) { return ms ? Bun.sleep(ms) : Promise.resolve(); }
+  // Zuletzt gelesener Bildschirm je Pane (für das Auffangnetz unbekannter Codex-Ansichten, spart ein zweites Lesen)
+  private shown = new Map<string, string>();
+  lastScreen(pane: string): string { return this.shown.get(pane) ?? ""; }
   private async screen(pane: string): Promise<string> {
     const r = await this.callFn("pane.read", { pane_id: pane, source: "visible" });
     const text: string = r?.read?.text ?? "";
+    this.shown.set(pane, text);
     // Teilfragen (Claude) und Freigabe-Knöpfe (opencode): welcher dran ist, steht nur in den Farben
     const tabs = /^\s*←.*→\s*$/m.test(text), oc = /Allow once.*Reject/.test(text);
     if (!tabs && !oc) return text;
@@ -133,8 +139,22 @@ export class Actions {
   }
 
   async dialog(pane: string): Promise<(Dialog & { deny: number }) | null> {
-    const d = parseDialog(await this.screen(pane));
+    const d = await this.current(pane);
     return d ? { ...d, deny: denyOption(d) } : null;
+  }
+  // Offener Dialog wie ihn die App zeigt; answer/answerText prüfen gegen genau diesen (gleicher Hash)
+  private async current(pane: string): Promise<Dialog | null> {
+    const screen = await this.screen(pane);
+    let d = parseDialog(screen);
+    // Codex-Frage: Text und Optionen aus dem Sitzungsprotokoll, der Bildschirm liefert nur Frage-Nummer und Zeiger
+    const a = this.snapshot().agents.find(x => x.id === pane);
+    if (a?.kind === "codex" && a.sessionId && (!d || d.kind === "question")) {
+      const path = codexPath(a.sessionId);
+      const p = path ? await pendingQuestionFile(path).catch(() => null) : null;
+      const q = p ? codexQuestionDialog(p, screen, d) : null;
+      if (q) d = q;
+    }
+    return d;
   }
 
   // Startauftrag, der wegen eines blockierenden Terminals nicht raus konnte: main.ts reiht ihn in die Warteschlange
@@ -217,7 +237,7 @@ export class Actions {
   // Freigabe-Schutz: nur antworten, wenn noch derselbe Dialog offen ist
   async answer(pane: string, hash: string, option: number | "esc" | "submit") {
     return this.wrap((async () => {
-      const d = parseDialog(await this.screen(pane));
+      const d = await this.current(pane);
       if (!d || d.hash !== hash) throw new ActionError(409, "Dialog hat sich geändert");
       await this.unscroll(pane, d);
       if (option === "esc") { await this.callFn("pane.send_keys", { pane_id: pane, keys: ["esc"] }); return; }
@@ -253,7 +273,7 @@ export class Actions {
 
   // Ordner-Vertrauen beim ersten Start in einem Ordner: die Frage ist überflüssig, also gleich mit "Ja" beantworten
   async autoTrust(pane: string): Promise<boolean> {
-    const d = parseDialog(await this.screen(pane));
+    const d = await this.current(pane);
     if (!d || d.kind !== "trust") return false;
     const yes = d.options.findIndex(o => /^(Yes, I trust this folder|Trust and continue)$/.test(o)) + 1;
     if (!yes) return false;
@@ -276,7 +296,7 @@ export class Actions {
   // Eigene Antwort auf eine Auswahlfrage: Option "Type something." wählen, Text tippen, abschicken
   async answerText(pane: string, hash: string, text: string) {
     return this.wrap((async () => {
-      const d = parseDialog(await this.screen(pane));
+      const d = await this.current(pane);
       if (!d || d.hash !== hash) throw new ActionError(409, "Dialog hat sich geändert");
       if (d.kind !== "question" || !d.freeText) throw new ActionError(400, "Diese Frage erlaubt keinen eigenen Text");
       const t = String(text || "").replace(/\s*\n\s*/g, " ").trim();
