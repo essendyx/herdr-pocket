@@ -237,3 +237,24 @@ test("Codex: Nachrichten und Antworten tragen ihre Zeit, ohne Zeit kein Feld", (
   ].join("\n")).feed;
   expect(old).toEqual([{ t: "user", v: "Hallo", at: Date.parse("2026-12-04T09:02:00.000Z") }, { t: "text", v: "Ok" }]);
 });
+
+test("codexUsage: neueste Sitzung ohne Abo-Stand (frisch, ohne Antwort) nimmt den der Sitzung davor", async () => {
+  const { codexUsage } = await import("../server/agentlogs.ts");
+  const { mkdtempSync, mkdirSync, writeFileSync, utimesSync, rmSync } = await import("fs");
+  const { tmpdir } = await import("os");
+  const { join } = await import("path");
+  const home = mkdtempSync(join(tmpdir(), "cx-usage-"));
+  try {
+    const now = Date.now(), d = new Date(now);
+    const dir = join(home, "sessions", String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0"));
+    mkdirSync(dir, { recursive: true });
+    const reset = Math.floor(now / 1000) + 3600;
+    const alt = join(dir, "rollout-a.jsonl"), neu = join(dir, "rollout-b.jsonl");
+    writeFileSync(alt, JSON.stringify({ timestamp: new Date(now).toISOString(), type: "event_msg", payload: { type: "token_count", rate_limits: { primary: { used_percent: 42, window_minutes: 300, resets_at: reset }, secondary: { used_percent: 7, window_minutes: 10080, resets_at: reset + 86400 } } } }) + "\n");
+    writeFileSync(neu, JSON.stringify({ timestamp: new Date(now).toISOString(), type: "session_meta", payload: {} }) + "\n");
+    utimesSync(alt, (now - 60_000) / 1000, (now - 60_000) / 1000);
+    const u = codexUsage(home, now)!;
+    expect(u.five!.pct).toBe(42);
+    expect(u.week!.pct).toBe(7);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});

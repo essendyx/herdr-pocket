@@ -452,19 +452,18 @@ export function codexSessionFallback(a: { id: string; kind: string; cwd: string;
 
 // ---------- Codex-Abo (5 Stunden, Woche) ----------
 // Codex schreibt die Grenzen des ChatGPT-Abos in jede Verlaufsdatei (token_count.rate_limits). Die neueste Angabe zählt.
-let cxUsage: { file: string; mtime: number; u: Usage | null } | null = null;
-function newestRollout(home: string, now: number): string | null {
-  let best: { f: string; t: number } | null = null;
-  for (const d of [now, now - 86400_000, now - 2 * 86400_000]) {
-    const x = new Date(d), dir = join(home, "sessions", String(x.getFullYear()), String(x.getMonth() + 1).padStart(2, "0"), String(x.getDate()).padStart(2, "0"));
+// Codex-Verläufe der letzten Tage, neueste zuerst
+function recentRollouts(home: string, now: number, days = 7): { f: string; t: number }[] {
+  const out: { f: string; t: number }[] = [];
+  for (let k = 0; k < days; k++) {
+    const x = new Date(now - k * 86400_000), dir = join(home, "sessions", String(x.getFullYear()), String(x.getMonth() + 1).padStart(2, "0"), String(x.getDate()).padStart(2, "0"));
     let files: string[] = []; try { files = readdirSync(dir); } catch { continue; }
     for (const f of files) {
       if (!f.endsWith(".jsonl")) continue;
-      try { const t = statSync(join(dir, f)).mtimeMs; if (!best || t > best.t) best = { f: join(dir, f), t }; } catch {}
+      try { out.push({ f: join(dir, f), t: statSync(join(dir, f)).mtimeMs }); } catch {}
     }
-    if (best) break;
   }
-  return best?.f ?? null;
+  return out.sort((x, y) => y.t - x.t);
 }
 export function parseCodexLimits(text: string, nowSec = Date.now() / 1000): Usage | null {
   const lines = text.split("\n");
@@ -492,17 +491,25 @@ export function parseCodexLimits(text: string, nowSec = Date.now() / 1000): Usag
   }
   return null;
 }
+// Abo-Stand: aus dem jüngsten Verlauf, der ihn enthält. Eine frische Sitzung ohne Antwort (oder ein Auftrag) hat noch
+// keine rate_limits, dann zählt die davor. Gelesen werden höchstens 20 Dateien, je Datei und Stand zwischengespeichert.
+const cxUsage = new Map<string, { mtime: number; u: Usage | null }>();
 export function codexUsage(home = codexHome(), now = Date.now()): Usage | null {
-  const f = newestRollout(home, now);
-  if (!f) return null;
-  let mtime = 0; try { mtime = statSync(f).mtimeMs; } catch { return null; }
-  if (cxUsage && cxUsage.file === f && cxUsage.mtime === mtime) return cxUsage.u;
-  let u: Usage | null = null;
-  try {
-    const st = statSync(f), size = Math.min(st.size, 512 * 1024);
-    const fd = openSync(f, "r"); const buf = Buffer.alloc(size); readSync(fd, buf, 0, size, st.size - size); closeSync(fd);
-    u = parseCodexLimits(buf.toString("utf8"), now / 1000);
-  } catch {}
-  cxUsage = { file: f, mtime, u };
-  return u;
+  const files = recentRollouts(home, now).slice(0, 20);
+  for (const k of cxUsage.keys()) if (!files.some(x => x.f === k)) cxUsage.delete(k);
+  for (const { f, t } of files) {
+    let c = cxUsage.get(f);
+    if (!c || c.mtime !== t) {
+      let u: Usage | null = null;
+      try {
+        const st = statSync(f), size = Math.min(st.size, 512 * 1024);
+        const fd = openSync(f, "r"); const buf = Buffer.alloc(size); readSync(fd, buf, 0, size, st.size - size); closeSync(fd);
+        u = parseCodexLimits(buf.toString("utf8"), now / 1000);
+      } catch {}
+      c = { mtime: t, u };
+      cxUsage.set(f, c);
+    }
+    if (c.u) return c.u;
+  }
+  return null;
 }
