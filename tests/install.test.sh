@@ -193,7 +193,7 @@ logged() { grep -qF -- "$1" "$T/log"; }
 
 write_conf; inst --yes; c=$?
 check "Lauf endet mit 0" test $c = 0
-check "Lauf: Compose-Dateien aus dem Image" out "compose.yaml aktualisiert (aus dem Image)"
+check "Lauf: Compose-Dateien aus dem Image" out "compose.yaml updated (from the image)"
 check "Lauf: ctl.sh aus dem Image" cmp -s "$D/ctl.sh" "$REPO/docker/ctl.sh"
 check "Lauf: TZ des Hosts in .env" grep -qx 'TZ=Europe/Berlin' "$D/.env"
 check "Lauf: Speichergrenze des Browsers in .env" grep -qE '^BROWSER_MEM=[0-9]+m$' "$D/.env"
@@ -203,14 +203,15 @@ check "POCKET_TZ: gemerkt" grep -qx 'ZONE=America/Argentina/Cordoba' "$S/install
 inst --yes
 check "gemerkte Zeitzone gilt beim nächsten Lauf" grep -qx 'TZ=America/Argentina/Cordoba' "$D/.env"
 inst --doctor
-check "Diagnose: gemerkte Zeitzone ist kein Problem" not out "Container America/Argentina/Cordoba, Host"
+check "Diagnose: gemerkte Zeitzone ist kein Problem" not out "container America/Argentina/Cordoba, host"
 check "Diagnose: zeigt die Zeitzone" out "America/Argentina/Cordoba"
 sed -i 's/^ZONE=.*/ZONE=/' "$S/install.conf"; inst --yes
 check "ohne gemerkte Zeitzone wieder die des Hosts" grep -qx 'TZ=Europe/Berlin' "$D/.env"
 check "Lauf: Socket aus DOCKER_HOST" grep -qx "DOCKER_SOCK=$T/docker.sock" "$D/.env"
 check "Lauf: install.conf ohne Shell-Code lesbar" grep -qx "PROJECTS='~/src'" "$S/install.conf"
+check "Lauf: alte deutsche Werte auf englische umgestellt" grep -qx 'ACCESS=local' "$S/install.conf"
 check "Lauf: up gestartet" logged "up -d --remove-orphans"
-check "Lauf: App gesund erkannt" out "App antwortet"
+check "Lauf: App gesund erkannt" out "App answers"
 check "Lauf: keine Reste temporärer Dateien" not bash -c "ls -a '$S' '$D' | grep -q 'pocket-tmp\|^\.files\.'"
 
 # Zweiter Lauf mit laufendem herdr und gleichem Image: herdr bleibt, die Sitzungen laufen weiter
@@ -219,13 +220,13 @@ check "gleiches Image: herdr nicht neu angelegt" logged "up -d --no-recreate her
 check "gleiches Image: übrige Dienste ohne herdr" logged "up -d --no-deps --remove-orphans app ctl"
 check "gleiches Image: kein volles up" not logged "up -d --remove-orphans"
 FAKE_HERDR_UP=1 FAKE_RUN_ID=alt000000000 inst --yes
-check "neues Image mit --yes: Hinweis vor dem Neustart" out "herdr startet neu, laufende Agents werden dabei beendet"
+check "neues Image mit --yes: Hinweis vor dem Neustart" out "herdr restarts, running agents will be ended"
 check "neues Image: volles up" logged "up -d --remove-orphans"
 check "neues Image: voriges als previous getaggt" logged "tag sha256:alt000000000 example.test/herdr-pocket:previous"
 
 # Eine alte App auf dem Port antwortet ohne den Commit des neuen Images: nicht als gesund melden
 FAKE_COMMIT=alt inst --yes
-check "fremde App auf dem Port gilt nicht als gesund" out "App antwortet nicht"
+check "fremde App auf dem Port gilt nicht als gesund" out "App does not answer"
 
 # Zweiter Lauf, während einer läuft: bricht mit klarer Meldung ab, ohne etwas anzufassen
 if command -v flock >/dev/null; then
@@ -234,7 +235,7 @@ if command -v flock >/dev/null; then
   check "Doppellauf: Deinstallieren wartet auch" test $c != 0
   inst --yes; c=$?
   check "Doppellauf: Abbruch" test $c != 0
-  check "Doppellauf: Meldung" out "Es läuft schon eine Installation"
+  check "Doppellauf: Meldung" out "An installation or update is already running"
   exec 8>&-
   inst --yes; c=$?
   check "nach dem anderen Lauf: geht wieder" test $c = 0
@@ -248,7 +249,7 @@ check "up scheitert: Meldung von Docker sichtbar" out "Ports are not available"
 # Belegter Port vor dem Start
 FAKE_BUSY=7683 inst --yes; c=$?
 check "belegter Port: Abbruch" test $c != 0
-check "belegter Port: Meldung" out "Port 7683 ist schon belegt"
+check "belegter Port: Meldung" out "Port 7683 is already in use"
 check "belegter Port: kein up" not logged "up -d"
 
 # Alte Installation (systemd): ohne --migrate Abbruch vor jedem Container, mit --migrate abschalten
@@ -297,7 +298,7 @@ check "ohne eigenen Tunnel: App glaubt cf-connecting-ip nicht" not grep -q 'HERD
 sed -i 's/^ACCESS=.*/ACCESS=vpn/' "$S/install.conf"; echo "HOST=::1" >> "$S/install.conf"; echo "ORIGIN=herdr.example.com" >> "$S/install.conf"
 inst --yes; c=$?
 check "ungültige Adresse: Abbruch" test $c != 0
-check "ungültige Adresse: Meldung" out "Keine gültige IPv4-Adresse"
+check "ungültige Adresse: Meldung" out "Not a valid IPv4 address"
 write_conf; sed -i "s#^PROJECTS=.*#PROJECTS=/srv/projekte#" "$S/install.conf"
 inst --yes; c=$?
 check "Projektordner außerhalb des Heimatordners: Abbruch" test $c != 0
@@ -332,7 +333,7 @@ write_conf
 
 # --doctor ändert nichts, --uninstall braucht ein Ja
 inst --doctor
-check "--doctor: Zusammenfassung" out "Diagnose herdr-pocket"
+check "--doctor: Zusammenfassung" out "herdr-pocket diagnostics"
 check "--doctor: kein up, kein rm" not bash -c "grep -qE 'up -d|rm |down' '$T/log'"
 inst --uninstall --yes; c=$?
 check "--uninstall: compose down" logged "down --remove-orphans"
@@ -347,7 +348,7 @@ if command -v setsid >/dev/null; then
   env PATH="$T/fbin:$PATH" FAKE_LOG="$T/log" FAKE_REPO="$REPO" DOCKER_HOST="unix://$T/docker.sock" POCKET_HOME="$H" \
     timeout 20 setsid -w bash "$REPO/install.sh" < /dev/null > "$T/out" 2>&1; c=$?
   check "ohne Terminal: Abbruch statt Schleife" test $c = 1
-  check "ohne Terminal: Meldung" out "Kein Terminal"
+  check "ohne Terminal: Meldung" out "No terminal"
 fi
 
 # ---------- install-legacy.sh: App-Ordner der Units ----------

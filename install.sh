@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Installationsassistent für herdr-pocket mit Docker. Idempotent: ein zweiter Lauf ändert nur, was sich geändert hat.
-# Braucht nur Docker mit Compose v2 und einen Benutzer, der Docker nutzen darf (Gruppe docker). Kein sudo.
-#   bash install.sh                fragt alle Bausteine ab (Vorgabe: die Antworten vom letzten Lauf)
-#   bash install.sh --yes          übernimmt die gespeicherten Antworten ohne Fragen
-#   bash install.sh --migrate      hält eine alte Installation (systemd-Dienste, Container browser) an und schaltet sie ab
-#   bash install.sh --doctor       prüft die Installation und gibt eine Zusammenfassung aus (ändert nichts)
-#   bash install.sh --uninstall    hält die Container an und entfernt sie, die Daten bleiben (mit --purge: auch die Daten)
-# Antworten: ~/.config/herdr-app/install.conf, Compose-Dateien: ~/.config/herdr-app/docker.
-# Umgebung (für Tests und besondere Fälle): POCKET_HOME (Heimatordner, Standard $HOME), POCKET_IMAGE, POCKET_TAG,
-# POCKET_PROJECT (Name des Compose-Projekts), POCKET_SRC (Quellordner für die Entwicklung), POCKET_DOCKER=1 (Docker für Agents),
-# POCKET_PULL=0 (keine Images laden), POCKET_PRUNE=0 (alte Images nicht aufräumen), POCKET_IGNORE_LEGACY=1 (zweite
-# Installation neben einer alten ohne Docker, mit eigenem POCKET_HOME und eigenen Ports: die alte bleibt unangetastet).
+# Setup wizard for herdr-pocket with Docker. Idempotent: a second run only changes what has changed.
+# Needs only Docker with Compose v2 and a user allowed to use Docker (group docker). No sudo.
+#   bash install.sh                asks for every component (defaults: the answers from the last run)
+#   bash install.sh --yes          reuses the saved answers without asking
+#   bash install.sh --migrate      stops and disables an old installation (systemd services, container browser)
+#   bash install.sh --doctor       checks the installation and prints a summary (changes nothing)
+#   bash install.sh --uninstall    stops and removes the containers, keeps the data (with --purge: the data too)
+# Answers: ~/.config/herdr-app/install.conf, compose files: ~/.config/herdr-app/docker.
+# Environment (for tests and special cases): POCKET_HOME (home folder, default $HOME), POCKET_IMAGE, POCKET_TAG,
+# POCKET_PROJECT (compose project name), POCKET_SRC (source folder for development), POCKET_DOCKER=1 (Docker for agents),
+# POCKET_PULL=0 (do not pull images), POCKET_PRUNE=0 (keep old images), POCKET_IGNORE_LEGACY=1 (second installation
+# next to an old one without Docker, with its own POCKET_HOME and ports: the old one stays untouched).
 
 # ---------- Hilfsfunktionen ohne Seiteneffekte (tests/install.test.sh lädt sie mit source) ----------
 
@@ -43,8 +43,8 @@ conf_quote() {
 conf_valid() { # conf_valid SCHLÜSSEL wert
   case "$1" in
     AG_*|BROWSER|VOICE|TELEGRAM|MAIL|ANSWERS|TIPS|AGENT_TIPS|USAGE|GH|SEARCH) case "$2" in j|n|'') return 0 ;; esac; return 1 ;;
-    ACCESS) case "$2" in cloudflare|vpn|lokal|'') return 0 ;; esac; return 1 ;;
-    LOGIN) case "$2" in passwort|access|keine|'') return 0 ;; esac; return 1 ;;
+    ACCESS) case "$2" in cloudflare|vpn|local|lokal|'') return 0 ;; esac; return 1 ;;
+    LOGIN) case "$2" in password|passwort|access|none|keine|'') return 0 ;; esac; return 1 ;;
     PORT|SMTP_PORT) case "$2" in *[!0-9]*) return 1 ;; esac; return 0 ;;
     BROWSER_MEM) case "$2" in '') return 0 ;; *[!0-9]*) return 1 ;; esac; [ "${#2}" -le 6 ] && [ "$((10#$2))" -ge 256 ] ;;
     *) case "$2" in *[[:cntrl:]]*) return 1 ;; esac; return 0 ;;
@@ -57,9 +57,11 @@ parse_conf() {
     case "$line" in ''|\#*) continue ;; esac
     k=${line%%=*}; [ "$k" != "$line" ] || continue
     case " $CONF_KEYS " in *" $k "*) ;; *) continue ;; esac
-    if v=$(conf_unquote "${line#*=}") && conf_valid "$k" "$v"; then printf -v "$k" '%s' "$v"; else CONF_BAD+=("$k"); fi
+    if v=$(conf_unquote "${line#*=}") && conf_valid "$k" "$v"; then printf -v "$k" '%s' "$(conf_norm "$v")"; else CONF_BAD+=("$k"); fi
   done < "$1"
 }
+# Werte älterer Läufe (deutsch) auf die heutigen abbilden
+conf_norm() { case "$1" in lokal) printf local ;; passwort) printf password ;; keine) printf none ;; *) printf '%s' "$1" ;; esac; }
 
 # Zeitzone: POCKET_TZ (z. B. für Server in UTC), sonst die des Hosts aus timedatectl, /etc/timezone, Link /etc/localtime; sonst UTC
 valid_tz() {
@@ -118,27 +120,27 @@ preview_suggest() {
 # Eigener Vorschau-Host bei Fernzugriff: stark empfohlen, nicht erzwungen. Ohne ihn laufen Dev-Server im Origin der App,
 # ihr JavaScript hätte also dieselben Rechte wie die App (die App sperrt nur Sprünge von fremden Seiten dorthin).
 ask_preview() {
-  local q="Eigene Adresse für die Vorschau von Dev-Servern" err="Die Vorschau braucht eine eigene Adresse der Form https://name, nicht die der App" sug
+  local q="Own address for the dev server preview" err="The preview needs an address of its own in the form https://name, not the app's" sug
   sug=$(preview_suggest "$ORIGIN")
   if [ $YES = 1 ]; then
     ask_valid PREVIEW valid_preview "$err" "$q" ""
-    [ -z "$PREVIEW" ] && warn "Ohne eigenen Vorschau-Host laufen Dev-Server im Origin der App. Empfohlen: PREVIEW=${sug:-https://preview-name.example.com} in $CONF"
+    [ -z "$PREVIEW" ] && warn "Without a preview host of its own, dev servers run in the app's origin. Recommended: PREVIEW=${sug:-https://preview-name.example.com} in $CONF"
     return 0
   fi
-  echo "   Vorschau der Dev-Server (stark empfohlen bei Zugriff von unterwegs): Ohne eigenen Hostnamen läuft die Seite"
-  echo "   eines Dev-Servers im selben Origin wie die App. Ihr JavaScript (auch aus npm-Paketen oder von einem Agent"
-  echo "   geschrieben) könnte dann die App bedienen. Mit eigenem Hostnamen ist sie davon getrennt."
-  echo "   Dafür braucht es einen zweiten Hostnamen mit demselben Ziel wie die App${sug:+, z. B. $sug}."
+  echo "   Dev server preview (strongly recommended for remote access): without a host name of its own, a dev server's"
+  echo "   page runs in the same origin as the app. Its JavaScript (from npm packages too, or written by an agent)"
+  echo "   could then control the app. With a host name of its own it is kept apart."
+  echo "   This needs a second host name pointing to the same target as the app${sug:+, e.g. $sug}."
   if [ -z "${PREVIEW:-}" ]; then
     local PV_SETUP=""
-    yesno PV_SETUP "Eigenen Vorschau-Host einrichten" j
+    yesno PV_SETUP "Set up a preview host of its own" j
     if ! on PV_SETUP; then
-      warn "Vorschau läuft unter der App. Später einrichten: install.sh erneut starten"
+      warn "The preview runs under the app. To set it up later, run install.sh again"
       PREVIEW=""; return 0
     fi
   fi
-  ask_valid PREVIEW valid_preview "$err" "$q (leer = unter der App)" "$sug"
-  [ -z "$PREVIEW" ] && warn "Vorschau läuft unter der App. Später einrichten: install.sh erneut starten"
+  ask_valid PREVIEW valid_preview "$err" "$q (empty = under the app)" "$sug"
+  [ -z "$PREVIEW" ] && warn "The preview runs under the app. To set it up later, run install.sh again"
   return 0
 }
 valid_host() {
@@ -188,11 +190,11 @@ for a in "$@"; do
     --uninstall) MODE=uninstall ;;
     --purge) PURGE=1 ;;
     -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
-    *) echo "Unbekannte Option: $a"; exit 2 ;;
+    *) echo "Unknown option: $a"; exit 2 ;;
   esac
 done
-[ $PURGE = 0 ] || [ $MODE = uninstall ] || { echo "--purge nur zusammen mit --uninstall"; exit 2; }
-[ "$(id -u)" != 0 ] || { echo "Bitte als normaler Benutzer ausführen, nicht als root."; exit 1; }
+[ $PURGE = 0 ] || [ $MODE = uninstall ] || { echo "--purge only works together with --uninstall"; exit 2; }
+[ "$(id -u)" != 0 ] || { echo "Please run as a normal user, not as root."; exit 1; }
 
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 PH="${POCKET_HOME:-$HOME}"
@@ -209,7 +211,7 @@ B=$'\e[1m'; G=$'\e[32m'; Y=$'\e[33m'; R=$'\e[31m'; N=$'\e[0m'
 step() { printf '\n%s== %s%s\n' "$B" "$*" "$N"; }
 ok()   { printf '   %s✓%s %s\n' "$G" "$N" "$*"; }
 warn() { printf '   %s!%s %s\n' "$Y" "$N" "$*"; NOTES+=("$*"); }
-die()  { printf '%sFehler:%s %s\n' "$R" "$N" "$*"; exit 1; }
+die()  { printf '%sError:%s %s\n' "$R" "$N" "$*"; exit 1; }
 NOTES=()
 TODO=()
 
@@ -237,8 +239,8 @@ ask_valid() { # ask_valid VAR prüfung "Fehlermeldung" "Frage" [Vorgabe]: fragt 
   while :; do
     ask "$var" "$@"
     "$check" "${!var}" && return 0
-    [ $YES = 1 ] && die "$msg: ${!var:-leer} (in $CONF ändern oder install.sh ohne --yes starten)"
-    echo "   $msg: ${!var:-leer}"; printf -v "$var" '%s' ""
+    [ $YES = 1 ] && die "$msg: ${!var:-empty} (change it in $CONF or run install.sh without --yes)"
+    echo "   $msg: ${!var:-empty}"; printf -v "$var" '%s' ""
   done
 }
 yesno() { # yesno VAR "Frage" j|n
@@ -246,7 +248,7 @@ yesno() { # yesno VAR "Frage" j|n
   [ -n "$cur" ] && def=$cur
   if [ $YES = 1 ]; then printf -v "$var" '%s' "$def"; return; fi
   while :; do
-    read -r -p "   $q [$( [ "$def" = j ] && echo J/n || echo j/N )]: " ans </dev/tty || true
+    read -r -p "   $q [$( [ "$def" = j ] && echo Y/n || echo y/N )]: " ans </dev/tty || true
     ans=${ans:-$def}
     case "${ans,,}" in j|ja|y|yes) printf -v "$var" j; return ;; n|nein|no) printf -v "$var" n; return ;; esac
   done
@@ -254,26 +256,26 @@ yesno() { # yesno VAR "Frage" j|n
 confirm() { # confirm "Frage": ja nur mit --yes oder einer ausdrücklichen Antwort
   local ans
   [ $YES = 1 ] && return 0
-  read -r -p "   $1 [j/N]: " ans </dev/tty || return 1
+  read -r -p "   $1 [y/N]: " ans </dev/tty || return 1
   case "${ans,,}" in j|ja|y|yes) return 0 ;; esac
   return 1
 }
 secret() { # secret VAR "Frage": leer = später in der App
   local var=$1 q=$2 ans=""
   [ $YES = 1 ] && return
-  read -r -s -p "   $q (leer lassen = später): " ans </dev/tty || true; echo
+  read -r -s -p "   $q (leave empty = later): " ans </dev/tty || true; echo
   printf -v "$var" '%s' "$ans"
 }
 password() { # password VAR [behalten]: neues Passwort der App, zweimal, mindestens 10 Zeichen
   local var=$1 a b
   [ $YES = 1 ] && return
   while :; do
-    read -r -s -p "   Passwort für die App (mindestens 10 Zeichen${2:+, leer = behalten}): " a </dev/tty || die "Passwort ließ sich nicht lesen (kein Terminal)"; echo
+    read -r -s -p "   Password for the app (at least 10 characters${2:+, empty = keep}): " a </dev/tty || die "Could not read the password (no terminal)"; echo
     [ -z "$a" ] && [ -n "${2:-}" ] && return
-    [ ${#a} -ge 10 ] || { echo "   zu kurz"; continue; }
-    read -r -s -p "   Noch einmal: " b </dev/tty || die "Passwort ließ sich nicht lesen (kein Terminal)"; echo
+    [ ${#a} -ge 10 ] || { echo "   too short"; continue; }
+    read -r -s -p "   Again: " b </dev/tty || die "Could not read the password (no terminal)"; echo
     [ "$a" = "$b" ] && { printf -v "$var" '%s' "$a"; return; }
-    echo "   stimmt nicht überein"
+    echo "   does not match"
   done
 }
 choose() { # choose VAR "Frage" opt1 opt2 ...
@@ -292,7 +294,7 @@ write_if_changed() { # write_if_changed datei modus  (Inhalt von stdin)
   local f=$1 mode=$2 tmp
   mkdir -p "$(dirname "$f")"; tmp=$(mktemp "$f.pocket-tmp.XXXXXX")
   cat > "$tmp"; chmod "$mode" "$tmp"
-  if [ ! -s "$tmp" ]; then rm -f "$tmp"; printf '   %s!%s %s: leerer Inhalt, nicht geschrieben\n' "$Y" "$N" "$f" >&2; return 1; fi
+  if [ ! -s "$tmp" ]; then rm -f "$tmp"; printf '   %s!%s %s: empty content, not written\n' "$Y" "$N" "$f" >&2; return 1; fi
   if [ -f "$f" ] && cmp -s "$tmp" "$f"; then rm -f "$tmp"; return 1; fi
   mv -f "$tmp" "$f"; return 0
 }
@@ -300,20 +302,20 @@ envval() { [ -f "$D/.env" ] && sed -n "s/^$1=//p" "$D/.env" | head -1 || true; }
 appenvval() { [ -f "$D/app.env" ] && sed -n "s/^$1=//p" "$D/app.env" | head -1 || true; }
 
 # ---------- Voraussetzungen ----------
-[ "$(uname -s)" = Linux ] || die "Läuft nur unter Linux mit Docker."
-command -v docker >/dev/null || die "Docker fehlt. Installation: https://docs.docker.com/engine/install/ (danach den Benutzer in die Gruppe docker aufnehmen)"
-docker compose version >/dev/null 2>&1 || die "Docker Compose v2 fehlt (Paket docker-compose-plugin)"
-docker info >/dev/null 2>&1 || die "Docker ist nicht erreichbar oder $USER darf es nicht nutzen: Benutzer in die Gruppe docker aufnehmen (sudo usermod -aG docker $USER), neu anmelden, dann erneut starten"
-if docker version 2>/dev/null | grep -qi podman; then die "Podman wird nicht unterstützt, nur Docker Engine mit Compose v2"; fi
-if docker info -f '{{.SecurityOptions}}' 2>/dev/null | grep -q rootless; then die "Rootless Docker wird nicht unterstützt: die Benutzer-IDs im Container passen dann nicht zum Heimatordner"; fi
+[ "$(uname -s)" = Linux ] || die "Runs only on Linux with Docker."
+command -v docker >/dev/null || die "Docker is missing. Install it: https://docs.docker.com/engine/install/ (then add your user to the docker group)"
+docker compose version >/dev/null 2>&1 || die "Docker Compose v2 is missing (package docker-compose-plugin)"
+docker info >/dev/null 2>&1 || die "Docker is not reachable or $USER may not use it: add the user to the docker group (sudo usermod -aG docker $USER), log in again, then run this again"
+if docker version 2>/dev/null | grep -qi podman; then die "Podman is not supported, only Docker Engine with Compose v2"; fi
+if docker info -f '{{.SecurityOptions}}' 2>/dev/null | grep -q rootless; then die "Rootless Docker is not supported: the user IDs in the container would not match your home folder"; fi
 # Socket für den Steuerdienst ctl: aus DOCKER_HOST, sonst der übliche Pfad
 case "${DOCKER_HOST:-}" in
   '') SOCK=/var/run/docker.sock ;;
   unix://*) SOCK=${DOCKER_HOST#unix://} ;;
-  *) die "DOCKER_HOST=$DOCKER_HOST wird nicht unterstützt (nur ein lokaler Socket unix://…)" ;;
+  *) die "DOCKER_HOST=$DOCKER_HOST is not supported (only a local socket unix://…)" ;;
 esac
-[ -S "$SOCK" ] || die "Docker-Socket $SOCK fehlt"
-[ -d "$PH" ] && [ "$(stat -c %u "$PH")" = "$(id -u)" ] || die "Heimatordner $PH fehlt oder gehört nicht $(id -un)"
+[ -S "$SOCK" ] || die "Docker socket $SOCK is missing"
+[ -d "$PH" ] && [ "$(stat -c %u "$PH")" = "$(id -u)" ] || die "Home folder $PH is missing or does not belong to $(id -un)"
 ARCH=$(uname -m)
 
 # Name des Compose-Projekts, Image und Tag: aus der Umgebung, sonst aus .env vom letzten Lauf
@@ -322,8 +324,8 @@ OLD_TAG=$(envval POCKET_TAG)
 TAG=${POCKET_TAG:-${OLD_TAG:-latest}}
 PROJECT=${POCKET_PROJECT:-$(envval COMPOSE_PROJECT_NAME)}
 PROJECT=${PROJECT:-herdr-pocket}
-[[ "$IMAGE" =~ ^[a-z0-9][a-z0-9./:_-]*$ ]] && [[ "$TAG" =~ ^[A-Za-z0-9._-]+$ ]] || die "Ungültiges Image $IMAGE:$TAG"
-[[ "$PROJECT" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "Ungültiger Projektname $PROJECT"
+[[ "$IMAGE" =~ ^[a-z0-9][a-z0-9./:_-]*$ ]] && [[ "$TAG" =~ ^[A-Za-z0-9._-]+$ ]] || die "Invalid image $IMAGE:$TAG"
+[[ "$PROJECT" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || die "Invalid project name $PROJECT"
 
 # Compose nimmt Variablen der Shell vor .env: die eigenen Umgebungsvariablen dürfen .env nicht überdecken
 dc() { env -u POCKET_TAG -u POCKET_IMAGE -u POCKET_HOME -u POCKET_SRC -u POCKET_UID -u POCKET_GID -u COMPOSE_FILE -u COMPOSE_PROFILES -u COMPOSE_PROJECT_NAME -u TZ \
@@ -342,89 +344,89 @@ doctor() {
   local bad=0 v c s st p host env_tz host_tz alive age
   line() { printf '   %-24s %s\n' "$1" "$2"; }
   problem() { printf '   %s%-24s %s%s\n' "$R" "$1" "$2" "$N"; bad=$((bad + 1)); }
-  step "Diagnose herdr-pocket"
+  step "herdr-pocket diagnostics"
   line "Docker" "$(docker version -f '{{.Server.Version}}' 2>/dev/null || echo ?)"
   line "Compose" "$(docker compose version --short 2>/dev/null || echo ?)"
-  line "Socket" "$SOCK (Gruppe $(stat -c %g "$SOCK"))"
-  line "Platz im Heimatordner" "$(df -Ph "$PH" | awk 'NR==2 {print $4 " frei"}')"
+  line "Socket" "$SOCK (group $(stat -c %g "$SOCK"))"
+  line "Space in home folder" "$(df -Ph "$PH" | awk 'NR==2 {print $4 " free"}')"
   v=$(docker info -f '{{.DockerRootDir}}' 2>/dev/null || true)
-  if [ -n "$v" ] && [ -d "$v" ]; then line "Platz für Docker" "$(df -Ph "$v" | awk 'NR==2 {print $4 " frei"}')"; fi
-  if [ ! -f "$D/.env" ]; then problem "Installation" "keine ($D/.env fehlt), bash install.sh ausführen"; return 1; fi
-  line "Projekt" "$PROJECT, Image $(envval POCKET_IMAGE):$(envval POCKET_TAG)"
+  if [ -n "$v" ] && [ -d "$v" ]; then line "Space for Docker" "$(df -Ph "$v" | awk 'NR==2 {print $4 " free"}')"; fi
+  if [ ! -f "$D/.env" ]; then problem "Installation" "none ($D/.env is missing), run bash install.sh"; return 1; fi
+  line "Project" "$PROJECT, image $(envval POCKET_IMAGE):$(envval POCKET_TAG)"
   for s in herdr app ctl; do
     c=$(cid "$s")
-    if [ -z "$c" ]; then problem "Dienst $s" "kein Container"; continue; fi
-    st=$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}} Neustarts={{.RestartCount}}' "$c" 2>/dev/null || echo "?")
-    case "$st" in "running healthy"*|"running starting"*|"running  "*) line "Dienst $s" "$st" ;; *) problem "Dienst $s" "$st, Protokoll: docker logs --tail 20 $c" ;; esac
+    if [ -z "$c" ]; then problem "Service $s" "no container"; continue; fi
+    st=$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}} restarts={{.RestartCount}}' "$c" 2>/dev/null || echo "?")
+    case "$st" in "running healthy"*|"running starting"*|"running  "*) line "Service $s" "$st" ;; *) problem "Service $s" "$st, log: docker logs --tail 20 $c" ;; esac
   done
   case ",$(envval COMPOSE_PROFILES)," in
-    *,browser,*) c=$(cid browser); line "Browser" "$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$c" 2>/dev/null || echo "kein Container")" ;;
+    *,browser,*) c=$(cid browser); line "Browser" "$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{end}}' "$c" 2>/dev/null || echo "no container")" ;;
   esac
   case ",$(envval COMPOSE_PROFILES)," in
     *,cloudflare,*)
-      c=$(cid cloudflared); st=$(docker inspect -f '{{.State.Status}} Neustarts={{.RestartCount}}' "$c" 2>/dev/null || echo "kein Container")
-      case "$st" in "running Neustarts=0") line "Tunnel (cloudflared)" "$st" ;; *) problem "Tunnel (cloudflared)" "$st, Protokoll: docker logs --tail 20 $c" ;; esac ;;
-    *) line "Tunnel" "nicht über install.sh (Profil cloudflare aus)" ;;
+      c=$(cid cloudflared); st=$(docker inspect -f '{{.State.Status}} restarts={{.RestartCount}}' "$c" 2>/dev/null || echo "no container")
+      case "$st" in "running restarts=0") line "Tunnel (cloudflared)" "$st" ;; *) problem "Tunnel (cloudflared)" "$st, log: docker logs --tail 20 $c" ;; esac ;;
+    *) line "Tunnel" "not managed by install.sh (profile cloudflare off)" ;;
   esac
   alive="$STATE/ctl/alive"
   if [ -f "$alive" ]; then
     age=$(( $(date +%s) - $(stat -c %Y "$alive") ))
-    if [ $age -lt 60 ]; then line "Steuerdienst ctl" "lebt (vor ${age} s)"; else problem "Steuerdienst ctl" "letztes Lebenszeichen vor ${age} s"; fi
-  else problem "Steuerdienst ctl" "kein Lebenszeichen ($alive)"; fi
+    if [ $age -lt 60 ]; then line "Control service ctl" "alive (${age} s ago)"; else problem "Control service ctl" "last sign of life ${age} s ago"; fi
+  else problem "Control service ctl" "no sign of life ($alive)"; fi
   host=$(appenvval HOST); p=$(appenvval PORT)
   v=$(curl -fsS -m 3 "http://$host:$p/api/health" 2>/dev/null || true)
-  if [ -n "$v" ]; then line "App" "antwortet auf http://$host:$p ($v)"; else problem "App" "antwortet nicht auf http://$host:$p/api/health"; fi
+  if [ -n "$v" ]; then line "App" "answers on http://$host:$p ($v)"; else problem "App" "does not answer on http://$host:$p/api/health"; fi
   for p in "$(appenvval PORT)" "$(envval BROWSER_PORT)" "$(envval CDP_PORT)"; do
     [ -n "$p" ] || continue
-    if port_busy "$p"; then line "Port $p" "belegt"; else line "Port $p" "frei"; fi
+    if port_busy "$p"; then line "Port $p" "in use"; else line "Port $p" "free"; fi
   done
   # Gemerkte Zeitzone (POCKET_TZ beim letzten Lauf) gilt wie die des Hosts
   env_tz=$(envval TZ); host_tz=$(POCKET_TZ=${POCKET_TZ:-$(sed -n 's/^ZONE=//p' "$CONF" 2>/dev/null | head -1)} detect_tz)
-  if [ "$env_tz" = "$host_tz" ]; then line "Zeitzone" "$env_tz"; else problem "Zeitzone" "Container ${env_tz:-?}, Host $host_tz (install.sh erneut ausführen)"; fi
+  if [ "$env_tz" = "$host_tz" ]; then line "Time zone" "$env_tz"; else problem "Time zone" "container ${env_tz:-?}, host $host_tz (run install.sh again)"; fi
   legacy_scan "$BROWSER_DIR"
-  [ ${#LEGACY_UNITS[@]} -eq 0 ] || problem "Alte Installation" "Dienste ${LEGACY_UNITS[*]} (bash install.sh --migrate)"
-  [ $LEGACY_BROWSER = 0 ] || problem "Alte Installation" "Container browser (bash install.sh --migrate)"
-  [ $LEGACY_FW = 0 ] || line "Alte Firewall" "herdr-pocket-fw.service ist noch eingeschaltet"
+  [ ${#LEGACY_UNITS[@]} -eq 0 ] || problem "Old installation" "services ${LEGACY_UNITS[*]} (bash install.sh --migrate)"
+  [ $LEGACY_BROWSER = 0 ] || problem "Old installation" "container browser (bash install.sh --migrate)"
+  [ $LEGACY_FW = 0 ] || line "Old firewall" "herdr-pocket-fw.service is still enabled"
   echo
-  if [ $bad = 0 ]; then ok "Keine Probleme gefunden"; return 0; fi
-  printf '   %s%s Problem(e)%s. Protokolle: docker compose -p %s --project-directory %s logs --tail 50\n' "$R" "$bad" "$N" "$PROJECT" "$D"
+  if [ $bad = 0 ]; then ok "No problems found"; return 0; fi
+  printf '   %s%s problem(s)%s. Logs: docker compose -p %s --project-directory %s logs --tail 50\n' "$R" "$bad" "$N" "$PROJECT" "$D"
   return 1
 }
 
 # ---------- Deinstallation ----------
 uninstall() {
-  [ -f "$D/.env" ] || die "Keine Installation in $D gefunden"
-  step "Deinstallation herdr-pocket"
-  confirm "Alle Container von herdr-pocket anhalten und entfernen (laufende Agents werden beendet)?" || { echo "   Abgebrochen."; exit 1; }
-  dc --profile browser --profile cloudflare down --remove-orphans || die "docker compose down ging nicht"
-  ok "Container entfernt (Projekt $PROJECT)"
+  [ -f "$D/.env" ] || die "No installation found in $D"
+  step "Uninstalling herdr-pocket"
+  confirm "Stop and remove all herdr-pocket containers (running agents will be ended)?" || { echo "   Cancelled."; exit 1; }
+  dc --profile browser --profile cloudflare down --remove-orphans || die "docker compose down failed"
+  ok "Containers removed (project $PROJECT)"
   if [ $PURGE = 1 ]; then
-    if confirm "Alle Daten löschen: $STATE (Einstellungen, Anmeldung, Schlüssel, Aufträge) und $BROWSER_DIR (Anmeldungen im Browser)? Das lässt sich nicht rückgängig machen"; then
+    if confirm "Delete all data: $STATE (settings, sign-in, keys, jobs) and $BROWSER_DIR (browser sign-ins)? This cannot be undone"; then
       docker image ls --format '{{.Repository}}:{{.Tag}}' "$IMAGE" 2>/dev/null | while read -r ref; do docker image rm "$ref" >/dev/null 2>&1 || true; done
       rm -rf -- "$STATE" "$BROWSER_DIR"
-      ok "Daten und Images gelöscht"
-    else echo "   Daten bleiben."; fi
+      ok "Data and images deleted"
+    else echo "   Data kept."; fi
   else
-    echo "   Daten bleiben in $STATE und $BROWSER_DIR. Alles löschen: bash install.sh --uninstall --purge"
+    echo "   Data stays in $STATE and $BROWSER_DIR. To delete everything: bash install.sh --uninstall --purge"
   fi
-  echo "   Einträge in den Einstellungen der Agents (z. B. ~/.claude/CLAUDE.md, Markierung herdr-pocket) und Claude Code in ~/.local/bin bleiben."
+  echo "   Entries in the agents' settings (e.g. ~/.claude/CLAUDE.md, marked herdr-pocket) and Claude Code in ~/.local/bin stay."
 }
 
 if [ $MODE = doctor ]; then doctor; exit $?; fi
 # Rückfragen brauchen ein Terminal; ohne (z. B. ssh ohne -t) liefe read ins Leere
-if [ $YES = 0 ] && ! ( exec </dev/tty ) 2>/dev/null; then die "Kein Terminal für Rückfragen: mit ssh -t starten oder --yes verwenden"; fi
+if [ $YES = 0 ] && ! ( exec </dev/tty ) 2>/dev/null; then die "No terminal for questions: start with ssh -t or use --yes"; fi
 # Nur ein Lauf zur Zeit, auch gegen Updates aus der App (ctl.sh nimmt dieselbe Sperre in $D); fällt mit dem Prozessende
 if command -v flock >/dev/null 2>&1; then
   mkdir -p "$D"; chmod 700 "$STATE"
   exec 9>>"$D/install.lock"
-  flock -n 9 || die "Es läuft schon eine Installation oder ein Update. Bitte warten, bis sie fertig ist, dann erneut starten."
+  flock -n 9 || die "An installation or update is already running. Wait until it has finished, then start again."
 fi
 if [ $MODE = uninstall ]; then uninstall; exit 0; fi
 
 mkdir -p "$STATE"; chmod 700 "$STATE"
 if [ -f "$CONF" ]; then
   parse_conf "$CONF"
-  [ ${#CONF_BAD[@]} -eq 0 ] || warn "Ungültige Werte in $CONF übergangen: ${CONF_BAD[*]}"
+  [ ${#CONF_BAD[@]} -eq 0 ] || warn "Invalid values in $CONF skipped: ${CONF_BAD[*]}"
 fi
 # Zeitzone für die Container: POCKET_TZ, sonst die beim letzten Lauf gemerkte; wird mit den Antworten gespeichert
 POCKET_TZ=${POCKET_TZ:-${ZONE:-}}
@@ -450,82 +452,82 @@ if [ -f "$CONF" ] && [ -s "$STATE/features.json" ]; then
     (if (.localModel | type) == "string" then "LOCAL_MODEL=\(.localModel | gsub("[\\n\\r]"; " "))" else empty end),
     "TELEGRAM=\(.telegram | yn)", "MAIL=\(.mail | yn)", "SEARCH=\(.search | yn)", "GH=\(.gh | yn)",
     "AGENT_TIPS=\(.agentTips | yn)", "BROWSER=\(.browser | yn)"' < "$STATE/features.json" || true)
-  if [ -n "$fout" ]; then apply_kv <<< "$fout"; else warn "Schalter der App ($STATE/features.json) ließen sich nicht lesen, es gelten die Antworten aus $CONF"; fi
+  if [ -n "$fout" ]; then apply_kv <<< "$fout"; else warn "Could not read the app's switches ($STATE/features.json), using the answers from $CONF"; fi
 fi
-[ $YES = 1 ] && [ ! -f "$CONF" ] && die "--yes braucht einen früheren Lauf mit gespeicherten Antworten"
+[ $YES = 1 ] && [ ! -f "$CONF" ] && die "--yes needs an earlier run with saved answers"
 
-printf '%sInstallationsassistent herdr-pocket (Docker)%s\n' "$B" "$N"
-[ -f "$CONF" ] && echo "Vorgaben aus dem letzten Lauf: $CONF"
+printf '%sherdr-pocket setup wizard (Docker)%s\n' "$B" "$N"
+[ -f "$CONF" ] && echo "Defaults from the last run: $CONF"
 
 # ---------- Fragen ----------
-step "Fragen"
+step "Questions"
 echo " Agents"
-yesno AG_CLAUDE "Claude Code (Claude-Abo oder API-Key, empfohlen, sonst fehlen Chat, Aufträge und Kosten)" j
-yesno AG_CODEX "Codex (ChatGPT-Konto)" n
-yesno AG_OPENCODE "opencode mit lokalem Modell (z. B. Ollama)" n
-if on AG_OPENCODE; then ask LOCAL_MODEL "Anzeigename des lokalen Modells, z. B. Qwen 3.5 9B (leer = ohne)" ""; else LOCAL_MODEL=""; fi
-on AG_CLAUDE || on AG_CODEX || on AG_OPENCODE || die "Mindestens ein Agent muss gewählt sein"
+yesno AG_CLAUDE "Claude Code (Claude subscription or API key; recommended, otherwise chat, jobs and costs are missing)" j
+yesno AG_CODEX "Codex (ChatGPT account)" n
+yesno AG_OPENCODE "opencode with a local model (e.g. Ollama)" n
+if on AG_OPENCODE; then ask LOCAL_MODEL "Display name of the local model, e.g. Qwen 3.5 9B (empty = none)" ""; else LOCAL_MODEL=""; fi
+on AG_CLAUDE || on AG_CODEX || on AG_OPENCODE || die "Pick at least one agent"
 
-echo " Zugang"
-echo "   cloudflare = über einen Cloudflare-Tunnel von unterwegs (empfohlen)"
-echo "   vpn        = nur im eigenen Netz oder VPN (Tailscale, WireGuard)"
-echo "   lokal      = nur auf diesem Rechner zum Ausprobieren"
-choose ACCESS "Zugang" cloudflare vpn lokal
+echo " Access"
+echo "   cloudflare = from anywhere through a Cloudflare Tunnel (recommended)"
+echo "   vpn        = only in your own network or VPN (Tailscale, WireGuard)"
+echo "   local      = only on this machine, for trying it out"
+choose ACCESS "Access" cloudflare vpn local
 in_home() { local p=${1/#\~/$PH}; case "$p" in "$PH"|"$PH"/*) return 0 ;; esac; return 1; }
-ask_valid PROJECTS in_home "Der Projektordner muss im Heimatordner $PH liegen (nur der ist im Container sichtbar)" "Ordner mit deinen Projekten (je Projekt ein Unterordner, ~ erlaubt)" "~/src"
-ask_valid PORT valid_port "Port muss eine Zahl von 1 bis 65535 sein" "Port der App" 7683
+ask_valid PROJECTS in_home "The projects folder must be inside the home folder $PH (only that is visible in the container)" "Folder with your projects (one subfolder per project, ~ allowed)" "~/src"
+ask_valid PORT valid_port "The port must be a number from 1 to 65535" "Port of the app" 7683
 case "$ACCESS" in
-  lokal)
+  local)
     HOST=127.0.0.1; ORIGIN="http://127.0.0.1:$PORT"
-    echo "   Hinweis: Die Vorschau der Dev-Server läuft lokal unter der App. Für Zugriff von unterwegs (cloudflare, vpn)"
-    echo "   empfiehlt der Assistent dann einen eigenen Vorschau-Host."
+    echo "   Note: locally the dev server preview runs under the app. For remote access (cloudflare, vpn)"
+    echo "   the wizard recommends a preview host of its own."
     ;;
   vpn)
-    ask_valid HOST valid_host "Keine gültige IPv4-Adresse und kein Rechnername" "Adresse, an die die App bindet (VPN- oder LAN-Adresse dieses Rechners)" "$(hostname -I 2>/dev/null | awk '{print $1}')"
-    ask_valid ORIGIN valid_origin "Die Adresse muss die Form http://name:port oder https://name haben, ohne Pfad" "Adresse, die im Browser steht (z. B. http://$HOST:$PORT oder https://name.tailnet.ts.net)" "http://$HOST:$PORT"
-    echo "   Anmeldung: passwort = eigenes Passwort plus Authenticator-App oder Passkey, keine = jeder im Netz kommt rein"
-    [ -z "${LOGIN:-}" ] && { [ -f "$CONF" ] && LOGIN=keine || LOGIN=passwort; }
-    choose LOGIN "Anmeldung" passwort keine
+    ask_valid HOST valid_host "Not a valid IPv4 address or host name" "Address the app binds to (VPN or LAN address of this machine)" "$(hostname -I 2>/dev/null | awk '{print $1}')"
+    ask_valid ORIGIN valid_origin "The address must look like http://name:port or https://name, without a path" "Address in the browser (e.g. http://$HOST:$PORT or https://name.tailnet.ts.net)" "http://$HOST:$PORT"
+    echo "   Sign-in: password = the app's own password plus authenticator app or passkey, none = anyone on the network gets in"
+    [ -z "${LOGIN:-}" ] && { [ -f "$CONF" ] && LOGIN=none || LOGIN=password; }
+    choose LOGIN "Sign-in" password none
     ask_preview
     ;;
   cloudflare)
-    ask_valid HOST valid_host "Keine gültige IPv4-Adresse und kein Rechnername" "Adresse, an die die App bindet (cloudflared muss sie erreichen)" 127.0.0.1
-    ask_valid ORIGIN valid_origin "Die Adresse muss die Form https://name haben, ohne Pfad" "Öffentliche Adresse, z. B. https://herdr.example.com" ""
-    echo "   Anmeldung: passwort = eigenes Passwort plus Authenticator-App oder Passkey, access = Cloudflare Access (Zero Trust)"
-    [ -z "${LOGIN:-}" ] && { { [ -f "$CONF" ] || [ -n "${CF_TEAM:-}" ]; } && LOGIN=access || LOGIN=passwort; }
-    choose LOGIN "Anmeldung" passwort access
+    ask_valid HOST valid_host "Not a valid IPv4 address or host name" "Address the app binds to (cloudflared must reach it)" 127.0.0.1
+    ask_valid ORIGIN valid_origin "The address must look like https://name, without a path" "Public address, e.g. https://herdr.example.com" ""
+    echo "   Sign-in: password = the app's own password plus authenticator app or passkey, access = Cloudflare Access (Zero Trust)"
+    [ -z "${LOGIN:-}" ] && { { [ -f "$CONF" ] || [ -n "${CF_TEAM:-}" ]; } && LOGIN=access || LOGIN=password; }
+    choose LOGIN "Sign-in" password access
     ask_preview
     if [ "$LOGIN" = access ]; then
-      ask CF_TEAM "Cloudflare-Access-Team, z. B. meinteam.cloudflareaccess.com" ""
-      ask CF_EMAIL "Erlaubte E-Mail-Adresse(n), mehrere mit Komma" ""
+      ask CF_TEAM "Cloudflare Access team, e.g. myteam.cloudflareaccess.com" ""
+      ask CF_EMAIL "Allowed e-mail address(es), separated by commas" ""
       CF_EMAIL=$(printf '%s' "$CF_EMAIL" | tr -s ' ;' ',,' | sed 's/,,*/,/g; s/^,//; s/,$//')
-      [ -s "$STATE/cf-access-aud" ] && echo "   AUD-Tag liegt schon in $STATE/cf-access-aud"
-      secret CF_AUD_NEW "AUD-Tag der Access-Anwendung"
+      [ -s "$STATE/cf-access-aud" ] && echo "   AUD tag is already in $STATE/cf-access-aud"
+      secret CF_AUD_NEW "AUD tag of the Access application"
     fi
-    echo "   Tunnel: Cloudflare Zero Trust, Networks, Tunnels, Create a tunnel (Cloudflared), Token kopieren."
-    echo "   Der Assistent startet cloudflared damit als Container. Leer lassen, wenn der Tunnel schon anders läuft."
-    secret CF_TUNNEL_NEW "Tunnel-Token"
+    echo "   Tunnel: Cloudflare Zero Trust, Networks, Tunnels, Create a tunnel (Cloudflared), copy the token."
+    echo "   The wizard runs cloudflared with it as a container. Leave it empty if the tunnel already runs another way."
+    secret CF_TUNNEL_NEW "Tunnel token"
     ;;
 esac
 ORIGIN=${ORIGIN%/}
 PREVIEW=${PREVIEW:-}; PREVIEW=${PREVIEW%/}
-[ "$ACCESS" = lokal ] && PREVIEW=
-valid_preview "$PREVIEW" || die "Die Vorschau braucht eine eigene Adresse der Form https://name, nicht die der App: $PREVIEW (in $CONF ändern oder install.sh ohne --yes starten)"
-[ "$ACCESS" = lokal ] && LOGIN=keine
-case "$HOST" in 127.*|10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|100.*|localhost) ;; *) warn "Die App bindet an $HOST. Ist das eine öffentliche Adresse, ist sie aus dem Internet erreichbar: lieber eine private oder VPN-Adresse nehmen (install.sh richtet keine Firewall ein)" ;; esac
-if [ "${LOGIN:-}" = passwort ]; then
-  if [ -s "$STATE/auth.json" ]; then password APP_PW_NEW behalten; else password APP_PW_NEW; fi
+[ "$ACCESS" = local ] && PREVIEW=
+valid_preview "$PREVIEW" || die "The preview needs an address of its own in the form https://name, not the app's: $PREVIEW (change it in $CONF or run install.sh without --yes)"
+[ "$ACCESS" = local ] && LOGIN=none
+case "$HOST" in 127.*|10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*|100.*|localhost) ;; *) warn "The app binds to $HOST. If that is a public address, it is reachable from the internet: better use a private or VPN address (install.sh sets up no firewall)" ;; esac
+if [ "${LOGIN:-}" = password ]; then
+  if [ -s "$STATE/auth.json" ]; then password APP_PW_NEW keep; else password APP_PW_NEW; fi
 fi
 
-echo " Wählbare Bausteine"
+echo " Optional components"
 # Browser für die Agents: keine Frage mehr, er wird in der App eingeschaltet (Einrichtungsassistent oder Einstellungen).
 # Hier nur vorbereiten (auf x86_64); ein schon eingeschalteter Browser bleibt an.
 if [ "$ARCH" = x86_64 ]; then BROWSER=${BROWSER:-n}; BROWSER_PREP=j
 else BROWSER=n; BROWSER_PREP=n; fi
-yesno VOICE "Sprachnachrichten über Groq Whisper (sonst Diktat des Handys)" n
-on VOICE && secret GROQ_NEW "Groq-API-Key"
-yesno TELEGRAM "Telegram für Ergebnisse von Aufträgen (Bot-Token und Chat in den Einstellungen der App)" n
-yesno MAIL "E-Mail für Aufträge (die App schickt per SMTP, z. B. Gmail mit App-Passwort, Microsoft 365, eigener Server)" n
+yesno VOICE "Voice messages through Groq Whisper (otherwise the phone's dictation)" n
+on VOICE && secret GROQ_NEW "Groq API key"
+yesno TELEGRAM "Telegram for job results (bot token and chat in the app's settings)" n
+yesno MAIL "E-mail for jobs (the app sends via SMTP, e.g. Gmail with an app password, Microsoft 365, your own server)" n
 if on MAIL; then
   if [ -s "$STATE/smtp.json" ]; then
     # über eine Datei, nicht über eine Pipe: apply_kv in einer Pipe liefe in einer Subshell
@@ -533,68 +535,68 @@ if on MAIL; then
     KEEP=1 apply_kv SMTP_HOST SMTP_PORT SMTP_FROM SMTP_USER < "$STATE/.smtp.pocket-tmp.kv"
     rm -f "$STATE/.smtp.pocket-tmp.kv"
   fi
-  echo "   Mailserver: Gmail = smtp.gmail.com 465, Microsoft 365 = smtp.office365.com 587, Relay im eigenen Netz = Port 25. Leer = später in der App."
-  ask SMTP_HOST "SMTP-Server" "${SMTP_HOST:-}"
+  echo "   Mail server: Gmail = smtp.gmail.com 465, Microsoft 365 = smtp.office365.com 587, relay in your own network = port 25. Empty = later in the app."
+  ask SMTP_HOST "SMTP server" "${SMTP_HOST:-}"
   if [ -n "$SMTP_HOST" ]; then
-    ask_valid SMTP_PORT valid_port "SMTP-Port muss eine Zahl sein" "Port" "${SMTP_PORT:-465}"
+    ask_valid SMTP_PORT valid_port "The SMTP port must be a number" "Port" "${SMTP_PORT:-465}"
     valid_mail() { case "$1" in *@*.*) json_str "$1" >/dev/null ;; *) return 1 ;; esac; }
-    ask_valid SMTP_FROM valid_mail "Absender-Adresse fehlt oder ist ungültig" "Absender-Adresse" "${SMTP_FROM:-}"
-    ask SMTP_USER "Benutzer (leer = ohne Anmeldung)" "${SMTP_USER:-$SMTP_FROM}"
-    json_str "$SMTP_HOST" >/dev/null && json_str "$SMTP_USER" >/dev/null || die "SMTP-Server oder Benutzer enthält Steuerzeichen"
-    [ -n "$SMTP_USER" ] && secret SMTP_PASS_NEW "Passwort bzw. App-Passwort"
+    ask_valid SMTP_FROM valid_mail "Sender address is missing or invalid" "Sender address" "${SMTP_FROM:-}"
+    ask SMTP_USER "User (empty = no authentication)" "${SMTP_USER:-$SMTP_FROM}"
+    json_str "$SMTP_HOST" >/dev/null && json_str "$SMTP_USER" >/dev/null || die "SMTP server or user contains control characters"
+    [ -n "$SMTP_USER" ] && secret SMTP_PASS_NEW "Password or app password"
   fi
 fi
-yesno ANSWERS "Antwortknöpfe: Regel in die globale Anweisungsdatei jedes gewählten Agents eintragen" j
-{ on AG_CODEX || on AG_OPENCODE; } && yesno AGENT_TIPS "Tipps für Codex und opencode in der App (Karte mit „Wusste ich schon“)" j || AGENT_TIPS=${AGENT_TIPS:-n}
-on AG_CLAUDE && yesno TIPS "Tipps in Claude Code (Plugin „You should know“ mit „Wusste ich schon“)" j || TIPS=${TIPS:-n}
-on AG_CLAUDE && yesno USAGE "Abo-Anzeige im Kopf der App (Statuszeile in ~/.claude/settings.json)" j || USAGE=${USAGE:-n}
+yesno ANSWERS "Answer buttons: add a rule to the global instruction file of every chosen agent" j
+{ on AG_CODEX || on AG_OPENCODE; } && yesno AGENT_TIPS "Tips for Codex and opencode in the app (card with \"I knew that\")" j || AGENT_TIPS=${AGENT_TIPS:-n}
+on AG_CLAUDE && yesno TIPS "Tips in Claude Code (plugin \"You should know\" with \"I knew that\")" j || TIPS=${TIPS:-n}
+on AG_CLAUDE && yesno USAGE "Subscription usage in the app header (status line in ~/.claude/settings.json)" j || USAGE=${USAGE:-n}
 if ! on AG_CLAUDE && ! on AG_CODEX; then
-  echo "   Hintergrund-KI: ohne Claude und Codex über eine OpenAI-kompatible API (z. B. Ollama, LiteLLM, OpenAI). Leer = später in der App."
+  echo "   Background AI: without Claude and Codex, through an OpenAI-compatible API (e.g. Ollama, LiteLLM, OpenAI). Empty = later in the app."
   valid_api() { [ -z "$1" ] || { [[ "$1" =~ ^https?://[^[:space:]]+$ ]] && json_str "$1" >/dev/null; }; }
-  ask_valid AI_BASE valid_api "Die Adresse der API muss mit http:// oder https:// beginnen" "Adresse der API, z. B. http://127.0.0.1:11434/v1" "${AI_BASE:-}"
+  ask_valid AI_BASE valid_api "The API address must start with http:// or https://" "API address, e.g. http://127.0.0.1:11434/v1" "${AI_BASE:-}"
   valid_model() { [ -n "$1" ] && json_str "$1" >/dev/null; }
-  [ -n "$AI_BASE" ] && ask_valid AI_MODEL valid_model "Ungültiger Modellname" "Modell" "${AI_MODEL:-${LOCAL_MODEL:-}}"
-  [ -n "$AI_BASE" ] && secret AI_KEY_NEW "API-Schlüssel (bei lokalen Diensten leer)"
+  [ -n "$AI_BASE" ] && ask_valid AI_MODEL valid_model "Invalid model name" "Model" "${AI_MODEL:-${LOCAL_MODEL:-}}"
+  [ -n "$AI_BASE" ] && secret AI_KEY_NEW "API key (empty for local services)"
 fi
-yesno GH "GitHub CLI für Pull Requests und CI" j
-yesno SEARCH "Suche über alle Verläufe (ripgrep)" j
+yesno GH "GitHub CLI for pull requests and CI" j
+yesno SEARCH "Search across all transcripts (ripgrep)" j
 
 {
-  echo "# herdr-pocket install.sh: Antworten des Assistenten (bash install.sh liest sie als Vorgabe; nur SCHLÜSSEL=wert, kein Shell-Code)"
+  echo "# herdr-pocket install.sh: answers of the wizard (bash install.sh reads them as defaults; only KEY=value, no shell code)"
   for v in $CONF_KEYS; do
     printf '%s=%s\n' "$v" "$(conf_quote "${!v:-}")"
   done
-} | write_if_changed "$CONF" 600 && ok "Antworten gespeichert: $CONF" || true
+} | write_if_changed "$CONF" 600 && ok "Answers saved: $CONF" || true
 
 # ---------- Zustand und Schlüssel (Dateien im Zustandsordner, nie in .env) ----------
-step "Einstellungen"
+step "Settings"
 PROJ_DIR=${PROJECTS/#\~/$PH}
-mkdir -p "$PROJ_DIR" && ok "Projektordner $PROJ_DIR"
+mkdir -p "$PROJ_DIR" && ok "Projects folder $PROJ_DIR"
 APP_ENV=("HOST=$HOST" "PORT=$PORT" "HERDR_APP_ORIGIN=$ORIGIN" "HERDR_APP_PROJECTS=$PROJ_DIR")
 if [ -n "$PREVIEW" ]; then
   APP_ENV+=("HERDR_APP_PREVIEW_ORIGIN=$PREVIEW")
-  TODO+=("Vorschau: ${PREVIEW#*://} mit demselben Ziel wie die App eintragen (Tunnel oder Proxy) und mit derselben Access-Regel schützen")
+  TODO+=("Preview: add ${PREVIEW#*://} with the same target as the app (tunnel or proxy) and protect it with the same Access policy")
 fi
 case "$ACCESS:${LOGIN:-}" in
-  lokal:*) APP_ENV+=("HERDR_APP_DEV=1") ;;
-  *:passwort) APP_ENV+=("HERDR_APP_AUTH=local"); TODO+=("In der App unter Einstellungen, Anmeldung eine Authenticator-App oder einen Passkey einrichten") ;;
+  local:*) APP_ENV+=("HERDR_APP_DEV=1") ;;
+  *:password) APP_ENV+=("HERDR_APP_AUTH=local"); TODO+=("In the app under Settings, Sign-in, set up an authenticator app or a passkey") ;;
   cloudflare:access)
-    [ -n "$ORIGIN" ] && [ -n "$CF_TEAM" ] && [ -n "$CF_EMAIL" ] || die "Für Cloudflare fehlen Adresse, Team oder E-Mail"
-    [ -n "${CF_AUD_NEW:-}" ] && { printf '%s\n' "$CF_AUD_NEW" | write_if_changed "$STATE/cf-access-aud" 600 && ok "AUD-Tag gespeichert" || true; }
-    [ -s "$STATE/cf-access-aud" ] || die "AUD-Tag fehlt (Cloudflare Zero Trust, Access, Anwendung, Application Audience Tag)"
+    [ -n "$ORIGIN" ] && [ -n "$CF_TEAM" ] && [ -n "$CF_EMAIL" ] || die "Cloudflare needs an address, a team and an e-mail"
+    [ -n "${CF_AUD_NEW:-}" ] && { printf '%s\n' "$CF_AUD_NEW" | write_if_changed "$STATE/cf-access-aud" 600 && ok "AUD tag saved" || true; }
+    [ -s "$STATE/cf-access-aud" ] || die "AUD tag is missing (Cloudflare Zero Trust, Access, application, Application Audience Tag)"
     APP_ENV+=("CF_ACCESS_TEAM_DOMAIN=$CF_TEAM" "CF_ACCESS_AUD_FILE=$STATE/cf-access-aud" "HERDR_APP_EMAIL=$CF_EMAIL") ;;
-  *) APP_ENV+=("HERDR_APP_AUTH=none"); warn "Ohne Anmeldung: jeder, der $ORIGIN erreicht, steuert deine Agents" ;;
+  *) APP_ENV+=("HERDR_APP_AUTH=none"); warn "No sign-in: anyone who reaches $ORIGIN controls your agents" ;;
 esac
 mkdir -p "$D" "$STATE/ctl"; chmod 700 "$D" "$STATE/ctl"
 CF_ON=n
 if [ "$ACCESS" = cloudflare ]; then
-  [ -n "${CF_TUNNEL_NEW:-}" ] && { printf '%s' "$CF_TUNNEL_NEW" | write_if_changed "$D/cloudflared.token" 600 && ok "Tunnel-Token gespeichert" || true; }
-  if [ -s "$D/cloudflared.token" ]; then CF_ON=j; TODO+=("Cloudflare: Public Hostname ${ORIGIN#https://} mit Ziel http://$HOST:$PORT im Tunnel eintragen, falls noch nicht geschehen")
-  else TODO+=("Cloudflare: Tunnel mit Ziel http://$HOST:$PORT einrichten oder install.sh mit Token erneut ausführen"); fi
+  [ -n "${CF_TUNNEL_NEW:-}" ] && { printf '%s' "$CF_TUNNEL_NEW" | write_if_changed "$D/cloudflared.token" 600 && ok "Tunnel token saved" || true; }
+  if [ -s "$D/cloudflared.token" ]; then CF_ON=j; TODO+=("Cloudflare: add the public hostname ${ORIGIN#https://} with target http://$HOST:$PORT to the tunnel, if not done yet")
+  else TODO+=("Cloudflare: set up a tunnel with target http://$HOST:$PORT or run install.sh again with a token"); fi
 fi
 if on VOICE; then
-  [ -n "${GROQ_NEW:-}" ] && { printf '%s\n' "$GROQ_NEW" | write_if_changed "$STATE/groq.key" 600 && ok "Groq-Key gespeichert" || true; }
-  if [ -s "$STATE/groq.key" ]; then APP_ENV+=("HERDR_APP_GROQ_KEY_FILE=$STATE/groq.key"); else TODO+=("Groq-Key in der App eintragen: Einstellungen, Spracheingabe"); fi
+  [ -n "${GROQ_NEW:-}" ] && { printf '%s\n' "$GROQ_NEW" | write_if_changed "$STATE/groq.key" 600 && ok "Groq key saved" || true; }
+  if [ -s "$STATE/groq.key" ]; then APP_ENV+=("HERDR_APP_GROQ_KEY_FILE=$STATE/groq.key"); else TODO+=("Enter the Groq key in the app: Settings, Voice input"); fi
 fi
 if on MAIL && [ -n "${SMTP_HOST:-}" ]; then
   sec=starttls; [ "$SMTP_PORT" = 465 ] && sec=tls; [ "$SMTP_PORT" = 25 ] && sec=none
@@ -603,42 +605,42 @@ fi
 # Rechner per POCKET_BROWSER_PORT und POCKET_CDP_PORT andere; ein späterer Lauf behält sie aus .env
 BPORT=${POCKET_BROWSER_PORT:-$(envval BROWSER_PORT)}; BPORT=${BPORT:-7684}
 CPORT=${POCKET_CDP_PORT:-$(envval CDP_PORT)}; CPORT=${CPORT:-9222}
-valid_port "$BPORT" && valid_port "$CPORT" || die "POCKET_BROWSER_PORT und POCKET_CDP_PORT müssen Zahlen sein"
+valid_port "$BPORT" && valid_port "$CPORT" || die "POCKET_BROWSER_PORT and POCKET_CDP_PORT must be numbers"
 on BROWSER_PREP && APP_ENV+=("HERDR_APP_BROWSER_UPSTREAM=http://127.0.0.1:$BPORT" "CDP_PORT=$CPORT")
-on TELEGRAM && { [ -s "$STATE/telegram.key" ] || TODO+=("Telegram: Bot bei @BotFather anlegen, Token und Gruppen-ID in der App eintragen (Einstellungen, Telegram)"); }
+on TELEGRAM && { [ -s "$STATE/telegram.key" ] || TODO+=("Telegram: create a bot with @BotFather, enter the token and group ID in the app (Settings, Telegram)"); }
 
 # ---------- Alte Installation (systemd) ----------
 # Vor jedem Container: sonst bindet die App den Port nicht, zwei herdr-Server teilen sich den Socket, und der
 # Gesundheitscheck bekäme eine Antwort von der alten App
 legacy_scan "$BROWSER_DIR"
 if [ $LEGACY_CF = 1 ] && [ "$CF_ON" = j ]; then
-  die "cloudflared läuft schon als Systemdienst (alte Installation), zwei Tunnel-Dienste wären doppelt. Entweder den alten abschalten:
+  die "cloudflared already runs as a system service (old installation), two tunnel services would clash. Either disable the old one:
      sudo cloudflared service uninstall
-   oder den Tunnel weiter so betreiben: $D/cloudflared.token löschen und install.sh erneut ausführen (Tunnel-Token leer lassen)"
+   or keep running the tunnel that way: delete $D/cloudflared.token and run install.sh again (leave the tunnel token empty)"
 fi
 if [ ${#LEGACY_UNITS[@]} -gt 0 ] || [ $LEGACY_BROWSER = 1 ]; then
   echo
-  echo "   Eine alte Installation (ohne Docker) läuft noch und ist im Weg:"
-  [ ${#LEGACY_UNITS[@]} -eq 0 ] || echo "   * Benutzerdienste: ${LEGACY_UNITS[*]} (belegen den Port der App und den Socket von herdr)"
-  [ $LEGACY_BROWSER = 0 ] || echo "   * Container browser (belegt die Ports 7684 und 9222; das Profil mit den Anmeldungen bleibt in $BROWSER_DIR)"
-  echo "   Zum Umstieg werden sie angehalten und abgeschaltet. Laufende Agents der alten Installation werden dabei beendet."
-  echo "   Deine Daten in ~/.config/herdr-app bleiben und werden übernommen."
-  if [ $MIGRATE = 1 ] || { [ $YES = 0 ] && confirm "Alte Installation jetzt anhalten und abschalten?"; }; then
+  echo "   An old installation (without Docker) is still running and in the way:"
+  [ ${#LEGACY_UNITS[@]} -eq 0 ] || echo "   * user services: ${LEGACY_UNITS[*]} (they hold the app's port and herdr's socket)"
+  [ $LEGACY_BROWSER = 0 ] || echo "   * container browser (holds ports 7684 and 9222; the profile with your sign-ins stays in $BROWSER_DIR)"
+  echo "   To switch over they are stopped and disabled. Running agents of the old installation are ended."
+  echo "   Your data in ~/.config/herdr-app stays and is taken over."
+  if [ $MIGRATE = 1 ] || { [ $YES = 0 ] && confirm "Stop and disable the old installation now?"; }; then
     if [ ${#LEGACY_UNITS[@]} -gt 0 ]; then
-      systemctl --user disable --now "${LEGACY_UNITS[@]}" >/dev/null 2>&1 || die "Alte Dienste ließen sich nicht anhalten: systemctl --user disable --now ${LEGACY_UNITS[*]}"
-      ok "Alte Dienste angehalten und abgeschaltet: ${LEGACY_UNITS[*]}"
+      systemctl --user disable --now "${LEGACY_UNITS[@]}" >/dev/null 2>&1 || die "Could not stop the old services: systemctl --user disable --now ${LEGACY_UNITS[*]}"
+      ok "Old services stopped and disabled: ${LEGACY_UNITS[*]}"
     fi
-    if [ $LEGACY_BROWSER = 1 ]; then docker rm -f browser >/dev/null 2>&1 && ok "Alter Container browser entfernt (Profil bleibt)" || die "Container browser ließ sich nicht entfernen: docker rm -f browser"; fi
+    if [ $LEGACY_BROWSER = 1 ]; then docker rm -f browser >/dev/null 2>&1 && ok "Old container browser removed (profile kept)" || die "Could not remove the container browser: docker rm -f browser"; fi
   else
-    die "Alte Installation läuft noch. Umstieg: bash $SRC/install.sh --migrate (hält die alten Dienste an und schaltet sie ab)"
+    die "The old installation is still running. To switch over: bash $SRC/install.sh --migrate (stops and disables the old services)"
   fi
 fi
-[ $LEGACY_FW = 1 ] && warn "Die Firewall der alten Installation (herdr-pocket-fw.service) ist noch eingeschaltet und gilt für den alten Port. install.sh richtet keine Firewall ein; abschalten mit: sudo systemctl disable --now herdr-pocket-fw.service"
+[ $LEGACY_FW = 1 ] && warn "The firewall of the old installation (herdr-pocket-fw.service) is still enabled and applies to the old port. install.sh sets up no firewall; disable it with: sudo systemctl disable --now herdr-pocket-fw.service"
 
 # ---------- Compose ----------
 step "Docker"
 SRCDIR=${POCKET_SRC:-$(envval POCKET_SRC)}
-if [ -n "$SRCDIR" ]; then case "$SRCDIR" in "$PH"/*) ;; *) die "POCKET_SRC=$SRCDIR muss im Heimatordner $PH liegen (nur der ist im Container sichtbar)" ;; esac; fi
+if [ -n "$SRCDIR" ]; then case "$SRCDIR" in "$PH"/*) ;; *) die "POCKET_SRC=$SRCDIR must be inside the home folder $PH (only that is visible in the container)" ;; esac; fi
 DOCKER_AGENTS=${POCKET_DOCKER:-$(case "$(envval COMPOSE_FILE)" in *compose.docker.yaml*) echo 1 ;; *) echo 0 ;; esac)}
 # absolute Pfade: Compose löst COMPOSE_FILE sonst relativ zum aktuellen Ordner auf
 files="$D/compose.yaml"; [ -n "$SRCDIR" ] && files="$files:$D/compose.dev.yaml"; [ "$DOCKER_AGENTS" = 1 ] && files="$files:$D/compose.docker.yaml"
@@ -646,31 +648,31 @@ profiles=""; on BROWSER && profiles="browser"; [ "$CF_ON" = j ] && profiles="${p
 [ "$CF_ON" = j ] && APP_ENV+=("HERDR_APP_TRUST_CF_IP=1")   # eigener Tunnel-Container: Adresse des Aufrufers aus cf-connecting-ip (Login-Bremse je Adresse)
 
 if [ "${POCKET_PULL:-1}" = 1 ]; then
-  docker pull -q "$IMAGE:$TAG" >/dev/null 2>&1 && ok "Image geladen ($IMAGE:$TAG)" || warn "Laden von $IMAGE:$TAG ging nicht, nutze das vorhandene"
+  docker pull -q "$IMAGE:$TAG" >/dev/null 2>&1 && ok "Image pulled ($IMAGE:$TAG)" || warn "Could not pull $IMAGE:$TAG, using the local one"
 fi
-[ -n "$(img_id "$IMAGE:$TAG")" ] || die "Image $IMAGE:$TAG fehlt und ließ sich nicht laden"
+[ -n "$(img_id "$IMAGE:$TAG")" ] || die "Image $IMAGE:$TAG is missing and could not be pulled"
 # Compose-Dateien und ctl.sh aus dem Image, nicht aus dem Checkout: der liegt im Heimatordner, den die Agents ändern können,
 # und ctl.sh läuft mit dem Docker-Socket. Nur ältere Images ohne diese Dateien nehmen den Checkout.
 NEWF=$(mktemp -d "$D/.files.XXXXXX"); TMPDIRS+=("$NEWF")
 if docker run --rm --pull never --network none --entrypoint tar "$IMAGE:$TAG" -C /opt/herdr-pocket/docker -cf - compose.yaml compose.dev.yaml compose.docker.yaml ctl.sh 2>/dev/null \
   | tar -xf - -C "$NEWF" 2>/dev/null && [ -s "$NEWF/compose.yaml" ] && [ -s "$NEWF/ctl.sh" ]; then
-  FROM="dem Image"
+  FROM="the image"
 elif [ -s "$SRC/docker/compose.yaml" ] && [ -s "$SRC/docker/ctl.sh" ]; then
   cp "$SRC/docker/compose.yaml" "$SRC/docker/compose.dev.yaml" "$SRC/docker/compose.docker.yaml" "$SRC/docker/ctl.sh" "$NEWF/"
-  FROM="$SRC/docker"; warn "Das Image enthält die Compose-Dateien nicht (älterer Stand), nehme sie aus $SRC/docker"
+  FROM="$SRC/docker"; warn "The image does not contain the compose files (older version), taking them from $SRC/docker"
 else
-  die "Compose-Dateien fehlen im Image und in $SRC/docker (install.sh aus dem Ordner des Repos starten)"
+  die "Compose files are missing in the image and in $SRC/docker (run install.sh from the repository folder)"
 fi
 CTL_NEW=n
 for f in compose.yaml compose.dev.yaml compose.docker.yaml ctl.sh; do
   [ -s "$NEWF/$f" ] || continue
-  if write_if_changed "$D/$f" 644 < "$NEWF/$f"; then ok "$f aktualisiert (aus $FROM)"; [ "$f" = ctl.sh ] && CTL_NEW=j; fi
+  if write_if_changed "$D/$f" 644 < "$NEWF/$f"; then ok "$f updated (from $FROM)"; [ "$f" = ctl.sh ] && CTL_NEW=j; fi
 done
 # Ordner, die Compose schreibgeschützt einhängt: anlegen, sonst legt Docker sie als root an
 mkdir -p "$BROWSER_DIR/custom-services"
 ENV_OLD=$(cat "$D/.env" "$D/app.env" 2>/dev/null || true)
 {
-  echo "# herdr-pocket: von install.sh geschrieben"
+  echo "# herdr-pocket: written by install.sh"
   echo "COMPOSE_PROJECT_NAME=$PROJECT"
   echo "COMPOSE_FILE=$files"
   echo "COMPOSE_PROFILES=$profiles"
@@ -691,8 +693,8 @@ ENV_OLD=$(cat "$D/.env" "$D/app.env" 2>/dev/null || true)
   echo "CDP_PORT=$CPORT"
   echo "TZ=$(detect_tz)"
   if [ -n "$SRCDIR" ]; then echo "POCKET_SRC=$SRCDIR"; fi
-} | write_if_changed "$D/.env" 600 && ok ".env geschrieben" || ok ".env unverändert"
-printf '%s\n' "${APP_ENV[@]}" | write_if_changed "$D/app.env" 600 && ok "app.env geschrieben" || ok "app.env unverändert"
+} | write_if_changed "$D/.env" 600 && ok ".env written" || ok ".env unchanged"
+printf '%s\n' "${APP_ENV[@]}" | write_if_changed "$D/app.env" 600 && ok "app.env written" || ok "app.env unchanged"
 ENV_CHANGED=n; [ "$ENV_OLD" = "$(cat "$D/.env" "$D/app.env" 2>/dev/null)" ] || ENV_CHANGED=j
 
 if on BROWSER_PREP; then
@@ -720,37 +722,37 @@ async def main():
     async with srv: await srv.serve_forever()
 asyncio.run(main())
 EOF
-  on BROWSER && TODO+=("Im Tab Browser der App einmal bei den Seiten anmelden, die die Agents nutzen sollen")
+  on BROWSER && TODO+=("In the app's Browser tab, sign in once to the sites the agents should use")
 fi
 
-if [ "${POCKET_PULL:-1}" = 1 ]; then dc pull -q --ignore-pull-failures >/dev/null 2>&1 && ok "Übrige Images geladen" || warn "Laden der übrigen Images ging nicht, nutze die vorhandenen"; fi
+if [ "${POCKET_PULL:-1}" = 1 ]; then dc pull -q --ignore-pull-failures >/dev/null 2>&1 && ok "Other images pulled" || warn "Could not pull the other images, using the local ones"; fi
 
 # Belegte Ports vor dem Start erkennen (die App hat das Netz des Hosts und scheiterte sonst erst zur Laufzeit)
 running() { [ -n "$(dc ps -q --status running "$1" 2>/dev/null || true)" ]; }
 if port_busy "$PORT" && ! running app; then
-  die "Port $PORT ist schon belegt. Wer ihn nutzt: ss -ltnp 'sport = :$PORT'. Anderen Port wählen (bash install.sh) oder den Dienst anhalten"
+  die "Port $PORT is already in use. Who uses it: ss -ltnp 'sport = :$PORT'. Pick another port (bash install.sh) or stop that service"
 fi
 if on BROWSER && ! running browser; then
   for p in "$BPORT" "$CPORT"; do
-    if port_busy "$p"; then die "Port $p für den Browser ist schon belegt (ss -ltnp 'sport = :$p'). Andere Ports: POCKET_BROWSER_PORT=… POCKET_CDP_PORT=… bash install.sh"; fi
+    if port_busy "$p"; then die "Port $p for the browser is already in use (ss -ltnp 'sport = :$p'). Other ports: POCKET_BROWSER_PORT=… POCKET_CDP_PORT=… bash install.sh"; fi
   done
 fi
 
 # Einrichtung im Container (Claude Code, Integrationen, Regeln, MCP, features.json), danach Schlüssel der App
-dc run --rm --no-deps -T -e POCKET_CONF_WINS=1 herdr setup || warn "Einrichtung im Container mit Fehlern, Ausgabe oben"
+dc run --rm --no-deps -T -e POCKET_CONF_WINS=1 herdr setup || warn "Setup inside the container had errors, see the output above"
 if [ -n "${APP_PW_NEW:-}" ]; then
   printf '%s\n' "$APP_PW_NEW" | dc run --rm --no-deps -T app shell -c 'cd "${POCKET_APP_DIR:-/opt/herdr-pocket}" && bun server/authcli.ts passwort' >/dev/null \
-    && ok "Passwort der App gesetzt" || die "Passwort ließ sich nicht setzen (mindestens 10 Zeichen)"
-elif [ "${LOGIN:-}" = passwort ] && [ ! -s "$STATE/auth.json" ]; then TODO+=("Passwort der App setzen: bash install.sh erneut ausführen"); fi
+    && ok "App password set" || die "Could not set the password (at least 10 characters)"
+elif [ "${LOGIN:-}" = password ] && [ ! -s "$STATE/auth.json" ]; then TODO+=("Set the app password: run bash install.sh again"); fi
 if on MAIL && [ -n "${SMTP_HOST:-}" ]; then
   printf '{"host":%s,"port":%s,"security":"%s","user":%s,"from":%s}\n' "$(json_str "$SMTP_HOST")" "$((10#$SMTP_PORT))" "$sec" "$(json_str "${SMTP_USER:-}")" "$(json_str "$SMTP_FROM")" \
-    | write_if_changed "$STATE/smtp.json" 600 && ok "E-Mail: Versand über $SMTP_HOST:$SMTP_PORT" || true
-  [ -n "${SMTP_PASS_NEW:-}" ] && { printf '%s' "$SMTP_PASS_NEW" | write_if_changed "$STATE/smtp-pass" 600 && ok "Mail-Passwort gespeichert" || true; }
+    | write_if_changed "$STATE/smtp.json" 600 && ok "E-mail: sending through $SMTP_HOST:$SMTP_PORT" || true
+  [ -n "${SMTP_PASS_NEW:-}" ] && { printf '%s' "$SMTP_PASS_NEW" | write_if_changed "$STATE/smtp-pass" 600 && ok "Mail password saved" || true; }
 fi
 if [ -n "${AI_BASE:-}" ] && [ -n "${AI_MODEL:-}" ]; then
-  printf '{"provider":"openai","baseUrl":%s,"model":%s}\n' "$(json_str "${AI_BASE%/}")" "$(json_str "$AI_MODEL")" | write_if_changed "$STATE/ai.json" 600 && ok "Hintergrund-KI: $AI_MODEL" || true
+  printf '{"provider":"openai","baseUrl":%s,"model":%s}\n' "$(json_str "${AI_BASE%/}")" "$(json_str "$AI_MODEL")" | write_if_changed "$STATE/ai.json" 600 && ok "Background AI: $AI_MODEL" || true
 fi
-[ -n "${AI_KEY_NEW:-}" ] && { printf '%s' "$AI_KEY_NEW" | write_if_changed "$STATE/ai-key" 600 && ok "Schlüssel der Hintergrund-KI gespeichert" || true; }
+[ -n "${AI_KEY_NEW:-}" ] && { printf '%s' "$AI_KEY_NEW" | write_if_changed "$STATE/ai-key" 600 && ok "Background AI key saved" || true; }
 
 # Starten. herdr nur neu anlegen, wenn sich das Image geändert hat: sonst laufen die Sitzungen der Agents weiter.
 NEW_ID=$(img_id "$IMAGE:$TAG")
@@ -760,19 +762,19 @@ KEEP_HERDR=n
 if [ -n "$HERDR_C" ]; then
   if [ "$OLD_HERDR_ID" = "$NEW_ID" ]; then
     KEEP_HERDR=j
-    [ "$ENV_CHANGED" = j ] && TODO+=("Geänderte Einstellungen gelten für die Agents erst nach einem Neustart der Agents (App, Einstellungen)")
+    [ "$ENV_CHANGED" = j ] && TODO+=("Changed settings apply to the agents only after restarting them (app, Settings)")
   else
-    echo "   Neues Image für herdr: herdr startet neu, laufende Agents werden dabei beendet."
-    if [ $YES = 1 ]; then echo "   (--yes: herdr startet jetzt neu)"
-    elif ! confirm "herdr jetzt mit dem neuen Image neu starten?"; then
-      KEEP_HERDR=j; TODO+=("Agents neu starten (App, Einstellungen), damit herdr das neue Image bekommt")
+    echo "   New image for herdr: herdr restarts, running agents will be ended."
+    if [ $YES = 1 ]; then echo "   (--yes: herdr restarts now)"
+    elif ! confirm "Restart herdr with the new image now?"; then
+      KEEP_HERDR=j; TODO+=("Restart the agents (app, Settings) so herdr gets the new image")
     fi
   fi
 fi
 # Für Rückgriff und Aufräumen: das bisherige Image heißt danach <image>:previous
 PREV_ID=$OLD_APP_ID; [ -n "$PREV_ID" ] || PREV_ID=$OLD_HERDR_ID
 if [ -n "$PREV_ID" ] && [ "$PREV_ID" != "$NEW_ID" ]; then docker tag "$PREV_ID" "$IMAGE:previous" >/dev/null 2>&1 || true; fi
-upout() { local out; out=$("$@" 2>&1) || { printf '%s\n' "$out" | tail -20 | sed 's/^/   | /'; die "Start ging nicht: docker compose -p $PROJECT --project-directory $D up -d"; }; }
+upout() { local out; out=$("$@" 2>&1) || { printf '%s\n' "$out" | tail -20 | sed 's/^/   | /'; die "Start failed: docker compose -p $PROJECT --project-directory $D up -d"; }; }
 if [ "$KEEP_HERDR" = j ]; then
   upout dc up -d --no-recreate herdr
   mapfile -t others < <(dc config --services 2>/dev/null | grep -vx herdr || true)
@@ -780,9 +782,9 @@ if [ "$KEEP_HERDR" = j ]; then
 else
   upout dc up -d --remove-orphans
 fi
-ok "Dienste laufen (Projekt $PROJECT)"
+ok "Services running (project $PROJECT)"
 dc restart app >/dev/null 2>&1 || true
-[ "$CTL_NEW" = j ] && { dc restart ctl >/dev/null 2>&1 && ok "Steuerdienst mit neuer ctl.sh gestartet" || warn "Steuerdienst ließ sich nicht neu starten"; }
+[ "$CTL_NEW" = j ] && { dc restart ctl >/dev/null 2>&1 && ok "Control service started with the new ctl.sh" || warn "Could not restart the control service"; }
 
 # Gesund heißt: der App-Container läuft, und /api/health antwortet mit dem Commit seines Images (nicht ein alter Prozess auf dem Port)
 app_ok() {
@@ -795,9 +797,9 @@ app_ok() {
 }
 APP_UP=n
 for _ in $(seq 1 60); do if app_ok; then APP_UP=j; break; fi; sleep 1; done
-if [ "$APP_UP" = j ]; then ok "App antwortet auf http://$HOST:$PORT/api/health"
+if [ "$APP_UP" = j ]; then ok "App answers on http://$HOST:$PORT/api/health"
 else
-  warn "App antwortet nicht (oder ein anderer Prozess antwortet auf Port $PORT). Letzte Zeilen des Protokolls:"
+  warn "App does not answer (or another process answers on port $PORT). Last lines of the log:"
   dc logs --tail 20 app 2>&1 | sed 's/^/   | /' || true
 fi
 # Alte Images aufräumen: behalten werden das neue, das vorige und die, mit denen app und herdr gerade laufen
@@ -811,16 +813,16 @@ if [ "$APP_UP" = j ] && [ "${POCKET_PRUNE:-1}" = 1 ]; then
     case "$ref" in *:'<none>') ref=$iid ;; esac
     docker image rm "$ref" >/dev/null 2>&1 && n=$((n + 1))
   done < <(docker image ls --format '{{.Repository}}:{{.Tag}} {{.ID}}' "$IMAGE" 2>/dev/null || true)
-  [ $n = 0 ] || ok "$n alte(s) Image(s) gelöscht"
+  [ $n = 0 ] || ok "$n old image(s) deleted"
 fi
-on AG_CLAUDE && [ ! -s "$PH/.claude/.credentials.json" ] && TODO+=("Claude anmelden: in der App eine Shell öffnen, claude starten und /login")
-on AG_CODEX && [ ! -s "$PH/.codex/auth.json" ] && TODO+=("Codex anmelden: in der App eine Shell öffnen und codex login --device-auth")
+on AG_CLAUDE && [ ! -s "$PH/.claude/.credentials.json" ] && TODO+=("Sign in to Claude: open a shell in the app, start claude and run /login")
+on AG_CODEX && [ ! -s "$PH/.codex/auth.json" ] && TODO+=("Sign in to Codex: open a shell in the app and run codex login --device-auth")
 
 # ---------- Zusammenfassung ----------
-step "Fertig"
-echo "   Aufrufen: $ORIGIN"
-[ ${#NOTES[@]} -gt 0 ] && { echo; echo "   Hinweise:"; for n in "${NOTES[@]}"; do echo "   - $n"; done; }
-if [ ${#TODO[@]} -gt 0 ]; then echo; echo "   Noch selbst zu tun:"; i=1; for t in "${TODO[@]}"; do echo "   $i. $t"; i=$((i+1)); done; fi
+step "Done"
+echo "   Open: $ORIGIN"
+[ ${#NOTES[@]} -gt 0 ] && { echo; echo "   Notes:"; for n in "${NOTES[@]}"; do echo "   - $n"; done; }
+if [ ${#TODO[@]} -gt 0 ]; then echo; echo "   Still to do:"; i=1; for t in "${TODO[@]}"; do echo "   $i. $t"; i=$((i+1)); done; fi
 echo
-echo "   Erneut ausführen, um Bausteine an- oder abzuwählen: bash $SRC/install.sh"
-echo "   Prüfen: bash $SRC/install.sh --doctor"
+echo "   Run again to add or remove components: bash $SRC/install.sh"
+echo "   Check: bash $SRC/install.sh --doctor"
