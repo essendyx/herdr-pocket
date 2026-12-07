@@ -11,7 +11,9 @@ export type Dialog = { hash: string; kind: "permission" | "question" | "trust"; 
   // behind: Claude hat die Ansicht hochgescrollt ("Waiting for your answer (ctrl+End) ↓"), die erste Taste würde nur zurückscrollen
   behind?: boolean;
   // nav "row": Optionen nebeneinander (opencode), Auswahl mit links/rechts ab cursor (läuft im Kreis), dann Enter
-  nav?: "row" };
+  nav?: "row";
+  // notes: Codex-Frage (request_user_input), eigener Text geht als Notiz an die Option freeText (Pfeile, Tab, tippen, Enter)
+  notes?: boolean };
 
 const OPTION = /^\s*(?:❯\s*)?(\d+)\.\s+(.*\S)\s*$/;
 const RULE = /^\s*[─━]{10,}\s*$/;
@@ -75,6 +77,9 @@ export function parseDialog(screen: string): Dialog | null {
   });
   const trust = parseTrust(lines);
   if (trust) return trust;
+  // Codex-Frage zuerst: der Plan darüber hat oft eigene Listen mit "1.", die sonst als Claude-Dialog gelesen würden
+  const cxq = parseCodexQuestion(lines);
+  if (cxq) return cxq;
   // Letzte Option "1." suchen, von dort die Optionen einsammeln
   let first = -1;
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -331,6 +336,58 @@ export function parseCodexDialog(lines: string[]): Dialog | null {
   const kind: Dialog["kind"] = perm ? "permission" : "question";
   const hash = createHash("sha256").update(["codex", kind, question, detail, options.join("|")].join("\n")).digest("hex").slice(0, 16);
   return { hash, kind, title: perm ? "Codex" : "", question, detail, options, descs: options.map(() => ""), freeText: null, cursor };
+}
+
+// Codex-Frage (request_user_input), z. B. im Plan-Modus:
+//   Question 1/2 (2 unanswered)
+//   What is your favorite color?
+//   › 1. Blue (Recommended)  Choose blue as your favorite color.
+//     2. Green               Choose green ...           (lange Beschreibungen brechen eingerückt um)
+//     3. None of the above   Optionally, add details in notes (tab)
+//   tab to add notes | enter to submit answer | ←/→ to navigate questions | esc to interrupt
+// Ziffern wählen und schicken ab (bei mehreren Fragen weiter zur nächsten). Bei offener Notiz steht zwischen zwei
+// Linien das Notizfeld, Fußzeile dann "tab or esc to clear notes | enter to submit all".
+const CXQ_FOOT = /\benter to submit (?:answer|all)\b/;
+const CXQ_HEAD = /^\s*Question (\d+)\/(\d+)\b/;
+const CXQ_OPT = /^(\s*(?:›\s*)?)(\d+)\.\s+(.*?)(?:\s{2,}(\S.*?))?\s*$/;
+export function parseCodexQuestion(lines: string[]): Dialog | null {
+  let foot = -1;
+  for (let i = lines.length - 1; i >= 0 && i >= lines.length - 8; i--) if (CXQ_FOOT.test(lines[i])) { foot = i; break; }
+  if (foot < 0) return null;
+  let first = -1;
+  for (let i = foot - 1; i >= 0 && i >= foot - 40; i--) { const m = lines[i].match(CXQ_OPT); if (m && m[2] === "1") { first = i; break; } }
+  if (first < 0) return null;
+  const options: string[] = [], descs: string[] = [];
+  let cursor = 1;
+  for (let i = first; i < foot; i++) {
+    const l = lines[i];
+    if (RULE.test(l)) break;
+    const m = l.match(CXQ_OPT);
+    if (m && Number(m[2]) === options.length + 1) {
+      options.push(m[3]); descs.push(m[4] || "");
+      if (m[1].includes("›")) cursor = options.length;
+    } else if (l.trim() && options.length) {
+      const k = options.length - 1;
+      descs[k] = (descs[k] ? descs[k] + " " : "") + l.trim();
+    }
+  }
+  if (options.length < 2) return null;
+  // Kopf "Question 1/2" und darunter die (evtl. umgebrochene) Frage
+  let head = -1;
+  for (let i = first - 1; i >= 0 && i >= first - 12; i--) if (CXQ_HEAD.test(lines[i])) { head = i; break; }
+  let question = "", step: number | undefined, tabs: Dialog["tabs"];
+  if (head >= 0) {
+    question = lines.slice(head + 1, first).map(l => l.trim()).filter(Boolean).join(" ");
+    const [, n, m] = lines[head].match(CXQ_HEAD)!;
+    if (Number(m) > 1) { step = Number(n) - 1; tabs = Array.from({ length: Number(m) }, (_, k) => ({ label: String(k + 1), done: k < step! })); }
+  } else {
+    for (let i = first - 1; i >= 0 && i >= first - 4; i--) { const t = lines[i].trim(); if (!t) { if (question) break; continue; } if (/^[•›]\s/.test(t)) break; question = question ? t + " " + question : t; }
+  }
+  const fi = options.findIndex(o => /^None of the above$/i.test(o));
+  const hash = createHash("sha256").update(["codex-q", head >= 0 ? lines[head].replace(/\(.*$/, "").trim() : "", question, options.join("|"), descs.join("|")].join("\n")).digest("hex").slice(0, 16);
+  const d: Dialog = { hash, kind: "question", title: "Codex", question, detail: "", options, descs, freeText: fi >= 0 ? fi + 1 : null, cursor, notes: true };
+  if (tabs) { d.tabs = tabs; d.step = step; }
+  return d;
 }
 
 // opencode: "△ Permission required", darunter Art und Befehl, dann eine Zeile "Allow once   Allow always   Reject"

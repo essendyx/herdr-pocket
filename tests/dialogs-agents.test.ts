@@ -59,3 +59,37 @@ test("Fortsetzen: jeder Agent mit eigener Schreibweise", () => {
   expect(Actions.resumeArgs("codex", "s1")).toEqual(["resume", "s1"]);
   expect(Actions.resumeArgs("opencode", "ses_1")).toEqual(["--session", "ses_1"]);
 });
+
+const cxQ1 = await F("cx-input-q1.txt"), cxQ2 = await F("cx-input-q2.txt"), cxNotes = await F("cx-input-notes.txt"), cxPlan = await F("cx-input-plan.txt");
+
+test("Codex-Frage (request_user_input): Frage, Optionen mit Beschreibung, None of the above als eigene Antwort", () => {
+  const d = parseDialog(cxQ1)!;
+  expect(d).toMatchObject({ kind: "question", question: "What is your favorite color?", options: ["Blue (Recommended)", "Green", "Purple", "None of the above"], freeText: 4, cursor: 1, notes: true, step: 0 });
+  expect(d.descs[1]).toBe("Choose green as your favorite color.");
+  expect(d.tabs!.length).toBe(2);
+  expect(parseDialog(cxQ2)).toMatchObject({ question: "What is your favorite fruit?", options: ["Apple (Recommended)", "Mango", "None of the above"], step: 1 });
+  // Offenes Notizfeld: dieselbe Frage, Cursor auf None of the above
+  const n = parseDialog(cxNotes)!;
+  expect(n).toMatchObject({ options: ["Apple (Recommended)", "Mango", "None of the above"], cursor: 3 });
+  expect(n.hash).toBe(parseDialog(cxQ2)!.hash);
+});
+
+test("Codex-Frage unter einem Plan mit eigener Liste: umgebrochene Beschreibung", () => {
+  const d = parseDialog(cxPlan)!;
+  expect(d.question).toBe("Wie sollen die geplanten Dienste grundsätzlich betrieben werden?");
+  expect(d.options).toEqual(["Lokal bevorzugt (Recommended)", "Hybrid", "Cloud bevorzugt", "None of the above"]);
+  expect(d.descs[0]).toBe("Dienste auf deiner Infrastruktur betreiben; externe Angebote nur, wenn sinnvoll oder ausdrücklich gewünscht.");
+  expect(d.tabs!.length).toBe(3);
+});
+
+test("Codex-Frage beantworten: Ziffer; eigener Text über Pfeile, Tab, tippen, Enter", async () => {
+  const { calls, fn } = fake(cxQ1, "");
+  const a = new Actions(fn as any, snap);
+  (a as any).waitMs = 0;
+  const h = parseDialog(cxQ1)!.hash;
+  await a.answer("w1:p1", h, 2);
+  expect(calls.at(-1)).toEqual({ m: "pane.send_keys", p: { pane_id: "w1:p1", keys: ["2"] } });
+  await a.answerText("w1:p1", h, "Türkis");
+  expect(calls.at(-2)).toEqual({ m: "pane.send_keys", p: { pane_id: "w1:p1", keys: ["down", "down", "down", "tab"] } });
+  expect(calls.at(-1)).toEqual({ m: "pane.send_input", p: { pane_id: "w1:p1", text: "Türkis", keys: ["enter"] } });
+});

@@ -276,6 +276,14 @@ export class Actions {
       const t = String(text || "").replace(/\s*\n\s*/g, " ").trim();
       if (!t) throw new ActionError(400, "Text fehlt");
       await this.unscroll(pane, d);
+      if (d.notes) {
+        // Codex: Cursor auf "None of the above", Tab öffnet das Notizfeld, tippen, Enter schickt ab
+        const diff = d.freeText - (d.cursor || 1);
+        await this.callFn("pane.send_keys", { pane_id: pane, keys: [...Array(Math.abs(diff)).fill(diff > 0 ? "down" : "up"), "tab"] });
+        await this.sleep(this.waitMs);
+        await this.callFn("pane.send_input", { pane_id: pane, text: t, keys: ["enter"] });
+        return;
+      }
       if (d.multi) {
         // Mehrfachauswahl: Ziffer würde nur umschalten. Cursor in die Freitext-Zeile, tippen; abgeschickt wird mit "Submit"
         await this.callFn("pane.send_keys", { pane_id: pane, keys: this.moveTo(d, d.cursor ?? 1, d.freeText) });
