@@ -363,7 +363,7 @@ export async function ciRuns(exec: Exec, cwd: string, scope: "all" | "branch" = 
   const key = cwd + "\0" + scope + "\0" + status + "\0" + branch;
   const c = runCache.get(key);
   if (c && now - c.at < 15_000) return c.v;
-  const q = ["per_page=60"]; // mehr als angezeigt: übersprungene blendet die App aus
+  const q = ["per_page=100"]; // gefiltert wird in der App, daher ein großer Ausschnitt
   if (scope === "branch") q.push("branch=" + encodeURIComponent(branch));
   if (status !== "all") q.push("status=" + status);
   const me = await meLogin(exec, cwd, now);

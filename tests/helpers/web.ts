@@ -97,7 +97,12 @@ function startServer() {
       if (u.pathname.endsWith("/changes")) return J({ changes: [{ f: "/home/alex/src/idlegame/a.ts", lines: ["@@ -1 +1 @@", "-a", "+b"], add: 1, del: 1 }] });
       if (u.pathname.includes("/fs/")) return fsApi(u, body);
       if (u.pathname.endsWith("/git")) return J(GIT);
-      if (u.pathname.endsWith("/git/ci")) { lastQuery = u.search; return J({ branch: "feat/login", me: "alex", runs: (fake.CI_RUNS ?? CI_RUNS) }); }
+      if (u.pathname.endsWith("/git/ci")) {
+        lastQuery = u.search;
+        const br = u.searchParams.get("scope") === "branch", runs = (fake.CI_RUNS ?? CI_RUNS).filter((r: any) => !br || r.branch === "feat/login");
+        if (fake.CI_DELAY && !br) await new Promise(r => setTimeout(r, fake.CI_DELAY));
+        return J({ branch: "feat/login", me: "alex", runs });
+      }
       if (u.pathname.endsWith("/git/ci/7/rerun")) return J({ ok: true });
       if (u.pathname.endsWith("/git/ci/7")) return J({ run: { ...CI_RUNS[0], ...(fake.CI_RUN || {}) }, jobs: [{ id: 70, name: "Tests", state: "fail", url: "https://github.com/a/b/actions/runs/7/job/70", failedStep: "bun test", dur: 60_000 }, { id: 71, name: "Lint", state: "ok", url: "", failedStep: null, dur: 5_000 }] });
       if (u.pathname.endsWith("/git/ci/7/log")) { lastQuery = u.search; return J({ lines: [{ step: "bun test", text: "error: expected 1, got 2", hit: true }], total: 50 }); }
