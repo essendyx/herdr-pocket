@@ -1,5 +1,6 @@
 // Englische Fassung der Oberflächentexte (Schlüssel: deutscher Text im Code), siehe i18n.js
 window.I18N_EN = {
+"Gilt sofort, nur für diesen Agent.": "Applies right away, only for this agent.",
 "Name (optional)": "Name (optional)",
 "Wie die Unterhaltung heißen soll": "What the conversation should be called",
 "Steht in der Liste und im Fenstertitel. Ohne Namen benennt der Agent die Unterhaltung selbst.": "Shows in the list and the window title. Without a name the agent names the conversation itself.",
