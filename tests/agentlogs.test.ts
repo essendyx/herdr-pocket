@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { parseCodex, codexPath, readCodexFile, codexParseCount, readOpencode, opencodeMtime, diffItem, searchCodex, searchOpencode, agentSessionExists, guessCodexSession, resumedCodexSession, codexSessionFits, parseCodexLimits } from "../server/agentlogs.ts";
+import { parseCodex, codexPath, readCodexFile, codexParseCount, readOpencode, opencodeMtime, diffItem, searchCodex, searchOpencode, agentSessionExists, guessCodexSession, resumedCodexSession, codexSessionFits, parseCodexLimits, codexFreshScreen } from "../server/agentlogs.ts";
 
 const L = (o: any) => JSON.stringify(o);
 const ev = (item: any, ts = "2026-12-03T10:00:00.000Z") => L({ timestamp: ts, type: "event_msg", payload: { type: "item_completed", item } });
@@ -279,4 +279,12 @@ test("Codex fortgesetzt (codex resume): Sitzung aus der Befehlszeile, sonst übe
   expect(resumedCodexSession(["resume"], "/w/infra", new Set(), home, "Planung | infra")).toBe(A);
   expect(resumedCodexSession(["resume", "--last"], "/w/infra", new Set(), home, "Doppelt | infra")).toBe(B);  // C liegt in einem anderen Ordner
   expect(resumedCodexSession(["resume"], "/w/infra", new Set(), home, "Unbekannt | infra")).toBeNull();
+});
+
+test("Codex frisch gestartet: Begrüßung ohne Nachrichten ist ein leerer Chat, mit Verlauf nicht", () => {
+  const head = ">_ OpenAI Codex (v0.174.0)\n   ~/src/Infrastruktur\n\n   .:##:.\n  '##::##'\n";
+  const box = "────────\n› Ask Codex to do anything\n────────\n  GPT-6.1 Terra default · ~/src/Infrastruktur\n";
+  expect(codexFreshScreen(head + box)).toBe(true);
+  expect(codexFreshScreen(head + "› Wie spät ist es?\n\n• Es ist 21 Uhr.\n" + box)).toBe(false);
+  expect(codexFreshScreen("› Wie spät ist es?\n• Es ist 21 Uhr.\n" + box)).toBe(false);   // ohne Begrüßung (weggescrollt)
 });
