@@ -97,13 +97,14 @@ function startServer() {
       if (u.pathname.endsWith("/changes")) return J({ changes: [{ f: "/home/alex/src/idlegame/a.ts", lines: ["@@ -1 +1 @@", "-a", "+b"], add: 1, del: 1 }] });
       if (u.pathname.includes("/fs/")) return fsApi(u, body);
       if (u.pathname.endsWith("/git")) return J(GIT);
-      if (u.pathname.endsWith("/git/ci")) return J({ branch: "feat/login", runs: [{ id: 7, name: "CI", title: "Login", state: "fail", event: "pull_request", at: Date.now() - 60_000, url: "https://github.com/a/b/actions/runs/7", sha: "abc" }] });
-      if (u.pathname.endsWith("/git/ci/7")) return J({ origin: fake.CI_ORIGIN ?? { fork: false, actor: "alex", me: "alex", foreign: false }, jobs: [{ id: 70, name: "Tests", state: "fail", url: "https://github.com/a/b/actions/runs/7/job/70", failedStep: "bun test" }, { id: 71, name: "Lint", state: "ok", url: "", failedStep: null }] });
+      if (u.pathname.endsWith("/git/ci")) { lastQuery = u.search; return J({ branch: "feat/login", me: "alex", runs: (fake.CI_RUNS ?? CI_RUNS) }); }
+      if (u.pathname.endsWith("/git/ci/7/rerun")) return J({ ok: true });
+      if (u.pathname.endsWith("/git/ci/7")) return J({ run: { ...CI_RUNS[0], ...(fake.CI_RUN || {}) }, jobs: [{ id: 70, name: "Tests", state: "fail", url: "https://github.com/a/b/actions/runs/7/job/70", failedStep: "bun test", dur: 60_000 }, { id: 71, name: "Lint", state: "ok", url: "", failedStep: null, dur: 5_000 }] });
       if (u.pathname.endsWith("/git/ci/7/log")) { lastQuery = u.search; return J({ lines: [{ step: "bun test", text: "error: expected 1, got 2", hit: true }], total: 50 }); }
-      if (u.pathname === "/api/snippets") { if (req.method === "PUT") fake.SNIPS = body.snippets.map((x: any, i: number) => ({ id: x.id || "n" + i, title: x.title || x.text.slice(0, 60), text: x.text })); return J({ snippets: fake.SNIPS }); }
-      if (u.pathname === "/api/doctor") return J({ checks: [{ id: "herdr", level: "ok", text: "herdr läuft und antwortet" }, { id: "disk", level: "warn", text: "Noch 8 GB frei", hint: "Bald aufräumen, Chrome und Updates brauchen mehrere GB" }, { id: "tool:codex", level: "error", text: "codex ist nicht installiert", hint: "Einrichtungsassistent öffnen <b>" }] });
       if (u.pathname.endsWith("/git/discard")) return body.path === "neu.md" ? Response.json({ error: "Konflikte bitte den Agent lösen lassen" }, { status: 409 }) : J({ ok: true });
       if (u.pathname.endsWith("/git/commit")) return body.message === "fail" ? Response.json({ error: "Nichts zu committen" }, { status: 409 }) : J({ ok: true, subject: body.message });
+      if (u.pathname === "/api/snippets") { if (req.method === "PUT") fake.SNIPS = body.snippets.map((x: any, i: number) => ({ id: x.id || "n" + i, title: x.title || x.text.slice(0, 60), text: x.text })); return J({ snippets: fake.SNIPS }); }
+      if (u.pathname === "/api/doctor") return J({ checks: [{ id: "herdr", level: "ok", text: "herdr läuft und antwortet" }, { id: "disk", level: "warn", text: "Noch 8 GB frei", hint: "Bald aufräumen, Chrome und Updates brauchen mehrere GB" }, { id: "tool:codex", level: "error", text: "codex ist nicht installiert", hint: "Einrichtungsassistent öffnen <b>" }] });
       if (u.pathname.endsWith("/git/diff")) { lastQuery = u.search; return J({ path: u.searchParams.get("path"), lines: ["@@ -1 +1 @@", "-alt", "+neu"], more: 0, binary: false }); }
       if (u.pathname === "/api/search") { lastQuery = u.search; return J(SEARCH); }
       if (u.pathname.endsWith("/resume")) return J({ pane: "w1:p2" });
@@ -230,6 +231,12 @@ export const GIT = { repo: true, root: "/home/alex/src/idlegame", gh: true,
   status: { branch: "feat/login", upstream: "origin/feat/login", ahead: 2, behind: 0, files: [{ path: "src/a.ts", x: ".", y: "M", kind: "geändert", staged: false }, { path: "neu.md", x: "?", y: "?", kind: "unverfolgt", staged: false }] },
   commits: [{ hash: "abcdef123", subject: "Login gebaut", at: Date.now() - 60_000, author: "A", pushed: false }, { hash: "123456789", subject: "Start", at: Date.now() - 86400_000, author: "A", pushed: true }],
   pr: { number: 12, title: "Login", url: "https://github.com/a/b/pull/12", state: "OPEN", draft: false, checks: [{ name: "test", state: "ok" }, { name: "lint", state: "fail" }] } };
+export const CI_RUNS = [
+  { id: 7, name: "CI", title: "Login", number: 412, state: "fail", conclusion: "failure", event: "pull_request", branch: "feat/login", pr: 12, actor: "alex", fork: false, foreign: false, at: Date.now() - 240_000, dur: 372_000, url: "https://github.com/a/b/actions/runs/7", sha: "a1b2c3d4" },
+  { id: 8, name: "Image", title: "Release", number: 208, state: "run", conclusion: "in_progress", event: "push", branch: "main", pr: null, actor: "alex", fork: false, foreign: false, at: Date.now() - 60_000, dur: 63_000, url: "", sha: "b1" },
+  { id: 10, name: "Meldungen", title: "Meldungen", number: 166, state: "skip", conclusion: "skipped", event: "workflow_run", branch: "main", pr: null, actor: "alex", fork: false, foreign: false, at: Date.now() - 30_000, dur: 1_000, url: "", sha: "d1" },
+  { id: 9, name: "CI", title: "Dark Mode", number: 405, state: "ok", conclusion: "success", event: "pull_request", branch: "patch-1", pr: 60, actor: "mallory", fork: true, foreign: true, at: Date.now() - 86400_000, dur: 350_000, url: "", sha: "c1" },
+];
 export const SEARCH = { truncated: false, sessions: [
   { sessionId: "s7", cwd: "/home/alex/src/web", project: "web", last: Date.now() - 86400_000, pane: null, sleeping: false, hits: [{ role: "du", at: 1, snippet: "Das Tunnel-Problem <b>" }] },
   { sessionId: "s2", cwd: "/home/alex/src/idlegame", project: "idlegame", last: Date.now(), pane: "w1:p2", sleeping: false, hits: [{ role: "claude", at: 2, snippet: "Tunnel läuft" }] },

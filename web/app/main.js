@@ -143,10 +143,10 @@
   function autoGrow(t) { setTimeout(syncClear, 0); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 140) + "px"; }
 
   // Wie patchMain, nur bleibt der Dateien-Bereich (#fpane) desselben Agents stehen und alles darum herum wird neu
-  function keepFiles(m, html, key) {
-    const old = [...m.children].find(c => c.id === "fpane");
+  function keepFiles(m, html, key, pid = "fpane") {
+    const old = [...m.children].find(c => c.id === pid);
     const tpl = document.createElement("div"); tpl.innerHTML = html;
-    const nw = [...tpl.children].find(c => c.id === "fpane");
+    const nw = [...tpl.children].find(c => c.id === pid);
     if (!old || old.dataset.key !== key) { m.replaceChildren(...tpl.childNodes); return; }
     [...m.childNodes].forEach(n => { if (n !== old) n.remove(); });
     let after = false;
@@ -192,7 +192,14 @@
           (SPEAK && hasChat(a) ? '<button type="button" class="iconbtn readtg" data-autoread aria-pressed="' + !!autoRead[readKey(a)] + '" title="Antworten automatisch vorlesen">' + SPEAK_SVG + '</button>' : "") +
           '<button type="button" class="iconbtn" data-agent-menu title="Mehr"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>' +
         '</div>';
-    const segHTML = '<div class="gutter" style="padding-block:8px 0;background:var(--bg)"><div class="segw"><button type="button" data-view="chat" aria-pressed="' + (state.view === "chat") + '">Chat</button><button type="button" data-view="changes" aria-pressed="' + (state.view === "changes") + '">Änderungen</button><button type="button" data-view="files" class="' + (window.HerdrFiles && HerdrFiles.dirty(a.id) ? "dirty" : "") + '" aria-pressed="' + (state.view === "files") + '">Dateien</button><button type="button" data-view="term" aria-pressed="' + (state.view === "term") + '">Terminal</button></div></div>';
+    const segHTML = '<div class="gutter" style="padding-block:8px 0;background:var(--bg)"><div class="segw"><button type="button" data-view="chat" aria-pressed="' + (state.view === "chat") + '">Chat</button><button type="button" data-view="changes" aria-pressed="' + (state.view === "changes") + '">Änderungen</button><button type="button" data-view="files" class="' + (window.HerdrFiles && HerdrFiles.dirty(a.id) ? "dirty" : "") + '" aria-pressed="' + (state.view === "files") + '">Dateien</button>' + (H.ciTab() ? '<button type="button" data-view="ci" aria-pressed="' + (state.view === "ci") + '">CI' + (H.ciBadge(a) ? '<span class="cibdg" aria-label="' + esc(T("{n} fehlgeschlagen", { n: H.ciBadge(a) })) + '">● ' + H.ciBadge(a) + '</span>' : "") + '</button>' : "") + '<button type="button" data-view="term" aria-pressed="' + (state.view === "term") + '">Terminal</button></div></div>';
+    if (H.ciTab()) H.ciPrefetch(a);
+    // CI: eigener Bereich ohne Eingabefeld, bleibt beim Neuzeichnen stehen (Scrollen); ci.js füllt ihn
+    if (state.view === "ci" && H.ciTab()) {
+      keepFiles(m, headHTML + segHTML + '<div class="cipane scroll gutter" id="cipane" data-key="' + esc(a.id) + '"></div>', a.id, "cipane");
+      H.ciMount($("#cipane"), a);
+      return;
+    }
     // Dateien: eigener Bereich ohne Eingabefeld, der beim Neuzeichnen stehen bleibt (Editor, Auswahl, Tastatur)
     if (state.view === "files") {
       keepFiles(m, headHTML + segHTML + '<div class="fpane" id="fpane" data-key="' + esc(a.id) + '"></div>', a.id);
