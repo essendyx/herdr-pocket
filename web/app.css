@@ -1205,6 +1205,7 @@ body.loginpage { overflow: auto; min-height: 100dvh; display: grid; place-items:
 .cifremd { color: var(--blocked); font-weight: 600; }
 .cic { width: 18px; height: 18px; flex: none; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 900; color: var(--bg); margin-top: 1px; box-sizing: border-box; }
 .cic.ok { background: var(--done); } .cic.bad { background: #e5534b; } .cic.skip { background: var(--line); color: var(--muted); }
+.cfg.cirun { gap: 6px; color: var(--blocked); } .cfg.cirun .cic { width: 12px; height: 12px; margin: 0; border-width: 2px; }
 .cic.run { border: 2.5px solid var(--blocked); border-right-color: transparent; animation: cispin 1s linear infinite; }
 @keyframes cispin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .cic.run { animation: none; } }

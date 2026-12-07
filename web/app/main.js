@@ -212,10 +212,10 @@
     const of = parts && m.querySelector("#feedScroll > .feed");
     const keepFeed = of && of._feedKey === a.id ? of : null;
     keepComposer(() => { const kept = patchMain(m, headHTML + segHTML +
-        (!isClaude(a) ? '<div class="cfgrow gutter"><span class="cfg kind-' + esc(a.kind) + '">' + esc(KIND_LONG[a.kind] || a.kind) + '</span>' + previewBtns(a) +
+        (!isClaude(a) ? '<div class="cfgrow gutter"><span class="cfg kind-' + esc(a.kind) + '">' + esc(KIND_LONG[a.kind] || a.kind) + '</span>' + previewBtns(a) + H.ciChip(a) +
           (a.kind === "codex" ? '<button type="button" class="cfg mode-' + (a.mode === "plan" ? "plan" : "default") + '" data-cfg="mode"><span class="k">Modus</span>' + esc((CODEX_MODES.find(x => x.v === a.mode) || CODEX_MODES[0]).s) + CHEV + '</button>' : "") +
           (canCfg(a) ? (H.MC ? "" : (loadModels(), "")) + '<button type="button" class="cfg" data-cfg="model"><span class="k">Modell</span><span data-noi18n>' + esc(engModelName(a.kind, a.model)) + '</span>' + CHEV + '</button>' +
-            ((catOf(a.kind) && (catOf(a.kind).models.find(x => x.id === a.model) || {}).efforts || []).length || (a.effort && a.kind === "codex") ? '<button type="button" class="cfg" data-cfg="effort"><span class="k">Effort</span>' + esc(EFF[a.effort] || a.effort || "?") + CHEV + '</button>' : "") : "") + '</div>' : '<div class="cfgrow gutter">' + previewBtns(a) +
+            ((catOf(a.kind) && (catOf(a.kind).models.find(x => x.id === a.model) || {}).efforts || []).length || (a.effort && a.kind === "codex") ? '<button type="button" class="cfg" data-cfg="effort"><span class="k">Effort</span>' + esc(EFF[a.effort] || a.effort || "?") + CHEV + '</button>' : "") : "") + '</div>' : '<div class="cfgrow gutter">' + previewBtns(a) + H.ciChip(a) +
           '<button type="button" class="cfg ctx' + (a.ctx >= 80 ? " hot" : "") + '" data-ctx title="Kontext-Füllstand">' + ringSVG(Number(a.ctx) || 0) + (Number(a.ctx) || 0) + ' %</button>' +
           (a.usage && a.usage.msgs ? '<button type="button" class="cfg" data-usage title="Token-Verbrauch und Kosten zu API-Preisen"><span class="k">API</span>' + usd(a.usage.cost) + '</button>' : "") +
           '<button type="button" class="cfg mode-' + esc(a.mode === "acceptEdits" ? "edits" : a.mode) + '" data-cfg="mode"><span class="k">Modus</span>' + esc(mode.s) + CHEV + '</button>' +

@@ -409,3 +409,28 @@ test("Tab CI fremder Lauf: Warnung, Rückfrage vor dem Eingabefeld, Hinweis im T
     await w.happyDOM.abort(); w.close();
   } finally { delete fake.CI_RUN; }
 });
+
+test("Leiste: CI-Chip mit Fortschritt und Warteschlange, solange auf dem Branch etwas läuft", async () => {
+  const base = { name: "CI", title: "Login", event: "push", branch: "feat/login", pr: null, actor: "alex", fork: false, foreign: false, at: Date.now(), dur: 0, url: "", sha: "s2" };
+  fake.CI_RUNS = [
+    { ...base, id: 21, number: 1, state: "ok", conclusion: "success" },
+    { ...base, id: 22, number: 2, state: "ok", conclusion: "success" },
+    { ...base, id: 23, number: 3, state: "run", conclusion: "in_progress" },
+    { ...base, id: 24, number: 4, state: "run", conclusion: "queued" },
+    { ...base, id: 25, number: 5, state: "run", conclusion: "in_progress" },
+    { ...base, id: 26, number: 6, state: "fail", conclusion: "failure", sha: "alt" },
+  ];
+  try {
+    const w = await boot();
+    const d = w.document;
+    (d.querySelector('[data-agent="w1:p2"]') as any).click();
+    await new Promise(r => setTimeout(r, 120));
+    const chip = d.querySelector(".cfgrow .cirun")!;
+    expect(chip.textContent).toBe("CI2/5 · 1 wartet");
+    expect(chip.getAttribute("data-view")).toBe("ci");
+    const H = (w as any).HerdrApp;
+    expect(H.ciProgress([{ state: "ok", sha: "x" }])).toBeNull();
+    const after = H.ciProgress([{ state: "ok", sha: "b", branch: "feat/login" }, { state: "ok", sha: "m", branch: "main" }, { state: "run", conclusion: "queued", sha: "m", branch: "main" }], "feat/login");
+    expect([after.on, after.done, after.total, after.waiting]).toEqual(["main", 1, 2, 1]);
+  } finally { delete fake.CI_RUNS; }
+});

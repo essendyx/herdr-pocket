@@ -1,5 +1,6 @@
 // Git-Stand eines Agent-Ordners: Branch, Ahead/Behind, geänderte Dateien, letzte Commits, PR mit CI-Status.
 // Befehle laufen ohne Shell (Argumentliste) mit Zeitlimit, Pfade aus Anfragen nur, wenn git sie selbst gemeldet hat.
+import { lruSet } from "./bounded.ts";
 
 export type Exec = (cmd: string[], opts?: { cwd?: string; timeoutMs?: number; env?: Record<string, string> }) => Promise<{ code: number; out: string; err: string }>;
 export class GitError extends Error { constructor(public status: number, msg: string) { super(msg); } }
@@ -354,6 +355,25 @@ async function meLogin(exec: Exec, cwd: string, now: number) {
 export const CI_STATUS = new Set(["all", "failure", "in_progress"]);
 // Läufe des Repositorys, neueste zuerst. scope "branch": nur der ausgecheckte Branch (aus git, nie aus der Anfrage).
 // status: alle, fehlgeschlagen oder laufend. 15 s je Ordner und Filter zwischengespeichert, die Ansicht fragt oft.
+// PR des Branches (aus seinen Läufen) gemerged? Dann die Läufe mit dessen Merge-Commit. Gemergte PRs ändern sich nicht
+// mehr und bleiben gemerkt; offene werden mit der Laufliste (15 s) neu gefragt.
+const mergeShas = new Map<string, string>();
+export async function afterMerge(exec: Exec, cwd: string, runs: CiRun[], me: string, now = Date.now()): Promise<CiRun[]> {
+  const pr = runs.find(r => r.pr)?.pr;
+  if (!pr) return [];
+  const k = cwd + "\0" + pr;
+  let sha = mergeShas.get(k);
+  if (!sha) {
+    const { out } = await ghIn(exec, cwd, ["api", "repos/{owner}/{repo}/pulls/" + Number(pr)]);
+    const o = JSON.parse(out);
+    if (!o?.merged_at || !/^[0-9a-f]{40}$/.test(String(o.merge_commit_sha))) return [];
+    sha = String(o.merge_commit_sha);
+    lruSet(mergeShas, k, sha, 100);
+  }
+  const { out } = await ghIn(exec, cwd, ["api", "repos/{owner}/{repo}/actions/runs?per_page=50&head_sha=" + sha]);
+  const have = new Set(runs.map(r => r.id));
+  return parseRuns(out, me, now).filter(r => !have.has(r.id));
+}
 const runCache = new Map<string, { at: number; v: { branch: string; me: string; runs: CiRun[] } }>();
 export async function ciRuns(exec: Exec, cwd: string, scope: "all" | "branch" = "all", status = "all", now = Date.now()): Promise<{ branch: string; me: string; runs: CiRun[] }> {
   if (!CI_STATUS.has(status)) throw new GitError(400, "Ungültiger Filter");
@@ -368,7 +388,11 @@ export async function ciRuns(exec: Exec, cwd: string, scope: "all" | "branch" = 
   if (status !== "all") q.push("status=" + status);
   const me = await meLogin(exec, cwd, now);
   const { out } = await ghIn(exec, cwd, ["api", "repos/{owner}/{repo}/actions/runs?" + q.join("&")]);
-  const v = { branch, me, runs: parseRuns(out, me, now) };
+  const runs = parseRuns(out, me, now);
+  // Nach dem Merge laufen auf main noch Workflows (CI, Image, Release) mit dem Merge-Commit: die gehören zur Arbeit
+  // dieses Branches und kommen mit, damit die Anzeige im Chat bis zum Release reicht
+  if (scope === "branch" && status === "all") runs.push(...await afterMerge(exec, cwd, runs, me, now).catch(() => []));
+  const v = { branch, me, runs };
   runCache.set(key, { at: now, v });
   if (runCache.size > 50) runCache.delete(runCache.keys().next().value!);
   return v;
