@@ -1,5 +1,8 @@
 // Englische Fassung der Oberflächentexte (Schlüssel: deutscher Text im Code), siehe i18n.js
 window.I18N_EN = {
+"Name (optional)": "Name (optional)",
+"Wie die Unterhaltung heißen soll": "What the conversation should be called",
+"Steht in der Liste und im Fenstertitel. Ohne Namen benennt der Agent die Unterhaltung selbst.": "Shows in the list and the window title. Without a name the agent names the conversation itself.",
 "aus einem Fork": "from a fork",
 "von {konto}": "by {konto}",
 "aus unbekannter Quelle": "from an unknown source",
