@@ -75,7 +75,8 @@ export function footerMode(screen: string): Mode | null {
 export const CODEX_MODES = ["default", "plan"] as const;
 export function codexMode(screen: string): "default" | "plan" | null {
   const tail = screen.split("\n").filter(l => l.trim()).slice(-4);
-  if (tail.some(l => /\bPlan mode( \(shift\+tab to cycle\))?\s*$/.test(l))) return "plan";
+  // Bis Codex 0.168 am Ende der Modellzeile, ab 0.174 in der Zeile darunter vor dem Warnhinweis ("Plan mode · ⚠ 1")
+  if (tail.some(l => /\bPlan mode( \(shift\+tab to cycle\))?(\s*$|\s+·\s)/.test(l))) return "plan";
   if (tail.some(l => /^\s{2}\S.* · .*[/~]/.test(l) || /\? for shortcuts/.test(l))) return "default";
   return null;
 }
