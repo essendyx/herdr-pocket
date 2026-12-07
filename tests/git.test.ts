@@ -316,7 +316,7 @@ test("CI: Nummern nur als Ziffern, Filter nur bekannte Werte, Branch aus git, ni
   expect((await ciRuns(exec as any, "/x", "all", "queued&x=1").catch(e => e)).status).toBe(400);
   await ciRuns(exec as any, "/y", "branch", "failure");
   const api = seen.find(c => c[0] === "gh" && String(c[2]).startsWith("repos/"))!;
-  expect(api[2]).toBe("repos/{owner}/{repo}/actions/runs?per_page=40&branch=feat%2Fx&status=failure");
+  expect(api[2]).toBe("repos/{owner}/{repo}/actions/runs?per_page=60&branch=feat%2Fx&status=failure");
   seen.length = 0;
   await ciRerun(exec as any, "/y", "77");
   expect(seen.find(c => c[0] === "gh")).toEqual(["gh", "run", "rerun", "77", "--failed"]);

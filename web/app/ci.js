@@ -23,7 +23,8 @@
 
   // Zustand je Agent: Filter, Liste, offener Lauf samt Jobs und Logs
   const st = {};
-  const filt = store.get("ciFilter", { scope: "all", status: "all" });
+  // Übersprungene Läufe (etwa Meldungen ohne Anlass) sind standardmäßig ausgeblendet
+  const filt = Object.assign({ scope: "all", status: "all", skip: "hide" }, store.get("ciFilter", {}));
   function S(id) {
     return st[id] || (st[id] = { list: null, at: 0, err: "", loading: false, run: null, detail: null, dAt: 0, logs: {}, badge: null, bAt: 0 });
   }
@@ -88,13 +89,15 @@
   }
   function listHTML(id) {
     const s = S(id), chip = (k, v, l) => '<button type="button" class="cichip" data-ci-filter="' + k + ':' + v + '" aria-pressed="' + (filt[k] === v) + '">' + esc(T(l)) + '</button>';
-    let h = '<div class="cichips">' + chip("scope", "all", "Alle Branches") + chip("scope", "branch", "Dieser Branch") + chip("status", "failure", "Fehlgeschlagen") + chip("status", "in_progress", "Läuft") +
+    let h = '<div class="cichips">' + chip("scope", "all", "Alle Branches") + chip("scope", "branch", "Dieser Branch") + chip("status", "failure", "Fehlgeschlagen") + chip("status", "in_progress", "Läuft") + chip("skip", "show", "Übersprungene") +
       '<button type="button" class="iconbtn" data-ci-reload title="Neu laden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button></div>';
     if (s.err && !s.list) return h + '<div class="hint" data-noi18n>' + esc(T(s.err)) + '</div>';
     if (!s.list) return h + '<div class="loading">' + esc(T("Lade Läufe …")) + '</div>';
-    const runs = s.list.runs;
-    if (!runs.length) return h + '<div class="hint">' + esc(T("Keine Läufe für diesen Filter.")) + '</div>';
-    return h + '<div class="cicard">' + runs.map(runRow).join("") + '</div>' +
+    const all = s.list.runs, runs = filt.skip === "show" ? all : all.filter(r => r.state !== "skip");
+    const hidden = all.length - runs.length;
+    const more = hidden ? '<div class="hint cifoot">' + esc(T("{n} übersprungene ausgeblendet", { n: hidden })) + '</div>' : "";
+    if (!runs.length) return h + '<div class="hint">' + esc(T("Keine Läufe für diesen Filter.")) + '</div>' + more;
+    return h + '<div class="cicard">' + runs.map(runRow).join("") + '</div>' + more +
       (runs.some(r => r.state === "run") ? '<div class="hint cifoot">' + esc(T("Aktualisiert sich alle 30 s, solange ein Lauf läuft.")) + '</div>' : "");
   }
 
@@ -172,6 +175,7 @@
     const s = S(id);
     if (t.dataset.ciFilter) {
       const [k, v] = t.dataset.ciFilter.split(":");
+      if (k === "skip") { filt.skip = filt.skip === "show" ? "hide" : "show"; store.set("ciFilter", filt); paint(id); return true; }
       filt[k] = k === "status" && filt.status === v ? "all" : v; store.set("ciFilter", filt);
       s.list = null; s.at = 0; paint(id); loadList(id, true); return true;
     }

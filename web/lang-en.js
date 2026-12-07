@@ -1,5 +1,7 @@
 // Englische Fassung der Oberflächentexte (Schlüssel: deutscher Text im Code), siehe i18n.js
 window.I18N_EN = {
+"Übersprungene": "Skipped",
+"{n} übersprungene ausgeblendet": "{n} skipped runs hidden",
 "Gilt sofort, nur für diesen Agent.": "Applies right away, only for this agent.",
 "Erfolgreich": "Succeeded",
 "Fehlgeschlagen": "Failed",

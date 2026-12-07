@@ -234,6 +234,7 @@ export const GIT = { repo: true, root: "/home/alex/src/idlegame", gh: true,
 export const CI_RUNS = [
   { id: 7, name: "CI", title: "Login", number: 412, state: "fail", conclusion: "failure", event: "pull_request", branch: "feat/login", pr: 12, actor: "alex", fork: false, foreign: false, at: Date.now() - 240_000, dur: 372_000, url: "https://github.com/a/b/actions/runs/7", sha: "a1b2c3d4" },
   { id: 8, name: "Image", title: "Release", number: 208, state: "run", conclusion: "in_progress", event: "push", branch: "main", pr: null, actor: "alex", fork: false, foreign: false, at: Date.now() - 60_000, dur: 63_000, url: "", sha: "b1" },
+  { id: 10, name: "Meldungen", title: "Meldungen", number: 166, state: "skip", conclusion: "skipped", event: "workflow_run", branch: "main", pr: null, actor: "alex", fork: false, foreign: false, at: Date.now() - 30_000, dur: 1_000, url: "", sha: "d1" },
   { id: 9, name: "CI", title: "Dark Mode", number: 405, state: "ok", conclusion: "success", event: "pull_request", branch: "patch-1", pr: 60, actor: "mallory", fork: true, foreign: true, at: Date.now() - 86400_000, dur: 350_000, url: "", sha: "c1" },
 ];
 export const SEARCH = { truncated: false, sessions: [

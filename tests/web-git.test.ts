@@ -318,6 +318,15 @@ test("Tab CI: alle Läufe mit Status, Filter, Lauf mit Jobs und Fehlerzeilen, an
     expect(d.querySelectorAll(".cipane .cic.bad").length).toBe(1);
     expect(d.querySelectorAll(".cipane .cic.run").length).toBe(1);
     expect(d.querySelector('[data-ci-run="9"]')!.textContent).toContain("fremd");
+    // Übersprungene standardmäßig ausgeblendet, Chip zeigt sie
+    expect(d.querySelector('[data-ci-run="10"]')).toBeNull();
+    expect(d.querySelector(".cipane")!.textContent).toContain("1 übersprungene ausgeblendet");
+    (d.querySelector('[data-ci-filter="skip:show"]') as any).click();
+    await tick(30);
+    expect(d.querySelector('[data-ci-run="10"]')).not.toBeNull();
+    (d.querySelector('[data-ci-filter="skip:show"]') as any).click();
+    await tick(30);
+    expect(d.querySelector('[data-ci-run="10"]')).toBeNull();
     // Filter: fehlgeschlagen, nochmal antippen hebt ihn auf
     (d.querySelector('[data-ci-filter="status:failure"]') as any).click();
     await tick(60);
