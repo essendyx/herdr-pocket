@@ -38,6 +38,8 @@ window.I18N_EN = {
 "GitHub startet die fehlgeschlagenen Jobs von {lauf} erneut.": "GitHub reruns the failed jobs of {lauf}.",
 "Neu gestartet": "Restarted",
 "{n} fehlgeschlagen": "{n} failed",
+"{n} wartet": "{n} waiting",
+"CI läuft auf diesem Branch": "CI running on this branch",
 "Ungültiger Filter": "Invalid filter",
 "Methode nicht erlaubt": "Method not allowed",
 "CI neu gestartet": "CI rerun",

@@ -10,7 +10,7 @@
   const confirmSheet = (...a) => H.confirmSheet(...a);
   const renderMain = (...a) => H.renderMain(...a);
   const toast = (...a) => H.toast(...a);
-  H.share({ ciBadge, ciClick, ciMount, ciPrefetch, ciTab });
+  H.share({ ciBadge, ciChip, ciProgress, ciClick, ciMount, ciPrefetch, ciTab });
 
   const enc = s => encodeURIComponent(s);
   const base = id => "/api/agents/" + enc(id) + "/git/ci";
@@ -72,19 +72,41 @@
     const seen = new Set(); let n = 0;
     for (const r of runs) { if (seen.has(r.name)) continue; seen.add(r.name); if (r.state === "fail") n++; }
     s.badge = n; s.bAt = Date.now();
+    s.prog = ciProgress(runs);
+    s.running = s.prog ? s.prog.total - s.prog.done : 0;
+  }
+  // Fortschritt der Commits, die gerade CI haben: fertig von gesamt, dazu wie viele noch in der Warteschlange stehen
+  // (GitHub: queued, waiting, pending, requested). Ohne laufenden Lauf null.
+  function ciProgress(runs) {
+    const shas = new Set(runs.filter(r => r.state === "run").map(r => r.sha || r.id));
+    if (!shas.size) return null;
+    const grp = runs.filter(r => shas.has(r.sha || r.id));
+    return { done: grp.filter(r => r.state !== "run").length, total: grp.length,
+      waiting: grp.filter(r => r.state === "run" && /^(queued|waiting|pending|requested)$/.test(r.conclusion)).length };
   }
   function ciBadge(a) { const s = st[a.id]; return s && s.badge ? s.badge : 0; }
+  // Chip in der Leiste neben Modell und Effort, solange auf diesem Branch ein Lauf läuft; Tippen öffnet den Tab CI
+  function ciChip(a) {
+    const s = st[a.id], p = s && s.prog;
+    if (!ciTab() || !p) return "";
+    return '<button type="button" class="cfg cirun" data-view="ci" title="' + esc(T("CI läuft auf diesem Branch")) + '"><span class="cic run" aria-hidden="true"></span><span class="k">CI</span>' +
+      p.done + "/" + p.total + (p.waiting ? " · " + esc(T("{n} wartet", { n: p.waiting })) : "") + '</button>';
+  }
   async function ciPrefetch(a) {
     if (!ciTab()) return;
     const s = S(a.id);
-    if (s.bFetching || Date.now() - s.bAt < 60_000) return;
+    // Solange etwas läuft öfter nachsehen, damit der Chip bald nach dem Ende verschwindet
+    if (s.bFetching || Date.now() - s.bAt < (s.running ? 20_000 : 60_000)) return;
     s.bFetching = true; s.bAt = Date.now();
     try {
       const r = await API.get(base(a.id) + "?scope=branch&status=all");
-      const before = s.badge; setBadge(s, r.runs);
-      if (before !== s.badge && state.agent === a.id) renderMain();
+      const before = s.badge, wasRunning = s.running; setBadge(s, r.runs);
+      if ((before !== s.badge || wasRunning !== s.running) && state.agent === a.id) renderMain();
     } catch (_) {}
     s.bFetching = false;
+    // Ohne neues Zeichnen käme kein weiterer Abruf: bei laufender CI selbst nachfassen, solange der Agent offen ist
+    clearTimeout(s.bT);
+    if (s.running) s.bT = setTimeout(() => { if (state.agent === a.id && document.visibilityState === "visible") ciPrefetch(a); }, 20_500);
   }
 
   // Liste
