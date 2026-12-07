@@ -50,7 +50,7 @@ git clone https://github.com/essendyx/herdr-pocket.git ~/herdr-pocket
 bash ~/herdr-pocket/install.sh
 ```
 
-The setup wizard (German) asks which agents to install and how to reach the app: VPN, Cloudflare Tunnel or local only. It then starts everything with Docker Compose, no sudo needed. Open the URL it prints; on iPhone, use *Share → Add to Home Screen* for a full-screen app with push notifications.
+The setup wizard asks which agents to install and how to reach the app: VPN, Cloudflare Tunnel or local only. It then starts everything with Docker Compose, no sudo needed. Open the URL it prints; on iPhone, use *Share → Add to Home Screen* for a full-screen app with push notifications.
 
 ```sh
 bash ~/herdr-pocket/install.sh --doctor      # check the installation, changes nothing
