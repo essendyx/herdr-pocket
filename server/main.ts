@@ -908,7 +908,15 @@ async function briefItems(): Promise<{ since: number; items: BriefItem[] }> {
 const agentOf = (pane: string) => poller.snapshot.agents.find(a => a.id === pane);
 
 // Routen nach Bereichen (server/routes/)
-const gitApi = gitRoutes({ agentOf, exec, activity, features: () => FEATURES });
+// Git und CI im Ordner, in dem der Agent gerade arbeitet (laut Verlauf, z. B. sein Worktree), aber nur innerhalb seines
+// Startordners und nur, wenn es ihn noch gibt; sonst der Startordner
+const gitApi = gitRoutes({ agentOf, exec, activity, features: () => FEATURES, workDir: async a => {
+  const w = (await session(a))?.workDir, h = homeOf(a);
+  if (!w || !h || w === h || !existsSync(w)) return undefined;
+  // Echte Pfade vergleichen: ".." oder Symlinks führen nicht aus dem Startordner heraus
+  const rw = realpathSync(w), rh = realpathSync(h);
+  return rw.startsWith(rh.replace(/\/$/, "") + "/") ? rw : undefined;
+} });
 const filesApi = fileRoutes({ agentOf, exec, activity });
 const previewApi = previewRoutes({ previewOrigin: PREVIEW_ORIGIN, origin: ORIGIN, gate: PV_GATE });
 const setupApi = setupRoutes({ stateDir: STATE_DIR, setupView, browserView, power, accounts });
