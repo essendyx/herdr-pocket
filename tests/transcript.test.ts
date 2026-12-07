@@ -226,6 +226,8 @@ test("antworten-Block wird aus dem Text gelöst und zu opts, ungültiger bleibt 
   const blk = '```antworten\n[{"label": "Ja, beides", "text": "Ja, mach beides."},\n {"label": "Nein", "text": "Nein."}, {"label": "", "text": "x"}]\n```';
   expect(splitAnswers("Soll ich?\n\n" + blk)).toEqual({ v: "Soll ich?", opts: [{ label: "Ja, beides", text: "Ja, mach beides." }, { label: "Nein", text: "Nein." }] });
   expect(splitAnswers("Text ohne Block")).toEqual({ v: "Text ohne Block" });
+  // heutiger Name des Blocks (englische Regel); antworten aus älteren Regeln gilt weiter
+  expect(splitAnswers("Shall I?\n\n" + blk.replace("```antworten", "```answers"))).toEqual({ v: "Shall I?", opts: [{ label: "Ja, beides", text: "Ja, mach beides." }, { label: "Nein", text: "Nein." }] });
   const kaputt = "Soll ich?\n```antworten\n[kein json\n```";
   expect(splitAnswers(kaputt)).toEqual({ v: kaputt });
   const L = (o: any) => JSON.stringify(o);
