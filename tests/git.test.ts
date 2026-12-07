@@ -296,3 +296,29 @@ test("CI: Lauf- und Job-Nummern nur als Ziffern", async () => {
   expect((await ciJobs(exec as any, "/x", "1; rm").catch(e => e)).status).toBe(400);
   expect((await ciLog(exec as any, "/x", "1", "--web").catch(e => e)).status).toBe(400);
 });
+
+test("CI: nur Läufe mit Commit im Ordner, Herkunft fremd bei Fork, anderem Konto oder ohne Angaben", async () => {
+  const { ciRuns, parseOrigin } = await import("../server/git.ts");
+  const list = JSON.stringify([
+    { databaseId: 1, workflowName: "CI", status: "completed", conclusion: "success", headSha: "aaaaaaa1" },
+    { databaseId: 2, workflowName: "CI", status: "completed", conclusion: "failure", headSha: "bbbbbbb2" },
+    { databaseId: 3, workflowName: "CI", status: "completed", conclusion: "failure", headSha: "--evil" },
+  ]);
+  const seen: string[][] = [];
+  const exec = async (cmd: string[]) => {
+    seen.push(cmd);
+    if (cmd[0] === "gh") return { code: 0, out: list, err: "" };
+    if (cmd.includes("cat-file")) return { code: cmd[cmd.length - 1].startsWith("aaaaaaa1") ? 0 : 1, out: "", err: "" };
+    if (cmd.includes("--show-toplevel")) return { code: 0, out: "/r\n", err: "" };
+    return { code: 0, out: "", err: "" };
+  };
+  const r = await ciRuns(exec as any, "/r", "feat");
+  expect(r.runs.map(x => x.id)).toEqual([1]);
+  expect(seen.some(c => c.includes("--evil^{commit}"))).toBe(false);
+  const run = (head: string, actor: string) => JSON.stringify({ head_repository: { full_name: head }, repository: { full_name: "o/r" }, triggering_actor: { login: actor } });
+  expect(parseOrigin(run("o/r", "Alex"), "alex").foreign).toBe(false);
+  expect(parseOrigin(run("x/r", "alex"), "alex")).toEqual({ fork: true, actor: "alex", me: "alex", foreign: true });
+  expect(parseOrigin(run("o/r", "mallory"), "alex").foreign).toBe(true);
+  expect(parseOrigin("", "alex").foreign).toBe(true);
+  expect(parseOrigin(run("o/r", "alex"), "").foreign).toBe(true);
+});

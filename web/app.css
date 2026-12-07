@@ -1184,3 +1184,4 @@ body.loginpage { overflow: auto; min-height: 100dvh; display: grid; place-items:
 .cirun small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cirun .co { color: var(--done); } .cirun .cf { color: #d14343; } .cirun .cr { color: var(--working); } .cirun .cs { color: var(--muted); }
 .cilog { max-height: 50vh; overflow: auto; margin: 10px 0; padding: 10px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); font-size: 12px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
+.ciwarn { margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: var(--blocked-soft, rgba(209, 67, 67, .1)); color: inherit; }

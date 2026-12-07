@@ -3,7 +3,7 @@ import type { Agent } from "../model.ts";
 import { homeOf } from "../model.ts";
 import { Activity, LABEL } from "../activity.ts";
 import type { Features } from "../features.ts";
-import { gitInfo, fileDiff, push as gitPush, commit as gitCommit, discard as gitDiscard, ciRuns, ciJobs, ciLog, type Exec } from "../git.ts";
+import { gitInfo, fileDiff, push as gitPush, commit as gitCommit, discard as gitDiscard, ciRuns, ciJobs, ciLog, ciOrigin, type Exec } from "../git.ts";
 import { matchRoute, type Route } from "../route.ts";
 import { json, fail } from "../http.ts";
 
@@ -30,7 +30,7 @@ export function gitRoutes(d: GitDeps): Route {
       const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
       if (!d.features().gh) return fail(409, "Keine GitHub-Verbindung eingerichtet");
       if (!r[2]) return json(await ciRuns(exec, homeOf(a)!));
-      if (!r[3]) return json({ jobs: await ciJobs(exec, homeOf(a)!, r[2]) });
+      if (!r[3]) { const [jobs, origin] = await Promise.all([ciJobs(exec, homeOf(a)!, r[2]), ciOrigin(exec, homeOf(a)!, r[2])]); return json({ jobs, origin }); }
       return json(await ciLog(exec, homeOf(a)!, r[2], url.searchParams.get("job") || ""));
     }
     if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/git\/push$/))) {

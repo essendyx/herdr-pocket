@@ -296,6 +296,8 @@ export async function discard(exec: Exec, cwd: string, path: string): Promise<vo
 // aus git status, nie aus der Anfrage. Wie bei gh pr view gelten die Härtungen für git über die Umgebung.
 export type CiRun = { id: number; name: string; title: string; state: Check["state"]; event: string; at: number; url: string; sha: string };
 export type CiJob = { id: number; name: string; state: Check["state"]; url: string; failedStep: string | null };
+// Lauf aus fremder Hand: aus einem Fork oder von einem anderen GitHub-Konto ausgelöst. Dann bestimmt jemand anders den Log.
+export type CiOrigin = { fork: boolean; actor: string; me: string; foreign: boolean };
 export type CiLog = { lines: { step: string; text: string; hit: boolean }[]; total: number };
 
 const ID = /^\d{1,20}$/;
@@ -326,8 +328,15 @@ export async function ciRuns(exec: Exec, cwd: string, branch?: string): Promise<
   const st = await exec(["git", "-C", cwd, ...SAFE, "rev-parse", "--abbrev-ref", "HEAD"], { timeoutMs: 5000 });
   const b = branch ?? (st.code === 0 ? st.out.trim() : "");
   if (!b || b === "HEAD") throw new GitError(409, "Kein Branch ausgecheckt");
-  const { out } = await ghIn(exec, cwd, ["run", "list", "--branch", b, "--limit", "15", "--json", "databaseId,workflowName,name,displayTitle,status,conclusion,event,createdAt,url,headSha"]);
-  return { branch: b, runs: parseRuns(out) };
+  const { root, out } = await ghIn(exec, cwd, ["run", "list", "--branch", b, "--limit", "15", "--json", "databaseId,workflowName,name,displayTitle,status,conclusion,event,createdAt,url,headSha"]);
+  // Nur Läufe, deren Commit hier im Ordner liegt: Ein Fork-PR mit gleichem Branch-Namen bleibt so draußen
+  const runs: CiRun[] = [];
+  for (const r of parseRuns(out)) {
+    if (!/^[0-9a-f]{7,40}$/.test(r.sha)) continue;
+    const c = await exec(["git", "-C", root, ...SAFE, "cat-file", "-e", r.sha + "^{commit}"], { timeoutMs: 5000 });
+    if (c.code === 0) runs.push(r);
+  }
+  return { branch: b, runs };
 }
 
 export function parseJobs(out: string): CiJob[] {
@@ -343,6 +352,26 @@ export function parseJobs(out: string): CiJob[] {
 export async function ciJobs(exec: Exec, cwd: string, run: string): Promise<CiJob[]> {
   if (!ID.test(run)) throw new GitError(400, "Ungültige Lauf-Nummer");
   return parseJobs((await ghIn(exec, cwd, ["run", "view", run, "--json", "jobs"])).out);
+}
+
+// Herkunft eines Laufs: Fork (Kopf-Repository ist ein anderes) oder ein anderes Konto als das eigene von gh.
+// Lässt sich das nicht klären, gilt der Lauf als fremd.
+let ghMe: { at: number; login: string } | null = null;
+export function parseOrigin(out: string, me: string): CiOrigin {
+  let o: any; try { o = JSON.parse(out); } catch { o = null; }
+  const head = String(o?.head_repository?.full_name || ""), repo = String(o?.repository?.full_name || "");
+  const actor = String(o?.triggering_actor?.login || o?.actor?.login || "");
+  const fork = !head || !repo || head !== repo;
+  return { fork, actor, me, foreign: fork || !actor || !me || actor.toLowerCase() !== me.toLowerCase() };
+}
+export async function ciOrigin(exec: Exec, cwd: string, run: string, now = Date.now()): Promise<CiOrigin> {
+  if (!ID.test(run)) throw new GitError(400, "Ungültige Lauf-Nummer");
+  if (!ghMe || now - ghMe.at > 3600_000) {
+    const u = await ghIn(exec, cwd, ["api", "user", "--jq", ".login"]).catch(() => null);
+    ghMe = { at: now, login: u ? u.out.trim() : "" };
+  }
+  const r = await ghIn(exec, cwd, ["api", "repos/{owner}/{repo}/actions/runs/" + run]).catch(() => null);
+  return parseOrigin(r ? r.out : "", ghMe.login);
 }
 
 // Ausgabe von gh run view --log-failed: "Job<TAB>Schritt<TAB>Zeitstempel Text". Gezeigt werden die Zeilen, die nach
