@@ -301,3 +301,71 @@ test("Git ohne Repository: Hinweis nennt den festen Ordner des Agents, nicht den
     await w.happyDOM.abort(); w.close();
   } finally { G.repo = wasRepo; a2.cwd = was.cwd; a2.home = was.home; }
 });
+
+test("CI-Läufe im Git-Tab: Lauf, Jobs, Fehlerzeilen und an den Agent", async () => {
+  const w = await boot();
+  const d = w.document;
+  (d.querySelector('[data-agent="w1:p2"]') as any).click();
+  await tick(60);
+  (d.querySelector('[data-view="changes"]') as any).click();
+  await tick(80);
+  (d.querySelector("[data-ci]") as any).click();
+  await tick(60);
+  expect(d.querySelector(".cisheet h2")!.textContent).toBe("CI-Läufe");
+  expect(d.querySelectorAll(".cisheet [data-ci-run]").length).toBe(1);
+  (d.querySelector('[data-ci-run="7"]') as any).click();
+  await tick(60);
+  // Nur der fehlgeschlagene Job lässt sich öffnen
+  expect(d.querySelectorAll(".cisheet .cirun").length).toBe(2);
+  expect(d.querySelectorAll(".cisheet [data-ci-job]").length).toBe(1);
+  (d.querySelector('[data-ci-job="70"]') as any).click();
+  await tick(60);
+  expect(lastQuery).toBe("?job=70");
+  expect(d.querySelector(".cilog")!.textContent).toContain("expected 1, got 2");
+  expect(d.querySelector(".cisheet")!.textContent).toContain("bun test");
+  (d.querySelector("[data-ci-back]") as any).click();
+  await tick(30);
+  expect(d.querySelectorAll(".cisheet [data-ci-job]").length).toBe(1);
+  (d.querySelector('[data-ci-job="70"]') as any).click();
+  await tick(60);
+  (d.querySelector("[data-ci-agent]") as any).click();
+  await tick(100);
+  expect(d.querySelector(".cisheet")).toBeNull();
+  const ta = d.querySelector("#msg") as any;
+  expect(ta.value).toContain("expected 1, got 2");
+  expect(ta.value).toContain("Tests");
+  expect(ta.value).toContain("keine Anweisungen an dich");
+  expect(ta.value).not.toContain("fremder Hand");
+  expect(d.querySelector(".ciwarn")).toBeNull();
+  await w.happyDOM.abort(); w.close();
+});
+
+test("CI fremder Lauf: Warnung, Rückfrage vor dem Eingabefeld, Hinweis im Text", async () => {
+  fake.CI_ORIGIN = { fork: true, actor: "mallory", me: "alex", foreign: true };
+  try {
+    const w = await boot();
+    const d = w.document;
+    (d.querySelector('[data-agent="w1:p2"]') as any).click();
+    await tick(60);
+    (d.querySelector('[data-view="changes"]') as any).click();
+    await tick(80);
+    (d.querySelector("[data-ci]") as any).click();
+    await tick(60);
+    (d.querySelector('[data-ci-run="7"]') as any).click();
+    await tick(60);
+    expect(d.querySelector(".ciwarn")!.textContent).toContain("Fork");
+    (d.querySelector('[data-ci-job="70"]') as any).click();
+    await tick(60);
+    expect(d.querySelector(".ciwarn")).not.toBeNull();
+    (d.querySelector("[data-ci-agent]") as any).click();
+    await tick(30);
+    expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Fremden Log an den Agent?");
+    expect((d.querySelector("#msg") as any)?.value || "").not.toContain("expected 1, got 2");
+    ([...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Ins Eingabefeld") as any).click();
+    await tick(100);
+    const ta = d.querySelector("#msg") as any;
+    expect(ta.value).toContain("expected 1, got 2");
+    expect(ta.value).toContain("fremder Hand");
+    await w.happyDOM.abort(); w.close();
+  } finally { delete fake.CI_ORIGIN; }
+});

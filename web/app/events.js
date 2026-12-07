@@ -63,6 +63,7 @@
       return;
     }
     if (t.hasAttribute("data-git-reload")) { loadGit(state.agent, true); return; }
+    if (H.ciClick(t)) return;
     if (t.dataset.gfile != null) {
       const k = state.agent + "\0" + t.dataset.gfile;
       if (gdiff[k]) { delete gdiff[k]; renderMain(); } else loadDiff(state.agent, t.dataset.gfile);

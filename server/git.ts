@@ -291,3 +291,110 @@ export async function discard(exec: Exec, cwd: string, path: string): Promise<vo
     throw new GitError(500, "Verwerfen ging nicht: " + r.err.trim().slice(0, 200));
   }
 }
+
+// CI-Läufe (GitHub Actions) des aktuellen Branches über gh. Lauf- und Job-Nummern nur als Ziffern, der Branch kommt
+// aus git status, nie aus der Anfrage. Wie bei gh pr view gelten die Härtungen für git über die Umgebung.
+export type CiRun = { id: number; name: string; title: string; state: Check["state"]; event: string; at: number; url: string; sha: string };
+export type CiJob = { id: number; name: string; state: Check["state"]; url: string; failedStep: string | null };
+// Lauf aus fremder Hand: aus einem Fork oder von einem anderen GitHub-Konto ausgelöst. Dann bestimmt jemand anders den Log.
+export type CiOrigin = { fork: boolean; actor: string; me: string; foreign: boolean };
+export type CiLog = { lines: { step: string; text: string; hit: boolean }[]; total: number };
+
+const ID = /^\d{1,20}$/;
+const ANSI = /\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07/g;
+
+async function ghIn(exec: Exec, cwd: string, args: string[], timeoutMs = 20_000) {
+  const top = await exec(["git", "-C", cwd, ...SAFE, "rev-parse", "--show-toplevel"], { timeoutMs: 5000 });
+  if (top.code !== 0) throw new GitError(404, "Kein Git-Repository");
+  const root = top.out.trim();
+  const S = await hardened(exec, root);
+  const r = await exec(["gh", ...args], { cwd: root, timeoutMs, env: { GIT_TERMINAL_PROMPT: "0", ...gitEnv(S) } }).catch(() => ({ code: 127, out: "", err: "" }));
+  if (r.code === 127) throw new GitError(501, "GitHub-CLI (gh) fehlt");
+  if (r.code !== 0) throw new GitError(502, "gh: " + (r.err.trim().split("\n").pop() || "Fehler").slice(0, 200));
+  return { root, out: r.out };
+}
+
+export function parseRuns(out: string): CiRun[] {
+  let a: any; try { a = JSON.parse(out); } catch { return []; }
+  if (!Array.isArray(a)) return [];
+  return a.filter(o => o && typeof o.databaseId === "number").map(o => ({
+    id: o.databaseId, name: String(o.workflowName || o.name || "Workflow"), title: String(o.displayTitle || ""),
+    state: o.status === "completed" ? CHECK_STATE(o) : "run", event: String(o.event || ""),
+    at: Date.parse(o.createdAt) || 0, url: String(o.url || ""), sha: String(o.headSha || "").slice(0, 40),
+  }));
+}
+
+export async function ciRuns(exec: Exec, cwd: string, branch?: string): Promise<{ branch: string; runs: CiRun[] }> {
+  const st = await exec(["git", "-C", cwd, ...SAFE, "rev-parse", "--abbrev-ref", "HEAD"], { timeoutMs: 5000 });
+  const b = branch ?? (st.code === 0 ? st.out.trim() : "");
+  if (!b || b === "HEAD") throw new GitError(409, "Kein Branch ausgecheckt");
+  const { root, out } = await ghIn(exec, cwd, ["run", "list", "--branch", b, "--limit", "15", "--json", "databaseId,workflowName,name,displayTitle,status,conclusion,event,createdAt,url,headSha"]);
+  // Nur Läufe, deren Commit hier im Ordner liegt: Ein Fork-PR mit gleichem Branch-Namen bleibt so draußen
+  const runs: CiRun[] = [];
+  for (const r of parseRuns(out)) {
+    if (!/^[0-9a-f]{7,40}$/.test(r.sha)) continue;
+    const c = await exec(["git", "-C", root, ...SAFE, "cat-file", "-e", r.sha + "^{commit}"], { timeoutMs: 5000 });
+    if (c.code === 0) runs.push(r);
+  }
+  return { branch: b, runs };
+}
+
+export function parseJobs(out: string): CiJob[] {
+  let o: any; try { o = JSON.parse(out); } catch { return []; }
+  const jobs = Array.isArray(o?.jobs) ? o.jobs : [];
+  return jobs.filter((j: any) => j && typeof j.databaseId === "number").map((j: any) => {
+    const steps = Array.isArray(j.steps) ? j.steps : [];
+    const bad = steps.find((s: any) => /FAIL|ERROR|TIMED_OUT/i.test(String(s?.conclusion || "")));
+    return { id: j.databaseId, name: String(j.name || "Job"), state: j.status === "completed" ? CHECK_STATE(j) : "run", url: String(j.url || ""), failedStep: bad ? String(bad.name || "") : null };
+  });
+}
+
+export async function ciJobs(exec: Exec, cwd: string, run: string): Promise<CiJob[]> {
+  if (!ID.test(run)) throw new GitError(400, "Ungültige Lauf-Nummer");
+  return parseJobs((await ghIn(exec, cwd, ["run", "view", run, "--json", "jobs"])).out);
+}
+
+// Herkunft eines Laufs: Fork (Kopf-Repository ist ein anderes) oder ein anderes Konto als das eigene von gh.
+// Lässt sich das nicht klären, gilt der Lauf als fremd.
+let ghMe: { at: number; login: string } | null = null;
+export function parseOrigin(out: string, me: string): CiOrigin {
+  let o: any; try { o = JSON.parse(out); } catch { o = null; }
+  const head = String(o?.head_repository?.full_name || ""), repo = String(o?.repository?.full_name || "");
+  const actor = String(o?.triggering_actor?.login || o?.actor?.login || "");
+  const fork = !head || !repo || head !== repo;
+  return { fork, actor, me, foreign: fork || !actor || !me || actor.toLowerCase() !== me.toLowerCase() };
+}
+export async function ciOrigin(exec: Exec, cwd: string, run: string, now = Date.now()): Promise<CiOrigin> {
+  if (!ID.test(run)) throw new GitError(400, "Ungültige Lauf-Nummer");
+  if (!ghMe || now - ghMe.at > 3600_000) {
+    const u = await ghIn(exec, cwd, ["api", "user", "--jq", ".login"]).catch(() => null);
+    ghMe = { at: now, login: u ? u.out.trim() : "" };
+  }
+  const r = await ghIn(exec, cwd, ["api", "repos/{owner}/{repo}/actions/runs/" + run]).catch(() => null);
+  return parseOrigin(r ? r.out : "", ghMe.login);
+}
+
+// Ausgabe von gh run view --log-failed: "Job<TAB>Schritt<TAB>Zeitstempel Text". Gezeigt werden die Zeilen, die nach
+// Fehler aussehen, mit je zwei Zeilen davor (höchstens 80). Die Schlusszeile "Process completed with exit code" zählt
+// allein nicht als Treffer. Ohne Treffer die letzten 40. Farbcodes raus, Zeilen auf 400 Zeichen gekürzt.
+const HIT = /##\[error\]|\berror\b|\bfail(ed|ure)?\b|\bFEHL\b|^not ok\b|fehlgeschlagen|\bfehler\b|✗|exit code [1-9]|panic|exception|traceback|assert/i;
+const GENERIC = /^##\[error\]Process completed with exit code \d+\.?$/;
+export function failedLines(out: string): CiLog {
+  const all = out.split("\n").map(l => {
+    const p = l.split("\t");
+    const rest = p.length >= 3 ? p.slice(2).join("\t") : l;
+    const text = rest.replace(/^\uFEFF?\d{4}-\d\d-\d\dT[\d:.]+Z ?/, "").replace(ANSI, "").replace(/\^\[\[[0-9;]*m/g, "").trimEnd().slice(0, 400);
+    return { step: p.length >= 3 ? p[1] : "", text, hit: HIT.test(text) };
+  }).filter(x => x.text.trim());
+  const real = all.map((x, i) => x.hit && !GENERIC.test(x.text) ? i : -1).filter(i => i >= 0);
+  if (!real.length) return { lines: all.slice(-40), total: all.length };
+  const keep = new Set<number>();
+  for (const i of real) for (let k = Math.max(0, i - 2); k <= i; k++) keep.add(k);
+  all.forEach((x, i) => { if (x.hit) keep.add(i); });
+  return { lines: [...keep].sort((a, b) => a - b).map(i => all[i]).slice(-80), total: all.length };
+}
+
+export async function ciLog(exec: Exec, cwd: string, run: string, job: string): Promise<CiLog> {
+  if (!ID.test(run) || !ID.test(job)) throw new GitError(400, "Ungültige Lauf-Nummer");
+  return failedLines((await ghIn(exec, cwd, ["run", "view", run, "--job", job, "--log-failed"], 60_000)).out);
+}

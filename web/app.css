@@ -1175,3 +1175,13 @@ body.loginpage { overflow: auto; min-height: 100dvh; display: grid; place-items:
 .fstat { display: flex; justify-content: space-between; gap: 12px; padding: 5px 14px calc(5px + env(safe-area-inset-bottom, 0px)); font-size: 11.5px; color: var(--muted); border-top: 1px solid var(--line); background: var(--bg); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
 .fstat span { overflow: hidden; text-overflow: ellipsis; }
 .fpane.kbd .fstat { padding-bottom: 5px; }
+/* CI-Ansicht im Git-Tab */
+.prrow.cirow { width: 100%; margin-top: 8px; font: inherit; text-align: left; cursor: pointer; }
+.cilist { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.cirun { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); color: inherit; font: inherit; text-align: left; cursor: pointer; min-width: 0; }
+.cirun:disabled { cursor: default; opacity: 1; }
+.cirun > span:not(.co):not(.cf):not(.cr):not(.cs) { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.cirun small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cirun .co { color: var(--done); } .cirun .cf { color: #d14343; } .cirun .cr { color: var(--working); } .cirun .cs { color: var(--muted); }
+.cilog { max-height: 50vh; overflow: auto; margin: 10px 0; padding: 10px; border-radius: 10px; background: var(--bg); border: 1px solid var(--line); font-size: 12px; line-height: 1.45; white-space: pre-wrap; word-break: break-word; }
+.ciwarn { margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: var(--blocked-soft, rgba(209, 67, 67, .1)); color: inherit; }

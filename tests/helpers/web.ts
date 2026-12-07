@@ -97,6 +97,9 @@ function startServer() {
       if (u.pathname.endsWith("/changes")) return J({ changes: [{ f: "/home/alex/src/idlegame/a.ts", lines: ["@@ -1 +1 @@", "-a", "+b"], add: 1, del: 1 }] });
       if (u.pathname.includes("/fs/")) return fsApi(u, body);
       if (u.pathname.endsWith("/git")) return J(GIT);
+      if (u.pathname.endsWith("/git/ci")) return J({ branch: "feat/login", runs: [{ id: 7, name: "CI", title: "Login", state: "fail", event: "pull_request", at: Date.now() - 60_000, url: "https://github.com/a/b/actions/runs/7", sha: "abc" }] });
+      if (u.pathname.endsWith("/git/ci/7")) return J({ origin: fake.CI_ORIGIN ?? { fork: false, actor: "alex", me: "alex", foreign: false }, jobs: [{ id: 70, name: "Tests", state: "fail", url: "https://github.com/a/b/actions/runs/7/job/70", failedStep: "bun test" }, { id: 71, name: "Lint", state: "ok", url: "", failedStep: null }] });
+      if (u.pathname.endsWith("/git/ci/7/log")) { lastQuery = u.search; return J({ lines: [{ step: "bun test", text: "error: expected 1, got 2", hit: true }], total: 50 }); }
       if (u.pathname === "/api/snippets") { if (req.method === "PUT") fake.SNIPS = body.snippets.map((x: any, i: number) => ({ id: x.id || "n" + i, title: x.title || x.text.slice(0, 60), text: x.text })); return J({ snippets: fake.SNIPS }); }
       if (u.pathname === "/api/doctor") return J({ checks: [{ id: "herdr", level: "ok", text: "herdr läuft und antwortet" }, { id: "disk", level: "warn", text: "Noch 8 GB frei", hint: "Bald aufräumen, Chrome und Updates brauchen mehrere GB" }, { id: "tool:codex", level: "error", text: "codex ist nicht installiert", hint: "Einrichtungsassistent öffnen <b>" }] });
       if (u.pathname.endsWith("/git/discard")) return body.path === "neu.md" ? Response.json({ error: "Konflikte bitte den Agent lösen lassen" }, { status: 409 }) : J({ ok: true });
