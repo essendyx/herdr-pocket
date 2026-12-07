@@ -1,0 +1,39 @@
+/mcp
+
+🔌  MCP Tools
+
+  • codex_apps: connected (379 tools)
+  • codex_tui: connected (13 tools)
+  • cxtest: connected (3 tools)
+
+  Use /mcp verbose for tools and resources.
+
+
+› Test: rufe das MCP-Werkzeug cxtest.loeschen mit name=probe auf. Sonst nichts.
+
+
+• Ich rufe das angegebene Werkzeug auf.
+    ▸ Called cxtest.loeschen
+
+  Worked for 13s • 16:48
+
+
+› Test: rufe das MCP-Werkzeug cxtest.formular auf. Sonst nichts.
+
+
+• Ich rufe das Formularwerkzeug auf.
+
+    ▸ Calling cxtest.formular
+
+
+  Field 3/5 (1 required unanswered)
+  Server: cxtest
+
+  Bitte Testdaten eingeben
+
+  Name
+  Dein Name
+  ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  › Type your answer
+  ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  enter to submit answer | ^p / ^n change field | f6 to decline | esc to cancel

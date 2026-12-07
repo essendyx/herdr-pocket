@@ -539,8 +539,8 @@ input, textarea, select { font-size: 16px !important; }
 /* Auswahlfragen von Claude: Option mit Beschreibung darunter */
 .ask-q { background: var(--accent-soft, var(--surface)); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); }
 .ask-q .opts button { align-items: flex-start; }
-.ask-q .ot { display: grid; gap: 2px; min-width: 0; }
-.ask-q .ot small { color: var(--muted); font-size: 12.5px; }
+.ask-q .ot, .perm .ot { display: grid; gap: 2px; min-width: 0; }
+.ask-q .ot small, .perm .ot small { color: var(--muted); font-size: 12.5px; }
 .ask-q .hint { margin-top: 0; }
 /* Space-Auswahl wie die Projekt-Auswahl; Strich oben als Griff zum Wegwischen */
 .field select { width: 100%; }

@@ -223,9 +223,11 @@
   }
   function dialogHTML(d, a) {
     if (d.kind === "trust") {
+      // Claude: "No, exit" steht oben, Codex: "Trust and continue" steht oben
+      const yes = (d.options || []).findIndex(o => /^(Yes, I trust|Trust and continue)/.test(o)) === 0 ? 1 : 2;
       // Erster Start in einem Ordner: der Agent fragt, ob er dem Ordner vertrauen darf
       return '<div class="perm trust"><div class="q">Diesem Ordner vertrauen?<small data-noi18n>' + esc(T("{agent} darf hier Dateien lesen, ändern und Befehle ausführen", { agent: kindName(a) })) + '</small></div>' + (d.detail ? '<code>' + esc(d.detail) + '</code>' : "") +
-        '<div class="opts"><button type="button" class="primary" data-opt="2" data-hash="' + esc(d.hash) + '">Ja, vertrauen</button><button type="button" data-opt="1" data-hash="' + esc(d.hash) + '">Nein, beenden</button></div></div>';
+        '<div class="opts"><button type="button" class="primary" data-opt="' + yes + '" data-hash="' + esc(d.hash) + '">Ja, vertrauen</button><button type="button" data-opt="' + (3 - yes) + '" data-hash="' + esc(d.hash) + '">Nein, beenden</button></div></div>';
     }
     if (d.kind === "question") {
       // Mehrfachauswahl: Freitext-Zeile nur verstecken, solange dort noch kein eigener Text steht
@@ -233,19 +235,21 @@
       const opts = d.options.map((o, i) => ({ o, i, desc: (d.descs || [])[i] || "" })).filter(x => !hideFree(x.i));
       // Mehrere Teilfragen: Fortschritt und Reiter (beantwortete abgehakt), statt der rohen Reiterzeile aus dem Terminal
       const tabs = d.tabs && d.tabs.length > 1
-        ? '<div class="qstep">' + esc(T("Frage {n} von {m}", { n: d.step + 1, m: d.tabs.length })) + '</div><div class="qtabs" data-noi18n>' + d.tabs.map((t, i) => '<span class="' + (i === d.step ? "cur" : t.done ? "done" : "") + '">' + (t.done && i !== d.step ? "✓ " : "") + esc(t.label) + '</span>').join("") + '</div>'
+        ? '<div class="qstep">' + esc(T("Frage {n} von {m}", { n: d.step + 1, m: d.tabs.length })) + '</div>' + (d.tabs.every(t => /^\d+$/.test(t.label)) ? "" : '<div class="qtabs" data-noi18n>' + d.tabs.map((t, i) => '<span class="' + (i === d.step ? "cur" : t.done ? "done" : "") + '">' + (t.done && i !== d.step ? "✓ " : "") + esc(t.label) + '</span>').join("") + '</div>')
         : "";
-      return '<div class="perm ask-q">' + tabs + '<div class="q">' + (d.question ? '<span data-noi18n>' + esc(d.question) + '</span>' : "Frage") + (d.title && !tabs ? '<small data-noi18n>' + esc(d.title) + '</small>' : "") + '</div>' +
+      // Titel zusätzlich zum Reiter nur, wenn er etwas anderes sagt (Codex: "MCP server · Enter a number")
+      const showTitle = d.title && (!tabs || d.title !== ((d.tabs || [])[d.step] || {}).label);
+      return '<div class="perm ask-q">' + tabs + '<div class="q">' + (d.question ? '<span data-noi18n>' + esc(d.question) + '</span>' : "Frage") + (showTitle ? '<small data-noi18n>' + esc(d.title) + '</small>' : "") + '</div>' +
         '<div class="opts' + (d.multi ? ' multi' : "") + '">' + opts.map(x => {
           const box = d.multi && d.checked && x.i + 1 <= (d.submitAt || d.options.length);
           const on = box && d.checked[x.i];
-          return '<button type="button" class="' + (on ? "on" : "") + '" data-opt="' + (x.i + 1) + '" data-hash="' + esc(d.hash) + '"' + (box ? ' aria-pressed="' + on + '"' : "") + '><kbd>' + (box ? (on ? "☑" : "☐") : x.i + 1) + '</kbd><span class="ot" data-noi18n>' + esc(x.o) + (x.desc ? '<small>' + esc(x.desc) + '</small>' : "") + '</span></button>';
+          return '<button type="button" class="' + (on ? "on" : "") + '" data-opt="' + (x.i + 1) + '" data-hash="' + esc(d.hash) + '"' + (box ? ' aria-pressed="' + on + '"' : "") + '><kbd>' + (box ? (on ? "☑" : "☐") : x.i + 1) + '</kbd><span class="ot" data-noi18n>' + esc(d.input ? T(x.o) : x.o) + (x.desc ? '<small>' + esc(x.desc) + '</small>' : "") + '</span></button>';
         }).join("") + '</div>' +
         (d.multi ? '<div class="opts"><button type="button" class="primary" data-opt="submit" data-hash="' + esc(d.hash) + '">' + (d.tabs && d.step < d.tabs.length - 1 ? "Weiter zur nächsten Frage" : "Auswahl absenden") + '</button></div>' : "") +
-        (d.freeText ? '<div class="hint">' + (d.multi ? "Mehrere antippen, dann absenden. Eigene Antwort unten ins Eingabefeld schreiben und senden, sie wird mit angehakt." : "Oder eigene Antwort unten ins Eingabefeld schreiben und senden.") + '</div>' : "") + '</div>';
+        (d.input ? '<div class="hint">Antwort unten ins Eingabefeld schreiben und senden.</div>' : d.freeText ? '<div class="hint">' + (d.multi ? "Mehrere antippen, dann absenden. Eigene Antwort unten ins Eingabefeld schreiben und senden, sie wird mit angehakt." : "Oder eigene Antwort unten ins Eingabefeld schreiben und senden.") + '</div>' : "") + '</div>';
     }
     return '<div class="perm"><div class="q">' + (d.question ? '<span data-noi18n>' + esc(d.question) + '</span>' : "Freigabe nötig") + (d.title ? '<small data-noi18n>' + esc(d.title) + '</small>' : "") + '</div>' + (d.detail ? '<code>' + esc(d.detail) + '</code>' : "") + autoBlockHTML(d) +
-      '<div class="opts">' + d.options.map((o, i) => '<button type="button" data-opt="' + (i + 1) + '" data-hash="' + esc(d.hash) + '"><kbd>' + (i + 1) + '</kbd><span data-noi18n>' + esc(o) + '</span></button>').join("") + '</div></div>';
+      '<div class="opts">' + d.options.map((o, i) => { const desc = (d.descs || [])[i] || ""; return '<button type="button" data-opt="' + (i + 1) + '" data-hash="' + esc(d.hash) + '"><kbd>' + (i + 1) + '</kbd><span class="ot" data-noi18n>' + esc(o) + (desc ? '<small>' + esc(desc) + '</small>' : "") + '</span></button>'; }).join("") + '</div></div>';
   }
   function fmtDur(s) {
     s = Math.max(0, Math.floor(s));
