@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { parseCodex, codexPath, readCodexFile, codexParseCount, readOpencode, opencodeMtime, diffItem, searchCodex, searchOpencode, agentSessionExists, guessCodexSession, codexSessionFits, parseCodexLimits } from "../server/agentlogs.ts";
+import { parseCodex, codexPath, readCodexFile, codexParseCount, readOpencode, opencodeMtime, diffItem, searchCodex, searchOpencode, agentSessionExists, guessCodexSession, resumedCodexSession, codexSessionFits, parseCodexLimits } from "../server/agentlogs.ts";
 
 const L = (o: any) => JSON.stringify(o);
 const ev = (item: any, ts = "2026-12-03T10:00:00.000Z") => L({ timestamp: ts, type: "event_msg", payload: { type: "item_completed", item } });
@@ -257,4 +257,26 @@ test("codexUsage: neueste Sitzung ohne Abo-Stand (frisch, ohne Antwort) nimmt de
     expect(u.five!.pct).toBe(42);
     expect(u.week!.pct).toBe(7);
   } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("Codex fortgesetzt (codex resume): Sitzung aus der Befehlszeile, sonst über den Fenstertitel, nie fremde", () => {
+  const home = mkdtempSync(join(tmpdir(), "codex-"));
+  const day = join(home, "sessions", "2026", "12", "01");
+  mkdirSync(day, { recursive: true });
+  const mk = (sid: string, cwd: string) => writeFileSync(join(day, "rollout-2026-12-01T10-00-00-" + sid + ".jsonl"), L({ timestamp: "2026-12-01T10:00:00.000Z", type: "session_meta", payload: { id: sid, cwd } }) + "\n");
+  const A = "aaaaaaaa-1111-2222-3333-444444444444", B = "bbbbbbbb-1111-2222-3333-444444444444", C = "cccccccc-1111-2222-3333-444444444444";
+  mk(A, "/w/infra"); mk(B, "/w/infra"); mk(C, "/w/anders");
+  // Alte Datei, Prozess erst Tage später gestartet: das Raten nach neuen Dateien findet sie nicht
+  expect(guessCodexSession(Date.parse("2026-12-07T20:00:00.000Z"), "/w/infra", new Set(), home, Date.parse("2026-12-07T20:05:00.000Z"))).toBeNull();
+  expect(resumedCodexSession(["resume", A], "/w/infra", new Set(), home)).toBe(A);
+  expect(resumedCodexSession(["resume", "--sandbox", "danger-full-access", A, "-m", "gpt-x"], "/w/infra", new Set(), home)).toBe(A);
+  expect(resumedCodexSession(["-c", 'sandbox_mode="danger-full-access"', "resume", A], "/w/infra", new Set(), home)).toBe(A);
+  expect(resumedCodexSession(["resume", C], "/w/infra", new Set(), home)).toBeNull();      // anderer Ordner
+  expect(resumedCodexSession(["resume", A], "/w/infra", new Set([A]), home)).toBeNull();   // gehört schon einem anderen Fenster
+  expect(resumedCodexSession([], "/w/infra", new Set(), home, "Planung | infra")).toBeNull(); // kein resume: Sache des Ratens
+  // Auswahl oder Name statt ID: der Fenstertitel entscheidet, nur bei genau einem Treffer
+  writeFileSync(join(home, "session_index.jsonl"), [L({ id: A, thread_name: "Planung" }), L({ id: B, thread_name: "Doppelt" }), L({ id: C, thread_name: "Doppelt" })].join("\n") + "\n");
+  expect(resumedCodexSession(["resume"], "/w/infra", new Set(), home, "Planung | infra")).toBe(A);
+  expect(resumedCodexSession(["resume", "--last"], "/w/infra", new Set(), home, "Doppelt | infra")).toBe(B);  // C liegt in einem anderen Ordner
+  expect(resumedCodexSession(["resume"], "/w/infra", new Set(), home, "Unbekannt | infra")).toBeNull();
 });
