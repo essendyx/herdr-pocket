@@ -727,7 +727,6 @@ window.I18N_EN = {
 "Funktionen": "Features",
 "Füllt aus": "Filling in",
 "Für Nachricht verbessern, Zusammenfassen, Live-Gespräch und Aufträge. Gerade aktiv:": "For improving messages, summaries, live conversation and jobs. Currently active:",
-"Für Push die App installieren": "Install the app for push notifications",
 "Für die gewählten Agents ist keine Anmeldung nötig.": "The selected agents don't need a sign-in.",
 "Für diese KI sind keine Modelle bekannt. Es gilt ihre Vorgabe.": "No models are known for this AI. Its default applies.",
 "Für diesen Agent ist kein Ablauf eingerichtet": "No run is set up for this agent",
