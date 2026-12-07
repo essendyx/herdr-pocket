@@ -44,7 +44,7 @@
       const r = await API.get(base(id) + "?scope=" + scope);
       if (seq !== L.seq) return;
       L.data = r; L.err = "";
-      if (scope === "branch") { const before = s.badge; setBadge(s, r.runs); if (before !== s.badge && state.agent === id) renderMain(); }
+      if (scope === "branch") { const before = s.badge; setBadge(s, r.runs, r.branch); if (before !== s.badge && state.agent === id) renderMain(); }
     } catch (e) { if (seq !== L.seq) return; L.err = e.message || "Fehler"; }
     L.busy = false; L.at = Date.now();
     paint(id);
@@ -68,20 +68,23 @@
   }
 
   // Zähler am Tab: Workflows, deren neuester Lauf auf diesem Branch fehlgeschlagen ist
-  function setBadge(s, runs) {
+  function setBadge(s, runs, br) {
     const seen = new Set(); let n = 0;
-    for (const r of runs) { if (seen.has(r.name)) continue; seen.add(r.name); if (r.state === "fail") n++; }
+    for (const r of runs) { if (br && r.branch !== br) continue; if (seen.has(r.name)) continue; seen.add(r.name); if (r.state === "fail") n++; }
     s.badge = n; s.bAt = Date.now();
-    s.prog = ciProgress(runs);
+    s.prog = ciProgress(runs, br);
     s.running = s.prog ? s.prog.total - s.prog.done : 0;
   }
   // Fortschritt der Commits, die gerade CI haben: fertig von gesamt, dazu wie viele noch in der Warteschlange stehen
   // (GitHub: queued, waiting, pending, requested). Ohne laufenden Lauf null.
-  function ciProgress(runs) {
-    const shas = new Set(runs.filter(r => r.state === "run").map(r => r.sha || r.id));
+  // br: Branch des Agents; laufen nur noch Läufe nach dem Merge (anderer Branch, meist main), heißt der Chip danach
+  function ciProgress(runs, br) {
+    const live = runs.filter(r => r.state === "run");
+    const shas = new Set(live.map(r => r.sha || r.id));
     if (!shas.size) return null;
     const grp = runs.filter(r => shas.has(r.sha || r.id));
-    return { done: grp.filter(r => r.state !== "run").length, total: grp.length,
+    const other = br && live.every(r => r.branch && r.branch !== br) ? live[0].branch : "";
+    return { done: grp.filter(r => r.state !== "run").length, total: grp.length, on: other,
       waiting: grp.filter(r => r.state === "run" && /^(queued|waiting|pending|requested)$/.test(r.conclusion)).length };
   }
   function ciBadge(a) { const s = st[a.id]; return s && s.badge ? s.badge : 0; }
@@ -89,7 +92,7 @@
   function ciChip(a) {
     const s = st[a.id], p = s && s.prog;
     if (!ciTab() || !p) return "";
-    return '<button type="button" class="cfg cirun" data-view="ci" title="' + esc(T("CI läuft auf diesem Branch")) + '"><span class="cic run" aria-hidden="true"></span><span class="k">CI</span>' +
+    return '<button type="button" class="cfg cirun" data-view="ci" title="' + esc(T("CI läuft auf diesem Branch")) + '"><span class="cic run" aria-hidden="true"></span><span class="k">CI</span>' + (p.on ? '<code data-noi18n>' + esc(p.on) + '</code> ' : "") +
       p.done + "/" + p.total + (p.waiting ? " · " + esc(T("{n} wartet", { n: p.waiting })) : "") + '</button>';
   }
   async function ciPrefetch(a) {
@@ -100,7 +103,7 @@
     s.bFetching = true; s.bAt = Date.now();
     try {
       const r = await API.get(base(a.id) + "?scope=branch&status=all");
-      const before = s.badge, wasRunning = s.running; setBadge(s, r.runs);
+      const before = s.badge, wasRunning = s.running; setBadge(s, r.runs, r.branch);
       if ((before !== s.badge || wasRunning !== s.running) && state.agent === a.id) renderMain();
     } catch (_) {}
     s.bFetching = false;

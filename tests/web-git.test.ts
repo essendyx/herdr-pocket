@@ -430,5 +430,7 @@ test("Leiste: CI-Chip mit Fortschritt und Warteschlange, solange auf dem Branch 
     expect(chip.getAttribute("data-view")).toBe("ci");
     const H = (w as any).HerdrApp;
     expect(H.ciProgress([{ state: "ok", sha: "x" }])).toBeNull();
+    const after = H.ciProgress([{ state: "ok", sha: "b", branch: "feat/login" }, { state: "ok", sha: "m", branch: "main" }, { state: "run", conclusion: "queued", sha: "m", branch: "main" }], "feat/login");
+    expect([after.on, after.done, after.total, after.waiting]).toEqual(["main", 1, 2, 1]);
   } finally { delete fake.CI_RUNS; }
 });
