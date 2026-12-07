@@ -95,6 +95,11 @@ export class Actions {
   // Modell und Effort für Codex und opencode aus dem Katalog. strict: Unbekanntes ist ein Fehler (400), Lücken füllt die Vorgabe.
   // Sonst (Fortsetzen, Neustart) bleibt nur, was gültig ist; Fehlendes übernimmt der Agent aus seiner Sitzung.
   private engineCfg(kind: string, want: { model?: string | null; effort?: string | null }, strict: boolean): string[] {
+    // Codex ohne Sandbox (Einstellung "Codex mit vollem Zugriff"): gilt für neue und fortgesetzte Sitzungen
+    const full = kind === "codex" && this.codexFullAccess() ? ["--sandbox", "danger-full-access"] : [];
+    return [...full, ...this.modelCfg(kind, want, strict)];
+  }
+  private modelCfg(kind: string, want: { model?: string | null; effort?: string | null }, strict: boolean): string[] {
     const cat = catalogOf(this.catalogs(), kind) ?? { engine: kind as Engine, name: ENGINE_NAME[kind as Engine] || kind, models: [], model: null, hint: "" };
     const w = { model: want.model || undefined, effort: want.effort || undefined };
     if (strict) {
@@ -425,6 +430,8 @@ export class Actions {
 
   // Wird vor jedem Start von Claude aufgerufen (main.ts: Ersteinrichtung vorbelegen); Fehler darin halten den Start nicht auf
   beforeClaude: (() => void) | null = null;
+  // Codex mit "--sandbox danger-full-access" starten (main.ts: Schalter in den Einstellungen, Standard aus)
+  codexFullAccess: () => boolean = () => false;
 
   private async startIn(pane: string, _cwd: string, args: string[], kind = "claude") {
     if (kind === "claude" && this.beforeClaude) { try { this.beforeClaude(); } catch {} }
