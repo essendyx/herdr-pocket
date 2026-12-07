@@ -154,6 +154,8 @@
     $("#quota").hidden = !U && !C;
     if ($("#tabBadge").textContent !== String(c.blocked)) $("#tabBadge").textContent = c.blocked;
     $("#tabBadge").hidden = !c.blocked;
+    // Eingeklappte Seitenleiste: wartende Agents am Agents-Knopf
+    const rb = $("#railBadge"); if (rb) { rb.textContent = c.blocked; rb.hidden = !c.blocked; }
     $("#counts").hidden = state.list === "projects";
     $("#q").placeholder = state.list === "projects" ? "Projekt suchen" : "Projekt oder Thema suchen";
 

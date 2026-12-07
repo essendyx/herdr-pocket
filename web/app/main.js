@@ -290,7 +290,7 @@
     if (state.sideView === "costs") renderSide();
   }
   function openCosts() {
-    if (matchMedia("(min-width: 1320px)").matches) { state.sideView = "costs"; renderSide(); }
+    if (H.actOpen && H.actOpen()) { state.sideView = "costs"; renderSide(); }
     else { state.actView = "costs"; setTab("activity"); }
     loadCosts();
   }

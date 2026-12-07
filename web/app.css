@@ -488,6 +488,31 @@ svg { display: block; }
   .panes { grid-template-columns: 380px 1fr 320px; }
   .app[data-mview] #p-side { display: flex; border-left: 1px solid var(--line); }
 }
+/* Seitenleisten einklappbar (app/panes.js): links die Liste, rechts die Aktivität */
+.rail { display: none; }
+@media (min-width: 960px) {
+  /* Liste eingeklappt: schmale Leiste mit Symbolen */
+  .app[data-list="closed"] .panes { grid-template-columns: 56px 1fr; }
+  .app[data-list="closed"] #p-list > :not(.rail) { display: none; }
+  .app[data-list="closed"] #p-list .rail { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0 14px; min-height: 0; overflow-y: auto; }
+  .app[data-list="closed"] .fab { display: none; }
+  .rail .rail-gap { flex: 1; }
+  .rail .iconbtn { position: relative; }
+  .rail .rail-new { background: var(--accent); color: var(--accent-fg); border-radius: 50%; margin: 4px 0 8px; }
+  .rail .rail-new:hover { background: var(--accent); color: var(--accent-fg); filter: brightness(1.08); }
+  .rail .badge { top: 2px; left: auto; right: 0; }
+  .rail [data-claude-only][hidden] { display: none; }
+  /* Aktivität: unter 1320 px nur auf Wunsch, als Fläche über dem Inhalt */
+  .app[data-act="open"] #p-side { display: flex; position: fixed; top: 0; right: 0; bottom: 0; width: min(340px, 90vw); z-index: 40; background: var(--bg); border-left: 1px solid var(--line); box-shadow: var(--shadow); }
+  .app[data-act="closed"] #p-side { display: none; }
+}
+@media (min-width: 1320px) {
+  /* Breit genug: Aktivität als eigene Spalte */
+  .app[data-act="open"] #p-side { position: static; width: auto; box-shadow: none; z-index: auto; }
+  .app[data-act="closed"] .panes { grid-template-columns: 380px 1fr; }
+  .app[data-list="closed"] .panes { grid-template-columns: 56px 1fr 320px; }
+  .app[data-list="closed"][data-act="closed"] .panes { grid-template-columns: 56px 1fr; }
+}
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

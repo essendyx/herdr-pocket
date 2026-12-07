@@ -1928,5 +1928,11 @@ window.I18N_EN = {
 "Repo für Fehlerberichte nicht erreichbar: ": "Bug report repo not reachable: ",
 "Die Vorschau ist abgelaufen, bitte neu laden": "The preview has expired, please load it again",
 "{n}/{m} fertig": "{n}/{m} done",
-"{n} von {m} Workflows fertig": "{n} of {m} workflows done"
+"{n} von {m} Workflows fertig": "{n} of {m} workflows done",
+"Seitenleiste einklappen (Strg+B)": "Collapse sidebar (Ctrl+B)",
+"Seitenleiste ausklappen (Strg+B)": "Expand sidebar (Ctrl+B)",
+"Seitenleiste": "Sidebar",
+"Aktivität rechts ein- oder ausblenden (Strg+Alt+B)": "Show or hide activity on the right (Ctrl+Alt+B)",
+"Aktivität ausblenden (Strg+Alt+B)": "Hide activity (Ctrl+Alt+B)",
+"Aktivität einblenden (Strg+Alt+B)": "Show activity (Ctrl+Alt+B)"
 };
