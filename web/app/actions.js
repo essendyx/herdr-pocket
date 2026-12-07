@@ -11,10 +11,10 @@
   const onState = (...a) => H.onState(...a);
   const refreshState = (...a) => H.refreshState(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
-  H.share({ agentHereAsk, answer, closeProject, closeShell, commentOn, copyText, dictate, endAgent,
+  H.share({ agentHereAsk, answer, canRename, closeProject, closeShell, commentOn, copyText, dictate, endAgent,
     get handoffCmd() { return handoffCmd; }, set handoffCmd(v) { handoffCmd = v; }, handoffSheet,
     get laterFired() { return laterFired; }, set laterFired(v) { laterFired = v; }, laterPick, markVoice, noteDialogs,
-    optimizeMsg, get rec() { return rec; }, set rec(v) { rec = v; }, restartAgent, send, sendKey, setCfg, sleepAgent,
+    optimizeMsg, get rec() { return rec; }, set rec(v) { rec = v; }, renameAgent, restartAgent, send, sendKey, setCfg, sleepAgent,
     startNew, stopAgent, unqueue, get voice() { return voice; }, set voice(v) { voice = v; },
     get voiceBusy() { return voiceBusy; }, set voiceBusy(v) { voiceBusy = v; }, whenShort });
   // Aktionen
@@ -255,6 +255,13 @@
   async function setCfg(id, k, v) {
     const a = byId(id); if (!a) return;
     toast(k === "mode" ? "Modus wird gesetzt …" : "Sitzung startet mit neuen Einstellungen …");
+    if (!isClaude(a) && k === "mode") {
+      try {
+        await API.post("/api/agents/" + enc(id) + "/config", { mode: v });
+        toast("Modus: " + (v === "plan" ? "Plan" : "Standard"));
+      } catch (e) { toast(e.message); }
+      return;
+    }
     if (!isClaude(a)) {
       // Beides mitschicken: Fortsetzen ohne Modell nähme sonst die Vorgabe des Agents statt des bisherigen Modells
       const p = normPick(a.kind, { model: k === "model" ? v : a.model, effort: k === "effort" ? v : a.effort });
@@ -268,6 +275,17 @@
       await API.post("/api/agents/" + enc(id) + "/config", { [k]: v });
       toast(k === "mode" ? "Modus: " + MODE[v].l : k === "model" ? "Modell: " + MODELS.find(m => m.v === v).n : "Effort: " + EFF[v]);
     } catch (e) { toast(e.message); }
+  }
+  // Unterhaltung umbenennen ("/rename <name>"), Claude und Codex. Vorbelegt mit dem Titel ohne Codex-Zusatz " | Ordner".
+  function canRename(a) { return a.kind === "claude" || a.kind === "codex"; }
+  function renameAgent(a) {
+    confirmSheet("Umbenennen", "Der Name steht danach in der Liste und im Fenstertitel. Geht nur, wenn der Agent nicht arbeitet.", [
+      { l: "Umbenennen", kind: "primary", act: async v => {
+        const name = String(v || "").trim(); if (!name) { toast("Name fehlt"); return; }
+        try { await API.post("/api/agents/" + enc(a.id) + "/rename", { name }); toast("Umbenannt: " + name); } catch (e) { toast(e.message); }
+      } },
+      { l: "Abbrechen" }], { input: { label: "Neuer Name" } });
+    const i = $("#sheetIn"); if (i) { i.maxLength = 80; i.value = String(a.title || "").split(" | ")[0]; i.select(); }
   }
   async function startNew() {
     const kind = document.querySelector('#kindChips [aria-pressed="true"]').dataset.kind;

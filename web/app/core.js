@@ -109,6 +109,11 @@
     { v: "auto", s: "Auto", l: "Auto-Modus", d: "Arbeitet selbstständig, fragt nur bei riskanten Schritten" },
   ];
   const MODE = Object.fromEntries(MODES.map(m => [m.v, m]));
+  // Codex kennt nur Standard und Plan (Shift+Tab im Agent)
+  const CODEX_MODES = [
+    { v: "default", s: "Standard", d: "Arbeitet normal, Freigaben wie unter /permissions eingestellt" },
+    { v: "plan", s: "Plan", d: "Liest und plant, ändert nichts. Codex nimmt dafür einen eigenen Effort (Vorgabe mittel, in config.toml plan_mode_reasoning_effort)." },
+  ];
   const MODELS = [
     { v: "opus", n: "Opus 5.5", d: "Standard für anspruchsvolle Aufgaben" },
     { v: "sonnet", n: "Sonnet 5.5", d: "Schneller, für Routinearbeit" },
@@ -224,6 +229,6 @@
   // Für die anderen Teile: Konstanten
   Object.assign(H, { $, aiProv, API, app, BACK, BROWSER_VERB, browserTool, CAPPED, CHEV, CLEARX, countText, draft, EFF,
     EFFORTS, esc, feat, feeds, GLOBE_SVG, hasAi, hasChat, hasJobs, home, IOS_APP, isClaude, isDesk, KEYMAP, KIND_LONG,
-    KIND_NAME, kindName, md, MODE, modelKey, modelName, MODELS, MODES, MUTE_SVG, PIN_SVG, PL, RANK, RESUMABLE, safeSvg,
+    CODEX_MODES, KIND_NAME, kindName, md, MODE, modelKey, modelName, MODELS, MODES, MUTE_SVG, PIN_SVG, PL, RANK, RESUMABLE, safeSvg,
     SEND, SHORT, ST, state, store, T, TERM_SVG, usesBrowser, webUrl });
 })();

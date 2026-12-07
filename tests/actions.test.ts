@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { Actions, ActionError, footerMode } from "../server/actions.ts";
+import { Actions, ActionError, footerMode, codexMode, cleanName } from "../server/actions.ts";
 import type { Snapshot } from "../server/model.ts";
 
 const bash = await Bun.file(import.meta.dir + "/fixtures/screens/screen-bash.txt").text();
@@ -484,10 +484,10 @@ test("setConfig bei Codex: beendet und setzt die Sitzung mit neuem Modell und Ef
   expect(start.p.args).toEqual(["resume", "sid-1", "-m", "gpt-6.2-sol", "-c", 'model_reasoning_effort="high"']);
 });
 
-test("setConfig bei Codex: Modus gibt es nicht, unsauberes Modell auch nicht", async () => {
+test("setConfig bei Codex: unbekannter Modus und unsauberes Modell gehen nicht", async () => {
   const { calls, fn } = codexExitFake();
   const a = new Actions(fn as any, () => codexSnap("idle"), 0);
-  expect((await a.setConfig("w1:p1", { mode: "plan" }).catch(e => e)).status).toBe(400);
+  expect((await a.setConfig("w1:p1", { mode: "acceptEdits" }).catch(e => e)).status).toBe(400);
   expect((await a.setConfig("w1:p1", { model: "-c x" }).catch(e => e)).status).toBe(400);
   expect(calls.some(c => c.m === "agent.start")).toBe(false);
 });
@@ -667,4 +667,52 @@ test("Vor dem Start von Claude läuft die Vorbelegung, bei Codex nicht", async (
   // Fehler in der Vorbelegung verhindern den Start nicht
   a.beforeClaude = () => { throw new Error("kaputt"); };
   await a.startAgent({ ws: "w1", cwd: "/home/alex/src/x", mode: "auto", model: "sonnet", effort: "high" } as any);
+});
+
+// Codex-Fußzeile, wie Codex 0.168 sie zeigt
+const CX_DEFAULT = "› Ask Codex to do anything\n\n  GPT-6.2-Sol default · ~/src/x\n  ← for agents · ? for shortcuts            ⚠ 1 warning · f2 to view\n";
+const CX_PLAN = "› Ask Codex to do anything\n\n  GPT-6.2-Sol medium · ~/src/x            Plan mode (shift+tab to cycle)\n  ← for agents · ? for shortcuts\n";
+test("codexMode liest Standard und Plan aus der Fußzeile, ohne Fußzeile null", () => {
+  expect(codexMode(CX_DEFAULT)).toBe("default");
+  expect(codexMode(CX_PLAN)).toBe("plan");
+  expect(codexMode("› /rename\n  GPT-6.2-Sol medium · ~/src/x · Name          Plan mode\n")).toBe("plan");
+  // "Plan mode" weiter oben im Verlauf zählt nicht
+  expect(codexMode("Ich wechsle in den Plan mode\n" + "x\n".repeat(6) + CX_DEFAULT)).toBe("default");
+  expect(codexMode("  Name thread\n› Typ\n  enter submit · esc back\n")).toBe(null);
+});
+
+test("setConfig bei Codex: Modus per Shift+Tab, bis die Fußzeile passt", async () => {
+  let plan = false;
+  const { calls, fn } = fake(() => plan ? CX_PLAN : CX_DEFAULT, { "pane.send_keys": (p: any) => { if (p.keys[0] === "shift+tab") plan = !plan; return {}; } });
+  const a = new Actions(fn as any, () => codexSnap("idle"), 0);
+  await a.setConfig("w1:p1", { mode: "plan" });
+  expect(plan).toBe(true);
+  await a.setConfig("w1:p1", { mode: "plan" });
+  expect(calls.filter(c => c.m === "pane.send_keys").length).toBe(1);
+  await a.setConfig("w1:p1", { mode: "default" });
+  expect(plan).toBe(false);
+  expect(calls.some(c => c.m === "agent.start")).toBe(false);
+  expect((await new Actions(fn as any, () => codexSnap("working"), 0).setConfig("w1:p1", { mode: "plan" }).catch(e => e)).status).toBe(409);
+});
+
+test("setConfig bei Codex: ohne erkennbare Fußzeile keine Tasten", async () => {
+  const { calls, fn } = fake(() => "  Name thread\n  enter submit · esc back\n");
+  expect((await new Actions(fn as any, () => codexSnap("idle"), 0).setConfig("w1:p1", { mode: "plan" }).catch(e => e)).status).toBe(409);
+  expect(calls.some(c => c.m === "pane.send_keys")).toBe(false);
+});
+
+test("rename schickt /rename mit bereinigtem Namen, nur bei Claude und Codex und nicht beim Arbeiten", async () => {
+  expect(cleanName("  Neuer\n Name\u0007 ")).toBe("Neuer Name");
+  expect(cleanName("x".repeat(100)).length).toBe(80);
+  const c = fake(() => idle);
+  await new Actions(c.fn as any, () => codexSnap("idle"), 0).rename("w1:p1", "Mein\nThema");
+  expect(c.calls.find(x => x.m === "pane.send_input")!.p.text).toBe("/rename Mein Thema");
+  const k = fake(() => idle);
+  await new Actions(k.fn as any, () => snap("idle"), 0).rename("w1:p1", "Claude-Name");
+  expect(k.calls.find(x => x.m === "agent.prompt")!.p.text).toBe("/rename Claude-Name");
+  const a = new Actions(k.fn as any, () => snap("idle"), 0);
+  expect((await a.rename("w1:p1", " \n ").catch(e => e)).status).toBe(400);
+  expect((await new Actions(k.fn as any, () => snap("working"), 0).rename("w1:p1", "x").catch(e => e)).status).toBe(409);
+  const oc: Snapshot = { ...snap("idle"), agents: snap("idle").agents.map(x => ({ ...x, kind: "opencode" })) };
+  expect((await new Actions(k.fn as any, () => oc, 0).rename("w1:p1", "x").catch(e => e)).status).toBe(400);
 });
