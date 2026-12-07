@@ -259,3 +259,40 @@ test("Dateiname mit Pathspec-Magie betrifft beim Verwerfen und Commit nur sich s
     expect(files).toEqual([":(glob)**"]);
   } finally { rmSync(d3, { recursive: true, force: true }); }
 });
+
+test("CI: Läufe, Jobs und Fehlerzeilen aus der gh-Ausgabe", async () => {
+  const { parseRuns, parseJobs, failedLines } = await import("../server/git.ts");
+  const runs = parseRuns(JSON.stringify([
+    { databaseId: 1, workflowName: "CI", displayTitle: "PR", status: "completed", conclusion: "failure", event: "pull_request", createdAt: "2026-12-07T08:55:34Z", url: "u", headSha: "abc" },
+    { databaseId: 2, workflowName: "Image", displayTitle: "x", status: "in_progress", conclusion: "", event: "push", createdAt: "2026-12-07T09:00:00Z", url: "u2", headSha: "def" },
+    { name: "ohne Nummer" },
+  ]));
+  expect(runs.map(r => [r.id, r.state])).toEqual([[1, "fail"], [2, "run"]]);
+  expect(parseRuns("kaputt")).toEqual([]);
+  const jobs = parseJobs(JSON.stringify({ jobs: [
+    { databaseId: 10, name: "Tests", status: "completed", conclusion: "failure", url: "j", steps: [{ name: "Setup", conclusion: "success" }, { name: "bun test", conclusion: "failure" }] },
+    { databaseId: 11, name: "Lint", status: "completed", conclusion: "success", url: "k", steps: [] },
+  ] }));
+  expect(jobs).toEqual([{ id: 10, name: "Tests", state: "fail", url: "j", failedStep: "bun test" }, { id: 11, name: "Lint", state: "ok", url: "k", failedStep: null }]);
+  const log = "Tests\tbun test\t﻿2026-12-07T09:00:49.9873537Z ##[group]Run bun test\n" +
+    "Tests\tbun test\t2026-12-07T09:00:50.1Z \x1b[31m✗ Chrome-Container läuft\x1b[0m\n" +
+    "Tests\tbun test\t2026-12-07T09:00:51.1Z alles normal\n" +
+    "Tests\tbun test\t2026-12-07T09:00:52.1Z ##[error]Process completed with exit code 1.\n";
+  const f = failedLines(log);
+  expect(f.total).toBe(4);
+  expect(f.lines.map(l => l.text)).toEqual(["##[group]Run bun test", "✗ Chrome-Container läuft", "##[error]Process completed with exit code 1."]);
+  // Nur die allgemeine Schlusszeile: dann die letzten Zeilen, damit man den eigentlichen Fehler sieht
+  const g = failedLines("J\tS\t2026-12-07T09:00:50.1Z Status: Downloaded\nJ\tS\t2026-12-07T09:00:50.2Z FEHL Compose-Dateien\nJ\tS\t2026-12-07T09:00:50.3Z ##[error]Process completed with exit code 1.\n");
+  expect(g.lines.map(l => l.text)).toEqual(["Status: Downloaded", "FEHL Compose-Dateien", "##[error]Process completed with exit code 1."]);
+  expect(failedLines("J\tS\t2026-12-07T09:00:50.1Z ok eins\nJ\tS\t2026-12-07T09:00:50.3Z ##[error]Process completed with exit code 1.\n").lines.length).toBe(2);
+  expect(f.lines[0].step).toBe("bun test");
+  // Ohne Treffer die letzten Zeilen
+  expect(failedLines("J\tS\t2026-12-07T09:00:52.1Z nur Text\n").lines.map(l => l.text)).toEqual(["nur Text"]);
+});
+
+test("CI: Lauf- und Job-Nummern nur als Ziffern", async () => {
+  const { ciJobs, ciLog } = await import("../server/git.ts");
+  const exec = async () => ({ code: 0, out: "/x", err: "" });
+  expect((await ciJobs(exec as any, "/x", "1; rm").catch(e => e)).status).toBe(400);
+  expect((await ciLog(exec as any, "/x", "1", "--web").catch(e => e)).status).toBe(400);
+});
