@@ -26,6 +26,8 @@ Please do not open a public issue for security problems. Use GitHub's private vu
 - **Mode "VPN" without login** (`HERDR_APP_AUTH=none`) is only safe inside a network that only you can reach.
 - **Mode "local" without login** listens on `127.0.0.1` only. Every user account on that machine can reach it and run commands as you. Use it on single-user machines, or turn on the built-in login.
 - **Codex** runs inside the container without its own sandbox (`danger-full-access`), because Codex's sandbox does not work in a container. With the approval setting "on request", commands run without asking you. Choose a stricter approval setting in Codex if agents work on repositories you do not trust.
+- **The installer** reads `install.conf` as plain `KEY=value` lines and never executes it, and it takes the compose files from the image rather than from the checkout. The checkout itself (including `install.sh`) sits in your home folder, so check `git status` before you run it again if agents work there.
+- **The `app` container** shares the host's process namespace (`pid: host`) to find the working folders of dev servers for the preview. It can see all processes and signal those of your user. Turning on "Docker for agents" (`POCKET_DOCKER=1`) gives the agents root on the host.
 - **Backups with secrets** are encrypted with your password (PBKDF2, 600 000 rounds, AES-256-GCM). Importing a backup means fully trusting it: scheduled jobs from it run with your rights.
 
 ## What the app stores and sends
@@ -36,5 +38,6 @@ See [PRIVACY.md](PRIVACY.md).
 
 - Use https (Cloudflare Tunnel or Tailscale). Push notifications and passkeys need it anyway.
 - Prefer Cloudflare Access with a single allowed e-mail, or the built-in login with a passkey.
+- Bind `HOST` to an address only your proxy or tunnel can reach, and firewall the port (the Docker installer does not set up a firewall).
 - Keep "Ordner-Vertrauen selbst bestätigen" off.
 - Keep the app updated (Settings, Update). The Settings page "Systemzustand" shows what needs attention.
