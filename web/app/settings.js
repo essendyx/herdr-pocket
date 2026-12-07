@@ -869,8 +869,10 @@
     const info = $("#pushInfo"), actEl = $("#pushAction");
     if (!info) return;
     const supported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
-    if (!supported || !standalone()) {
-      info.textContent = /iPhone|iPad/.test(navigator.userAgent) && !standalone() ? "Erst über Teilen, „Zum Home-Bildschirm“ installieren und von dort öffnen" : supported ? "Für Push die App installieren" : "Dieser Browser kann keine Push-Nachrichten";
+    // iOS kann Web-Push nur in der installierten App, andere Browser (z. B. Chrome, Edge am PC) auch im normalen Tab
+    const iosTab = /iPhone|iPad/.test(navigator.userAgent) && !standalone();
+    if (!supported || iosTab) {
+      info.textContent = iosTab ? "Erst über Teilen, „Zum Home-Bildschirm“ installieren und von dort öffnen" : "Dieser Browser kann keine Push-Nachrichten";
       actEl.innerHTML = ""; return;
     }
     let sub = null;
