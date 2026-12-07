@@ -211,7 +211,7 @@ test("Englisch: neue Oberflächen (Worktree, Vorlagen, Systemzustand, Push-Detai
     I.apply();
     const g = d.getElementById("doctorGroup")!;
     expect(g.querySelector("[data-doctor-run]")!.textContent).toBe("Check again");
-    expect(d.querySelector('[data-sw="detail"]')!.closest(".row")!.textContent).toContain("Show command and reply in the notification");
+    expect(d.querySelector('[data-sw="detail"]')!.closest(".row")!.textContent).toContain("AI summary when “done”");
     expect(I.tr("Den Ordner idlegame-x gibt es schon")).toBe("The folder idlegame-x already exists");
     expect(I.tr("Datei ist nicht geändert: a/b.ts")).toBe("File is not changed: a/b.ts");
     // Fehlermeldungen des Servers, auch zusammengesetzte
