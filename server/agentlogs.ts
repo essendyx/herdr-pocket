@@ -39,6 +39,14 @@ const planOf = (steps: { text: string; status: string }[]): PlanStep[] =>
   steps.filter(s => s.text).map(s => [oneLine(s.text, 200), PLAN_STATE[String(s.status).toLowerCase().replace(/[\s-]/g, "_")] || "todo"]);
 
 // ---------- Codex ----------
+// Neue Sitzung ohne erste Nachricht: Codex legt die Verlaufsdatei erst mit der ersten Nachricht an, bis dahin zeigt
+// das Terminal nur Begrüßung und Logo. Das ist ein leerer Chat, kein Bildschirm zum Abbilden.
+// Erkennung: Begrüßung da, höchstens eine Eingabezeile ("› …", der Platzhalter) und keine Ausgabe ("• …").
+export function codexFreshScreen(text: string): boolean {
+  if (!/OpenAI Codex \(v/.test(text)) return false;
+  const lines = text.split("\n");
+  return lines.filter(l => /^\s*› /.test(l)).length <= 1 && !lines.some(l => /^\s*• /.test(l));
+}
 export const codexHome = () => process.env.CODEX_HOME || join(homedir(), ".codex");
 const codexPaths = new Map<string, string>();
 // Sitzungen ohne Datei (noch nicht angelegt, anderes CODEX_HOME): einige Sekunden nicht erneut rekursiv suchen
