@@ -1,5 +1,14 @@
 // Englische Fassung der Oberflächentexte (Schlüssel: deutscher Text im Code), siehe i18n.js
 window.I18N_EN = {
+"Modus gerade nicht erkennbar, ist ein Dialog offen?": "Mode not recognizable right now, is a dialog open?",
+"Umbenennen geht nur bei Claude und Codex": "Renaming only works with Claude and Codex",
+"Umbenennen": "Rename",
+"Neuer Name": "New name",
+"Der Name steht danach in der Liste und im Fenstertitel. Geht nur, wenn der Agent nicht arbeitet.": "The name then shows in the list and the window title. Only works when the agent is not busy.",
+"Modell und Effort gehen erst, wenn die Sitzung eine Nachricht hat.": "Model and effort only work once the session has a message.",
+"Arbeitet normal, Freigaben wie unter /permissions eingestellt": "Works normally, approvals as set under /permissions",
+"Plan": "Plan",
+"Liest und plant, ändert nichts. Codex nimmt dafür einen eigenen Effort (Vorgabe mittel, in config.toml plan_mode_reasoning_effort).": "Reads and plans, changes nothing. Codex uses its own effort for this (default medium, plan_mode_reasoning_effort in config.toml).",
 "Die App startet mit {v} neu. Vorher sichert sie deine Daten, unter Alle Versionen lassen sie sich nach der Rückkehr auf die neuere Version zurückspielen.": "The app restarts with {v}. It backs up your data first, under All versions you can restore it after returning to the newer version.",
 "Keine Sicherung vorhanden": "No backup available",
 "Diese Sicherung ist in einem neueren Format, erst die Version installieren, von der sie stammt": "This backup is in a newer format, first install the version it comes from",

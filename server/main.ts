@@ -12,7 +12,7 @@ import { homedir } from "os";
 import { join, extname, normalize, basename } from "path";
 import { randomBytes } from "crypto";
 import { Poller } from "./poller.ts";
-import { Actions, ActionError } from "./actions.ts";
+import { Actions, ActionError, codexMode } from "./actions.ts";
 import { PromptQueue } from "./queue.ts";
 import { Activity, LABEL, answerLabel, toJsonl } from "./activity.ts";
 import { readSession, transcriptPath, type SessionInfo } from "./transcript.ts";
@@ -586,6 +586,15 @@ async function welcomeOf(id: string): Promise<Welcome | null> {
   welcomeCache.set(id, { at: Date.now(), w });
   return w;
 }
+// Codex-Modus (Standard oder Plan) steht nur in der Fußzeile: 5 s zwischengespeichert, ohne Fußzeile gilt der letzte Stand
+const codexModeCache = new Map<string, { at: number; mode: string | null }>();
+async function codexModeOf(id: string): Promise<string | null> {
+  const c = codexModeCache.get(id);
+  if (c && Date.now() - c.at < 5_000) return c.mode;
+  const mode = codexMode(await readVisible(id)) ?? c?.mode ?? null;
+  codexModeCache.set(id, { at: Date.now(), mode });
+  return mode;
+}
 // Fenstertitel "Claude Code" sagt nichts, dann lieber den Projektnamen zeigen
 const plainTitle = (t: string) => /^[^\p{L}]*claude( code)?[^\p{L}]*$/iu.test(t) ? "" : t;
 async function stateJson() {
@@ -601,8 +610,9 @@ async function stateJson() {
     // Token-Verbrauch der Sitzung samt Subagents; liest nur, was seit dem letzten Mal dazugekommen ist
     const tp = a.kind === "claude" && a.sessionId && mtimeOf(a) ? transcriptPath(a.cwd, a.sessionId) : "";
     const welcome = !i && a.kind === "claude" ? await welcomeOf(a.id) : null;
+    const cmode = a.kind === "codex" ? await codexModeOf(a.id) : null;
     const usage = tp ? await sessionUsage(tp, tp.replace(/\.jsonl$/, "") + "/subagents").catch(() => null) : null;
-    return { ...a, title: plainTitle(a.title), welcome, usage, pinned: isPinned(pins, a), muted: isPinned(mutes, a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: cfgOf(a.sessionId, i, "effort") ?? i?.effort ?? welcome?.effort ?? null, mode: i?.mode ?? null, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId) };
+    return { ...a, title: plainTitle(a.title), welcome, usage, pinned: isPinned(pins, a), muted: isPinned(mutes, a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: cfgOf(a.sessionId, i, "effort") ?? i?.effort ?? welcome?.effort ?? null, mode: a.kind === "codex" ? cmode : i?.mode ?? null, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId) };
   }));
   // Schläfer im Worktree wie laufende Agents dem Hauptprojekt zuordnen; blockierte Worktrees zeigt die App mit Grund
   const sleepers = sleeping.map(x => { const e = ownerOf(wts, canon(x.cwd)); return { ...x, pinned: pins.includes(x.sessionId), ...(e ? { proj: e.main, project: basename(e.main), branch: e.branch } : {}) }; });
@@ -1030,7 +1040,14 @@ async function route(req: Request, url: URL): Promise<Response> {
     if ((b.model || b.effort) && !(await session(a))) return fail(409, "Modell und Effort gehen erst, wenn die Sitzung eine Nachricht hat");
     await actions.setConfig(a.id, { mode: b.mode, model: b.model, effort: b.effort });
     if (a.sessionId && (b.model || b.effort)) cfgSet.set(a.sessionId, { model: b.model || null, effort: b.effort || null, at: Date.now() });
+    if (b.mode) codexModeCache.delete(a.id);
     sessions.delete(a.id); scheduleState(); return json({ ok: true });
+  }
+  if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/rename$/))) {
+    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
+    await actions.rename(a.id, (await body()).name);
+    setTimeout(scheduleState, 800); setTimeout(scheduleState, 2000);
+    return json({ ok: true });
   }
   if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/end$/))) {
     const a = agentOf(r[1]);

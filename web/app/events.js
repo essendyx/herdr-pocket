@@ -3,14 +3,14 @@
 (function () {
   const H = window.HerdrApp;
   const { $, act, agentHereAsk, answer, API, app, applySec, applyUpd, autoGrow, autoRead, bkClick, briefSummarize,
-    browserPower, byId, canCfg, CAPPED, cfgFields, chatMarkdown, chatTitle, closePreview, closeProject, closeSheet,
+    browserPower, byId, canCfg, canRename, CAPPED, cfgFields, chatMarkdown, chatTitle, closePreview, closeProject, closeSheet,
     closeShell, commentOn, COMMIT_PROMPT, confirmSheet, copyText, delImgToken, dictate, draft, dShort, enablePush, enc,
     endAgent, esc, feeds, gdiff, gitCommitSend, gitCommitSheet, gitPrompt, gits, goBack, handoffSheet, imgs, integ,
     integClick, isClaude, isDesk, isListTab, kindHint, kindName, laterPick, loadBrief, loadChanges, loadCosts,
     loadDiff, loadFeed, loadGit, loadUpd, markRunSent, newReport, normPick, openAgent, openBrowser, openCfg, openCosts,
     openHit, openPreview, openSec, openSession, openSheet, openShell, optimizeMsg, paintReport, pickFields, PL,
     pollScreen, postSeen, PR_PROMPT, rbDrop, rbRestore, relInstall, relOpen, previewLogin, previewSignin, prLeave, projName, prSwitch, quoteInto, readKey,
-    renderAll, renderBrowser, renderList, renderMain, renderSide, reportStep, restartAgent, RESUMABLE, reviewOf,
+    renderAll, renderBrowser, renderList, renderMain, renderSide, renameAgent, reportStep, restartAgent, RESUMABLE, reviewOf,
     reviewSave, reviewSend, runBtnHTML, runSearch, saveFeat, saveReviews, secClick, send, sendKey, setCfg, setSearch,
     setTab, setUpd, showImage, shown, showName, sleepAgent, sleepers, sleepSetHTML, snipClick, speak, speakTexts,
     stale, startNew, state, stopAgent, stopSpeak, store, syncAppIcon, syncClear, T, tipOpen, toast, toggleBZoom,
@@ -175,7 +175,8 @@
         // Stumm: keine Push-Nachrichten für diesen Agent, er bleibt sonst wie er ist
         { l: a.muted ? "Mitteilungen an" : "Mitteilungen aus", act: () => act(() => API.put("/api/agents/" + enc(a.id) + "/mute", { muted: !a.muted }), a.muted ? "Mitteilungen wieder an" : "Keine Mitteilungen mehr von diesem Agent").then(refreshState).catch(() => {}) },
         ...(a.handoff ? [{ l: "Am Rechner weitermachen", act: () => handoffSheet(a) }] : []),
-        ...(isClaude(a) ? [{ l: "Modus, Modell, Effort", act: () => openCfg(a.id) }] : canCfg(a) ? [{ l: "Modell, Effort", act: () => openCfg(a.id) }] : []),
+        ...(canRename(a) ? [{ l: "Umbenennen", act: () => renameAgent(a) }] : []),
+        ...(isClaude(a) || a.kind === "codex" ? [{ l: "Modus, Modell, Effort", act: () => openCfg(a.id) }] : canCfg(a) ? [{ l: "Modell, Effort", act: () => openCfg(a.id) }] : []),
         ...(RESUMABLE(a) && a.sessionId ? [{ l: "Schlafen legen", act: () => sleepAgent(a.id) }] : []),
         ...(RESUMABLE(a) ? [{ l: "Neu starten", act: () => confirmSheet(kindName(a) + " neu starten?", "Beendet " + kindName(a) + " in diesem Fenster, notfalls hart, auch wenn er gerade arbeitet oder hängt." + (isClaude(a) ? " Modell, Effort und Modus bleiben." : " Modell und Effort bleiben."), [
           ...(a.sessionId ? [{ l: "Neu starten und Sitzung fortsetzen", kind: "primary", act: () => restartAgent(a.id, false) }] : []),

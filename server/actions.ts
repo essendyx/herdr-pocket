@@ -70,6 +70,20 @@ export function footerMode(screen: string): Mode | null {
   return null;
 }
 
+// Codex kennt zwei Modi: Standard und Plan. Plan steht rechts in der Fußzeile ("Plan mode (shift+tab to cycle)"),
+// Standard zeigt dort nichts. Erkannt wird nur an den letzten Zeilen; ohne Fußzeile (offener Dialog) bleibt es offen (null).
+export const CODEX_MODES = ["default", "plan"] as const;
+export function codexMode(screen: string): "default" | "plan" | null {
+  const tail = screen.split("\n").filter(l => l.trim()).slice(-4);
+  if (tail.some(l => /\bPlan mode( \(shift\+tab to cycle\))?\s*$/.test(l))) return "plan";
+  if (tail.some(l => /^\s{2}\S.* · .*[/~]/.test(l) || /\? for shortcuts/.test(l))) return "default";
+  return null;
+}
+// Name für /rename: eine Zeile, ohne Steuerzeichen, höchstens 80 Zeichen
+export function cleanName(name: unknown): string {
+  return String(name ?? "").replace(/[\p{Cc}\p{Cf}]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 80).trim();
+}
+
 export class Actions {
   constructor(private callFn: CallFn = herdrCall, private snapshot: () => Snapshot, private waitMs = 400, private killFn: KillFn = killPaneAgent) {}
   // Modellkataloge der eingerichteten Agents (models.ts), setzt main.ts
@@ -318,6 +332,7 @@ export class Actions {
   // ("codex resume <sitzung> -m … -c model_reasoning_effort=…", "opencode --session <sitzung> -m anbieter/modell").
   // /model im Agent würde die Vorgabe für alle künftigen Sitzungen ändern.
   private setEngineConfig(a: { id: string; cwd: string; sessionId?: string | null; status: string }, kind: string, cfg: { mode?: string; model?: string; effort?: string }) {
+    if (cfg.mode && kind === "codex") return this.setCodexMode(a, cfg.mode);
     if (cfg.mode) throw new ActionError(400, "Einen Modus gibt es bei " + (ENGINE_NAME[kind as Engine] || kind) + " nicht");
     if (!cfg.model && !cfg.effort) throw new ActionError(400, "Modell oder Effort fehlt");
     const args = this.engineCfg(kind, cfg, true);
@@ -327,6 +342,32 @@ export class Actions {
       await this.exitAgent(a.id);
       await this.startIn(a.id, a.cwd, [...Actions.resumeArgs(kind, a.sessionId!), ...args], kind);
     })());
+  }
+
+  // Codex: Shift+Tab schaltet zwischen Standard und Plan um. Geht nur, wenn Codex nicht arbeitet.
+  private setCodexMode(a: { id: string; status: string }, mode: string) {
+    if (!(CODEX_MODES as readonly string[]).includes(mode)) throw new ActionError(400, "Unbekannter Modus");
+    if (a.status === "working" || a.status === "blocked") throw new ActionError(409, "Geht nur, wenn der Agent nicht arbeitet");
+    return this.wrap((async () => {
+      for (let i = 0; i < 3; i++) {
+        const now = codexMode(await this.screen(a.id));
+        if (now === mode) return;
+        if (now === null) throw new ActionError(409, "Modus gerade nicht erkennbar, ist ein Dialog offen?");
+        await this.callFn("pane.send_keys", { pane_id: a.id, keys: ["shift+tab"] });
+        await this.sleep(this.waitMs);
+      }
+      if (codexMode(await this.screen(a.id)) !== mode) throw new ActionError(500, "Modus ließ sich nicht setzen");
+    })());
+  }
+
+  // Unterhaltung umbenennen: Claude und Codex kennen beide "/rename <name>" und setzen den Namen als Fenstertitel
+  async rename(pane: string, name: unknown) {
+    const a = this.agent(pane);
+    if (a.kind !== "claude" && a.kind !== "codex") throw new ActionError(400, "Umbenennen geht nur bei Claude und Codex");
+    if (a.status === "working" || a.status === "blocked") throw new ActionError(409, "Geht nur, wenn der Agent nicht arbeitet");
+    const n = cleanName(name);
+    if (!n) throw new ActionError(400, "Name fehlt");
+    return this.sendPrompt(pane, "/rename " + n);
   }
 
   private args(c: Cfg): string[] {
