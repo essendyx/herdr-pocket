@@ -114,3 +114,28 @@ test("Freigabe aus der Mitteilung nur, wenn der Befehl ganz zu sehen ist", () =>
   expect(lang_.actions).toBeUndefined();
   expect(lang_.hash).toBeUndefined();
 });
+
+import { oneLiner, cleanOneLiner, oneLinerPrompt, ONELINER_MAX } from "../server/push.ts";
+test("Einzeiler: KI-Text ersetzt bei fertig den Antwortanfang", () => {
+  const p = pushPayload({ id: "w1:p1", project: "app" }, "done", "de", null, true, "Lange Antwort …", "Frage: Soll ich pushen?");
+  expect(p.body).toBe("Frage: Soll ich pushen?");
+  expect(pushPayload({ id: "w1:p1", project: "app" }, "done", "de", null, true, "Antwort", "").body).toBe("Antwort");
+});
+test("Einzeiler wird gesäubert und gekürzt", () => {
+  expect(cleanOneLiner("„Tests repariert — alles grün“\nzweite Zeile")).toBe("Tests repariert, alles grün");
+  expect(cleanOneLiner("**Login** gebaut")).toBe("Login gebaut");
+  expect(cleanOneLiner("x".repeat(300)).length).toBe(ONELINER_MAX);
+});
+test("Einzeiler: Fehler oder Zeitüberschreitung ergeben leer, damit der Antwortanfang greift", async () => {
+  expect(await oneLiner(async () => { throw new Error("weg"); }, "app", "a", "b")).toBe("");
+  expect(await oneLiner(() => new Promise(() => {}), "app", "a", "b", "de", 20)).toBe("");
+  expect(await oneLiner(async () => "Push-Zusammenfassung eingebaut", "app", "", "b")).toBe("Push-Zusammenfassung eingebaut");
+  expect(await oneLiner(async () => "x", "app", "a", "  ")).toBe("");
+});
+test("Einzeiler-Prompt enthält Auftrag, Antwort und Fragenregel", () => {
+  const s = oneLinerPrompt("app", "Bau X", "Fertig. Soll ich committen?");
+  expect(s).toContain("Bau X");
+  expect(s).toContain("Soll ich committen?");
+  expect(s).toContain("Frage: ");
+  expect(oneLinerPrompt("app", "", "r", "en")).toContain("Question: ");
+});

@@ -54,7 +54,7 @@ import { listCommands, type Cmd } from "./commands.ts";
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName } from "./store.ts";
 import { call } from "./herdr.ts";
 import { browserHealth, subPath, proxyHttp, isUpgrade, protocolsOf, targetUrl, openBridge, type Bridge } from "./browser.ts";
-import { PushHub, setupVapid, shouldNotify, pushPayload as basePayload, waitingCount } from "./push.ts";
+import { PushHub, setupVapid, shouldNotify, pushPayload as basePayload, waitingCount, oneLiner } from "./push.ts";
 import { addWorktree, dropWorktree, copyIncluded, checkSaved, removeWorktree, forgetWorktree, WorktreeError } from "./worktree.ts";
 import { ownerOf, mainOf, usedDirs, markFree, sweep, prune, costsByMain, type WtEntry } from "./wtstore.ts";
 import { handoffCommand } from "./handoff.ts";
@@ -2017,13 +2017,28 @@ if (!DOCKER) {
   void appState(exec, APP_ROOT, STATE_DIR).then(s => { if (!appSt) appSt = s; broadcast({ type: "update", data: updateView() }); }).catch(e => console.error("Zustand des App-Ordners:", e));
   if (readMarker(STATE_DIR)) setTimeout(tryHealthy, HEALTHY_AFTER);
 }
+// KI für den Einzeiler in der Mitteilung: eingerichteter Anbieter, sonst Haiku über "claude -p" mit dem Abo
+const pushAsk = async (prompt: string): Promise<string> => {
+  const ask = aiAsk();
+  if (ask) return ask({ system: "Du schreibst sehr kurze Mitteilungstexte.", user: prompt, claudeModel: "haiku", timeoutMs: 25_000 });
+  if (!aiProvider()) return "";
+  const r = await exec(["claude", "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--", prompt], { cwd: "/tmp", timeoutMs: 25_000 });
+  return r.code === 0 ? r.out : "";
+};
 hooks.onStatus.push((a, _from, to, s) => {
   if (!shouldNotify(to, s, new Date(), isPinned(mutes, a))) return;
   const waiting = waitingCount(poller.snapshot.agents, a.id, to);
   const pushPayload = (...x: Parameters<typeof basePayload>) => ({ ...basePayload(...x), waiting });
   if (to === "done" && settings.notify.detail === true) {
     // Fertig: letzte Antwort des Agents als Text, damit man ohne Öffnen sieht, was rausgekommen ist
-    void session(a).then(i => { const t = [...(i?.feed || [])].reverse().find(f => f.t === "text") as { v: string } | undefined; return pushHub.notifyAll(pushPayload(a, to, L(), null, true, t?.v || "")); }).catch(e => console.error("Push:", e));
+    // dazu ein KI-Einzeiler (was gemacht wurde, offene Frage); ohne KI oder bei Fehler der Antwortanfang
+    void session(a).then(async i => {
+      const rev = [...(i?.feed || [])].reverse();
+      const reply = (rev.find(f => f.t === "text") as { v: string } | undefined)?.v || "";
+      const ask = (rev.find(f => f.t === "user") as { v: string } | undefined)?.v || "";
+      const summary = await oneLiner(pushAsk, a.project, ask, reply, L());
+      return pushHub.notifyAll(pushPayload(a, to, L(), null, true, reply, summary));
+    }).catch(e => console.error("Push:", e));
     return;
   }
   if (to !== "blocked") { pushHub.notifyAll(pushPayload(a, to, L())).catch(e => console.error("Push:", e)); return; }
