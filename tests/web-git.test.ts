@@ -1,6 +1,6 @@
 // Web-Oberfläche: Git und Review. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, fake, FakeWS, GIT, lastQuery, rvComment, STATE, tick, useWebServer } from "./helpers/web.ts";
+import { boot, calls, fake, FakeWS, GIT, lastQuery, rvComment, STATE, tick, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -10,8 +10,8 @@ test("Git im Tab Änderungen: Branch, PR mit Checks, Diff auf Antippen, Push mit
   (d.querySelector('[data-agent="w1:p2"]') as any).click();
   await new Promise(r => setTimeout(r, 60));
   (d.querySelector('[data-view="changes"]') as any).click();
-  await new Promise(r => setTimeout(r, 80));
-  const g = d.querySelector(".gitcard")!;
+  // Feste Wartezeiten sind auf dem CI-Runner zu knapp: auf das Ergebnis warten
+  const g = (await until(() => d.querySelector(".gitcard .branch"))).closest(".gitcard")!;
   expect(g.querySelector(".branch")!.textContent).toBe("feat/login");
   expect(g.textContent).toContain("2 zum Pushen");
   expect(g.querySelector(".prrow")!.getAttribute("href")).toBe("https://github.com/a/b/pull/12");
@@ -20,7 +20,7 @@ test("Git im Tab Änderungen: Branch, PR mit Checks, Diff auf Antippen, Push mit
   expect(g.querySelector("[data-git-pr]")).toBeNull();
   expect(g.querySelectorAll(".gcommit b").length).toBe(1);
   (d.querySelector('[data-gfile="src/a.ts"]') as any).click();
-  await new Promise(r => setTimeout(r, 60));
+  await until(() => d.querySelector(".gdiff tr.hk"));
   expect(lastQuery).toBe("?path=src%2Fa.ts");
   expect(d.querySelectorAll(".gdiff tr.hk").length).toBe(1);
   expect(d.querySelectorAll(".gdiff td.m:not(.ln)").length).toBe(1);
@@ -29,12 +29,12 @@ test("Git im Tab Änderungen: Branch, PR mit Checks, Diff auf Antippen, Push mit
   (d.querySelector("[data-git-push]") as any).click();
   expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Pushen?");
   ([...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Push") as any).click();
-  await new Promise(r => setTimeout(r, 60));
+  await until(() => calls.some(c => c.p === "/api/agents/w1:p2/git/push"));
   expect(calls.some(c => c.p === "/api/agents/w1:p2/git/push" && c.m === "POST")).toBe(true);
   (d.querySelector("[data-git-commit]") as any).click();
-  await new Promise(r => setTimeout(r, 60));
+  await until(() => calls.find(c => c.p === "/api/agents/w1:p2/prompt"));
   expect(calls.find(c => c.p === "/api/agents/w1:p2/prompt")!.body.text).toContain("committe");
-  expect(d.querySelector(".feed")).not.toBeNull();
+  await until(() => d.querySelector(".feed"));
   await w.happyDOM.abort(); w.close();
 });
 
