@@ -1926,5 +1926,7 @@ window.I18N_EN = {
 "GitHub hat das Paket nicht angenommen: ": "GitHub did not accept the bundle: ",
 "Unerwartete Antwort von GitHub": "Unexpected response from GitHub",
 "Repo für Fehlerberichte nicht erreichbar: ": "Bug report repo not reachable: ",
-"Die Vorschau ist abgelaufen, bitte neu laden": "The preview has expired, please load it again"
+"Die Vorschau ist abgelaufen, bitte neu laden": "The preview has expired, please load it again",
+"{n}/{m} fertig": "{n}/{m} done",
+"{n} von {m} Workflows fertig": "{n} of {m} workflows done"
 };

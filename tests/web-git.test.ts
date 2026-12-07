@@ -426,11 +426,26 @@ test("Leiste: CI-Chip mit Fortschritt und Warteschlange, solange auf dem Branch 
     (d.querySelector('[data-agent="w1:p2"]') as any).click();
     await new Promise(r => setTimeout(r, 120));
     const chip = d.querySelector(".cfgrow .cirun")!;
-    expect(chip.textContent).toBe("CI2/5 · 1 wartet");
+    expect(chip.textContent).toBe("CI2/5 fertig · 1 wartet");
+    expect(chip.getAttribute("title")).toBe("2 von 5 Workflows fertig");
     expect(chip.getAttribute("data-view")).toBe("ci");
     const H = (w as any).HerdrApp;
     expect(H.ciProgress([{ state: "ok", sha: "x" }])).toBeNull();
     const after = H.ciProgress([{ state: "ok", sha: "b", branch: "feat/login" }, { state: "ok", sha: "m", branch: "main" }, { state: "run", conclusion: "queued", sha: "m", branch: "main" }], "feat/login");
     expect([after.on, after.done, after.total, after.waiting]).toEqual(["main", 1, 2, 1]);
   } finally { delete fake.CI_RUNS; }
+});
+
+test("Leiste: ein einzelner Workflow zeigt nur läuft oder wartet, kein 0/1", async () => {
+  const base = { name: "CI", title: "Login", event: "push", branch: "feat/login", pr: null, actor: "alex", fork: false, foreign: false, at: Date.now(), dur: 0, url: "", sha: "s9" };
+  for (const [conclusion, want] of [["in_progress", "CIläuft"], ["queued", "CIwartet"]]) {
+    fake.CI_RUNS = [{ ...base, id: 91, number: 1, state: "run", conclusion }];
+    try {
+      const w = await boot();
+      const d = w.document;
+      (d.querySelector('[data-agent="w1:p2"]') as any).click();
+      await new Promise(r => setTimeout(r, 120));
+      expect(d.querySelector(".cfgrow .cirun")!.textContent).toBe(want);
+    } finally { delete fake.CI_RUNS; }
+  }
 });
