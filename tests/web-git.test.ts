@@ -1,6 +1,6 @@
 // Web-Oberfläche: Git und Review. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, fake, FakeWS, GIT, lastQuery, rvComment, STATE, tick, useWebServer } from "./helpers/web.ts";
+import { boot, calls, fake, FakeWS, GIT, lastQuery, rvComment, STATE, tick, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -10,8 +10,8 @@ test("Git im Tab Änderungen: Branch, PR mit Checks, Diff auf Antippen, Push mit
   (d.querySelector('[data-agent="w1:p2"]') as any).click();
   await new Promise(r => setTimeout(r, 60));
   (d.querySelector('[data-view="changes"]') as any).click();
-  await new Promise(r => setTimeout(r, 80));
-  const g = d.querySelector(".gitcard")!;
+  // Feste Wartezeiten sind auf dem CI-Runner zu knapp: auf das Ergebnis warten
+  const g = (await until(() => d.querySelector(".gitcard .branch"))).closest(".gitcard")!;
   expect(g.querySelector(".branch")!.textContent).toBe("feat/login");
   expect(g.textContent).toContain("2 zum Pushen");
   expect(g.querySelector(".prrow")!.getAttribute("href")).toBe("https://github.com/a/b/pull/12");
@@ -20,7 +20,7 @@ test("Git im Tab Änderungen: Branch, PR mit Checks, Diff auf Antippen, Push mit
   expect(g.querySelector("[data-git-pr]")).toBeNull();
   expect(g.querySelectorAll(".gcommit b").length).toBe(1);
   (d.querySelector('[data-gfile="src/a.ts"]') as any).click();
-  await new Promise(r => setTimeout(r, 60));
+  await until(() => d.querySelector(".gdiff tr.hk"));
   expect(lastQuery).toBe("?path=src%2Fa.ts");
   expect(d.querySelectorAll(".gdiff tr.hk").length).toBe(1);
   expect(d.querySelectorAll(".gdiff td.m:not(.ln)").length).toBe(1);
@@ -29,12 +29,12 @@ test("Git im Tab Änderungen: Branch, PR mit Checks, Diff auf Antippen, Push mit
   (d.querySelector("[data-git-push]") as any).click();
   expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Pushen?");
   ([...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Push") as any).click();
-  await new Promise(r => setTimeout(r, 60));
+  await until(() => calls.some(c => c.p === "/api/agents/w1:p2/git/push"));
   expect(calls.some(c => c.p === "/api/agents/w1:p2/git/push" && c.m === "POST")).toBe(true);
   (d.querySelector("[data-git-commit]") as any).click();
-  await new Promise(r => setTimeout(r, 60));
+  await until(() => calls.find(c => c.p === "/api/agents/w1:p2/prompt"));
   expect(calls.find(c => c.p === "/api/agents/w1:p2/prompt")!.body.text).toContain("committe");
-  expect(d.querySelector(".feed")).not.toBeNull();
+  await until(() => d.querySelector(".feed"));
   await w.happyDOM.abort(); w.close();
 });
 
@@ -426,11 +426,26 @@ test("Leiste: CI-Chip mit Fortschritt und Warteschlange, solange auf dem Branch 
     (d.querySelector('[data-agent="w1:p2"]') as any).click();
     await new Promise(r => setTimeout(r, 120));
     const chip = d.querySelector(".cfgrow .cirun")!;
-    expect(chip.textContent).toBe("CI2/5 · 1 wartet");
+    expect(chip.textContent).toBe("CI2/5 fertig · 1 wartet");
+    expect(chip.getAttribute("title")).toBe("2 von 5 Workflows fertig");
     expect(chip.getAttribute("data-view")).toBe("ci");
     const H = (w as any).HerdrApp;
     expect(H.ciProgress([{ state: "ok", sha: "x" }])).toBeNull();
     const after = H.ciProgress([{ state: "ok", sha: "b", branch: "feat/login" }, { state: "ok", sha: "m", branch: "main" }, { state: "run", conclusion: "queued", sha: "m", branch: "main" }], "feat/login");
     expect([after.on, after.done, after.total, after.waiting]).toEqual(["main", 1, 2, 1]);
   } finally { delete fake.CI_RUNS; }
+});
+
+test("Leiste: ein einzelner Workflow zeigt nur läuft oder wartet, kein 0/1", async () => {
+  const base = { name: "CI", title: "Login", event: "push", branch: "feat/login", pr: null, actor: "alex", fork: false, foreign: false, at: Date.now(), dur: 0, url: "", sha: "s9" };
+  for (const [conclusion, want] of [["in_progress", "CIläuft"], ["queued", "CIwartet"]]) {
+    fake.CI_RUNS = [{ ...base, id: 91, number: 1, state: "run", conclusion }];
+    try {
+      const w = await boot();
+      const d = w.document;
+      (d.querySelector('[data-agent="w1:p2"]') as any).click();
+      await new Promise(r => setTimeout(r, 120));
+      expect(d.querySelector(".cfgrow .cirun")!.textContent).toBe(want);
+    } finally { delete fake.CI_RUNS; }
+  }
 });

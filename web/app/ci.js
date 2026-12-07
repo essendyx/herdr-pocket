@@ -88,12 +88,16 @@
       waiting: grp.filter(r => r.state === "run" && /^(queued|waiting|pending|requested)$/.test(r.conclusion)).length };
   }
   function ciBadge(a) { const s = st[a.id]; return s && s.badge ? s.badge : 0; }
-  // Chip in der Leiste neben Modell und Effort, solange auf diesem Branch ein Lauf läuft; Tippen öffnet den Tab CI
+  // Chip in der Leiste neben Modell und Effort, solange auf diesem Branch ein Lauf läuft; Tippen öffnet den Tab CI.
+  // Ein einzelner Workflow: nur "läuft" oder "wartet" (ein "0/1" sagt nichts). Mehrere: wie viele schon fertig sind.
   function ciChip(a) {
     const s = st[a.id], p = s && s.prog;
     if (!ciTab() || !p) return "";
-    return '<button type="button" class="cfg cirun" data-view="ci" title="' + esc(T("CI läuft auf diesem Branch")) + '"><span class="cic run" aria-hidden="true"></span><span class="k">CI</span>' + (p.on ? '<code data-noi18n>' + esc(p.on) + '</code> ' : "") +
-      p.done + "/" + p.total + (p.waiting ? " · " + esc(T("{n} wartet", { n: p.waiting })) : "") + '</button>';
+    const text = p.total === 1 ? T(p.waiting ? "wartet" : "läuft")
+      : T("{n}/{m} fertig", { n: String(p.done), m: String(p.total) }) + (p.waiting ? " · " + T("{n} wartet", { n: p.waiting }) : "");
+    const title = p.total === 1 ? T("CI läuft auf diesem Branch") : T("{n} von {m} Workflows fertig", { n: String(p.done), m: String(p.total) });
+    return '<button type="button" class="cfg cirun" data-view="ci" title="' + esc(title) + '"><span class="cic run" aria-hidden="true"></span><span class="k">CI</span>' + (p.on ? '<code data-noi18n>' + esc(p.on) + '</code> ' : "") +
+      esc(text) + '</button>';
   }
   async function ciPrefetch(a) {
     if (!ciTab()) return;
