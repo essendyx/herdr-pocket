@@ -349,7 +349,7 @@ export function agentSessionExists(kind: string, sessionId: string, path?: strin
 // Ersatz: Codex-Prozess des Fensters über HERDR_PANE_ID in /proc finden, dann die neueste Verlaufsdatei im selben Ordner,
 // die nach dem Start dieses Prozesses begonnen hat. Sitzungen anderer Fenster werden übersprungen.
 
-export type ProcInfo = { pid: number; pane: string; start: number };
+export type ProcInfo = { pid: number; pane: string; start: number; args?: string[] };
 let bootMs = 0;
 function procStart(pid: number): number {
   try {
@@ -369,7 +369,7 @@ export function codexProcs(): ProcInfo[] {
       const cmd = readFileSync("/proc/" + p + "/cmdline", "utf8").split("\0");
       if (!cmd[0] || !/(^|\/)codex$/.test(cmd[0]) || cmd.includes("app-server")) continue;
       const pane = readFileSync("/proc/" + p + "/environ", "utf8").split("\0").find(e => e.startsWith("HERDR_PANE_ID="))?.slice(14);
-      if (pane) out.push({ pid: Number(p), pane, start: procStart(Number(p)) });
+      if (pane) out.push({ pid: Number(p), pane, start: procStart(Number(p)), args: cmd.slice(1).filter(Boolean) });
     } catch {}
   }
   return out;
@@ -437,6 +437,20 @@ export function codexSessionFits(sid: string, cwd: string | (string | undefined)
   const dirs = (Array.isArray(cwd) ? cwd : [cwd]).filter(Boolean);
   return !h.exec && (!dirs.length || dirs.includes(h.cwd));
 }
+// Fortgesetzte Sitzung ("codex resume [Optionen] <sitzung>"): Codex schreibt in die alte Verlaufsdatei weiter, die vor dem
+// Prozessstart beginnt und darum beim Raten nach neuen Dateien nie gefunden wird. Erst die Sitzung aus der Befehlszeile,
+// sonst (Auswahl, "--last", Name statt ID) der Fenstertitel über session_index.jsonl, wenn er genau eine passende Sitzung nennt.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export function resumedCodexSession(args: string[], cwd: string, taken: Set<string>, home = codexHome(), title = ""): string | null {
+  const at = args.indexOf("resume");
+  if (at < 0) return null;
+  const sid = args.slice(at + 1).find(x => UUID.test(x));
+  if (sid && !taken.has(sid) && codexSessionFits(sid, cwd, home)) return sid;
+  const name = title.split(" | ")[0].trim();
+  if (!name) return null;
+  const hit = [...codexThreadNames(home)].filter(([id, n]) => n === name && !taken.has(id) && codexPath(id, home) && codexSessionFits(id, cwd, home)).map(([id]) => id);
+  return hit.length === 1 ? hit[0] : null;
+}
 // Für den Poller: höchstens alle 5 s je Fenster nachsehen
 const guessAt = new Map<string, { at: number; sid: string | null }>();
 export function codexSessionFallback(a: { id: string; kind: string; cwd: string; title?: string }, all: { id: string; sessionId: string | null }[], now = Date.now()): string | null {
@@ -445,7 +459,7 @@ export function codexSessionFallback(a: { id: string; kind: string; cwd: string;
   if (c && now - c.at < 5000) return c.sid;
   const p = codexProcs().find(x => x.pane === a.id);
   const taken = new Set(all.filter(x => x.id !== a.id && x.sessionId).map(x => x.sessionId!));
-  const sid = p ? guessCodexSession(p.start, a.cwd, taken, codexHome(), now, a.title || "") : null;
+  const sid = p ? (resumedCodexSession(p.args || [], a.cwd, taken, codexHome(), a.title || "") ?? guessCodexSession(p.start, a.cwd, taken, codexHome(), now, a.title || "")) : null;
   guessAt.set(a.id, { at: now, sid });
   return sid;
 }
