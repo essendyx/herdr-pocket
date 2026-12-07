@@ -15,7 +15,7 @@ export type Answer = { label: string; text: string };
 // Zeit einer Nachricht für den Chat (ms seit 1970); ohne lesbare Zeit kein Feld
 export const stamp = (ts: unknown): { at?: number } => { const at = typeof ts === "number" ? ts : Date.parse(String(ts || "")); return at > 0 ? { at } : {}; };
 export type PlanStep = [string, "done" | "run" | "todo"];
-export type SessionInfo = { last: number; pending: string[]; feed: FeedItem[]; plan: PlanStep[]; subs: number; ctx: number; model: string | null; effort: string | null; cfgAt: number; mode: string | null; changes: FeedItem[]; browserAt: number; openTool: string | null; dropped: { id: string; at: number; reason: string } | null };
+export type SessionInfo = { last: number; pending: string[]; feed: FeedItem[]; plan: PlanStep[]; subs: number; ctx: number; model: string | null; effort: string | null; cfgAt: number; mode: string | null; changes: FeedItem[]; browserAt: number; openTool: string | null; dropped: { id: string; at: number; reason: string } | null; workDir: string };
 
 const MAX_DIFF_LINES = 300;
 
@@ -119,11 +119,14 @@ export function parseTranscript(text: string): SessionInfo {
   const queue: (string | null)[] = [];
   // Zuletzt von einem Hook verworfene Nachricht (z. B. cache-tax), gilt bis zur nächsten echten Nachricht
   let dropped: SessionInfo["dropped"] = null;
+  // Ordner, in dem der Agent zuletzt gearbeitet hat (Claude schreibt ihn in jede Zeile, z. B. nach dem Wechsel in einen Worktree)
+  let workDir = "";
 
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     let o: any;
     try { o = JSON.parse(line); } catch { continue; }
+    if (o && (o.type === "assistant" || o.type === "user") && typeof o.cwd === "string" && o.cwd.startsWith("/")) workDir = o.cwd;
     // Letzte echte Nachricht. Beim Fortsetzen nach einem Neustart schreibt Claude nur System- und Metazeilen, die zählen nicht.
     if (o && o.timestamp && (o.type === "assistant" || (o.type === "user" && !o.isMeta && !o.isCompactSummary && !isInternal(userText(o.message?.content) || "")))) {
       const ts = Date.parse(o.timestamp);
@@ -273,7 +276,7 @@ export function parseTranscript(text: string): SessionInfo {
   // Letztes Werkzeug noch ohne Ergebnis (z. B. eine offene Frage): herdr erkennt hochgescrollte Fragen nicht als "wartet"
   const lastTool = [...feed].reverse().find(x => x.t === "tool") as Extract<FeedItem, { t: "tool" }> | undefined;
   const openTool = lastTool && lastTool.s === "run" ? lastTool.k : null;
-  return { last, pending, feed, plan, subs: openAgents.size, ctx, model, effort, cfgAt, mode, changes: feed.filter(x => x.t === "diff"), browserAt, openTool, dropped };
+  return { last, pending, feed, plan, subs: openAgents.size, ctx, model, effort, cfgAt, mode, changes: feed.filter(x => x.t === "diff"), browserAt, openTool, dropped, workDir };
 }
 
 // Große Verläufe nur ab dem Ende lesen (ab einer Zeilengrenze), damit der Server nicht blockiert
