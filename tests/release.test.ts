@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { latestRelease, checkReleaseImage, checkReleaseGit, listReleases, pickRelease, installReleaseGit, installReleaseImage } from "../server/release.ts";
+import { latestRelease, checkReleaseImage, checkReleaseGit, listReleases, pickRelease, installReleaseGit, installReleaseImage, probeLatest } from "../server/release.ts";
 import { blocker, applyUpdate } from "../server/update.ts";
 
 const A = "a".repeat(40), B = "b".repeat(40), T = "f".repeat(40);
@@ -239,4 +239,18 @@ test("Versionswechsel: before meldet, ob es zurückgeht", async () => {
   await installReleaseImage(d, A, "o/r", "v1.1.0", 0, withList(gh({ status: "ahead" }).f), ctl, o => { img.push(o); });
   await installReleaseImage(d, A, "o/r", "v1.1.0", 0, withList(gh({ status: "behind" }).f), ctl, o => { img.push(o); });
   expect(img).toEqual([true, false]);
+});
+
+test("probeLatest: liest latest.json über github.com, nicht über die API; ohne Datei null", async () => {
+  const urls: string[] = [];
+  const mk = (r: Response) => (async (u: any) => { urls.push(String(u)); return r; }) as typeof fetch;
+  expect(await probeLatest(mk(j({ tag: "v1.2.0", sha: B, at: "2026-12-07T22:00:00Z" })), "o/r")).toEqual({ tag: "v1.2.0", sha: B });
+  expect(urls[0]).toBe("https://github.com/o/r/releases/latest/download/latest.json");
+  expect(urls.some(u => u.includes("api.github.com"))).toBe(false);
+  expect(await probeLatest(mk(new Response("Not Found", { status: 404 })), "o/r")).toBeNull();
+  // Kaputte oder fremde Inhalte zählen nicht als Release
+  expect(await probeLatest(mk(j({ tag: "main", sha: B })), "o/r")).toBeNull();
+  expect(await probeLatest(mk(j({ tag: "v1.2.0", sha: "xyz" })), "o/r")).toBeNull();
+  expect(await probeLatest(mk(new Response("<html>")), "o/r")).toBeNull();
+  await expect(probeLatest(mk(new Response("", { status: 503 })), "o/r")).rejects.toThrow("503");
 });

@@ -34,6 +34,19 @@ export async function latestRelease(f: typeof fetch, repo: string, withSha = tru
   return rel;
 }
 
+// Schnelle Probe: latest.json, die der Release-Workflow an jeden Release hängt. Kommt über github.com (Weiterleitung
+// auf den Download), nicht über die API, zählt also nicht gegen deren Grenze von 60 Anfragen pro Stunde.
+// null: kein Release oder ein Release ohne latest.json (ältere Releases); dann bleibt es bei der vollen Prüfung.
+export type LatestProbe = { tag: string; sha: string };
+export async function probeLatest(f: typeof fetch, repo: string): Promise<LatestProbe | null> {
+  const r = await f("https://github.com/" + repo + "/releases/latest/download/latest.json", { headers: { "user-agent": "herdr-pocket" }, redirect: "follow" });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new UpdateError(502, "GitHub antwortet mit " + r.status);
+  const j = (await r.json().catch(() => null)) as any;
+  const tag = String(j?.tag || ""), sha = String(j?.sha || "");
+  return /^v\d+\.\d+\.\d+$/.test(tag) && /^[0-9a-f]{40}$/.test(sha) ? { tag, sha } : null;
+}
+
 const relOf = (x: any): Release => {
   const tag = String(x.tag_name || "");
   return { tag, sha: "", name: String(x.name || tag), notes: String(x.body || ""), url: String(x.html_url || ""), at: Date.parse(x.published_at || "") || 0 };

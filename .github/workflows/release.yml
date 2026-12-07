@@ -113,7 +113,12 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "$VER" -m "$VER" "$SHA"
           git push origin "$VER"
-          gh release create "$VER" --verify-tag --title "$VER" --generate-notes
+          # Erst als Entwurf mit latest.json, dann veröffentlichen: so hat der neueste Release die Datei immer schon.
+          # Die Apps lesen sie jede Minute über github.com (releases/latest/download/latest.json), ohne API-Grenze.
+          gh release create "$VER" --verify-tag --title "$VER" --generate-notes --draft
+          jq -n --arg tag "$VER" --arg sha "$SHA" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" '{tag: $tag, sha: $sha, at: $at}' > latest.json
+          gh release upload "$VER" latest.json
+          gh release edit "$VER" --draft=false --latest
       - name: Image-Tags
         if: steps.pruefen.outputs.weiter == 'ja'
         env:

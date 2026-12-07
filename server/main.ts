@@ -84,7 +84,7 @@ import { makeExport, readExport, applyImport, BackupError } from "./backup.ts";
 import { githubRepo } from "./update.ts";
 import { markStateFormat, STATE_FORMAT, stateFormat } from "./stateformat.ts";
 import { dropRollbackBackup, makeRollbackBackup, restoreRollbackBackup, rollbackInfo } from "./rollback.ts";
-import { checkReleaseImage, checkReleaseGit, channelFor, installReleaseGit, installReleaseImage, listReleases } from "./release.ts";
+import { checkReleaseImage, checkReleaseGit, channelFor, installReleaseGit, installReleaseImage, listReleases, probeLatest } from "./release.ts";
 import { appState, checkPrUpdate, canTestPrs, listPrs, switchPr, leavePr, guardReady, unitOf, markHealthy, takeRollback, readMarker, worktreeLock, viewState, isHealthy, aliveFromThisBoot, switchGate, HEALTHY_AFTER, PR_CHANGED, FOREIGN_PR, type AppState } from "./prtest.ts";
 import { dockerMode, checkImageUpdate, applyImageUpdate, restartAgents, syncBusy } from "./dockerops.ts";
 import { ctlRequest, ctlAvailable, ctlFailure } from "./ctlclient.ts";
@@ -312,6 +312,21 @@ async function runUpdateCheck() {
 }
 setTimeout(runUpdateCheck, 20_000);
 setInterval(runUpdateCheck, 30 * 60_000);
+// Jede Minute und beim Öffnen der App: nur latest.json des neuesten Releases ansehen (keine API-Anfrage). Volle Prüfung
+// nur, wenn dort ein anderer Release steht als bei der letzten Probe bzw. der letzten vollen Prüfung.
+let probeKey = "", probeAt = 0, probing = false;
+async function probeUpdate(minGapMs = 0) {
+  if (probing || updateBusy || DOCKER === "dev" || Date.now() - probeAt < minGapMs) return;
+  probing = true; probeAt = Date.now();
+  try {
+    const l = await probeLatest(fetch, await releaseRepo());
+    if (!l) return;
+    const key = l.tag + " " + l.sha, known = update?.release?.tag === l.tag;
+    // Jeder neue Stand löst genau eine volle Prüfung aus, auch wenn sie scheitert: kein Dauerfeuer auf die API
+    if (key !== probeKey) { probeKey = key; if (!known) await runUpdateCheck(); }
+  } catch {} finally { probing = false; }
+}
+setInterval(() => { void probeUpdate(); }, 60_000);
 // PR testen: Berechtigung (Schreibrecht des gh-Kontos auf POCKET_REPO, origin zeigt auf dieses Repo) eine Stunde
 // im Speicher; schreibende Endpunkte fragen frisch (fresh = true)
 let prPerm: { at: number; ok: boolean } | null = null;
@@ -1455,6 +1470,8 @@ async function route(req: Request, url: URL): Promise<Response> {
     }
   }
   if (req.method === "POST" && p === "/api/update/check") { await runUpdateCheck(); return json(updateView()); }
+  // App wieder im Vordergrund: kurz nachsehen (höchstens alle 30 s), das Ergebnis kommt über den WebSocket
+  if (req.method === "POST" && p === "/api/update/probe") { void probeUpdate(30_000); return json({ ok: true }); }
   if (req.method === "POST" && p === "/api/update/apply") {
     if (updateBusy) return fail(409, "Update läuft schon");
     if (DOCKER === "dev") return fail(409, "Entwicklungsmodus, Update über git im Quellordner");
