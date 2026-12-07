@@ -431,7 +431,7 @@ window.I18N_EN = {
 "Befehl an die Shell": "Command to the shell",
 "Befehl und Antwort in der Mitteilung zeigen": "Show command and reply in the notification",
 "Befehle": "Commands",
-"Bei Freigaben der Befehl mit Erlauben und Ablehnen direkt in der Mitteilung, bei „fertig“ der Anfang der Antwort. Aus: nur Projekt und Status.": "For approvals the command with Allow and Deny right in the notification, for “done” the start of the reply. Off: only project and status.",
+"Bei Freigaben der Befehl mit Erlauben und Ablehnen direkt in der Mitteilung, bei „fertig“ eine KI-Kurzfassung in einer Zeile (was gemacht wurde, offene Fragen). Aus: nur Projekt und Status.": "For approvals the command with Allow and Deny right in the notification, for “done” a one-line AI summary (what was done, open questions). Off: only project and status.",
 "Bei deinen Seiten anmelden": "Sign in to your sites",
 "Bei diesem Agent lässt sich kein Modell wählen": "This agent has no model choice",
 "Beim Einschalten lädt die App Chrome herunter (etwa 1,1 GB, auf der Platte rund 4,5 GB) und verbindet ihn mit den Agents": "Turning it on downloads Chrome (about 1.1 GB, about 4.5 GB on disk) and connects it to the agents",
