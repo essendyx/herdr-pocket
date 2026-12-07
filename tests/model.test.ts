@@ -70,7 +70,7 @@ test("Art des Agents kommt aus pane.agent (claude, codex, opencode)", () => {
 test("Selbst nach Fragen sehen: hochgescrolltes Werkzeug oder Codex ohne Sitzung (Hook-Frage beim Start)", async () => {
   const { lookForQuestion } = await import("../server/model.ts");
   expect(lookForQuestion({ status: "idle", kind: "codex", sessionId: null } as any, false)).toBe(true);
-  expect(lookForQuestion({ status: "idle", kind: "codex", sessionId: "s1" } as any, false)).toBe(false);
+  expect(lookForQuestion({ status: "idle", kind: "codex", sessionId: "s1" } as any, false)).toBe(true);
   expect(lookForQuestion({ status: "done", kind: "claude", sessionId: null } as any, false)).toBe(false);
   expect(lookForQuestion({ status: "done", kind: "claude", sessionId: "s1" } as any, true)).toBe(true);
   expect(lookForQuestion({ status: "blocked", kind: "codex", sessionId: null } as any, false)).toBe(false);

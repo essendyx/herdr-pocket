@@ -47,11 +47,13 @@ test("opencode beantworten: vom markierten Knopf nach rechts zählen, dann Enter
   expect(calls.at(-1).p.keys).toEqual(["enter"]);
 });
 
-test("Codex beantworten: Ziffer", async () => {
+test("Codex beantworten: Pfeiltasten vom Zeiger aus, dann Enter", async () => {
   const { calls, fn } = fake(cxApprove, "");
   const a = new Actions(fn as any, snap);
   await a.answer("w1:p1", parseDialog(cxApprove)!.hash, 1);
-  expect(calls.at(-1)).toEqual({ m: "pane.send_keys", p: { pane_id: "w1:p1", keys: ["1"] } });
+  expect(calls.at(-1)).toEqual({ m: "pane.send_keys", p: { pane_id: "w1:p1", keys: ["enter"] } });
+  await a.answer("w1:p1", parseDialog(cxApprove)!.hash, 3);
+  expect(calls.at(-1)).toEqual({ m: "pane.send_keys", p: { pane_id: "w1:p1", keys: ["down", "down", "enter"] } });
 });
 
 test("Fortsetzen: jeder Agent mit eigener Schreibweise", () => {
@@ -82,13 +84,13 @@ test("Codex-Frage unter einem Plan mit eigener Liste: umgebrochene Beschreibung"
   expect(d.tabs!.length).toBe(3);
 });
 
-test("Codex-Frage beantworten: Ziffer; eigener Text über Pfeile, Tab, tippen, Enter", async () => {
+test("Codex-Frage beantworten: Pfeile und Enter; eigener Text über Pfeile, Tab, tippen, Enter", async () => {
   const { calls, fn } = fake(cxQ1, "");
   const a = new Actions(fn as any, snap);
   (a as any).waitMs = 0;
   const h = parseDialog(cxQ1)!.hash;
   await a.answer("w1:p1", h, 2);
-  expect(calls.at(-1)).toEqual({ m: "pane.send_keys", p: { pane_id: "w1:p1", keys: ["2"] } });
+  expect(calls.at(-1)).toEqual({ m: "pane.send_keys", p: { pane_id: "w1:p1", keys: ["down", "enter"] } });
   await a.answerText("w1:p1", h, "Türkis");
   expect(calls.at(-2)).toEqual({ m: "pane.send_keys", p: { pane_id: "w1:p1", keys: ["down", "down", "down", "tab"] } });
   expect(calls.at(-1)).toEqual({ m: "pane.send_input", p: { pane_id: "w1:p1", text: "Türkis", keys: ["enter"] } });

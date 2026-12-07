@@ -234,8 +234,14 @@ export class Actions {
         await this.callFn("pane.send_keys", { pane_id: pane, keys: [...Array(steps).fill("right"), "enter"] });
         return;
       }
-      if (d.kind === "trust") {
-        // Keine Nummern: vom Cursor mit Pfeiltasten zur Option, dann bestätigen
+      if (d.input) {
+        // Codex-Textfeld: die einzige Knopf-Option ist "Leer lassen", also nur Enter
+        if (option !== 2 || d.options.length < 2) throw new ActionError(400, "Antwort bitte ins Eingabefeld schreiben");
+        await this.callFn("pane.send_keys", { pane_id: pane, keys: ["enter"] });
+        return;
+      }
+      if (d.kind === "trust" || d.nav === "list") {
+        // Keine Nummern (Claude-Vertrauen) bzw. Codex: vom Cursor mit Pfeiltasten zur Option, dann bestätigen
         const diff = option - (d.cursor || 1);
         const moves = Array(Math.abs(diff)).fill(diff > 0 ? "down" : "up");
         await this.callFn("pane.send_keys", { pane_id: pane, keys: [...moves, "enter"] });
@@ -249,7 +255,7 @@ export class Actions {
   async autoTrust(pane: string): Promise<boolean> {
     const d = parseDialog(await this.screen(pane));
     if (!d || d.kind !== "trust") return false;
-    const yes = d.options.findIndex(o => /^Yes, I trust this folder$/.test(o)) + 1;
+    const yes = d.options.findIndex(o => /^(Yes, I trust this folder|Trust and continue)$/.test(o)) + 1;
     if (!yes) return false;
     await this.answer(pane, d.hash, yes);
     return true;
@@ -276,6 +282,11 @@ export class Actions {
       const t = String(text || "").replace(/\s*\n\s*/g, " ").trim();
       if (!t) throw new ActionError(400, "Text fehlt");
       await this.unscroll(pane, d);
+      if (d.input) {
+        // Codex-Textfeld: tippen und abschicken
+        await this.callFn("pane.send_input", { pane_id: pane, text: t, keys: ["enter"] });
+        return;
+      }
       if (d.notes) {
         // Codex: Cursor auf "None of the above", Tab öffnet das Notizfeld, tippen, Enter schickt ab
         const diff = d.freeText - (d.cursor || 1);

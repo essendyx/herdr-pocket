@@ -1,0 +1,39 @@
+     /tmp/claude-1000/s/700043978864/scratchpad/cxe2e
+
+/mcp
+
+🔌  MCP Tools
+
+  • codex_apps: connected (379 tools)
+  • codex_tui: connected (13 tools)
+  • cxtest: connected (3 tools)
+
+  Use /mcp verbose for tools and resources.
+
+
+› Test: rufe das MCP-Werkzeug cxtest.loeschen mit name=probe auf. Sonst nichts.
+
+
+• Ich rufe das angegebene Werkzeug auf.
+    ▸ Called cxtest.loeschen
+
+  Worked for 13s • 16:48
+
+
+› Test: rufe das MCP-Werkzeug cxtest.formular auf. Sonst nichts.
+
+
+• Ich rufe das Formularwerkzeug auf.
+
+    ▸ Calling cxtest.formular
+
+
+  Field 4/5
+  Server: cxtest
+
+  Bitte Testdaten eingeben
+
+  Newsletter
+    1. True
+  › 2. False
+  enter to submit answer | ←/→ to navigate fields | f6 to decline | esc to cancel

@@ -11,7 +11,10 @@ export type Dialog = { hash: string; kind: "permission" | "question" | "trust"; 
   // behind: Claude hat die Ansicht hochgescrollt ("Waiting for your answer (ctrl+End) ↓"), die erste Taste würde nur zurückscrollen
   behind?: boolean;
   // nav "row": Optionen nebeneinander (opencode), Auswahl mit links/rechts ab cursor (läuft im Kreis), dann Enter
-  nav?: "row";
+  // "list": Codex, vom Zeiger › aus mit Pfeiltasten zur Option, dann Enter (Ziffern wirken je nach Fenster unterschiedlich)
+  nav?: "row" | "list";
+  // input: Codex-Formularfeld ohne Auswahl, die Antwort wird getippt (Option freeText ist nur Platzhalter)
+  input?: boolean;
   // notes: Codex-Frage (request_user_input), eigener Text geht als Notiz an die Option freeText (Pfeile, Tab, tippen, Enter)
   notes?: boolean };
 
@@ -95,7 +98,7 @@ export function parseDialog(screen: string): Dialog | null {
     let top0 = first - 1;
     while (top0 >= 0 && !RULE.test(lines[top0])) top0--;
     const above = lines.slice(top0 + 1, first);
-    if (!above.some(l => REVIEW.test(l)) || !above.some(l => TABS.test(l))) return null;
+    if (!above.some(l => REVIEW.test(l)) || !above.some(l => TABS.test(l))) return parseCodexDialog(lines) ?? parseOpencodeDialog(lines);
     review = true;
     footerAt = lines.length;
   }
@@ -124,7 +127,7 @@ export function parseDialog(screen: string): Dialog | null {
       else options[k] += " " + l.trim();
     }
   }
-  if (options.length < 2) return null;
+  if (options.length < 2) return parseCodexDialog(lines) ?? parseOpencodeDialog(lines);
   // Mehrfachauswahl: "[ ] Rot" / "[✔] Gruen"; der Zustand gehört nicht in den Hash, damit Umschalten keinen neuen Dialog macht
   const boxed = options.map(o => o.match(BOX));
   const multi = kind === "question" && boxed.filter(Boolean).length >= 2;
@@ -301,41 +304,72 @@ export function parseWelcome(screen: string): Welcome | null {
 }
 
 // ---------- Codex und opencode ----------
-// Codex: nummerierte Optionen mit "›" als Zeiger, Fußzeile "Press enter to confirm or esc to cancel" bzw.
-// "enter confirm · esc skip". Ziffern wählen direkt. Kürzel wie "(y)" am Ende fallen weg.
-const CX_OPT = /^\s*(?:›\s*)?(\d+)\.\s+(.*\S)\s*$/;
-const CX_FOOT = /(press enter to confirm|esc to cancel|enter (?:confirm|continue)\b.*esc)/i;
+// Codex: nummerierte Optionen mit "›" als Zeiger, rechts daneben oft eine Beschreibung (zwei Leerzeichen Abstand).
+// Fußzeilen: "Press enter to confirm or esc to cancel" (Freigaben), "enter select · esc back" (Plan umsetzen, /permissions),
+// "enter continue · esc back" (Ordner-Vertrauen), "enter to submit | esc to cancel" (MCP-Werkzeug, MCP-Bestätigung).
+// Beantwortet wird immer mit Pfeiltasten und Enter: Ziffern wählen manchmal direkt, manchmal bewegen sie nur den Zeiger.
+const CX_OPT = /^(\s*(?:›\s*)?)(\d+)\.\s+(.*?)(?:\s{2,}(\S.*?))?\s*$/;
+const CX_FOOT = /(press enter to confirm|esc to cancel|enter (?:confirm|continue|select)\b.*esc|enter to submit\b)/i;
+const CX_KEY = /\s*\((?:[a-z]|esc)\)$/i;
+const CX_PERM = /^(Would you like to|Allow the .+ to run tool|Approve app tool call)/i;
 export function parseCodexDialog(lines: string[]): Dialog | null {
   let foot = -1;
   for (let i = lines.length - 1; i >= 0 && i >= lines.length - 12; i--) if (CX_FOOT.test(lines[i])) { foot = i; break; }
   if (foot < 0) return null;
   let first = -1;
-  for (let i = foot - 1; i >= 0; i--) { const m = lines[i].match(CX_OPT); if (m && m[1] === "1") { first = i; break; } }
+  for (let i = foot - 1; i >= 0 && i >= foot - 40; i--) { const m = lines[i].match(CX_OPT); if (m && m[2] === "1") { first = i; break; } }
   if (first < 0) return null;
-  const options: string[] = [];
+  const options: string[] = [], descs: string[] = [];
   let cursor = 1;
   for (let i = first; i < foot; i++) {
     const m = lines[i].match(CX_OPT);
-    if (m && Number(m[1]) === options.length + 1) { options.push(m[2].replace(/\s*\((?:y|n|p|a|esc)\)$/i, "")); if (/^\s*›/.test(lines[i])) cursor = options.length; }
-    else if (lines[i].trim() && options.length) options[options.length - 1] += " " + lines[i].trim();
+    if (m && Number(m[2]) === options.length + 1) {
+      options.push(m[3].replace(CX_KEY, "")); descs.push((m[4] || "").replace(CX_KEY, ""));
+      if (m[1].includes("›")) cursor = options.length;
+    } else if (lines[i].trim() && options.length) {
+      const k = options.length - 1;
+      // Umbruch: eingerückt unter der Beschreibung gehört er zur Beschreibung, sonst zur Option
+      if (descs[k]) descs[k] += " " + lines[i].trim(); else options[k] += " " + lines[i].trim();
+    }
   }
   if (options.length < 2) return null;
   // Block darüber bis zur ersten Leerzeilen-Lücke von zwei Zeilen oder höchstens 12 Zeilen
   const block: string[] = [];
+  let top = first;
   for (let i = first - 1, gap = 0; i >= 0 && block.length < 12; i--) {
     const t = lines[i].trim();
     if (!t) { if (++gap >= 2 && block.length) break; continue; }
     gap = 0;
-    if (/^[•›]\s/.test(t) || /^[╭╰│]/.test(t)) break;
-    block.unshift(t);
+    if (/^[•›▸■✔✗]\s/.test(t) || /^[╭╰│]/.test(t)) break;
+    block.unshift(t); top = i;
   }
-  const perm = block.some(l => /^Would you like to/i.test(l) || /^\$ /.test(l));
-  const qi = block.findIndex(l => /\?$/.test(l));
-  const question = qi >= 0 ? block[qi] : block[0] || "";
-  const detail = block.filter(l => l !== question).join("\n");
+  // "Field 1/1" (MCP) ist nur Zählerei
+  const body = block.filter(l => !/^Field \d+\/\d+\b/.test(l));
+  // Ordner-Vertrauen beim ersten Start in einem Ordner
+  const yes = options.findIndex(o => /^Trust and continue$/.test(o));
+  if (yes >= 0) {
+    const detail = body.find(l => l.startsWith("/")) || "";
+    const hash = createHash("sha256").update(["codex-trust", detail, options.join("|")].join("\n")).digest("hex").slice(0, 16);
+    return { hash, kind: "trust", title: "Codex", question: "Diesem Ordner vertrauen?", detail, options, descs, freeText: null, cursor, nav: "list" };
+  }
+  const found = body.findIndex(l => CX_PERM.test(l) || /\?$/.test(l));
+  const qi = found >= 0 ? found : 0;
+  const question = body[qi] || "";
+  let detail = body.filter((l, k) => k !== qi).join("\n");
+  const perm = CX_PERM.test(question) || body.some(l => /^\$ /.test(l));
+  // Dateiänderung: der Diff steht darüber als eigener Block "• Edited datei (+1 -1)"
+  if (/make the following edits/i.test(question)) {
+    let e = -1;
+    for (let i = top - 1; i >= 0 && i >= top - 60; i--) { if (/^•\s+(Edited|Added|Deleted|Updated|Created|Moved)\b/.test(lines[i].trim())) { e = i; break; } if (/^[•›]\s/.test(lines[i].trim())) break; }
+    if (e >= 0) {
+      const diff = lines.slice(e, top).map(l => l.replace(/\s+$/, "")).filter(l => l.trim() && !/^\s*\+ Show details$/.test(l));
+      const ind = Math.min(...diff.slice(1).map(l => l.match(/^\s*/)![0].length), 99);
+      detail = [diff[0].trim().replace(/^•\s+/, ""), ...diff.slice(1).map(l => l.slice(ind === 99 ? 0 : ind))].join("\n") + (detail ? "\n" + detail : "");
+    }
+  }
   const kind: Dialog["kind"] = perm ? "permission" : "question";
-  const hash = createHash("sha256").update(["codex", kind, question, detail, options.join("|")].join("\n")).digest("hex").slice(0, 16);
-  return { hash, kind, title: perm ? "Codex" : "", question, detail, options, descs: options.map(() => ""), freeText: null, cursor };
+  const hash = createHash("sha256").update(["codex", kind, question, detail, options.join("|"), descs.join("|")].join("\n")).digest("hex").slice(0, 16);
+  return { hash, kind, title: "Codex", question, detail, options, descs, freeText: null, cursor, nav: "list" };
 }
 
 // Codex-Frage (request_user_input), z. B. im Plan-Modus:
@@ -345,21 +379,34 @@ export function parseCodexDialog(lines: string[]): Dialog | null {
 //     2. Green               Choose green ...           (lange Beschreibungen brechen eingerückt um)
 //     3. None of the above   Optionally, add details in notes (tab)
 //   tab to add notes | enter to submit answer | ←/→ to navigate questions | esc to interrupt
-// Ziffern wählen und schicken ab (bei mehreren Fragen weiter zur nächsten). Bei offener Notiz steht zwischen zwei
-// Linien das Notizfeld, Fußzeile dann "tab or esc to clear notes | enter to submit all".
+// Bei offener Notiz steht zwischen zwei Linien das Notizfeld, Fußzeile dann "tab or esc to clear notes | enter to submit all".
+// Gleich aufgebaut sind Formulare eines MCP-Servers (elicitation), ein Feld nach dem anderen:
+//   Field 3/5 (1 required unanswered)
+//   Server: cxtest
+//   Bitte Testdaten eingeben          (Nachricht des Servers)
+//   Name                              (Feld, darunter evtl. Beschreibung)
+//   ─────────
+//   › Type your answer                (Textfeld; Auswahlfelder und Ja/Nein haben stattdessen Optionen)
+//   ─────────
+//   enter to submit answer | ^p / ^n change field | f6 to decline | esc to cancel
 const CXQ_FOOT = /\benter to submit (?:answer|all)\b/;
-const CXQ_HEAD = /^\s*Question (\d+)\/(\d+)\b/;
+const CXQ_HEAD = /^\s*(Question|Field) (\d+)\/(\d+)\b/;
 const CXQ_OPT = /^(\s*(?:›\s*)?)(\d+)\.\s+(.*?)(?:\s{2,}(\S.*?))?\s*$/;
 export function parseCodexQuestion(lines: string[]): Dialog | null {
   let foot = -1;
   for (let i = lines.length - 1; i >= 0 && i >= lines.length - 8; i--) if (CXQ_FOOT.test(lines[i])) { foot = i; break; }
   if (foot < 0) return null;
+  let head = -1;
+  for (let i = foot - 1; i >= 0 && i >= foot - 50; i--) if (CXQ_HEAD.test(lines[i])) { head = i; break; }
   let first = -1;
-  for (let i = foot - 1; i >= 0 && i >= foot - 40; i--) { const m = lines[i].match(CXQ_OPT); if (m && m[2] === "1") { first = i; break; } }
-  if (first < 0) return null;
+  for (let i = foot - 1; i > head && i >= foot - 40; i--) { const m = lines[i].match(CXQ_OPT); if (m && m[2] === "1") { first = i; break; } }
+  // Textfeld: zwischen zwei Linien eine Zeile mit "›", darüber keine Optionen
+  let box = -1;
+  if (first < 0 && head >= 0) for (let i = head + 1; i < foot; i++) if (RULE.test(lines[i]) && /^\s*›/.test(lines[i + 1] || "") && RULE.test(lines[i + 2] || "")) { box = i; break; }
+  if (first < 0 && box < 0) return null;
   const options: string[] = [], descs: string[] = [];
   let cursor = 1;
-  for (let i = first; i < foot; i++) {
+  if (first >= 0) for (let i = first; i < foot; i++) {
     const l = lines[i];
     if (RULE.test(l)) break;
     const m = l.match(CXQ_OPT);
@@ -371,21 +418,40 @@ export function parseCodexQuestion(lines: string[]): Dialog | null {
       descs[k] = (descs[k] ? descs[k] + " " : "") + l.trim();
     }
   }
-  if (options.length < 2) return null;
-  // Kopf "Question 1/2" und darunter die (evtl. umgebrochene) Frage
-  let head = -1;
-  for (let i = first - 1; i >= 0 && i >= first - 12; i--) if (CXQ_HEAD.test(lines[i])) { head = i; break; }
-  let question = "", step: number | undefined, tabs: Dialog["tabs"];
+  if (first >= 0 && options.length < 2) return null;
+  const end = first >= 0 ? first : box;
+  const field = head >= 0 && lines[head].match(CXQ_HEAD)![1] === "Field";
+  let question = "", title = "Codex", step: number | undefined, tabs: Dialog["tabs"];
   if (head >= 0) {
-    question = lines.slice(head + 1, first).map(l => l.trim()).filter(Boolean).join(" ");
-    const [, n, m] = lines[head].match(CXQ_HEAD)!;
+    let text = lines.slice(head + 1, end).map(l => l.trim()).filter(Boolean);
+    if (field) {
+      // MCP-Formular: Servername als Titel, Nachricht des Servers und Feldname als Frage
+      const srv = text.find(l => /^Server: /.test(l));
+      if (srv) title = "MCP " + srv.replace(/^Server:\s*/, "");
+      text = text.filter(l => l !== srv);
+    }
+    question = text.join(field ? " · " : " ");
+    const [, , n, m] = lines[head].match(CXQ_HEAD)!;
     if (Number(m) > 1) { step = Number(n) - 1; tabs = Array.from({ length: Number(m) }, (_, k) => ({ label: String(k + 1), done: k < step! })); }
   } else {
     for (let i = first - 1; i >= 0 && i >= first - 4; i--) { const t = lines[i].trim(); if (!t) { if (question) break; continue; } if (/^[•›]\s/.test(t)) break; question = question ? t + " " + question : t; }
   }
-  const fi = options.findIndex(o => /^None of the above$/i.test(o));
-  const hash = createHash("sha256").update(["codex-q", head >= 0 ? lines[head].replace(/\(.*$/, "").trim() : "", question, options.join("|"), descs.join("|")].join("\n")).digest("hex").slice(0, 16);
-  const d: Dialog = { hash, kind: "question", title: "Codex", question, detail: "", options, descs, freeText: fi >= 0 ? fi + 1 : null, cursor, notes: true };
+  const headKey = head >= 0 ? lines[head].replace(/\(.*$/, "").trim() : "";
+  if (box >= 0) {
+    // Textfeld: Antwort wird getippt; optionale Felder lassen sich leer abschicken
+    const hint = lines[box + 1].trim().replace(/^›\s*/, "");
+    const optional = /\(optional\)$/.test(hint);
+    const place = hint.replace(/\s*\(optional\)$/, "");
+    const opts = ["Eigene Antwort", ...(optional ? ["Leer lassen"] : [])];
+    const hash = createHash("sha256").update(["codex-field", headKey, question, place].join("\n")).digest("hex").slice(0, 16);
+    const d: Dialog = { hash, kind: "question", title: place && place !== "Type your answer" ? title + " · " + place : title, question, detail: "", options: opts, descs: opts.map(() => ""), freeText: 1, cursor: 1, nav: "list", input: true };
+    if (tabs) { d.tabs = tabs; d.step = step; }
+    return d;
+  }
+  const fi = field ? -1 : options.findIndex(o => /^None of the above$/i.test(o));
+  const hash = createHash("sha256").update(["codex-q", headKey, question, options.join("|"), descs.join("|")].join("\n")).digest("hex").slice(0, 16);
+  const d: Dialog = { hash, kind: "question", title, question, detail: "", options, descs, freeText: fi >= 0 ? fi + 1 : null, cursor, nav: "list" };
+  if (fi >= 0) d.notes = true;
   if (tabs) { d.tabs = tabs; d.step = step; }
   return d;
 }
