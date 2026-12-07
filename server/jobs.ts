@@ -193,15 +193,20 @@ export async function optimizePrompt(spawn: Spawn, j: { name?: string; prompt?: 
   const to = [j.telegram ? "Telegram" : "", j.email ? "E-Mail an " + j.email : ""].filter(Boolean).join(" und ") || "nur Push-Nachricht in der App";
   const user = kind === "agent" ? "Ordner des Agenten: " + (j.cwd || "(unbekannt)") + "\n\nNachricht, die du überarbeiten sollst:\n<<<\n" + prompt + "\n>>>" : "Name des Auftrags: " + (j.name || "(ohne Namen)") + "\nOrdner: " + (j.cwd || "(unbekannt)") + "\nErgebnis geht automatisch per: " + to +
     "\n\nAufgabe, die du überarbeiten sollst:\n<<<\n" + prompt + "\n>>>";
-  let cwd = "/tmp"; try { if (j.cwd && statSync(j.cwd).isDirectory()) cwd = j.cwd; } catch {}
+  return askText(spawn, kind === "agent" ? OPTIMIZE_AGENT_SYSTEM : OPTIMIZE_SYSTEM, user, model, j.cwd, ask);
+}
+// Ein Text von der Hintergrund-KI ohne Werkzeuge: claude -p oder ask (anderer Anbieter). Auch für Fehlerberichte (chatreport.ts).
+export async function askText(spawn: Spawn, system: string, user: string, model = "opus", dir?: string, ask?: AskFn): Promise<string> {
+  if (!ask && !JOB_MODELS.includes(model)) throw new JobError(400, "Unbekanntes Modell");
+  let cwd = "/tmp"; try { if (dir && statSync(dir).isDirectory()) cwd = dir; } catch {}
   if (ask) {
-    const t = (await ask({ system: kind === "agent" ? OPTIMIZE_AGENT_SYSTEM : OPTIMIZE_SYSTEM, user, model: model || undefined, cwd, timeoutMs: 180_000 }).catch(e => { throw new JobError(502, String(e?.message || e)); }))
+    const t = (await ask({ system, user, model: model || undefined, cwd, timeoutMs: 180_000 }).catch(e => { throw new JobError(502, String(e?.message || e)); }))
       .trim().replace(/^```\w*\n([\s\S]*?)\n```$/, "$1").trim();
     if (!t) throw new JobError(502, "Optimieren ging nicht");
     return t;
   }
   const r = await spawn(["claude", "-p", "--model", model, "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config",
-    "--system-prompt", kind === "agent" ? OPTIMIZE_AGENT_SYSTEM : OPTIMIZE_SYSTEM, "--output-format", "json", "--", user], cwd, 180_000);
+    "--system-prompt", system, "--output-format", "json", "--", user], cwd, 180_000);
   const res = parseResult(r.out);
   const text = res.text.trim().replace(/^```\w*\n([\s\S]*?)\n```$/, "$1").trim();
   if (r.code !== 0 || !res.ok || !text) throw new JobError(502, (r.err || res.text || "").trim().slice(0, 300) || "Optimieren ging nicht");

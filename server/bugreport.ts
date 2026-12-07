@@ -17,32 +17,37 @@ const ESC = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // Schlüssel, Tokens, Adressen und persönliche Pfade durch Platzhalter ersetzen.
 // hosts: weitere Hostnamen (Adresse der App, Vorschau-Host, Cloudflare-Team-Domain), names: Ordnernamen der Projekte
 export type RedactCtx = { home?: string; user?: string; host?: string; hosts?: string[]; names?: string[] };
-export function redact(t: string, ctx: RedactCtx = {}): string {
-  let s = t;
-  const rules: [RegExp, string][] = [
-    [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "<privater-schlüssel>"],
-    [/\bsk-ant-[\w-]{10,}/g, "<schlüssel>"],
-    [/\bsk-[A-Za-z0-9_-]{20,}/g, "<schlüssel>"],
-    [/\bgsk_[A-Za-z0-9]{10,}/g, "<schlüssel>"],
-    [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g, "<schlüssel>"],
-    [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, "<schlüssel>"],
-    [/\bxox[abposr]-[A-Za-z0-9-]{10,}/g, "<schlüssel>"],
-    [/\bAKIA[0-9A-Z]{16}\b/g, "<schlüssel>"],
-    [/\bAIza[0-9A-Za-z_-]{30,}/g, "<schlüssel>"],
+// Geheimnisse: Schlüssel, Tokens, Passwörter, Zugangsdaten in Adressen. Gilt für jede Meldung, auch im privaten Repo.
+const SECRET_RULES: [RegExp, string][] = [
+  [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "<privater-schlüssel>"],
+  [/\bsk-ant-[\w-]{10,}/g, "<schlüssel>"],
+  [/\bsk-[A-Za-z0-9_-]{20,}/g, "<schlüssel>"],
+  [/\bgsk_[A-Za-z0-9]{10,}/g, "<schlüssel>"],
+  [/\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}/g, "<schlüssel>"],
+  [/\bgithub_pat_[A-Za-z0-9_]{20,}/g, "<schlüssel>"],
+  [/\bxox[abposr]-[A-Za-z0-9-]{10,}/g, "<schlüssel>"],
+  [/\bAKIA[0-9A-Z]{16}\b/g, "<schlüssel>"],
+  [/\bAIza[0-9A-Za-z_-]{30,}/g, "<schlüssel>"],
     // Telegram-Bot-Token auch mitten in Adressen (…/bot123456:AA…/sendMessage), daher kein \b davor
-    [/(?<!\d)\d{6,12}:[A-Za-z0-9_-]{30,}/g, "<telegram-token>"],
-    [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, "<jwt>"],
-    [/\b(Bearer|Basic|token)\s+[A-Za-z0-9._~+/=-]{16,}/gi, "$1 <geheim>"],
+  [/(?<!\d)\d{6,12}:[A-Za-z0-9_-]{30,}/g, "<telegram-token>"],
+  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, "<jwt>"],
+  [/\b(Bearer|Basic|token)\s+[A-Za-z0-9._~+/=-]{16,}/gi, "$1 <geheim>"],
     // Variablen wie CLOUDFLARE_API_TOKEN=… oder DB_PASSWORD=…: \b greift nach "_" nicht, daher eigene Regel
-    [/\b((?:[A-Za-z0-9]+_)+(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD)(?:_[A-Za-z0-9]+)*["']?\s*[:=]\s*["']?)[^\s"',;]{4,}/gi, "$1<geheim>"],
-    [/\b((?:api[_-]?key|secret|token|password|passwort|pwd|auth)["']?\s*[:=]\s*["']?)[^\s"',;]{6,}/gi, "$1<geheim>"],
-    [/(https?:\/\/)[^\s/:@]+:[^\s/@]+@/g, "$1<zugang>@"],
-    [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "<e-mail>"],
-    [/\b(?!127\.0\.0\.1\b)(?:\d{1,3}\.){3}\d{1,3}\b/g, "<ip>"],
-    [/\b(?:[0-9a-f]{1,4}:){4,7}[0-9a-f]{1,4}\b/gi, "<ip>"],
-    [/\b[0-9a-f]{41,}\b/gi, "<hex>"],   // 40 Zeichen bleiben: Commit-Kennungen
-  ];
-  for (const [re, rep] of rules) s = s.replace(re, rep);
+  [/\b((?:[A-Za-z0-9]+_)+(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|PWD)(?:_[A-Za-z0-9]+)*["']?\s*[:=]\s*["']?)[^\s"',;]{4,}/gi, "$1<geheim>"],
+  [/\b((?:api[_-]?key|secret|token|password|passwort|pwd|auth)["']?\s*[:=]\s*["']?)[^\s"',;]{6,}/gi, "$1<geheim>"],
+  [/(https?:\/\/)[^\s/:@]+:[^\s/@]+@/g, "$1<zugang>@"],
+];
+export const redactSecrets = (t: string): string => SECRET_RULES.reduce((s, [re, rep]) => s.replace(re, rep), String(t));
+// Persönliches für öffentliche Meldungen: Adressen, IPs, lange Kennungen
+const PERSONAL_RULES: [RegExp, string][] = [
+  [/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, "<e-mail>"],
+  [/\b(?!127\.0\.0\.1\b)(?:\d{1,3}\.){3}\d{1,3}\b/g, "<ip>"],
+  [/\b(?:[0-9a-f]{1,4}:){4,7}[0-9a-f]{1,4}\b/gi, "<ip>"],
+  [/\b[0-9a-f]{41,}\b/gi, "<hex>"],   // 40 Zeichen bleiben: Commit-Kennungen
+];
+export function redact(t: string, ctx: RedactCtx = {}): string {
+  let s = redactSecrets(t);
+  for (const [re, rep] of PERSONAL_RULES) s = s.replace(re, rep);
   if (ctx.home && ctx.home.length > 1) s = s.replace(new RegExp(ESC(ctx.home), "g"), "~");
   s = s.replace(/\/home\/[^/\s]+/g, "/home/<user>").replace(/\/Users\/[^/\s]+/g, "/Users/<user>");
   if (ctx.user && ctx.user.length > 2) s = s.replace(new RegExp("\\b" + ESC(ctx.user) + "\\b", "gi"), "<user>");
