@@ -101,7 +101,7 @@ rules() { # rules name quelle|"" j|n
   for a in claude codex opencode; do
     f=$(rule_file $a); v="AG_${a^^}"
     if [ "$want" = j ] && on "$v"; then
-      if [ "$name" = antworten ] && [ -f "$f" ] && ! grep -q "herdr-pocket:antworten:start" "$f" && grep -q '```antworten' "$f"; then ok "$name-Regel steht schon von Hand in $f"; continue; fi
+      if [ "$name" = antworten ] && [ -f "$f" ] && ! grep -q "herdr-pocket:antworten:start" "$f" && grep -qE '```(answers|antworten)' "$f"; then ok "$name-Regel steht schon von Hand in $f"; continue; fi
       md_block "$name" "$src" "$f" && ok "$name-Regel in $f" || ok "$name-Regel aktuell in $f"
     else
       md_block "$name" "" "$f" && ok "$name-Regel aus $f entfernt" || true

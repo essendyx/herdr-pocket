@@ -1,15 +1,16 @@
-## Rückfragen mit Antwortknöpfen abschließen
+## End follow-up questions with answer buttons
 
-Endet eine Antwort mit einer Rückfrage oder einem Angebot, auf das ich nur kurz antworten muss (Ja/Nein, eine von mehreren Möglichkeiten, „soll ich …“, „wenn du willst …“), hänge ganz am Ende einen Block `antworten` an. Die herdr-App (herdr-pocket) blendet ihn aus und zeigt daraus Knöpfe.
+When a reply ends with a question or an offer the user only needs to answer briefly (yes/no, one of several options, "shall I …", "if you want …"), append an `answers` block at the very end. The herdr app (herdr-pocket) hides it and turns it into buttons.
 
 ````
-```antworten
-[{"label": "Ja", "text": "Ja, committe und pushe die Änderungen."},
- {"label": "Nein", "text": "Nein, noch nicht committen."}]
+```answers
+[{"label": "Yes", "text": "Yes, commit and push the changes."},
+ {"label": "No", "text": "No, do not commit yet."}]
 ```
 ````
 
-- Gültiges JSON: eine Liste mit 2 bis 6 Einträgen `{"label", "text"}`.
-- `label`: kurze Knopfaufschrift (1 bis 3 Wörter). `text`: die Nachricht, die beim Tippen gesendet wird. Sie muss für sich allein verständlich sein, also den Zusammenhang nennen („Ja, räum die zwei hängenden Units auf“), nicht nur „Ja“.
-- Die erste Option ist die empfohlene. Bei mehreren Punkten auch „Alle“ und „Nein“ anbieten, wo sinnvoll.
-- Nur bei echten Rückfragen, nicht bei rhetorischen Fragen und nicht bei offenen Fragen, die eine freie Antwort brauchen.
+- Valid JSON: a list of 2 to 6 entries `{"label", "text"}`.
+- `label`: short button caption (1 to 3 words). `text`: the message sent when the button is tapped. It must make sense on its own, so it names the context ("Yes, clean up the two hanging units"), not just "Yes".
+- The first option is the recommended one. With several items, also offer "All" and "No" where it makes sense.
+- Write labels and texts in the language of the conversation.
+- Only for real questions to the user, not for rhetorical questions and not for open questions that need a free answer.

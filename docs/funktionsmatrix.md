@@ -13,7 +13,7 @@ Zeichen: ✓ geht, ◐ teilweise, ✗ geht nicht, n/a ergibt keinen Sinn.
 | Liste, Status, Wartet/Fertig | ✓ | ✓ | ✓ | herdr-Integration je Agent |
 | Freigaben und Fragen beantworten | ✓ | ✓ | ✓ | Bildschirm-Erkennung je Agent: Codex mit Ziffern, opencode mit der Knopfzeile (markierter Knopf aus den Farben) |
 | Chatverlauf (Text, Werkzeuge, Diffs, Plan) | ✓ | ✓ | ✓ | Claude: `~/.claude/projects/*.jsonl`; Codex: `~/.codex/sessions/**/rollout-*.jsonl`; opencode: `~/.local/share/opencode/opencode.db`. Sitzung meldet die herdr-Integration |
-| Antwortknöpfe (`antworten`-Block) | ✓ | ✓ | ✓ | Regel in der globalen Datei jedes Agents (`CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.config/opencode/AGENTS.md`) |
+| Antwortknöpfe (`answers`-Block, früher `antworten`) | ✓ | ✓ | ✓ | Regel in der globalen Datei jedes Agents (`CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.config/opencode/AGENTS.md`) |
 | `!`-Befehle senden und im Chat sehen | ✓ | ✗ | ✗ | Chatverlauf |
 | Vorlesen | ✓ | ✓ | ✓ | Chatverlauf |
 | Live-Gespräch | ✓ | ✓ | ✓ | über die Hintergrund-KI: `claude -p`, `codex exec` oder eigene API (gestreamt) |

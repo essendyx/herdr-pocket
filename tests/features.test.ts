@@ -45,7 +45,7 @@ test("Antwortknöpfe: Block in jede Agent-Datei setzen und spurlos entfernen, vo
   expect(answersState(h, all).state).toBe("aus");
   setAnswers(h, all, true, rule);
   expect(answersState(h, all)).toEqual({ state: "an", agents: { claude: "an", codex: "an", opencode: "an" } });
-  expect(readFileSync(md, "utf8")).toContain("<!-- herdr-pocket:antworten:start -->\n## Rückfragen");
+  expect(readFileSync(md, "utf8")).toContain("<!-- herdr-pocket:antworten:start -->\n## End follow-up questions with answer buttons");
   expect(readFileSync(cx, "utf8").startsWith("<!-- herdr-pocket:antworten:start -->")).toBe(true);
   expect(existsSync(md + ".bak-herdr-pocket")).toBe(true);
   setAnswers(h, all, true, rule);
@@ -59,6 +59,12 @@ test("Antwortknöpfe: Block in jede Agent-Datei setzen und spurlos entfernen, vo
   expect(readFileSync(md, "utf8")).toBe("## Rückfragen mit Antwortknöpfen abschließen\nvon Hand\n");
   expect(answersState(h, ["claude", "codex"]).state).toBe("an");
   expect(() => setAnswers(h, ["claude"], false, rule)).toThrow("von Hand");
+  // englische Regel von Hand (Überschrift oder nur der Block) zählt ebenso als eigene
+  writeFileSync(md, "## End follow-up questions with answer buttons\nby hand\n");
+  expect(answersState(h, ["claude"]).agents.claude).toBe("eigen");
+  writeFileSync(md, "Rules\n\n```answers\n[]\n```\n");
+  expect(answersState(h, ["claude"]).agents.claude).toBe("eigen");
+  writeFileSync(md, "## Rückfragen mit Antwortknöpfen abschließen\nvon Hand\n");
   // Agent abgeschaltet: seine Datei verliert die Regel
   setAnswers(h, ["claude", "opencode"], true, rule);
   expect(readFileSync(cx, "utf8")).not.toContain("herdr-pocket:antworten");

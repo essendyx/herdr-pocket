@@ -65,12 +65,12 @@ function compactText(s: string): string {
     .replace(/\n*If you need specific details from before compaction[\s\S]*$/, "")
     .trim();
 }
-// Antwortknöpfe: Claude hängt an Rückfragen einen Block ```antworten [{"label","text"}, …]``` an (Vorgabe in der globalen
-// CLAUDE.md). Gültige Blöcke verschwinden aus dem Text und werden zu opts; ungültige bleiben sichtbar stehen.
+// Antwortknöpfe: Claude hängt an Rückfragen einen Block ```answers [{"label","text"}, …]``` an (Vorgabe in der globalen
+// CLAUDE.md; ```antworten aus älteren Regeln gilt weiter). Gültige Blöcke verschwinden aus dem Text und werden zu opts; ungültige bleiben sichtbar stehen.
 // Der Knopf zeigt nur das Label, gesendet wird text. Ein Agent unter Prompt Injection könnte hinter "Ja" einen Befehl
 // verstecken: "!" führt in Claude Code und opencode sofort einen Shell-Befehl aus, "/" startet Befehle der Agents,
 // "#" schreibt in Claude Code ins Gedächtnis. Solche Einträge fallen weg, ebenso Steuerzeichen (Escape-Folgen im Terminal).
-const ANSWERS_RE = /\n*```antworten[ \t]*\n([\s\S]*?)\n?```[ \t]*(?=\n|$)/g;
+const ANSWERS_RE = /\n*```(?:answers|antworten)[ \t]*\n([\s\S]*?)\n?```[ \t]*(?=\n|$)/g;
 const CTRL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f]/g;
 const answerText = (t: string): string | null => {
   const v = t.replace(/\r\n?/g, "\n").replace(CTRL, "").trim().slice(0, 2000);

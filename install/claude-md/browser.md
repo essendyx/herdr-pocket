@@ -1,3 +1,3 @@
-## Browser: immer der MCP-Server `browser`
+## Browser: always the MCP server `browser`
 
-Für alles, was einen Browser braucht, die Werkzeuge `mcp__browser__*` nutzen (Playwright MCP, steuert den Chrome im Container über 127.0.0.1:9222, mit meinen Anmeldungen; ich sehe live zu im Tab „Browser“ der herdr-App). Für eigene Arbeit einen neuen Tab öffnen, statt meinen aktuellen zu überschreiben. Höchstens wenige eigene Tabs gleichzeitig: lieber im selben Tab weiternavigieren und eigene Tabs nach dem Auslesen wieder schließen (der Browser hat nur begrenzt Speicher, zu viele Tabs bringen ihn zum Absturz).
+For everything that needs a browser, use the `mcp__browser__*` tools (Playwright MCP, drives the Chrome in the container through 127.0.0.1:9222 with my sign-ins; I watch live in the "Browser" tab of the herdr app). Open a new tab for your own work instead of overwriting my current one. Keep only a few tabs of your own open at a time: rather navigate on in the same tab and close your own tabs once you have read them (the browser has limited memory, too many tabs make it crash).

@@ -94,7 +94,7 @@ Die App kann in die Terminals tippen und startet ohne Anmeldung nicht.
 
 ## 7. Antwortknöpfe (wählbar)
 
-- Die App zeigt Knöpfe unter Rückfragen, wenn Claude am Ende einen Block ```` ```antworten [{"label","text"}, …] ``` ```` schreibt.
+- Die App zeigt Knöpfe unter Rückfragen, wenn Claude am Ende einen Block ```` ```answers [{"label","text"}, …] ``` ```` (früher `antworten`, gilt weiter) schreibt.
 - Dafür muss eine Regel in `~/.claude/CLAUDE.md` stehen. Der Assistent hängt sie zwischen zwei Markierungen an (`<!-- herdr-pocket:antworten -->`), damit er sie später erkennen, ändern oder entfernen kann, ohne den Rest der Datei anzufassen.
 - Die Regel muss in der Sprache der Oberfläche sein (heute Deutsch).
 - Ohne die Regel: nur die Ja/Nein-Knöpfe bei Fragen wie „Soll ich …?“.

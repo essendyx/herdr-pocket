@@ -77,7 +77,8 @@ export const RULE_FILES: Record<string, (home: string) => string> = {
   opencode: h => join(h, ".config", "opencode", "AGENTS.md"),
 };
 const MARK = (n: string) => ["<!-- herdr-pocket:" + n + ":start -->", "<!-- herdr-pocket:" + n + ":end -->"];
-const ANSWERS_HEAD = "## Rückfragen mit Antwortknöpfen abschließen";
+// Überschrift der Regel, heute englisch, früher deutsch: so erkennt die App auch von Hand eingetragene Regeln
+const ANSWERS_HEADS = ["## End follow-up questions with answer buttons", "## Rückfragen mit Antwortknöpfen abschließen"];
 const readText = (p: string) => { try { return readFileSync(p, "utf8"); } catch { return ""; } };
 function backup(p: string) { if (existsSync(p)) copyFileSync(p, p + ".bak-herdr-pocket"); }
 
@@ -85,7 +86,7 @@ type BlockState = "an" | "aus" | "eigen";
 function answersIn(path: string): BlockState {
   const t = readText(path);
   if (t.includes(MARK("antworten")[0])) return "an";
-  return t.includes(ANSWERS_HEAD) || t.includes("```antworten") ? "eigen" : "aus";
+  return ANSWERS_HEADS.some(h => t.includes(h)) || /```(?:answers|antworten)\b/.test(t) ? "eigen" : "aus";
 }
 // Block setzen (rule = Inhalt) oder entfernen (rule = null); Leerzeilen am Ende normalisiert, damit nichts wächst
 export function setBlock(path: string, name: string, rule: string | null): void {
