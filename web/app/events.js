@@ -38,6 +38,7 @@
     if (t.dataset.shareTo) { shareTo(t.dataset.shareTo); return; }
     if (window.HerdrJobs && window.HerdrJobs.click(t)) return;
     if (window.HerdrFiles && window.HerdrFiles.click(t)) return;
+    if (H.chatReportClick && H.chatReportClick(t)) return;
     if (t.hasAttribute("data-pv-close")) { closePreview(); return; }
     if (t.hasAttribute("data-pv-reload")) { if ($(".pview .pvbody")) previewLogin(); else { const f = $(".pview iframe"); if (f) f.src = f.src; } return; }
     if (t.hasAttribute("data-pv-signin")) { previewSignin(); return; }
@@ -175,6 +176,7 @@
         { l: a.pinned ? "Nicht mehr anheften" : "Anheften", act: () => act(() => API.put("/api/agents/" + enc(a.id) + "/pin", { pinned: !a.pinned }), a.pinned ? "Gelöst" : "Angeheftet").then(refreshState).catch(() => {}) },
         // Stumm: keine Push-Nachrichten für diesen Agent, er bleibt sonst wie er ist
         { l: a.muted ? "Mitteilungen an" : "Mitteilungen aus", act: () => act(() => API.put("/api/agents/" + enc(a.id) + "/mute", { muted: !a.muted }), a.muted ? "Mitteilungen wieder an" : "Keine Mitteilungen mehr von diesem Agent").then(refreshState).catch(() => {}) },
+        { l: "Fehler in diesem Chat melden", act: () => H.chatReportOpen(a.id) },
         ...(a.handoff ? [{ l: "Am Rechner weitermachen", act: () => handoffSheet(a) }] : []),
         ...(canRename(a) ? [{ l: "Umbenennen", act: () => renameAgent(a) }] : []),
         ...(isClaude(a) || a.kind === "codex" ? [{ l: "Modus, Modell, Effort", act: () => openCfg(a.id) }] : canCfg(a) ? [{ l: "Modell, Effort", act: () => openCfg(a.id) }] : []),

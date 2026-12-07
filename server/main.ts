@@ -16,7 +16,7 @@ import { Actions, ActionError, codexMode } from "./actions.ts";
 import { PromptQueue } from "./queue.ts";
 import { Activity, LABEL, answerLabel, toJsonl } from "./activity.ts";
 import { readSession, transcriptPath, type SessionInfo } from "./transcript.ts";
-import { readAgentLog, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, codexUsage, codexHome, codexFreshScreen } from "./agentlogs.ts";
+import { readAgentLog, codexPath, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, codexUsage, codexHome, codexFreshScreen } from "./agentlogs.ts";
 import { codexModels } from "./codexmodels.ts";
 import { catalogs, catalogOf, pick, CLAUDE_MODELS, defaultForArea, withGlobalModel, type ModelArea, type ModelDefaults } from "./models.ts";
 import { nextTip, answerTip } from "./agenttips.ts";
@@ -28,7 +28,8 @@ import { loadConfig, ConfigError } from "./config.ts";
 import { imagePath, imageName } from "./images.ts";
 import { MAX_UPLOAD, saveUpload, uploadPath } from "./uploads.ts";
 import { cleanOld, usage as storageUsage } from "./cleanup.ts";
-import { JobStore, JobError, sendTelegram, runMessage, optimizePrompt, type Spawn } from "./jobs.ts";
+import { JobStore, JobError, sendTelegram, runMessage, optimizePrompt, askText, type Spawn } from "./jobs.ts";
+import { buildBundle, ChatReportError, createIssue, issueText, OPTIMIZE_REPORT_SYSTEM, optimizeInput, parseOptimized, Pending, pushBundle, readErrors, readShots, cleanView, saveLocal, severityOf, branchOf, size as fmtSize, type AgentMeta, type Bundle } from "./chatreport.ts";
 import { matchRoute } from "./route.ts";
 import { json, fail } from "./http.ts";
 import { gitRoutes } from "./routes/git.ts";
@@ -172,6 +173,35 @@ const REPORT_REPO = process.env.HERDR_APP_REPORT_REPO || "essendyx/herdr-pocket"
 async function reportRepo(): Promise<string> {
   const r = await exec(["git", "-C", APP_ROOT, "remote", "get-url", "origin"], { timeoutMs: 5000 });
   return (r.code === 0 && githubRepo(r.out)) || REPORT_REPO;
+}
+// Fehler zu einem Chat (chatreport.ts): privates Repo für Berichte mit ganzem Verlauf, nie das öffentliche App-Repo
+const CHAT_REPORT_REPO = process.env.HERDR_APP_CHAT_REPORT_REPO ?? "essendyx/herdr-pocket-reports";
+const chatReports = new Pending();
+// Darf das angemeldete GitHub-Konto in das Repo schreiben? Sonst bleibt der Bericht nur auf dem Server
+async function chatReportWay(): Promise<{ via: "gh" | "local"; why?: string; gh?: string }> {
+  if (!CHAT_REPORT_REPO) return { via: "local", why: "kein Repo für Fehlerberichte eingestellt" };
+  const gh = FEATURES.gh ? whichTool("gh") : null;
+  const why = await ghReady(exec, gh);
+  if (why) return { via: "local", why };
+  const r = await exec([gh!, "api", "repos/" + CHAT_REPORT_REPO, "--jq", ".permissions.push"], { timeoutMs: 20_000 });
+  return r.code === 0 && r.out.trim() === "true" ? { via: "gh", gh: gh! } : { via: "local", why: "kein Schreibzugriff auf " + CHAT_REPORT_REPO };
+}
+// Was zum Agent gehört: Metadaten mit Git-Stand, ganzer Verlauf, Rohverlauf der Sitzung
+async function chatReportData(a: Agent) {
+  const i = await session(a);
+  const dir = i?.workDir || homeOf(a) || a.cwd;
+  const git = async (args: string[]) => { const r = await exec(["git", "-C", dir, ...args], { timeoutMs: 5000 }); return r.code === 0 ? r.out.trim() : ""; };
+  const [branch, commit, dirty] = await Promise.all([git(["rev-parse", "--abbrev-ref", "HEAD"]), git(["rev-parse", "--short", "HEAD"]), git(["status", "--porcelain"])]);
+  const meta: AgentMeta = { id: a.id, kind: a.kind, project: a.project, title: plainTitle(a.title), status: a.status, cwd: a.cwd, home: a.home, workDir: i?.workDir,
+    sessionId: a.sessionId, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? null, effort: cfgOf(a.sessionId, i, "effort") ?? i?.effort ?? null,
+    mode: a.kind === "codex" ? await codexModeOf(a.id) : i?.mode ?? null, ctx: i?.ctx ?? 0, branch: branch || undefined, commit: commit || undefined, dirty: !!dirty };
+  const feed = i?.feed ?? [];
+  let raw: { name: string; text: string } | undefined;
+  try {
+    const path = a.sessionId ? (a.kind === "claude" ? transcriptPath(a.cwd, a.sessionId) : a.kind === "codex" ? codexPath(a.sessionId) : null) : null;
+    if (path) raw = { name: a.kind === "codex" ? "codex-sitzung.jsonl" : "transkript.jsonl", text: await readTail(path) };
+  } catch {}
+  return { meta, feed, truncated: feed.length > 0 && feed[0].t !== "user" && feed[0].t !== "bash", raw };
 }
 async function diagnostics(ua: string): Promise<string> {
   const v = async (cmd: string[]) => { const w = whichTool(cmd[0]); if (!w) return "fehlt"; const r = await exec([w, ...cmd.slice(1)], { timeoutMs: 8000 }); return (r.out || r.err).trim().split("\n")[0].slice(0, 80) || "?"; };
@@ -1379,6 +1409,50 @@ async function route(req: Request, url: URL): Promise<Response> {
       const issue = await submit(exec, gh!, prep);
       return json({ ...prep, created: true, url: issue });
     } catch (e: any) { if (e instanceof ReportError) return fail(e.status, e.message); return fail(500, e?.message || String(e)); }
+  }
+  // ---------- Fehler zu einem Chat melden ----------
+  if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/report\/(optimize|preview)$/))) {
+    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
+    const b = await body();
+    try {
+      const d = await chatReportData(a);
+      if (r[2] === "optimize") {
+        const text = String(b.text || "");
+        if (text.trim().length < 3) return fail(400, "Erst beschreiben, was passiert ist");
+        if (text.length > 20_000) return fail(400, "Die Beschreibung ist zu lang");
+        const e = aiEngine(b.engine); if (!PROVIDERS.includes(e as Provider)) return fail(400, e);
+        const mo = aiModel(b.model, true, e); if (typeof mo === "string") return fail(400, mo);
+        const out = await askText(jobSpawn, OPTIMIZE_REPORT_SYSTEM, optimizeInput(String(b.title || ""), text, d.meta, d.feed), mo.model || "opus", homeOf(a) || a.cwd, aiAsk(e as Provider));
+        return json(parseOptimized(out, String(b.title || "")));
+      }
+      const bundle = buildBundle({ title: String(b.title || ""), text: String(b.text || ""), severity: severityOf(b.severity), agent: d.meta, feed: d.feed, truncated: d.truncated, raw: d.raw,
+        diag: await diagnostics(String(req.headers.get("user-agent") || "")), client: typeof b.client === "object" && b.client ? b.client : {}, errors: readErrors(b.errors),
+        shots: readShots(b.shots), view: cleanView(b.view) });
+      chatReports.put(bundle);
+      const way = await chatReportWay();
+      return json({ id: bundle.id, title: bundle.title, repo: CHAT_REPORT_REPO, via: way.via, why: way.why, body: issueText(bundle, CHAT_REPORT_REPO || "<repo>"),
+        files: [...bundle.files.entries()].map(([path, v]) => ({ path, size: fmtSize(v.length) })) });
+    } catch (e: any) {
+      if (e instanceof ChatReportError || e instanceof JobError) return fail(e.status, e.message);
+      return fail(502, e?.message || String(e));
+    }
+  }
+  if (req.method === "POST" && p === "/api/report/chat") {
+    const b = await body();
+    const bundle: Bundle | null = chatReports.take(String(b.id || ""));
+    if (!bundle) return fail(409, "Die Vorschau ist abgelaufen, bitte neu laden");
+    const local = saveLocal(STATE_DIR, bundle);
+    const way = await chatReportWay();
+    if (way.via !== "gh") return json({ id: bundle.id, local, via: "local", why: way.why });
+    try {
+      await pushBundle(exec, way.gh!, CHAT_REPORT_REPO, bundle);
+      const url = await createIssue(exec, way.gh!, CHAT_REPORT_REPO, bundle);
+      return json({ id: bundle.id, local, via: "gh", url, branch: branchOf(bundle.id) });
+    } catch (e: any) {
+      console.error("Fehlerbericht:", e?.message || e);
+      // Paket liegt schon lokal: den Nutzer nicht mit leeren Händen lassen
+      return json({ id: bundle.id, local, via: "local", why: e?.message || String(e) });
+    }
   }
   if (req.method === "POST" && p === "/api/update/check") { await runUpdateCheck(); return json(updateView()); }
   if (req.method === "POST" && p === "/api/update/apply") {
