@@ -16,7 +16,7 @@ Pull requests merge themselves: `main` has a ruleset that requires the check `CI
 
 ## Updates in the app
 
-The app checks GitHub every 30 minutes and offers only the latest published release, with its version, date and release notes. There is no channel to pick and no list of commits. A version that is already newer than the latest release is never rolled back.
+The app looks for a new release every minute and whenever it is opened, by reading the small `latest.json` that the release workflow attaches to every release (`github.com/<repo>/releases/latest/download/latest.json`, not the GitHub API, so the API limit of 60 requests per hour does not apply). Only when that file names a different release does it run the full check through the API, which otherwise runs every 30 minutes as a fallback. It offers only the latest published release, with its version, date and release notes. There is no channel to pick and no list of commits. A version that is already newer than the latest release is never rolled back.
 
 Without Docker the app always runs from its own folder, `~/herdr-pocket` (a separate clone, never the folder you work in). `install-legacy.sh` creates it, and when it finds an existing unit that points at another folder it moves the unit's `WorkingDirectory` to `~/herdr-pocket` (set `HERDR_POCKET_APP_DIR` for another path). It refuses a folder that is a Git worktree or has further worktrees. The running app refuses updates and PR testing from such a folder as well. Updates there fast-forward `main` to the latest release.
 
