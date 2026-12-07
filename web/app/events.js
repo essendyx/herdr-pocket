@@ -191,7 +191,7 @@
       ]);
       return;
     }
-    if (t.hasAttribute("data-cfg")) { openCfg(); return; }
+    if (t.hasAttribute("data-cfg")) { openCfg(null, t.dataset.cfg || undefined); return; }
     if (t.dataset.pick === "new") {
       // Anderes Modell: bisheriger Effort bleibt, wenn das neue Modell ihn kennt, sonst dessen Vorgabe
       // "Standardmodell" gewählt: Modell bleibt leer, ein Effort-Tipp setzt nur den Effort

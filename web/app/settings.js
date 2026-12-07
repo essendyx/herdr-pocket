@@ -905,7 +905,26 @@
       '<div class="field" role="group" aria-labelledby="' + gid + 'e"><label id="' + gid + 'e">Effort</label><div class="segw">' + EFFORTS.map(e => '<button type="button" data-set="' + pre + 'effort" data-val="' + e[0] + '" aria-pressed="' + (c.effort === e[0]) + '">' + esc(e[1]) + '</button>').join("") + '</div><div class="hint">Mehr Effort heißt gründlicher, aber langsamer und teurer.</div></div>';
   }
   // Laufender Agent ohne Claude (Codex, opencode): ein Tipp auf Modell oder Effort setzt die Sitzung mit den neuen Werten fort
-  async function openEngineCfg(a) {
+  // Ein Knopf, eine Wahl: Tipp auf Modus, Modell oder Effort zeigt nur dieses Feld, Überschrift statt Projektname.
+  // Ohne only (Agent-Menü) bleibt das ganze Sheet. Felder erkennt man am Ende ihrer Label-ID: o Modus, m Modell, e Effort.
+  const CFG_FIELD = { mode: ["o", "Modus"], model: ["m", "Modell"], effort: ["e", "Effort"] };
+  function cfgOnly(a, only) {
+    const f = CFG_FIELD[only]; if (!f) return;
+    const sh = $("#sheetHost .sheet"); if (!sh) return;
+    sh.querySelectorAll('.field[role="group"]').forEach(el => {
+      const id = el.getAttribute("aria-labelledby") || "";
+      if (!id.endsWith(f[0])) { el.remove(); return; }
+      const l = el.querySelector("label"); if (l) l.remove();
+    });
+    const h = sh.querySelector("h2"), sub = sh.querySelector("h2 + .hint");
+    if (h) h.textContent = T(f[1]);
+    if (sub) { sub.textContent = a.project + (a.title ? " · " + a.title : ""); sub.setAttribute("data-noi18n", ""); }
+    const busy = a.status === "working" || a.status === "blocked";
+    const last = sh.querySelector(".btnrow"), note = last && last.previousElementSibling;
+    if (note && note.classList.contains("hint") && only === "mode" && !busy) note.textContent = T("Gilt sofort, nur für diesen Agent.");
+    sh.setAttribute("aria-label", T(f[1]));
+  }
+  async function openEngineCfg(a, only) {
     await loadModels();
     const busy = a.status === "working" || a.status === "blocked";
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Agent einstellen"><div class="grab"></div><h2>' + esc(a.project) + '</h2><div class="hint">' + esc(a.title) + '</div>' +
@@ -913,6 +932,7 @@
       (a.sessionId ? pickFields("cfg", a.kind, { model: a.model, effort: a.effort }) : "") +
       '<div class="hint">' + (busy ? "Der Agent arbeitet gerade. Änderungen gehen erst, wenn er fertig ist." : a.sessionId ? "Modell und Effort starten die Sitzung kurz neu, der Verlauf bleibt. Gilt nur für diesen Agent." : "Modell und Effort gehen erst, wenn die Sitzung eine Nachricht hat.") + '</div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-close-btn style="flex:1">Fertig</button></div></div></div>';
+    cfgOnly(a, only);
   }
   // Codex: Standard oder Plan, wie Shift+Tab im Agent
   function codexModeField(mode) {
@@ -921,16 +941,17 @@
   }
   // Modell wählbar: Claude immer, die anderen mit Sitzung (der Wechsel setzt sie fort). Codex immer, wegen des Modus.
   const canCfg = a => isClaude(a) || a.kind === "codex" || (a.kind === "opencode" && !!a.sessionId);
-  function openCfg(id) {
+  function openCfg(id, only) {
     H.cfgAgent = id || state.agent;
     const a = byId(H.cfgAgent); if (!a) return;
-    if (!isClaude(a)) { if (canCfg(a)) openEngineCfg(a); return; }
+    if (!isClaude(a)) { if (canCfg(a)) openEngineCfg(a, only); return; }
     const c = { mode: a.mode || "default", model: modelKey(a.model), effort: a.effort || "high" };
     const busy = a.status === "working" || a.status === "blocked";
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Agent einstellen"><div class="grab"></div><h2>' + esc(a.project) + '</h2><div class="hint">' + esc(a.title) + '</div>' +
       cfgFields(c, "") +
       '<div class="hint">' + (busy ? "Der Agent arbeitet gerade. Änderungen gehen erst, wenn er fertig ist." : "Modell und Effort starten die Sitzung kurz neu, der Verlauf bleibt. Gilt nur für diesen Agent.") + '</div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-close-btn style="flex:1">Fertig</button></div></div></div>';
+    cfgOnly(a, only);
   }
   // Für die anderen Teile: Konstanten
   Object.assign(H, { AI_NAME, applyUpd, canCfg, integ, KIND_CHIP, trustSetHTML });
