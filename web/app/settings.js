@@ -347,6 +347,63 @@
     const g = $("#updGroup"); if (g) g.innerHTML = updSetHTML();
     paintPr(); reSearch();
     prAlive();
+    updCard();
+  }
+  // Hinweiskarte unten (Handy über der Leiste, Rechner unten rechts), ohne in die Einstellungen zu müssen:
+  // 1. neue Version verfügbar: einmal je Version und Gerät, „Später“ merkt sich die Version
+  // 2. ein anderes Gerät hat aktualisiert, diese Seite zeigt noch den alten Stand: neu laden
+  let verSeen = null, cardKey = "";
+  const UPD_SKIP = "herdr-upd-skip";
+  function updCard() {
+    const u = upd; if (!u) return;
+    if (u.version && verSeen == null) verSeen = u.version;
+    let k = "", html = "";
+    if (u.version && verSeen && u.version !== verSeen && !updApplying) {
+      k = "reload:" + u.version;
+      html = cardHTML("reload", T("App wurde aktualisiert"), T("Version {v} läuft jetzt. Lade neu, um sie zu nutzen.", { v: u.version }),
+        '<button type="button" class="btn primary" data-updc="reload">' + esc(T("Neu laden")) + '</button>');
+    } else if (u.channel === "release" && u.available && u.release && !u.blocker && u.state !== "prtest" && u.state !== "unknown" && u.docker !== "dev") {
+      const tag = u.release.tag;
+      let skip = ""; try { skip = localStorage.getItem(UPD_SKIP) || ""; } catch (_) {}
+      if (skip !== tag || updApplying) {
+        k = "avail:" + tag + ":" + (u.busy || updApplying ? 1 : 0);
+        const busy = u.busy || updApplying;
+        html = cardHTML("avail", T("Neue Version verfügbar"), T("{neu} ist bereit, installiert ist {alt}.", { neu: tag, alt: u.version || (u.current || "").slice(0, 7) }),
+          (busy ? "" : '<button type="button" class="btn" data-updc="details">'  + esc(T("Was ist neu")) + '</button>') +
+          '<button type="button" class="btn primary" data-updc="apply"' + (busy ? " disabled" : "") + '>' + esc(busy ? T("Aktualisiere …") : T("Jetzt aktualisieren")) + '</button>');
+      }
+    }
+    if (k === cardKey) return;
+    cardKey = k;
+    let el = document.getElementById("updCard");
+    if (!html) { if (el) { el.classList.remove("show"); setTimeout(() => { if (!cardKey && el.parentNode) el.remove(); }, 250); } return; }
+    if (!el) {
+      el = document.createElement("div"); el.id = "updCard"; el.className = "updcard"; el.setAttribute("role", "dialog"); el.setAttribute("aria-live", "polite");
+      el.addEventListener("click", updCardClick);
+      document.body.appendChild(el);
+      requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add("show")));
+    }
+    el.innerHTML = html; el.setAttribute("aria-label", el.querySelector("b").textContent);
+  }
+  function cardHTML(kind, title, sub, btns) {
+    const icon = kind === "reload"
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>';
+    return '<div class="updc-ic ' + kind + '" aria-hidden="true">' + icon + '</div><div class="updc-tx"><b>' + esc(title) + '</b><span data-noi18n>' + esc(sub) + '</span></div>' +
+      (kind === "avail" ? '<button type="button" class="updc-x" data-updc="later" aria-label="' + esc(T("Später")) + '" title="' + esc(T("Später")) + '">×</button>' : "") +
+      '<div class="updc-btns">' + btns + '</div>';
+  }
+  function updCardClick(e) {
+    const b = e.target.closest("[data-updc]"); if (!b || b.disabled) return;
+    const a = b.dataset.updc;
+    if (a === "reload") { location.reload(); return; }
+    if (a === "later") { try { localStorage.setItem(UPD_SKIP, upd.release.tag); } catch (_) {} cardKey = "-"; updCard(); return; }
+    if (a === "details") {
+      const t = document.querySelector('.tabbar [data-tab="settings"], [data-tab="settings"]'); if (t) t.click();
+      setTimeout(() => { openSec("system"); const g = $("#updGroup"); if (g) g.scrollIntoView({ block: "start", behavior: "smooth" }); }, 60);
+      return;
+    }
+    if (a === "apply") { applyUpd(); updCard(); }
   }
   function loadUpd() { API.get("/api/update").then(v => { setUpd(v); if (!v.docker) loadPr(); }).catch(() => {}); }
   // Im PR-Test: einmal melden, dass die Oberfläche fertig geladen hat (erste Darstellung da und /api/update sagt prtest).
