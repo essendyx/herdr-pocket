@@ -1,5 +1,5 @@
 // Geplante Aufträge: zu festen Zeiten (Cron, Ortszeit) läuft ein Agent unbeaufsichtigt im gewählten Ordner,
-// je Auftrag wählbar (engine: claude, codex oder opencode) mit Modell und Effort aus dem Katalog (models.ts).
+// je Auftrag wählbar (engine: claude, codex, gemini oder opencode) mit Modell und Effort aus dem Katalog (models.ts).
 // claude läuft hier als "claude -p", die anderen über JobStore.runner (main.ts, ai.ts). Das Ergebnis geht auf Wunsch per Telegram und E-Mail raus (Mail per SMTP aus der App,
 // siehe mail.ts; ohne SMTP schickt der Agent sie mit seinem eigenen Mail-Werkzeug). Je Auftrag bleiben die letzten Läufe mit Ausgabe, Dauer und Kosten erhalten.
 import { langWord, langWordDat } from "./i18n.ts";
@@ -219,7 +219,7 @@ export class JobStore {
   running = new Map<string, number>();
   // Verschickt die App Mails selbst (SMTP eingerichtet)? Dann bekommt der Agent keinen Mailauftrag
   appMail: () => boolean = () => false;
-  // Läufe mit Codex oder opencode (je nach engine des Auftrags); null = claude -p
+  // Läufe mit Codex, Gemini oder opencode (je nach engine des Auftrags); null = claude -p
   runner: ((j: Job, prompt: string, timeoutMs: number) => Promise<{ code: number; text: string; cost: number; ok: boolean; err: string } | null>) | null = null;
   // Prüfung gegen den Modellkatalog und Agent für neue Aufträge ohne Angabe (setzt main.ts)
   check: JobCheck | undefined = undefined;

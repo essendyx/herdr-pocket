@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Einrichtung im Container, bei jedem Start von herdr: was der alte Installer am Benutzer eingerichtet hat
-# (Claude Code, herdr-Integrationen, Regeln in den Anweisungsdateien, Browser-MCP je Agent, Abo-Anzeige, Tipps,
+# (Claude Code, herdr-Integrationen, Gemini-Vorgaben, Regeln in den Anweisungsdateien, Browser-MCP je Agent, Abo-Anzeige, Tipps,
 # features.json). Grundlage: $STATE/install.conf (schreibt install.sh auf dem Host). Idempotent: ein zweiter Lauf
 # ändert nichts. Markierungen wie beim alten Installer, damit bestehende Installationen ohne Doppelungen übernommen werden.
 set -uo pipefail
@@ -17,7 +17,7 @@ TODO=()
 mkdir -p "$STATE"; chmod 700 "$STATE"
 [ -f "$CONF" ] || { warn "$CONF is missing, nothing to set up (run install.sh on the host)"; exit 0; }
 # install.conf nie als Shell-Code ausführen: nur bekannte Schlüssel mit gültigem Wert (dieselbe Liste wie in install.sh)
-CONF_KEYS="AG_CLAUDE AG_CODEX AG_OPENCODE LOCAL_MODEL ACCESS LOGIN PROJECTS PORT HOST ORIGIN PREVIEW ZONE CF_TEAM CF_EMAIL BROWSER VOICE TELEGRAM MAIL ANSWERS TIPS AGENT_TIPS USAGE GH SEARCH AI_BASE AI_MODEL SMTP_HOST SMTP_PORT SMTP_FROM SMTP_USER BROWSER_MEM"
+CONF_KEYS="AG_CLAUDE AG_CODEX AG_GEMINI AG_OPENCODE LOCAL_MODEL ACCESS LOGIN PROJECTS PORT HOST ORIGIN PREVIEW ZONE CF_TEAM CF_EMAIL BROWSER VOICE TELEGRAM MAIL ANSWERS TIPS AGENT_TIPS USAGE GH SEARCH AI_BASE AI_MODEL SMTP_HOST SMTP_PORT SMTP_FROM SMTP_USER BROWSER_MEM"
 conf_unquote() {
   local v=$1 out=""
   while [ -n "$v" ]; do
@@ -56,7 +56,7 @@ if [ -s "$STATE/features.json" ] && [ "${POCKET_CONF_WINS:-}" != 1 ]; then
   fj() { jq -r "$1" "$STATE/features.json" 2>/dev/null; }
   yn() { case "$1" in true) echo j ;; false) echo n ;; *) echo "$2" ;; esac; }
   if [ "$(fj '.kinds | type')" = array ]; then
-    for k in claude codex opencode; do v=n; [ "$(fj ".kinds | index(\"$k\") != null")" = true ] && v=j; printf -v "AG_${k^^}" '%s' "$v"; done
+    for k in claude codex gemini opencode; do v=n; [ "$(fj ".kinds | index(\"$k\") != null")" = true ] && v=j; printf -v "AG_${k^^}" '%s' "$v"; done
   fi
   [ "$(fj '.localModel | type')" = string ] && LOCAL_MODEL=$(fj .localModel)
   TELEGRAM=$(yn "$(fj .telegram)" "${TELEGRAM:-}"); MAIL=$(yn "$(fj .mail)" "${MAIL:-}")
@@ -65,7 +65,7 @@ if [ -s "$STATE/features.json" ] && [ "${POCKET_CONF_WINS:-}" != 1 ]; then
   BROWSER=$(yn "$(fj .browser)" "${BROWSER:-}")
 fi
 PREV_USAGE=${USAGE:-n}; PREV_TIPS=${TIPS:-n}
-on AG_CLAUDE || on AG_CODEX || on AG_OPENCODE || { warn "no agent chosen"; AG_CLAUDE=j; }
+on AG_CLAUDE || on AG_CODEX || on AG_GEMINI || on AG_OPENCODE || { warn "no agent chosen"; AG_CLAUDE=j; }
 
 # ---------- Agents ----------
 if on AG_CLAUDE && [ ! -x "$HOME/.local/bin/claude" ]; then
@@ -74,6 +74,8 @@ fi
 # Integrationen nur, wenn sie nicht schon aktuell sind (eine Neuinstallation schreibt die Codex-Hooks neu, die dann wieder Vertrauen brauchen)
 # herdr richtet eine Integration nur ein, wenn der Konfigurationsordner des Agents schon da ist
 on AG_CLAUDE && mkdir -p "$HOME/.claude"; on AG_CODEX && mkdir -p "${CODEX_HOME:-$HOME/.codex}"; on AG_OPENCODE && mkdir -p "$HOME/.config/opencode"
+# Gemini braucht keine Integration: herdr erkennt es am Bildschirm, die Sitzung ordnet die App selbst zu
+on AG_GEMINI && { mkdir -p "$HOME/.gemini"; chmod 700 "$HOME/.gemini"; }
 ist=$(herdr integration status 2>/dev/null || true)
 for k in claude codex opencode; do
   v="AG_${k^^}"; on "$v" || continue
@@ -82,6 +84,7 @@ for k in claude codex opencode; do
 done
 on AG_CLAUDE && { [ -s "$HOME/.claude/.credentials.json" ] || TODO+=("Sign in to Claude: start claude in the app's terminal and run /login"); }
 on AG_CODEX && { [ -s "$HOME/.codex/auth.json" ] || TODO+=("Sign in to Codex: run codex login --device-auth in the app's terminal"); }
+on AG_GEMINI && { [ -s "$HOME/.gemini/oauth_creds.json" ] || TODO+=("Sign in to Gemini: in the app open Settings, Setup wizard and sign in with Google"); }
 
 # ---------- Regeln in den Anweisungsdateien ----------
 md_block() { # md_block name quelle|"" [ziel] : markierten Block setzen oder entfernen
@@ -95,10 +98,10 @@ md_block() { # md_block name quelle|"" [ziel] : markierten Block setzen oder ent
   if cmp -s "$tmp" "$f"; then rm -f "$tmp"; return 1; fi
   cp "$f" "$f.bak-herdr-pocket"; cat "$tmp" > "$f"; rm -f "$tmp"; return 0
 }
-rule_file() { case $1 in claude) echo "$HOME/.claude/CLAUDE.md" ;; codex) echo "${CODEX_HOME:-$HOME/.codex}/AGENTS.md" ;; opencode) echo "$HOME/.config/opencode/AGENTS.md" ;; esac; }
+rule_file() { case $1 in claude) echo "$HOME/.claude/CLAUDE.md" ;; codex) echo "${CODEX_HOME:-$HOME/.codex}/AGENTS.md" ;; gemini) echo "$HOME/.gemini/GEMINI.md" ;; opencode) echo "$HOME/.config/opencode/AGENTS.md" ;; esac; }
 rules() { # rules name quelle|"" j|n
   local name=$1 src=$2 want=$3 a f v
-  for a in claude codex opencode; do
+  for a in claude codex gemini opencode; do
     f=$(rule_file $a); v="AG_${a^^}"
     if [ "$want" = j ] && on "$v"; then
       if [ "$name" = antworten ] && [ -f "$f" ] && ! grep -q "herdr-pocket:antworten:start" "$f" && grep -qE '```(answers|antworten)' "$f"; then ok "$name rule already added by hand in $f"; continue; fi
@@ -148,6 +151,13 @@ toml_block() { # toml_block datei inhalt|"" [name]
   if cmp -s "$tmp" "$f"; then rm -f "$tmp"; return 1; fi
   cp "$f" "$f.bak-herdr-pocket"; cat "$tmp" > "$f"; rm -f "$tmp"; return 0
 }
+# ~/.gemini/settings.json anlegen bzw. prüfen: nur reines JSON wird angefasst (Gemini erlaubt Kommentare, jq nicht)
+gemini_json() {
+  local f=$1
+  mkdir -p "$(dirname "$f")"; [ -s "$f" ] || echo '{}' > "$f"
+  jq -e 'type == "object"' "$f" >/dev/null 2>&1 && return 0
+  warn "Gemini: $f is not plain JSON, please add the settings by hand"; return 1
+}
 # claude mcp add --scope user <name> …: mit einem zweiten Versuch (beim allerersten Aufruf richtet Claude Code sich erst ein); die Fehlermeldung landet im Log
 claude_mcp_add() {
   local out
@@ -182,6 +192,14 @@ mcp_browser() { # on|off
       toml_block "$f" "$(printf '[mcp_servers.browser]\ncommand = "npx"\nargs = %s' "$args")" && ok "Codex: MCP server browser added" || ok "Codex: MCP server browser up to date"
     fi
   else toml_block "$f" "" && ok "Codex: MCP server browser removed" || true; fi
+  f="$HOME/.gemini/settings.json"
+  if [ "$mode" = on ] && on AG_GEMINI; then
+    gemini_json "$f" || return 0
+    if jq -e '.mcpServers.browser' "$f" >/dev/null 2>&1 && ! jq -e --arg o "$HOME/.cache/playwright-mcp" '.mcpServers.browser.args | index($o)' "$f" >/dev/null 2>&1; then warn "Gemini: own MCP server browser exists, left unchanged"
+    else jq_set "$f" --argjson a "$(printf '%s\n' "${MCP_ARGS[@]}" | jq -R . | jq -s .)" '.mcpServers.browser = {command: "npx", args: $a}' && ok "Gemini: MCP server browser added" || ok "Gemini: MCP server browser up to date"; fi
+  elif [ -s "$f" ] && jq -e --arg o "$HOME/.cache/playwright-mcp" '.mcpServers.browser.args | index($o)' "$f" >/dev/null 2>&1; then
+    jq_set "$f" 'del(.mcpServers.browser) | if (.mcpServers // {}) == {} then del(.mcpServers) else . end' && ok "Gemini: MCP server browser removed"
+  fi
   f="$HOME/.config/opencode/opencode.json"
   if [ "$mode" = on ] && on AG_OPENCODE; then
     mkdir -p "$(dirname "$f")"; [ -s "$f" ] || echo '{"$schema": "https://opencode.ai/config.json"}' > "$f"
@@ -215,6 +233,11 @@ mcp_herdr() {
     if [ -f "$f" ] && grep -q '^\[mcp_servers\.herdr\]' "$f" && ! grep -q '# herdr-pocket:herdr:start' "$f"; then warn "Codex: own entry [mcp_servers.herdr], left unchanged"
     else toml_block "$f" "$(printf '[mcp_servers.herdr]\ncommand = "bun"\nargs = ["%s"]\nenv = { HERDR_APP_URL = "%s", HERDR_APP_STATE = "%s" }' "$HMCP" "$APP_URL" "$STATE")" herdr && ok "Codex: MCP server herdr added" || ok "Codex: MCP server herdr up to date"; fi
   else toml_block "$f" "" herdr && ok "Codex: MCP server herdr removed" || true; fi
+  f="$HOME/.gemini/settings.json"
+  if on AG_GEMINI && gemini_json "$f"; then
+    if jq -e '.mcpServers.herdr' "$f" >/dev/null 2>&1 && ! jq -e --arg m "$HMCP" '.mcpServers.herdr.args | index($m)' "$f" >/dev/null 2>&1; then warn "Gemini: own MCP server herdr exists, left unchanged"
+    else jq_set "$f" --arg m "$HMCP" --arg u "$APP_URL" --arg s "$STATE" '.mcpServers.herdr = {command: "bun", args: [$m], env: {HERDR_APP_URL: $u, HERDR_APP_STATE: $s}}' && ok "Gemini: MCP server herdr added" || ok "Gemini: MCP server herdr up to date"; fi
+  fi
   f="$HOME/.config/opencode/opencode.json"
   if on AG_OPENCODE; then
     mkdir -p "$(dirname "$f")"; [ -s "$f" ] || echo '{"$schema": "https://opencode.ai/config.json"}' > "$f"
@@ -223,6 +246,15 @@ mcp_herdr() {
   fi
 }
 mcp_herdr
+
+# ---------- Gemini: Anmeldung mit Google vorwählen ----------
+# Ohne gewählte Art fragt Gemini beim ersten Start in einem Menü danach. Die App meldet über "Login with Google" an
+# (Einrichtungsassistent); eine schon gewählte Art (API-Schlüssel, Vertex AI) bleibt.
+if on AG_GEMINI && gemini_json "$HOME/.gemini/settings.json"; then
+  jq_set "$HOME/.gemini/settings.json" 'if (.security.auth.selectedType // "") == "" then .security.auth.selectedType = "oauth-personal" else . end' \
+    && ok "Gemini: sign-in with Google preselected" || ok "Gemini: sign-in method up to date"
+  chmod 600 "$HOME/.gemini/settings.json" 2>/dev/null || true
+fi
 
 # ---------- opencode: eigene API als Anbieter "herdr" ----------
 # Ist eine eigene API eingerichtet (AI_BASE, AI_MODEL aus dem Assistenten), bekommt opencode sie als Anbieter. Der Schlüssel
@@ -249,7 +281,7 @@ opencode_provider
 on GH && { gh auth status >/dev/null 2>&1 && ok "gh signed in" || TODO+=("Sign in to GitHub: run gh auth login in the app's terminal"); }
 
 # ---------- features.json für die App ----------
-kinds=(); on AG_CLAUDE && kinds+=('"claude"'); on AG_CODEX && kinds+=('"codex"'); on AG_OPENCODE && kinds+=('"opencode"')
+kinds=(); on AG_CLAUDE && kinds+=('"claude"'); on AG_CODEX && kinds+=('"codex"'); on AG_GEMINI && kinds+=('"gemini"'); on AG_OPENCODE && kinds+=('"opencode"')
 jb() { on "$1" && echo true || echo false; }
 new=$(jq -n --argjson k "[$(IFS=,; echo "${kinds[*]}")]" --arg m "${LOCAL_MODEL:-}" \
   --argjson tg "$(jb TELEGRAM)" --argjson mail "$(jb MAIL)" --argjson s "$(jb SEARCH)" --argjson gh "$(jb GH)" \

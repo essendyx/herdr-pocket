@@ -5,7 +5,7 @@
   const U = () => window.HerdrUI;
   // Wer im Gespräch antwortet: die Hintergrund-KI (Claude, Codex oder eigene API)
   // Name der KI, die das Gespräch führt (vom Server gemeldet), sonst die Hintergrund-KI
-  const WHO = { claude: "Claude", codex: "Codex", opencode: "Lokale KI", openai: "KI" };
+  const WHO = { claude: "Claude", codex: "Codex", gemini: "Gemini", opencode: "Lokale KI", openai: "KI" };
   let talkWho = "";
   const aiWho = () => { if (WHO[talkWho]) return WHO[talkWho]; const n = U().aiName ? U().aiName() : "KI"; return n === "die KI" ? "KI" : n; };
   const $ = s => document.querySelector(s);

@@ -230,3 +230,34 @@ test("Einrichtungsassistent: App dahinter inert, Escape heißt später, Fokus bl
     await w.happyDOM.abort(); w.close();
   } finally { fake.SETUP = null; }
 });
+
+test("Einrichtungsassistent: Gemini mit Google-Konto, Seite öffnen, Code einfügen", async () => {
+  setupReset(true);
+  fake.SETUP.steps = ["gemini"];
+  fake.SETUP.accounts = [{ provider: "gemini", installed: true, loggedIn: false, account: null }];
+  fake.SETUP.logins = { gemini: null };
+  try {
+    const w = await boot();
+    const d = w.document;
+    await tick(100);
+    const wiz = () => d.querySelector(".setupwiz") as any;
+    (wiz().querySelector("[data-setup-next]") as any).click();
+    await tick();
+    expect(wiz().querySelector("h2")!.textContent).toBe("Gemini anmelden");
+    expect(wiz().textContent).toContain("Google");
+    fake.SETUP.next.gemini = { state: "waiting", url: "https://accounts.google.com/o/oauth2/v2/auth?x=1" };
+    (wiz().querySelector("[data-login-start]") as any).click();
+    await tick(120);
+    expect(wiz().querySelector("a[data-login-open]")!.getAttribute("href")).toBe("https://accounts.google.com/o/oauth2/v2/auth?x=1");
+    const inp = wiz().querySelector("input[data-login-code]") as any;
+    inp.value = "4/0Abc";
+    calls.length = 0;
+    (wiz().querySelector("[data-login-submit]") as any).click();
+    await tick();
+    expect(calls.find(c => c.p === "/api/setup/login/gemini/code")!.body).toEqual({ code: "4/0Abc" });
+    fake.SETUP.next.gemini = { state: "done", account: "alex@example.com" };
+    await tick(120);
+    expect(wiz().textContent).toContain("alex@example.com");
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.SETUP = null; }
+});

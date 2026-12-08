@@ -6,20 +6,21 @@ import { writeAtomic } from "./atomic.ts";
 import { join, dirname } from "path";
 
 export type Features = {
-  kinds: string[];        // startbare Agents: claude, codex, opencode
+  kinds: string[];        // startbare Agents: claude, codex, gemini, opencode
   localModel: string;     // Anzeigename des Modells hinter opencode ("Lokale KI · …"), leer = ohne Modellname
   telegram: boolean;      // Telegram für Aufträge (Einstellungen und Auftragsformular)
   mail: boolean;          // Mail-Versand der Aufträge: per SMTP aus der App (smtp.json) oder über ein Mail-Werkzeug des Agents
   search: boolean;        // Suche über alle Verläufe (ripgrep)
   gh: boolean;            // Pull Requests und CI im Tab Änderungen (GitHub CLI)
   browser: boolean;       // Browser-Tab (nur, wenn HERDR_APP_BROWSER_UPSTREAM gesetzt ist)
-  agentTips: boolean;     // eigene Tipps für Codex und opencode (Claude hat dafür sein Plugin)
+  agentTips: boolean;     // eigene Tipps für Codex, Gemini und opencode (Claude hat dafür sein Plugin)
   codexFullAccess: boolean; // Codex mit "--sandbox danger-full-access" starten (Standard aus)
 };
-export type Avail = { claude: boolean; codex: boolean; opencode: boolean; rg: boolean; gh: boolean; browser: boolean; mailMcp: boolean; smtp: boolean };
+export type Avail = { claude: boolean; codex: boolean; gemini: boolean; opencode: boolean; rg: boolean; gh: boolean; browser: boolean; mailMcp: boolean; smtp: boolean };
 const hasSmtp = (stateDir: string) => !!readObj(join(stateDir, "smtp.json")).host;
 
-const KINDS = ["claude", "codex", "opencode"];
+// Reihenfolge wie überall in der App: Claude, Codex, Gemini, opencode
+export const KINDS = ["claude", "codex", "gemini", "opencode"];
 type Which = (cmd: string) => string | null;
 
 function readObj(path: string): Record<string, any> {
@@ -52,7 +53,7 @@ export function loadFeatures(stateDir: string, home: string, which: Which): Feat
 
 // Was sich überhaupt einschalten lässt (installiert bzw. eingerichtet)
 export function availability(home: string, which: Which, browserConfigured: boolean, stateDir = ""): Avail {
-  return { claude: !!which("claude"), codex: !!which("codex"), opencode: !!which("opencode"), rg: !!which("rg"), gh: !!which("gh"), browser: browserConfigured, mailMcp: hasMailMcp(home), smtp: !!stateDir && hasSmtp(stateDir) };
+  return { claude: !!which("claude"), codex: !!which("codex"), gemini: !!which("gemini"), opencode: !!which("opencode"), rg: !!which("rg"), gh: !!which("gh"), browser: browserConfigured, mailMcp: hasMailMcp(home), smtp: !!stateDir && hasSmtp(stateDir) };
 }
 
 // Schalter aus den Einstellungen: nur gültige Werte übernehmen, in features.json schreiben (600)
@@ -76,6 +77,7 @@ export function saveFeatures(stateDir: string, patch: Record<string, unknown>): 
 export const RULE_FILES: Record<string, (home: string) => string> = {
   claude: h => join(h, ".claude", "CLAUDE.md"),
   codex: h => join(process.env.CODEX_HOME || join(h, ".codex"), "AGENTS.md"),
+  gemini: h => join(process.env.GEMINI_CLI_HOME || h, ".gemini", "GEMINI.md"),
   opencode: h => join(h, ".config", "opencode", "AGENTS.md"),
 };
 const MARK = (n: string) => ["<!-- herdr-pocket:" + n + ":start -->", "<!-- herdr-pocket:" + n + ":end -->"];

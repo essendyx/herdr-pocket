@@ -1,0 +1,10 @@
+[
+ {"id": "gm-init", "line": "`/init` legt eine GEMINI.md mit Anweisungen für Gemini an.", "explanation": "Gemini liest GEMINI.md im Projekt bei jedem Start.\n- Dort stehen Befehle zum Bauen und Testen und die Eigenheiten des Projekts.\n- Globale Regeln stehen in ~/.gemini/GEMINI.md."},
+ {"id": "gm-memory", "line": "`/memory add <Text>` merkt sich etwas dauerhaft in ~/.gemini/GEMINI.md.", "explanation": "Gut für Vorlieben, die in jedem Projekt gelten sollen.\n- `/memory show` zeigt, was Gemini gerade an Anweisungen geladen hat."},
+ {"id": "gm-compress", "line": "`/compress` fasst die Unterhaltung zusammen und macht den Kontext frei.", "explanation": "Hilft bei langen Sitzungen, wenn Gemini langsamer wird oder Details vergisst. Die Zusammenfassung ersetzt den bisherigen Verlauf."},
+ {"id": "gm-shift-tab", "line": "Shift+Tab schaltet um, ob Gemini Dateiänderungen ohne Rückfrage übernimmt.", "explanation": "Im Modus „accept edits“ fragt Gemini bei Änderungen an Dateien nicht mehr nach, bei Befehlen weiterhin. Nochmal Shift+Tab schaltet zurück."},
+ {"id": "gm-at", "line": "Mit `@pfad/zur/datei` holst du eine Datei direkt in die Nachricht.", "explanation": "Auch ganze Ordner gehen, z. B. `@src/`. Gemini liest den Inhalt dann gleich mit, statt erst danach zu suchen."},
+ {"id": "gm-shell", "line": "`!befehl` führt einen Shell-Befehl direkt aus, ohne Gemini zu fragen.", "explanation": "Ein einzelnes `!` schaltet in den Shell-Modus um, nochmal `!` zurück. Die Ausgabe landet im Verlauf und Gemini kann sie nutzen."},
+ {"id": "gm-stats", "line": "`/stats` zeigt Verbrauch und Modelle der Sitzung.", "explanation": "`/stats model` listet je Modell die Anfragen und Token, `/stats tools` die genutzten Werkzeuge."},
+ {"id": "gm-rewind", "line": "`/rewind` springt zu einer früheren Nachricht zurück.", "explanation": "Praktisch, wenn Gemini sich verrannt hat: zurück zur Nachricht davor und neu formulieren, statt im falschen Verlauf weiterzumachen."}
+]

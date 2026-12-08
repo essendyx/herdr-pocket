@@ -77,9 +77,9 @@
   loadBrief();
   loadShare();
   // Für jobs.js und talk.js: was sie von der App brauchen
-  // Name und Abo der Hintergrund-KI (Aufträge, Live-Gespräch): Claude, Codex oder eigene API
-  const aiName = () => ({ claude: "Claude", codex: "Codex" })[aiProv()] || "die KI";
-  const aiPlan = () => ({ claude: "dein Claude-Abo", codex: "dein ChatGPT-Abo", opencode: "deine lokale KI", openai: "deine eigene API" })[aiProv()] || "deine Hintergrund-KI";
+  // Name und Abo der Hintergrund-KI (Aufträge, Live-Gespräch): Claude, Codex, Gemini, lokale KI oder eigene API
+  const aiName = () => ({ claude: "Claude", codex: "Codex", gemini: "Gemini" })[aiProv()] || "die KI";
+  const aiPlan = () => ({ claude: "dein Claude-Abo", codex: "dein ChatGPT-Abo", gemini: "dein Google-Konto", opencode: "deine lokale KI", openai: "deine eigene API" })[aiProv()] || "deine Hintergrund-KI";
   window.HerdrUI = { API, esc, modal: openModal, focusSel, voice: () => ("speechSynthesis" in window ? appVoice() : null), features: feat, toast, mdText, usd, aiName, aiPlan, aiProv, loadModels, catOf, areaPick, normPick, pickOf, pickFields, engModelName, optSelect, optPick, KIND_CHIP, rerender: () => { if (state.tab === "jobs") renderMain(); }, agent: id => byId(id), feedOf: id => feeds[id], ago, closeSheet, comment: commentOn, confirm: confirmSheet, copy: copyText, git: id => gits[id], loadGit };
   setInterval(() => { if (document.visibilityState === "visible") loadBrief(); }, 5 * 60_000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { loadBrief(); API.post("/api/update/probe").catch(() => {}); if (state.tab === "settings" && H.upd && !H.upd.docker) loadPr(); } });

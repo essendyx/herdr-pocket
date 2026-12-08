@@ -16,7 +16,7 @@
 
 # Antworten in install.conf: nur diese Schlüssel, nie als Shell-Code ausgeführt (die Datei liegt im Heimatordner,
 # den die Agents im Container schreiben können). Dieselbe Liste steht in docker/pocket-setup.sh.
-CONF_KEYS="AG_CLAUDE AG_CODEX AG_OPENCODE LOCAL_MODEL ACCESS LOGIN PROJECTS PORT HOST ORIGIN PREVIEW ZONE CF_TEAM CF_EMAIL BROWSER VOICE TELEGRAM MAIL ANSWERS TIPS AGENT_TIPS USAGE GH SEARCH AI_BASE AI_MODEL SMTP_HOST SMTP_PORT SMTP_FROM SMTP_USER BROWSER_MEM"
+CONF_KEYS="AG_CLAUDE AG_CODEX AG_GEMINI AG_OPENCODE LOCAL_MODEL ACCESS LOGIN PROJECTS PORT HOST ORIGIN PREVIEW ZONE CF_TEAM CF_EMAIL BROWSER VOICE TELEGRAM MAIL ANSWERS TIPS AGENT_TIPS USAGE GH SEARCH AI_BASE AI_MODEL SMTP_HOST SMTP_PORT SMTP_FROM SMTP_USER BROWSER_MEM"
 CONF_BAD=()
 
 # Wert aus install.conf lesen wie die Shell, aber ohne sie: 'a'\''b', a\ b, '' und einfache Zeichen; alles andere ist ungültig
@@ -448,7 +448,7 @@ apply_kv() {
 # jq auf dem Host ist dafür nicht nötig: sonst nimmt jqx das jq im Image.
 if [ -f "$CONF" ] && [ -s "$STATE/features.json" ]; then
   fout=$(jqx -r 'def yn: if . == true then "j" elif . == false then "n" else "" end;
-    (if (.kinds | type) == "array" then (.kinds as $k | ("claude", "codex", "opencode") as $n | "AG_\($n | ascii_upcase)=\(if any($k[]; . == $n) then "j" else "n" end)") else empty end),
+    (if (.kinds | type) == "array" then (.kinds as $k | ("claude", "codex", "gemini", "opencode") as $n | "AG_\($n | ascii_upcase)=\(if any($k[]; . == $n) then "j" else "n" end)") else empty end),
     (if (.localModel | type) == "string" then "LOCAL_MODEL=\(.localModel | gsub("[\\n\\r]"; " "))" else empty end),
     "TELEGRAM=\(.telegram | yn)", "MAIL=\(.mail | yn)", "SEARCH=\(.search | yn)", "GH=\(.gh | yn)",
     "AGENT_TIPS=\(.agentTips | yn)", "BROWSER=\(.browser | yn)"' < "$STATE/features.json" || true)
@@ -464,9 +464,10 @@ step "Questions"
 echo " Agents"
 yesno AG_CLAUDE "Claude Code (Claude subscription or API key; recommended, otherwise chat, jobs and costs are missing)" j
 yesno AG_CODEX "Codex (ChatGPT account)" n
+yesno AG_GEMINI "Gemini CLI (Google account, e.g. Google AI Pro)" n
 yesno AG_OPENCODE "opencode with a local model (e.g. Ollama)" n
 if on AG_OPENCODE; then ask LOCAL_MODEL "Display name of the local model, e.g. Qwen 3.5 9B (empty = none)" ""; else LOCAL_MODEL=""; fi
-on AG_CLAUDE || on AG_CODEX || on AG_OPENCODE || die "Pick at least one agent"
+on AG_CLAUDE || on AG_CODEX || on AG_GEMINI || on AG_OPENCODE || die "Pick at least one agent"
 
 echo " Access"
 echo "   cloudflare = from anywhere through a Cloudflare Tunnel (recommended)"
@@ -547,11 +548,11 @@ if on MAIL; then
   fi
 fi
 yesno ANSWERS "Answer buttons: add a rule to the global instruction file of every chosen agent" j
-{ on AG_CODEX || on AG_OPENCODE; } && yesno AGENT_TIPS "Tips for Codex and opencode in the app (card with \"I knew that\")" j || AGENT_TIPS=${AGENT_TIPS:-n}
+{ on AG_CODEX || on AG_GEMINI || on AG_OPENCODE; } && yesno AGENT_TIPS "Tips for Codex, Gemini and opencode in the app (card with \"I knew that\")" j || AGENT_TIPS=${AGENT_TIPS:-n}
 on AG_CLAUDE && yesno TIPS "Tips in Claude Code (plugin \"You should know\" with \"I knew that\")" j || TIPS=${TIPS:-n}
 on AG_CLAUDE && yesno USAGE "Subscription usage in the app header (status line in ~/.claude/settings.json)" j || USAGE=${USAGE:-n}
-if ! on AG_CLAUDE && ! on AG_CODEX; then
-  echo "   Background AI: without Claude and Codex, through an OpenAI-compatible API (e.g. Ollama, LiteLLM, OpenAI). Empty = later in the app."
+if ! on AG_CLAUDE && ! on AG_CODEX && ! on AG_GEMINI; then
+  echo "   Background AI: without Claude, Codex and Gemini, through an OpenAI-compatible API (e.g. Ollama, LiteLLM, OpenAI). Empty = later in the app."
   valid_api() { [ -z "$1" ] || { [[ "$1" =~ ^https?://[^[:space:]]+$ ]] && json_str "$1" >/dev/null; }; }
   ask_valid AI_BASE valid_api "The API address must start with http:// or https://" "API address, e.g. http://127.0.0.1:11434/v1" "${AI_BASE:-}"
   valid_model() { [ -n "$1" ] && json_str "$1" >/dev/null; }
@@ -817,6 +818,7 @@ if [ "$APP_UP" = j ] && [ "${POCKET_PRUNE:-1}" = 1 ]; then
 fi
 on AG_CLAUDE && [ ! -s "$PH/.claude/.credentials.json" ] && TODO+=("Sign in to Claude: open a shell in the app, start claude and run /login")
 on AG_CODEX && [ ! -s "$PH/.codex/auth.json" ] && TODO+=("Sign in to Codex: open a shell in the app and run codex login --device-auth")
+on AG_GEMINI && [ ! -s "$PH/.gemini/oauth_creds.json" ] && TODO+=("Sign in to Gemini: in the app open Settings, Setup wizard and sign in with Google")
 
 # ---------- Zusammenfassung ----------
 step "Done"

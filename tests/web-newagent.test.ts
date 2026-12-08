@@ -118,7 +118,7 @@ test("Shell: Agent hier starten fragt nach der Art, Codex geht an /agent; nur ei
   expect(b.textContent).toBe("Agent hier starten");
   b.click();
   const opts = [...d.querySelectorAll("#sheetHost [data-act]")].map(x => x.textContent);
-  expect(opts).toEqual(["Claude Code", "Codex", "Lokale KI", "Abbrechen"]);
+  expect(opts).toEqual(["Claude Code", "Codex", "Gemini", "Lokale KI", "Abbrechen"]);
   calls.length = 0;
   ([...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Codex") as any).click();
   await new Promise(r => setTimeout(r, 50));

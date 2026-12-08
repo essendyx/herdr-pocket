@@ -3,13 +3,15 @@
 // gewählt wird (neuer Agent, laufender Agent, Shell, Auftrag, Verbessern, Live-Gespräch), nutzt diesen Katalog.
 //   claude:   feste Liste (Aliase von Claude Code), Effort low bis max
 //   codex:    Liste aus ~/.codex/models_cache.json (pflegt Codex selbst), Effort je Modell
+//   gemini:   Liste des Google-Kontos ("gemini models list", im Zustandsordner gemerkt), sonst eingebaut; kein Effort
 //   opencode: Modelle der Anbieter aus ~/.config/opencode/opencode.json ("anbieter/modell"), kein Effort
 //   openai:   eigene API (Hintergrund-KI), das eine eingestellte Modell
 import { readFileSync } from "fs";
 import { join } from "path";
 import { codexModels, codexDir } from "./codexmodels.ts";
+import { geminiModels, geminiDefaultModel, geminiDir } from "./gemini.ts";
 
-export type Engine = "claude" | "codex" | "opencode" | "openai";
+export type Engine = "claude" | "codex" | "gemini" | "opencode" | "openai";
 export type ModelOpt = { id: string; name: string; desc: string; efforts: string[]; effort: string | null };
 export type Catalog = { engine: Engine; name: string; models: ModelOpt[]; model: string | null; hint: string };
 export type Pick = { model?: string; effort?: string };
@@ -44,7 +46,7 @@ export function defaultForArea(list: Catalog[], defaults: ModelDefaults | undefi
   return undefined;
 }
 
-export const ENGINE_NAME: Record<Engine, string> = { claude: "Claude Code", codex: "Codex", opencode: "opencode", openai: "Eigene API" };
+export const ENGINE_NAME: Record<Engine, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini", opencode: "opencode", openai: "Eigene API" };
 export const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export const CLAUDE_MODELS: ModelOpt[] = [
   { id: "opus", name: "Opus 5.5", desc: "Standard für anspruchsvolle Aufgaben", efforts: CLAUDE_EFFORTS, effort: "high" },
@@ -68,6 +70,15 @@ export function codexCatalog(dir = codexDir()): Catalog {
   return { engine: "codex", name: ENGINE_NAME.codex, models, model, hint: models.length ? "" : "Codex hat noch keine Modellliste. Einmal Codex starten, dann stehen die Modelle hier. Bis dahin gilt die Vorgabe von Codex." };
 }
 
+// Gemini: Modelle des Kontos (bzw. eingebaute Liste); Vorgabe aus ~/.gemini/settings.json, sonst "auto"
+export function geminiCatalog(stateDir: string, dir = geminiDir()): Catalog {
+  const models: ModelOpt[] = geminiModels(stateDir).map(m => ({ id: m.id, name: m.name, desc: m.desc, efforts: [], effort: null }));
+  const def = geminiDefaultModel(dir);
+  if (def && !models.some(m => m.id === def)) models.push({ id: def, name: def, desc: "Vorgabe aus ~/.gemini/settings.json", efforts: [], effort: null });
+  const model = def ?? (models.some(m => m.id === "auto") ? "auto" : models[0]?.id ?? null);
+  return { engine: "gemini", name: ENGINE_NAME.gemini, models, model, hint: "" };
+}
+
 export function opencodeCatalog(home: string, label = ""): Catalog {
   let j: any = null;
   try { j = JSON.parse(readFileSync(join(home, ".config/opencode/opencode.json"), "utf8")); } catch {}
@@ -89,12 +100,13 @@ export function openaiCatalog(model: string): Catalog {
   return { engine: "openai", name: ENGINE_NAME.openai, models, model: m || null, hint: m ? "" : "Unter Hintergrund-KI ist noch kein Modell eingestellt." };
 }
 
-export type CatalogCtx = { kinds: string[]; home: string; localModel?: string; apiModel?: string; codexDir?: string };
+export type CatalogCtx = { kinds: string[]; home: string; localModel?: string; apiModel?: string; codexDir?: string; stateDir?: string; geminiDir?: string };
 // Kataloge der eingerichteten Agents, dazu die eigene API, wenn sie eingestellt ist
 export function catalogs(c: CatalogCtx): Catalog[] {
   const out: Catalog[] = [];
   if (c.kinds.includes("claude")) out.push(claudeCatalog());
   if (c.kinds.includes("codex")) out.push(codexCatalog(c.codexDir));
+  if (c.kinds.includes("gemini")) out.push(geminiCatalog(c.stateDir || "", c.geminiDir));
   if (c.kinds.includes("opencode")) out.push(opencodeCatalog(c.home, c.localModel));
   if (c.apiModel) out.push(openaiCatalog(c.apiModel));
   return out;
@@ -125,6 +137,6 @@ export function engineArgs(engine: string, p: Pick): string[] {
   const effort = p.effort && SAFE_EFFORT.test(p.effort) ? p.effort : undefined;
   if (engine === "claude") return [...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : [])];
   if (engine === "codex") return [...(model ? ["-m", model] : []), ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : [])];
-  if (engine === "opencode") return model ? ["-m", model] : [];
+  if (engine === "opencode" || engine === "gemini") return model ? ["-m", model] : [];
   return [];
 }

@@ -1,4 +1,4 @@
-// Aufträge: geplante Läufe (Cron) anlegen, ansehen, sofort starten. Jeder Auftrag wählt seinen Agent (Claude, Codex, opencode)
+// Aufträge: geplante Läufe (Cron) anlegen, ansehen, sofort starten. Jeder Auftrag wählt seinen Agent (Claude, Codex, Gemini, opencode)
 // mit Modell und Effort aus dem gemeinsamen Modellkatalog. Nutzt window.HerdrUI aus app/start.js.
 (function () {
   const U = () => window.HerdrUI;
@@ -8,7 +8,7 @@
   // Kurznamen der Wochentage aus der Sprache der App (2. Januar 2023 war ein Montag)
   const DAYS = () => [1, 2, 3, 4, 5, 6, 0].map(d => [d, I18N.date(new Date(2023, 0, 1 + (d || 7)), { weekday: "short" }).replace(/\.$/, "")]);
   // Agents, die Aufträge ausführen können (wie JOB_ENGINES im Server), soweit eingerichtet
-  const ENGINES = ["claude", "codex", "opencode"];
+  const ENGINES = ["claude", "codex", "gemini", "opencode"];
   const engines = () => ENGINES.filter(k => (F().kinds || ["claude"]).includes(k));
   const defEngine = () => { const p = U().areaPick("job", { engines: engines() })?.engine || U().aiProv(); return engines().includes(p) ? p : engines()[0] || "claude"; };
   const engName = k => (U().KIND_CHIP || {})[k] || k;
