@@ -15,21 +15,13 @@ const BUILTIN: Cmd[] = [
   ["status", "Status anzeigen"], ["statusline", "Statuszeile einrichten"], ["todos", "Aufgabenliste anzeigen"], ["usage", "Abo-Verbrauch anzeigen"],
 ].map(([name, desc]) => ({ name, desc }));
 
-// Codex, Gemini, Antigravity und opencode: nur Befehle, die in den installierten Programmen nachgewiesen sind
+// Codex, Antigravity und opencode: nur Befehle, die in den installierten Programmen nachgewiesen sind
 const CODEX: Cmd[] = [
   ["compact", "Unterhaltung zusammenfassen, Kontext frei machen"], ["diff", "Änderungen anzeigen (git diff)"], ["exit", "Codex beenden"],
   ["export", "Unterhaltung exportieren"], ["goal", "Ziel für die Sitzung setzen"], ["init", "AGENTS.md für das Projekt anlegen"],
   ["mcp", "MCP-Dienste anzeigen"], ["model", "Modell und Denkaufwand wählen"], ["new", "Neue Unterhaltung"],
   ["permissions", "Freigaben einstellen"], ["resume", "Frühere Unterhaltung fortsetzen"], ["review", "Code-Review der Änderungen"],
   ["side", "Nebenfrage, ohne den Verlauf zu stören"], ["status", "Sitzung, Modell und Verbrauch anzeigen"],
-].map(([name, desc]) => ({ name, desc }));
-const GEMINI: Cmd[] = [
-  ["about", "Version anzeigen"], ["auth", "Abmelden und Zugangsdaten löschen"], ["clear", "Bildschirm leeren"],
-  ["compress", "Unterhaltung zusammenfassen, Kontext frei machen"], ["copy", "Letzte Antwort kopieren"], ["directory", "Weitere Ordner freigeben"],
-  ["help", "Hilfe"], ["init", "GEMINI.md für das Projekt anlegen"], ["mcp", "MCP-Dienste anzeigen und verwalten"],
-  ["memory", "Gedächtnis (GEMINI.md) anzeigen und ergänzen"], ["model", "Modell wählen"], ["quit", "Gemini beenden"],
-  ["resume", "Frühere Unterhaltung fortsetzen"], ["rewind", "Zurückspulen"], ["settings", "Einstellungen"],
-  ["stats", "Sitzung, Modell und Verbrauch anzeigen"], ["tools", "Werkzeuge anzeigen"],
 ].map(([name, desc]) => ({ name, desc }));
 // Antigravity CLI 1.5.26: aus dem Befehlsmenü des Programms (eigene Skills und Plugins kommen dort zusätzlich dazu)
 const AGY: Cmd[] = [
@@ -78,7 +70,6 @@ function scan(base: string, prefix: string): Cmd[] {
 export function listCommands(home: string, cwd: string, kind = "claude"): Cmd[] {
   if (kind === "codex") return CODEX;
   if (kind === "opencode") return OPENCODE;
-  if (kind === "gemini") return GEMINI;
   if (kind === "agy") return AGY;
   const claude = join(home, ".claude");
   const all: Cmd[] = [...BUILTIN, ...scan(claude, ""), ...(cwd && existsSync(cwd) ? scan(join(cwd, ".claude"), "") : [])];

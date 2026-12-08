@@ -7,6 +7,6 @@
  {"id": "ag-fork", "line": "`/fork` zweigt die Unterhaltung an dieser Stelle ab.", "explanation": "So probierst du einen zweiten Weg aus, ohne den ersten zu verlieren."},
  {"id": "ag-usage", "line": "`/usage` zeigt, wie viel vom Kontingent deines Google-Kontos übrig ist.", "explanation": "Es gibt ein Wochenlimit und ein Limit für fünf Stunden."},
  {"id": "ag-diff", "line": "`/diff` zeigt die noch nicht committeten Änderungen und die Änderungen je Schritt.", "explanation": "In der App siehst du die Änderungen auch im Verlauf als Diff."},
- {"id": "ag-rules", "line": "Globale Regeln für Antigravity stehen in ~/.gemini/GEMINI.md.", "explanation": "Antigravity liest außerdem AGENTS.md im Projekt.\n- Die Gemini CLI nutzt dieselbe GEMINI.md."},
+ {"id": "ag-rules", "line": "Globale Regeln für Antigravity stehen in ~/.gemini/GEMINI.md.", "explanation": "Antigravity liest außerdem AGENTS.md im Projekt."},
  {"id": "ag-learn", "line": "`/learn` leitet aus Erfolgen und Korrekturen wiederverwendbare Regeln ab.", "explanation": "Nach einer Korrektur aufgerufen, merkt sich Antigravity, wie es künftig vorgehen soll."}
 ]

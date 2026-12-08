@@ -139,10 +139,10 @@
   const countText = (a, sh) => (a ? PL(a, "{n} Agent", "{n} Agents") : T("keine Agents")) + (sh ? " · " + PL(sh, "{n} Shell", "{n} Shells") : "");
   const modelName = id => { if (!id) return "unbekannt"; const m = MODELS.find(x => id.includes(x.v)); return m ? m.n : id.replace(/^claude-/, ""); };
   const modelKey = id => { const m = MODELS.find(x => (id || "").includes(x.v)); return m ? m.v : "opus"; };
-  // Agent-Arten: Claude, Codex (ChatGPT-Abo), Gemini und Antigravity (Google-Konto), opencode mit lokalem Modell
-  const KIND_NAME = { claude: "Claude", codex: "Codex", gemini: "Gemini", agy: "Antigravity", opencode: "Lokale KI" };
+  // Agent-Arten: Claude, Codex (ChatGPT-Abo), Antigravity (Google-Konto), opencode mit lokalem Modell
+  const KIND_NAME = { claude: "Claude", codex: "Codex", agy: "Antigravity", opencode: "Lokale KI" };
   // Eingerichtete Bausteine vom Server (features.json oder Erkennung); ohne Angabe gilt alles als da (ältere Server)
-  const feat = () => S.features || { kinds: ["claude", "codex", "gemini", "agy", "opencode"], localModel: "", telegram: true, mail: true, search: true, gh: true };
+  const feat = () => S.features || { kinds: ["claude", "codex", "agy", "opencode"], localModel: "", telegram: true, mail: true, search: true, gh: true };
   // Aufträge, Optimierer, Zusammenfassung und Gespräch laufen über "claude -p": ohne Claude ausgeblendet
   const hasClaude = () => feat().kinds.includes("claude");
   // Hintergrund-KI (Optimierer, Zusammenfassung, Gespräch): Claude, Codex oder eigene API; Aufträge nur Claude oder Codex
@@ -150,13 +150,13 @@
   const hasAi = () => !!aiProv();
   const hasJobs = () => (S.ai ? !!S.ai.jobs : hasClaude());
   const localName = () => "Lokale KI" + (feat().localModel ? " · " + feat().localModel : "");
-  const KIND_LONG = { codex: "Codex · ChatGPT-Abo", gemini: "Gemini · Google-Konto", agy: "Antigravity · Google-Konto", get opencode() { return localName(); } };
+  const KIND_LONG = { codex: "Codex · ChatGPT-Abo", agy: "Antigravity · Google-Konto", get opencode() { return localName(); } };
   const isClaude = a => !a.kind || a.kind === "claude";
-  // Chatverlauf gibt es für Claude und, sobald die Sitzung bekannt ist, für Codex, Gemini und opencode
-  // Agents, die eine Sitzung fortsetzen können (claude --resume, codex resume, gemini --resume, agy --conversation, opencode --session)
-  const ENGINE_KINDS = ["codex", "gemini", "agy", "opencode"];
+  // Chatverlauf gibt es für Claude und, sobald die Sitzung bekannt ist, für Codex, Antigravity und opencode
+  // Agents, die eine Sitzung fortsetzen können (claude --resume, codex resume, agy --conversation, opencode --session)
+  const ENGINE_KINDS = ["codex", "agy", "opencode"];
   const RESUMABLE = a => !!a && (isClaude(a) || ENGINE_KINDS.includes(a.kind));
-  const kindName = a => (!a || isClaude(a) ? "Claude" : a.kind === "codex" ? "Codex" : a.kind === "gemini" ? "Gemini" : a.kind === "agy" ? "Antigravity" : a.kind === "opencode" ? "opencode" : "Der Agent");
+  const kindName = a => (!a || isClaude(a) ? "Claude" : a.kind === "codex" ? "Codex" : a.kind === "agy" ? "Antigravity" : a.kind === "opencode" ? "opencode" : "Der Agent");
   const hasChat = a => !!a && (isClaude(a) || (ENGINE_KINDS.includes(a.kind) && !!a.sessionId));
   // Agent arbeitet und hat in den letzten 3 Minuten den Browser bedient (Browser-MCP oder früher Claude in Chrome)
   const BROWSER_WINDOW = 3 * 60 * 1000;
@@ -219,7 +219,7 @@
   // Nachricht im Eingabefeld von der Hintergrund-KI verbessern lassen: Modell je KI gemerkt, Rückgängig je Agent
   let optBusy = null, optUndo = null;
   let armed = null, armT, toastT, undoT, undoFn = null, pending = [], cfgAgent = null;
-  // Zuletzt gewählte Einstellungen beim neuen Agent: Claude (mode, model, effort) und je weiterer Engine (eng.codex, eng.gemini, eng.opencode)
+  // Zuletzt gewählte Einstellungen beim neuen Agent: Claude (mode, model, effort) und je weiterer Engine (eng.codex, eng.agy, eng.opencode)
   const draft = Object.assign({ mode: "auto", model: "", effort: "high" }, store.get("newDraft", {}));
   draft.eng = Object.assign({}, draft.eng);
   if (draft.cxModel && !draft.eng.codex) draft.eng.codex = { model: draft.cxModel, effort: draft.cxEffort };

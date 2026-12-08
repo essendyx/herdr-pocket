@@ -253,7 +253,7 @@ test("Hintergrund-KI: agy --print mit JSON, Modell und Effort, nur Planen; Auftr
   expect(calls[1]).toEqual({ cmd: ["agy", "--output-format", "json", "--model", "gemini-4-hydrogen", "--effort", "high", "--dangerously-skip-permissions", "--print=Auftrag"], cwd: "/w/proj" });
   expect(PROVIDERS).toContain("agy");
   expect(JOB_ENGINES).toContain("agy");
-  expect(pickProvider({ provider: "auto", baseUrl: "", model: "" }, ["agy", "gemini"])).toBe("agy");
+  expect(pickProvider({ provider: "auto", baseUrl: "", model: "" }, ["opencode", "agy"])).toBe("agy");
 });
 
 // ---------- Agent starten, fortsetzen, übergeben ----------
@@ -294,13 +294,13 @@ test("Übergabe an den Rechner, Schlafen, Befehle, Tipps", () => {
 });
 
 // ---------- Bausteine und Einstellungen ----------
-test("Bausteine: Antigravity erkennen; Regeldatei mit Gemini geteilt, Antwortknöpfe nur einmal", () => {
+test("Bausteine: Antigravity erkennen; Regeldatei ~/.gemini/GEMINI.md, Antwortknöpfe nur einmal", () => {
   const which = (c: string) => (["claude", "agy"].includes(c) ? "/bin/" + c : null);
   expect(loadFeatures(T, T, which).kinds).toEqual(["claude", "agy"]);
   expect(RULE_FILES.agy("/home/u")).toBe("/home/u/.gemini/GEMINI.md");
   const rule = join(T, "rule.md"); writeFileSync(rule, "Antwortknöpfe\n");
   const H = join(T, "home"); mkdirSync(H);
-  // Antigravity an, Gemini aus: die gemeinsame Datei bekommt die Regel genau einmal
+  // Antigravity an: die Datei bekommt die Regel genau einmal
   setAnswers(H, ["agy"], true, rule);
   const f = join(H, ".gemini", "GEMINI.md");
   expect(readFileSync(f, "utf8").match(/herdr-pocket:antworten:start/g)).toHaveLength(1);

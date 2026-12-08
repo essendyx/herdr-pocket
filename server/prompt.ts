@@ -83,9 +83,6 @@ export function parseDialog(screen: string): Dialog | null {
   // Codex-Frage zuerst: der Plan darüber hat oft eigene Listen mit "1.", die sonst als Claude-Dialog gelesen würden
   const cxq = parseCodexQuestion(lines);
   if (cxq) return cxq;
-  // Gemini: Dialog im Rahmen ("│ ● 1. Allow once"), sonst würden die Optionen nicht als Liste erkannt
-  const gm = parseGeminiDialog(lines);
-  if (gm) return gm;
   // Antigravity: Fußzeile "↑/↓ Navigate · …" unter den Optionen ("> 1. Yes, run command")
   const ag = parseAgyDialog(lines);
   if (ag) return ag;
@@ -492,55 +489,6 @@ export function markOpencodeCursor(text: string, ansi: string): string {
   const best = segs.reduce((a, b) => (bg(b[1]) > bg(a[1]) ? b : a));
   if (segs.filter(x => bg(x[1]) === bg(best[1])).length > 1) return text;
   return text.split("\n").map(l => (/Allow once/.test(l) && /Reject/.test(l) && !l.includes("▸") ? l.replace(new RegExp("(\\s)" + best[2] + "\\b"), "$1▸" + best[2]) : l)).join("\n");
-}
-
-// ---------- Gemini ----------
-// Freigaben stehen in einem Rahmen: Kopfzeile "? <Werkzeug>  <Beschreibung>", darunter ein innerer Rahmen mit Befehl oder
-// Änderung, dann die Frage ("Allow execution of [Shell]?", "Apply this change?", "Allow execution of MCP tool …?") und
-// nummerierte Optionen; "●" markiert die gewählte. Eine Ziffer wählt sofort (wie bei Claude), Esc lehnt ab.
-const GM_OPT = /^(●\s*)?(\d+)\.\s+(.*\S)\s*$/;
-const GM_HEAD = /^\?\s+(\S+)\s*(.*)$/;
-const unbox = (l: string) => l.replace(/^\s*│\s?/, "").replace(/\s?│\s*$/, "").replace(/\s+$/, "");
-export function parseGeminiDialog(lines: string[]): Dialog | null {
-  // Letzte Option "1." innerhalb eines Rahmens
-  let first = -1;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (!/^\s*│/.test(lines[i])) continue;
-    const m = unbox(lines[i]).trim().match(GM_OPT);
-    if (m && m[2] === "1") { first = i; break; }
-  }
-  if (first < 0) return null;
-  const options: string[] = [];
-  let cursor = 1;
-  for (let i = first; i < lines.length; i++) {
-    if (!/^\s*│/.test(lines[i])) break;
-    const t = unbox(lines[i]).trim();
-    if (!t) continue;
-    const m = t.match(GM_OPT);
-    if (!m || Number(m[2]) !== options.length + 1) break;
-    options.push(m[3].replace(/\s*\(esc\)$/i, ""));
-    if (m[1]) cursor = options.length;
-  }
-  if (options.length < 2) return null;
-  // Kopf des Rahmens: nach oben bis zur Zeile "? Werkzeug …" (höchstens 60 Zeilen, nur Rahmenzeilen)
-  let head = -1;
-  for (let i = first - 1; i >= 0 && i >= first - 60; i--) {
-    if (!/^\s*│/.test(lines[i])) break;
-    if (GM_HEAD.test(unbox(lines[i]).trim())) { head = i; break; }
-  }
-  const body = lines.slice(head + 1, first).map(l => unbox(l));
-  const plain = body.map(l => l.trim()).filter(l => l && !/^[╭╰][─]+[╮╯]$/.test(l));
-  const question = [...plain].reverse().find(l => !l.startsWith("│")) || "";
-  if (!/\?\s*$/.test(question)) return null;
-  const hm = head >= 0 ? unbox(lines[head]).trim().match(GM_HEAD) : null;
-  const title = hm ? hm[1] : "Gemini";
-  // Detail: Inhalt des inneren Rahmens (Befehl, Änderung), sonst die Beschreibung aus der Kopfzeile
-  const inner = body.filter(l => /^\s*│/.test(l)).map(l => unbox(l)).filter(l => l.trim());
-  const desc = hm?.[2]?.trim() || "";
-  const box = inner.slice(0, 40).join("\n").trim();
-  const detail = (desc && !box.includes(desc) ? desc + (box ? "\n" + box : "") : box || desc).trim();
-  const hash = createHash("sha256").update(["gemini", title, desc, question, detail, options.join("|")].join("\n")).digest("hex").slice(0, 16);
-  return { hash, kind: "permission", title, question, detail, options, descs: options.map(() => ""), freeText: null, cursor };
 }
 
 // ---------- Antigravity ----------

@@ -68,7 +68,7 @@
   function openLater() {
     const a = byId(state.agent); if (!a || state.shell || !$("#msg")) return;
     if (!readDraft(a.id).trim()) { toast("Erst eine Nachricht eintippen"); return; }
-    // Abo der Agent-Art: Claude und Codex haben je eigene Limits, Gemini und opencode melden keine
+    // Abo der Agent-Art: Claude und Codex haben je eigene Limits, Antigravity und opencode melden keine
     const U = isClaude(a) ? H.S.usage : a.kind === "codex" ? H.S.usageCodex : null, now = Date.now(), btn = [];
     if (U && U.five && U.five.resetsAt > now) btn.push('<button type="button" class="btn" data-later="five">' + esc(T("Wenn das 5-Stunden-Limit zurückgesetzt ist (um {zeit})", { zeit: whenShort(U.five.resetsAt) })) + '</button>');
     if (U && U.week && U.week.resetsAt > now) btn.push('<button type="button" class="btn" data-later="week">' + esc(T("Wenn das Wochenlimit zurückgesetzt ist ({zeit})", { zeit: whenShort(U.week.resetsAt) })) + '</button>');
@@ -174,7 +174,7 @@
       toast("Gesendet: " + label);
     } catch (e) { toast(e.message); }
   }
-  // Stopp: unterbricht den laufenden Schritt mit Esc (Claude Code, Codex und Gemini einmal; opencode will Esc zweimal,
+  // Stopp: unterbricht den laufenden Schritt mit Esc (Claude Code, Codex und Antigravity einmal; opencode will Esc zweimal,
   // das erste zeigt nur "esc again to interrupt")
   // Vor jedem Esc den Status frisch holen: während der Rückfrage kann der Agent fertig geworden sein, und Esc
   // im Leerlauf löscht bei manchen Agents die Eingabe oder öffnet ein Menü
@@ -417,7 +417,7 @@
   }
 
   // Am Rechner weitermachen: Befehl, der dieselbe Sitzung im Terminal fortsetzt (claude --resume, codex resume,
-  // gemini --resume, agy --conversation, opencode --session)
+  // agy --conversation, opencode --session)
   let handoffCmd = "";
   function handoffSheet(a) {
     handoffCmd = a.handoff || "";

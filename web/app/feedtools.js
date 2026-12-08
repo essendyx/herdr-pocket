@@ -175,7 +175,7 @@
       const st = s.pane ? '<span class="pill working">läuft</span>' : s.sleeping ? '<span class="pill">schläft</span>' : '<span class="pill">beendet</span>';
       return '<button type="button" class="card tshit" data-ts-open="' + esc(s.sessionId) + '"><span class="proj" data-noi18n>' + esc(s.project) + '</span>' +
         '<span class="tsh">' + st + '<span class="tsd">' + esc(I18N.date(new Date(s.last), { day: "numeric", month: "short", year: new Date(s.last).getFullYear() === new Date().getFullYear() ? undefined : "numeric" })) + '</span></span>' +
-        s.hits.map(x => '<span class="tsx"><b>' + esc(x.role === "du" ? T("Du") : s.kind === "codex" ? "Codex" : s.kind === "gemini" ? "Gemini" : s.kind === "agy" ? "Antigravity" : s.kind === "opencode" ? "opencode" : "Claude") + ':</b> <span data-noi18n>' + markQ(x.snippet, q) + '</span></span>').join("") + '</button>';
+        s.hits.map(x => '<span class="tsx"><b>' + esc(x.role === "du" ? T("Du") : s.kind === "codex" ? "Codex" : s.kind === "agy" ? "Antigravity" : s.kind === "opencode" ? "opencode" : "Claude") + ':</b> <span data-noi18n>' + markQ(x.snippet, q) + '</span></span>').join("") + '</button>';
     }).join("") + '</div>';
     if (tsearch.res.truncated) h += '<div class="hint">Sehr viele Treffer, nicht alle durchsucht. Genauer suchen hilft.</div>';
     return h;
@@ -189,7 +189,7 @@
     const sid = s.sessionId;
     if (s.pane && byId(s.pane)) { openAgent(s.pane); return; }
     if (s.sleeping) { wake(sid, null); return; }
-    const how = s.kind === "codex" ? "codex resume" : s.kind === "gemini" ? "gemini --resume" : s.kind === "agy" ? "agy --conversation" : s.kind === "opencode" ? "opencode --session" : "claude --resume";
+    const how = s.kind === "codex" ? "codex resume" : s.kind === "agy" ? "agy --conversation" : s.kind === "opencode" ? "opencode --session" : "claude --resume";
     confirmSheet("Sitzung fortsetzen?", T(s.kind && s.kind !== "claude" ? "{projekt}: startet {befehl} in {ordner}." : "{projekt}: startet {befehl} in {ordner}, mit dem Modell und Modus von damals.", { projekt: s.project, befehl: how, ordner: home(s.cwd) }), [
       { l: "Fortsetzen", kind: "primary", act: async () => {
         try {
