@@ -389,3 +389,52 @@ export function preselectGoogleLogin(dir = geminiDir()): void {
   mkdirSync(dir, { recursive: true });
   writeFileSync(f + ".tmp", JSON.stringify(j, null, 2) + "\n", { mode: 0o600 }); renameSync(f + ".tmp", f);
 }
+
+// ---------- herdr-Integration über Gemini-Hooks ----------
+// herdr 0.9.5 hat keine Integration für Gemini. Die App trägt deshalb eigene Hooks in ~/.gemini/settings.json ein
+// (bin/gemini-herdr-hook.mjs), die den Zustand sofort an herdr melden. Erkennbar am Namen; fremde Hooks bleiben.
+export const HOOK_NAME = "herdr-pocket";
+export const HOOK_EVENTS = ["SessionStart", "BeforeAgent", "AfterTool", "Notification", "AfterAgent", "SessionEnd"] as const;
+const shq = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'";
+export const hookCommand = (script: string) => "node " + shq(script);
+
+// Hooks setzen (on) oder entfernen; schreibt nur bei einer Änderung. Rückgabe: "an", "aus" oder "unverändert".
+// Kaputtes JSON (Gemini erlaubt Kommentare) wird nie überschrieben, dann eine Fehlermeldung.
+export function setGeminiHooks(on: boolean, script: string, dir = geminiDir()): "an" | "aus" | "unverändert" {
+  const f = join(dir, "settings.json");
+  let text = "";
+  try { text = readFileSync(f, "utf8"); } catch (e: any) { if (e?.code !== "ENOENT") throw e; }
+  if (!text && !on) return "unverändert";
+  let j: any = {};
+  if (text.trim()) { try { j = JSON.parse(text); } catch { throw new Error("~/.gemini/settings.json ist kein gültiges JSON"); } }
+  if (!j || typeof j !== "object" || Array.isArray(j)) throw new Error("~/.gemini/settings.json hat ein unerwartetes Format");
+  const before = JSON.stringify(j);
+  const hooks: Record<string, any> = j.hooks && typeof j.hooks === "object" && !Array.isArray(j.hooks) ? j.hooks : {};
+  const ours = (h: any) => h && typeof h === "object" && h.name === HOOK_NAME;
+  // Erst alle eigenen Einträge entfernen (auch bei Ereignissen, die wir nicht mehr nutzen), leere Gruppen mit
+  for (const ev of Object.keys(hooks)) {
+    if (!Array.isArray(hooks[ev])) continue;
+    hooks[ev] = hooks[ev]
+      .map((g: any) => g && typeof g === "object" && Array.isArray(g.hooks) ? { ...g, hooks: g.hooks.filter((h: any) => !ours(h)) } : g)
+      .filter((g: any) => !(g && typeof g === "object" && Array.isArray(g.hooks) && g.hooks.length === 0));
+    if (!hooks[ev].length) delete hooks[ev];
+  }
+  if (on) for (const ev of HOOK_EVENTS) {
+    hooks[ev] = [...(Array.isArray(hooks[ev]) ? hooks[ev] : []), { hooks: [{ name: HOOK_NAME, type: "command", command: hookCommand(script), timeout: 5000 }] }];
+  }
+  if (Object.keys(hooks).length) j.hooks = hooks; else delete j.hooks;
+  if (JSON.stringify(j) === before) return "unverändert";
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (text) { try { writeFileSync(f + ".bak-herdr-pocket", text, { mode: 0o600 }); } catch {} }
+  writeFileSync(f + ".tmp", JSON.stringify(j, null, 2) + "\n", { mode: 0o600 }); renameSync(f + ".tmp", f);
+  return on ? "an" : "aus";
+}
+
+// Stand für Diagnose: alle Ereignisse mit unserem Hook auf dieses Skript?
+export function geminiHooksState(script: string, dir = geminiDir()): "an" | "aus" | "teil" {
+  let j: any;
+  try { j = JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")); } catch { return "aus"; }
+  const cmd = hookCommand(script);
+  const n = HOOK_EVENTS.filter(ev => Array.isArray(j?.hooks?.[ev]) && j.hooks[ev].some((g: any) => Array.isArray(g?.hooks) && g.hooks.some((h: any) => h?.name === HOOK_NAME && h.command === cmd))).length;
+  return n === HOOK_EVENTS.length ? "an" : n ? "teil" : "aus";
+}
