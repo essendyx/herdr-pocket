@@ -63,6 +63,7 @@ import { addWorktree, dropWorktree, copyIncluded, checkSaved, removeWorktree, fo
 import { ownerOf, mainOf, usedDirs, markFree, sweep, prune, costsByMain, type WtEntry } from "./wtstore.ts";
 import { handoffCommand } from "./handoff.ts";
 import { GitError, SAFE, hardened, type Exec } from "./git.ts";
+import { inboxOrigin } from "./inbox.ts";
 import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
 import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, proxyPreview, previewBlocked, upstreamOf, type Preview } from "./preview.ts";
 import { activitySince, commitsSince, briefSince, summarize, summaryKey, cachedSummary, mapLimit, type BriefItem, type BriefSource } from "./brief.ts";
@@ -108,6 +109,10 @@ const sameOrigin = (req: Request) => originOk(req, ORIGIN, ALLOWED_HOSTS);
 // Vorschau der Dev-Server auf eigenem Host (empfohlen): dann nie im Origin der App
 let PREVIEW_ORIGIN = "";
 try { PREVIEW_ORIGIN = previewOrigin(process.env.HERDR_APP_PREVIEW_ORIGIN, ORIGIN); }
+catch (e) { console.error("Konfiguration: " + (e as Error).message); process.exit(1); }
+// Einreichungsdienst (Prüfseite als Frame, Einreichungen vom Server aus); leer = aus
+let INBOX_ORIGIN = "";
+try { INBOX_ORIGIN = inboxOrigin(process.env.HERDR_APP_INBOX_URL); }
 catch (e) { console.error("Konfiguration: " + (e as Error).message); process.exit(1); }
 const PREVIEW_HOST = PREVIEW_ORIGIN ? new URL(PREVIEW_ORIGIN).host.toLowerCase() : "";
 const PV_GATE = new PreviewGate();
@@ -2017,7 +2022,7 @@ async function route(req: Request, url: URL): Promise<Response> {
 }
 export const extraRoutes: ((req: Request, url: URL) => Promise<Response | null>)[] = [];
 
-const serveStatic = webRoutes({ webDir: WEB, previewOrigin: PREVIEW_ORIGIN, appName, appIcons });
+const serveStatic = webRoutes({ webDir: WEB, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, appName, appIcons });
 
 export const server = Bun.serve({
   hostname: HOST,
