@@ -1991,5 +1991,8 @@ window.I18N_EN = {
 "vor, sobald Antigravity fertig ist.": "aloud as soon as Antigravity is done.",
 "Stärkstes Modell, für lange und schwierige Aufgaben": "Strongest model, for long and difficult tasks",
 "Sehr stark und schnell, für die meiste Arbeit": "Very strong and fast, for most work",
-"Schnell, für die tägliche Arbeit": "Fast, for everyday work"
+"Schnell, für die tägliche Arbeit": "Fast, for everyday work",
+"Stärkstes Modell, für anspruchsvolle Aufgaben": "Most capable model, for demanding tasks",
+"Schnell und stark, für die meiste Arbeit": "Fast and strong, for most work",
+"Bewährt, auch ohne Vorschauzugang": "Proven, also without preview access"
 };
