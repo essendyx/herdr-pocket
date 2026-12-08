@@ -177,6 +177,8 @@
     let g = null;
     const target = () => {
       if (isDesk()) return null;
+      // Einstellungen am Handy: aus einem Bereich zurück zur Übersicht, nicht aus den ganzen Einstellungen
+      if (state.tab === "settings" && $(".setwrap.insec:not(.wide)")) return { el: $("#p-main"), back: () => H.openSec(null) };
       if (app.dataset.mview === "main" && (state.agent || state.shell)) return { el: $("#p-main"), back: goBack };
       if (app.dataset.mview === "list" && state.list === "projects" && state.project) return { el: $("#p-list"), back: () => { state.project = null; renderList(); } };
       return null;
