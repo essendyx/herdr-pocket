@@ -11,15 +11,24 @@
     '<div class="hint">' + esc(T("Zum Senden kurz bestätigen, dass du ein Mensch bist.")) + '</div></div>';
   // Eine Prüfung je Ablauf. aktiv(): darf gerade ein Token ankommen, geaendert(): Token kam an oder ist verfallen.
   // Token nur mit der Herkunft der Inbox und nur aus dem Fenster des aktuellen iframes.
+  // Meldet sich die Seite nicht als bereit (Dienst beim Laden nicht erreichbar, Rahmen bleibt leer), lädt der Rahmen
+  // nach NEU_LADEN ms von selbst neu, solange er zu sehen ist.
+  const NEU_LADEN = 10000;
   function pruefung(aktiv, geaendert) {
-    let frame = null;
+    let frame = null, bereit = false, uhr = 0;
     const p = {
       token: "",
       // Frisches iframe in slot (oder keins, wenn slot fehlt oder die Inbox aus ist), bis zum neuen Token kein Senden
       neu(slot) {
-        p.token = ""; frame = null;
+        p.token = ""; frame = null; bereit = false; clearTimeout(uhr);
         if (!slot || !inboxOrigin()) return;
-        frame = document.createElement("iframe");
+        const f = frame = document.createElement("iframe");
+        const nochmal = () => {
+          if (frame !== f || !f.isConnected || bereit) return;
+          if (aktiv()) f.src = inboxOrigin() + "/pruefen";
+          uhr = setTimeout(nochmal, NEU_LADEN);
+        };
+        uhr = setTimeout(nochmal, NEU_LADEN);
         frame.src = inboxOrigin() + "/pruefen";
         frame.title = T("Prüfung");
         frame.setAttribute("referrerpolicy", "no-referrer");
@@ -33,7 +42,8 @@
       if (!frame || !frame.isConnected || !aktiv()) return;
       const o = inboxOrigin(), m = e.data;
       if (!o || e.origin !== o || e.source !== frame.contentWindow || !m || typeof m !== "object") return;
-      if (m.typ === "herdr-inbox-turnstile" && typeof m.token === "string" && m.token && m.token.length <= 4096) p.token = m.token;
+      if (m.typ === "herdr-inbox-bereit") { bereit = true; return; }
+      if (m.typ === "herdr-inbox-turnstile" && typeof m.token === "string" && m.token && m.token.length <= 4096) { p.token = m.token; bereit = true; }
       else if (m.typ === "herdr-inbox-turnstile-abgelaufen") p.token = "";
       else return;
       geaendert();
