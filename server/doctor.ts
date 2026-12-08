@@ -12,7 +12,7 @@ export type DoctorInput = {
 export type Check = { id: string; level: "ok" | "warn" | "error"; text: string; hint?: string; vars?: Record<string, string | number> };
 
 const GB = 1e9;
-const TOOL_FOR: Record<string, string> = { claude: "claude", codex: "codex", opencode: "opencode" };
+const TOOL_FOR: Record<string, string> = { claude: "claude", codex: "codex", gemini: "gemini", opencode: "opencode" };
 
 export function diagnose(f: DoctorInput): Check[] {
   const out: Check[] = [];

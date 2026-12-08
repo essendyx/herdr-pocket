@@ -12,7 +12,7 @@ test("nach der eingestellten Zeit ohne Nachricht wird ein fertiger Claude-Agent 
 });
 
 test("nie schlafen legen: arbeitend, wartend, angeheftet, mit Warteschlange, ohne Sitzung, Agent ohne Fortsetzen, ausgeschaltet", () => {
-  for (const o of [{ status: "working" }, { status: "blocked" }, { pinned: true }, { queue: 1 }, { sessionId: null }, { kind: "gemini" }] as Partial<Candidate>[])
+  for (const o of [{ status: "working" }, { status: "blocked" }, { pinned: true }, { queue: 1 }, { sessionId: null }, { kind: "pi" }] as Partial<Candidate>[])
     expect(pickSleepers([cand(o)], 12, NOW)).toEqual([]);
   expect(pickSleepers([cand()], 0, NOW)).toEqual([]);
 });

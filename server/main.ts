@@ -16,6 +16,7 @@ import { Actions, ActionError, codexMode } from "./actions.ts";
 import { PromptQueue } from "./queue.ts";
 import { Activity, LABEL, answerLabel, toJsonl } from "./activity.ts";
 import { readSession, transcriptPath, type SessionInfo } from "./transcript.ts";
+import { geminiPath, geminiSessionFallback, searchGemini, refreshGeminiModels } from "./gemini.ts";
 import { readAgentLog, codexPath, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, codexUsage, codexHome, codexFreshScreen } from "./agentlogs.ts";
 import { codexModels } from "./codexmodels.ts";
 import { catalogs, catalogOf, pick, CLAUDE_MODELS, defaultForArea, withGlobalModel, type ModelArea, type ModelDefaults } from "./models.ts";
@@ -42,7 +43,7 @@ import { pushRoutes } from "./routes/push.ts";
 import { IntegError, telegramOf, telegramView, saveTelegram, telegramToken, telegramGroups, saveTelegramGroup, removeTelegramGroup, telegramChatTitle, TG_CHAT_RE, ttsOf, ttsView, saveTts, talkModel, talkEngine, speech } from "./integ.ts";
 import { Talk, startClaude, systemPrompt, feedSince, routeTasks, newsNote, untrusted } from "./talk.ts";
 import { loadSmtp, saveSmtp, smtpPass, sendMail, MailError } from "./mail.ts";
-import { loadAi, saveAi, aiKey, pickProvider, PROVIDERS, type Provider, canRunJobs, JOB_ENGINES, complete as aiComplete, talkStarter, runCodexJob, runOpencodeJob, AiError, type Ctx as AiCtx, type Ask } from "./ai.ts";
+import { loadAi, saveAi, aiKey, pickProvider, PROVIDERS, type Provider, canRunJobs, JOB_ENGINES, complete as aiComplete, talkStarter, runCodexJob, runOpencodeJob, runGeminiJob, AiError, type Ctx as AiCtx, type Ask } from "./ai.ts";
 import { transcribe, MAX_AUDIO, TranscribeError } from "./transcribe.ts";
 import { voiceProvider, voiceView, saveVoice, VoiceError } from "./voice.ts";
 import { browserStatus, setMcp, restartBrowser, toolPath, BrowserCtlError, type Run } from "./browserctl.ts";
@@ -198,8 +199,8 @@ async function chatReportData(a: Agent) {
   const feed = i?.feed ?? [];
   let raw: { name: string; text: string } | undefined;
   try {
-    const path = a.sessionId ? (a.kind === "claude" ? transcriptPath(a.cwd, a.sessionId) : a.kind === "codex" ? codexPath(a.sessionId) : null) : null;
-    if (path) raw = { name: a.kind === "codex" ? "codex-sitzung.jsonl" : "transkript.jsonl", text: await readTail(path) };
+    const path = a.sessionId ? (a.kind === "claude" ? transcriptPath(a.cwd, a.sessionId) : a.kind === "codex" ? codexPath(a.sessionId) : a.kind === "gemini" ? geminiPath(a.sessionId) : null) : null;
+    if (path) raw = { name: a.kind === "codex" ? "codex-sitzung.jsonl" : a.kind === "gemini" ? "gemini-sitzung.jsonl" : "transkript.jsonl", text: await readTail(path) };
   } catch {}
   return { meta, feed, truncated: feed.length > 0 && feed[0].t !== "user" && feed[0].t !== "bash", raw };
 }
@@ -339,8 +340,10 @@ async function prAllowed(fresh = false): Promise<boolean> {
   prPerm = ok ? { at: Date.now(), ok } : null;
   return ok;
 }
-// Einrichtungsassistent: Konten von Claude, Codex und GitHub anmelden (die CLIs laufen wie die Agents unter TOOL_ENV)
+// Einrichtungsassistent: Konten von Claude, Codex, Gemini und GitHub anmelden (die CLIs laufen wie die Agents unter TOOL_ENV)
 const accounts = new Accounts({ env: TOOL_ENV, home: homedir() });
+// Nach der Anmeldung bei Gemini gleich die Modelle des Kontos holen
+accounts.onDone = p => { if (p === "gemini") void refreshGemini(true); };
 async function setupView() {
   const steps = setupSteps(FEATURES);
   const [acc, browser] = await Promise.all([Promise.all(steps.map(p => accounts.status(p))), browserView()]);
@@ -357,7 +360,7 @@ const power = DOCKER ? new BrowserPower({
   after: async on => {
     saveFeatures(STATE_DIR, { browser: on });
     FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool);
-    // Einrichtung wie beim Start von herdr: trägt den MCP-Server browser bei Claude, Codex und opencode ein bzw. aus
+    // Einrichtung wie beim Start von herdr: trägt den MCP-Server browser bei Claude, Codex, Gemini und opencode ein bzw. aus
     const r = await run(["pocket-setup"], 5 * 60_000);
     if (r.code !== 0) console.log("pocket-setup: " + r.out.slice(-500));
     scheduleState();
@@ -393,7 +396,8 @@ process.on("uncaughtException", e => console.error("Ausnahme:", e));
 const poller = new Poller();
 // Codex mit Hintergrunddienst meldet seine Sitzung ans falsche Fenster: dann selbst zuordnen (agentlogs.ts)
 poller.sessionCheck = a => a.kind !== "codex" || codexSessionFits(a.sessionId!, [a.cwd, a.home]);
-poller.sessionFallback = (a, all) => (a.kind === "codex" && (FEATURES.kinds || []).includes("codex") ? codexSessionFallback(a, all) : null);
+poller.sessionFallback = (a, all) => (a.kind === "codex" && (FEATURES.kinds || []).includes("codex") ? codexSessionFallback(a, all)
+  : a.kind === "gemini" ? geminiSessionFallback(a, all) : null);
 // Register der Worktrees, die die App für weitere Agents angelegt hat (wtstore.ts). Nur diese räumt sie auf oder blendet sie
 // aus; immer an Ort und Stelle ändern, damit ein laufender Aufräum-Durchlauf dieselben Einträge sieht.
 const wtLoaded = readJson<WtEntry[]>("worktrees.json", []);
@@ -409,7 +413,15 @@ actions.beforeClaude = () => { prepareClaude(homedir(), PROJECTS_ROOT, !!setting
 // Ein Modellkatalog für alle Stellen, an denen ein Modell gewählt wird (models.ts)
 // Abo-Verbrauch je Agent-Art (Senden nach dem Zurücksetzen, Warnung bei 80 und 95 Prozent)
 const USAGE_SRC = { claude: () => usageView(readJson("usage.json", null)), codex: () => (FEATURES.kinds || []).includes("codex") ? codexUsage() : null };
-const modelCatalogs = () => catalogs({ kinds: FEATURES.kinds || [], home: homedir(), localModel: FEATURES.localModel, apiModel: aiSettings.baseUrl ? aiSettings.model : "" });
+const modelCatalogs = () => catalogs({ kinds: FEATURES.kinds || [], home: homedir(), localModel: FEATURES.localModel, apiModel: aiSettings.baseUrl ? aiSettings.model : "", stateDir: STATE_DIR });
+// Gemini: Modelle des angemeldeten Kontos im Hintergrund holen (beim Start, dann alle 6 Stunden), bis dahin die eingebaute Liste
+let geminiModelsAt = 0;
+const refreshGemini = async (force = false) => {
+  if (!(FEATURES.kinds || []).includes("gemini") || !whichTool("gemini") || (!force && Date.now() - geminiModelsAt < 6 * 3600_000)) return;
+  geminiModelsAt = Date.now();
+  if (await refreshGeminiModels(STATE_DIR, cmd => exec(cmd, { cwd: "/tmp", timeoutMs: 60_000 }))) scheduleState();
+};
+setTimeout(() => void refreshGemini(), 20_000); setInterval(() => void refreshGemini(), 3600_000);
 const areaDefault = (area: ModelArea, opts: { engine?: string; engines?: string[] } = {}) => defaultForArea(modelCatalogs(), settings.modelDefaults, area, opts);
 // Modell und Effort beim Start eines Agents (neuer Agent und "hier starten"): Ausdrückliches, sonst Vorgabe "Agenten"/"Allgemein"
 // dieser KI, für Claude zuletzt Opus mit hohem Effort
@@ -425,7 +437,7 @@ const cleanupDays = () => { const d = Number(readJson<{ days?: number }>("storag
 const runCleanup = () => { try { const n = cleanOld(UPLOAD_DIR, IMG_DIR, cleanupDays()); if (n) console.log("Aufgeräumt: " + n + " alte Anhänge"); } catch (e) { console.error("Aufräumen:", e); } };
 setTimeout(runCleanup, 60_000); setInterval(runCleanup, 3600_000);
 
-// Geplante Aufträge: der Agent des Auftrags (Claude, Codex, opencode) im Ordner des Auftrags, Ergebnis per Telegram und Push
+// Geplante Aufträge: der Agent des Auftrags (Claude, Codex, Gemini, opencode) im Ordner des Auftrags, Ergebnis per Telegram und Push
 const jobSpawn: Spawn = (cmd, cwd, timeoutMs, env) => exec(cmd, { cwd, timeoutMs, env });
 // Gruppe des Auftrags, sonst die Standardgruppe
 const jobChat = (j: { tgChat?: string }) => j.tgChat || telegramOf(STATE_DIR)?.chat || "";
@@ -491,6 +503,7 @@ jobs.runner = (j, prompt, timeoutMs) => {
   const mo = typeof r === "string" ? {} : r;
   if (j.engine === "codex") return runCodexJob(sp, prompt, j.cwd, timeoutMs, mo);
   if (j.engine === "opencode") return runOpencodeJob(sp, prompt, j.cwd, timeoutMs, mo.model);
+  if (j.engine === "gemini") return runGeminiJob(sp, prompt, j.cwd, timeoutMs, mo.model);
   return Promise.resolve(null);
 };
 // Ältere Aufträge liefen über die Hintergrund-KI (Claude oder Codex): einmal so festschreiben
@@ -597,7 +610,7 @@ async function loginRoute(req: Request, url: URL, ok: boolean, ip: string): Prom
 const sessions = new Map<string, { mtime: number; info: SessionInfo | null }>();
 function mtimeOf(a: Agent): number {
   if (!a.sessionId) return 0;
-  if (a.kind === "codex" || a.kind === "opencode") return agentLogMtime(a.kind, a.sessionId);
+  if (a.kind === "codex" || a.kind === "gemini" || a.kind === "opencode") return agentLogMtime(a.kind, a.sessionId);
   try { return statSync(transcriptPath(a.cwd, a.sessionId)).mtimeMs; } catch { return 0; }
 }
 async function session(a: Agent): Promise<SessionInfo | null> {
@@ -606,7 +619,7 @@ async function session(a: Agent): Promise<SessionInfo | null> {
   if (c && c.mtime === m) return c.info;
   let info: SessionInfo | null = null;
   try {
-    if (a.sessionId && m) info = a.kind === "codex" || a.kind === "opencode" ? await readAgentLog(a.kind, a.sessionId, a.cwd) : await readSession(a.cwd, a.sessionId);
+    if (a.sessionId && m) info = a.kind === "codex" || a.kind === "gemini" || a.kind === "opencode" ? await readAgentLog(a.kind, a.sessionId, a.cwd) : await readSession(a.cwd, a.sessionId);
   } catch (e) { console.error("Verlauf:", e); }
   sessions.set(a.id, { mtime: m, info });
   return info;
@@ -1039,8 +1052,8 @@ async function route(req: Request, url: URL): Promise<Response> {
     // MCP-Anmeldung im Terminal: als Karte mit sauberem Link und Feld für die Adresse aus dem Browser
     const auth = a.status === "working" || a.status === "blocked" ? parseAuth(visible) : null;
     // Maßgeblich ist das Terminal: steht dort kein Tipp mehr (z. B. nach "Dismiss"), gibt es keine Karte, auch wenn die Plugin-Datei noch hinterherhinkt
-    // Codex und opencode haben kein Tipp-Plugin: eigene Tipps aus dem Katalog, nur wenn der Agent gerade nicht arbeitet
-    const ownTip = (a.kind === "codex" || a.kind === "opencode") && FEATURES.agentTips && i && a.status !== "working" && a.status !== "blocked" ? nextTip(APP_ROOT, STATE_DIR, a.kind) : null;
+    // Codex, Gemini und opencode haben kein Tipp-Plugin: eigene Tipps aus dem Katalog, nur wenn der Agent gerade nicht arbeitet
+    const ownTip = (a.kind === "codex" || a.kind === "gemini" || a.kind === "opencode") && FEATURES.agentTips && i && a.status !== "working" && a.status !== "blocked" ? nextTip(APP_ROOT, STATE_DIR, a.kind) : null;
     return json({ feed: i?.feed.slice(-300) ?? [], screen, dialog, runsent: runSentOf(a), tip: ownTip || (tipInfoNow && tipScreen ? { ...tipInfoNow, options: tipScreen.options } : null), auth,
       // Sonstiges offenes Menü im Terminal (z. B. /mcp): im Chat zeigen, sonst sieht man es nur im Terminal
       // Codex: Auffangnetz für Auswahlen, die keine Erkennung kennt (z. B. nach einem Codex-Update), nie ohne Knöpfe
@@ -1264,9 +1277,9 @@ async function route(req: Request, url: URL): Promise<Response> {
   // ---------- Gespräch ----------
   // Diese Funktionen brauchen einen KI-Anbieter (Aufträge: einen Agent mit Werkzeugen); ohne klar ablehnen statt mit einem Prozessfehler
   if (req.method === "POST" && (/^\/api\/talk\//.test(p) || ["/api/optimize", "/api/jobs/optimize", "/api/brief/summarize"].includes(p)) && !aiProvider())
-    return fail(409, "Kein KI-Anbieter eingerichtet: unter Einstellungen, Hintergrund-KI Claude, Codex, opencode oder eine eigene API wählen");
+    return fail(409, "Kein KI-Anbieter eingerichtet: unter Einstellungen, Hintergrund-KI Claude, Codex, Gemini, opencode oder eine eigene API wählen");
   if (req.method === "POST" && (p === "/api/jobs" || /^\/api\/jobs\/[^/]+\/run$/.test(p)) && !canRunJobs(FEATURES.kinds || []))
-    return fail(409, "Aufträge brauchen Claude Code, Codex oder opencode");
+    return fail(409, "Aufträge brauchen Claude Code, Codex, Gemini oder opencode");
   if (req.method === "POST" && (r = m(/^\/api\/talk\/([^/]+)$/))) {
     const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
     const b = await body();
@@ -1704,6 +1717,7 @@ async function route(req: Request, url: URL): Promise<Response> {
       if (typeof b.usage === "boolean") setUsage(homedir(), b.usage, "sh " + join(APP_ROOT, "bin", "usage-statusline.sh"));
     } catch (e: any) { return fail(400, e.message || "Ging nicht"); }
     FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool);
+    if (Array.isArray(b.kinds) && b.kinds.includes("gemini")) void refreshGemini(true);
     scheduleState();
     return json(featureView());
   }
@@ -1849,10 +1863,11 @@ async function route(req: Request, url: URL): Promise<Response> {
     try {
       const q = url.searchParams.get("q") || "";
       const r2 = await searchTranscripts(PROJECTS_DIR, q);
-      // Codex und opencode dazu, wenn eingeschaltet; alle zusammen nach letzter Aktivität
+      // Codex, Gemini und opencode dazu, wenn eingeschaltet; alle zusammen nach letzter Aktivität
       const kinds = FEATURES.kinds || ["claude"];
       const more = [
         ...(kinds.includes("codex") ? await searchCodex(q.trim()).catch(() => []) : []),
+        ...(kinds.includes("gemini") ? await searchGemini(q.trim()).catch(() => []) : []),
         ...(kinds.includes("opencode") ? searchOpencode(q.trim()) : []),
       ];
       r2.sessions = [...r2.sessions.map(s => ({ ...s, kind: "claude" })), ...more].sort((a, b) => b.last - a.last).slice(0, 40);
@@ -1866,7 +1881,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (running) return json({ pane: running.id });
     if (sleeping.some(x => x.sessionId === sid)) return fail(409, "Der Agent schläft, bitte aufwecken");
     const b = await body();
-    const cwd = String(b.cwd || ""), kind = ["codex", "opencode"].includes(b.kind) ? b.kind : "claude";
+    const cwd = String(b.cwd || ""), kind = ["codex", "gemini", "opencode"].includes(b.kind) ? b.kind : "claude";
     if (!cwd.startsWith("/") || normalize(cwd) !== cwd) return fail(400, "Ordner ungültig");
     // Ein schon aufgeräumter App-Worktree darf fehlen, er wird unten neu angelegt
     const appWt = !!mainOf(wts, canon(cwd));
@@ -1896,7 +1911,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     let disk: { free: number; total: number } | null = null;
     try { const st = statfsSync(homedir()); disk = { free: st.bavail * st.bsize, total: st.blocks * st.bsize }; } catch {}
     const tools: Record<string, boolean> = {};
-    for (const t of ["claude", "codex", "opencode", "git", "gh", "rg"]) tools[t] = !!whichTool(t);
+    for (const t of ["claude", "codex", "gemini", "opencode", "git", "gh", "rg"]) tools[t] = !!whichTool(t);
     return json({ checks: diagnose({
       herdr: poller.snapshot.ok, kinds, tools, diskFreeBytes: disk?.free ?? null, diskTotalBytes: disk?.total ?? null,
       origin: ORIGIN, auth: CFG.auth.kind, pushSubs: pushHub.count(),

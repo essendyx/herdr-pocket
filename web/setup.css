@@ -78,6 +78,7 @@
 .sw-logo.lg svg { width: 28px; height: 28px; }
 .sw-logo.claude { background: linear-gradient(140deg, #e08a63, #c4623f); }
 .sw-logo.codex { background: linear-gradient(140deg, #3b3f4a, #15171c); }
+.sw-logo.gemini { background: linear-gradient(140deg, #4f7df3, #7b5cd6); }
 .sw-logo.gh { background: linear-gradient(140deg, #4b5563, #1f2937); }
 
 .sw-list { margin-top: 24px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--surface); }

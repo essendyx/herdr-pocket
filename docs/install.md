@@ -8,7 +8,7 @@
 - Your normal user in the `docker` group. That is root-equivalent on the host, as with any Docker setup. Rootless Docker and Podman are not supported (the user IDs inside the containers have to match your home folder)
 - Free ports: 7683 for the app, 7684 and 9222 on 127.0.0.1 for the optional agent browser (both configurable)
 - About 2 GB of disk for the image (an update keeps the previous one, so plan for twice that), plus 4.5 GB if you switch on the agent browser
-- Claude Code for the transcript, plan and usage features; Codex and opencode are in the image already
+- Claude Code for the transcript, plan and usage features; Codex, Gemini CLI and opencode are in the image already
 
 Running it without Docker ([see below](#without-docker)) needs the [herdr](https://github.com/herdrdev/herdr) server (tested with 0.9.5), [Bun](https://bun.sh) 1.4, `git` and optionally `gh`, `rg`, `ss` and `jq`.
 
@@ -21,7 +21,7 @@ git clone https://github.com/essendyx/herdr-pocket.git ~/herdr-pocket
 bash ~/herdr-pocket/install.sh
 ```
 
-The wizard asks for every part and sets up only what you pick: Claude Code, Codex, opencode, access (VPN with the app's own password sign-in, a Cloudflare Tunnel with that password or with Cloudflare Access, or local only), voice messages, Telegram, e-mail for jobs, answer buttons and the usage status line in your Claude settings, GitHub CLI and search. For a tunnel it runs `cloudflared` as a container from the tunnel token you paste. The agent browser is switched on later in the app. Everything runs as a Docker Compose project: `herdr` (the session server with all agents), `app` (the web server), `ctl` (the only service with the Docker socket, it runs a fixed set of commands for updates and restarts), and optionally `browser` and `cloudflared`. All containers rotate their logs (3 x 10 MB) and use the host's time zone; on a server that runs in UTC, start the wizard once with `POCKET_TZ=Europe/Berlin` (or your zone), it is kept for later runs.
+The wizard asks for every part and sets up only what you pick: Claude Code, Codex, Gemini CLI, opencode, access (VPN with the app's own password sign-in, a Cloudflare Tunnel with that password or with Cloudflare Access, or local only), voice messages, Telegram, e-mail for jobs, answer buttons and the usage status line in your Claude settings, GitHub CLI and search. For a tunnel it runs `cloudflared` as a container from the tunnel token you paste. The agent browser is switched on later in the app. Everything runs as a Docker Compose project: `herdr` (the session server with all agents), `app` (the web server), `ctl` (the only service with the Docker socket, it runs a fixed set of commands for updates and restarts), and optionally `browser` and `cloudflared`. All containers rotate their logs (3 x 10 MB) and use the host's time zone; on a server that runs in UTC, start the wizard once with `POCKET_TZ=Europe/Berlin` (or your zone), it is kept for later runs.
 
 Run it again to change your choices; parts you deselect are removed again (data stays). A second run only restarts the session server (and with it the running agents) when the image changed, and asks first (`--yes` proceeds and says so). Answers are kept in `~/.config/herdr-app/install.conf`, `--yes` reuses them without questions; the compose files, `.env` and `ctl.sh` live in `~/.config/herdr-app/docker`, taken from the image. What each part needs is listed in [`docs/installation-anforderungen.md`](installation-anforderungen.md).
 
@@ -41,7 +41,7 @@ The app only shows what is set up. The wizard writes `~/.config/herdr-app/featur
 
 | Key | Meaning | Detected without the file |
 |---|---|---|
-| `kinds` | agents offered under "new agent" (`claude`, `codex`, `opencode`) | installed commands |
+| `kinds` | agents offered under "new agent" (`claude`, `codex`, `gemini`, `opencode`) | installed commands |
 | `localModel` | name shown for opencode, e.g. `Qwen 3.5 9B` | empty |
 | `telegram` | Telegram in settings and jobs | on |
 | `mail` | e-mail field in jobs | an SMTP server (Settings, E-Mail, or the installer) |

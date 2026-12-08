@@ -53,7 +53,8 @@ export function sendAt(b: { at?: unknown; afterReset?: unknown }, u: Usage | nul
   return t;
 }
 
-// Abo der Agent-Art: Claude aus usage.json (Statuszeile), Codex aus seinen Sitzungsdateien; opencode hat keins
+// Abo der Agent-Art: Claude aus usage.json (Statuszeile), Codex aus seinen Sitzungsdateien; Gemini und opencode
+// schreiben keine Grenzen mit
 export function usageFor(kind: string | undefined, src: { claude: () => Usage | null; codex: () => Usage | null }): Usage | null {
   if (kind === "codex") return src.codex();
   if (!kind || kind === "claude") return src.claude();

@@ -12,12 +12,13 @@ run() { docker run --rm -e POCKET_CONF_WINS="${CONF_WINS:-}" -e POCKET_UID="$U" 
 check() { local name=$1; shift; if "$@"; then echo "ok   $name"; else echo "FEHL $name"; FAIL=1; fi; }
 has() { grep -qF -- "$2" "$1" 2>/dev/null || { echo "     '$2' fehlt in $1"; return 1; }; }
 hasnt() { ! grep -qF -- "$2" "$1" 2>/dev/null || { echo "     '$2' steht noch in $1"; return 1; }; }
-sums() { (cd "$H" && find .claude/CLAUDE.md .claude/settings.json .claude/hooks .codex .config/opencode .config/herdr-app/features.json -type f 2>/dev/null \
+sums() { (cd "$H" && find .claude/CLAUDE.md .claude/settings.json .claude/hooks .codex .gemini/settings.json .gemini/GEMINI.md .config/opencode .config/herdr-app/features.json -type f 2>/dev/null \
   | grep -v -e '/sessions/' -e '/log/' -e '\.bak-herdr-pocket$' -e 'models_cache' -e '/tmp/' | sort | xargs -r sha256sum); }
 
 cat > "$S/install.conf" <<'C'
 AG_CLAUDE=j
 AG_CODEX=j
+AG_GEMINI=j
 AG_OPENCODE=j
 LOCAL_MODEL='Qwen Test'
 ANSWERS=j
@@ -40,12 +41,15 @@ run setup > "$TMP/l1" 2>&1; c=$?
 check "erster Lauf endet mit 0" test $c = 0 || tail -20 "$TMP/l1"
 check "Claude Code installiert" run shell -c 'claude --version' >/dev/null 2>&1
 check "Integrationen current" bash -c "run() { docker run --rm -e POCKET_CONF_WINS="${CONF_WINS:-}" -e POCKET_UID=$U -e POCKET_GID=$G -e POCKET_HOME=$H -v $H:$H $IMAGE \"\$@\"; }; s=\$(run shell -c 'herdr integration status'); for k in claude codex opencode; do echo \"\$s\" | grep -q \"^\$k: current\" || { echo \"     \$k nicht current\"; exit 1; }; done"
-for f in .claude/CLAUDE.md .codex/AGENTS.md .config/opencode/AGENTS.md; do
+for f in .claude/CLAUDE.md .codex/AGENTS.md .gemini/GEMINI.md .config/opencode/AGENTS.md; do
   check "Antwortknöpfe-Regel in $f" has "$H/$f" "<!-- herdr-pocket:antworten:start -->"
   check "Browser-Regel in $f" has "$H/$f" "<!-- herdr-pocket:browser:start -->"
 done
 check "Codex-MCP browser" has "$H/.codex/config.toml" "# herdr-pocket:browser:start"
 check "Codex-MCP herdr" has "$H/.codex/config.toml" "# herdr-pocket:herdr:start"
+check "Gemini-MCP herdr" bash -c "jq -e '.mcpServers.herdr.args[0] == \"/opt/herdr-pocket/bin/herdr-mcp.ts\"' '$H/.gemini/settings.json' >/dev/null"
+check "Gemini-MCP browser" bash -c "jq -e '.mcpServers.browser.args | index(\"--cdp-endpoint\")' '$H/.gemini/settings.json' >/dev/null"
+check "Gemini: Anmeldung mit Google vorgewählt" bash -c "jq -e '.security.auth.selectedType == \"oauth-personal\"' '$H/.gemini/settings.json' >/dev/null"
 check "opencode-MCP herdr" bash -c "jq -e '.mcp.herdr.command[1] == \"/opt/herdr-pocket/bin/herdr-mcp.ts\"' '$H/.config/opencode/opencode.json' >/dev/null"
 check "opencode-MCP browser" bash -c "jq -e '.mcp.browser.command | index(\"--cdp-endpoint\")' '$H/.config/opencode/opencode.json' >/dev/null"
 # Eigene API (AI_BASE) wird Anbieter für opencode; der Schlüssel bleibt in seiner Datei, opencode liest ihn per {file:}
@@ -57,7 +61,7 @@ check "Claude-MCP herdr" has "$H/.claude.json" "/opt/herdr-pocket/bin/herdr-mcp.
 grep -qF herdr-mcp.ts "$H/.claude.json" 2>/dev/null || { grep -i claude "$TMP/l1" | sed 's/^/     l1: /'; ls -la "$H" "$H/.claude" 2>&1 | sed 's/^/     /'; }
 check "Statuszeile" bash -c "jq -r .statusLine.command '$H/.claude/settings.json' | grep -q usage-statusline.sh"
 check "eigener Hook bleibt" has "$H/.claude/settings.json" "eigener-hook"
-check "features.json" bash -c "jq -e '.kinds == [\"claude\",\"codex\",\"opencode\"] and .localModel == \"Qwen Test\" and .browser == true' '$S/features.json' >/dev/null"
+check "features.json" bash -c "jq -e '.kinds == [\"claude\",\"codex\",\"gemini\",\"opencode\"] and .localModel == \"Qwen Test\" and .browser == true' '$S/features.json' >/dev/null"
 
 # Vertrauen für die Codex-Hooks (setzt man in Codex von Hand): darf kein Lauf antasten
 printf '\n[projects."/tmp/vertraut"]\ntrust_level = "trusted"\n' >> "$H/.codex/config.toml"
@@ -100,9 +104,10 @@ echo "# eigene Zeile" >> "$H/.codex/AGENTS.md"
 CONF_WINS=1 run setup > "$TMP/l3" 2>&1
 check "Codex abgewählt: Regel weg" hasnt "$H/.codex/AGENTS.md" "herdr-pocket:antworten:start"
 check "Codex abgewählt: eigene Zeile bleibt" has "$H/.codex/AGENTS.md" "# eigene Zeile"
+check "Browser abgewählt: Gemini-MCP weg" bash -c "! jq -e '.mcpServers.browser' '$H/.gemini/settings.json' >/dev/null"
 check "Browser abgewählt: Codex-MCP weg" hasnt "$H/.codex/config.toml" "# herdr-pocket:browser:start"
 check "Browser abgewählt: Claude-Regel weg" hasnt "$H/.claude/CLAUDE.md" "herdr-pocket:browser:start"
-check "features.json ohne Codex" bash -c "jq -e '.kinds == [\"claude\",\"opencode\"] and .browser == false' '$S/features.json' >/dev/null"
+check "features.json ohne Codex" bash -c "jq -e '.kinds == [\"claude\",\"gemini\",\"opencode\"] and .browser == false' '$S/features.json' >/dev/null"
 
 # Selbst gewähltes Modell in opencode bleibt; ohne eigene API verschwindet nur der eigene Anbieter
 jq '.model = "andere/x" | .provider.andere = {"npm":"x"}' "$H/.config/opencode/opencode.json" > "$TMP/o" && cp "$TMP/o" "$H/.config/opencode/opencode.json"

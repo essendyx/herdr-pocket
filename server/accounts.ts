@@ -1,12 +1,16 @@
-// Konten der Agents und Werkzeuge im Einrichtungsassistenten: Claude (Abo), Codex (ChatGPT), GitHub.
+// Konten der Agents und Werkzeuge im Einrichtungsassistenten: Claude (Abo), Codex (ChatGPT), Gemini (Google), GitHub.
 // Die Anmeldung läuft über die CLI selbst, ohne Terminal: Claude zeigt eine Adresse und erwartet den Code von der
 // Anmeldeseite, Codex und GitHub zeigen eine Adresse und einen Einmalcode und warten, bis man ihn bestätigt hat.
+// Gemini meldet sich nur in einem Terminal an ("Login with Google" ohne Browser, NO_BROWSER=true): die App gibt ihm per
+// "script" ein Pseudo-Terminal, reicht Adresse und Code wie bei Claude durch und beendet Gemini, sobald die Zugangsdaten
+// gespeichert sind (danach würde die Oberfläche starten).
 // Die App reicht Adresse und Code an die Oberfläche weiter und gibt nur geprüfte Codes an die CLI.
-import { readFileSync } from "fs";
+import { readFileSync, statSync } from "fs";
 import { join } from "path";
 import { runCmd, spawnGroup, killGroup } from "./proc.ts";
+import { geminiAccount, geminiDir, preselectGoogleLogin } from "./gemini.ts";
 
-export const ACCOUNT_PROVIDERS = ["claude", "codex", "gh"] as const;
+export const ACCOUNT_PROVIDERS = ["claude", "codex", "gemini", "gh"] as const;
 export type AccountProvider = typeof ACCOUNT_PROVIDERS[number];
 export class AccountError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 
@@ -17,21 +21,25 @@ export interface LoginView {
   error: string | null; account: string | null; startedAt: number;
 }
 
-const BIN: Record<AccountProvider, string> = { claude: "claude", codex: "codex", gh: "gh" };
+const BIN: Record<AccountProvider, string> = { claude: "claude", codex: "codex", gemini: "gemini", gh: "gh" };
 const LOGIN: Record<AccountProvider, string[]> = {
   claude: ["claude", "auth", "login", "--claudeai"],
   codex: ["codex", "login", "--device-auth"],
+  // Fester Befehl für script (läuft über sh -c), keine Eingaben des Nutzers darin
+  gemini: ["script", "-qfec", "gemini --skip-trust", "/dev/null"],
   gh: ["gh", "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key"],
 };
 const STATUS: Record<AccountProvider, string[]> = {
   claude: ["claude", "auth", "status", "--json"],
   codex: ["codex", "login", "status"],
+  gemini: [],   // aus den Dateien unter ~/.gemini, siehe status()
   gh: ["gh", "auth", "status", "--hostname", "github.com"],
 };
 // Nur diese Anmeldeseiten werden weitergereicht, nie eine beliebige Adresse aus der Ausgabe
 const URLS: Record<AccountProvider, RegExp> = {
   claude: /https:\/\/(?:claude\.ai|console\.anthropic\.com|platform\.claude\.com)\/[^\s'"<>]+/,
   codex: /https:\/\/auth\.openai\.com\/[^\s'"<>]+/,
+  gemini: /https:\/\/accounts\.google\.com\/o\/oauth2\/[^\s'"<>]+/,
   gh: /https:\/\/github\.com\/login\/device\b/,
 };
 const CODES: Partial<Record<AccountProvider, RegExp>> = {
@@ -76,6 +84,8 @@ export class Accounts {
   private home: string;
   private timeoutMs: number;
   private sessions = new Map<AccountProvider, Session>();
+  // Nach jeder gelungenen Anmeldung (z. B. Modellliste neu holen)
+  onDone: ((p: AccountProvider) => void) | null = null;
   constructor(o: { env: Record<string, string | undefined>; home: string; timeoutMs?: number }) {
     // Kein Browser öffnen, keine Farben, keine Rückfragen der CLIs
     this.env = { ...Object.fromEntries(Object.entries(o.env).filter(([, v]) => v !== undefined)) as Record<string, string>, BROWSER: "true", NO_COLOR: "1", GH_PROMPT_DISABLED: "1" };
@@ -93,6 +103,7 @@ export class Accounts {
   async status(p: AccountProvider): Promise<Account> {
     const none: Account = { provider: p, installed: false, loggedIn: false, account: null };
     if (!this.installed(p)) return none;
+    if (p === "gemini") { const g = geminiAccount(this.gdir()); return { ...none, installed: true, loggedIn: g.loggedIn, account: g.account }; }
     const r = await this.run(STATUS[p]);
     const out = stripAnsi(r.out);
     if (p === "claude") {
@@ -111,15 +122,22 @@ export class Accounts {
     return { ...none, installed: true, loggedIn: ok, account: ok ? who : null };
   }
 
+  private gdir() { return geminiDir(this.env.GEMINI_CLI_HOME || this.home); }
+  private credsAt(): number { try { return statSync(this.gdir() + "/oauth_creds.json").mtimeMs; } catch { return 0; } }
+
   view(p: AccountProvider): LoginView | null { return this.sessions.get(p)?.view ?? null; }
 
   async start(p: AccountProvider): Promise<LoginView> {
     if (!this.installed(p)) throw new AccountError(404, BIN[p] + " ist nicht installiert");
     this.cancel(p, false);
-    const s: Session = { view: { provider: p, state: "starting", url: null, code: null, needsCode: p === "claude", error: null, account: null, startedAt: Date.now() }, proc: null, out: "", timer: null };
+    // Gemini: Anmeldung mit Google vorwählen, sonst fragt es erst nach der Art der Anmeldung
+    if (p === "gemini") { try { preselectGoogleLogin(this.gdir()); } catch (e: any) { throw new AccountError(409, String(e?.message || e)); } }
+    const before = p === "gemini" ? this.credsAt() : 0;
+    const s: Session = { view: { provider: p, state: "starting", url: null, code: null, needsCode: p === "claude" || p === "gemini", error: null, account: null, startedAt: Date.now() }, proc: null, out: "", timer: null };
     this.sessions.set(p, s);
     let proc: ReturnType<typeof spawnGroup>;
-    try { proc = spawnGroup(LOGIN[p], { env: this.env, cwd: this.home, stdin: "pipe" }); }
+    const env = p === "gemini" ? { ...this.env, NO_BROWSER: "true", TERM: "xterm-256color" } : this.env;
+    try { proc = spawnGroup(LOGIN[p], { env, cwd: this.home, stdin: "pipe" }); }
     catch { this.sessions.delete(p); throw new AccountError(503, BIN[p] + " lässt sich nicht starten"); }
     s.proc = proc;
     const feed = async (stream: ReadableStream<Uint8Array>) => {
@@ -131,8 +149,29 @@ export class Accounts {
         if (url) s.view.url = url;
         if (code) s.view.code = code;
         if (s.view.state === "starting" && s.view.url && (s.view.needsCode || s.view.code)) s.view.state = "waiting";
+        // Gemini: abgelehnter Code (die CLI fragt dann mit neuer Adresse erneut, die gilt aber nicht mehr für den alten Code)
+        if (p === "gemini" && s.view.state === "verifying" && /Failed to authenticate with (?:authorization|user) code/i.test(stripAnsi(s.out))) {
+          s.view.state = "failed"; s.view.error = "Der Code wurde nicht angenommen, bitte die Anmeldung neu starten";
+          killGroup(proc);
+        }
       }
     };
+    // Gemini beendet sich nach der Anmeldung nicht: fertig, sobald neue Zugangsdaten gespeichert sind (die Adresse des
+    // Kontos schreibt es kurz danach), dann den Prozess beenden
+    if (p === "gemini") {
+      const watch = setInterval(async () => {
+        if (this.sessions.get(p) !== s || !["starting", "waiting", "verifying"].includes(s.view.state)) { clearInterval(watch); return; }
+        if (this.credsAt() <= before) return;
+        clearInterval(watch);
+        for (let i = 0; i < 20 && !geminiAccount(this.gdir()).account; i++) await Bun.sleep(150);
+        const g = geminiAccount(this.gdir());
+        if (this.sessions.get(p) !== s || !g.loggedIn) return;
+        s.view.state = "done"; s.view.account = g.account; s.view.error = null;
+        try { this.onDone?.(p); } catch {}
+        if (s.timer) clearTimeout(s.timer);
+        killGroup(proc);
+      }, 400);
+    }
     void feed(proc.stdout as ReadableStream<Uint8Array>); void feed(proc.stderr as ReadableStream<Uint8Array>);
     s.timer = setTimeout(() => {
       if (this.sessions.get(p) !== s || !["starting", "waiting", "verifying"].includes(s.view.state)) return;
@@ -141,11 +180,11 @@ export class Accounts {
     }, this.timeoutMs);
     void proc.exited.then(async code => {
       if (s.timer) clearTimeout(s.timer);
-      if (this.sessions.get(p) !== s || s.view.state === "cancelled" || s.view.state === "failed") return;
+      if (this.sessions.get(p) !== s || s.view.state === "cancelled" || s.view.state === "failed" || s.view.state === "done") return;
       await Bun.sleep(30);   // letzte Ausgabe einsammeln
       if (code === 0) {
         const st = await this.status(p);
-        if (st.loggedIn) { s.view.state = "done"; s.view.account = st.account; return; }
+        if (st.loggedIn) { s.view.state = "done"; s.view.account = st.account; try { this.onDone?.(p); } catch {} return; }
       }
       s.view.state = "failed";
       s.view.error = lastLine(s.out) || "Anmeldung ist nicht gelungen";
@@ -162,7 +201,9 @@ export class Accounts {
     if (!code || code.length > 512 || !/^[\x21-\x7e]+$/.test(code)) throw new AccountError(400, "Der Code sieht nicht richtig aus");
     s.view.state = "verifying";
     const stdin = s.proc!.stdin as any;
-    stdin.write(code + "\n"); stdin.flush?.(); stdin.end?.();
+    // Gemini liest im Pseudo-Terminal (Enter ist dort \r); die Eingabe bleibt offen, sonst endet script vorzeitig
+    if (p === "gemini") { stdin.write(code + "\r"); stdin.flush?.(); }
+    else { stdin.write(code + "\n"); stdin.flush?.(); stdin.end?.(); }
     return s.view;
   }
 

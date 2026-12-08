@@ -12,7 +12,7 @@ Jeder Baustein ist entweder **Pflicht** oder **wählbar**. Bei wählbaren Bauste
 | 1 | Linux-Rechner oder VM | Pflicht | |
 | 2 | herdr (Server, Socket) | Pflicht, im Image | |
 | 3 | Bun und die App selbst | Pflicht, im Image | |
-| 4 | Mindestens ein KI-Agent (Claude Code, Codex, opencode) | Pflicht | KI-Konto |
+| 4 | Mindestens ein KI-Agent (Claude Code, Codex, Gemini CLI, opencode) | Pflicht | KI-Konto |
 | 5 | Anmeldung und Zugriff von außen | Pflicht (eine Variante) | je nach Variante |
 | 6 | Dienste (Docker Compose) | Pflicht | |
 | 7 | Antwortknöpfe (Regel in der globalen CLAUDE.md) | wählbar | |
@@ -57,8 +57,9 @@ Jeder Baustein ist entweder **Pflicht** oder **wählbar**. Bei wählbaren Bauste
 |---|---|---|---|
 | Claude Code | `npm i -g @anthropic-ai/claude-code` (Node 22) oder nativer Installer | Claude-Abo (Pro/Max) per `claude` Login, oder API-Key | alles: Chat, Plan, Kosten, Abo-Anzeige, Fortsetzen, Neustart, Schlafen, Zusammenfassung, Gespräch, Aufträge |
 | Codex | `npm i -g @openai/codex` | ChatGPT-Konto per `codex login`, oder OpenAI-API-Key | Status, Freigaben, Terminal; kein Chatverlauf |
+| Gemini CLI | `npm i -g @google/gemini-cli` (Node 20+) | Google-Konto (kostenlos, Google AI Pro oder Ultra) per „Login with Google“ im Einrichtungsassistenten der App, oder Gemini-API-Key | Chat, Freigaben, Modellwahl, Fortsetzen, Neustart, Schlafen, Suche, Gespräch, Aufträge; keine Kosten- und Abo-Anzeige |
 
-Codex, opencode und Node sind im Image. Codex läuft im Container ohne eigene Sandbox (`sandbox_mode="danger-full-access"`), weil `bubblewrap` dort an den gesperrten Namespaces scheitert; die Grenze ist damit dieselbe wie bei allen Agents (siehe Abschnitt 6). Claude Code installiert die Einrichtung im Container beim ersten Start in `~/.local/bin`.
+Codex, Gemini CLI, opencode und Node sind im Image. Codex läuft im Container ohne eigene Sandbox (`sandbox_mode="danger-full-access"`), weil `bubblewrap` dort an den gesperrten Namespaces scheitert; die Grenze ist damit dieselbe wie bei allen Agents (siehe Abschnitt 6). Claude Code installiert die Einrichtung im Container beim ersten Start in `~/.local/bin`.
 | opencode | laut opencode | lokales Modell (z. B. Ollama) oder ein Anbieter | Status, Terminal |
 
 - Ohne Claude Code fallen weg: Chatverlauf, Zusammenfassung (Haiku über `claude -p`), Gesprächsmodus, Aufträge, Abo-Anzeige, Kosten.
@@ -109,7 +110,7 @@ Die App kann in die Terminals tippen und startet ohne Anmeldung nicht.
 - Dienst `browser` im Compose-Projekt (Profil `browser`), in der App ein- und ausgeschaltet (über ctl), nur auf x86_64.
 - Image `lscr.io/linuxserver/chrome` (feste Version), Selkies-Oberfläche auf `127.0.0.1:7684`, DevTools über einen kleinen Weiterleiter auf `127.0.0.1:9222`, Profil unter `/config/cdp-profile` (Chrome ab 136), `SELKIES_ALLOWED_ORIGINS` = Adresse der App, `shm_size: 1gb`.
 - Speichergrenze: 40 % des RAM, mindestens 1 GB, höchstens 4 GB, ohne Swap (`mem_limit` = `memswap_limit`). Wird sie erreicht, schließt Chrome zu große Tabs selbst, die VM bleibt erreichbar. Eigener Wert in MB: `BROWSER_MEM=2048` in `install.conf`, danach `bash install.sh --yes`.
-- MCP-Server in Claude Code, Codex und opencode trägt die Einrichtung im Container ein (`npx -y @playwright/mcp@<Version> --cdp-endpoint http://127.0.0.1:9222`).
+- MCP-Server in Claude Code, Codex, Gemini CLI und opencode trägt die Einrichtung im Container ein (`npx -y @playwright/mcp@<Version> --cdp-endpoint http://127.0.0.1:9222`).
 - App: `HERDR_APP_BROWSER_UPSTREAM=http://127.0.0.1:7684`. Ohne den Wert gibt es keinen Browser-Tab.
 - Optional eine Regel in `~/.claude/CLAUDE.md`, dass Agents für Browser-Aufgaben `mcp__browser__*` nutzen.
 - Danach im Browser-Tab einmal bei den gewünschten Seiten anmelden.
@@ -174,7 +175,7 @@ Diese Dinge laufen auf dem Entwicklungsrechner mit, gehören aber nicht zur App 
 ## Fragen für den Assistenten
 
 1. Wie greifst du zu: Cloudflare, VPN oder nur lokal? Und wie meldest du dich an: Passwort der App, Cloudflare Access oder (nur im VPN) gar nicht? (Abschnitt 5)
-2. Welche Agents: Claude Code, Codex, opencode? (Abschnitt 4)
+2. Welche Agents: Claude Code, Codex, Gemini CLI, opencode? (Abschnitt 4)
 3. Browser für die Agents? (Abschnitt 9, braucht Docker)
 4. Sprachnachrichten, Vorlesen mit KI-Stimme? (Schlüssel jetzt oder später in der App)
 5. Telegram? E-Mail?
