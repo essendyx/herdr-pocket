@@ -204,6 +204,7 @@
   async function restartAgent(id, fresh) {
     const a = byId(id); if (!a) return;
     toast("Starte neu …");
+    H.halte(id);
     try { await API.post("/api/agents/" + enc(id) + "/restart", { fresh }); toast(a.project + (fresh ? " startet mit neuer Sitzung" : " neu gestartet")); refreshState(); }
     catch (e) { toast(e.message || "Neu starten ging nicht"); }
   }
@@ -255,6 +256,7 @@
   async function setCfg(id, k, v) {
     const a = byId(id); if (!a) return;
     toast(k === "mode" ? "Modus wird gesetzt …" : "Sitzung startet mit neuen Einstellungen …");
+    if (k !== "mode") H.halte(id);
     if (!isClaude(a) && k === "mode") {
       try {
         await API.post("/api/agents/" + enc(id) + "/config", { mode: v });

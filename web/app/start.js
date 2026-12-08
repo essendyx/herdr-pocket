@@ -35,7 +35,8 @@
     if (prev.agents.length) autoSpeak(prev);
     noteDialogs();
     // Ein Agent ist weg: Ansicht schließen
-    if (state.agent && !byId(state.agent) && prev.agents.some(a => a.id === state.agent)) { if (!isDesk()) app.dataset.mview = "list"; state.agent = null; }
+    if (state.agent && byId(state.agent) && !prev.agents.some(a => a.id === state.agent)) H.losgelassen(state.agent);
+    if (state.agent && !byId(state.agent) && prev.agents.some(a => a.id === state.agent) && !H.haelt(state.agent)) { if (!isDesk()) app.dataset.mview = "list"; state.agent = null; }
     // Tipp im offenen Agent neu aufgetaucht oder verschwunden: Karte nachladen
     if (state.agent) { const o = prev.agents.find(a => a.id === state.agent), n = byId(state.agent); if (n && (o ? o.tip && o.tip.line : null) !== (n.tip ? n.tip.line : null)) loadFeed(state.agent); }
     if ((state.tab === "browser" && !H.S.browser) || (state.tab === "jobs" && !hasJobs())) { setTab(state.list); return; }

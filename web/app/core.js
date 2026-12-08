@@ -94,6 +94,12 @@
     return out + mdTables(s.slice(last).replace(/^\n/, ""));
   }
   const isDesk = () => matchMedia("(min-width: 960px)").matches;
+  // Neustart eines Agents (Modell, Effort, Neu starten): er fehlt kurz in der Liste. Solange bleibt sein Chat offen,
+  // statt auf einen anderen Agent zu springen. Endet, sobald er wieder da ist, spätestens nach einer Minute.
+  const neustart = {};
+  const halte = id => { neustart[id] = Date.now() + 60000; };
+  const haelt = id => !!id && neustart[id] > Date.now();
+  const losgelassen = id => { delete neustart[id]; };
   // iPhone/iPad-App vom Home-Bildschirm: dort liefert die Spracherkennung nichts, also kein Mikrofon-Knopf
   const IOS_APP = /iPhone|iPad|iPod/.test(navigator.userAgent) && (navigator.standalone === true || matchMedia("(display-mode: standalone)").matches);
   const store = {
@@ -228,7 +234,7 @@
   // Damit "Standardmodell" (Einstellungen, KI-Standardmodelle) greift, diese Vorbelegung einmal leeren; danach bleibt jede Wahl.
   if (draft.v !== 2) { if (draft.model === "opus") draft.model = ""; draft.eng = {}; draft.v = 2; store.set("newDraft", draft); }
   // Für die anderen Teile: Konstanten
-  Object.assign(H, { $, aiProv, API, app, BACK, BROWSER_VERB, browserTool, CAPPED, CHEV, CLEARX, countText, draft, EFF,
+  Object.assign(H, { halte, haelt, losgelassen, $, aiProv, API, app, BACK, BROWSER_VERB, browserTool, CAPPED, CHEV, CLEARX, countText, draft, EFF,
     EFFORTS, esc, feat, feeds, GLOBE_SVG, hasAi, hasChat, hasJobs, home, IOS_APP, isClaude, isDesk, KEYMAP, KIND_LONG,
     CODEX_MODES, KIND_NAME, kindName, md, MODE, modelKey, modelName, MODELS, MODES, MUTE_SVG, PIN_SVG, PL, RANK, RESUMABLE, safeSvg,
     SEND, SHORT, ST, state, store, T, TERM_SVG, usesBrowser, webUrl });
