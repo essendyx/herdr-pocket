@@ -1,4 +1,5 @@
 // herdr App: HTTP-API, WebSocket und statische Dateien.
+import { Doppelsperre } from "./doppelt.ts";
 import { DialogWatch } from "./dialogwatch.ts";
 import { usageView, limitAlerts, sendAt, usageFor } from "./usage.ts";
 import { cleanSnippets } from "./snippets.ts";
@@ -557,6 +558,8 @@ const shares = new Map<string, { at: number; title: string; text: string; url: s
 // Startauftrag, den ein blockierendes Terminal (z. B. Ordner-Vertrauen) aufhält: geht raus, sobald der Agent frei ist
 actions.onPending = (pane, text, cwd) => { queue.push(pane, text, undefined, cwd || homeOf(agentOf(pane))); scheduleState(); };
 const queue = new PromptQueue(join(STATE_DIR, "queue.json"));
+// Dieselbe Nachricht an denselben Agent kurz hintereinander nur einmal (server/doppelt.ts)
+const doppelt = new Doppelsperre();
 // Agents, an die gerade eine Nachricht aus der Warteschlange geht (Statuswechsel und Wiederholung teilen sich das)
 const delivering = new Set<string>();
 const activity = new Activity();
@@ -1123,6 +1126,9 @@ async function route(req: Request, url: URL): Promise<Response> {
     const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
     const b = await body();
     const text = String(b.text || "").trim(); if (!text) return fail(400, "Leere Nachricht");
+    // Doppelt abgeschickt (Doppelklick, Knopf nach dem Neuzeichnen wieder frei): nur einmal zustellen.
+    // "Nochmal senden" einer Befehlszeile ist gewollt und hat eine eigene Bestätigung.
+    if (!b.runline && !doppelt.erstmals(a.id, text)) return json({ ok: true, doppelt: true });
     // Später zustellen (fester Zeitpunkt oder nach dem Zurücksetzen des Limits): immer über die Warteschlange
     let at: number | undefined;
     try { at = sendAt(b, usageFor(a.kind, USAGE_SRC)); } catch (e: any) { return fail(400, e.message); }
