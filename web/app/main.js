@@ -171,6 +171,8 @@
       state.shell = null;
     }
     let a = byId(state.agent);
+    // Agent startet gerade neu (Modell, Effort): Chat stehen lassen, nicht auf einen anderen springen
+    if (!a && H.haelt(state.agent)) return;
     if (!a && isDesk() && H.S.agents.length) { a = [...H.S.agents].sort((x, y) => RANK[shown(x)] - RANK[shown(y)])[0]; state.agent = a.id; loadFeed(a.id); }
     if (!a) {
       if (state.agent && !isDesk()) { state.agent = null; app.dataset.mview = "list"; }
