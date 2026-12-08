@@ -9,7 +9,7 @@
   const { $, API, byId, esc, T, toast } = H;
   const SEV = [["low", "Gering"], ["mid", "Mittel"], ["high", "Hoch"], ["block", "Blockiert"]];
   const MAX_SHOTS = 6, MAX_SIDE = 1800;
-  let cr = null;   // offener Bericht: { agent, title, text, severity, shots, view, withView, prev, busy, opt, undo, done, token, tries, status }
+  let cr = null;   // offener Bericht: { agent, title, text, severity, shots, view, withView, prev, busy, opt, undo, done, token, tries, status, lokal }
   let frame = null;   // iframe der Prüfung im offenen Bericht; nur von seinem Fenster kommt ein Token
   const inboxOrigin = () => (H.S && H.S.inboxOrigin) || "";
   const inboxOn = () => !!(inboxOrigin() && cr && cr.prev && cr.prev.inbox !== false);
@@ -77,7 +77,7 @@
   async function open(id) {
     const a = byId(id); if (!a) return;
     const view = await snapshotView();
-    cr = { agent: id, title: "", text: "", severity: "mid", shots: [], view, withView: !!view, prev: null, busy: false, opt: false, undo: null, done: null, token: "", tries: 0, status: "" };
+    cr = { agent: id, title: "", text: "", severity: "mid", shots: [], view, withView: !!view, prev: null, busy: false, opt: false, undo: null, done: null, token: "", tries: 0, status: "", lokal: "" };
     paint();
     setTimeout(() => { const t = $("#crTitle"); if (t) t.focus(); }, 0);
   }
@@ -104,7 +104,7 @@
           esc(T("Einreichen ist abgeschaltet. Der Bericht wird nur auf dem Server gespeichert."))) + ' ' + esc(T("Schlüssel, Tokens und Passwörter sind geschwärzt.")) + '</div>' +
         '<div class="field"><label>' + esc(T("Titel")) + '</label><div class="rp-title" data-noi18n>' + esc(p.title) + '</div></div>' +
         '<div class="field"><label>' + esc(T("Bericht, wie er eingereicht wird")) + '</label><pre class="rp-body" data-noi18n>' + esc(p.body) + '</pre></div>' +
-        '<div class="field"><label>' + esc(T("Dateien im Paket")) + '</label><ul class="cr-files" data-noi18n>' + p.files.map(f => '<li><code>' + esc(f.path) + '</code><span>' + esc(f.size) + '</span></li>').join("") + '</ul></div>' +
+        '<div class="field"><label>' + esc(T("Dateien im Paket")) + '</label><ul class="cr-files" data-noi18n>' + p.files.map(f => '<li><code>' + esc(f.path) + '</code><span>' + (on && f.mark ? '<em class="cr-mark">' + esc(T(f.mark)) + '</em> ' : "") + esc(f.size) + '</span></li>').join("") + '</ul></div>' +
         (on ? '<div class="field"><label>' + esc(T("Prüfung")) + '</label><div id="crCheck" class="cr-check"></div></div>' : "") +
         '<div class="hint cr-status" role="status">' + esc(cr.status) + '</div>' +
         '<div class="stack"><button type="button" class="btn primary" data-cr-send' + (sendOff() ? " disabled" : "") + '>' + esc(sendLabel()) + '</button>' +
@@ -132,6 +132,8 @@
     frame.src = inboxOrigin() + "/pruefen";
     frame.title = T("Prüfung");
     frame.setAttribute("referrerpolicy", "no-referrer");
+    // Turnstile braucht Skripte und den eigenen Ursprung, mehr nicht (keine Popups, keine Navigation der App)
+    frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
     frame.setAttribute("data-noi18n", "");
     slot.replaceChildren(frame);
   }
@@ -169,26 +171,29 @@
       const shots = cr.shots.map(s => s.replace(/^data:[^,]*,/, ""));
       const r = await API.post("/api/agents/" + encodeURIComponent(cr.agent) + "/report/preview", { title: cr.title, text: cr.text, severity: cr.severity,
         client: clientInfo(), errors: (window.HerdrApi.errors || []).slice(-50), shots: shots.map(data => ({ data })), view: cr.withView ? cr.view : undefined });
-      if (cr === me) cr.prev = r;
+      if (cr === me) { cr.prev = r; cr.tries = 0; cr.status = ""; cr.lokal = ""; }
     } catch (e) { toast(e.message); }
     if (cr === me) { cr.busy = false; if (isOpen()) paint(); }
   }
-  // Erster Versuch mit dem Paket der Vorschau, danach "Erneut senden" mit dem lokal liegenden Paket
+  // Erster Versuch mit dem Paket der Vorschau. "Erneut senden" über /retry nur, wenn der Server gemeldet hat, dass genau
+  // dieses Paket lokal liegt; sonst (Fehler vor dem Speichern) wieder der erste Weg.
   async function send() {
     if (!cr || !cr.prev || sendOff()) return;
     const me = cr, turnstile = inboxOn() ? cr.token : "";
     cr.busy = true; cr.status = ""; paintSend();
     try {
-      const r = await API.post(cr.tries ? "/api/report/chat/retry" : "/api/report/chat", { id: cr.prev.id, turnstile });
+      const id = cr.prev.id, retry = cr.lokal === id;
+      const r = await API.post(retry ? "/api/report/chat/retry" : "/api/report/chat", { id, turnstile });
       if (cr !== me) return;
       cr.busy = false; cr.tries++;
+      if (r.local && r.id === id) cr.lokal = id;
       if (r.nummer || r.aus) { cr.done = r; paint(); if (r.nummer) toast(T("Gemeldet, danke")); return; }
       cr.status = (r.captcha ? T("Captcha neu lösen, dann erneut senden.") : T("Nicht gesendet, liegt lokal unter {pfad}.", { pfad: r.local || "" })) + (r.fehler ? " " + T(r.fehler) : "");
     } catch (e) {
       if (cr !== me) return;
       cr.busy = false;
       // Vorschau abgelaufen (Neustart, 30 Minuten): zurück zum Formular, dort neu laden
-      if (e.status === 409 && !cr.tries) { toast(e.message); cr.prev = null; if (isOpen()) paint(); return; }
+      if (e.status === 409 && cr.lokal !== cr.prev.id) { toast(e.message); cr.prev = null; cr.tries = 0; cr.status = ""; if (isOpen()) paint(); return; }
       cr.tries++; cr.status = e.message;
     }
     if (isOpen()) { freshCheck(); paintSend(); }
@@ -208,7 +213,7 @@
     if (!cr) return false;
     if (t.hasAttribute("data-cr-preview")) { if (!t.disabled) preview(); return true; }
     if (t.hasAttribute("data-cr-send")) { if (!t.disabled) send(); return true; }
-    if (t.hasAttribute("data-cr-edit")) { if (!t.disabled) { cr.prev = null; paint(); } return true; }
+    if (t.hasAttribute("data-cr-edit")) { if (!t.disabled) { cr.prev = null; cr.tries = 0; cr.status = ""; cr.lokal = ""; paint(); } return true; }
     if (t.hasAttribute("data-cr-opt")) { if (!t.disabled) optimize(); return true; }
     if (t.hasAttribute("data-cr-undo")) { read(); if (cr.undo) { cr.title = cr.undo.title; cr.text = cr.undo.text; cr.undo = null; cr.prev = null; paint(); } return true; }
     if (t.dataset.crSev) { read(); cr.severity = t.dataset.crSev; paint(); return true; }

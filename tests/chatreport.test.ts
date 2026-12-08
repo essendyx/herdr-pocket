@@ -3,7 +3,7 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, readFileSync, existsSync, writeFileSync, mkdirSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { buildBundle, chatTail, cleanView, ChatReportError, einreichen, feedMarkdown, imageType, inhaltAus, ladeLocal, nochmalEinreichen, optimizeInput, parseOptimized, Pending, readErrors, readShots, saveLocal, severityOf, type Bundle, type EinreichenDeps, type ReportInput } from "../server/chatreport.ts";
+import { buildBundle, chatTail, cleanView, ChatReportError, dateiListe, einreichen, feedMarkdown, imageType, inhaltAus, ladeLocal, nochmalEinreichen, optimizeInput, parseOptimized, Pending, readErrors, readShots, saveLocal, severityOf, type Bundle, type EinreichenDeps, type ReportInput } from "../server/chatreport.ts";
 import { instVersion } from "../server/inbox.ts";
 import type { FeedItem } from "../server/transcript.ts";
 
@@ -113,8 +113,10 @@ function pruefeWieInbox(inhalt: any): string | null {
   if (typeof inhalt !== "object" || !inhalt || Array.isArray(inhalt)) return "Inhalt ungültig";
   for (const k of Object.keys(inhalt)) if (!["titel", "schwere", "zusammenfassung", "dateien"].includes(k)) return "Unbekanntes Feld " + k;
   if (typeof inhalt.titel !== "string") return "Titel kein Text";
-  const t = inhalt.titel.trim().replace(/\s+/g, " ");
-  if (t.length < 4 || t.length > 200) return "Titellänge";
+  if (inhalt.titel.trim().length < 4 || inhalt.titel.trim().length > 200) return "Titellänge roh";
+  // wie titelSauber des Dienstes: ANSI, Steuer- und Richtungszeichen raus, dann mindestens 4 Zeichen
+  const t = inhalt.titel.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/\r\n?/g, "\n").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u0085\u202a-\u202e\u2066-\u2069]/g, "").replace(/\s+/g, " ").trim();
+  if (t.length < 4) return "Titellänge";
   if (!["low", "mid", "high", "block"].includes(inhalt.schwere)) return "Schwere";
   if (typeof inhalt.zusammenfassung !== "string" || inhalt.zusammenfassung.length > 60_000) return "Zusammenfassung";
   if (!Array.isArray(inhalt.dateien) || inhalt.dateien.length > 16) return "Dateien";
@@ -191,10 +193,9 @@ function fakeInbox(antworten: (Response | Error)[]) {
   return { f, rumpfe };
 }
 const KEY = { key: "k".repeat(43), sign: async () => "sig" };
-function deps(f: typeof fetch, o: Partial<EinreichenDeps> = {}): EinreichenDeps & { gewartet: number[] } {
-  const gewartet: number[] = [];
+function deps(f: typeof fetch, o: Partial<EinreichenDeps> = {}): EinreichenDeps {
   return { fetch: f, inbox: "https://inbox.example", stateDir: mkdtempSync(join(tmpdir(), "cr-in-")), schluessel: async () => KEY,
-    inst: () => ({ version: "v1.2.3", name: "Werkbank" }), warte: async (ms: number) => { gewartet.push(ms); }, gewartet, ...o };
+    inst: () => ({ version: "v1.2.3", name: "Werkbank" }), ...o };
 }
 const ok = (nummer: string) => Response.json({ nummer }, { status: 202 });
 const bundle = (id: string): Bundle => buildBundle(input({ shots: readShots([{ data: PNG.toString("base64") }]) }), id);
@@ -224,25 +225,24 @@ test("Einreichen: Captcha abgelaufen (403) meldet captcha, Paket bleibt lokal, m
   const local = saveLocal(d.stateDir, b);
   const r = await einreichen(d, b, local, "alt");
   expect(r).toEqual({ id: b.id, local, gesendet: false, fehler: "Prüfung fehlgeschlagen", captcha: true });
-  expect(d.gewartet).toEqual([]);   // 403 wird nicht von selbst wiederholt
   const r2 = await nochmalEinreichen(d, b.id, "neu");
   expect(r2).toEqual({ id: b.id, local, nummer: "2026-12-08-abcdef" });
   expect(rumpfe[1].turnstile).toBe("neu");
   expect(rumpfe[1].inhalt).toEqual(rumpfe[0].inhalt);
 });
 
-test("Einreichen: Inbox nicht erreichbar, ein kurzer Wiederholversuch, dann liegt der Bericht lokal; Erneut senden schickt dasselbe Paket", async () => {
-  const { f, rumpfe } = fakeInbox([new TypeError("fetch failed"), new TypeError("fetch failed"), ok("2026-12-08-0f0f0f")]);
+test("Einreichen: Inbox nicht erreichbar, kein Wiederholversuch mit demselben Token, Bericht liegt lokal; Erneut senden schickt dasselbe Paket", async () => {
+  const { f, rumpfe } = fakeInbox([new TypeError("fetch failed"), ok("2026-12-08-0f0f0f")]);
   const d = deps(f), b = bundle("2026-12-08-333333");
   const local = saveLocal(d.stateDir, b);
   const r = await einreichen(d, b, local, "t1");
   expect(r).toEqual({ id: b.id, local, gesendet: false, fehler: "Die Inbox ist nicht erreichbar" });
-  expect(d.gewartet).toHaveLength(1);
-  expect(rumpfe).toHaveLength(2);
+  expect(rumpfe).toHaveLength(1);
   const r2 = await nochmalEinreichen(d, b.id, "t2");
   expect(r2).toEqual({ id: b.id, local, nummer: "2026-12-08-0f0f0f" });
-  expect(rumpfe[2].inhalt.dateien).toEqual(inhaltAus(b).dateien);
-  expect(rumpfe[2].inhalt.zusammenfassung).toBe(b.summary);
+  expect(rumpfe[1].turnstile).toBe("t2");
+  expect(rumpfe[1].inhalt.dateien).toEqual(inhaltAus(b).dateien);
+  expect(rumpfe[1].inhalt.zusammenfassung).toBe(b.summary);
 });
 
 test("Einreichen: ohne Inbox (HERDR_APP_INBOX_URL leer) nur lokal mit Hinweis, ohne Token keine Sendung", async () => {
@@ -271,4 +271,24 @@ test("Erneut senden: nur gültige Berichtsnummern, nichts außerhalb von reports
   expect(l.b.severity).toBe("block");
   expect([...l.b.files.keys()].sort()).toEqual(["chat.md", "meta.json", "screenshots/01.png"]);
   expect(pruefeWieInbox(inhaltAus(l.b))).toBeNull();
+});
+
+test("Titel wie beim Dienst: nur Steuer- und Richtungszeichen gilt als leer, die Vorschau lehnt ab", () => {
+  expect(() => buildBundle(input({ title: "\u202e\u202e\u202e\u202e" }))).toThrow("Bitte einen kurzen Titel angeben");
+  expect(() => buildBundle(input({ title: "\x1b[31m\u0085a\u2066b" }))).toThrow("Bitte einen kurzen Titel angeben");
+  // Altes Paket von der Platte mit so einem Titel: Ersatztitel statt Ablehnung durch den Dienst
+  const i = inhaltAus({ id: "2026-12-08-dddddd", title: "\u202e\u202e\u202e\u202e\u0085", severity: "mid", files: new Map([["chat.md", new TextEncoder().encode("x")]]), summary: "" });
+  expect(i.titel).toBe("Fehlerbericht 2026-12-08-dddddd");
+  expect(pruefeWieInbox(i)).toBeNull();
+  const j = inhaltAus({ id: "2026-12-08-dddddd", title: "Login \u202ehängt\u0085 sehr", severity: "mid", files: new Map(), summary: "" });
+  expect(j.titel).toBe("Login hängt sehr");
+});
+
+test("Dateiliste der Vorschau: gekürzt oder nur lokal markiert", () => {
+  const big = (n: number) => new TextEncoder().encode(("x".repeat(99) + "\n").repeat(Math.ceil(n / 100)));
+  const files = new Map<string, Uint8Array>([["README.md", big(100)], ["chat.md", big(5 * MiB)], ["ansicht.html", big(4.5 * MiB)], ["fremd.bin", new Uint8Array([1])], ["client-fehler.txt", new Uint8Array(0)]]);
+  const l = dateiListe({ id: "2026-12-08-eeeeee", title: "Groß", severity: "mid", files, summary: "" });
+  const m = Object.fromEntries(l.map(x => [x.path, x.mark ?? ""]));
+  expect(m).toEqual({ "README.md": "", "chat.md": "gekürzt", "ansicht.html": "nur lokal", "fremd.bin": "nur lokal", "client-fehler.txt": "nur lokal" });
+  expect(l.find(x => x.path === "chat.md")!.size).toBe("5.0 MB");
 });

@@ -110,3 +110,58 @@ test("Chat melden: Inbox abgeschaltet, kein iframe, nur lokal speichern", async 
   expect(d.querySelector(".cr").textContent).toContain(LOCAL);
   await w.happyDOM.abort(); w.close();
 });
+
+test("Chat melden: nach Fehlschlag zurück und neue Vorschau, dann geht Senden normal an /api/report/chat mit der neuen id", async () => {
+  const inbox = "http://localhost:" + srv.port;
+  const w = await zurVorschau(inbox);
+  const d = w.document;
+  expect(frame(w).getAttribute("sandbox")).toBe("allow-scripts allow-same-origin");
+  melde(w, { typ: "herdr-inbox-turnstile", token: "tok1" }, inbox, frame(w).contentWindow);
+  fake.CR_SEND = [{ id: "2026-12-08-aaaaaa", local: LOCAL, gesendet: false, fehler: "Die Inbox ist nicht erreichbar" }];
+  sendBtn(w).click();
+  await tick(50);
+  expect(sendBtn(w).textContent).toBe("Erneut senden");
+  d.querySelector("[data-cr-edit]").click();
+  fake.CR_ID = "2026-12-08-bbbbbb";
+  d.querySelector("[data-cr-preview]").click();
+  for (let i = 0; i < 50 && !d.querySelector("[data-cr-send]"); i++) await tick(10);
+  fake.CR_ID = undefined;
+  expect(d.querySelector(".cr-status").textContent).toBe("");
+  expect(sendBtn(w).textContent).toBe("Jetzt melden");
+  melde(w, { typ: "herdr-inbox-turnstile", token: "tok2" }, inbox, frame(w).contentWindow);
+  calls.length = 0;
+  sendBtn(w).click();
+  await tick(50);
+  expect(calls.find(c => c.p.startsWith("/api/report/chat"))).toEqual({ m: "POST", p: "/api/report/chat", body: { id: "2026-12-08-bbbbbb", turnstile: "tok2" } });
+  expect(d.querySelector(".cr").textContent).toContain("ist eingegangen");
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Chat melden: Fehler, bevor der Server das Paket gespeichert hat, nächster Versuch wieder an /api/report/chat", async () => {
+  const inbox = "http://localhost:" + srv.port;
+  const w = await zurVorschau(inbox);
+  const d = w.document;
+  melde(w, { typ: "herdr-inbox-turnstile", token: "tok1" }, inbox, frame(w).contentWindow);
+  fake.CR_SEND = [{ __status: 502, error: "Server nicht erreichbar" }];
+  sendBtn(w).click();
+  await tick(50);
+  expect(d.querySelector(".cr-status").textContent).toContain("Server nicht erreichbar");
+  melde(w, { typ: "herdr-inbox-turnstile", token: "tok2" }, inbox, frame(w).contentWindow);
+  calls.length = 0;
+  sendBtn(w).click();
+  await tick(50);
+  expect(calls.filter(c => c.p.startsWith("/api/report/chat")).map(c => c.p)).toEqual(["/api/report/chat"]);
+  expect(d.querySelector(".cr").textContent).toContain("ist eingegangen");
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Chat melden: Vorschau markiert gekürzte und nur lokal bleibende Dateien", async () => {
+  fake.CR_FILES = [{ path: "chat.md", size: "5.0 MB", mark: "gekürzt" }, { path: "ansicht.html", size: "4.5 MB", mark: "nur lokal" }, { path: "meta.json", size: "1 KB" }];
+  const w = await zurVorschau("http://localhost:" + srv.port);
+  fake.CR_FILES = undefined;
+  const li = [...w.document.querySelectorAll(".cr-files li")].map((x: any) => x.textContent);
+  expect(li[0]).toContain("gekürzt");
+  expect(li[1]).toContain("nur lokal");
+  expect(li[2]).not.toMatch(/gekürzt|nur lokal/);
+  await w.happyDOM.abort(); w.close();
+});

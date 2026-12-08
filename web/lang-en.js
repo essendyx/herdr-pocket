@@ -1924,6 +1924,8 @@ window.I18N_EN = {
 "Bericht, wie er eingereicht wird": "Report as it will be submitted",
 "Prüfung": "Verification",
 "Erneut senden": "Send again",
+"gekürzt": "shortened",
+"nur lokal": "local only",
 "Bericht {nummer} ist eingegangen.": "Report {nummer} has been received.",
 "Einreichen ist abgeschaltet. Der Bericht liegt auf dem Server unter {pfad}.": "Submitting is turned off. The report is on the server at {pfad}.",
 "Captcha neu lösen, dann erneut senden.": "Solve the captcha again, then send again.",

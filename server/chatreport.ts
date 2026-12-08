@@ -117,7 +117,7 @@ function metaRows(r: ReportInput): [string, string][] {
 // Alle Dateien des Pakets; alles Textliche ist schon geschwärzt
 export function buildBundle(r: ReportInput, id = newId()): Bundle {
   const title = redactSecrets(r.title.trim()).slice(0, 200);
-  if (title.length < 4) throw new ChatReportError(400, "Bitte einen kurzen Titel angeben");
+  if (title.length < 4 || titelSauber(title).length < 4) throw new ChatReportError(400, "Bitte einen kurzen Titel angeben");
   if (r.text.trim().length < 10) throw new ChatReportError(400, "Bitte beschreiben, was passiert ist");
   if (r.text.length > 20_000) throw new ChatReportError(400, "Die Beschreibung ist zu lang");
   const text = redactSecrets(r.text.trim());
@@ -252,24 +252,50 @@ function passend(p: string, d: Uint8Array): Uint8Array | null {
 }
 const b64Laenge = (n: number) => Math.ceil(n / 3) * 4;
 
-export function inhaltAus(b: Bundle): ChatInhalt {
-  const titel0 = b.title.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
-  const titel = titel0.length >= 4 ? titel0 : "Fehlerbericht " + b.id;
-  const dateien = new Map<string, Uint8Array>();
+// Wie titelSauber des Dienstes (herdr-pocket-inbox, src/entschaerfen.ts): ANSI-Folgen, Steuer- und Richtungszeichen
+// raus, Leerraum zu einem Leerzeichen. Bleiben weniger als 4 Zeichen, lehnt der Dienst den Titel ab.
+export function titelSauber(s: string): string {
+  return String(s).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u0085\u202a-\u202e\u2066-\u2069]/g, "")
+    .replace(/\s+/g, " ").trim();
+}
+
+// Was von jeder Datei des Pakets an die Inbox geht: Pfad dort und Inhalt (gekürzt oder unverändert) oder nichts
+type Plan = { dateien: Map<string, Uint8Array>; status: Map<string, "gekürzt" | "nur lokal"> };
+function plane(b: Bundle, zusammenfassung: string): Plan {
+  const dateien = new Map<string, Uint8Array>(), herkunft = new Map<string, string>(), status: Plan["status"] = new Map();
   for (const [p0, d0] of b.files) {
     const p = inboxPfad(p0);
-    if (!p || dateien.has(p) || (INBOX_ROH.has(p) && [...dateien.keys()].some(k => INBOX_ROH.has(k)))) continue;
-    if (INBOX_BILD.test(p) && imageType(d0) !== p.slice(p.lastIndexOf(".") + 1)) continue;
-    const d = passend(p, d0);
-    if (d) dateien.set(p, d);
+    const weg = !p || dateien.has(p) || (INBOX_ROH.has(p) && [...dateien.keys()].some(k => INBOX_ROH.has(k)))
+      || (INBOX_BILD.test(p) && imageType(d0) !== p.slice(p.lastIndexOf(".") + 1));
+    const d = weg ? null : passend(p!, d0);
+    if (!d) { status.set(p0, "nur lokal"); continue; }
+    dateien.set(p!, d); herkunft.set(p!, p0);
+    if (d !== d0) status.set(p0, "gekürzt");
   }
-  const zusammenfassung = b.summary.slice(0, 60_000);
   // Gesamtgröße: zuerst das Entbehrlichste weglassen
   const gesamt = () => zusammenfassung.length + [...dateien.values()].reduce((n, d) => n + b64Laenge(d.length), 0);
   const reihenfolge = ["ansicht.html", "transkript.jsonl", "transkript.txt", "feed.json", "chat.md", ...[6, 5, 4, 3, 2, 1].flatMap(n => ["png", "jpg", "webp"].map(t => "screenshots/" + n + "." + t))];
-  for (const p of reihenfolge) { if (gesamt() <= MAX_GESAMT) break; dateien.delete(p); }
+  for (const p of reihenfolge) {
+    if (gesamt() <= MAX_GESAMT) break;
+    if (dateien.delete(p)) status.set(herkunft.get(p)!, "nur lokal");
+  }
+  return { dateien, status };
+}
+
+export function inhaltAus(b: Bundle): ChatInhalt {
+  // Höchstens 200 UTF-16-Einheiten (so zählt der Dienst), kein halbes Ersatzzeichenpaar am Ende
+  const titel0 = titelSauber(b.title).slice(0, 200).replace(/[\ud800-\udbff]$/, "").trim();
+  const titel = titel0.length >= 4 ? titel0 : "Fehlerbericht " + b.id;
+  const zusammenfassung = b.summary.slice(0, 60_000);
+  const { dateien } = plane(b, zusammenfassung);
   // Nach Pfad sortiert: aus dem Speicher und von der Platte entsteht derselbe Inhalt
-  return { titel, schwere: b.severity, zusammenfassung, dateien: [...dateien].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([pfad, d]) => ({ pfad, b64: Buffer.from(d).toString("base64") })) };
+  return { titel, schwere: b.severity, zusammenfassung, dateien: [...dateien].sort(([a], [c]) => (a < c ? -1 : a > c ? 1 : 0)).map(([pfad, d]) => ({ pfad, b64: Buffer.from(d).toString("base64") })) };
+}
+
+// Dateiliste für die Vorschau: Größe im Paket, dazu, was nicht so an die Inbox geht
+export function dateiListe(b: Bundle): { path: string; size: string; mark?: "gekürzt" | "nur lokal" }[] {
+  const { status } = plane(b, b.summary.slice(0, 60_000));
+  return [...b.files].map(([path, d]) => { const mark = status.get(path); return { path, size: size(d.length), ...(mark ? { mark } : {}) }; });
 }
 
 // ---------- Einreichen ----------
@@ -277,13 +303,12 @@ export type EinreichenDeps = {
   fetch: typeof fetch; inbox: string; stateDir: string;   // inbox: Origin des Dienstes, "" = aus
   schluessel: () => Promise<InboxSchluessel>;
   inst: () => { version: string; name?: string };          // nie kontakt: der Chat-Bericht fragt nicht danach
-  warte?: (ms: number) => Promise<void>;
 };
 export type ChatAntwort = { id: string; local: string; nummer: string }
   | { id: string; local: string; gesendet: false; fehler: string; captcha?: true; aus?: true };
 
-// Paket an die Inbox. Das Turnstile-Token gilt nur einmal: die Oberfläche holt nach jedem Versuch ein neues.
-// Nur wenn die Inbox gar nicht erreichbar war (schnell, kein Zeitablauf), gleich noch einmal mit demselben Token.
+// Paket an die Inbox. Das Turnstile-Token gilt nur einmal: kein Wiederholversuch hier (kam die erste Anfrage doch an,
+// wäre es verbraucht), die Oberfläche holt nach jedem Versuch eine neue Prüfung und bietet "Erneut senden" an.
 export async function einreichen(d: EinreichenDeps, b: Bundle, local: string, turnstile: string): Promise<ChatAntwort> {
   const nicht = (fehler: string, mehr: { captcha?: true; aus?: true } = {}): ChatAntwort => ({ id: b.id, local, gesendet: false, fehler, ...mehr });
   if (!d.inbox) return nicht("Einreichen ist abgeschaltet", { aus: true });
@@ -291,12 +316,7 @@ export async function einreichen(d: EinreichenDeps, b: Bundle, local: string, tu
   let k: InboxSchluessel;
   try { k = await d.schluessel(); } catch (e) { return nicht((e as Error).message || String(e)); }
   const inhalt = inhaltAus(b), inst = d.inst();
-  const t0 = Date.now();
-  let r = await sende(d.fetch, d.inbox, k, "chat", turnstile, inst, inhalt);
-  if (!r.ok && r.status === 0 && Date.now() - t0 < 10_000) {
-    await (d.warte ?? (ms => new Promise(res => setTimeout(res, ms))))(2000);
-    r = await sende(d.fetch, d.inbox, k, "chat", turnstile, inst, inhalt);
-  }
+  const r = await sende(d.fetch, d.inbox, k, "chat", turnstile, inst, inhalt);
   if (r.ok) { merkeNummer(local, b, r.nummer); return { id: b.id, local, nummer: r.nummer }; }
   console.error("Fehlerbericht " + b.id + " nicht eingereicht: " + r.status + " " + r.fehler);
   return nicht(r.fehler, r.status === 403 ? { captcha: true } : {});

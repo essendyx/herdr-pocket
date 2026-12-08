@@ -30,7 +30,7 @@ import { imagePath, imageName } from "./images.ts";
 import { MAX_UPLOAD, saveUpload, uploadPath } from "./uploads.ts";
 import { cleanOld, usage as storageUsage } from "./cleanup.ts";
 import { JobStore, JobError, sendTelegram, runMessage, optimizePrompt, askText, type Spawn } from "./jobs.ts";
-import { buildBundle, ChatReportError, einreichen, nochmalEinreichen, OPTIMIZE_REPORT_SYSTEM, optimizeInput, parseOptimized, Pending, readErrors, readShots, cleanView, saveLocal, severityOf, size as fmtSize, type AgentMeta, type Bundle, type EinreichenDeps } from "./chatreport.ts";
+import { buildBundle, ChatReportError, dateiListe, einreichen, nochmalEinreichen, OPTIMIZE_REPORT_SYSTEM, optimizeInput, parseOptimized, Pending, readErrors, readShots, cleanView, saveLocal, severityOf, type AgentMeta, type Bundle, type EinreichenDeps } from "./chatreport.ts";
 import { matchRoute } from "./route.ts";
 import { json, fail } from "./http.ts";
 import { gitRoutes } from "./routes/git.ts";
@@ -1472,8 +1472,7 @@ async function route(req: Request, url: URL): Promise<Response> {
         diag: await diagnostics(String(req.headers.get("user-agent") || "")), client: typeof b.client === "object" && b.client ? b.client : {}, errors: readErrors(b.errors),
         shots: readShots(b.shots), view: cleanView(b.view) });
       chatReports.put(bundle);
-      return json({ id: bundle.id, title: bundle.title, body: bundle.summary, inbox: !!INBOX_ORIGIN,
-        files: [...bundle.files.entries()].map(([path, v]) => ({ path, size: fmtSize(v.length) })) });
+      return json({ id: bundle.id, title: bundle.title, body: bundle.summary, inbox: !!INBOX_ORIGIN, files: dateiListe(bundle) });
     } catch (e: any) {
       if (e instanceof ChatReportError || e instanceof JobError) return fail(e.status, e.message);
       return fail(502, e?.message || String(e));
