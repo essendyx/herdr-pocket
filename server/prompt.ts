@@ -86,6 +86,9 @@ export function parseDialog(screen: string): Dialog | null {
   // Gemini: Dialog im Rahmen ("│ ● 1. Allow once"), sonst würden die Optionen nicht als Liste erkannt
   const gm = parseGeminiDialog(lines);
   if (gm) return gm;
+  // Antigravity: Fußzeile "↑/↓ Navigate · …" unter den Optionen ("> 1. Yes, run command")
+  const ag = parseAgyDialog(lines);
+  if (ag) return ag;
   // Letzte Option "1." suchen, von dort die Optionen einsammeln
   let first = -1;
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -538,6 +541,88 @@ export function parseGeminiDialog(lines: string[]): Dialog | null {
   const detail = (desc && !box.includes(desc) ? desc + (box ? "\n" + box : "") : box || desc).trim();
   const hash = createHash("sha256").update(["gemini", title, desc, question, detail, options.join("|")].join("\n")).digest("hex").slice(0, 16);
   return { hash, kind: "permission", title, question, detail, options, descs: options.map(() => ""), freeText: null, cursor };
+}
+
+// ---------- Antigravity ----------
+// Dialoge ersetzen das Eingabefeld und enden mit einer Hinweiszeile über "esc to cancel":
+//   Freigabe:  "Command" / Linie / "Requesting permission for:" / Befehl / "Run this command?" / "> 1. Yes, run command" …
+//              Hinweis "↑/↓ Navigate · tab Amend · ctrl+g edit/expand command" (bei Änderungen "· f full diff")
+//   Frage:     "Question" / Linie / "Question 1/1: …?" / "> 1. Rot" … "4. Write-in..." / "↑/↓ Navigate · enter Select · esc Skip"
+//   Vertrauen: "Do you trust the contents of this project?" / "> Yes, I trust this folder" / "No, exit" / "… enter Confirm"
+// ">" markiert die gewählte Option; eine Ziffer wählt sofort (von Hand geprüft mit agy 1.5.26 in herdr).
+const AG_HINT = /^\s*↑\/↓ Navigate\b/;
+const AG_OPT = /^\s*(>\s+)?(\d+)\.\s+(.*\S)\s*$/;
+const AG_RULE = /^\s*─{10,}/;
+const AG_FREE = /^Write-in\.*$/i;
+export function parseAgyDialog(lines: string[]): Dialog | null {
+  let hint = -1;
+  // in den letzten 8 nicht leeren Zeilen (darunter höchstens "esc to cancel" und die Modellzeile)
+  for (let i = lines.length - 1, n = 0; i >= 0 && n < 8; i--) {
+    if (!lines[i].trim()) continue;
+    n++;
+    if (AG_HINT.test(lines[i])) { hint = i; break; }
+  }
+  if (hint < 0) return null;
+  const hintText = lines[hint];
+  // Optionen direkt über dem Hinweis einsammeln (nach oben)
+  const raw: string[] = [];
+  let top = hint;
+  for (let i = hint - 1; i >= 0 && raw.length < 30; i--) {
+    const l = lines[i];
+    if (!l.trim()) { if (raw.length) break; continue; }
+    if (AG_RULE.test(l)) break;
+    if (!/^\s{0,4}(>\s+|\s{2})?\S/.test(l)) break;
+    raw.unshift(l); top = i;
+    if (/^\s*(>\s+)?1\.\s/.test(l)) break;
+  }
+  const numbered = raw.length > 0 && AG_OPT.test(raw[0]) && AG_OPT.exec(raw[0])![2] === "1";
+  const opts: string[] = [];
+  let cursor = 1;
+  if (numbered) {
+    for (const l of raw) {
+      const m = l.match(AG_OPT);
+      if (m && Number(m[2]) === opts.length + 1) { opts.push(m[3]); if (m[1]) cursor = opts.length; }
+      else if (opts.length) opts[opts.length - 1] += " " + l.trim();   // umgebrochene Option
+    }
+  } else {
+    // Vertrauen: Optionen ohne Nummern
+    // nur eingerückte Zeilen bzw. die mit ">" (von unten), der Text darüber steht am Zeilenanfang
+    for (let k = raw.length - 1; k >= 0; k--) {
+      const m = raw[k].match(/^(>\s+|\s{2,})(\S.*\S)\s*$/);
+      if (!m) break;
+      opts.unshift(m[2]);
+    }
+    cursor = Math.max(1, raw.slice(raw.length - opts.length).findIndex(l => /^>\s/.test(l)) + 1);
+  }
+  if (opts.length < 2) return null;
+  // Kopf: alles zwischen der letzten Linie über den Optionen und den Optionen
+  let rule = -1;
+  for (let i = top - 1; i >= 0 && i >= top - 60; i--) if (AG_RULE.test(lines[i])) { rule = i; break; }
+  const head = lines.slice(rule + 1, top).map(l => l.trim()).filter(Boolean);
+  const title0 = rule > 0 ? lines[rule - 1].trim() : "";
+  if (!numbered) {
+    const near = [...lines.slice(Math.max(0, top - 8), top), ...raw].map(l => l.trim()).filter(Boolean);
+    if (!near.some(l => /trust the contents of this project/i.test(l))) return null;
+    const path = near.find(l => l.startsWith("/")) || "";
+    const hash = createHash("sha256").update(["agy-trust", path, opts.join("|")].join("\n")).digest("hex").slice(0, 16);
+    return { hash, kind: "trust", title: "Antigravity", question: "Diesem Ordner vertrauen?", detail: path, options: opts, descs: opts.map(() => ""), freeText: null, cursor, nav: "list" };
+  }
+  const isQuestion = /enter Select/i.test(hintText) || /^Question\b/.test(title0);
+  if (isQuestion) {
+    const qline = [...head].reverse().find(l => /^Question \d+\/\d+:/.test(l)) || head[head.length - 1] || "";
+    const question = qline.replace(/^Question \d+\/\d+:\s*/, "");
+    const fi = opts.findIndex(o => AG_FREE.test(o));
+    const step = /^Question (\d+)\/(\d+):/.exec(qline);
+    const hash = createHash("sha256").update(["agy-q", question, opts.join("|")].join("\n")).digest("hex").slice(0, 16);
+    return { hash, kind: "question", title: step && step[2] !== "1" ? `Antigravity · Frage ${step[1]}/${step[2]}` : "Antigravity", question, detail: "", options: fi >= 0 ? opts.map((o, k) => (k === fi ? "Eigene Antwort" : o)) : opts, descs: opts.map(() => ""), freeText: fi >= 0 ? fi + 1 : null, cursor };
+  }
+  // Freigabe: Frage ist die letzte Zeile mit "?", Detail dazwischen (ohne "Requesting permission for:")
+  const qi = head.map(l => /\?\s*$/.test(l)).lastIndexOf(true);
+  const question = qi >= 0 ? head[qi] : "Freigeben?";
+  const detail = head.slice(0, qi < 0 ? head.length : qi).filter(l => !/^Requesting permission for:?$/i.test(l)).join("\n").slice(0, 4000);
+  const title = title0 && title0.length < 40 ? title0 : "Antigravity";
+  const hash = createHash("sha256").update(["agy", title, question, detail, opts.join("|")].join("\n")).digest("hex").slice(0, 16);
+  return { hash, kind: "permission", title, question, detail, options: opts, descs: opts.map(() => ""), freeText: null, cursor };
 }
 
 // Auffangnetz für Codex: eine Auswahl oder Abfrage, die keiner der Erkenner kennt (z. B. nach einem Codex-Update).

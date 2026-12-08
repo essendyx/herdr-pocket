@@ -276,8 +276,8 @@
       toast(k === "mode" ? "Modus: " + MODE[v].l : k === "model" ? "Modell: " + MODELS.find(m => m.v === v).n : "Effort: " + EFF[v]);
     } catch (e) { toast(e.message); }
   }
-  // Unterhaltung umbenennen ("/rename <name>"), Claude und Codex. Vorbelegt mit dem Titel ohne Codex-Zusatz " | Ordner".
-  function canRename(a) { return a.kind === "claude" || a.kind === "codex"; }
+  // Unterhaltung umbenennen ("/rename <name>"), Claude, Codex und Antigravity. Vorbelegt mit dem Titel ohne Codex-Zusatz " | Ordner".
+  function canRename(a) { return a.kind === "claude" || a.kind === "codex" || a.kind === "agy"; }
   function renameAgent(a) {
     confirmSheet("Umbenennen", "Der Name steht danach in der Liste und im Fenstertitel. Geht nur, wenn der Agent nicht arbeitet.", [
       { l: "Umbenennen", kind: "primary", act: async v => {
@@ -417,7 +417,7 @@
   }
 
   // Am Rechner weitermachen: Befehl, der dieselbe Sitzung im Terminal fortsetzt (claude --resume, codex resume,
-  // gemini --resume, opencode --session)
+  // gemini --resume, agy --conversation, opencode --session)
   let handoffCmd = "";
   function handoffSheet(a) {
     handoffCmd = a.handoff || "";

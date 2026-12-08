@@ -6,7 +6,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import {
   parseGemini, geminiMessages, geminiPath, readGemini, geminiMtime, geminiSessionExists, searchGemini, sessionFromArgs, geminiArgs,
-  guessGeminiSession, geminiSessionFallback, parseGeminiModels, geminiModels, refreshGeminiModels, GEMINI_FALLBACK, geminiDefaultModel,
+  guessGeminiSession, geminiSessionFallback, parseGeminiModels, geminiCanListModels, geminiModels, refreshGeminiModels, GEMINI_FALLBACK, geminiDefaultModel,
   geminiAccount, preselectGoogleLogin, geminiProjects,
 } from "../server/gemini.ts";
 import { parseDialog, parseGeminiDialog } from "../server/prompt.ts";
@@ -189,11 +189,29 @@ test("Modelle: Liste von Gemini lesen, ungültige Namen verwerfen, Anzeige aus d
     { id: "-rm", displayName: "böse" }, { id: "gemini-2.5-pro" },
   ]);
   expect(parseGeminiModels(out)).toEqual([
-    { id: "auto", name: "Auto", desc: "Let Gemini CLI decide" },
-    { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro", desc: "Für anspruchsvolle Aufgaben" },
-    { id: "gemini-3-pro-preview", name: "Gemini 3 Pro Preview", desc: "" },
+    { id: "auto", name: "Auto", desc: "Gemini CLI wählt je Aufgabe das passende Modell" },
+    { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro", desc: "Bewährt, auch ohne Vorschauzugang" },
+    { id: "gemini-3-pro-preview", name: "Gemini 3 Pro", desc: "" },
   ]);
+  // Liste mit Vorschauzugang, wie Gemini CLI 0.72.1 sie liefert
+  const top = JSON.stringify(["auto", "gemini-3.1-pro-preview-customtools", "gemini-3-flash-preview", "gemini-2.5-pro", "gemini-3.8-flash", "gemini-3.5-flash-lite"].map(id => ({ id, displayName: id, description: "" })));
+  expect(parseGeminiModels(top).map(m => m.name)).toEqual(["Auto", "Gemini 3.1 Pro", "Gemini 3 Flash", "Gemini 2.5 Pro", "Gemini 3.8 Flash", "Gemini 3.5 Flash-Lite"]);
+  expect(parseGeminiModels(top).every(m => m.desc)).toBe(true);
+  // Eingebaute Liste: die stärksten Modelle vorn
+  expect(GEMINI_FALLBACK.slice(0, 3).map(m => m.id)).toEqual(["auto", "gemini-3.1-pro-preview", "gemini-3.8-flash"]);
   expect(parseGeminiModels("kein json")).toEqual([]);
+});
+
+test("Modellliste nur mit Konto holen: angemeldet, API-Schlüssel oder Vertex, sonst die eingebaute Liste", () => {
+  expect(geminiCanListModels(G, {})).toBe(false);
+  expect(geminiCanListModels(G, { GEMINI_API_KEY: "k" })).toBe(true);
+  writeFileSync(join(G, "settings.json"), JSON.stringify({ security: { auth: { selectedType: "oauth-personal" } } }));
+  expect(geminiCanListModels(G, {})).toBe(false);
+  writeFileSync(join(G, "oauth_creds.json"), JSON.stringify({ refresh_token: "r" }));
+  expect(geminiCanListModels(G, {})).toBe(true);
+  rmSync(join(G, "oauth_creds.json"));
+  writeFileSync(join(G, "settings.json"), JSON.stringify({ security: { auth: { selectedType: "vertex-ai" } } }));
+  expect(geminiCanListModels(G, {})).toBe(true);
 });
 
 test("Modellliste im Zustandsordner: holen, merken, sonst die eingebaute Liste; Katalog mit Vorgabe aus settings.json", async () => {

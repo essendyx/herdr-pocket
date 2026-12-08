@@ -1,4 +1,4 @@
-// Einrichtungsassistent: erscheint beim ersten Besuch, solange ein gewähltes Konto (Claude, Codex, Gemini, GitHub) fehlt.
+// Einrichtungsassistent: erscheint beim ersten Besuch, solange ein gewähltes Konto (Claude, Codex, Gemini, Antigravity, GitHub) fehlt.
 // Schritt für Schritt: Willkommen, je Konto eine Anmeldung über die CLI auf dem Server, im Docker-Betrieb der Browser
 // für die Agents (die App lädt Chrome und startet ihn), Abschluss mit Übersicht.
 // Der Server merkt sich „fertig“ (auch nach „Später“), in den Einstellungen lässt er sich wieder öffnen.
@@ -12,6 +12,7 @@
     claude: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2.5l1.6 6.2 5.1-3.9-3.2 5.6 6.4.4-6 2.3 4.7 4.4-6.2-1.8.9 6.3L12 16.7l-3.3 5.3.9-6.3-6.2 1.8 4.7-4.4-6-2.3 6.4-.4-3.2-5.6 5.1 3.9z"/></svg>',
     codex: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.8l8 4.6v9.2l-8 4.6-8-4.6V7.4z"/><path d="M8.5 10l2.5 2-2.5 2M12.5 14.5h3"/></svg>',
     gemini: '<svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2c.5 5.3 4.7 9.5 10 10-5.3.5-9.5 4.7-10 10-.5-5.3-4.7-9.5-10-10 5.3-.5 9.5-4.7 10-10z"/></svg>',
+    agy: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5L4 20.5"/><path d="M12 3.5l8 17"/><path d="M7.6 13h8.8"/></svg>',
     gh: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="5.5" r="2.2"/><circle cx="6" cy="18.5" r="2.2"/><circle cx="18" cy="8.5" r="2.2"/><path d="M6 7.7v8.6M18 10.7c0 4-6 3.2-11.2 6"/></svg>',
     check: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
     skip: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 12h12"/></svg>',
@@ -28,6 +29,8 @@
       desc: "Codex nutzt dein ChatGPT-Konto (Plus, Pro, Business oder Enterprise). Die Anmeldung gilt für alle Codex-Agents auf diesem Server." },
     gemini: { name: "Gemini", account: "Google", title: "Gemini anmelden", short: "Google-Konto für die Gemini CLI",
       desc: "Die Gemini CLI nutzt dein Google-Konto (mit Google AI Pro oder Ultra gelten deren höhere Limits). Die Anmeldung gilt für alle Gemini-Agents auf diesem Server." },
+    agy: { name: "Antigravity", account: "Google", title: "Antigravity anmelden", short: "Google-Konto für die Antigravity CLI",
+      desc: "Die Antigravity CLI von Google nutzt dein Google-Konto und bietet die Gemini-4-Modelle deines Abos. Die Anmeldung gilt für alle Antigravity-Agents auf diesem Server." },
     gh: { name: "GitHub", title: "GitHub verbinden", short: "Pull Requests, CI und Fehlerberichte",
       desc: "Mit GitHub zeigt die App Pull Requests und den Stand der Tests, und Agents können Pull Requests anlegen." },
     browser: { name: "Browser", title: "Browser für die Agents", short: "Chrome, den die Agents bedienen",
@@ -144,7 +147,7 @@
         '<span class="sw-muted">Der Download ist etwa 1,1 GB groß, das dauert je nach Leitung ein paar Minuten. Du kannst schon weitergehen, es läuft im Hintergrund weiter.</span></div>';
     }
     if (bOn()) {
-      return '<div class="sw-panel ok sw-pop"><span class="sw-bigcheck">' + ICON.check + '</span><div class="sw-pt"><b>Der Browser läuft</b><span>' + (b.running ? "Claude, Codex, Gemini und opencode können ihn jetzt bedienen." : "Er ist eingeschaltet, antwortet aber gerade nicht. Gleich noch einmal versuchen.") + '</span></div></div>' +
+      return '<div class="sw-panel ok sw-pop"><span class="sw-bigcheck">' + ICON.check + '</span><div class="sw-pt"><b>Der Browser läuft</b><span>' + (b.running ? "Claude, Codex, Gemini, Antigravity und opencode können ihn jetzt bedienen." : "Er ist eingeschaltet, antwortet aber gerade nicht. Gleich noch einmal versuchen.") + '</span></div></div>' +
         '<div class="sw-sub">Noch ein Schritt</div>' +
         howto([["Bei deinen Seiten anmelden", "Melde dich im Browser bei den Seiten an, die deine Agents nutzen sollen, etwa GitHub oder Google. Die Anmeldungen bleiben im Browser gespeichert.",
           '<div class="sw-row"><button type="button" class="btn primary sw-btn" data-setup-browser>' + ICON.browser + '<span>Browser öffnen</span></button></div>']]);
@@ -152,7 +155,7 @@
     const err = j && j.phase === "failed" && j.on ? '<div class="sw-alert" role="alert"><b>Einrichtung nicht gelungen</b><span data-noi18n>' + esc(j.error || "") + '</span></div>'
       : W.err ? '<div class="sw-alert" role="alert"><b>Das hat nicht geklappt</b><span data-noi18n>' + esc(W.err) + '</span></div>' : "";
     return err + '<ul class="sw-facts"><li>' + ICON.check + '<span>Eigener Chrome im Docker-Container, getrennt von deinem Rechner</span></li>' +
-      '<li>' + ICON.check + '<span>Automatisch verbunden mit Claude, Codex, Gemini und opencode</span></li>' +
+      '<li>' + ICON.check + '<span>Automatisch verbunden mit Claude, Codex, Gemini, Antigravity und opencode</span></li>' +
       '<li>' + ICON.check + '<span>Jederzeit in den Einstellungen wieder auszuschalten</span></li></ul>' +
       '<div class="sw-start"><button type="button" class="btn primary sw-btn sw-lg" data-browser-on>' + (j && j.phase === "failed" && j.on ? "Erneut versuchen" : "Browser einrichten") + '</button><span class="sw-muted">Lädt Chrome herunter (etwa 1,1 GB, auf der Platte rund 4,5 GB) und startet ihn.</span></div>';
   }

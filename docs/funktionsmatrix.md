@@ -40,6 +40,23 @@ Zeichen: ✓ geht, ◐ teilweise, ✗ geht nicht, n/a ergibt keinen Sinn.
 
 **Gemini (seit 2026-12-08):** herdr 0.9.5 hat keine Integration für Gemini. Die App trägt deshalb eigene Hooks in `~/.gemini/settings.json` ein (Name `herdr-pocket`, solange Gemini eingeschaltet ist; fremde Hooks bleiben). Sie melden den Zustand sofort über herdrs Socket (`pane.report_agent`) und geben die Hoheit danach an die Bildschirmerkennung zurück (`pane.clear_agent_authority`), weil Gemini beim Abbruch mit Esc oder Strg+C keinen Hook mehr schickt; die Sitzung vergibt die App beim Start selbst (`--session-id <uuid>`) und liest sie aus der Befehlszeile des Prozesses zurück. Anmeldung mit dem Google-Konto im Einrichtungsassistenten (Login with Google, Code einfügen).
 
+**Antigravity (agy, seit 2026-12-08):** Googles Antigravity CLI ist der Nachfolger der Gemini CLI für private Google-Konten (die Gemini CLI lehnt diese inzwischen ab: „This client is no longer supported for Gemini Code Assist for individuals“). Es geht alles wie bei Gemini, dazu Effort und Umbenennen:
+
+| Funktion | Antigravity | Woran es hängt |
+|---|---|---|
+| Liste, Status, Sitzung | ✓ | herdrs eigene Integration `antigravity-cli` (meldet die Unterhaltung), Status aus herdrs Bildschirmerkennung |
+| Freigaben, Rückfragen, Ordner-Vertrauen | ✓ | Bildschirm: Optionen über der Hinweiszeile „↑/↓ Navigate“, Ziffer wählt sofort; „Write-in…“ ist die eigene Antwort |
+| Chatverlauf | ✓ | `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`; Änderungen als Diff aus den Argumenten von `edit_file`, Plan aus `update_steps` |
+| Modell und Effort (Start und laufend) | ✓ | Liste aus `agy models` (alle 6 h, Effort steckt als Endung in der ID), Start mit `--model … --effort …`, Wechsel per `agy --conversation <id> …` |
+| Umbenennen | ✓ | `/rename <name>` |
+| Suche | ✓ | ripgrep über die Verläufe, Ordner aus `conversation_summaries.db` |
+| Hintergrund-KI, Aufträge | ✓ | `agy --print=… --output-format json` (Hintergrund-KI im Modus `plan`, Aufträge mit `--dangerously-skip-permissions`) |
+| Browser-MCP, MCP `herdr` | ✓ | `mcpServers` in `~/.gemini/config/mcp_config.json` |
+| Antwortknöpfe | ✓ | `~/.gemini/GEMINI.md`, gemeinsam mit der Gemini CLI (Regel nur einmal) |
+| Anmeldung | ✓ | Einrichtungsassistent: Google OAuth im Pseudo-Terminal, Code einfügen; die App klickt die erste Einrichtung durch und lehnt dabei die Weitergabe der Interaktionsdaten ab |
+
+Welche Modelle es gibt, hängt am Abo des Google-Kontos (ein AI-Pro-Probeabo bekam am 2026-12-08 nur Gemini 4 Hydrogen).
+
 **Wichtig für Codex:** Codex führt den herdr-Hook erst aus, wenn man ihm einmal vertraut („Hooks need review“, Auswahl „Trust all and continue“). Ohne das meldet Codex weder Status noch Sitzung an herdr, und die App zeigt nur das Terminal.
 
 ## 2. Infrastruktur
