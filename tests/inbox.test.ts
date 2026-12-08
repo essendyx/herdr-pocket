@@ -127,3 +127,50 @@ test("CSP: Inbox-Origin nur in frame-src, nicht in connect-src", () => {
   expect(pageHeaders("", "")["content-security-policy"]).toContain("frame-src 'self';");
   expect(inboxOrigin("")).toBe("");
 });
+
+test("zwei gleichzeitige Erstaufrufe ergeben denselben Schlüssel, der in der Datei steht", async () => {
+  const d = tmp();
+  const [a, b] = await Promise.all([schluessel(d), schluessel(d)]);
+  expect(a.key).toBe(b.key);
+  expect(JSON.parse(readFileSync(join(d, "inbox-key.json"), "utf8")).x).toBe(a.key);
+  rmSync(d, { recursive: true });
+});
+
+test("kaputte Schlüsseldatei: Meldung ohne Einzelheiten aus dem Parser", async () => {
+  const d = tmp();
+  writeFileSync(join(d, "inbox-key.json"), '{"d":"GEHEIM', { mode: 0o600 });
+  const e = await schluessel(d).catch(x => x as Error);
+  expect(String((e as Error).message)).not.toContain("GEHEIM");
+  rmSync(d, { recursive: true });
+});
+
+test("fester Vektor: Schlüssel, Zeit und Rumpf ergeben genau diese Signatur", async () => {
+  const d = tmp();
+  const x = "MqfoCwqz-engmIfMkEYIKorF05KR5moPLFN6BbwaCo8";
+  writeFileSync(join(d, "inbox-key.json"), JSON.stringify({ kty: "OKP", crv: "Ed25519", x, d: "wmeL1sQ98LWdmnXBfxRfFNMJNyF3ka2tWfhDssdhGDM" }), { mode: 0o600 });
+  const k = await schluessel(d);
+  expect(k.key).toBe(x);
+  const jetzt = Date.now;
+  Date.now = () => 1780000000000;
+  let h: Record<string, string> = {};
+  try {
+    await sende((async (_u: string, i: RequestInit) => { h = i.headers as Record<string, string>; return new Response("{}", { status: 202 }); }) as unknown as typeof fetch,
+      "https://inbox.example", k, "idee", "tok", { version: "v1.0.0" }, { titel: "Titel", text: "Text lang genug" });
+  } finally { Date.now = jetzt; }
+  expect(h["x-inbox-ts"]).toBe("1780000000000");
+  expect(h["x-inbox-sig"]).toBe("C05QeCfyyZVAcU2ngU_X9rQMM_8DqAiVC1U82bklr7lu-uAiWzSZsolPaOSQnIP0zqJXPSnRCNDeOskjv-VXDQ");
+  rmSync(d, { recursive: true });
+});
+
+test("sende: Weiterleitungen werden nicht gefolgt, Zeitüberschreitung ist wiederholbar, fehler gekürzt", async () => {
+  const d = tmp();
+  const k = await schluessel(d);
+  let red = "";
+  const f = (async (_u: string, i: RequestInit) => { red = String(i.redirect); return new Response(JSON.stringify({ fehler: "a\u0007b" + "x".repeat(500) }), { status: 400 }); }) as unknown as typeof fetch;
+  const r = await sende(f, "https://inbox.example", k, "idee", "t", INST, {});
+  expect(red).toBe("error");
+  expect(r.ok === false && r.fehler.length <= 200 && !/[\u0000-\u001f]/.test(r.fehler)).toBe(true);
+  const zeit = await sende((async () => { throw Object.assign(new Error("t"), { name: "TimeoutError" }); }) as unknown as typeof fetch, "https://inbox.example", k, "idee", "t", INST, {});
+  expect(zeit.ok === false && zeit.status === 0 && zeit.nochmal === true && /rechtzeitig/.test(zeit.fehler)).toBe(true);
+  rmSync(d, { recursive: true });
+});

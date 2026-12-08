@@ -2,9 +2,8 @@
 // und schickt sie vom Server aus an die Inbox (der Browser spricht nie selbst mit ihr, nur die Prüfseite /pruefen läuft
 // als iframe). Protokoll: POST /v1/einreichung, Kopfzeilen x-inbox-key (roher öffentlicher Schlüssel, base64url ohne
 // Auffüllung), x-inbox-ts (Millisekunden), x-inbox-sig (Signatur über "herdr-inbox-v1\n<ts>\n<sha256hex(rumpf)>").
-import { existsSync, readFileSync } from "fs";
+import { existsSync, readFileSync, writeFileSync, linkSync, unlinkSync } from "fs";
 import { join } from "path";
-import { writeAtomic } from "./atomic.ts";
 
 export const INBOX_STANDARD = "https://inbox.dennis-buerger.de";
 const TIMEOUT_MS = 60_000;
@@ -32,27 +31,48 @@ const b64u = (b: Uint8Array | ArrayBuffer) => Buffer.from(b instanceof Uint8Arra
 
 // Schlüsselpaar der Installation: beim ersten Mal erzeugt, danach aus <state>/inbox-key.json (0600, privater Teil als
 // JWK). Eine kaputte Datei wird nie still ersetzt, sonst bekäme die Installation unbemerkt eine neue Kennung.
-export async function schluessel(stateDir: string): Promise<InboxSchluessel> {
-  const datei = join(stateDir, "inbox-key.json");
-  let priv: CryptoKey, pub: string;
-  if (existsSync(datei)) {
-    try {
-      const jwk = JSON.parse(readFileSync(datei, "utf8")) as JsonWebKey;
-      if (jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || typeof jwk.d !== "string" || typeof jwk.x !== "string") throw new Error("kein Ed25519-Schlüssel");
-      priv = await crypto.subtle.importKey("jwk", jwk, { name: "Ed25519" }, false, ["sign"]);
-      pub = jwk.x;
-      if (Buffer.from(pub, "base64url").length !== 32) throw new Error("öffentlicher Schlüssel hat nicht 32 Byte");
-    } catch (e) {
-      throw new Error(`Schlüsseldatei ${datei} ist unbrauchbar (${(e as Error).message}). Prüfen oder löschen, dann entsteht eine neue Kennung`);
-    }
-  } else {
-    const paar = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
-    const jwk = await crypto.subtle.exportKey("jwk", paar.privateKey);
-    writeAtomic(datei, JSON.stringify({ kty: jwk.kty, crv: jwk.crv, x: jwk.x, d: jwk.d }), 0o600, true);
-    priv = paar.privateKey;
-    pub = jwk.x as string;
+// Gleichzeitige Aufrufe teilen sich ein Versprechen je Ordner; die Datei entsteht exklusiv (link schlägt bei Existenz
+// fehl), so gewinnt bei zwei Prozessen genau ein Schlüssel und der Verlierer liest ihn ein.
+const SCHLUESSEL = new Map<string, Promise<InboxSchluessel>>();
+export function schluessel(stateDir: string): Promise<InboxSchluessel> {
+  let p = SCHLUESSEL.get(stateDir);
+  if (!p) {
+    p = laden(stateDir);
+    SCHLUESSEL.set(stateDir, p);
+    p.catch(() => SCHLUESSEL.delete(stateDir));
   }
-  return { key: pub, sign: async msg => b64u(await crypto.subtle.sign("Ed25519", priv, msg as BufferSource)) };
+  return p;
+}
+
+async function ausDatei(datei: string): Promise<InboxSchluessel> {
+  let jwk: JsonWebKey, priv: CryptoKey;
+  try {
+    jwk = JSON.parse(readFileSync(datei, "utf8")) as JsonWebKey;
+    if (jwk.kty !== "OKP" || jwk.crv !== "Ed25519" || typeof jwk.d !== "string" || typeof jwk.x !== "string") throw 0;
+    if (Buffer.from(jwk.x, "base64url").length !== 32) throw 0;
+    priv = await crypto.subtle.importKey("jwk", jwk, { name: "Ed25519" }, false, ["sign"]);
+  } catch {
+    throw new Error(`Schlüsseldatei ${datei} ist unbrauchbar. Prüfen oder löschen, dann entsteht eine neue Kennung`);
+  }
+  return { key: jwk.x as string, sign: async msg => b64u(await crypto.subtle.sign("Ed25519", priv, msg as BufferSource)) };
+}
+
+async function laden(stateDir: string): Promise<InboxSchluessel> {
+  const datei = join(stateDir, "inbox-key.json");
+  if (existsSync(datei)) return ausDatei(datei);
+  const paar = (await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"])) as CryptoKeyPair;
+  const jwk = await crypto.subtle.exportKey("jwk", paar.privateKey);
+  const tmp = datei + ".tmp-" + process.pid + "-" + Math.random().toString(36).slice(2, 8);
+  writeFileSync(tmp, JSON.stringify({ kty: jwk.kty, crv: jwk.crv, x: jwk.x, d: jwk.d }), { mode: 0o600 });
+  try {
+    linkSync(tmp, datei);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+    return ausDatei(datei);
+  } finally {
+    try { unlinkSync(tmp); } catch {}
+  }
+  return { key: jwk.x as string, sign: async msg => b64u(await crypto.subtle.sign("Ed25519", paar.privateKey, msg as BufferSource)) };
 }
 
 // Eine Einreichung senden. Jede Sendung bekommt frische Zeit und Signatur (der Dienst lehnt Wiederholungen mit 409 ab)
@@ -71,6 +91,7 @@ export async function sende(
       method: "POST",
       headers: { "content-type": "application/json", "x-inbox-key": k.key, "x-inbox-ts": ts, "x-inbox-sig": sig },
       body: rumpf,
+      redirect: "error",
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
   } catch (e) {
@@ -84,7 +105,8 @@ export async function sende(
     return { ok: false, status: 202, fehler: "Unerwartete Antwort der Inbox", nochmal: false };
   }
   const nochmal = r.status === 429 || r.status >= 500;
-  const text = typeof j.fehler === "string" && j.fehler ? j.fehler
+  const fremd = typeof j.fehler === "string" ? j.fehler.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 200) : "";
+  const text = fremd ? fremd
     : r.status === 403 ? "Die Inbox hat die Prüfung abgelehnt (Captcha oder gesperrt)"
     : "Die Inbox hat die Einreichung abgelehnt (" + r.status + ")";
   return { ok: false, status: r.status, fehler: text, nochmal };
