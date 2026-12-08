@@ -1,13 +1,12 @@
 // Fehler zu einem Chat melden: Beschreibung, ganzer Verlauf, Metadaten, Screenshots und Ansicht als Paket.
-// Ziel ist ein privates GitHub-Repo (HERDR_APP_CHAT_REPORT_REPO): ein Issue mit Überblick und ein Branch report/<id>
-// mit allen Dateien unter reports/<id>/, den ein Agent mit "git fetch" holt. Lokal liegt das Paket immer auch unter
-// <Zustandsordner>/reports/<id>/ (Rückfall ohne gh, und zum Nachsehen auf dem Server).
+// Eingereicht wird über den Einreichungsdienst (herdr-pocket-inbox, Client in inbox.ts): der legt daraus ein Issue und
+// einen Branch mit allen Dateien im privaten Repo an und antwortet nur mit einer Nummer. Lokal liegt das Paket immer
+// auch unter <Zustandsordner>/reports/<id>/ (vor dem Senden geschrieben, Rückfall und Quelle für "Erneut senden").
 // Geschwärzt werden nur Geheimnisse (Schlüssel, Tokens, Passwörter): Pfade, Namen und Adressen braucht, wer den Fehler behebt.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
-import { tmpdir } from "os";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { randomBytes } from "crypto";
-import type { Exec } from "./git.ts";
+import { sende, type InboxSchluessel } from "./inbox.ts";
 import type { FeedItem } from "./transcript.ts";
 import { redactSecrets } from "./bugreport.ts";
 
@@ -51,7 +50,7 @@ export function readShots(list: unknown): Shot[] {
     if (data.length > MAX_SHOT) throw new ChatReportError(400, "Ein Bild ist zu groß");
     const type = imageType(data);
     if (!type) throw new ChatReportError(400, "Nur PNG, JPEG oder WebP als Bild");
-    return { name: String(i + 1).padStart(2, "0") + "." + type, type, data };
+    return { name: String(i + 1) + "." + type, type, data };
   });
 }
 export function imageType(b: Uint8Array): "png" | "jpg" | "webp" | null {
@@ -159,70 +158,156 @@ export function chatTail(md: string, max: number): string {
   return "…\n" + (i >= 0 ? cut.slice(i + 1) : cut).trim();
 }
 
-export const branchOf = (id: string) => "report/" + id;
-export const dirOf = (id: string) => "reports/" + id;
-
-// Text des Issues: Beschreibung, Metadaten, Screenshots (aus dem Branch, nur für Leute mit Zugriff sichtbar), Weg zum Paket
-export function issueText(b: Bundle, repo: string): string {
-  const br = branchOf(b.id), dir = dirOf(b.id);
-  const shots = [...b.files.keys()].filter(p => p.startsWith("screenshots/"));
-  const raw = (p: string) => "https://github.com/" + repo + "/blob/" + br + "/" + dir + "/" + p + "?raw=true";
-  let s = b.summary + "\n" +
-    (shots.length ? "## Screenshots\n\n" + shots.map(p => "![" + p + "](" + raw(p) + ")").join("\n") + "\n\n" : "") +
-    "## Paket\n\n[Alle Dateien](https://github.com/" + repo + "/tree/" + br + "/" + dir + ") im Branch `" + br + "`:\n\n" +
-    "```\ngit fetch https://github.com/" + repo + " " + br + " && git checkout FETCH_HEAD -- " + dir + "\n```\n\n" +
-    [...b.files.entries()].map(([p, d]) => "- `" + p + "` (" + size(d.length) + ")").join("\n") + "\n\n_Gemeldet aus der App, Bericht " + b.id + "._\n";
-  // GitHub nimmt höchstens 65536 Zeichen: zuerst die Verlaufsvorschau kürzen
-  if (s.length > 60_000) s = s.replace(/<details><summary>Letzte Einträge im Verlauf<\/summary>[\s\S]*?<\/details>\n/, "");
-  return s.slice(0, 60_000);
-}
 export const size = (n: number) => n < 1024 ? n + " B" : n < 1024 * 1024 ? (n / 1024).toFixed(1) + " KB" : (n / 1024 / 1024).toFixed(1) + " MB";
 
+// Lokale Kopie: alle Dateien des Pakets, dazu .einreichung.json mit Titel, Schwere, Zusammenfassung und später der
+// Nummer der Inbox (wird nicht mitgesendet, dient nur "Erneut senden")
+const EINREICHUNG = ".einreichung.json";
 export function saveLocal(stateDir: string, b: Bundle): string {
   const dir = join(stateDir, "reports", b.id);
   for (const [p, d] of b.files) { const f = join(dir, p); mkdirSync(dirname(f), { recursive: true, mode: 0o700 }); writeFileSync(f, d, { mode: 0o600 }); }
+  writeFileSync(join(dir, EINREICHUNG), JSON.stringify({ id: b.id, title: b.title, severity: b.severity, summary: b.summary }), { mode: 0o600 });
   return dir;
 }
 
-// Paket als Branch ins Repo, über die Git-Daten-API (gh api): Blobs, Baum auf dem Standard-Branch, Commit, Ref
-export async function pushBundle(exec: Exec, gh: string, repo: string, b: Bundle): Promise<string> {
-  const tmp = mkdtempSync(join(tmpdir(), "herdr-report-"));
-  let n = 0;
-  const api = async (path: string, body?: unknown): Promise<any> => {
-    const args = [gh, "api", "repos/" + repo + "/" + path];
-    if (body !== undefined) { const f = join(tmp, "b" + n++ + ".json"); writeFileSync(f, JSON.stringify(body), { mode: 0o600 }); args.push("-X", "POST", "--input", f); }
-    const r = await exec(args, { timeoutMs: 120_000 });
-    if (r.code !== 0) throw new ChatReportError(502, "GitHub hat das Paket nicht angenommen: " + (r.err || r.out).trim().slice(0, 300));
-    try { return JSON.parse(r.out); } catch { throw new ChatReportError(502, "Unerwartete Antwort von GitHub"); }
-  };
-  try {
-    const info = await exec([gh, "api", "repos/" + repo, "--jq", ".default_branch"], { timeoutMs: 30_000 });
-    if (info.code !== 0) throw new ChatReportError(502, "Repo für Fehlerberichte nicht erreichbar: " + (info.err || info.out).trim().slice(0, 200));
-    const base = await api("git/ref/heads/" + (info.out.trim() || "main"));
-    const parent = base.object.sha;
-    const commit0 = await api("git/commits/" + parent);
-    const tree: any[] = [];
-    for (const [p, d] of b.files) {
-      const blob = await api("git/blobs", { content: Buffer.from(d).toString("base64"), encoding: "base64" });
-      tree.push({ path: dirOf(b.id) + "/" + p, mode: "100644", type: "blob", sha: blob.sha });
+const REPORT_ID = /^\d{4}-\d{2}-\d{2}-[0-9a-f]{6}$/;
+const readJsonFile = (f: string): any => { try { return JSON.parse(readFileSync(f, "utf8")); } catch { return null; } };
+
+// Lokal liegendes Paket wieder einlesen (für "Erneut senden", auch nach Neustart). Nur echte Berichtsnummern, nur
+// normale Dateien direkt im Ordner und unter screenshots/.
+export function ladeLocal(stateDir: string, id: string): { b: Bundle; local: string; nummer?: string } | null {
+  if (!REPORT_ID.test(id)) return null;
+  const dir = join(stateDir, "reports", id);
+  if (!existsSync(dir) || !lstatSync(dir).isDirectory()) return null;
+  const files = new Map<string, Uint8Array>();
+  const lies = (rel: string) => {
+    for (const n of readdirSync(join(dir, rel)).sort()) {
+      if (n.startsWith(".") || files.size >= 32) continue;
+      const p = rel ? rel + "/" + n : n, st = lstatSync(join(dir, p));
+      if (st.isFile()) files.set(p, new Uint8Array(readFileSync(join(dir, p))));
+      else if (!rel && n === "screenshots" && st.isDirectory()) lies("screenshots");
     }
-    const t = await api("git/trees", { base_tree: commit0.tree.sha, tree });
-    const c = await api("git/commits", { message: "Fehlerbericht " + b.id + ": " + b.title, tree: t.sha, parents: [parent] });
-    await api("git/refs", { ref: "refs/heads/" + branchOf(b.id), sha: c.sha });
-    return c.sha;
-  } finally { rmSync(tmp, { recursive: true, force: true }); }
+  };
+  lies("");
+  const e = readJsonFile(join(dir, EINREICHUNG)) || {}, meta = e.title ? {} : readJsonFile(join(dir, "meta.json")) || {};
+  const title = String(e.title || meta.title || "Fehlerbericht " + id);
+  const b: Bundle = { id, title, severity: severityOf(e.severity || meta.severity), files, summary: typeof e.summary === "string" ? e.summary : "" };
+  return { b, local: dir, ...(typeof e.nummer === "string" && e.nummer ? { nummer: e.nummer } : {}) };
+}
+function merkeNummer(dir: string, b: Bundle, nummer: string) {
+  const e = readJsonFile(join(dir, EINREICHUNG)) || { id: b.id, title: b.title, severity: b.severity, summary: b.summary };
+  try { writeFileSync(join(dir, EINREICHUNG), JSON.stringify({ ...e, nummer }), { mode: 0o600 }); } catch (x) { console.error("Fehlerbericht: Nummer nicht gespeichert:", (x as Error).message); }
 }
 
-export async function createIssue(exec: Exec, gh: string, repo: string, b: Bundle): Promise<string> {
-  const tmp = mkdtempSync(join(tmpdir(), "herdr-report-"));
-  try {
-    const f = join(tmp, "body.md"); writeFileSync(f, issueText(b, repo), { mode: 0o600 });
-    const args = [gh, "issue", "create", "-R", repo, "--title", b.title, "--body-file", f];
-    let r = await exec([...args, "--label", "bug"], { timeoutMs: 60_000 });
-    if (r.code !== 0 && /label/i.test(r.err + r.out)) r = await exec(args, { timeoutMs: 60_000 });
-    if (r.code !== 0) throw new ChatReportError(502, "GitHub hat die Meldung nicht angenommen: " + (r.err || r.out).trim().slice(0, 300));
-    return (r.out.match(/https:\/\/github\.com\/\S+\/issues\/\d+/) || [r.out.trim()])[0];
-  } finally { rmSync(tmp, { recursive: true, force: true }); }
+// ---------- Inhalt für die Inbox (Art chat) ----------
+// Muss die Prüfung des Dienstes bestehen (herdr-pocket-inbox, src/module/chat.ts): nur diese Pfade, je Datei eine
+// Grenze, nichts Leeres, Rumpf höchstens 64 MiB. Was zu groß ist, wird gekürzt (Text: das Ende bleibt) oder
+// weggelassen; vollständig bleibt es in der lokalen Kopie.
+export type ChatInhalt = { titel: string; schwere: Severity; zusammenfassung: string; dateien: { pfad: string; b64: string }[] };
+const INBOX_FEST = new Set(["README.md", "chat.md", "feed.json", "meta.json", "diagnose.txt", "client-fehler.txt", "ansicht.html"]);
+const INBOX_ROH = new Set(["transkript.jsonl", "transkript.txt"]);
+const INBOX_BILD = /^screenshots\/[1-6]\.(png|jpg|webp)$/;
+const MiB = 1024 * 1024;
+const MAX_GESAMT = 60 * MiB;   // base64 aller Dateien samt Zusammenfassung, mit Luft zu den 64 MiB des Dienstes
+const GEKUERZT = enc.encode("[… Anfang gekürzt, vollständig in der lokalen Kopie auf dem Server]\n");
+
+const grenze = (p: string) => INBOX_BILD.test(p) ? 5 * MiB : p === "ansicht.html" ? 4 * MiB : INBOX_ROH.has(p) ? 8 * MiB : 4 * MiB;
+// Pfad im Paket zu Pfad für die Inbox; ältere Pakete hatten andere Namen für Rohverlauf und Bilder
+function inboxPfad(p: string): string | null {
+  if (p === "codex-sitzung.jsonl" || p === "gemini-sitzung.jsonl") return "transkript.jsonl";
+  const alt = /^screenshots\/0([1-6])\.(png|jpg|webp)$/.exec(p);
+  if (alt) return "screenshots/" + alt[1] + "." + alt[2];
+  return INBOX_FEST.has(p) || INBOX_ROH.has(p) || INBOX_BILD.test(p) ? p : null;
+}
+// Text auf max Bytes: das Ende behalten, an einer Zeilengrenze beginnen, Hinweis davor
+function textEnde(d: Uint8Array, max: number): Uint8Array {
+  let start = d.length - (max - GEKUERZT.length);
+  const nl = d.indexOf(10, start);
+  if (nl >= 0 && nl - start < 64 * 1024) start = nl + 1;
+  while (start < d.length && (d[start] & 0xc0) === 0x80) start++;
+  const out = new Uint8Array(GEKUERZT.length + d.length - start);
+  out.set(GEKUERZT); out.set(d.subarray(start), GEKUERZT.length);
+  return out;
+}
+// feed.json: ältere Einträge weglassen, bis es passt
+function feedPassend(d: Uint8Array, max: number): Uint8Array | null {
+  let list: unknown[];
+  try { list = JSON.parse(new TextDecoder().decode(d)); } catch { return null; }
+  if (!Array.isArray(list)) return null;
+  let keep = Math.floor(list.length * Math.min(1, max / d.length) * 0.95);
+  for (let i = 0; i < 40 && keep > 0; i++) {
+    const out = enc.encode(JSON.stringify(list.slice(-keep), null, 1));
+    if (out.length <= max) return out;
+    keep = Math.floor(keep * 0.9);
+  }
+  return null;
+}
+function passend(p: string, d: Uint8Array): Uint8Array | null {
+  if (!d.length) return null;
+  const max = grenze(p);
+  if (d.length <= max) return d;
+  if (p === "feed.json") return feedPassend(d, max);
+  if (p.endsWith(".md") || p.endsWith(".txt") || p.endsWith(".jsonl")) return textEnde(d, max);
+  return null;   // Bilder, Ansicht, meta.json lassen sich nicht sinnvoll kürzen
+}
+const b64Laenge = (n: number) => Math.ceil(n / 3) * 4;
+
+export function inhaltAus(b: Bundle): ChatInhalt {
+  const titel0 = b.title.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 200);
+  const titel = titel0.length >= 4 ? titel0 : "Fehlerbericht " + b.id;
+  const dateien = new Map<string, Uint8Array>();
+  for (const [p0, d0] of b.files) {
+    const p = inboxPfad(p0);
+    if (!p || dateien.has(p) || (INBOX_ROH.has(p) && [...dateien.keys()].some(k => INBOX_ROH.has(k)))) continue;
+    if (INBOX_BILD.test(p) && imageType(d0) !== p.slice(p.lastIndexOf(".") + 1)) continue;
+    const d = passend(p, d0);
+    if (d) dateien.set(p, d);
+  }
+  const zusammenfassung = b.summary.slice(0, 60_000);
+  // Gesamtgröße: zuerst das Entbehrlichste weglassen
+  const gesamt = () => zusammenfassung.length + [...dateien.values()].reduce((n, d) => n + b64Laenge(d.length), 0);
+  const reihenfolge = ["ansicht.html", "transkript.jsonl", "transkript.txt", "feed.json", "chat.md", ...[6, 5, 4, 3, 2, 1].flatMap(n => ["png", "jpg", "webp"].map(t => "screenshots/" + n + "." + t))];
+  for (const p of reihenfolge) { if (gesamt() <= MAX_GESAMT) break; dateien.delete(p); }
+  // Nach Pfad sortiert: aus dem Speicher und von der Platte entsteht derselbe Inhalt
+  return { titel, schwere: b.severity, zusammenfassung, dateien: [...dateien].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([pfad, d]) => ({ pfad, b64: Buffer.from(d).toString("base64") })) };
+}
+
+// ---------- Einreichen ----------
+export type EinreichenDeps = {
+  fetch: typeof fetch; inbox: string; stateDir: string;   // inbox: Origin des Dienstes, "" = aus
+  schluessel: () => Promise<InboxSchluessel>;
+  inst: () => { version: string; name?: string };          // nie kontakt: der Chat-Bericht fragt nicht danach
+  warte?: (ms: number) => Promise<void>;
+};
+export type ChatAntwort = { id: string; local: string; nummer: string }
+  | { id: string; local: string; gesendet: false; fehler: string; captcha?: true; aus?: true };
+
+// Paket an die Inbox. Das Turnstile-Token gilt nur einmal: die Oberfläche holt nach jedem Versuch ein neues.
+// Nur wenn die Inbox gar nicht erreichbar war (schnell, kein Zeitablauf), gleich noch einmal mit demselben Token.
+export async function einreichen(d: EinreichenDeps, b: Bundle, local: string, turnstile: string): Promise<ChatAntwort> {
+  const nicht = (fehler: string, mehr: { captcha?: true; aus?: true } = {}): ChatAntwort => ({ id: b.id, local, gesendet: false, fehler, ...mehr });
+  if (!d.inbox) return nicht("Einreichen ist abgeschaltet", { aus: true });
+  if (!turnstile) return nicht("Bitte erst die Prüfung lösen", { captcha: true });
+  let k: InboxSchluessel;
+  try { k = await d.schluessel(); } catch (e) { return nicht((e as Error).message || String(e)); }
+  const inhalt = inhaltAus(b), inst = d.inst();
+  const t0 = Date.now();
+  let r = await sende(d.fetch, d.inbox, k, "chat", turnstile, inst, inhalt);
+  if (!r.ok && r.status === 0 && Date.now() - t0 < 10_000) {
+    await (d.warte ?? (ms => new Promise(res => setTimeout(res, ms))))(2000);
+    r = await sende(d.fetch, d.inbox, k, "chat", turnstile, inst, inhalt);
+  }
+  if (r.ok) { merkeNummer(local, b, r.nummer); return { id: b.id, local, nummer: r.nummer }; }
+  console.error("Fehlerbericht " + b.id + " nicht eingereicht: " + r.status + " " + r.fehler);
+  return nicht(r.fehler, r.status === 403 ? { captcha: true } : {});
+}
+
+// "Erneut senden": das lokal liegende Paket; schon eingereicht heißt nur die Nummer nennen. null = nicht gefunden.
+export async function nochmalEinreichen(d: EinreichenDeps, id: string, turnstile: string): Promise<ChatAntwort | null> {
+  const l = ladeLocal(d.stateDir, id);
+  if (!l) return null;
+  if (l.nummer) return { id, local: l.local, nummer: l.nummer };
+  return einreichen(d, l.b, l.local, turnstile);
 }
 
 // Vorbereitete Pakete zwischen Vorschau und Absenden: gesendet wird genau, was die Vorschau gezeigt hat

@@ -111,3 +111,12 @@ export async function sende(
     : "Die Inbox hat die Einreichung abgelehnt (" + r.status + ")";
   return { ok: false, status: r.status, fehler: text, nochmal };
 }
+
+// Version für inst.version: der Dienst nimmt nur Semver (v1.2.3, auch mit -… oder +…). Läuft kein Release (Entwicklung,
+// PR-Test), steht 0.0.0 mit dem Commit dahinter.
+const SEMVER = /^v?\d+\.\d+\.\d+([-+][\w.]+)?$/;
+export function instVersion(release: string | null | undefined, commit: string): string {
+  if (release && release.length <= 40 && SEMVER.test(release)) return release;
+  const c = /^[0-9a-f]{7,}/i.exec(commit || "");
+  return "0.0.0+" + (c ? c[0].slice(0, 7).toLowerCase() : "unbekannt");
+}

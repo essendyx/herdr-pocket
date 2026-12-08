@@ -23,7 +23,6 @@ All settings are environment variables. The setup wizard writes them to `~/.conf
 | `HERDR_APP_AI_KEY` | | Optional. API key for your own AI provider, instead of entering it in the app |
 | `HERDR_APP_SMTP_PASS` | | Optional. SMTP password, instead of entering it in the app |
 | `HERDR_APP_REPORT_REPO` | `essendyx/herdr-pocket` | GitHub repository that bug reports from the app go to |
-| `HERDR_APP_CHAT_REPORT_REPO` | `essendyx/herdr-pocket-reports` | Private GitHub repository for "Report a bug in this chat": issue plus a branch `report/<id>` with history, metadata and screenshots. Empty, or no write access for the signed-in `gh` account: the report stays on the server under `reports/` in the state folder |
 | `HERDR_APP_INBOX_URL` | `https://inbox.dennis-buerger.de` | Address of the submission service that receives bug reports, ideas and chat reports. Origin only (`https`, no path; `http` only for `localhost`). Empty = off. The app signs each submission with its own key (`inbox-key.json` in `$HERDR_APP_STATE`, `600`) and sends it from the server; the check page `/pruefen` of the service is embedded as a frame, so its origin is added to `frame-src` (not `connect-src`) |
 | `CDP_PORT` | `9222` | Port of the agent browser's DevTools endpoint on 127.0.0.1 |
 | `HERDR_APP_BROWSER_UPSTREAM` | | Optional. Address of a [Selkies](https://github.com/selkies-project/selkies) web UI showing the browser your agents drive, e.g. `http://127.0.0.1:7684`. Adds a **Browser** tab, see [Agent browser](install.md#agent-browser-optional) |

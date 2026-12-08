@@ -30,7 +30,7 @@ import { imagePath, imageName } from "./images.ts";
 import { MAX_UPLOAD, saveUpload, uploadPath } from "./uploads.ts";
 import { cleanOld, usage as storageUsage } from "./cleanup.ts";
 import { JobStore, JobError, sendTelegram, runMessage, optimizePrompt, askText, type Spawn } from "./jobs.ts";
-import { buildBundle, ChatReportError, createIssue, issueText, OPTIMIZE_REPORT_SYSTEM, optimizeInput, parseOptimized, Pending, pushBundle, readErrors, readShots, cleanView, saveLocal, severityOf, branchOf, size as fmtSize, type AgentMeta, type Bundle } from "./chatreport.ts";
+import { buildBundle, ChatReportError, einreichen, nochmalEinreichen, OPTIMIZE_REPORT_SYSTEM, optimizeInput, parseOptimized, Pending, readErrors, readShots, cleanView, saveLocal, severityOf, size as fmtSize, type AgentMeta, type Bundle, type EinreichenDeps } from "./chatreport.ts";
 import { matchRoute } from "./route.ts";
 import { json, fail } from "./http.ts";
 import { gitRoutes } from "./routes/git.ts";
@@ -63,7 +63,7 @@ import { addWorktree, dropWorktree, copyIncluded, checkSaved, removeWorktree, fo
 import { ownerOf, mainOf, usedDirs, markFree, sweep, prune, costsByMain, type WtEntry } from "./wtstore.ts";
 import { handoffCommand } from "./handoff.ts";
 import { GitError, SAFE, hardened, type Exec } from "./git.ts";
-import { inboxOrigin } from "./inbox.ts";
+import { inboxOrigin, instVersion, schluessel } from "./inbox.ts";
 import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
 import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, proxyPreview, previewBlocked, upstreamOf, type Preview } from "./preview.ts";
 import { activitySince, commitsSince, briefSince, summarize, summaryKey, cachedSummary, mapLimit, type BriefItem, type BriefSource } from "./brief.ts";
@@ -180,17 +180,16 @@ async function reportRepo(): Promise<string> {
   const r = await exec(["git", "-C", APP_ROOT, "remote", "get-url", "origin"], { timeoutMs: 5000 });
   return (r.code === 0 && githubRepo(r.out)) || REPORT_REPO;
 }
-// Fehler zu einem Chat (chatreport.ts): privates Repo für Berichte mit ganzem Verlauf, nie das öffentliche App-Repo
-const CHAT_REPORT_REPO = process.env.HERDR_APP_CHAT_REPORT_REPO ?? "essendyx/herdr-pocket-reports";
+// Fehler zu einem Chat (chatreport.ts): über den Einreichungsdienst (INBOX_ORIGIN), lokal liegt immer eine Kopie
 const chatReports = new Pending();
-// Darf das angemeldete GitHub-Konto in das Repo schreiben? Sonst bleibt der Bericht nur auf dem Server
-async function chatReportWay(): Promise<{ via: "gh" | "local"; why?: string; gh?: string }> {
-  if (!CHAT_REPORT_REPO) return { via: "local", why: "kein Repo für Fehlerberichte eingestellt" };
-  const gh = FEATURES.gh ? whichTool("gh") : null;
-  const why = await ghReady(exec, gh);
-  if (why) return { via: "local", why };
-  const r = await exec([gh!, "api", "repos/" + CHAT_REPORT_REPO, "--jq", ".permissions.push"], { timeoutMs: 20_000 });
-  return r.code === 0 && r.out.trim() === "true" ? { via: "gh", gh: gh! } : { via: "local", why: "kein Schreibzugriff auf " + CHAT_REPORT_REPO };
+// Wer einreicht: Version wie im Update-Bereich (Release-Tag), Name der Installation, falls eingestellt. Nie ein Kontakt.
+function inboxDeps(): EinreichenDeps {
+  return { fetch, inbox: INBOX_ORIGIN, stateDir: STATE_DIR, schluessel: () => schluessel(STATE_DIR),
+    inst: () => {
+      const commit = DOCKER === "image" ? process.env.HERDR_POCKET_COMMIT || "" : update?.current || "";
+      const name = String(settings.name || "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, "").trim().slice(0, 80);
+      return { version: instVersion(update?.version, commit), ...(name ? { name } : {}) };
+    } };
 }
 // Was zum Agent gehört: Metadaten mit Git-Stand, ganzer Verlauf, Rohverlauf der Sitzung
 async function chatReportData(a: Agent) {
@@ -205,7 +204,8 @@ async function chatReportData(a: Agent) {
   let raw: { name: string; text: string } | undefined;
   try {
     const path = a.sessionId ? (a.kind === "claude" ? transcriptPath(a.cwd, a.sessionId) : a.kind === "codex" ? codexPath(a.sessionId) : a.kind === "gemini" ? geminiPath(a.sessionId) : null) : null;
-    if (path) raw = { name: a.kind === "codex" ? "codex-sitzung.jsonl" : a.kind === "gemini" ? "gemini-sitzung.jsonl" : "transkript.jsonl", text: await readTail(path) };
+    // Immer transkript.jsonl, den Namen erwartet die Inbox; welcher Agent, steht in meta.json
+    if (path) raw = { name: "transkript.jsonl", text: await readTail(path) };
   } catch {}
   return { meta, feed, truncated: feed.length > 0 && feed[0].t !== "user" && feed[0].t !== "bash", raw };
 }
@@ -696,7 +696,7 @@ async function stateJson() {
   // Schläfer im Worktree wie laufende Agents dem Hauptprojekt zuordnen; blockierte Worktrees zeigt die App mit Grund
   const sleepers = sleeping.map(x => { const e = ownerOf(wts, canon(x.cwd)); return { ...x, pinned: pins.includes(x.sessionId), ...(e ? { proj: e.main, project: basename(e.main), branch: e.branch } : {}) }; });
   const worktrees = wts.filter(e => e.blocked && !e.removedAt).map(e => ({ name: e.name, main: e.main, branch: e.branch, blocked: e.blocked! }));
-  return { ...s, agents, sleeping: sleepers, worktrees, browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: usageView(readJson("usage.json", null)), usageCodex: (FEATURES.kinds || []).includes("codex") ? codexUsage() : null };
+  return { ...s, agents, sleeping: sleepers, worktrees, browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: usageView(readJson("usage.json", null)), usageCodex: (FEATURES.kinds || []).includes("codex") ? codexUsage() : null };
 }
 
 // WebSocket-Verteilung
@@ -1472,30 +1472,27 @@ async function route(req: Request, url: URL): Promise<Response> {
         diag: await diagnostics(String(req.headers.get("user-agent") || "")), client: typeof b.client === "object" && b.client ? b.client : {}, errors: readErrors(b.errors),
         shots: readShots(b.shots), view: cleanView(b.view) });
       chatReports.put(bundle);
-      const way = await chatReportWay();
-      return json({ id: bundle.id, title: bundle.title, repo: CHAT_REPORT_REPO, via: way.via, why: way.why, body: issueText(bundle, CHAT_REPORT_REPO || "<repo>"),
+      return json({ id: bundle.id, title: bundle.title, body: bundle.summary, inbox: !!INBOX_ORIGIN,
         files: [...bundle.files.entries()].map(([path, v]) => ({ path, size: fmtSize(v.length) })) });
     } catch (e: any) {
       if (e instanceof ChatReportError || e instanceof JobError) return fail(e.status, e.message);
       return fail(502, e?.message || String(e));
     }
   }
+  // Absenden: Rumpf { id, turnstile }. Erst lokal speichern, dann an die Inbox. Antwort { id, local, nummer } oder
+  // { id, local, gesendet: false, fehler, captcha?, aus? }; das Paket bleibt dann lokal für "Erneut senden".
   if (req.method === "POST" && p === "/api/report/chat") {
     const b = await body();
     const bundle: Bundle | null = chatReports.take(String(b.id || ""));
     if (!bundle) return fail(409, "Die Vorschau ist abgelaufen, bitte neu laden");
     const local = saveLocal(STATE_DIR, bundle);
-    const way = await chatReportWay();
-    if (way.via !== "gh") return json({ id: bundle.id, local, via: "local", why: way.why });
-    try {
-      await pushBundle(exec, way.gh!, CHAT_REPORT_REPO, bundle);
-      const url = await createIssue(exec, way.gh!, CHAT_REPORT_REPO, bundle);
-      return json({ id: bundle.id, local, via: "gh", url, branch: branchOf(bundle.id) });
-    } catch (e: any) {
-      console.error("Fehlerbericht:", e?.message || e);
-      // Paket liegt schon lokal: den Nutzer nicht mit leeren Händen lassen
-      return json({ id: bundle.id, local, via: "local", why: e?.message || String(e) });
-    }
+    return json(await einreichen(inboxDeps(), bundle, local, String(b.turnstile || "")));
+  }
+  // Erneut senden: Rumpf { id, turnstile }, liest das Paket aus <state>/reports/<id>/
+  if (req.method === "POST" && p === "/api/report/chat/retry") {
+    const b = await body();
+    const r = await nochmalEinreichen(inboxDeps(), String(b.id || ""), String(b.turnstile || ""));
+    return r ? json(r) : fail(404, "Bericht nicht gefunden");
   }
   if (req.method === "POST" && p === "/api/update/check") { await runUpdateCheck(); return json(updateView()); }
   // App wieder im Vordergrund: kurz nachsehen (höchstens alle 30 s), das Ergebnis kommt über den WebSocket
