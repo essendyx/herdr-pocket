@@ -119,7 +119,6 @@ function metaRows(r: ReportInput): [string, string][] {
 export function buildBundle(r: ReportInput, id = newId()): Bundle {
   const title = redactSecrets(r.title.trim()).slice(0, 200);
   if (title.length < 4 || titelSauber(title).length < 4) throw new ChatReportError(400, "Bitte einen kurzen Titel angeben");
-  if (r.text.trim().length < 10) throw new ChatReportError(400, "Bitte beschreiben, was passiert ist");
   if (r.text.length > 20_000) throw new ChatReportError(400, "Die Beschreibung ist zu lang");
   const text = redactSecrets(r.text.trim());
   const who = kindName(r.agent.kind);
