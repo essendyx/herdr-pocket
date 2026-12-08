@@ -151,13 +151,13 @@ test("Einreichen: Prüfung abgelehnt, ohne Token, Inbox aus, Inbox nicht erreich
   const p = prepare({ title: "Geht nicht", text: "Beschreibung hier" }, ctx, true);
   const { f, rumpfe } = fakeInbox([[403, { fehler: "Prüfung fehlgeschlagen" }], [429, { fehler: "Zu viele Einreichungen", nach: 60 }]]);
   const deps = { fetch: f, inbox: "https://inbox.example.org", schluessel: async () => schl, inst: () => ({ version: "v1.2.3" }) };
-  expect(await meldungEinreichen(deps, p, "tok")).toEqual({ gesendet: false, fehler: "Prüfung fehlgeschlagen", captcha: true });
-  expect(await meldungEinreichen(deps, p, "tok")).toEqual({ gesendet: false, fehler: "Zu viele Einreichungen" });
+  expect(await meldungEinreichen(deps, p, "tok")).toEqual({ gesendet: false, fehler: "Die Prüfung ist abgelaufen oder fehlgeschlagen. Bitte neu bestätigen.", captcha: true });
+  expect(await meldungEinreichen(deps, p, "tok")).toEqual({ gesendet: false, fehler: "Zu viele Einreichungen, bitte in {n} Minuten erneut versuchen.", werte: { n: "1" } });
   expect(await meldungEinreichen(deps, p, "")).toEqual({ gesendet: false, fehler: "Bitte erst die Prüfung lösen", captcha: true });
   expect(await meldungEinreichen({ ...deps, inbox: "" }, p, "tok")).toEqual({ gesendet: false, fehler: "Einreichen ist abgeschaltet", aus: true });
   expect(rumpfe).toHaveLength(2);
   const weg = { ...deps, fetch: (async () => { throw new TypeError("fetch failed"); }) as any };
-  expect(await meldungEinreichen(weg, p, "tok")).toEqual({ gesendet: false, fehler: "Die Inbox ist nicht erreichbar" });
+  expect(await meldungEinreichen(weg, p, "tok")).toEqual({ gesendet: false, fehler: "Dienst gerade nicht erreichbar, bitte später erneut senden." });
 });
 
 test("main.ts: Vorschau schwärzt mit Hosts und Projektnamen, Absenden nimmt den versiegelten Text, kein GitHub-Weg mehr", async () => {

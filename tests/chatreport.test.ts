@@ -172,6 +172,33 @@ test("Inhalt für die Inbox: zu große Dateien werden gekürzt oder weggelassen 
   const feed = JSON.parse(Buffer.from(i.dateien.find(f => f.pfad === "feed.json")!.b64, "base64").toString());
   expect(feed.at(-1).v).toStartWith("49999 ");   // das Ende des Verlaufs bleibt
   expect(i.zusammenfassung.length).toBeLessThanOrEqual(60_000);
+  // Gesamtbudget 20 MiB (base64): der Rohverlauf wird gekürzt statt ganz weggelassen
+  const summe = i.zusammenfassung.length + i.dateien.reduce((n, f) => n + f.b64.length, 0);
+  expect(summe).toBeLessThanOrEqual(20 * MiB);
+  expect(Buffer.from(i.dateien.find(f => f.pfad === "transkript.jsonl")!.b64, "base64").length).toBeLessThan(8 * MiB);
+  const marks = Object.fromEntries(dateiListe({ id: "2026-12-08-cccccc", title: "Groß", severity: "mid", files, summary: "z".repeat(70_000) }).map(x => [x.path, x.mark ?? ""]));
+  expect(marks).toEqual({ "README.md": "", "chat.md": "gekürzt", "transkript.jsonl": "gekürzt", "ansicht.html": "nur lokal", "feed.json": "gekürzt" });
+});
+
+test("Inhalt für die Inbox: höchstens 20 MiB, was nicht mehr passt, bleibt lokal und ist so markiert", () => {
+  const big = (n: number) => new TextEncoder().encode(("x".repeat(99) + "\n").repeat(Math.ceil(n / 100)));
+  const png = (n: number) => { const d = new Uint8Array(n); d.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]); return d; };
+  const files = new Map<string, Uint8Array>([["README.md", big(100)], ["chat.md", big(3 * MiB)], ["transkript.jsonl", big(7 * MiB)], ["ansicht.html", big(3 * MiB)],
+    ["screenshots/1.png", png(4 * MiB)], ["screenshots/2.png", png(4 * MiB)], ["screenshots/3.png", png(4 * MiB)]]);
+  const b = { id: "2026-12-08-dddddd", title: "Sehr groß", severity: "mid" as const, files, summary: "s" };
+  const i = inhaltAus(b);
+  const summe = i.zusammenfassung.length + i.dateien.reduce((n, f) => n + f.b64.length, 0);
+  expect(summe).toBeLessThanOrEqual(20 * MiB);
+  expect(pruefeWieInbox(i)).toBeNull();
+  const marks = Object.fromEntries(dateiListe(b).map(x => [x.path, x.mark ?? ""]));
+  const gesendet = new Set(i.dateien.map(f => f.pfad));
+  // Markierung passt genau zum gesendeten Inhalt
+  for (const [p, d] of files) {
+    if (!gesendet.has(p)) expect(marks[p]).toBe("nur lokal");
+    else expect(marks[p]).toBe(Buffer.from(i.dateien.find(f => f.pfad === p)!.b64, "base64").length === d.length ? "" : "gekürzt");
+  }
+  expect(marks["ansicht.html"]).toBe("nur lokal");
+  expect(gesendet.has("screenshots/1.png")).toBe(true);
 });
 
 test("Version für die Inbox: Release-Tag, sonst 0.0.0 mit Commit", () => {
@@ -224,7 +251,7 @@ test("Einreichen: Captcha abgelaufen (403) meldet captcha, Paket bleibt lokal, m
   const d = deps(f), b = bundle("2026-12-08-222222");
   const local = saveLocal(d.stateDir, b);
   const r = await einreichen(d, b, local, "alt");
-  expect(r).toEqual({ id: b.id, local, gesendet: false, fehler: "Prüfung fehlgeschlagen", captcha: true });
+  expect(r).toEqual({ id: b.id, local, gesendet: false, fehler: "Die Prüfung ist abgelaufen oder fehlgeschlagen. Bitte neu bestätigen.", captcha: true });
   const r2 = await nochmalEinreichen(d, b.id, "neu");
   expect(r2).toEqual({ id: b.id, local, nummer: "2026-12-08-abcdef" });
   expect(rumpfe[1].turnstile).toBe("neu");
@@ -236,7 +263,7 @@ test("Einreichen: Inbox nicht erreichbar, kein Wiederholversuch mit demselben To
   const d = deps(f), b = bundle("2026-12-08-333333");
   const local = saveLocal(d.stateDir, b);
   const r = await einreichen(d, b, local, "t1");
-  expect(r).toEqual({ id: b.id, local, gesendet: false, fehler: "Die Inbox ist nicht erreichbar" });
+  expect(r).toEqual({ id: b.id, local, gesendet: false, fehler: "Dienst gerade nicht erreichbar, bitte später erneut senden." });
   expect(rumpfe).toHaveLength(1);
   const r2 = await nochmalEinreichen(d, b.id, "t2");
   expect(r2).toEqual({ id: b.id, local, nummer: "2026-12-08-0f0f0f" });

@@ -222,7 +222,7 @@
       if (report !== me) return;
       report.busy = false; report.tries++;
       if (r.nummer) { report.done = r.nummer; if (reportOpen()) paintReport(); return; }
-      report.status = (r.captcha ? T("Captcha neu lösen, dann erneut senden.") : T("Nicht gesendet.")) + (r.fehler ? " " + T(r.fehler) : "");
+      report.status = H.sendeFehler(r, T("Nicht gesendet."));
     } catch (e) {
       if (report !== me) return;
       report.busy = false;

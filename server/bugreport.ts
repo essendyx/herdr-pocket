@@ -105,12 +105,12 @@ export type MeldungDeps = {
   schluessel: () => Promise<InboxSchluessel>;
   inst: () => { version: string; name?: string };
 };
-export type MeldungAntwort = { nummer: string } | { gesendet: false; fehler: string; captcha?: true; aus?: true };
+export type MeldungAntwort = { nummer: string } | { gesendet: false; fehler: string; werte?: Record<string, string>; captcha?: true; aus?: true };
 
 // An die Inbox, Art "meldung" bzw. "idee". Das Turnstile-Token gilt nur einmal: kein Wiederholversuch hier, die
 // Oberfläche holt nach jedem Versuch eine neue Prüfung. Kontakt nur, wenn der Nutzer einen angegeben hat.
 export async function meldungEinreichen(d: MeldungDeps, p: Prepared, turnstile: string): Promise<MeldungAntwort> {
-  const nicht = (fehler: string, mehr: { captcha?: true; aus?: true } = {}): MeldungAntwort => ({ gesendet: false, fehler, ...mehr });
+  const nicht = (fehler: string, mehr: { captcha?: true; aus?: true; werte?: Record<string, string> } = {}): MeldungAntwort => ({ gesendet: false, fehler, ...mehr });
   if (!d.inbox) return nicht("Einreichen ist abgeschaltet", { aus: true });
   if (!turnstile) return nicht("Bitte erst die Prüfung lösen", { captcha: true });
   let k: InboxSchluessel;
@@ -119,5 +119,5 @@ export async function meldungEinreichen(d: MeldungDeps, p: Prepared, turnstile: 
   const r = await sende(d.fetch, d.inbox, k, p.kind === "idea" ? "idee" : "meldung", turnstile, inst, inhaltVon(p));
   if (r.ok) return { nummer: r.nummer };
   console.error((p.kind === "idea" ? "Idee" : "Meldung") + " nicht eingereicht: " + r.status + " " + r.fehler);
-  return nicht(r.fehler, r.status === 403 ? { captcha: true } : {});
+  return nicht(r.fehler, { ...(r.werte ? { werte: r.werte } : {}), ...(r.captcha ? { captcha: true as const } : {}) });
 }

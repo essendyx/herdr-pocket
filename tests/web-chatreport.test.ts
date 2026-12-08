@@ -56,12 +56,12 @@ test("Chat melden: Captcha abgelaufen (403), neue Prüfung im neuen iframe, dann
   const d = w.document;
   const f1 = frame(w);
   melde(w, { typ: "herdr-inbox-turnstile", token: "tok1" }, inbox, f1.contentWindow);
-  fake.CR_SEND = [{ id: "2026-12-08-aaaaaa", local: LOCAL, gesendet: false, fehler: "Prüfung fehlgeschlagen", captcha: true },
+  fake.CR_SEND = [{ id: "2026-12-08-aaaaaa", local: LOCAL, gesendet: false, fehler: "Die Prüfung ist abgelaufen oder fehlgeschlagen. Bitte neu bestätigen.", captcha: true },
     { id: "2026-12-08-aaaaaa", local: LOCAL, nummer: "2026-12-08-0f0f0f" }];
   calls.length = 0;
   sendBtn(w).click();
   await tick(50);
-  expect(d.querySelector(".cr-status").textContent).toContain("Captcha neu lösen");
+  expect(d.querySelector(".cr-status").textContent).toBe("Die Prüfung ist abgelaufen oder fehlgeschlagen. Bitte neu bestätigen.");
   // Token gilt nur einmal: neues iframe, Knopf aus, bis das neue Token da ist
   const f2 = frame(w);
   expect(f2).not.toBe(f1);
@@ -84,13 +84,13 @@ test("Chat melden: Inbox nicht erreichbar, Bericht liegt lokal, Erneut senden", 
   const w = await zurVorschau(inbox);
   const d = w.document;
   melde(w, { typ: "herdr-inbox-turnstile", token: "tok1" }, inbox, frame(w).contentWindow);
-  fake.CR_SEND = [{ id: "2026-12-08-aaaaaa", local: LOCAL, gesendet: false, fehler: "Die Inbox ist nicht erreichbar" }];
+  fake.CR_SEND = [{ id: "2026-12-08-aaaaaa", local: LOCAL, gesendet: false, fehler: "Dienst gerade nicht erreichbar, bitte später erneut senden." }];
   sendBtn(w).click();
   await tick(50);
   const s = d.querySelector(".cr-status").textContent;
   expect(s).toContain("Nicht gesendet, liegt lokal");
   expect(s).toContain(LOCAL);
-  expect(s).toContain("Die Inbox ist nicht erreichbar");
+  expect(s).toContain("Dienst gerade nicht erreichbar, bitte später erneut senden.");
   expect(sendBtn(w).textContent).toBe("Erneut senden");
   await w.happyDOM.abort(); w.close();
 });
@@ -117,7 +117,7 @@ test("Chat melden: nach Fehlschlag zurück und neue Vorschau, dann geht Senden n
   const d = w.document;
   expect(frame(w).getAttribute("sandbox")).toBe("allow-scripts allow-same-origin");
   melde(w, { typ: "herdr-inbox-turnstile", token: "tok1" }, inbox, frame(w).contentWindow);
-  fake.CR_SEND = [{ id: "2026-12-08-aaaaaa", local: LOCAL, gesendet: false, fehler: "Die Inbox ist nicht erreichbar" }];
+  fake.CR_SEND = [{ id: "2026-12-08-aaaaaa", local: LOCAL, gesendet: false, fehler: "Dienst gerade nicht erreichbar, bitte später erneut senden." }];
   sendBtn(w).click();
   await tick(50);
   expect(sendBtn(w).textContent).toBe("Erneut senden");

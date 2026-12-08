@@ -72,11 +72,11 @@ test("Fehler melden: Prüfung abgelehnt, neues iframe, Erneut senden mit neuem T
   expect(calls.find(c => c.p === "/api/report/preview")!.body).toEqual({ title: "Titel", text: "Es geht etwas nicht", diag: false });
   const f1 = rpFrame(w);
   melde(w, { typ: "herdr-inbox-turnstile", token: "tok1" }, inbox, f1.contentWindow);
-  fake.RP_SEND = [{ gesendet: false, fehler: "Prüfung fehlgeschlagen", captcha: true }, { nummer: "2026-12-08-0f0f0f" }];
+  fake.RP_SEND = [{ gesendet: false, fehler: "Die Prüfung ist abgelaufen oder fehlgeschlagen. Bitte neu bestätigen.", captcha: true }, { nummer: "2026-12-08-0f0f0f" }];
   calls.length = 0;
   rpSend(w).click();
   await tick(50);
-  expect(d.querySelector(".report .cr-status").textContent).toContain("Captcha neu lösen");
+  expect(d.querySelector(".report .cr-status").textContent).toBe("Die Prüfung ist abgelaufen oder fehlgeschlagen. Bitte neu bestätigen.");
   const f2 = rpFrame(w);
   expect(f2).not.toBe(f1);
   expect(rpSend(w).disabled).toBe(true);
@@ -200,4 +200,22 @@ test("Englisch: Meldung mit Prüfung, Kontakt und Hinweisen ganz übersetzt", as
     expect(I.t("Danke! Deine Meldung ist unter der Nummer {nummer} eingegangen.", { nummer: "2026-12-08-1a2b3c" })).toBe("Thanks! Your report was received as number 2026-12-08-1a2b3c.");
     await w.happyDOM.abort(); w.close();
   } finally { fake.LANG = "de"; }
+});
+
+test("Meldung: Fehler des Dienstes mit Platzhalter übersetzt, auch auf Englisch", async () => {
+  const inbox = "http://localhost:" + srv.port;
+  for (const lang of ["de", "en"]) {
+    fake.LANG = lang;
+    try {
+      const w = await meldungVorschau("bug", inbox, { title: "Titel", text: "Es geht etwas nicht" });
+      const d = w.document;
+      melde(w, { typ: "herdr-inbox-turnstile", token: "tok" }, inbox, rpFrame(w).contentWindow);
+      fake.RP_SEND = [{ gesendet: false, fehler: "Zu viele Einreichungen, bitte in {n} Minuten erneut versuchen.", werte: { n: "3" } }];
+      rpSend(w).click();
+      await tick(50);
+      expect(d.querySelector(".report .cr-status").textContent).toBe(lang === "de" ? "Nicht gesendet. Zu viele Einreichungen, bitte in 3 Minuten erneut versuchen."
+        : "Not sent. Too many submissions, please try again in 3 minutes.");
+      await w.happyDOM.abort(); w.close();
+    } finally { fake.LANG = "de"; fake.RP_SEND = []; }
+  }
 });

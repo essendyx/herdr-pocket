@@ -6,11 +6,18 @@ import { existsSync, readFileSync, writeFileSync, linkSync, unlinkSync } from "f
 import { join } from "path";
 
 export const INBOX_STANDARD = "https://inbox.dennis-buerger.de";
-const TIMEOUT_MS = 60_000;
 
 export type InboxArt = "chat" | "idee" | "meldung";
 export type InboxSchluessel = { key: string; sign(msg: Uint8Array): Promise<string> };
-export type InboxErgebnis = { ok: true; nummer: string } | { ok: false; status: number; fehler: string; nochmal: boolean };
+// fehler: eigener deutscher Text, Schlüssel in web/lang-en.js; Zahlen und Text des Dienstes stehen in werte (Platzhalter
+// {n}, {grund}), damit die Oberfläche ihn mit T(fehler, werte) übersetzen kann. captcha: Prüfung neu bestätigen.
+export type InboxErgebnis = { ok: true; nummer: string }
+  | { ok: false; status: number; fehler: string; werte?: Record<string, string>; captcha?: true; nochmal: boolean };
+
+// Zeitlimit je Sendung: 20 s plus 1 s je angefangene 256 KiB Rumpf, höchstens 95 s (Cloudflare bricht nach 100 s ab)
+export function sendeZeit(bytes: number): number {
+  return Math.min(95_000, 20_000 + Math.ceil(bytes / (256 * 1024)) * 1000);
+}
 
 // HERDR_APP_INBOX_URL: nicht gesetzt = Standard, leer = aus, sonst nur eine https-Origin (http nur für localhost und
 // 127.0.0.1, für Tests), ohne Pfad. Gibt die Origin ohne Schrägstrich am Ende zurück, "" = Inbox aus.
@@ -92,13 +99,12 @@ export async function sende(
       headers: { "content-type": "application/json", "x-inbox-key": k.key, "x-inbox-ts": ts, "x-inbox-sig": sig },
       body: rumpf,
       redirect: "error",
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(sendeZeit(rumpf.length)),
     });
-  } catch (e) {
-    const zeit = (e as Error)?.name === "TimeoutError" || (e as Error)?.name === "AbortError";
-    return { ok: false, status: 0, fehler: zeit ? "Die Inbox antwortet nicht rechtzeitig" : "Die Inbox ist nicht erreichbar", nochmal: true };
+  } catch {
+    return { ok: false, status: 0, fehler: NICHT_ERREICHBAR, nochmal: true };
   }
-  let j: { nummer?: unknown; fehler?: unknown } = {};
+  let j: { nummer?: unknown; fehler?: unknown; nach?: unknown } = {};
   try { j = await r.json() as typeof j; } catch {}
   if (r.status === 202) {
     if (typeof j.nummer === "string" && j.nummer) return { ok: true, nummer: j.nummer };
@@ -106,11 +112,21 @@ export async function sende(
   }
   const nochmal = r.status === 429 || r.status >= 500;
   const fremd = typeof j.fehler === "string" ? j.fehler.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, 200) : "";
-  const text = fremd ? fremd
-    : r.status === 403 ? "Die Inbox hat die Prüfung abgelehnt (Captcha oder gesperrt)"
-    : "Die Inbox hat die Einreichung abgelehnt (" + r.status + ")";
-  return { ok: false, status: r.status, fehler: text, nochmal };
+  const nein = (fehler: string, mehr: { werte?: Record<string, string>; captcha?: true } = {}): InboxErgebnis => ({ ok: false, status: r.status, fehler, ...mehr, nochmal });
+  if (r.status === 403) return /Prüfung|Turnstile|Captcha/i.test(fremd) ? nein("Die Prüfung ist abgelaufen oder fehlgeschlagen. Bitte neu bestätigen.", { captcha: true }) : nein("Einreichung abgelehnt.");
+  if (r.status === 401) return nein("Signatur ungültig, bitte die Uhrzeit des Servers prüfen.");
+  if (r.status === 409) return nein("Schon eingereicht.");
+  if (r.status === 413) return nein("Zu groß für den Dienst.");
+  if (r.status === 429) {
+    // Retry-After in Sekunden, sonst nach aus dem Rumpf
+    const kopf = Number(r.headers.get("retry-after")), sek = kopf > 0 ? kopf : typeof j.nach === "number" && j.nach > 0 ? j.nach : 0;
+    return sek ? nein("Zu viele Einreichungen, bitte in {n} Minuten erneut versuchen.", { werte: { n: String(Math.ceil(sek / 60)) } })
+      : nein("Zu viele Einreichungen, bitte später erneut versuchen.");
+  }
+  if (r.status >= 500 || r.status === 408) return nein(NICHT_ERREICHBAR);
+  return fremd ? nein("Vom Dienst abgelehnt: {grund}", { werte: { grund: fremd } }) : nein("Vom Dienst abgelehnt.");
 }
+const NICHT_ERREICHBAR = "Dienst gerade nicht erreichbar, bitte später erneut senden.";
 
 // Version für inst.version: der Dienst nimmt nur Semver (v1.2.3, auch mit -… oder +…). Läuft kein Release (Entwicklung,
 // PR-Test), steht 0.0.0 mit dem Commit dahinter.

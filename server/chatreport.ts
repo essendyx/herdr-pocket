@@ -209,7 +209,10 @@ const INBOX_FEST = new Set(["README.md", "chat.md", "feed.json", "meta.json", "d
 const INBOX_ROH = new Set(["transkript.jsonl", "transkript.txt"]);
 const INBOX_BILD = /^screenshots\/[1-6]\.(png|jpg|webp)$/;
 const MiB = 1024 * 1024;
-const MAX_GESAMT = 60 * MiB;   // base64 aller Dateien samt Zusammenfassung, mit Luft zu den 64 MiB des Dienstes
+// base64 aller Dateien samt Zusammenfassung. Klein genug, dass die Sendung auch bei langsamer Leitung im Zeitlimit
+// (höchstens 95 s, inbox.ts sendeZeit) durchgeht; der Dienst nähme bis 64 MiB.
+const MAX_GESAMT = 20 * MiB;
+const MIN_REST = 256 * 1024;   // kürzer lohnt ein Text nicht, dann bleibt er nur lokal
 const GEKUERZT = enc.encode("[… Anfang gekürzt, vollständig in der lokalen Kopie auf dem Server]\n");
 
 const grenze = (p: string) => INBOX_BILD.test(p) ? 5 * MiB : p === "ansicht.html" ? 4 * MiB : INBOX_ROH.has(p) ? 8 * MiB : 4 * MiB;
@@ -266,12 +269,22 @@ function plane(b: Bundle, zusammenfassung: string): Plan {
     dateien.set(p!, d); herkunft.set(p!, p0);
     if (d !== d0) status.set(p0, "gekürzt");
   }
-  // Gesamtgröße: zuerst das Entbehrlichste weglassen
+  // Gesamtgröße: zuerst das Entbehrlichste. Ansicht und Bilder fallen ganz weg, Texte (Rohverlauf, Verlauf, chat.md)
+  // werden erst so weit gekürzt, dass es passt, und nur weggelassen, wenn davon zu wenig bliebe.
   const gesamt = () => zusammenfassung.length + [...dateien.values()].reduce((n, d) => n + b64Laenge(d.length), 0);
   const reihenfolge = ["ansicht.html", "transkript.jsonl", "transkript.txt", "feed.json", "chat.md", ...[6, 5, 4, 3, 2, 1].flatMap(n => ["png", "jpg", "webp"].map(t => "screenshots/" + n + "." + t))];
   for (const p of reihenfolge) {
-    if (gesamt() <= MAX_GESAMT) break;
-    if (dateien.delete(p)) status.set(herkunft.get(p)!, "nur lokal");
+    const ueber = gesamt() - MAX_GESAMT;
+    if (ueber <= 0) break;
+    const d = dateien.get(p);
+    if (!d) continue;
+    const p0 = herkunft.get(p)!, roh = b.files.get(p0)!;
+    // Bytes, die noch Platz haben (base64 rechnet 4 Zeichen je 3 Bytes), etwas Luft für Rundung
+    const platz = Math.floor((b64Laenge(d.length) - ueber) / 4) * 3 - 4;
+    const kurz = platz >= MIN_REST && (INBOX_ROH.has(p) || p === "chat.md") ? textEnde(roh, platz)
+      : platz >= MIN_REST && p === "feed.json" ? feedPassend(roh, platz) : null;
+    if (kurz && kurz.length <= platz) { dateien.set(p, kurz); status.set(p0, "gekürzt"); }
+    else { dateien.delete(p); status.set(p0, "nur lokal"); }
   }
   return { dateien, status };
 }
@@ -299,12 +312,12 @@ export type EinreichenDeps = {
   inst: () => { version: string; name?: string };          // nie kontakt: der Chat-Bericht fragt nicht danach
 };
 export type ChatAntwort = { id: string; local: string; nummer: string }
-  | { id: string; local: string; gesendet: false; fehler: string; captcha?: true; aus?: true };
+  | { id: string; local: string; gesendet: false; fehler: string; werte?: Record<string, string>; captcha?: true; aus?: true };
 
 // Paket an die Inbox. Das Turnstile-Token gilt nur einmal: kein Wiederholversuch hier (kam die erste Anfrage doch an,
 // wäre es verbraucht), die Oberfläche holt nach jedem Versuch eine neue Prüfung und bietet "Erneut senden" an.
 export async function einreichen(d: EinreichenDeps, b: Bundle, local: string, turnstile: string): Promise<ChatAntwort> {
-  const nicht = (fehler: string, mehr: { captcha?: true; aus?: true } = {}): ChatAntwort => ({ id: b.id, local, gesendet: false, fehler, ...mehr });
+  const nicht = (fehler: string, mehr: { captcha?: true; aus?: true; werte?: Record<string, string> } = {}): ChatAntwort => ({ id: b.id, local, gesendet: false, fehler, ...mehr });
   if (!d.inbox) return nicht("Einreichen ist abgeschaltet", { aus: true });
   if (!turnstile) return nicht("Bitte erst die Prüfung lösen", { captcha: true });
   let k: InboxSchluessel;
@@ -313,7 +326,7 @@ export async function einreichen(d: EinreichenDeps, b: Bundle, local: string, tu
   const r = await sende(d.fetch, d.inbox, k, "chat", turnstile, inst, inhalt);
   if (r.ok) { merkeNummer(local, b, r.nummer); return { id: b.id, local, nummer: r.nummer }; }
   console.error("Fehlerbericht " + b.id + " nicht eingereicht: " + r.status + " " + r.fehler);
-  return nicht(r.fehler, r.status === 403 ? { captcha: true } : {});
+  return nicht(r.fehler, { ...(r.werte ? { werte: r.werte } : {}), ...(r.captcha ? { captcha: true as const } : {}) });
 }
 
 // "Erneut senden": das lokal liegende Paket; schon eingereicht heißt nur die Nummer nennen. null = nicht gefunden.

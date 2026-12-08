@@ -40,5 +40,13 @@
     });
     return p;
   }
-  Object.assign(H, { inboxOrigin, pruefung, pruefungHTML });
+  // Statuszeile nach einem gescheiterten Sendeversuch. fehler ist ein fester Text des Servers mit Platzhaltern, die
+  // Werte (Minuten, Text des Dienstes) kommen getrennt in werte, so bleibt er übersetzbar. Bei abgelehnter Prüfung
+  // nur der Hinweis zum neuen Bestätigen, sonst davor, was mit dem Bericht ist (vorweg).
+  function sendeFehler(r, vorweg) {
+    const f = r.fehler ? T(r.fehler, r.werte || {}) : "";
+    if (r.captcha) return f || T("Captcha neu lösen, dann erneut senden.");
+    return vorweg + (f ? " " + f : "");
+  }
+  Object.assign(H, { inboxOrigin, pruefung, pruefungHTML, sendeFehler });
 })();

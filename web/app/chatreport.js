@@ -176,7 +176,7 @@
       cr.busy = false; cr.tries++;
       if (r.local && r.id === id) cr.lokal = id;
       if (r.nummer || r.aus) { cr.done = r; paint(); if (r.nummer) toast(T("Gemeldet, danke")); return; }
-      cr.status = (r.captcha ? T("Captcha neu lösen, dann erneut senden.") : T("Nicht gesendet, liegt lokal unter {pfad}.", { pfad: r.local || "" })) + (r.fehler ? " " + T(r.fehler) : "");
+      cr.status = H.sendeFehler(r, T("Nicht gesendet, liegt lokal unter {pfad}.", { pfad: r.local || "" }));
     } catch (e) {
       if (cr !== me) return;
       cr.busy = false;
