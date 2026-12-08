@@ -1,9 +1,10 @@
 // Geplante Aufträge: zu festen Zeiten (Cron, Ortszeit) läuft ein Agent unbeaufsichtigt im gewählten Ordner,
-// je Auftrag wählbar (engine: claude, codex, gemini, agy oder opencode) mit Modell und Effort aus dem Katalog (models.ts).
+// je Auftrag wählbar (engine: claude, codex, agy oder opencode) mit Modell und Effort aus dem Katalog (models.ts).
 // claude läuft hier als "claude -p", die anderen über JobStore.runner (main.ts, ai.ts). Das Ergebnis geht auf Wunsch per Telegram und E-Mail raus (Mail per SMTP aus der App,
 // siehe mail.ts; ohne SMTP schickt der Agent sie mit seinem eigenen Mail-Werkzeug). Je Auftrag bleiben die letzten Läufe mit Ausgabe, Dauer und Kosten erhalten.
 import { langWord, langWordDat } from "./i18n.ts";
 import { CLAUDE_MODELS, CLAUDE_EFFORTS } from "./models.ts";
+import { JOB_ENGINES } from "./ai.ts";
 import { existsSync, mkdirSync, readFileSync, statSync } from "fs";
 import { writeAtomic } from "./atomic.ts";
 import { join } from "path";
@@ -219,7 +220,7 @@ export class JobStore {
   running = new Map<string, number>();
   // Verschickt die App Mails selbst (SMTP eingerichtet)? Dann bekommt der Agent keinen Mailauftrag
   appMail: () => boolean = () => false;
-  // Läufe mit Codex, Gemini, Antigravity oder opencode (je nach engine des Auftrags); null = claude -p
+  // Läufe mit Codex, Antigravity oder opencode (je nach engine des Auftrags); null = claude -p
   runner: ((j: Job, prompt: string, timeoutMs: number) => Promise<{ code: number; text: string; cost: number; ok: boolean; err: string } | null>) | null = null;
   // Prüfung gegen den Modellkatalog und Agent für neue Aufträge ohne Angabe (setzt main.ts)
   check: JobCheck | undefined = undefined;
@@ -234,13 +235,17 @@ export class JobStore {
     // Nur eine Liste von Aufträgen zählt: eine kaputte oder fremde Datei (z. B. {} aus einer Sicherung) darf den Start nicht verhindern
     try { const j = JSON.parse(readFileSync(join(dir, "jobs.json"), "utf8")); this.jobs = Array.isArray(j) ? j.filter(x => x && typeof x === "object" && typeof x.id === "string") : []; } catch { this.jobs = []; }
   }
-  // Ältere Aufträge ohne engine liefen über die Hintergrund-KI: einmal festschreiben, danach gilt der Agent des Auftrags
+  // Ältere Aufträge ohne engine liefen über die Hintergrund-KI: einmal festschreiben, danach gilt der Agent des Auftrags.
+  // Ein Agent, den die App nicht mehr kennt (z. B. "gemini", die entfernte Gemini CLI): der Standard für neue Aufträge,
+  // Modell und Effort aus dessen Vorgabe
   migrate(engineOf: (j: Job) => string) {
     let changed = false;
     this.jobs = this.jobs.map(j => {
-      if (j.engine) return j;
+      if (j.engine && JOB_ENGINES.includes(j.engine)) return j;
       changed = true;
-      const engine = engineOf(j);
+      const gone = !!j.engine;
+      const engine = gone ? this.defaultEngine() : engineOf(j);
+      if (gone) j = { ...j, model: "", effort: "" };
       if (engine === "claude" || !this.check) return { ...j, engine };
       const r = this.check(engine, "", "");
       return typeof r === "string" ? { ...j, engine } : { ...j, engine, model: r.model, effort: r.effort };

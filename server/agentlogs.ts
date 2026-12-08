@@ -1,7 +1,6 @@
-// Verläufe von Codex, opencode und Gemini im selben Format wie bei Claude Code (Feed, Plan, Kontext, Änderungen).
+// Verläufe von Codex, opencode und Antigravity im selben Format wie bei Claude Code (Feed, Plan, Kontext, Änderungen).
 // Codex: JSONL unter $CODEX_HOME/sessions/JJJJ/MM/TT/rollout-<zeit>-<sitzung>.jsonl
 // opencode: SQLite ~/.local/share/opencode/opencode.db (Tabellen session, message, part, todo)
-// Gemini: JSONL unter ~/.gemini/tmp/<projekt>/chats (Einzelheiten in gemini.ts)
 // Antigravity: JSONL unter ~/.gemini/antigravity-cli/brain/<unterhaltung> (Einzelheiten in agy.ts)
 // Die Sitzungskennung meldet die herdr-Integration des jeweiligen Agents (agent_session).
 import { Database } from "bun:sqlite";
@@ -12,7 +11,6 @@ import { splitAnswers, stamp, readTail, slimLine, MAX_READ, type FeedItem, type 
 import { snippet, type SessionHits } from "./search.ts";
 import type { Usage, Window } from "./usage.ts";
 import { runCmd } from "./proc.ts";
-import { readGemini, geminiMtime, geminiSessionExists } from "./gemini.ts";
 import { readAgy, agyMtime, agySessionExists } from "./agy.ts";
 
 const MAX_DIFF_LINES = 300;
@@ -283,14 +281,12 @@ export function readOpencode(sessionId: string, cwd = "", path?: string): Sessio
 export async function readAgentLog(kind: string, sessionId: string, cwd: string): Promise<SessionInfo | null> {
   if (kind === "codex") return readCodex(sessionId, cwd);
   if (kind === "opencode") return readOpencode(sessionId, cwd);
-  if (kind === "gemini") return readGemini(sessionId, cwd);
   if (kind === "agy") return readAgy(sessionId, cwd);
   return null;
 }
 export function agentLogMtime(kind: string, sessionId: string): number {
   if (kind === "codex") return codexMtime(sessionId);
   if (kind === "opencode") return opencodeMtime(sessionId);
-  if (kind === "gemini") return geminiMtime(sessionId);
   if (kind === "agy") return agyMtime(sessionId);
   return 0;
 }
@@ -356,7 +352,6 @@ export function searchOpencode(q: string, path?: string): SessionHits[] {
 export function agentSessionExists(kind: string, sessionId: string, path?: string): boolean {
   if (kind === "codex") return !!codexPath(sessionId);
   if (kind === "opencode") { const d = db(path); try { return !!d?.query("select 1 from session where id = ?").get(sessionId); } catch { return false; } }
-  if (kind === "gemini") return geminiSessionExists(sessionId);
   if (kind === "agy") return agySessionExists(sessionId);
   return false;
 }

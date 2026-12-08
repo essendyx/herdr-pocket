@@ -602,7 +602,6 @@ input, textarea, select { font-size: 16px !important; }
 .quota .q small { color: var(--muted); opacity: 0.8; font-size: 11.5px; }
 /* Agent-Arten */
 .cfgmini.kind-codex, .cfg.kind-codex { color: #7fb4ff; border-color: color-mix(in srgb, #7fb4ff 45%, var(--line)); }
-.cfgmini.kind-gemini, .cfg.kind-gemini { color: #8fa8ff; border-color: color-mix(in srgb, #8fa8ff 45%, var(--line)); }
 .cfgmini.kind-agy, .cfg.kind-agy { color: #5fc9b8; border-color: color-mix(in srgb, #5fc9b8 45%, var(--line)); }
 .cfgmini.kind-opencode, .cfg.kind-opencode { color: #e0b15c; border-color: color-mix(in srgb, #e0b15c 45%, var(--line)); }
 #kindHint { margin-top: 6px; }

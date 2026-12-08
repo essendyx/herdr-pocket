@@ -287,7 +287,7 @@ export function setupApi(m: string, p: string, body: any) {
   const mm = p.match(/^\/api\/setup\/login\/(\w+)(\/code)?$/);
   if (!mm) return null;
   const prov = mm[1];
-  const base = { provider: prov, url: null, code: null, needsCode: prov === "claude" || prov === "gemini", error: null, account: null, startedAt: Date.now() };
+  const base = { provider: prov, url: null, code: null, needsCode: prov === "claude" || prov === "agy", error: null, account: null, startedAt: Date.now() };
   if (m === "POST" && !mm[2]) fake.SETUP.logins[prov] = { ...base, state: "starting" };
   else if (m === "POST" && mm[2]) fake.SETUP.logins[prov] = { ...fake.SETUP.logins[prov], state: "verifying" };
   else if (m === "DELETE") fake.SETUP.logins[prov] = { ...fake.SETUP.logins[prov], state: "cancelled" };

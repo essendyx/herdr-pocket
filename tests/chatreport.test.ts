@@ -150,7 +150,7 @@ test("Inhalt für die Inbox: genau die Dateien des Pakets als base64, besteht di
   expect(i.dateien.map(f => f.pfad)).toContain("screenshots/2.jpg");
 });
 
-test("Inhalt für die Inbox: Rohverlauf von Codex und Gemini heißt transkript.jsonl, alte Namen werden umgesetzt", () => {
+test("Inhalt für die Inbox: Rohverlauf von Codex und Antigravity heißt transkript.jsonl, alte Namen werden umgesetzt", () => {
   const files = new Map<string, Uint8Array>([["README.md", new TextEncoder().encode("# x")], ["codex-sitzung.jsonl", new TextEncoder().encode("{}\n")],
     ["screenshots/01.png", new Uint8Array(PNG)], ["fremd.exe", new Uint8Array([1])], ["client-fehler.txt", new Uint8Array(0)]]);
   const i = inhaltAus({ id: "2026-12-08-bbbbbb", title: "Alter Bericht", severity: "low", files, summary: "s" });

@@ -1,22 +1,19 @@
-// Konten der Agents und Werkzeuge im Einrichtungsassistenten: Claude (Abo), Codex (ChatGPT), Gemini (Google), GitHub.
+// Konten der Agents und Werkzeuge im Einrichtungsassistenten: Claude (Abo), Codex (ChatGPT), Antigravity (Google), GitHub.
 // Die Anmeldung läuft über die CLI selbst, ohne Terminal: Claude zeigt eine Adresse und erwartet den Code von der
 // Anmeldeseite, Codex und GitHub zeigen eine Adresse und einen Einmalcode und warten, bis man ihn bestätigt hat.
-// Gemini meldet sich nur in einem Terminal an ("Login with Google" ohne Browser, NO_BROWSER=true): die App gibt ihm per
-// "script" ein Pseudo-Terminal, reicht Adresse und Code wie bei Claude durch und beendet Gemini, sobald die Zugangsdaten
-// gespeichert sind (danach würde die Oberfläche starten).
-// Antigravity (agy) ebenso im Pseudo-Terminal: die App wählt "Google OAuth", reicht Adresse und Code durch und klickt
+// Antigravity (agy) meldet sich nur in einem Terminal an (ohne Browser, NO_BROWSER=true): die App gibt ihm per "script"
+// ein Pseudo-Terminal, wählt "Google OAuth", reicht Adresse und Code durch und klickt
 // danach die erste Einrichtung durch (Farbschema, Nutzungsbedingungen ohne Freigabe der Daten zur Verbesserung).
 // Bei der Frage nach dem Ordner-Vertrauen ist alles erledigt; der Prozess wird beendet, ohne einem Ordner zu vertrauen.
 // Die App reicht Adresse und Code an die Oberfläche weiter und gibt nur geprüfte Codes an die CLI.
 import { readFileSync, statSync } from "fs";
 import { join } from "path";
 import { runCmd, spawnGroup, killGroup } from "./proc.ts";
-import { geminiAccount, geminiDir, preselectGoogleLogin } from "./gemini.ts";
 import { agyAccount, agyDir } from "./agy.ts";
 import { mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 
-export const ACCOUNT_PROVIDERS = ["claude", "codex", "gemini", "agy", "gh"] as const;
+export const ACCOUNT_PROVIDERS = ["claude", "codex", "agy", "gh"] as const;
 export type AccountProvider = typeof ACCOUNT_PROVIDERS[number];
 export class AccountError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 
@@ -27,20 +24,17 @@ export interface LoginView {
   error: string | null; account: string | null; startedAt: number;
 }
 
-const BIN: Record<AccountProvider, string> = { claude: "claude", codex: "codex", gemini: "gemini", agy: "agy", gh: "gh" };
+const BIN: Record<AccountProvider, string> = { claude: "claude", codex: "codex", agy: "agy", gh: "gh" };
 const LOGIN: Record<AccountProvider, string[]> = {
   claude: ["claude", "auth", "login", "--claudeai"],
   codex: ["codex", "login", "--device-auth"],
-  // Fester Befehl für script (läuft über sh -c), keine Eingaben des Nutzers darin
-  gemini: ["script", "-qfec", "gemini --skip-trust", "/dev/null"],
-  // breites Terminal, damit die Adresse in einer Zeile steht
+  // Fester Befehl für script (läuft über sh -c), keine Eingaben des Nutzers darin; breites Terminal, damit die Adresse in einer Zeile steht
   agy: ["script", "-qfec", "stty cols 1000 rows 50 2>/dev/null; exec agy", "/dev/null"],
   gh: ["gh", "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key"],
 };
 const STATUS: Record<AccountProvider, string[]> = {
   claude: ["claude", "auth", "status", "--json"],
   codex: ["codex", "login", "status"],
-  gemini: [],   // aus den Dateien unter ~/.gemini, siehe status()
   agy: [],      // aus ~/.gemini/antigravity-cli/antigravity-oauth-token
   gh: ["gh", "auth", "status", "--hostname", "github.com"],
 };
@@ -48,7 +42,6 @@ const STATUS: Record<AccountProvider, string[]> = {
 const URLS: Record<AccountProvider, RegExp> = {
   claude: /https:\/\/(?:claude\.ai|console\.anthropic\.com|platform\.claude\.com)\/[^\s'"<>]+/,
   codex: /https:\/\/auth\.openai\.com\/[^\s'"<>]+/,
-  gemini: /https:\/\/accounts\.google\.com\/o\/oauth2\/[^\s'"<>]+/,
   agy: /https:\/\/accounts\.google\.com\/o\/oauth2\/[^\s'"<>]+/,
   gh: /https:\/\/github\.com\/login\/device\b/,
 };
@@ -113,7 +106,6 @@ export class Accounts {
   async status(p: AccountProvider): Promise<Account> {
     const none: Account = { provider: p, installed: false, loggedIn: false, account: null };
     if (!this.installed(p)) return none;
-    if (p === "gemini") { const g = geminiAccount(this.gdir()); return { ...none, installed: true, loggedIn: g.loggedIn, account: g.account }; }
     if (p === "agy") { const g = agyAccount(agyDir(this.home)); return { ...none, installed: true, loggedIn: g.loggedIn, account: g.account }; }
     const r = await this.run(STATUS[p]);
     const out = stripAnsi(r.out);
@@ -133,8 +125,6 @@ export class Accounts {
     return { ...none, installed: true, loggedIn: ok, account: ok ? who : null };
   }
 
-  private gdir() { return geminiDir(this.env.GEMINI_CLI_HOME || this.home); }
-  private credsAt(): number { try { return statSync(this.gdir() + "/oauth_creds.json").mtimeMs; } catch { return 0; } }
   private agyAt(): number { try { return statSync(agyDir(this.home) + "/antigravity-oauth-token").mtimeMs; } catch { return 0; } }
 
   view(p: AccountProvider): LoginView | null { return this.sessions.get(p)?.view ?? null; }
@@ -142,10 +132,8 @@ export class Accounts {
   async start(p: AccountProvider): Promise<LoginView> {
     if (!this.installed(p)) throw new AccountError(404, BIN[p] + " ist nicht installiert");
     this.cancel(p, false);
-    // Gemini: Anmeldung mit Google vorwählen, sonst fragt es erst nach der Art der Anmeldung
-    if (p === "gemini") { try { preselectGoogleLogin(this.gdir()); } catch (e: any) { throw new AccountError(409, String(e?.message || e)); } }
-    const before = p === "gemini" ? this.credsAt() : p === "agy" ? this.agyAt() : 0;
-    const pty = p === "gemini" || p === "agy";
+    const before = p === "agy" ? this.agyAt() : 0;
+    const pty = p === "agy";
     // agy in einem leeren Ordner: die Vertrauensfrage am Ende gilt dann keinem echten Ordner
     let tmp = "";
     if (p === "agy") { try { tmp = mkdtempSync(join(tmpdir(), "agy-login-")); } catch {} }
@@ -203,29 +191,8 @@ export class Accounts {
             killGroup(proc);
           }
         }
-        // Gemini: abgelehnter Code (die CLI fragt dann mit neuer Adresse erneut, die gilt aber nicht mehr für den alten Code)
-        if (p === "gemini" && s.view.state === "verifying" && /Failed to authenticate with (?:authorization|user) code/i.test(stripAnsi(s.out))) {
-          s.view.state = "failed"; s.view.error = "Der Code wurde nicht angenommen, bitte die Anmeldung neu starten";
-          killGroup(proc);
-        }
       }
     };
-    // Gemini beendet sich nach der Anmeldung nicht: fertig, sobald neue Zugangsdaten gespeichert sind (die Adresse des
-    // Kontos schreibt es kurz danach), dann den Prozess beenden
-    if (p === "gemini") {
-      const watch = setInterval(async () => {
-        if (this.sessions.get(p) !== s || !["starting", "waiting", "verifying"].includes(s.view.state)) { clearInterval(watch); return; }
-        if (this.credsAt() <= before) return;
-        clearInterval(watch);
-        for (let i = 0; i < 20 && !geminiAccount(this.gdir()).account; i++) await Bun.sleep(150);
-        const g = geminiAccount(this.gdir());
-        if (this.sessions.get(p) !== s || !g.loggedIn) return;
-        s.view.state = "done"; s.view.account = g.account; s.view.error = null;
-        try { this.onDone?.(p); } catch {}
-        if (s.timer) clearTimeout(s.timer);
-        killGroup(proc);
-      }, 400);
-    }
     // agy: spätestens 30 s nach gespeicherter Anmeldung fertig, auch wenn die Einrichtung anders aussieht als erwartet
     if (p === "agy") {
       let since = 0;
@@ -266,8 +233,8 @@ export class Accounts {
     if (!code || code.length > 512 || !/^[\x21-\x7e]+$/.test(code)) throw new AccountError(400, "Der Code sieht nicht richtig aus");
     s.view.state = "verifying";
     const stdin = s.proc!.stdin as any;
-    // Gemini liest im Pseudo-Terminal (Enter ist dort \r); die Eingabe bleibt offen, sonst endet script vorzeitig
-    if (p === "gemini" || p === "agy") { stdin.write(code + "\r"); stdin.flush?.(); }
+    // Antigravity liest im Pseudo-Terminal (Enter ist dort \r); die Eingabe bleibt offen, sonst endet script vorzeitig
+    if (p === "agy") { stdin.write(code + "\r"); stdin.flush?.(); }
     else { stdin.write(code + "\n"); stdin.flush?.(); stdin.end?.(); }
     return s.view;
   }

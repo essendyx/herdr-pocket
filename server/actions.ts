@@ -14,7 +14,7 @@ export type KillFn = (pane: string, signal: "SIGTERM" | "SIGKILL", kind?: string
 
 // Prozesse des Agents einer Pane finden: herdr gibt jedem Kind HERDR_PANE_ID mit. Agent ist der oberste Prozess, dessen
 // Programmname (comm oder ein Pfad in der Kommandozeile) zur Art passt (claude, codex als Node-Skript oder Binary,
-// gemini als Node-Skript, opencode), dazu alle seine Nachfahren (Subagents, MCP-Server, das native Codex-Binary). Shell und andere Jobs bleiben.
+// agy, opencode), dazu alle seine Nachfahren (Subagents, MCP-Server, das native Codex-Binary). Shell und andere Jobs bleiben.
 // socket: nur Prozesse dieses herdr (eine zweite Installation unter derselben UID hat dieselben kurzen Pane-IDs);
 // Prozesse ohne HERDR_SOCKET_PATH (ältere herdr) zählen mit.
 export function paneAgentPids(pane: string, kind = "claude", proc = "/proc", socket?: string): number[] {
@@ -55,7 +55,7 @@ const TYPED_TTL_MS = 10 * 60_000;
 
 // Ziffern fehlen bewusst: Freigaben laufen nur über answer() mit Hash-Prüfung
 export const KEYS = new Set(["enter", "esc", "tab", "shift+tab", "up", "down", "left", "right", "ctrl+c", "ctrl+d"]);
-export const AGENT_KINDS = new Set(["claude", "codex", "gemini", "agy", "opencode"]);
+export const AGENT_KINDS = new Set(["claude", "codex", "agy", "opencode"]);
 // Claude: aus dem zentralen Katalog (models.ts)
 export const MODELS = new Set(CLAUDE_MODELS.map(m => m.id));
 export const EFFORTS = new Set(CLAUDE_EFFORTS);
@@ -92,7 +92,7 @@ export class Actions {
   // Modellkataloge der eingerichteten Agents (models.ts), setzt main.ts
   catalogs: () => Catalog[] = () => [];
 
-  // Modell und Effort für Codex, Gemini und opencode aus dem Katalog. strict: Unbekanntes ist ein Fehler (400), Lücken füllt die Vorgabe.
+  // Modell und Effort für Codex, Antigravity und opencode aus dem Katalog. strict: Unbekanntes ist ein Fehler (400), Lücken füllt die Vorgabe.
   // Sonst (Fortsetzen, Neustart) bleibt nur, was gültig ist; Fehlendes übernimmt der Agent aus seiner Sitzung.
   private engineCfg(kind: string, want: { model?: string | null; effort?: string | null }, strict: boolean): string[] {
     // Codex ohne Sandbox (Einstellung "Codex mit vollem Zugriff"): gilt für neue und fortgesetzte Sitzungen
@@ -347,7 +347,7 @@ export class Actions {
 
   async setConfig(pane: string, cfg: Cfg) {
     const a = this.agent(pane);
-    if (a.kind === "codex" || a.kind === "gemini" || a.kind === "agy" || a.kind === "opencode") return this.setEngineConfig(a, a.kind, cfg);
+    if (a.kind === "codex" || a.kind === "agy" || a.kind === "opencode") return this.setEngineConfig(a, a.kind, cfg);
     if (a.kind && a.kind !== "claude") throw new ActionError(400, "Bei diesem Agent lässt sich kein Modell wählen");
     if (a.status === "working" || a.status === "blocked") throw new ActionError(409, "Geht nur, wenn der Agent nicht arbeitet");
     if (cfg.model && !MODELS.has(cfg.model)) throw new ActionError(400, "Unbekanntes Modell");
@@ -373,8 +373,8 @@ export class Actions {
     })());
   }
 
-  // Codex, Gemini und opencode: Modell und Effort wechseln heißt beenden und dieselbe Sitzung mit den neuen Werten fortsetzen
-  // ("codex resume <sitzung> -m … -c model_reasoning_effort=…", "gemini --resume <sitzung> -m …",
+  // Codex, Antigravity und opencode: Modell und Effort wechseln heißt beenden und dieselbe Sitzung mit den neuen Werten fortsetzen
+  // ("codex resume <sitzung> -m … -c model_reasoning_effort=…",
   // "agy --conversation <sitzung> --model … --effort …",
   // "opencode --session <sitzung> -m anbieter/modell").
   // /model im Agent würde die Vorgabe für alle künftigen Sitzungen ändern.
@@ -435,18 +435,8 @@ export class Actions {
   // Codex mit "--sandbox danger-full-access" starten (main.ts: Schalter in den Einstellungen, Standard aus)
   codexFullAccess: () => boolean = () => false;
 
-  // Gemini: herdr erkennt Gemini nur am Bildschirm und meldet keine Sitzung. Jede neue Sitzung bekommt darum eine
-  // Kennung von der App (--session-id), fortgesetzte tragen sie in --resume; gemini.ts liest sie aus der Befehlszeile.
-  // --skip-trust: der Ordner ist in der App gewählt, die Vertrauensfrage von Gemini wäre doppelt.
-  static geminiArgs(args: string[], newId: () => string = () => crypto.randomUUID()): string[] {
-    const out = args.includes("--skip-trust") ? [...args] : ["--skip-trust", ...args];
-    if (!out.some(a => a === "--resume" || a === "-r" || a === "--session-id" || /^--(resume|session-id)=/.test(a))) out.push("--session-id", newId());
-    return out;
-  }
-
   private async startIn(pane: string, _cwd: string, args: string[], kind = "claude") {
     if (kind === "claude" && this.beforeClaude) { try { this.beforeClaude(); } catch {} }
-    if (kind === "gemini") args = Actions.geminiArgs(args);
     // Nach /exit meldet herdr den Agent schon als weg, bevor die Shell bereit ist: kurz warten und erneut versuchen
     for (let i = 0; ; i++) {
       try {
@@ -474,7 +464,7 @@ export class Actions {
     throw new ActionError(504, "Agent hat sich nicht beendet");
   }
 
-  // agent: claude (Standard), codex (ChatGPT-Abo), gemini (Google-Konto) oder opencode (lokale KI über LiteLLM). Modus nur bei claude,
+  // agent: claude (Standard), codex (ChatGPT-Abo), agy (Antigravity, Google-Konto) oder opencode (lokale KI über LiteLLM). Modus nur bei claude,
   // Modell und Effort bei claude und codex (bei codex frei aus der Liste von Codex, hier nur das Format geprüft).
   async startAgent(o: { ws?: string; newSpace?: string; cwd: string; mode?: Mode; model?: string; effort?: string; prompt?: string; shell?: boolean; agent?: string; name?: string }): Promise<string> {
     if (!o.cwd) throw new ActionError(400, "Projektordner fehlt");
@@ -601,7 +591,7 @@ export class Actions {
     if (!await this.gone(pane, 12)) throw new ActionError(504, "Agent ließ sich nicht beenden");
   }
 
-  // Agent in einer offenen Shell starten (Claude, Codex, Gemini oder opencode)
+  // Agent in einer offenen Shell starten (Claude, Codex, Antigravity oder opencode)
   agentHere(pane: string, kind: string, cfg: Cfg) {
     if (!AGENT_KINDS.has(kind)) return Promise.reject(new ActionError(400, "Unbekannter Agent"));
     if (kind === "claude" && ((cfg.mode && !MODES.includes(cfg.mode)) || (cfg.model && !MODELS.has(cfg.model)) || (cfg.effort && !EFFORTS.has(cfg.effort)))) {
