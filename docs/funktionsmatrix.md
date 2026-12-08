@@ -10,7 +10,7 @@ Zeichen: ✓ geht, ◐ teilweise, ✗ geht nicht, n/a ergibt keinen Sinn.
 
 | Funktion | Claude Code | Codex | Gemini | opencode | Woran es hängt |
 |---|---|---|---|---|---|
-| Liste, Status, Wartet/Fertig | ✓ | ✓ | ✓ | ✓ | herdr-Integration je Agent; Gemini ohne Integration: herdr erkennt Status am Bildschirm |
+| Liste, Status, Wartet/Fertig | ✓ | ✓ | ✓ | ✓ | herdr-Integration je Agent; Gemini: eigene Integration der App über Gemini-Hooks (`bin/gemini-herdr-hook.mjs`, meldet working, blocked, idle sofort an herdr), Bildschirmerkennung als Absicherung |
 | Freigaben und Fragen beantworten | ✓ | ✓ | ✓ | ✓ | Bildschirm-Erkennung je Agent: Codex mit Ziffern, opencode mit der Knopfzeile (markierter Knopf aus den Farben); Gemini: Rahmen mit Frage und nummerierten Optionen, Ziffer wählt sofort |
 | Chatverlauf (Text, Werkzeuge, Diffs, Plan) | ✓ | ✓ | ✓ | ✓ | Claude: `~/.claude/projects/*.jsonl`; Codex: `~/.codex/sessions/**/rollout-*.jsonl`; opencode: `~/.local/share/opencode/opencode.db`. Sitzung meldet die herdr-Integration; Gemini: `~/.gemini/tmp/<projekt>/chats/session-*.jsonl`, Sitzung setzt die App selbst (`--session-id`) |
 | Antwortknöpfe (`answers`-Block, früher `antworten`) | ✓ | ✓ | ✓ | ✓ | Regel in der globalen Datei jedes Agents (`CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.config/opencode/AGENTS.md`); Gemini: `~/.gemini/GEMINI.md` |
@@ -38,7 +38,7 @@ Zeichen: ✓ geht, ◐ teilweise, ✗ geht nicht, n/a ergibt keinen Sinn.
 
 **Stand nach Stufe 1 und 2 (Chat):** Chat, Antwortknöpfe, Zitieren, Vorlesen, Browser und Tipps gehen mit allen vier Agents. Seit Stufe 2 auch Freigaben, Neustart, Schlafen, Suche und Slash-Befehle. Seit Stufe 3 laufen Gespräch, Optimierer, Zusammenfassung und Aufträge über eine wählbare Hintergrund-KI (Einstellungen, Hintergrund-KI). Nur noch an Claude gebunden: die vier Claude-Modi und die Kostenübersicht; Codex kennt nur Standard und Plan.
 
-**Gemini (seit 2026-12-08):** Gemini CLI hat keine herdr-Integration. herdr erkennt Status und Freigaben am Bildschirm; die Sitzung vergibt die App beim Start selbst (`--session-id <uuid>`) und liest sie aus der Befehlszeile des Prozesses zurück. Anmeldung mit dem Google-Konto im Einrichtungsassistenten (Login with Google, Code einfügen).
+**Gemini (seit 2026-12-08):** herdr 0.9.5 hat keine Integration für Gemini. Die App trägt deshalb eigene Hooks in `~/.gemini/settings.json` ein (Name `herdr-pocket`, solange Gemini eingeschaltet ist; fremde Hooks bleiben). Sie melden den Zustand sofort über herdrs Socket (`pane.report_agent`) und geben die Hoheit danach an die Bildschirmerkennung zurück (`pane.clear_agent_authority`), weil Gemini beim Abbruch mit Esc oder Strg+C keinen Hook mehr schickt; die Sitzung vergibt die App beim Start selbst (`--session-id <uuid>`) und liest sie aus der Befehlszeile des Prozesses zurück. Anmeldung mit dem Google-Konto im Einrichtungsassistenten (Login with Google, Code einfügen).
 
 **Wichtig für Codex:** Codex führt den herdr-Hook erst aus, wenn man ihm einmal vertraut („Hooks need review“, Auswahl „Trust all and continue“). Ohne das meldet Codex weder Status noch Sitzung an herdr, und die App zeigt nur das Terminal.
 

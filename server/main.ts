@@ -16,7 +16,7 @@ import { Actions, ActionError, codexMode } from "./actions.ts";
 import { PromptQueue } from "./queue.ts";
 import { Activity, LABEL, answerLabel, toJsonl } from "./activity.ts";
 import { readSession, transcriptPath, type SessionInfo } from "./transcript.ts";
-import { geminiPath, geminiSessionFallback, searchGemini, refreshGeminiModels, geminiCanListModels } from "./gemini.ts";
+import { geminiPath, geminiSessionFallback, searchGemini, refreshGeminiModels, setGeminiHooks, geminiHooksState, geminiCanListModels } from "./gemini.ts";
 import { readAgentLog, codexPath, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, codexUsage, codexHome, codexFreshScreen } from "./agentlogs.ts";
 import { codexModels } from "./codexmodels.ts";
 import { catalogs, catalogOf, pick, CLAUDE_MODELS, defaultForArea, withGlobalModel, type ModelArea, type ModelDefaults } from "./models.ts";
@@ -214,6 +214,7 @@ async function diagnostics(ua: string): Promise<string> {
     "herdr: " + await v(["herdr", "--version"]),
     ...await Promise.all(FEATURES.kinds.map(async k => k + ": " + await v([k, "--version"]))),
     "Funktionen: " + JSON.stringify(FEATURES),
+    ...((FEATURES.kinds || []).includes("gemini") ? ["Gemini-Hooks für herdr: " + geminiHooksState(GEMINI_HOOK)] : []),
     "Zugang: " + (process.env.CF_ACCESS_TEAM_DOMAIN ? "cloudflare" : process.env.HERDR_APP_AUTH === "none" ? "vpn" : process.env.HERDR_APP_DEV ? "lokal" : "?"),
     "Browser des Nutzers: " + ua.slice(0, 200),
     "",
@@ -423,6 +424,15 @@ const refreshGemini = async (force = false) => {
   if (await refreshGeminiModels(STATE_DIR, cmd => exec(cmd, { cwd: "/tmp", timeoutMs: 60_000 }))) scheduleState();
 };
 setTimeout(() => void refreshGemini(), 20_000); setInterval(() => void refreshGemini(), 3600_000);
+// Gemini: eigene herdr-Integration (Hooks in ~/.gemini/settings.json), solange Gemini als Agent eingeschaltet ist
+const GEMINI_HOOK = join(APP_ROOT, "bin", "gemini-herdr-hook.mjs");
+const syncGeminiHooks = () => {
+  try {
+    const r = setGeminiHooks((FEATURES.kinds || []).includes("gemini"), GEMINI_HOOK);
+    if (r !== "unverändert") console.log("Gemini: herdr-Hooks " + r);
+  } catch (e: any) { console.warn("Gemini: herdr-Hooks nicht eingetragen: " + (e?.message || e)); }
+};
+syncGeminiHooks();
 const areaDefault = (area: ModelArea, opts: { engine?: string; engines?: string[] } = {}) => defaultForArea(modelCatalogs(), settings.modelDefaults, area, opts);
 // Modell und Effort beim Start eines Agents (neuer Agent und "hier starten"): Ausdrückliches, sonst Vorgabe "Agenten"/"Allgemein"
 // dieser KI, für Claude zuletzt Opus mit hohem Effort
@@ -1718,6 +1728,7 @@ async function route(req: Request, url: URL): Promise<Response> {
       if (typeof b.usage === "boolean") setUsage(homedir(), b.usage, "sh " + join(APP_ROOT, "bin", "usage-statusline.sh"));
     } catch (e: any) { return fail(400, e.message || "Ging nicht"); }
     FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool);
+    if (Array.isArray(b.kinds)) syncGeminiHooks();
     if (Array.isArray(b.kinds) && b.kinds.includes("gemini")) void refreshGemini(true);
     scheduleState();
     return json(featureView());
