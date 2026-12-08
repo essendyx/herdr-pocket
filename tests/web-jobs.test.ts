@@ -26,7 +26,7 @@ test("Aufträge: eigener Tab mit Karte, Editor baut den Zeitplan, Speichern schi
   (d.getElementById("jTime") as any).value = "06:30";
   (d.querySelector('[data-jday="3"]') as any).click();
   // Agent je Auftrag wählbar, vorgewählt die Hintergrund-KI (Claude); Modelle aus dem Katalog als Liste
-  expect([...d.querySelectorAll("[data-jengine]")].map((x: any) => x.dataset.jengine)).toEqual(["claude", "codex", "gemini", "opencode"]);
+  expect([...d.querySelectorAll("[data-jengine]")].map((x: any) => x.dataset.jengine)).toEqual(["claude", "codex", "gemini", "agy", "opencode"]);
   expect(d.querySelector('[data-jengine][aria-pressed="true"]')!.getAttribute("data-jengine")).toBe("claude");
   (d.querySelector('[data-pick="job"][data-k="model"][data-val="haiku"]') as any).click();
   (d.getElementById("jEmail") as any).value = "ich@example.org";
