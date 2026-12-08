@@ -16,7 +16,7 @@ import { Actions, ActionError, codexMode } from "./actions.ts";
 import { PromptQueue } from "./queue.ts";
 import { Activity, LABEL, answerLabel, toJsonl } from "./activity.ts";
 import { readSession, transcriptPath, type SessionInfo } from "./transcript.ts";
-import { geminiPath, geminiSessionFallback, searchGemini, refreshGeminiModels } from "./gemini.ts";
+import { geminiPath, geminiSessionFallback, searchGemini, refreshGeminiModels, geminiCanListModels } from "./gemini.ts";
 import { readAgentLog, codexPath, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, codexUsage, codexHome, codexFreshScreen } from "./agentlogs.ts";
 import { codexModels } from "./codexmodels.ts";
 import { catalogs, catalogOf, pick, CLAUDE_MODELS, defaultForArea, withGlobalModel, type ModelArea, type ModelDefaults } from "./models.ts";
@@ -414,10 +414,11 @@ actions.beforeClaude = () => { prepareClaude(homedir(), PROJECTS_ROOT, !!setting
 // Abo-Verbrauch je Agent-Art (Senden nach dem Zurücksetzen, Warnung bei 80 und 95 Prozent)
 const USAGE_SRC = { claude: () => usageView(readJson("usage.json", null)), codex: () => (FEATURES.kinds || []).includes("codex") ? codexUsage() : null };
 const modelCatalogs = () => catalogs({ kinds: FEATURES.kinds || [], home: homedir(), localModel: FEATURES.localModel, apiModel: aiSettings.baseUrl ? aiSettings.model : "", stateDir: STATE_DIR });
-// Gemini: Modelle des angemeldeten Kontos im Hintergrund holen (beim Start, dann alle 6 Stunden), bis dahin die eingebaute Liste
+// Gemini: Modelle des angemeldeten Kontos im Hintergrund holen (beim Start, nach der Anmeldung, dann alle 6 Stunden);
+// ohne Anmeldung die eingebaute Liste (Gemini zeigt dann nur Modelle ohne Vorschauzugang)
 let geminiModelsAt = 0;
 const refreshGemini = async (force = false) => {
-  if (!(FEATURES.kinds || []).includes("gemini") || !whichTool("gemini") || (!force && Date.now() - geminiModelsAt < 6 * 3600_000)) return;
+  if (!(FEATURES.kinds || []).includes("gemini") || !whichTool("gemini") || !geminiCanListModels() || (!force && Date.now() - geminiModelsAt < 6 * 3600_000)) return;
   geminiModelsAt = Date.now();
   if (await refreshGeminiModels(STATE_DIR, cmd => exec(cmd, { cwd: "/tmp", timeoutMs: 60_000 }))) scheduleState();
 };

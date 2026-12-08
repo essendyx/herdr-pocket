@@ -1969,5 +1969,8 @@ window.I18N_EN = {
 "wartet, Gemini liest sie nach dem laufenden Schritt": "queued, Gemini reads it after the current step",
 "vor, sobald Gemini fertig ist.": "aloud as soon as Gemini is done.",
 "Melde dich mit deinem Google-Konto an und erlaube den Zugriff.": "Sign in with your Google account and allow access.",
-"Google zeigt danach einen Code an. Kopiere ihn und füge ihn hier ein.": "Google then shows a code. Copy it and paste it here."
+"Google zeigt danach einen Code an. Kopiere ihn und füge ihn hier ein.": "Google then shows a code. Copy it and paste it here.",
+"Stärkstes Modell, für anspruchsvolle Aufgaben": "Most capable model, for demanding tasks",
+"Schnell und stark, für die meiste Arbeit": "Fast and strong, for most work",
+"Bewährt, auch ohne Vorschauzugang": "Proven, also without preview access"
 };

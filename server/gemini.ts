@@ -322,14 +322,26 @@ export function geminiSessionFallback(a: { id: string; kind: string; cwd: string
 // Gemini kennt die Modelle seines Kontos ("gemini models list -o json"). Die App fragt im Hintergrund nach und merkt sich die
 // Liste im Zustandsordner; bis dahin (oder ohne Anmeldung) gilt die eingebaute Liste.
 export type GeminiModel = { id: string; name: string; desc: string };
+// Eingebaute Liste, solange Gemini noch keine eigene geliefert hat: die Modelle, die Gemini CLI 0.72 mit einem Konto
+// mit Vorschauzugang (z. B. Google AI Pro oder Ultra) anbietet. Ohne diesen Zugang stellt Gemini Vorschaumodelle selbst
+// auf Auto zurück. Beschreibungen gelten auch für die Liste von Gemini (dort sind sie meist leer).
 export const GEMINI_FALLBACK: GeminiModel[] = [
   { id: "auto", name: "Auto", desc: "Gemini CLI wählt je Aufgabe das passende Modell" },
-  { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro", desc: "Für anspruchsvolle Aufgaben" },
+  { id: "gemini-3.1-pro-preview", name: "Gemini 3.1 Pro", desc: "Stärkstes Modell, für anspruchsvolle Aufgaben" },
+  { id: "gemini-3.8-flash", name: "Gemini 3.8 Flash", desc: "Schnell und stark, für die meiste Arbeit" },
+  { id: "gemini-3-flash-preview", name: "Gemini 3 Flash", desc: "Schnell, für Routinearbeit" },
+  { id: "gemini-2.5-pro", name: "Gemini 2.5 Pro", desc: "Bewährt, auch ohne Vorschauzugang" },
+  { id: "gemini-3.5-flash-lite", name: "Gemini 3.5 Flash-Lite", desc: "Am schnellsten, für Kleinkram" },
+];
+// Nur für die Anzeige von Modellen aus Geminis Liste, die nicht in der eingebauten stehen
+const KNOWN: GeminiModel[] = [
+  { id: "gemini-3.1-pro-preview-customtools", name: "Gemini 3.1 Pro", desc: "Stärkstes Modell, für anspruchsvolle Aufgaben" },
   { id: "gemini-3.5-flash", name: "Gemini 3.5 Flash", desc: "Schnell, für Routinearbeit" },
   { id: "gemini-3.1-flash-lite", name: "Gemini 3.1 Flash-Lite", desc: "Am schnellsten, für Kleinkram" },
+  { id: "gemini-2.5-flash", name: "Gemini 2.5 Flash", desc: "Schnell, für Routinearbeit" },
 ];
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}$/;
-const pretty = (id: string) => id === "auto" ? "Auto" : id.replace(/^gemini-/, "Gemini ").replace(/-/g, " ").replace(/\b(pro|flash|lite|preview|exp)\b/g, w => w[0].toUpperCase() + w.slice(1));
+const pretty = (id: string) => id === "auto" ? "Auto" : id.replace(/-(?:preview|customtools)\b/g, "").replace(/^gemini-/, "Gemini ").replace(/-/g, " ").replace(/\b(pro|flash|lite|exp)\b/g, w => w[0].toUpperCase() + w.slice(1)).replace("Flash Lite", "Flash-Lite");
 export function parseGeminiModels(out: string): GeminiModel[] {
   let j: any; try { j = JSON.parse(out.slice(out.indexOf("["), out.lastIndexOf("]") + 1)); } catch { return []; }
   if (!Array.isArray(j)) return [];
@@ -339,8 +351,8 @@ export function parseGeminiModels(out: string): GeminiModel[] {
     if (!SAFE_ID.test(id) || seen.has(id)) continue;
     seen.add(id);
     const dn = String(m?.displayName || m?.name || "");
-    const fb = GEMINI_FALLBACK.find(x => x.id === id);
-    res.push({ id, name: dn && dn !== id ? dn : fb?.name || pretty(id), desc: String(m?.description || "").slice(0, 160) || fb?.desc || "" });
+    const fb = GEMINI_FALLBACK.find(x => x.id === id) || KNOWN.find(x => x.id === id);
+    res.push({ id, name: dn && dn !== id ? dn : fb?.name || pretty(id), desc: (id !== "auto" && String(m?.description || "").slice(0, 160)) || fb?.desc || "" });
   }
   return res;
 }
@@ -349,6 +361,14 @@ export function geminiModels(stateDir: string): GeminiModel[] {
   const j = readJson(cacheFile(stateDir));
   const list = Array.isArray(j?.models) ? j.models.filter((m: any) => m && SAFE_ID.test(String(m.id))).map((m: any) => ({ id: String(m.id), name: String(m.name || m.id), desc: String(m.desc || "") })) : [];
   return list.length ? list : GEMINI_FALLBACK;
+}
+// Liefert Gemini schon die Modelle des Kontos? Ohne Anmeldung zeigt es nur die Standardmodelle ohne Vorschauzugang,
+// die eingebaute Liste ist dann besser.
+export function geminiCanListModels(dir = geminiDir(), env: Record<string, string | undefined> = process.env): boolean {
+  if (env.GEMINI_API_KEY || env.GOOGLE_API_KEY || env.GOOGLE_GENAI_USE_VERTEXAI) return true;
+  const t = readJson(join(dir, "settings.json"))?.security?.auth?.selectedType;
+  if (t === "gemini-api-key" || t === "vertex-ai" || t === "compute-default-credentials") return true;
+  return geminiAccount(dir).loggedIn;
 }
 // Liste von Gemini holen und merken; true = neue Liste gespeichert
 export async function refreshGeminiModels(stateDir: string, run: (cmd: string[]) => Promise<{ code: number; out: string }>): Promise<boolean> {
