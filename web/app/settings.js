@@ -21,13 +21,13 @@
     return '<div class="row"><div class="lbl">' + label + (sub ? '<small>' + sub + '</small>' : "") + '</div><button type="button" class="switch" role="switch" data-sw="' + key + '" aria-checked="' + !!on + '" aria-label="' + label + '"></button></div>';
   }
   // Nur Agents anbieten, die auf dem Rechner eingerichtet sind; die Shell geht immer
-  const KIND_CHIP = { claude: "Claude Code", codex: "Codex", gemini: "Gemini", opencode: "Lokale KI" };
+  const KIND_CHIP = { claude: "Claude Code", codex: "Codex", gemini: "Gemini", agy: "Antigravity", opencode: "Lokale KI" };
   function kindChips(selected) {
     return [...feat().kinds, "shell"].map(k => '<button type="button" aria-pressed="' + (k === selected) + '" data-chip data-kind="' + esc(k) + '">' + esc(KIND_CHIP[k] || (k === "shell" ? "Shell" : k)) + '</button>').join("");
   }
   function kindHint(k) {
     const m = feat().localModel;
-    return { claude: "Claude Code mit deinem Claude-Abo.", codex: "OpenAI Codex mit deinem ChatGPT-Abo.", gemini: "Gemini CLI mit deinem Google-Konto (Google AI Pro oder Ultra).", opencode: "opencode mit " + (m || "einem lokalen Modell") + ". Nichts verlässt das eigene Netz.", shell: "Eine leere Shell im Projektordner." }[k] || "";
+    return { claude: "Claude Code mit deinem Claude-Abo.", codex: "OpenAI Codex mit deinem ChatGPT-Abo.", gemini: "Gemini CLI mit deinem Google-Konto (Google AI Pro oder Ultra).", agy: "Antigravity CLI mit deinem Google-Konto, mit den Gemini-4-Modellen deines Abos.", opencode: "opencode mit " + (m || "einem lokalen Modell") + ". Nichts verlässt das eigene Netz.", shell: "Eine leere Shell im Projektordner." }[k] || "";
   }
   // Einstellungen in Bereichen: am Rechner links eine Leiste und rechts der gewählte Bereich, am Handy eine Übersicht,
   // aus der sich jeder Bereich als eigene Seite öffnet. Alle Gruppen stehen immer im DOM (nur versteckt), damit ihre
@@ -191,13 +191,14 @@
     const f = v.features, a = v.avail, INST = "nicht installiert, einrichten mit install.sh";
     const row = (key, label, sub, on, can) => '<div class="row"><div class="lbl">' + label + (sub ? '<small>' + esc(sub) + '</small>' : "") + '</div><button type="button" class="switch" role="switch" data-feat="' + key + '" aria-checked="' + !!on + '" aria-label="' + esc(label) + '"' + (can ? "" : " disabled") + '></button></div>';
     const kind = (k, label, sub) => row("kind:" + k, label, a[k] ? sub : INST, f.kinds.includes(k), a[k] || f.kinds.includes(k));
-    return '<div class="row"><div class="lbl">Einrichtungsassistent<small>Konten von Claude, Codex, Gemini und GitHub anmelden</small></div><button type="button" class="btn" data-setup-open>Öffnen</button></div>' +
+    return '<div class="row"><div class="lbl">Einrichtungsassistent<small>Konten von Claude, Codex, Gemini, Antigravity und GitHub anmelden</small></div><button type="button" class="btn" data-setup-open>Öffnen</button></div>' +
       kind("claude", "Claude Code", "Agent mit Claude-Abo") +
       kind("codex", "Codex", "Agent mit ChatGPT-Abo" + (v.docker ? " · Sandbox: Container" : "")) +
       (f.kinds.includes("codex") ? (v.codexContainer
         ? row("codexFullAccess", "Codex mit vollem Zugriff", "im Container immer an, die Grenze ist der Container selbst", true, false)
         : row("codexFullAccess", "Codex mit vollem Zugriff", "startet und setzt Sitzungen fort mit --sandbox danger-full-access, ohne Sandbox", f.codexFullAccess, true)) : "") +
       kind("gemini", "Gemini", "Agent mit Google-Konto (Gemini CLI)") +
+      kind("agy", "Antigravity", "Agent mit Google-Konto (Antigravity CLI, Gemini 4)") +
       kind("opencode", "Lokale KI", "opencode mit lokalem Modell") +
       (f.kinds.includes("opencode") ? '<div class="row col">' + field("fModel", "Name des lokalen Modells", f.localModel, 'placeholder="z. B. Qwen 3.5 9B" maxlength="40"') + '</div>' : "") +
       (v.docker ? browserRow(v, row) : row("browser", "Browser-Tab", a.browser ? "Chrome der Agents ansehen und bedienen" : "nicht eingerichtet, einrichten mit install.sh", f.browser && a.browser, a.browser)) +
@@ -207,7 +208,7 @@
       row("gh", "Pull Requests und CI", a.gh ? "über die GitHub CLI" : "GitHub CLI fehlt", f.gh, a.gh || f.gh) +
       row("answers", "Antwortknöpfe", answersSub(v.answers), v.answers.state !== "aus", Object.values(v.answers.agents).some(x => x !== "eigen")) +
       (a.claude && f.kinds.includes("claude") ? row("tips", "Tipps in Claude Code", "Plugin „You should know“ mit „Wusste ich schon“", v.tips, true) : "") +
-      (f.kinds.some(k => k === "codex" || k === "gemini" || k === "opencode") ? row("agentTips", "Tipps für Codex, Gemini und opencode", "Karte über dem Eingabefeld, gemerkt auf dem Server", f.agentTips !== false, true) : "") +
+      (f.kinds.some(k => k === "codex" || k === "gemini" || k === "agy" || k === "opencode") ? row("agentTips", "Tipps für Codex, Gemini, Antigravity und opencode", "Karte über dem Eingabefeld, gemerkt auf dem Server", f.agentTips !== false, true) : "") +
       row("usage", "Abo-Anzeige im Kopf", v.usage === "fremd" ? "es gibt schon eine andere Statuszeile in ~/.claude/settings.json" : "Statuszeile in ~/.claude/settings.json", v.usage === "an", v.usage !== "fremd");
   }
   // Docker-Betrieb: der Schalter lädt und startet Chrome über ctl bzw. hält ihn an; Fortschritt aus /api/settings/features
@@ -516,7 +517,7 @@
       { l: "Zurückspielen", kind: "primary", act: () => go(true) }, { l: "Behalten", act: () => go(false) }, { l: "Abbrechen" }]);
   }
   // Antwortknöpfe je Agent: in welcher globalen Anweisungsdatei die Regel steht
-  const RULE_PATH = { claude: "~/.claude/CLAUDE.md", codex: "~/.codex/AGENTS.md", gemini: "~/.gemini/GEMINI.md", opencode: "~/.config/opencode/AGENTS.md" };
+  const RULE_PATH = { claude: "~/.claude/CLAUDE.md", codex: "~/.codex/AGENTS.md", gemini: "~/.gemini/GEMINI.md", agy: "~/.gemini/GEMINI.md", opencode: "~/.config/opencode/AGENTS.md" };
   function answersSub(x) {
     const parts = Object.entries(x.agents).map(([k, st]) => (KIND_CHIP[k] || k) + ": " + (st === "eigen" ? "von Hand" : st === "an" ? "an" : "aus"));
     return "Regel in " + Object.keys(x.agents).map(k => RULE_PATH[k] || k).join(", ") + (parts.length > 1 || x.state !== "aus" ? " (" + parts.join(", ") + ")" : "") + ". Gilt für neu gestartete Sitzungen";
@@ -645,7 +646,7 @@
     return API.put("/api/settings/mail", body).then(v => { integ.mail = v; integ.mailSec = null; paintInteg("mailGroup"); API.get("/api/settings/features").then(f => { integ.feat = f; paintInteg(); }); toast(body.host ? "Gespeichert" : "Mailserver entfernt"); });
   }
   // Hintergrund-KI: wer Optimierer, Zusammenfassung, Gespräch und Aufträge übernimmt
-  const AI_NAME = { claude: "Claude Code", codex: "Codex", gemini: "Gemini", opencode: "opencode", openai: "Eigene API" };
+  const AI_NAME = { claude: "Claude Code", codex: "Codex", gemini: "Gemini", agy: "Antigravity", opencode: "opencode", openai: "Eigene API" };
   function aiSetHTML() {
     const a = integ.ai;
     if (!a) return '<div class="row"><div class="lbl">Lade …</div></div>';
@@ -656,8 +657,8 @@
     const chip = (k, l) => '<button type="button" data-ai-prov="' + k + '" aria-pressed="' + (a.provider === k) + '">' + l + '</button>';
     return '<div class="row col">' +
       '<div class="lbl">Anbieter<small>Für Nachricht verbessern, Zusammenfassen, Live-Gespräch und Aufträge. Gerade aktiv: ' + esc(eff) +
-        (a.effective && !a.jobs ? '. Aufträge brauchen Claude Code, Codex, Gemini oder opencode.' : ". Aufträge wählen ihren Agent selbst.") + '</small></div>' +
-      '<div class="chips">' + chip("auto", "Automatisch") + ["claude", "codex", "gemini", "opencode"].filter(k => feat().kinds.includes(k)).map(k => chip(k, AI_NAME[k])).join("") + chip("openai", "Eigene API") + '</div>' +
+        (a.effective && !a.jobs ? '. Aufträge brauchen Claude Code, Codex, Gemini, Antigravity oder opencode.' : ". Aufträge wählen ihren Agent selbst.") + '</small></div>' +
+      '<div class="chips">' + chip("auto", "Automatisch") + ["claude", "codex", "gemini", "agy", "opencode"].filter(k => feat().kinds.includes(k)).map(k => chip(k, AI_NAME[k])).join("") + chip("openai", "Eigene API") + '</div>' +
       (own ? field("aiBase", "Adresse (OpenAI-kompatibel, z. B. LiteLLM, Ollama, OpenAI)", a.baseUrl, ' inputmode="url" placeholder="http://127.0.0.1:11434/v1"') +
         field("aiModel", "Modell", a.model) +
         field("aiKey", "API-Schlüssel (leer bei lokalen Diensten)", "", ' type="password" placeholder="' + (a.hasKey ? "gespeichert, leer lassen zum Behalten" : "kein Schlüssel") + '"')
@@ -1005,7 +1006,7 @@
     return '<div class="field" role="group" aria-labelledby="cf-cxo"><label id="cf-cxo">Modus</label><div class="segw">' + CODEX_MODES.map(x => '<button type="button" data-set="mode" data-val="' + x.v + '" aria-pressed="' + (m.v === x.v) + '">' + esc(x.s) + '</button>').join("") + '</div><div class="hint">' + esc(m.d) + '</div></div>';
   }
   // Modell wählbar: Claude immer, die anderen mit Sitzung (der Wechsel setzt sie fort). Codex immer, wegen des Modus.
-  const canCfg = a => isClaude(a) || a.kind === "codex" || ((a.kind === "gemini" || a.kind === "opencode") && !!a.sessionId);
+  const canCfg = a => isClaude(a) || a.kind === "codex" || ((a.kind === "gemini" || a.kind === "agy" || a.kind === "opencode") && !!a.sessionId);
   function openCfg(id, only) {
     H.cfgAgent = id || state.agent;
     const a = byId(H.cfgAgent); if (!a) return;

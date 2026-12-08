@@ -55,7 +55,7 @@ const TYPED_TTL_MS = 10 * 60_000;
 
 // Ziffern fehlen bewusst: Freigaben laufen nur über answer() mit Hash-Prüfung
 export const KEYS = new Set(["enter", "esc", "tab", "shift+tab", "up", "down", "left", "right", "ctrl+c", "ctrl+d"]);
-export const AGENT_KINDS = new Set(["claude", "codex", "gemini", "opencode"]);
+export const AGENT_KINDS = new Set(["claude", "codex", "gemini", "agy", "opencode"]);
 // Claude: aus dem zentralen Katalog (models.ts)
 export const MODELS = new Set(CLAUDE_MODELS.map(m => m.id));
 export const EFFORTS = new Set(CLAUDE_EFFORTS);
@@ -347,7 +347,7 @@ export class Actions {
 
   async setConfig(pane: string, cfg: Cfg) {
     const a = this.agent(pane);
-    if (a.kind === "codex" || a.kind === "gemini" || a.kind === "opencode") return this.setEngineConfig(a, a.kind, cfg);
+    if (a.kind === "codex" || a.kind === "gemini" || a.kind === "agy" || a.kind === "opencode") return this.setEngineConfig(a, a.kind, cfg);
     if (a.kind && a.kind !== "claude") throw new ActionError(400, "Bei diesem Agent lässt sich kein Modell wählen");
     if (a.status === "working" || a.status === "blocked") throw new ActionError(409, "Geht nur, wenn der Agent nicht arbeitet");
     if (cfg.model && !MODELS.has(cfg.model)) throw new ActionError(400, "Unbekanntes Modell");
@@ -375,6 +375,7 @@ export class Actions {
 
   // Codex, Gemini und opencode: Modell und Effort wechseln heißt beenden und dieselbe Sitzung mit den neuen Werten fortsetzen
   // ("codex resume <sitzung> -m … -c model_reasoning_effort=…", "gemini --resume <sitzung> -m …",
+  // "agy --conversation <sitzung> --model … --effort …",
   // "opencode --session <sitzung> -m anbieter/modell").
   // /model im Agent würde die Vorgabe für alle künftigen Sitzungen ändern.
   private setEngineConfig(a: { id: string; cwd: string; sessionId?: string | null; status: string }, kind: string, cfg: { mode?: string; model?: string; effort?: string }) {
@@ -406,10 +407,10 @@ export class Actions {
     })());
   }
 
-  // Unterhaltung umbenennen: Claude und Codex kennen beide "/rename <name>" und setzen den Namen als Fenstertitel
+  // Unterhaltung umbenennen: Claude, Codex und Antigravity kennen "/rename <name>"
   async rename(pane: string, name: unknown) {
     const a = this.agent(pane);
-    if (a.kind !== "claude" && a.kind !== "codex") throw new ActionError(400, "Umbenennen geht nur bei Claude und Codex");
+    if (a.kind !== "claude" && a.kind !== "codex" && a.kind !== "agy") throw new ActionError(400, "Umbenennen geht nur bei Claude, Codex und Antigravity");
     if (a.status === "working" || a.status === "blocked") throw new ActionError(409, "Geht nur, wenn der Agent nicht arbeitet");
     const n = cleanName(name);
     if (!n) throw new ActionError(400, "Name fehlt");
@@ -426,7 +427,7 @@ export class Actions {
 
   // Sitzung fortsetzen: jeder Agent hat seine eigene Schreibweise
   static resumeArgs(kind: string | undefined, sid: string): string[] {
-    return kind === "codex" ? ["resume", sid] : kind === "opencode" ? ["--session", sid] : ["--resume", sid];
+    return kind === "codex" ? ["resume", sid] : kind === "opencode" ? ["--session", sid] : kind === "agy" ? ["--conversation", sid] : ["--resume", sid];
   }
 
   // Wird vor jedem Start von Claude aufgerufen (main.ts: Ersteinrichtung vorbelegen); Fehler darin halten den Start nicht auf

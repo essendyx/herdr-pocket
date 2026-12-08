@@ -1,0 +1,12 @@
+[
+ {"id": "ag-effort", "line": "`/effort` stellt den Denkaufwand ein, von low bis xhigh.", "explanation": "Mehr Denkaufwand heißt gründlichere Antworten, aber mehr Zeit und Kontingent.\n- In der App wählst du Modell und Effort direkt am Agent, das gilt dann nur für diese Unterhaltung."},
+ {"id": "ag-plan", "line": "`/plan <Aufgabe>` lässt Antigravity erst planen und dann ausführen.", "explanation": "Gut für größere Änderungen: du siehst den Plan, bevor Dateien angefasst werden."},
+ {"id": "ag-btw", "line": "`/btw <Frage>` stellt eine Nebenfrage, ohne die laufende Aufgabe zu stören.", "explanation": "Die Antwort landet nicht im Verlauf der eigentlichen Aufgabe."},
+ {"id": "ag-compact", "line": "`/compact` fasst die Unterhaltung zusammen und macht Kontext frei.", "explanation": "Hilft bei langen Sitzungen, wenn Antigravity den Anfang vergisst oder langsamer wird.\n- `/context` zeigt vorher, wie voll der Kontext ist."},
+ {"id": "ag-rewind", "line": "`/rewind` spult die Unterhaltung zu einer früheren Nachricht zurück.", "explanation": "Praktisch, wenn ein Weg in die falsche Richtung lief."},
+ {"id": "ag-fork", "line": "`/fork` zweigt die Unterhaltung an dieser Stelle ab.", "explanation": "So probierst du einen zweiten Weg aus, ohne den ersten zu verlieren."},
+ {"id": "ag-usage", "line": "`/usage` zeigt, wie viel vom Kontingent deines Google-Kontos übrig ist.", "explanation": "Es gibt ein Wochenlimit und ein Limit für fünf Stunden."},
+ {"id": "ag-diff", "line": "`/diff` zeigt die noch nicht committeten Änderungen und die Änderungen je Schritt.", "explanation": "In der App siehst du die Änderungen auch im Verlauf als Diff."},
+ {"id": "ag-rules", "line": "Globale Regeln für Antigravity stehen in ~/.gemini/GEMINI.md.", "explanation": "Antigravity liest außerdem AGENTS.md im Projekt.\n- Die Gemini CLI nutzt dieselbe GEMINI.md."},
+ {"id": "ag-learn", "line": "`/learn` leitet aus Erfolgen und Korrekturen wiederverwendbare Regeln ab.", "explanation": "Nach einer Korrektur aufgerufen, merkt sich Antigravity, wie es künftig vorgehen soll."}
+]

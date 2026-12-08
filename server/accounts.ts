@@ -4,13 +4,19 @@
 // Gemini meldet sich nur in einem Terminal an ("Login with Google" ohne Browser, NO_BROWSER=true): die App gibt ihm per
 // "script" ein Pseudo-Terminal, reicht Adresse und Code wie bei Claude durch und beendet Gemini, sobald die Zugangsdaten
 // gespeichert sind (danach würde die Oberfläche starten).
+// Antigravity (agy) ebenso im Pseudo-Terminal: die App wählt "Google OAuth", reicht Adresse und Code durch und klickt
+// danach die erste Einrichtung durch (Farbschema, Nutzungsbedingungen ohne Freigabe der Daten zur Verbesserung).
+// Bei der Frage nach dem Ordner-Vertrauen ist alles erledigt; der Prozess wird beendet, ohne einem Ordner zu vertrauen.
 // Die App reicht Adresse und Code an die Oberfläche weiter und gibt nur geprüfte Codes an die CLI.
 import { readFileSync, statSync } from "fs";
 import { join } from "path";
 import { runCmd, spawnGroup, killGroup } from "./proc.ts";
 import { geminiAccount, geminiDir, preselectGoogleLogin } from "./gemini.ts";
+import { agyAccount, agyDir } from "./agy.ts";
+import { mkdtempSync, rmSync } from "fs";
+import { tmpdir } from "os";
 
-export const ACCOUNT_PROVIDERS = ["claude", "codex", "gemini", "gh"] as const;
+export const ACCOUNT_PROVIDERS = ["claude", "codex", "gemini", "agy", "gh"] as const;
 export type AccountProvider = typeof ACCOUNT_PROVIDERS[number];
 export class AccountError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 
@@ -21,18 +27,21 @@ export interface LoginView {
   error: string | null; account: string | null; startedAt: number;
 }
 
-const BIN: Record<AccountProvider, string> = { claude: "claude", codex: "codex", gemini: "gemini", gh: "gh" };
+const BIN: Record<AccountProvider, string> = { claude: "claude", codex: "codex", gemini: "gemini", agy: "agy", gh: "gh" };
 const LOGIN: Record<AccountProvider, string[]> = {
   claude: ["claude", "auth", "login", "--claudeai"],
   codex: ["codex", "login", "--device-auth"],
   // Fester Befehl für script (läuft über sh -c), keine Eingaben des Nutzers darin
   gemini: ["script", "-qfec", "gemini --skip-trust", "/dev/null"],
+  // breites Terminal, damit die Adresse in einer Zeile steht
+  agy: ["script", "-qfec", "stty cols 1000 rows 50 2>/dev/null; exec agy", "/dev/null"],
   gh: ["gh", "auth", "login", "--hostname", "github.com", "--git-protocol", "https", "--web", "--skip-ssh-key"],
 };
 const STATUS: Record<AccountProvider, string[]> = {
   claude: ["claude", "auth", "status", "--json"],
   codex: ["codex", "login", "status"],
   gemini: [],   // aus den Dateien unter ~/.gemini, siehe status()
+  agy: [],      // aus ~/.gemini/antigravity-cli/antigravity-oauth-token
   gh: ["gh", "auth", "status", "--hostname", "github.com"],
 };
 // Nur diese Anmeldeseiten werden weitergereicht, nie eine beliebige Adresse aus der Ausgabe
@@ -40,6 +49,7 @@ const URLS: Record<AccountProvider, RegExp> = {
   claude: /https:\/\/(?:claude\.ai|console\.anthropic\.com|platform\.claude\.com)\/[^\s'"<>]+/,
   codex: /https:\/\/auth\.openai\.com\/[^\s'"<>]+/,
   gemini: /https:\/\/accounts\.google\.com\/o\/oauth2\/[^\s'"<>]+/,
+  agy: /https:\/\/accounts\.google\.com\/o\/oauth2\/[^\s'"<>]+/,
   gh: /https:\/\/github\.com\/login\/device\b/,
 };
 const CODES: Partial<Record<AccountProvider, RegExp>> = {
@@ -104,6 +114,7 @@ export class Accounts {
     const none: Account = { provider: p, installed: false, loggedIn: false, account: null };
     if (!this.installed(p)) return none;
     if (p === "gemini") { const g = geminiAccount(this.gdir()); return { ...none, installed: true, loggedIn: g.loggedIn, account: g.account }; }
+    if (p === "agy") { const g = agyAccount(agyDir(this.home)); return { ...none, installed: true, loggedIn: g.loggedIn, account: g.account }; }
     const r = await this.run(STATUS[p]);
     const out = stripAnsi(r.out);
     if (p === "claude") {
@@ -124,6 +135,7 @@ export class Accounts {
 
   private gdir() { return geminiDir(this.env.GEMINI_CLI_HOME || this.home); }
   private credsAt(): number { try { return statSync(this.gdir() + "/oauth_creds.json").mtimeMs; } catch { return 0; } }
+  private agyAt(): number { try { return statSync(agyDir(this.home) + "/antigravity-oauth-token").mtimeMs; } catch { return 0; } }
 
   view(p: AccountProvider): LoginView | null { return this.sessions.get(p)?.view ?? null; }
 
@@ -132,14 +144,49 @@ export class Accounts {
     this.cancel(p, false);
     // Gemini: Anmeldung mit Google vorwählen, sonst fragt es erst nach der Art der Anmeldung
     if (p === "gemini") { try { preselectGoogleLogin(this.gdir()); } catch (e: any) { throw new AccountError(409, String(e?.message || e)); } }
-    const before = p === "gemini" ? this.credsAt() : 0;
-    const s: Session = { view: { provider: p, state: "starting", url: null, code: null, needsCode: p === "claude" || p === "gemini", error: null, account: null, startedAt: Date.now() }, proc: null, out: "", timer: null };
+    const before = p === "gemini" ? this.credsAt() : p === "agy" ? this.agyAt() : 0;
+    const pty = p === "gemini" || p === "agy";
+    // agy in einem leeren Ordner: die Vertrauensfrage am Ende gilt dann keinem echten Ordner
+    let tmp = "";
+    if (p === "agy") { try { tmp = mkdtempSync(join(tmpdir(), "agy-login-")); } catch {} }
+    const s: Session = { view: { provider: p, state: "starting", url: null, code: null, needsCode: p === "claude" || pty, error: null, account: null, startedAt: Date.now() }, proc: null, out: "", timer: null };
     this.sessions.set(p, s);
     let proc: ReturnType<typeof spawnGroup>;
-    const env = p === "gemini" ? { ...this.env, NO_BROWSER: "true", TERM: "xterm-256color" } : this.env;
-    try { proc = spawnGroup(LOGIN[p], { env, cwd: this.home, stdin: "pipe" }); }
+    const env = pty ? { ...this.env, NO_BROWSER: "true", TERM: "xterm-256color" } : this.env;
+    try { proc = spawnGroup(LOGIN[p], { env, cwd: tmp || this.home, stdin: "pipe" }); }
     catch { this.sessions.delete(p); throw new AccountError(503, BIN[p] + " lässt sich nicht starten"); }
     s.proc = proc;
+    if (tmp) void proc.exited.then(() => { try { rmSync(tmp, { recursive: true, force: true }); } catch {} });
+    // agy: Bildschirme nach der Anmeldung selbst beantworten, jeden höchstens einmal (Zähler je Bildschirm)
+    const seen = new Set<string>();
+    const key = (k: string, keys: string) => { if (seen.has(k)) return; seen.add(k); const w = proc.stdin as any; w.write(keys); w.flush?.(); };
+    // Maßgeblich ist der zuletzt gezeigte Bildschirm (die Ausgabe davor bleibt im Puffer stehen)
+    const MARKS: [string, RegExp][] = [["method", /Select login method/gi], ["theme", /Choose your color scheme/gi], ["terms", /Terms of Service/gi],
+      ["ready", /Do you trust the contents of this project|\? for shortcuts/g]];
+    const agyStep = (raw: string) => {
+      const t = raw.slice(-6000);
+      let cur = "", at = -1;
+      for (const [k, re] of MARKS) for (const m of t.matchAll(re)) if (m.index! > at) { at = m.index!; cur = k; }
+      if (cur === "method") return key("method", "\r");
+      if (this.agyAt() <= before) return;
+      if (cur === "theme") return key("theme", "\r");
+      // Nutzungsbedingungen: Haken bei "help improve" (Interaktionsdaten) entfernen, dann [Done]
+      if (cur === "terms") {
+        if (!seen.has("optout") && /\[x\]\s*Yes, I agree to help improve/i.test(t.slice(at))) return key("optout", "\r");
+        if (!seen.has("terms") && !seen.has("terms-wait")) { seen.add("terms-wait"); setTimeout(() => key("terms", "\x1b[B\x1b[B\x1b[C\r"), 400); }
+        return;
+      }
+      // Vertrauensfrage oder Eingabefeld: Einrichtung fertig
+      if (cur === "ready") finish();
+    };
+    const finish = () => {
+      const g = agyAccount(agyDir(this.home));
+      if (this.sessions.get(p) !== s || !g.loggedIn || s.view.state === "done") return;
+      s.view.state = "done"; s.view.account = g.account; s.view.error = null;
+      try { this.onDone?.(p); } catch {}
+      if (s.timer) clearTimeout(s.timer);
+      killGroup(proc);
+    };
     const feed = async (stream: ReadableStream<Uint8Array>) => {
       const dec = new TextDecoder();
       for await (const chunk of stream as any) {
@@ -149,6 +196,13 @@ export class Accounts {
         if (url) s.view.url = url;
         if (code) s.view.code = code;
         if (s.view.state === "starting" && s.view.url && (s.view.needsCode || s.view.code)) s.view.state = "waiting";
+        if (p === "agy") {
+          agyStep(stripAnsi(s.out));
+          if (s.view.state === "verifying" && /invalid_grant|failed to (exchange|authenticate)|authentication failed/i.test(stripAnsi(s.out).slice(-2000))) {
+            s.view.state = "failed"; s.view.error = "Der Code wurde nicht angenommen, bitte die Anmeldung neu starten";
+            killGroup(proc);
+          }
+        }
         // Gemini: abgelehnter Code (die CLI fragt dann mit neuer Adresse erneut, die gilt aber nicht mehr für den alten Code)
         if (p === "gemini" && s.view.state === "verifying" && /Failed to authenticate with (?:authorization|user) code/i.test(stripAnsi(s.out))) {
           s.view.state = "failed"; s.view.error = "Der Code wurde nicht angenommen, bitte die Anmeldung neu starten";
@@ -171,6 +225,17 @@ export class Accounts {
         if (s.timer) clearTimeout(s.timer);
         killGroup(proc);
       }, 400);
+    }
+    // agy: spätestens 30 s nach gespeicherter Anmeldung fertig, auch wenn die Einrichtung anders aussieht als erwartet
+    if (p === "agy") {
+      let since = 0;
+      const watch = setInterval(() => {
+        if (this.sessions.get(p) !== s || !["starting", "waiting", "verifying"].includes(s.view.state)) { clearInterval(watch); return; }
+        if (this.agyAt() <= before) return;
+        agyStep(stripAnsi(s.out));
+        if (!since) since = Date.now();
+        else if (Date.now() - since > 30_000) { clearInterval(watch); finish(); }
+      }, 500);
     }
     void feed(proc.stdout as ReadableStream<Uint8Array>); void feed(proc.stderr as ReadableStream<Uint8Array>);
     s.timer = setTimeout(() => {
@@ -202,7 +267,7 @@ export class Accounts {
     s.view.state = "verifying";
     const stdin = s.proc!.stdin as any;
     // Gemini liest im Pseudo-Terminal (Enter ist dort \r); die Eingabe bleibt offen, sonst endet script vorzeitig
-    if (p === "gemini") { stdin.write(code + "\r"); stdin.flush?.(); }
+    if (p === "gemini" || p === "agy") { stdin.write(code + "\r"); stdin.flush?.(); }
     else { stdin.write(code + "\n"); stdin.flush?.(); stdin.end?.(); }
     return s.view;
   }

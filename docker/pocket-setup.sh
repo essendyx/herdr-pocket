@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Einrichtung im Container, bei jedem Start von herdr: was der alte Installer am Benutzer eingerichtet hat
-# (Claude Code, herdr-Integrationen, Gemini-Vorgaben, Regeln in den Anweisungsdateien, Browser-MCP je Agent, Abo-Anzeige, Tipps,
+# (Claude Code, Antigravity, herdr-Integrationen, Gemini-Vorgaben, Regeln in den Anweisungsdateien, Browser-MCP je Agent, Abo-Anzeige, Tipps,
 # features.json). Grundlage: $STATE/install.conf (schreibt install.sh auf dem Host). Idempotent: ein zweiter Lauf
 # ändert nichts. Markierungen wie beim alten Installer, damit bestehende Installationen ohne Doppelungen übernommen werden.
 set -uo pipefail
@@ -17,7 +17,7 @@ TODO=()
 mkdir -p "$STATE"; chmod 700 "$STATE"
 [ -f "$CONF" ] || { warn "$CONF is missing, nothing to set up (run install.sh on the host)"; exit 0; }
 # install.conf nie als Shell-Code ausführen: nur bekannte Schlüssel mit gültigem Wert (dieselbe Liste wie in install.sh)
-CONF_KEYS="AG_CLAUDE AG_CODEX AG_GEMINI AG_OPENCODE LOCAL_MODEL ACCESS LOGIN PROJECTS PORT HOST ORIGIN PREVIEW ZONE CF_TEAM CF_EMAIL BROWSER VOICE TELEGRAM MAIL ANSWERS TIPS AGENT_TIPS USAGE GH SEARCH AI_BASE AI_MODEL SMTP_HOST SMTP_PORT SMTP_FROM SMTP_USER BROWSER_MEM"
+CONF_KEYS="AG_CLAUDE AG_CODEX AG_GEMINI AG_AGY AG_OPENCODE LOCAL_MODEL ACCESS LOGIN PROJECTS PORT HOST ORIGIN PREVIEW ZONE CF_TEAM CF_EMAIL BROWSER VOICE TELEGRAM MAIL ANSWERS TIPS AGENT_TIPS USAGE GH SEARCH AI_BASE AI_MODEL SMTP_HOST SMTP_PORT SMTP_FROM SMTP_USER BROWSER_MEM"
 conf_unquote() {
   local v=$1 out=""
   while [ -n "$v" ]; do
@@ -56,7 +56,7 @@ if [ -s "$STATE/features.json" ] && [ "${POCKET_CONF_WINS:-}" != 1 ]; then
   fj() { jq -r "$1" "$STATE/features.json" 2>/dev/null; }
   yn() { case "$1" in true) echo j ;; false) echo n ;; *) echo "$2" ;; esac; }
   if [ "$(fj '.kinds | type')" = array ]; then
-    for k in claude codex gemini opencode; do v=n; [ "$(fj ".kinds | index(\"$k\") != null")" = true ] && v=j; printf -v "AG_${k^^}" '%s' "$v"; done
+    for k in claude codex gemini agy opencode; do v=n; [ "$(fj ".kinds | index(\"$k\") != null")" = true ] && v=j; printf -v "AG_${k^^}" '%s' "$v"; done
   fi
   [ "$(fj '.localModel | type')" = string ] && LOCAL_MODEL=$(fj .localModel)
   TELEGRAM=$(yn "$(fj .telegram)" "${TELEGRAM:-}"); MAIL=$(yn "$(fj .mail)" "${MAIL:-}")
@@ -65,26 +65,33 @@ if [ -s "$STATE/features.json" ] && [ "${POCKET_CONF_WINS:-}" != 1 ]; then
   BROWSER=$(yn "$(fj .browser)" "${BROWSER:-}")
 fi
 PREV_USAGE=${USAGE:-n}; PREV_TIPS=${TIPS:-n}
-on AG_CLAUDE || on AG_CODEX || on AG_GEMINI || on AG_OPENCODE || { warn "no agent chosen"; AG_CLAUDE=j; }
+on AG_CLAUDE || on AG_CODEX || on AG_GEMINI || on AG_AGY || on AG_OPENCODE || { warn "no agent chosen"; AG_CLAUDE=j; }
 
 # ---------- Agents ----------
 if on AG_CLAUDE && [ ! -x "$HOME/.local/bin/claude" ]; then
   curl -fsSL --connect-timeout 20 -m 120 https://claude.ai/install.sh | timeout 600 bash >/dev/null 2>&1 && ok "Claude Code installed" || warn "Could not install Claude Code"
+fi
+# Antigravity CLI (Google): eigenes Installationsskript, legt agy nach ~/.local/bin und aktualisiert sich danach selbst
+if on AG_AGY && [ ! -x "$HOME/.local/bin/agy" ] && ! have agy; then
+  curl -fsSL --connect-timeout 20 -m 120 https://antigravity.google/cli/install.sh | timeout 900 bash >/dev/null 2>&1 && ok "Antigravity CLI installed" || warn "Could not install the Antigravity CLI"
 fi
 # Integrationen nur, wenn sie nicht schon aktuell sind (eine Neuinstallation schreibt die Codex-Hooks neu, die dann wieder Vertrauen brauchen)
 # herdr richtet eine Integration nur ein, wenn der Konfigurationsordner des Agents schon da ist
 on AG_CLAUDE && mkdir -p "$HOME/.claude"; on AG_CODEX && mkdir -p "${CODEX_HOME:-$HOME/.codex}"; on AG_OPENCODE && mkdir -p "$HOME/.config/opencode"
 # Gemini braucht keine Integration: herdr erkennt es am Bildschirm, die Sitzung ordnet die App selbst zu
 on AG_GEMINI && { mkdir -p "$HOME/.gemini"; chmod 700 "$HOME/.gemini"; }
+# Antigravity: herdrs Integration meldet die Unterhaltung (Fortsetzen, Verlauf), den Status liest herdr vom Bildschirm
+on AG_AGY && { mkdir -p "$HOME/.gemini/config"; chmod 700 "$HOME/.gemini"; }
 ist=$(herdr integration status 2>/dev/null || true)
-for k in claude codex opencode; do
-  v="AG_${k^^}"; on "$v" || continue
+for k in claude codex opencode antigravity-cli; do
+  v="AG_${k^^}"; [ "$k" = antigravity-cli ] && v=AG_AGY; on "$v" || continue
   if printf '%s\n' "$ist" | grep -q "^$k: current"; then ok "herdr integration $k up to date"
   else herdr integration install "$k" >/dev/null 2>&1 && ok "herdr integration $k" || warn "herdr integration install $k failed"; fi
 done
 on AG_CLAUDE && { [ -s "$HOME/.claude/.credentials.json" ] || TODO+=("Sign in to Claude: start claude in the app's terminal and run /login"); }
 on AG_CODEX && { [ -s "$HOME/.codex/auth.json" ] || TODO+=("Sign in to Codex: run codex login --device-auth in the app's terminal"); }
 on AG_GEMINI && { [ -s "$HOME/.gemini/oauth_creds.json" ] || TODO+=("Sign in to Gemini: in the app open Settings, Setup wizard and sign in with Google"); }
+on AG_AGY && { [ -s "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" ] || TODO+=("Sign in to Antigravity: in the app open Settings, Setup wizard and sign in with Google"); }
 
 # ---------- Regeln in den Anweisungsdateien ----------
 md_block() { # md_block name quelle|"" [ziel] : markierten Block setzen oder entfernen
@@ -103,7 +110,8 @@ rules() { # rules name quelle|"" j|n
   local name=$1 src=$2 want=$3 a f v
   for a in claude codex gemini opencode; do
     f=$(rule_file $a); v="AG_${a^^}"
-    if [ "$want" = j ] && on "$v"; then
+    # Gemini und Antigravity lesen beide ~/.gemini/GEMINI.md
+    if [ "$want" = j ] && { on "$v" || { [ "$a" = gemini ] && on AG_AGY; }; }; then
       if [ "$name" = antworten ] && [ -f "$f" ] && ! grep -q "herdr-pocket:antworten:start" "$f" && grep -qE '```(answers|antworten)' "$f"; then ok "$name rule already added by hand in $f"; continue; fi
       md_block "$name" "$src" "$f" && ok "$name rule in $f" || ok "$name rule up to date in $f"
     else
@@ -200,6 +208,15 @@ mcp_browser() { # on|off
   elif [ -s "$f" ] && jq -e --arg o "$HOME/.cache/playwright-mcp" '.mcpServers.browser.args | index($o)' "$f" >/dev/null 2>&1; then
     jq_set "$f" 'del(.mcpServers.browser) | if (.mcpServers // {}) == {} then del(.mcpServers) else . end' && ok "Gemini: MCP server browser removed"
   fi
+  f="$HOME/.gemini/config/mcp_config.json"
+  if [ "$mode" = on ] && on AG_AGY; then
+    mkdir -p "$(dirname "$f")"; [ -s "$f" ] || echo '{"mcpServers": {}}' > "$f"
+    if ! jq -e . "$f" >/dev/null 2>&1; then warn "Antigravity: $f is not plain JSON, please add the MCP server browser by hand"
+    elif jq -e '.mcpServers.browser' "$f" >/dev/null 2>&1 && ! jq -e --arg o "$HOME/.cache/playwright-mcp" '.mcpServers.browser.args | index($o)' "$f" >/dev/null 2>&1; then warn "Antigravity: own MCP server browser exists, left unchanged"
+    else jq_set "$f" --argjson a "$(printf '%s\n' "${MCP_ARGS[@]}" | jq -R . | jq -s .)" '.mcpServers.browser = {command: "npx", args: $a, disabled: false}' && ok "Antigravity: MCP server browser added" || ok "Antigravity: MCP server browser up to date"; fi
+  elif [ -s "$f" ] && jq -e --arg o "$HOME/.cache/playwright-mcp" '.mcpServers.browser.args | index($o)' "$f" >/dev/null 2>&1; then
+    jq_set "$f" 'del(.mcpServers.browser)' && ok "Antigravity: MCP server browser removed"
+  fi
   f="$HOME/.config/opencode/opencode.json"
   if [ "$mode" = on ] && on AG_OPENCODE; then
     mkdir -p "$(dirname "$f")"; [ -s "$f" ] || echo '{"$schema": "https://opencode.ai/config.json"}' > "$f"
@@ -237,6 +254,13 @@ mcp_herdr() {
   if on AG_GEMINI && gemini_json "$f"; then
     if jq -e '.mcpServers.herdr' "$f" >/dev/null 2>&1 && ! jq -e --arg m "$HMCP" '.mcpServers.herdr.args | index($m)' "$f" >/dev/null 2>&1; then warn "Gemini: own MCP server herdr exists, left unchanged"
     else jq_set "$f" --arg m "$HMCP" --arg u "$APP_URL" --arg s "$STATE" '.mcpServers.herdr = {command: "bun", args: [$m], env: {HERDR_APP_URL: $u, HERDR_APP_STATE: $s}}' && ok "Gemini: MCP server herdr added" || ok "Gemini: MCP server herdr up to date"; fi
+  fi
+  f="$HOME/.gemini/config/mcp_config.json"
+  if on AG_AGY; then
+    mkdir -p "$(dirname "$f")"; [ -s "$f" ] || echo '{"mcpServers": {}}' > "$f"
+    if ! jq -e . "$f" >/dev/null 2>&1; then warn "Antigravity: $f is not plain JSON, please add the MCP server herdr by hand"
+    elif jq -e '.mcpServers.herdr' "$f" >/dev/null 2>&1 && ! jq -e --arg m "$HMCP" '.mcpServers.herdr.args | index($m)' "$f" >/dev/null 2>&1; then warn "Antigravity: own MCP server herdr exists, left unchanged"
+    else jq_set "$f" --arg m "$HMCP" --arg u "$APP_URL" --arg s "$STATE" '.mcpServers.herdr = {command: "bun", args: [$m], env: {HERDR_APP_URL: $u, HERDR_APP_STATE: $s}, disabled: false}' && ok "Antigravity: MCP server herdr added" || ok "Antigravity: MCP server herdr up to date"; fi
   fi
   f="$HOME/.config/opencode/opencode.json"
   if on AG_OPENCODE; then
@@ -281,7 +305,7 @@ opencode_provider
 on GH && { gh auth status >/dev/null 2>&1 && ok "gh signed in" || TODO+=("Sign in to GitHub: run gh auth login in the app's terminal"); }
 
 # ---------- features.json für die App ----------
-kinds=(); on AG_CLAUDE && kinds+=('"claude"'); on AG_CODEX && kinds+=('"codex"'); on AG_GEMINI && kinds+=('"gemini"'); on AG_OPENCODE && kinds+=('"opencode"')
+kinds=(); on AG_CLAUDE && kinds+=('"claude"'); on AG_CODEX && kinds+=('"codex"'); on AG_GEMINI && kinds+=('"gemini"'); on AG_AGY && kinds+=('"agy"'); on AG_OPENCODE && kinds+=('"opencode"')
 jb() { on "$1" && echo true || echo false; }
 new=$(jq -n --argjson k "[$(IFS=,; echo "${kinds[*]}")]" --arg m "${LOCAL_MODEL:-}" \
   --argjson tg "$(jb TELEGRAM)" --argjson mail "$(jb MAIL)" --argjson s "$(jb SEARCH)" --argjson gh "$(jb GH)" \

@@ -4,14 +4,16 @@
 //   claude:   feste Liste (Aliase von Claude Code), Effort low bis max
 //   codex:    Liste aus ~/.codex/models_cache.json (pflegt Codex selbst), Effort je Modell
 //   gemini:   Liste des Google-Kontos ("gemini models list", im Zustandsordner gemerkt), sonst eingebaut; kein Effort
+//   agy:      Antigravity, Liste des Google-Kontos ("agy models", im Zustandsordner gemerkt), Effort je Modell
 //   opencode: Modelle der Anbieter aus ~/.config/opencode/opencode.json ("anbieter/modell"), kein Effort
 //   openai:   eigene API (Hintergrund-KI), das eine eingestellte Modell
 import { readFileSync } from "fs";
 import { join } from "path";
 import { codexModels, codexDir } from "./codexmodels.ts";
 import { geminiModels, geminiDefaultModel, geminiDir } from "./gemini.ts";
+import { agyModels } from "./agy.ts";
 
-export type Engine = "claude" | "codex" | "gemini" | "opencode" | "openai";
+export type Engine = "claude" | "codex" | "gemini" | "agy" | "opencode" | "openai";
 export type ModelOpt = { id: string; name: string; desc: string; efforts: string[]; effort: string | null };
 export type Catalog = { engine: Engine; name: string; models: ModelOpt[]; model: string | null; hint: string };
 export type Pick = { model?: string; effort?: string };
@@ -46,7 +48,7 @@ export function defaultForArea(list: Catalog[], defaults: ModelDefaults | undefi
   return undefined;
 }
 
-export const ENGINE_NAME: Record<Engine, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini", opencode: "opencode", openai: "Eigene API" };
+export const ENGINE_NAME: Record<Engine, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini", agy: "Antigravity", opencode: "opencode", openai: "Eigene API" };
 export const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export const CLAUDE_MODELS: ModelOpt[] = [
   { id: "opus", name: "Opus 5.5", desc: "Standard für anspruchsvolle Aufgaben", efforts: CLAUDE_EFFORTS, effort: "high" },
@@ -79,6 +81,12 @@ export function geminiCatalog(stateDir: string, dir = geminiDir()): Catalog {
   return { engine: "gemini", name: ENGINE_NAME.gemini, models, model, hint: "" };
 }
 
+// Antigravity: Modelle des Kontos mit ihren Effort-Stufen (bzw. eingebaute Liste)
+export function agyCatalog(stateDir: string): Catalog {
+  const models: ModelOpt[] = agyModels(stateDir).map(m => ({ id: m.id, name: m.name, desc: m.desc, efforts: m.efforts, effort: m.effort || null }));
+  return { engine: "agy", name: ENGINE_NAME.agy, models, model: models[0]?.id ?? null, hint: "" };
+}
+
 export function opencodeCatalog(home: string, label = ""): Catalog {
   let j: any = null;
   try { j = JSON.parse(readFileSync(join(home, ".config/opencode/opencode.json"), "utf8")); } catch {}
@@ -107,6 +115,7 @@ export function catalogs(c: CatalogCtx): Catalog[] {
   if (c.kinds.includes("claude")) out.push(claudeCatalog());
   if (c.kinds.includes("codex")) out.push(codexCatalog(c.codexDir));
   if (c.kinds.includes("gemini")) out.push(geminiCatalog(c.stateDir || "", c.geminiDir));
+  if (c.kinds.includes("agy")) out.push(agyCatalog(c.stateDir || ""));
   if (c.kinds.includes("opencode")) out.push(opencodeCatalog(c.home, c.localModel));
   if (c.apiModel) out.push(openaiCatalog(c.apiModel));
   return out;
@@ -138,5 +147,6 @@ export function engineArgs(engine: string, p: Pick): string[] {
   if (engine === "claude") return [...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : [])];
   if (engine === "codex") return [...(model ? ["-m", model] : []), ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : [])];
   if (engine === "opencode" || engine === "gemini") return model ? ["-m", model] : [];
+  if (engine === "agy") return [...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : [])];
   return [];
 }

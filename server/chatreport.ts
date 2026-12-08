@@ -93,7 +93,7 @@ export function feedMarkdown(feed: FeedItem[], who: string): string {
   return out.join("\n");
 }
 
-const KIND_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", opencode: "opencode" };
+const KIND_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex", gemini: "Gemini CLI", agy: "Antigravity", opencode: "opencode" };
 export const kindName = (k: string) => KIND_NAMES[k] || k;
 
 function metaRows(r: ReportInput): [string, string][] {
@@ -218,7 +218,7 @@ const GEKUERZT = enc.encode("[… Anfang gekürzt, vollständig in der lokalen K
 const grenze = (p: string) => INBOX_BILD.test(p) ? 5 * MiB : p === "ansicht.html" ? 4 * MiB : INBOX_ROH.has(p) ? 8 * MiB : 4 * MiB;
 // Pfad im Paket zu Pfad für die Inbox; ältere Pakete hatten andere Namen für Rohverlauf und Bilder
 function inboxPfad(p: string): string | null {
-  if (p === "codex-sitzung.jsonl" || p === "gemini-sitzung.jsonl") return "transkript.jsonl";
+  if (p === "codex-sitzung.jsonl" || p === "gemini-sitzung.jsonl" || p === "antigravity-sitzung.jsonl") return "transkript.jsonl";
   const alt = /^screenshots\/0([1-6])\.(png|jpg|webp)$/.exec(p);
   if (alt) return "screenshots/" + alt[1] + "." + alt[2];
   return INBOX_FEST.has(p) || INBOX_ROH.has(p) || INBOX_BILD.test(p) ? p : null;
