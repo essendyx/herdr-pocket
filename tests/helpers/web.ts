@@ -73,8 +73,9 @@ function startServer() {
       // Fehler zu einem Chat: Vorschau und Absenden (Antworten der Reihe nach aus fake.CR_SEND)
       if (/^\/api\/agents\/[^/]+\/report\/preview$/.test(u.pathname)) return J({ id: fake.CR_ID || "2026-12-08-aaaaaa", title: body?.title || "Titel", body: "Zusammenfassung des Berichts", inbox: true, files: fake.CR_FILES || [{ path: "chat.md", size: "1.2 KB" }] });
       if (u.pathname === "/api/report/chat" || u.pathname === "/api/report/chat/retry") { const a = (fake.CR_SEND || []).shift(); if (a && a.__status) return Response.json({ error: a.error }, { status: a.__status }); if (a) return J(a); } if (u.pathname === "/api/report/chat" || u.pathname === "/api/report/chat/retry") return J({ id: "2026-12-08-aaaaaa", local: "/state/reports/2026-12-08-aaaaaa", nummer: "2026-12-08-8e8f19" });
-      if (u.pathname === "/api/report/preview") return J({ repo: "o/r", title: "Titel", body: "Text\n<details><summary>Diagnose</summary>", via: "gh", sig: "siegel" });
-      if (u.pathname === "/api/report") return J({ repo: "o/r", title: "Titel", body: "x", via: "gh", created: true, url: "https://github.com/o/r/issues/9" });
+      // Meldung und Idee: Vorschau mit Siegel, Absenden über die Inbox (Antworten der Reihe nach aus fake.RP_SEND)
+      if (u.pathname === "/api/report/preview") return J({ kind: body?.kind || "bug", title: body?.title || "Titel", text: "Text der Meldung", ...(body?.diag ? { diag: "App: abc" } : {}), ...(body?.kontakt ? { kontakt: body.kontakt } : {}), via: fake.RP_VIA || "inbox", sig: "siegel" });
+      if (u.pathname === "/api/report") { const a = (fake.RP_SEND || []).shift(); if (a && a.__status) return Response.json({ error: a.error }, { status: a.__status }); return J(a || { nummer: "2026-12-08-1a2b3c" }); }
       // Fremder PR im PR-Test: ohne Bestätigung lehnt der Server ab und nennt die PR-Nummer
       if (u.pathname === "/api/update/apply" && fake.applyForeign && body?.confirmForeign !== fake.applyForeign) return Response.json({ error: "Fremder PR", foreignPr: fake.applyForeign }, { status: 403 });
       if (u.pathname === "/api/update/apply") return J({ ok: true, restarting: true });

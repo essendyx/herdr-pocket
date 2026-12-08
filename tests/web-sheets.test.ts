@@ -1,46 +1,133 @@
 // Web-Oberfläche: Fenster: modale Sheets, Lightbox, Fehler melden. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, keyDown, openSettings, tick, useWebServer } from "./helpers/web.ts";
+import { boot, calls, fake, FakeWS, keyDown, openSettings, srv, STATE, tick, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
-test("Fehler melden: Formular, Vorschau mit dem gesendeten Text, dann melden", async () => {
-  const w = await openSettings();
+// Meldung und Idee über die Inbox: Einstellungen öffnen, Inbox einschalten, Formular füllen, Vorschau laden
+async function meldungVorschau(kind: "bug" | "idea", inbox: string, felder: { title: string; text: string; kontakt?: string; diag?: boolean }) {
+  const w: any = await openSettings();
+  FakeWS.last!.push({ type: "state", data: { ...STATE, inboxOrigin: inbox } });
+  await tick(20);
   const d = w.document;
-  (d.querySelector("[data-report]") as any).click();
-  (d.getElementById("rpTitle") as any).value = "Titel";
-  (d.getElementById("rpText") as any).value = "Es geht etwas nicht";
+  d.querySelector('[data-report="' + kind + '"]').click();
+  d.getElementById("rpTitle").value = felder.title;
+  d.getElementById("rpText").value = felder.text;
+  if (felder.kontakt !== undefined) d.getElementById("rpKontakt").value = felder.kontakt;
+  if (felder.diag !== undefined) d.getElementById("rpDiag").checked = felder.diag;
   calls.length = 0;
-  (d.querySelector("[data-report-preview]") as any).click();
-  await new Promise(r => setTimeout(r, 50));
-  expect(calls.find(c => c.p === "/api/report/preview")!.body).toEqual({ title: "Titel", text: "Es geht etwas nicht", diag: true });
-  expect(d.querySelector(".rp-body")!.textContent).toContain("Diagnose");
-  expect(d.querySelector("[data-report-send]")!.textContent).toBe("Jetzt melden");
-  (d.querySelector("[data-report-send]") as any).click();
-  await new Promise(r => setTimeout(r, 50));
-  // Absenden schickt genau den Text der Vorschau samt Siegel, nichts neu erzeugt
-  expect(calls.find(c => c.p === "/api/report" && c.m === "POST")!.body).toEqual({ title: "Titel", body: "Text\n<details><summary>Diagnose</summary>", sig: "siegel" });
-  expect(d.querySelector(".report")).toBeNull();
+  d.querySelector("[data-report-preview]").click();
+  for (let i = 0; i < 50 && !d.querySelector(".report .rp-body"); i++) await tick(10);
+  return w;
+}
+const rpFrame = (w: any) => w.document.querySelector(".report .cr-check iframe");
+const rpSend = (w: any) => w.document.querySelector("[data-report-send]");
+const melde = (w: any, data: any, origin: string, source: any) => w.dispatchEvent(new w.MessageEvent("message", { data, origin, source }));
+
+test("Fehler melden: Formular mit Kontakt, Vorschau, Prüfung der Inbox, Absenden mit Siegel und Token, nur die Nummer", async () => {
+  const inbox = "http://localhost:" + srv.port;
+  const w = await meldungVorschau("bug", inbox, { title: "Titel", text: "Es geht etwas nicht", kontakt: "max@example.org" });
+  const d = w.document;
+  expect(calls.find(c => c.p === "/api/report/preview")!.body).toEqual({ title: "Titel", text: "Es geht etwas nicht", diag: true, kontakt: "max@example.org" });
+  expect(d.querySelector(".report .rp-body").textContent).toBe("Text der Meldung");
+  expect(d.querySelector(".report").textContent).toContain("App: abc");
+  expect(d.querySelector(".report").textContent).toContain("max@example.org");
+  expect(d.querySelector(".report").textContent).toContain("privates Repo");
+  expect(d.querySelector(".report").textContent).toContain("Zum Senden kurz bestätigen, dass du ein Mensch bist.");
+  expect(rpFrame(w).getAttribute("src")).toBe(inbox + "/pruefen");
+  expect(rpFrame(w).getAttribute("sandbox")).toBe("allow-scripts allow-same-origin");
+  expect(rpSend(w).textContent).toBe("Jetzt melden");
+  expect(rpSend(w).disabled).toBe(true);
+  // Fremde Herkunft oder fremdes Fenster zählen nicht
+  melde(w, { typ: "herdr-inbox-turnstile", token: "boese" }, "http://127.0.0.1:" + srv.port, rpFrame(w).contentWindow);
+  melde(w, { typ: "herdr-inbox-turnstile", token: "boese" }, inbox, w);
+  expect(rpSend(w).disabled).toBe(true);
+  melde(w, { typ: "herdr-inbox-turnstile", token: "tok1" }, inbox, rpFrame(w).contentWindow);
+  expect(rpSend(w).disabled).toBe(false);
+  melde(w, { typ: "herdr-inbox-turnstile-abgelaufen" }, inbox, rpFrame(w).contentWindow);
+  expect(rpSend(w).disabled).toBe(true);
+  melde(w, { typ: "herdr-inbox-turnstile", token: "tok1" }, inbox, rpFrame(w).contentWindow);
+  let geoeffnet = 0; w.open = () => { geoeffnet++; return null; };
+  calls.length = 0;
+  rpSend(w).click();
+  await tick(50);
+  // Absenden schickt genau den Text der Vorschau samt Siegel und Token, nichts neu erzeugt
+  expect(calls.find(c => c.p === "/api/report" && c.m === "POST")!.body).toEqual({ kind: "bug", title: "Titel", text: "Text der Meldung", diag: "App: abc", kontakt: "max@example.org", sig: "siegel", turnstile: "tok1" });
+  expect(d.querySelector(".report").textContent).toContain("2026-12-08-1a2b3c");
+  expect(d.querySelector(".report a[href]")).toBeNull();
+  expect(rpFrame(w)).toBeNull();
+  expect(geoeffnet).toBe(0);
+  // Neu öffnen: frisches Formular, Kontakt nicht gemerkt
+  d.querySelector("[data-close-btn]").click();
+  d.querySelector('[data-report="bug"]').click();
+  expect(d.getElementById("rpKontakt").value).toBe("");
+  expect(d.getElementById("rpTitle").value).toBe("");
   await w.happyDOM.abort(); w.close();
 });
 
-test("Idee vorschlagen: eigener Dialog, ohne Diagnose vorausgewählt, schickt kind idea", async () => {
-  const w = await openSettings();
+test("Fehler melden: Prüfung abgelehnt, neues iframe, Erneut senden mit neuem Token ohne neue Vorschau", async () => {
+  const inbox = "http://localhost:" + srv.port;
+  const w = await meldungVorschau("bug", inbox, { title: "Titel", text: "Es geht etwas nicht", diag: false });
   const d = w.document;
-  const b = d.querySelector('[data-report="idea"]') as any;
-  expect(b).not.toBeNull();
-  b.click();
-  expect(d.querySelector(".report h2")!.textContent).toBe("Idee vorschlagen");
-  expect((d.querySelector("#rpDiag") as any).checked).toBe(false);
-  (d.querySelector("#rpTitle") as any).value = "Dunkles Design";
-  (d.querySelector("#rpText") as any).value = "Bitte ein dunkles Design";
+  expect(calls.find(c => c.p === "/api/report/preview")!.body).toEqual({ title: "Titel", text: "Es geht etwas nicht", diag: false });
+  const f1 = rpFrame(w);
+  melde(w, { typ: "herdr-inbox-turnstile", token: "tok1" }, inbox, f1.contentWindow);
+  fake.RP_SEND = [{ gesendet: false, fehler: "Prüfung fehlgeschlagen", captcha: true }, { nummer: "2026-12-08-0f0f0f" }];
   calls.length = 0;
-  (d.querySelector("[data-report-preview]") as any).click();
-  await new Promise(r => setTimeout(r, 50));
-  expect(calls.find(c => c.p === "/api/report/preview")!.body).toEqual({ title: "Dunkles Design", text: "Bitte ein dunkles Design", diag: false, kind: "idea" });
-  expect(d.querySelector("[data-report-send]")!.textContent).toBe("Jetzt vorschlagen");
+  rpSend(w).click();
+  await tick(50);
+  expect(d.querySelector(".report .cr-status").textContent).toContain("Captcha neu lösen");
+  const f2 = rpFrame(w);
+  expect(f2).not.toBe(f1);
+  expect(rpSend(w).disabled).toBe(true);
+  expect(rpSend(w).textContent).toBe("Erneut senden");
+  melde(w, { typ: "herdr-inbox-turnstile", token: "alt" }, inbox, f1.contentWindow);
+  expect(rpSend(w).disabled).toBe(true);
+  melde(w, { typ: "herdr-inbox-turnstile", token: "tok2" }, inbox, f2.contentWindow);
+  rpSend(w).click();
+  await tick(50);
+  expect(calls.filter(c => c.p === "/api/report/preview")).toHaveLength(0);
+  expect(calls.filter(c => c.p === "/api/report").map(c => c.body.turnstile)).toEqual(["tok1", "tok2"]);
+  expect(d.querySelector(".report").textContent).toContain("2026-12-08-0f0f0f");
+  fake.RP_SEND = [];
   await w.happyDOM.abort(); w.close();
 });
+
+test("Idee vorschlagen: eigener Dialog, ohne Diagnose vorausgewählt, schickt kind idea, Knopf Jetzt vorschlagen", async () => {
+  const inbox = "http://localhost:" + srv.port;
+  const w = await meldungVorschau("idea", inbox, { title: "Dunkles Design", text: "Bitte ein dunkles Design" });
+  const d = w.document;
+  expect(d.querySelector(".report h2").textContent).toBe("Idee vorschlagen");
+  expect(calls.find(c => c.p === "/api/report/preview")!.body).toEqual({ title: "Dunkles Design", text: "Bitte ein dunkles Design", diag: false, kind: "idea" });
+  expect(rpSend(w).textContent).toBe("Jetzt vorschlagen");
+  melde(w, { typ: "herdr-inbox-turnstile", token: "tok" }, inbox, rpFrame(w).contentWindow);
+  calls.length = 0;
+  rpSend(w).click();
+  await tick(50);
+  expect(calls.find(c => c.p === "/api/report")!.body).toEqual({ kind: "idea", title: "Dunkles Design", text: "Text der Meldung", sig: "siegel", turnstile: "tok" });
+  expect(d.querySelector(".report").textContent).toContain("2026-12-08-1a2b3c");
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Meldung bei abgeschalteter Inbox: Vorschau ohne Prüfung und ohne Senden, Hinweis", async () => {
+  fake.RP_VIA = "local";
+  const w = await meldungVorschau("bug", "", { title: "Titel", text: "Es geht etwas nicht" });
+  const d = w.document;
+  expect(rpFrame(w)).toBeNull();
+  expect(rpSend(w)).toBeNull();
+  expect(d.querySelector(".report").textContent).toContain("Einreichen ist abgeschaltet");
+  fake.RP_VIA = "";
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Einstellungen, Rückmeldung: landet privat beim Projekt, nicht mehr öffentlich auf GitHub", async () => {
+  const w: any = await openSettings();
+  const t = w.document.querySelector('[data-report="bug"]').closest(".group").textContent;
+  expect(t).toContain("privat beim Projekt");
+  expect(t).not.toMatch(/öffentlich|GitHub/);
+  await w.happyDOM.abort(); w.close();
+});
+
 test("Sheets bleiben modal, auch nachdem die Speicherbereinigung lief (Beobachter darf nicht verschwinden)", async () => {
   const w = await boot();
   const d = w.document;
@@ -94,4 +181,23 @@ test("Lightbox hat einen echten Schließen-Knopf", async () => {
   await tick(10);
   expect(d.querySelector(".lightbox")).toBeNull();
   await w.happyDOM.abort(); w.close();
+});
+
+test("Englisch: Meldung mit Prüfung, Kontakt und Hinweisen ganz übersetzt", async () => {
+  fake.LANG = "en";
+  try {
+    const w: any = await meldungVorschau("bug", "http://localhost:" + srv.port, { title: "Titel", text: "Es geht etwas nicht", kontakt: "max@example.org" });
+    const d = w.document, I = w.I18N;
+    I.apply();
+    const t = d.querySelector(".report").textContent;
+    for (const s of ["To send, quickly confirm that you are human.", "Keys, addresses and names are redacted.", "Contact for questions", "Diagnostics", "Report now"]) expect(t).toContain(s);
+    for (const s of ["Zum Senden", "geschwärzt", "Kontakt", "Jetzt melden"]) expect(t).not.toContain(s);
+    d.querySelector("[data-report-edit]").click();
+    I.apply();
+    expect(d.querySelector('label[for="rpKontakt"]').textContent).toBe("Contact for questions (optional)");
+    expect(d.querySelector("#rpKontakt").closest(".field").querySelector(".hint").textContent).toBe("Only if you want a reply. Sent along with this report and not saved in the app.");
+    for (const k of ["Nicht gesendet.", "Einreichen ist abgeschaltet. Den Text kannst du von hier kopieren.", "Landet privat beim Projekt, über den Einreichungsdienst. Vor dem Senden siehst du genau, was rausgeht, Schlüssel, Adressen und Namen werden geschwärzt.", "Schlag eine neue Funktion oder Verbesserung vor. Landet ebenfalls privat beim Projekt."]) expect(I.tr(k)).not.toBe(k);
+    expect(I.t("Danke! Deine Meldung ist unter der Nummer {nummer} eingegangen.", { nummer: "2026-12-08-1a2b3c" })).toBe("Thanks! Your report was received as number 2026-12-08-1a2b3c.");
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.LANG = "de"; }
 });

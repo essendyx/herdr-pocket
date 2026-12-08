@@ -120,3 +120,10 @@ export function instVersion(release: string | null | undefined, commit: string):
   const c = /^[0-9a-f]{7,}/i.exec(commit || "");
   return "0.0.0+" + (c ? c[0].slice(0, 7).toLowerCase() : "unbekannt");
 }
+
+// Wie titelSauber des Dienstes (herdr-pocket-inbox, src/entschaerfen.ts): ANSI-Folgen, Steuer- und Richtungszeichen
+// raus, Leerraum zu einem Leerzeichen. Bleiben weniger als 4 Zeichen, lehnt der Dienst den Titel ab.
+export function titelSauber(s: string): string {
+  return String(s).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u0085\u202a-\u202e\u2066-\u2069]/g, "")
+    .replace(/\s+/g, " ").trim();
+}

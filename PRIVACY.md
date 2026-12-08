@@ -21,13 +21,24 @@ The app only connects to third parties for features you use:
 |---|---|---|
 | Web push service of your browser (Apple, Google, Mozilla) | Push notifications are on | End-to-end encrypted message: project name, status, and, if you switch on "Show command and reply in the notification" in the notification settings (off by default), the command waiting for approval or the start of the agent's last answer |
 | GitHub (`api.github.com`, `ghcr.io`) | Update check | No personal data, only the request for the latest version |
-| GitHub issue | Only when you send a bug report yourself | The text you see in the preview before sending |
+| Submission service (`HERDR_APP_INBOX_URL`, default `inbox.dennis-buerger.de`) for bug reports and ideas | Only when you use "Report a bug" or "Suggest an idea" in the settings, solve the check (Cloudflare Turnstile) and press send after the preview | Exactly the title, text and, if you tick it, the diagnostics you see in the preview, plus the app version, the installation name if you set one, the contact for questions only if you typed one into that optional field, and the public key of this installation. Keys, addresses and names are redacted before the preview. The answer is only a report number |
 | Submission service (`HERDR_APP_INBOX_URL`, default `inbox.dennis-buerger.de`) for chat reports | Only when you use "Report a bug in this chat", solve the check (Cloudflare Turnstile, loaded from the service in a frame) and press send after the preview | Your description, the full chat history of that agent (with tool output and diffs), the raw session log, agent and git metadata, device info, recent page errors, app diagnostics, your images and optionally a frozen copy of the chat view, plus the app version, the installation name if you set one, and the public key of this installation. The service files it in a private GitHub repo and answers only with a report number. Keys, tokens and passwords are redacted, paths and names stay. A copy stays on the server under `reports/` |
 | Groq or your configured speech service | You record a voice message | The recording |
 | Your configured AI provider | "Verbessern", summaries, live talk, scheduled jobs that use it | The prompt and the needed context |
 | Telegram | You set up Telegram for job results | The job result |
 | Your SMTP server | You set up mail | The mail |
 | Cloudflare | You use Cloudflare Tunnel or Access | Your traffic passes through Cloudflare, as with any site behind it |
+
+## Submission service
+
+Bug reports, ideas and chat reports are not posted to a public issue tracker. They go to a small submission service at `inbox.dennis-buerger.de`, operated by the owner of this project, which files each one as an issue in a private GitHub repository of the project. The repository is not public. You get back a report number, no link.
+
+- **Check page:** before sending, the app shows the service's check page `/pruefen` in a frame. It uses Cloudflare Turnstile to tell people from bots; for that, Cloudflare processes your IP address and browser signals. You may have to tap a box to confirm you are human.
+- **Key per installation:** each installation signs its submissions with its own key (`inbox-key.json` in the state folder, mode 600). The service only sees the public key, and only an id derived from it is visible in the private repository. It is used to group submissions and to limit abuse, not to identify you.
+- **Contact:** a contact for questions is only sent if you type one into the optional field of a bug report or idea. The app does not store or prefill it.
+- **Retention:** files of chat reports (history, logs, images) are deleted from the repository 90 days after receipt; the issue text remains. Bug reports and ideas consist of the issue text only.
+- **Earlier deletion:** write to dennis@db-itsolutions.de with the report number, and the report is deleted.
+- **Turning it off:** set `HERDR_APP_INBOX_URL` to an empty value. Nothing is sent then; chat reports stay on your server.
 
 The coding agents themselves (Claude Code, Codex, opencode) talk to their providers under their own terms; herdr-pocket does not change that.
 

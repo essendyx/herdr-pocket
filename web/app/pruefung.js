@@ -1,0 +1,44 @@
+// herdr App, Teil pruefung.js. Prüfung des Einreichungsdienstes (Inbox) für Chat-Berichte, Meldungen und Ideen: dessen
+// Seite /pruefen läuft als iframe, der Nutzer bestätigt dort (Turnstile), und das Token kommt per postMessage herauf.
+// Ein Token gilt nur einmal, daher nach jedem Sendeversuch ein frisches iframe.
+// Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
+(function () {
+  const H = window.HerdrApp;
+  const { esc, T } = H;
+  const inboxOrigin = () => (H.S && H.S.inboxOrigin) || "";
+  // Feld für die Vorschau: Platz für das iframe (id für neu()) und ein kurzer Hinweis
+  const pruefungHTML = id => '<div class="field pruefung"><label>' + esc(T("Prüfung")) + '</label><div id="' + esc(id) + '" class="cr-check"></div>' +
+    '<div class="hint">' + esc(T("Zum Senden kurz bestätigen, dass du ein Mensch bist.")) + '</div></div>';
+  // Eine Prüfung je Ablauf. aktiv(): darf gerade ein Token ankommen, geaendert(): Token kam an oder ist verfallen.
+  // Token nur mit der Herkunft der Inbox und nur aus dem Fenster des aktuellen iframes.
+  function pruefung(aktiv, geaendert) {
+    let frame = null;
+    const p = {
+      token: "",
+      // Frisches iframe in slot (oder keins, wenn slot fehlt oder die Inbox aus ist), bis zum neuen Token kein Senden
+      neu(slot) {
+        p.token = ""; frame = null;
+        if (!slot || !inboxOrigin()) return;
+        frame = document.createElement("iframe");
+        frame.src = inboxOrigin() + "/pruefen";
+        frame.title = T("Prüfung");
+        frame.setAttribute("referrerpolicy", "no-referrer");
+        // Turnstile braucht Skripte und den eigenen Ursprung, mehr nicht (keine Popups, keine Navigation der App)
+        frame.setAttribute("sandbox", "allow-scripts allow-same-origin");
+        frame.setAttribute("data-noi18n", "");
+        slot.replaceChildren(frame);
+      },
+    };
+    window.addEventListener("message", e => {
+      if (!frame || !frame.isConnected || !aktiv()) return;
+      const o = inboxOrigin(), m = e.data;
+      if (!o || e.origin !== o || e.source !== frame.contentWindow || !m || typeof m !== "object") return;
+      if (m.typ === "herdr-inbox-turnstile" && typeof m.token === "string" && m.token && m.token.length <= 4096) p.token = m.token;
+      else if (m.typ === "herdr-inbox-turnstile-abgelaufen") p.token = "";
+      else return;
+      geaendert();
+    });
+    return p;
+  }
+  Object.assign(H, { inboxOrigin, pruefung, pruefungHTML });
+})();

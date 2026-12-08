@@ -32,7 +32,7 @@ Zeichen: ✓ geht, ◐ teilweise, ✗ geht nicht, n/a ergibt keinen Sinn.
 | E-Mail aus Aufträgen | ✓ | ✓ | ✓ | ✓ | die App schickt per SMTP, egal welche KI den Auftrag ausführt |
 | Tipps („Wusste ich schon“, „Im Chat besprechen“) | ✓ | ✓ | ✓ | ✓ | Claude: Plugin `cc-plugin-you-should-know@builtin`; Codex und opencode: eigener Katalog `install/tips/*.json`, gemerkt in `tips.json`; Gemini: eigener Katalog wie Codex |
 | Zitieren einer älteren Antwort | ✓ | ✓ | ✓ | ✓ | Chatverlauf |
-| Fehler melden, Idee vorschlagen | ✓ | ✓ | ✓ | ✓ | `gh issue create` mit Label `bug` bzw. `enhancement` (ohne Rechte dafür ohne Label), sonst vorausgefüllte GitHub-Seite |
+| Fehler melden, Idee vorschlagen | ✓ | ✓ | ✓ | ✓ | über den Einreichungsdienst (`HERDR_APP_INBOX_URL`, Art `meldung` bzw. `idee`) an ein privates Repo, mit Prüfung (Turnstile), zurück kommt nur eine Nummer |
 | Git-Tab, Vorschau, Anhänge, Push, Telegram, Sprache | ✓ | ✓ | ✓ | ✓ | unabhängig vom Agent |
 | Tab CI (GitHub Actions) | ✓ | ✓ | ✓ | ✓ | alle Läufe des Repositorys oder nur des Branches, Filter fehlgeschlagen und läuft, Lauf mit Jobs und Fehlerzeilen, fehlgeschlagene neu starten; braucht die GitHub-Verbindung |
 
@@ -90,7 +90,7 @@ Zeichen: ✓ geht, ◐ teilweise, ✗ geht nicht, n/a ergibt keinen Sinn.
 3. Projektordner einstellbar (`HERDR_APP_PROJECTS`, Standard `~/src`), im Assistenten gefragt.
 4. Funktionen, die Claude brauchen, ohne Claude ausblenden (Aufträge, Gespräch, Optimierer, Zusammenfassen, Abo, Kosten) statt Fehler zu zeigen.
 5. Tipps: Claude-Plugin `cc-plugin-you-should-know@builtin` im Assistenten und unter Funktionen ein- und ausschalten (`enabledPlugins` in `~/.claude/settings.json`).
-6. Fehler melden aus der App: Issue über `gh` (eigener GitHub-Name), sonst vorausgefüllte GitHub-Seite; Vorschau und automatische Schwärzung vor dem Senden.
+6. Fehler melden aus der App: über den Einreichungsdienst an ein privates Repo des Projekts; Vorschau und automatische Schwärzung vor dem Senden.
 7. Installer: Architektur prüfen (Browser nur auf x86_64), dnf und pacman neben apt, ufw/firewalld erkennen.
 
 **Stufe 2, Chat für alle Agents (erledigt 2026-12-03; Kosten bewusst nur bei Claude)**

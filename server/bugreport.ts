@@ -1,15 +1,14 @@
-// Fehler melden oder Idee vorschlagen: Meldung mit optionalen Diagnosedaten als GitHub-Issue anlegen (Label bug bzw. enhancement).
-// Weg 1: "gh issue create" mit dem angemeldeten GitHub-Konto dieses Rechners.
-// Weg 2 (Rückfall): vorausgefüllte Seite "Neues Issue", die der Browser öffnet.
-// Das Repo ist öffentlich: vor dem Senden wird alles Persönliche geschwärzt, und der Nutzer sieht vorher genau den Text.
+// Fehler melden oder Idee vorschlagen: Titel, Beschreibung und optional Diagnosedaten über den Einreichungsdienst (Inbox)
+// an ein privates Repo des Projekts (Art "meldung" bzw. "idee"). Zurück kommt nur eine Nummer.
+// Vor dem Senden wird alles Persönliche geschwärzt, und der Nutzer sieht vorher genau den Text.
 import { createHmac, timingSafeEqual } from "crypto";
-import type { Exec } from "./git.ts";
+import { sende, titelSauber, type InboxSchluessel } from "./inbox.ts";
 
 export type Kind = "bug" | "idea";
-export type Report = { title: string; text: string; diag?: string; kind?: Kind };
-export type Prepared = { repo: string; title: string; body: string; via: "gh" | "web"; why?: string; label?: string };
+export type Report = { title: string; text: string; diag?: string; kind?: Kind; kontakt?: string };
+// via: "inbox" = über den Einreichungsdienst, "local" = Einreichen abgeschaltet (HERDR_APP_INBOX_URL leer)
+export type Prepared = { kind: Kind; title: string; text: string; diag?: string; kontakt?: string; via: "inbox" | "local" };
 export const kindOf = (v: unknown): Kind => (v === "idea" ? "idea" : "bug");
-const LABEL: Record<Kind, string> = { bug: "bug", idea: "enhancement" };
 export class ReportError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 
 const ESC = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -60,59 +59,65 @@ export function redact(t: string, ctx: RedactCtx = {}): string {
   return s;
 }
 
-export function issueBody(r: Report): string {
-  return r.text.trim() + (r.diag ? "\n\n<details><summary>Diagnose</summary>\n\n```\n" + r.diag.trim() + "\n```\n</details>\n" : "\n") +
-    (r.kind === "idea" ? "\n_Wunsch aus der App._\n" : "\n_Gemeldet aus der App._\n");
-}
+// Grenzen wie im Dienst (herdr-pocket-inbox, src/module/idee.ts): Text 10 bis 20000, Diagnose bis 12000, Titel 4 bis 200
+const MAX_TEXT = 20_000, MAX_DIAG = 12_000, MAX_TITEL = 200, MAX_KONTAKT = 200;
+// Steuerzeichen, Zeilentrenner und Richtungsumschalter: der Dienst lehnt sie in inst ab
+const STEUER = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
+// Höchstens n UTF-16-Einheiten (so zählt der Dienst), kein halbes Ersatzzeichenpaar am Ende
+const kappe = (s: string, n: number) => s.slice(0, n).replace(/[\ud800-\udbff]$/, "");
 
-// GitHub begrenzt die Adresse; lange Diagnosen werden für den Rückfallweg gekürzt
-export function newIssueUrl(repo: string, title: string, body: string, max = 7000, label?: string): string {
-  let b = body;
-  const url = () => "https://github.com/" + repo + "/issues/new?title=" + encodeURIComponent(title) + (label ? "&labels=" + encodeURIComponent(label) : "") + "&body=" + encodeURIComponent(b);
-  while (url().length > max && b.length > 200) b = b.slice(0, Math.floor(b.length * 0.8)) + "\n…(gekürzt)";
-  return url();
-}
-
-// Welcher Weg geht: gh installiert und angemeldet?
-export async function ghReady(exec: Exec, gh: string | null): Promise<string | null> {
-  if (!gh) return "gh ist nicht installiert";
-  const r = await exec([gh, "auth", "status"], { timeoutMs: 15_000 });
-  return r.code === 0 ? null : "gh ist nicht angemeldet";
-}
-
-export function prepare(r: Report, repo: string, ctx: RedactCtx, ghWhy: string | null): Prepared {
-  const title = redact(String(r.title || "").trim(), ctx).slice(0, 200);
-  const text = String(r.text || "").trim();
+export function prepare(r: Report, ctx: RedactCtx, inbox: boolean): Prepared {
+  const title = kappe(titelSauber(redact(String(r.title || ""), ctx)), MAX_TITEL).trim();
   if (title.length < 4) throw new ReportError(400, "Bitte einen kurzen Titel angeben");
   const kind = kindOf(r.kind);
+  // Nach dem Schwärzen prüfen: Platzhalter wie <e-mail> sind länger als manches Original, "~" kürzer als der Heimordner
+  const text = redact(String(r.text || "").trim(), ctx).trim();
   if (text.length < 10) throw new ReportError(400, kind === "idea" ? "Bitte beschreiben, was du dir wünschst" : "Bitte beschreiben, was passiert ist");
-  if (text.length > 20_000) throw new ReportError(400, "Die Beschreibung ist zu lang");
-  const body = issueBody({ title, kind, text: redact(text, ctx), diag: r.diag ? redact(r.diag, ctx).slice(-12_000) : undefined });
-  const label = LABEL[kind];
-  return ghWhy ? { repo, title, body, via: "web", why: ghWhy, label } : { repo, title, body, via: "gh", label };
+  if (text.length > MAX_TEXT) throw new ReportError(400, "Die Beschreibung ist zu lang");
+  const diag = r.diag ? redact(r.diag, ctx).slice(-MAX_DIAG).replace(/^[\udc00-\udfff]/, "").trim() : "";
+  const kontakt = kappe(String(r.kontakt || "").replace(STEUER, " ").replace(/\s+/g, " ").trim(), MAX_KONTAKT).trim();
+  return { kind, title, text, ...(diag ? { diag } : {}), ...(kontakt ? { kontakt } : {}), via: inbox ? "inbox" : "local" };
+}
+
+// Inhalt für die Inbox: genau Titel, Text und Diagnose der Vorschau
+export function inhaltVon(p: Prepared): { titel: string; text: string; diag?: string } {
+  return { titel: p.title, text: p.text, ...(p.diag ? { diag: p.diag } : {}) };
 }
 
 // Vorschau und Absenden: gesendet wird genau der Text der Vorschau. Der Server versiegelt ihn (HMAC mit einem Schlüssel,
 // den nur er kennt), der Client schickt Text und Siegel zurück. So weicht nichts ab (Diagnose neu erzeugt, Uhrzeit,
 // Protokoll), und der Client kann keinen ungeschwärzten oder beliebigen Text unterschieben.
-type Sealed = { repo: string; title: string; body: string; label?: string };
+type Sealed = Omit<Prepared, "via">;
 export function sealReport(key: Uint8Array, p: Sealed): string {
-  return createHmac("sha256", key).update(JSON.stringify([p.repo, p.title, p.body, p.label || ""])).digest("base64url");
+  return createHmac("sha256", key).update(JSON.stringify([p.kind, p.title, p.text, p.diag || "", p.kontakt || ""])).digest("base64url");
 }
-export function unsealReport(key: Uint8Array, b: { title?: unknown; body?: unknown; sig?: unknown; kind?: unknown }, repo: string, ghWhy: string | null): Prepared {
-  if (typeof b.body !== "string" || typeof b.sig !== "string" || typeof b.title !== "string") throw new ReportError(400, "Bitte zuerst die Vorschau ansehen");
-  const p: Sealed = { repo, title: b.title, body: b.body, label: LABEL[kindOf(b.kind)] };
+export function unsealReport(key: Uint8Array, b: { kind?: unknown; title?: unknown; text?: unknown; diag?: unknown; kontakt?: unknown; sig?: unknown }, inbox: boolean): Prepared {
+  if (typeof b.title !== "string" || typeof b.text !== "string" || typeof b.sig !== "string") throw new ReportError(400, "Bitte zuerst die Vorschau ansehen");
+  const diag = typeof b.diag === "string" ? b.diag : "", kontakt = typeof b.kontakt === "string" ? b.kontakt : "";
+  const p: Sealed = { kind: kindOf(b.kind), title: b.title, text: b.text, ...(diag ? { diag } : {}), ...(kontakt ? { kontakt } : {}) };
   const want = Buffer.from(sealReport(key, p)), got = Buffer.from(b.sig);
   if (want.length !== got.length || !timingSafeEqual(want, got)) throw new ReportError(409, "Die Meldung passt nicht zur Vorschau, bitte Vorschau neu laden");
-  return ghWhy ? { ...p, via: "web", why: ghWhy } : { ...p, via: "gh" };
+  return { ...p, via: inbox ? "inbox" : "local" };
 }
 
-export async function submit(exec: Exec, gh: string, p: Prepared): Promise<string> {
-  const args = [gh, "issue", "create", "-R", p.repo, "--title", p.title, "--body", p.body];
-  let r = await exec(p.label ? [...args, "--label", p.label] : args, { timeoutMs: 60_000 });
-  // Label setzen dürfen nur Leute mit Schreibrechten im Repo: dann ohne Label anlegen
-  if (r.code !== 0 && p.label && /label/i.test(r.err + r.out)) r = await exec(args, { timeoutMs: 60_000 });
-  if (r.code !== 0) throw new ReportError(502, "GitHub hat die Meldung nicht angenommen: " + (r.err || r.out).trim().slice(0, 300));
-  const url = (r.out.match(/https:\/\/github\.com\/\S+\/issues\/\d+/) || [""])[0];
-  return url || r.out.trim();
+export type MeldungDeps = {
+  fetch: typeof fetch; inbox: string;   // inbox: Origin des Dienstes, "" = aus
+  schluessel: () => Promise<InboxSchluessel>;
+  inst: () => { version: string; name?: string };
+};
+export type MeldungAntwort = { nummer: string } | { gesendet: false; fehler: string; captcha?: true; aus?: true };
+
+// An die Inbox, Art "meldung" bzw. "idee". Das Turnstile-Token gilt nur einmal: kein Wiederholversuch hier, die
+// Oberfläche holt nach jedem Versuch eine neue Prüfung. Kontakt nur, wenn der Nutzer einen angegeben hat.
+export async function meldungEinreichen(d: MeldungDeps, p: Prepared, turnstile: string): Promise<MeldungAntwort> {
+  const nicht = (fehler: string, mehr: { captcha?: true; aus?: true } = {}): MeldungAntwort => ({ gesendet: false, fehler, ...mehr });
+  if (!d.inbox) return nicht("Einreichen ist abgeschaltet", { aus: true });
+  if (!turnstile) return nicht("Bitte erst die Prüfung lösen", { captcha: true });
+  let k: InboxSchluessel;
+  try { k = await d.schluessel(); } catch (e) { return nicht((e as Error).message || String(e)); }
+  const inst = { ...d.inst(), ...(p.kontakt ? { kontakt: p.kontakt } : {}) };
+  const r = await sende(d.fetch, d.inbox, k, p.kind === "idea" ? "idee" : "meldung", turnstile, inst, inhaltVon(p));
+  if (r.ok) return { nummer: r.nummer };
+  console.error((p.kind === "idea" ? "Idee" : "Meldung") + " nicht eingereicht: " + r.status + " " + r.fehler);
+  return nicht(r.fehler, r.status === 403 ? { captcha: true } : {});
 }

@@ -6,7 +6,8 @@
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { randomBytes } from "crypto";
-import { sende, type InboxSchluessel } from "./inbox.ts";
+import { sende, titelSauber, type InboxSchluessel } from "./inbox.ts";
+export { titelSauber };
 import type { FeedItem } from "./transcript.ts";
 import { redactSecrets } from "./bugreport.ts";
 
@@ -251,13 +252,6 @@ function passend(p: string, d: Uint8Array): Uint8Array | null {
   return null;   // Bilder, Ansicht, meta.json lassen sich nicht sinnvoll kürzen
 }
 const b64Laenge = (n: number) => Math.ceil(n / 3) * 4;
-
-// Wie titelSauber des Dienstes (herdr-pocket-inbox, src/entschaerfen.ts): ANSI-Folgen, Steuer- und Richtungszeichen
-// raus, Leerraum zu einem Leerzeichen. Bleiben weniger als 4 Zeichen, lehnt der Dienst den Titel ab.
-export function titelSauber(s: string): string {
-  return String(s).replace(/\x1b\[[0-9;?]*[A-Za-z]/g, "").replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u0085\u202a-\u202e\u2066-\u2069]/g, "")
-    .replace(/\s+/g, " ").trim();
-}
 
 // Was von jeder Datei des Pakets an die Inbox geht: Pfad dort und Inhalt (gekürzt oder unverändert) oder nichts
 type Plan = { dateien: Map<string, Uint8Array>; status: Map<string, "gekürzt" | "nur lokal"> };

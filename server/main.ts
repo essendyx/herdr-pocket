@@ -77,7 +77,7 @@ import { readTail } from "./transcript.ts";
 import type { Agent, Status } from "./model.ts";
 import { lookForQuestion, homeOf } from "./model.ts";
 import { checkUpdate, applyUpdate, blocker, UpdateError, type Release, type UpdateInfo } from "./update.ts";
-import { redact, prepare, submit, ghReady, newIssueUrl, ReportError, kindOf, sealReport, unsealReport, type RedactCtx } from "./bugreport.ts";
+import { redact, prepare, ReportError, kindOf, sealReport, unsealReport, meldungEinreichen, type RedactCtx } from "./bugreport.ts";
 import { hostname, userInfo } from "os";
 import { LocalAuth, AuthError } from "./localauth.ts";
 import { tr, setAppLang } from "./i18n.ts";
@@ -175,14 +175,10 @@ function redactCtx(): RedactCtx {
 }
 // Siegel für die Vorschau einer Meldung (nur im Speicher: nach einem Neustart die Vorschau einfach neu laden)
 const REPORT_KEY = randomBytes(32);
-const REPORT_REPO = process.env.HERDR_APP_REPORT_REPO || "essendyx/herdr-pocket";
-async function reportRepo(): Promise<string> {
-  const r = await exec(["git", "-C", APP_ROOT, "remote", "get-url", "origin"], { timeoutMs: 5000 });
-  return (r.code === 0 && githubRepo(r.out)) || REPORT_REPO;
-}
 // Fehler zu einem Chat (chatreport.ts): über den Einreichungsdienst (INBOX_ORIGIN), lokal liegt immer eine Kopie
 const chatReports = new Pending();
-// Wer einreicht: Version wie im Update-Bereich (Release-Tag), Name der Installation, falls eingestellt. Nie ein Kontakt.
+// Wer einreicht: Version wie im Update-Bereich (Release-Tag), Name der Installation, falls eingestellt. Einen Kontakt
+// hängt nur Meldung oder Idee an, wenn der Nutzer ihn dort eingetragen hat (bugreport.ts).
 function inboxDeps(): EinreichenDeps {
   return { fetch, inbox: INBOX_ORIGIN, stateDir: STATE_DIR, schluessel: () => schluessel(STATE_DIR),
     inst: () => {
@@ -1437,20 +1433,19 @@ async function route(req: Request, url: URL): Promise<Response> {
   // ---------- Speicher ----------
   // ---------- Update aus GitHub ----------
   if (req.method === "GET" && p === "/api/update") return json(updateView());
-  // ---------- Fehler melden ----------
+  // ---------- Fehler melden, Idee vorschlagen ----------
+  // Vorschau: geschwärzter Text plus Siegel. Absenden: genau dieser Text, nur mit gültigem Siegel, über die Inbox.
+  // Antwort beim Absenden { nummer } oder { gesendet: false, fehler, captcha?, aus? }
   if (req.method === "POST" && (p === "/api/report/preview" || p === "/api/report")) {
     const b = await body();
     try {
-      const diag = b.diag ? await diagnostics(String(req.headers.get("user-agent") || "")) : undefined;
-      const gh = FEATURES.gh ? whichTool("gh") : null;
-      // Vorschau: geschwärzter Text plus Siegel. Absenden: genau dieser Text, nur mit gültigem Siegel.
-      const prep = p === "/api/report/preview"
-        ? prepare({ title: String(b.title || ""), text: String(b.text || ""), diag, kind: kindOf(b.kind) }, await reportRepo(), redactCtx(), await ghReady(exec, gh))
-        : unsealReport(REPORT_KEY, b, await reportRepo(), await ghReady(exec, gh));
-      const sig = sealReport(REPORT_KEY, prep);
-      if (p === "/api/report/preview" || prep.via === "web") return json({ ...prep, sig, url: prep.via === "web" ? newIssueUrl(prep.repo, prep.title, prep.body, undefined, prep.label) : undefined });
-      const issue = await submit(exec, gh!, prep);
-      return json({ ...prep, created: true, url: issue });
+      if (p === "/api/report/preview") {
+        const diag = b.diag ? await diagnostics(String(req.headers.get("user-agent") || "")) : undefined;
+        const prep = prepare({ title: String(b.title || ""), text: String(b.text || ""), diag, kind: kindOf(b.kind), kontakt: String(b.kontakt || "") }, redactCtx(), !!INBOX_ORIGIN);
+        return json({ ...prep, sig: sealReport(REPORT_KEY, prep) });
+      }
+      const prep = unsealReport(REPORT_KEY, b, !!INBOX_ORIGIN);
+      return json(await meldungEinreichen(inboxDeps(), prep, String(b.turnstile || "")));
     } catch (e: any) { if (e instanceof ReportError) return fail(e.status, e.message); return fail(500, e?.message || String(e)); }
   }
   // ---------- Fehler zu einem Chat melden ----------
