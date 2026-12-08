@@ -59,7 +59,7 @@ export function redact(t: string, ctx: RedactCtx = {}): string {
   return s;
 }
 
-// Grenzen wie im Dienst (herdr-pocket-inbox, src/module/idee.ts): Text 10 bis 20000, Diagnose bis 12000, Titel 4 bis 200
+// Grenzen wie im Dienst (herdr-pocket-inbox, src/module/idee.ts): Text bis 20000 (freiwillig), Diagnose bis 12000, Titel 4 bis 200
 const MAX_TEXT = 20_000, MAX_DIAG = 12_000, MAX_TITEL = 200, MAX_KONTAKT = 200;
 // Steuerzeichen, Zeilentrenner und Richtungsumschalter: der Dienst lehnt sie in inst ab
 const STEUER = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
@@ -72,7 +72,6 @@ export function prepare(r: Report, ctx: RedactCtx, inbox: boolean): Prepared {
   const kind = kindOf(r.kind);
   // Nach dem Schwärzen prüfen: Platzhalter wie <e-mail> sind länger als manches Original, "~" kürzer als der Heimordner
   const text = redact(String(r.text || "").trim(), ctx).trim();
-  if (text.length < 10) throw new ReportError(400, kind === "idea" ? "Bitte beschreiben, was du dir wünschst" : "Bitte beschreiben, was passiert ist");
   if (text.length > MAX_TEXT) throw new ReportError(400, "Die Beschreibung ist zu lang");
   const diag = r.diag ? redact(r.diag, ctx).slice(-MAX_DIAG).replace(/^[\udc00-\udfff]/, "").trim() : "";
   const kontakt = kappe(String(r.kontakt || "").replace(STEUER, " ").replace(/\s+/g, " ").trim(), MAX_KONTAKT).trim();

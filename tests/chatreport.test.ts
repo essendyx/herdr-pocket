@@ -37,9 +37,10 @@ test("Paket: alle Dateien, Geheimnisse geschwärzt, Pfade bleiben", () => {
   expect(b.summary).toContain("`main` @ `abc1234`");
 });
 
-test("Paket: Titel und Beschreibung werden geprüft", () => {
+test("Paket: Titel und Länge der Beschreibung werden geprüft", () => {
   expect(() => buildBundle(input({ title: "ab" }))).toThrow(ChatReportError);
-  expect(() => buildBundle(input({ text: "kurz" }))).toThrow(ChatReportError);
+  // Beschreibung ist freiwillig, der Verlauf zeigt den Fehler
+  expect(() => buildBundle(input({ text: "" }))).not.toThrow();
   expect(() => buildBundle(input({ text: "x".repeat(20_001) }))).toThrow(ChatReportError);
 });
 

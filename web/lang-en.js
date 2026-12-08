@@ -466,8 +466,6 @@ window.I18N_EN = {
 "Bisheriges Passwort": "Current password",
 "Bisheriges Passwort stimmt nicht": "Current password is wrong",
 "Bitte arbeite die Punkte ab.": "Please work through these points.",
-"Bitte beschreiben, was du dir wünschst": "Please describe what you would like",
-"Bitte beschreiben, was passiert ist": "Please describe what happened",
 "Bitte eine Nachricht für den Commit angeben": "Please enter a message for the commit",
 "Bitte eine Uhrzeit wählen": "Please pick a time",
 "Bitte einen Kommentar eintippen": "Please type a comment",

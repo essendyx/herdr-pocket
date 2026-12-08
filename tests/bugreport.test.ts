@@ -73,10 +73,9 @@ function pruefeWieDienst(inhalt: any): string[] {
 test("Vorbereiten: Pflichtfelder, geschwärzter Text ohne GitHub-Zusätze, Weg Inbox oder lokal", () => {
   expect(() => prepare({ title: "x", text: "lang genug hier" }, ctx, true)).toThrow("Titel");
   expect(() => prepare({ title: "‪‫‬ ab", text: "lang genug hier" }, ctx, true)).toThrow("Titel");
-  expect(() => prepare({ title: "Geht nicht", text: "kurz" }, ctx, true)).toThrow("beschreiben");
-  expect(() => prepare({ title: "Dunkles Design", text: "kurz", kind: "idea" }, ctx, true)).toThrow("wünschst");
-  // Erst nach dem Schwärzen zählt die Länge: aus "/home/max/ab" wird "~/ab"
-  expect(() => prepare({ title: "Geht nicht", text: "/home/max/ab" }, ctx, true)).toThrow("beschreiben");
+  // Text ist freiwillig, ein Titel reicht
+  expect(prepare({ title: "Geht nicht", text: "" }, ctx, true)).toEqual({ kind: "bug", title: "Geht nicht", text: "", via: "inbox" });
+  expect(prepare({ title: "Dunkles Design", text: "kurz", kind: "idea" }, ctx, true).text).toBe("kurz");
   const p = prepare({ title: "Fehler bei max", text: "  Absturz in /home/max/src  ", diag: "App: abc\nsk-ant-xyzxyzxyzxyzxyz" }, ctx, true);
   expect(p).toEqual({ kind: "bug", title: "Fehler bei <user>", text: "Absturz in ~/src", diag: "App: abc\n<schlüssel>", via: "inbox" });
   expect(prepare({ title: "Geht nicht", text: "Beschreibung hier" }, ctx, false)).toEqual({ kind: "bug", title: "Geht nicht", text: "Beschreibung hier", via: "local" });
