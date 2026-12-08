@@ -83,8 +83,10 @@ svg { display: block; }
 .iconbtn svg { width: 21px; height: 21px; }
 
 /* Zähler-Leiste */
-.counts { display: flex; flex-wrap: wrap; gap: 6px; padding-block: 12px 0; }
-.count { display: inline-flex; align-items: center; gap: 7px; background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 5px 12px 5px 10px; font-size: 13.5px; color: var(--muted); }
+/* Statuszahlen: eine Reihe, seitlich wischbar, Knöpfe wie die Tastenleiste unter dem Eingabefeld (Vorlagen, Esc) */
+.counts { display: flex; flex-wrap: nowrap; gap: 6px; padding-block: 12px 0; overflow-x: auto; scrollbar-width: none; }
+.counts::-webkit-scrollbar { display: none; }
+.count { flex: none; display: inline-flex; align-items: center; gap: 7px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 11px; font-family: var(--font-mono); font-size: 12.5px; color: var(--muted); white-space: nowrap; }
 .count .dot { margin: 0; width: 8px; height: 8px; }
 .count .dot::after { display: none; }
 .count .n { font-weight: 700; color: var(--fg); font-variant-numeric: tabular-nums; }
