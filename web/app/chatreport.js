@@ -1,14 +1,18 @@
 // herdr App, Teil chatreport.js. Fehler zu einem Chat melden: Beschreibung (auf Wunsch von der KI verbessert), Schwere,
 // Screenshots und eingefrorene Ansicht; der Server legt Verlauf, Metadaten und Diagnose dazu (server/chatreport.ts).
-// Zwei Schritte: Beschreiben, dann Vorschau genau dessen, was gesendet wird. Ziel ist ein privates Repo, sonst bleibt der
-// Bericht auf dem Server.
+// Zwei Schritte: Beschreiben, dann Vorschau genau dessen, was gesendet wird. Eingereicht wird über den Einreichungsdienst
+// (Inbox), mit dessen Prüfung (pruefung.js). Der Server schickt das Paket, die Antwort ist nur eine Nummer. Ohne Inbox
+// bleibt der Bericht auf dem Server.
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, API, byId, esc, T, toast, webUrl } = H;
+  const { $, API, byId, esc, T, toast } = H;
   const SEV = [["low", "Gering"], ["mid", "Mittel"], ["high", "Hoch"], ["block", "Blockiert"]];
   const MAX_SHOTS = 6, MAX_SIDE = 1800;
-  let cr = null;   // offener Bericht: { agent, title, text, severity, shots, view, withView, prev, busy, opt, undo, done }
+  let cr = null;   // offener Bericht: { agent, title, text, severity, shots, view, withView, prev, busy, opt, undo, done, tries, status, lokal }
+  const inboxOn = () => !!(H.inboxOrigin() && cr && cr.prev && cr.prev.inbox !== false);
+  // Prüfung der Inbox (pruefung.js): Token nur in der offenen Vorschau, dann nur Knopf und Statuszeile neu
+  const chk = H.pruefung(() => !!(cr && cr.prev && !cr.done && isOpen()), () => paintSend());
 
   // Ansicht des Chats einfrieren, bevor das Sheet sie verdeckt: HTML mit eingebettetem CSS, ohne Skripte und ohne Sheet
   async function snapshotView() {
@@ -73,7 +77,7 @@
   async function open(id) {
     const a = byId(id); if (!a) return;
     const view = await snapshotView();
-    cr = { agent: id, title: "", text: "", severity: "mid", shots: [], view, withView: !!view, prev: null, busy: false, opt: false, undo: null, done: null };
+    cr = { agent: id, title: "", text: "", severity: "mid", shots: [], view, withView: !!view, prev: null, busy: false, opt: false, undo: null, done: null, tries: 0, status: "", lokal: "" };
     paint();
     setTimeout(() => { const t = $("#crTitle"); if (t) t.focus(); }, 0);
   }
@@ -89,19 +93,21 @@
     const a = byId(cr.agent), p = cr.prev, head = T("Fehler in diesem Chat melden");
     const wrap = inner => '<div class="sheet-wrap" data-close><div class="sheet gutter report cr" role="dialog" aria-label="' + esc(head) + '"><div class="grab"></div><h2>' + esc(head) + '</h2>' + inner + '</div></div>';
     if (cr.done) {
-      const d = cr.done, url = webUrl(d.url);
-      return wrap((d.via === "gh" ? '<div class="hint">' + esc(T("Gemeldet. Issue und Paket liegen im privaten Repo, der Branch {b} enthält alle Dateien.", { b: d.branch || "" })) + '</div>'
-          : '<div class="hint">' + esc(T("Nicht an GitHub gesendet ({why}). Der Bericht liegt auf dem Server unter {pfad}.", { why: d.why || "?", pfad: d.local || "" })) + '</div>') +
-        '<div class="stack">' + (url ? '<a class="btn primary" href="' + esc(url) + '" target="_blank" rel="noopener">' + esc(T("Issue öffnen")) + '</a>' : "") +
-        '<button type="button" class="btn" data-close-btn>' + esc(T("Schließen")) + '</button></div>');
+      const d = cr.done;
+      return wrap('<div class="hint">' + (d.nummer ? esc(T("Bericht {nummer} ist eingegangen.", { nummer: d.nummer }))
+          : esc(T("Einreichen ist abgeschaltet. Der Bericht liegt auf dem Server unter {pfad}.", { pfad: d.local || "" }))) + '</div>' +
+        '<div class="stack"><button type="button" class="btn" data-close-btn>' + esc(T("Schließen")) + '</button></div>');
     }
     if (p) {
-      return wrap('<div class="hint">' + (p.via === "gh" ? esc(T("Wird als Issue im privaten Repo {repo} angelegt, mit allen Dateien in einem eigenen Branch.", { repo: p.repo })) :
-          esc(T("GitHub geht gerade nicht ({why}). Der Bericht wird auf dem Server gespeichert.", { why: p.why || "?" }))) + ' ' + esc(T("Schlüssel, Tokens und Passwörter sind geschwärzt.")) + '</div>' +
+      const on = inboxOn();
+      return wrap('<div class="hint">' + (on ? esc(T("Geht über den Einreichungsdienst an ein privates Repo, zurück kommt nur eine Nummer.")) :
+          esc(T("Einreichen ist abgeschaltet. Der Bericht wird nur auf dem Server gespeichert."))) + ' ' + esc(T("Schlüssel, Tokens und Passwörter sind geschwärzt.")) + '</div>' +
         '<div class="field"><label>' + esc(T("Titel")) + '</label><div class="rp-title" data-noi18n>' + esc(p.title) + '</div></div>' +
-        '<div class="field"><label>' + esc(T("Issue, wie es angelegt wird")) + '</label><pre class="rp-body" data-noi18n>' + esc(p.body) + '</pre></div>' +
-        '<div class="field"><label>' + esc(T("Dateien im Paket")) + '</label><ul class="cr-files" data-noi18n>' + p.files.map(f => '<li><code>' + esc(f.path) + '</code><span>' + esc(f.size) + '</span></li>').join("") + '</ul></div>' +
-        '<div class="stack"><button type="button" class="btn primary" data-cr-send' + (cr.busy ? " disabled" : "") + '>' + esc(cr.busy ? T("Sende …") : p.via === "gh" ? T("Jetzt melden") : T("Auf dem Server speichern")) + '</button>' +
+        '<div class="field"><label>' + esc(T("Bericht, wie er eingereicht wird")) + '</label><pre class="rp-body" data-noi18n>' + esc(p.body) + '</pre></div>' +
+        '<div class="field"><label>' + esc(T("Dateien im Paket")) + '</label><ul class="cr-files" data-noi18n>' + p.files.map(f => '<li><code>' + esc(f.path) + '</code><span>' + (on && f.mark ? '<em class="cr-mark">' + esc(T(f.mark)) + '</em> ' : "") + esc(f.size) + '</span></li>').join("") + '</ul></div>' +
+        (on ? H.pruefungHTML("crCheck") : "") +
+        '<div class="hint cr-status" role="status">' + esc(cr.status) + '</div>' +
+        '<div class="stack"><button type="button" class="btn primary" data-cr-send' + (sendOff() ? " disabled" : "") + '>' + esc(sendLabel()) + '</button>' +
         '<button type="button" class="btn" data-cr-edit' + (cr.busy ? " disabled" : "") + '>' + esc(T("Zurück und ändern")) + '</button></div>');
     }
     return wrap('<div class="hint">' + esc(T("Geht mit dem ganzen Verlauf, Metadaten zu Agent, App und Gerät und deinen Bildern an ein privates Repo, damit sich der Fehler beheben lässt.")) + '</div>' +
@@ -115,7 +121,18 @@
       (cr.view ? '<label class="rp-diag"><input type="checkbox" id="crView"' + (cr.withView ? " checked" : "") + '> ' + esc(T("Ansicht des Chats mitschicken (so wie sie gerade auf dem Bildschirm war)")) + '</label>' : "") +
       '<div class="stack"><button type="button" class="btn primary" data-cr-preview' + (cr.busy ? " disabled" : "") + '>' + esc(cr.busy ? T("Bereite vor …") : T("Vorschau")) + '</button></div>');
   }
-  const paint = () => { if (cr) $("#sheetHost").innerHTML = html(); };
+  const sendOff = () => cr.busy || (inboxOn() && !chk.token);
+  const sendLabel = () => cr.busy ? T("Sende …") : !inboxOn() ? T("Auf dem Server speichern") : cr.tries ? T("Erneut senden") : T("Jetzt melden");
+  // Neue Prüfung: frisches iframe (ein Token gilt nur einmal), bis zum neuen Token ist Senden aus
+  const freshCheck = () => chk.neu($("#crCheck"));
+  const paint = () => { if (!cr) return; $("#sheetHost").innerHTML = html(); freshCheck(); };
+  // Knopf und Hinweis in der Vorschau, ohne das iframe anzufassen (neu einhängen hieße neu laden)
+  function paintSend() {
+    const b = $("#sheetHost [data-cr-send]"), e = $("#sheetHost [data-cr-edit]"), st = $("#sheetHost .cr-status");
+    if (b) { b.disabled = sendOff(); b.textContent = sendLabel(); }
+    if (e) e.disabled = cr.busy;
+    if (st) st.textContent = cr.status;
+  }
   // Sheet geschlossen (Hintergrund, Abbrechen): Bericht vergessen, sonst blieben Bilder im Speicher
   const isOpen = () => !!document.querySelector("#sheetHost .cr");
 
@@ -142,31 +159,39 @@
       const shots = cr.shots.map(s => s.replace(/^data:[^,]*,/, ""));
       const r = await API.post("/api/agents/" + encodeURIComponent(cr.agent) + "/report/preview", { title: cr.title, text: cr.text, severity: cr.severity,
         client: clientInfo(), errors: (window.HerdrApi.errors || []).slice(-50), shots: shots.map(data => ({ data })), view: cr.withView ? cr.view : undefined });
-      if (cr === me) cr.prev = r;
+      if (cr === me) { cr.prev = r; cr.tries = 0; cr.status = ""; cr.lokal = ""; }
     } catch (e) { toast(e.message); }
     if (cr === me) { cr.busy = false; if (isOpen()) paint(); }
   }
+  // Erster Versuch mit dem Paket der Vorschau. "Erneut senden" über /retry nur, wenn der Server gemeldet hat, dass genau
+  // dieses Paket lokal liegt; sonst (Fehler vor dem Speichern) wieder der erste Weg.
   async function send() {
-    if (!cr || !cr.prev || cr.busy) return;
-    cr.busy = true; paint();
-    const me = cr;
+    if (!cr || !cr.prev || sendOff()) return;
+    const me = cr, turnstile = inboxOn() ? chk.token : "";
+    cr.busy = true; cr.status = ""; paintSend();
     try {
-      const r = await API.post("/api/report/chat", { id: cr.prev.id });
+      const id = cr.prev.id, retry = cr.lokal === id;
+      const r = await API.post(retry ? "/api/report/chat/retry" : "/api/report/chat", { id, turnstile });
       if (cr !== me) return;
-      cr.done = r; cr.busy = false; paint();
-      if (r.via === "gh") toast(T("Gemeldet, danke"));
+      cr.busy = false; cr.tries++;
+      if (r.local && r.id === id) cr.lokal = id;
+      if (r.nummer || r.aus) { cr.done = r; paint(); if (r.nummer) toast(T("Gemeldet, danke")); return; }
+      cr.status = H.sendeFehler(r, T("Nicht gesendet, liegt lokal unter {pfad}.", { pfad: r.local || "" }));
     } catch (e) {
-      toast(e.message);
+      if (cr !== me) return;
+      cr.busy = false;
       // Vorschau abgelaufen (Neustart, 30 Minuten): zurück zum Formular, dort neu laden
-      if (cr === me) { if (e.status === 409) cr.prev = null; cr.busy = false; if (isOpen()) paint(); }
+      if (e.status === 409 && cr.lokal !== cr.prev.id) { toast(e.message); cr.prev = null; cr.tries = 0; cr.status = ""; if (isOpen()) paint(); return; }
+      cr.tries++; cr.status = e.message;
     }
+    if (isOpen()) { freshCheck(); paintSend(); }
   }
   // Klicks aus events.js: true, wenn erledigt
   function click(t) {
     if (!cr) return false;
     if (t.hasAttribute("data-cr-preview")) { if (!t.disabled) preview(); return true; }
     if (t.hasAttribute("data-cr-send")) { if (!t.disabled) send(); return true; }
-    if (t.hasAttribute("data-cr-edit")) { if (!t.disabled) { cr.prev = null; paint(); } return true; }
+    if (t.hasAttribute("data-cr-edit")) { if (!t.disabled) { cr.prev = null; cr.tries = 0; cr.status = ""; cr.lokal = ""; paint(); } return true; }
     if (t.hasAttribute("data-cr-opt")) { if (!t.disabled) optimize(); return true; }
     if (t.hasAttribute("data-cr-undo")) { read(); if (cr.undo) { cr.title = cr.undo.title; cr.text = cr.undo.text; cr.undo = null; cr.prev = null; paint(); } return true; }
     if (t.dataset.crSev) { read(); cr.severity = t.dataset.crSev; paint(); return true; }

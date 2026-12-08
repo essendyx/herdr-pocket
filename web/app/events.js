@@ -343,10 +343,10 @@
       if (ta && u && u.key === state.agent) { ta.value = u.text; autoGrow(ta); H.drafts[u.key] = u.text; store.set("drafts", H.drafts); }
       renderMain(); return;
     }
-    if (t.hasAttribute("data-report")) { const k = t.dataset.report === "idea" ? "idea" : "bug"; if (H.report.kind !== k) H.report = newReport(k); H.report.prev = null; paintReport(); return; }
+    if (t.hasAttribute("data-report")) { const k = t.dataset.report === "idea" ? "idea" : "bug"; if (H.report.kind !== k || H.report.done) H.report = newReport(k); H.report.prev = null; H.report.tries = 0; H.report.status = ""; paintReport(); return; }
     if (t.hasAttribute("data-report-preview") && !t.disabled) { reportStep(false); return; }
     if (t.hasAttribute("data-report-send") && !t.disabled) { reportStep(true); return; }
-    if (t.hasAttribute("data-report-edit")) { H.report.prev = null; paintReport(); return; }
+    if (t.hasAttribute("data-report-edit") && !t.disabled) { H.report.prev = null; H.report.tries = 0; H.report.status = ""; paintReport(); return; }
     if (t.hasAttribute("data-upd-check") && !t.disabled) { t.disabled = true; API.post("/api/update/check").then(setUpd).catch(e => { toast(e.message); loadUpd(); }); return; }
     if (t.hasAttribute("data-upd-apply") && !t.disabled) { applyUpd(); return; }
     if (t.hasAttribute("data-rel-open")) { relOpen(); return; }
