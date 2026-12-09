@@ -53,7 +53,7 @@ import { markSeen, isSeen } from "./seen.ts";
 import { pickSleepers, addSleeper, dropAwake, RESUME_KINDS, SLEEP_HOURS, DEFAULT_SLEEP_HOURS, type Sleeper } from "./sleep.ts";
 import { prepareClaude } from "./claudeprep.ts";
 import { parseAuth, parsePanel, parseSpinner, parseWelcome, codexWaitPanel, type Welcome } from "./prompt.ts";
-import { UnknownScreens, codexVersion } from "./unknownscreen.ts";
+import { UnknownScreens, agentVersion, codexVersion } from "./unknownscreen.ts";
 import { runSelftest, selftestMessage, screenSaver, type SelftestResult } from "./codexselftest.ts";
 import { listCommands, type Cmd } from "./commands.ts";
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName } from "./store.ts";
@@ -1057,11 +1057,14 @@ async function route(req: Request, url: URL): Promise<Response> {
     const auth = a.status === "working" || a.status === "blocked" ? parseAuth(visible) : null;
     // Maßgeblich ist das Terminal: steht dort kein Tipp mehr (z. B. nach "Dismiss"), gibt es keine Karte, auch wenn die Plugin-Datei noch hinterherhinkt
     // Codex, Antigravity und opencode haben kein Tipp-Plugin: eigene Tipps aus dem Katalog, nur wenn der Agent gerade nicht arbeitet
+    // Sonstiges offenes Menü im Terminal (z. B. /mcp): im Chat zeigen, sonst sieht man es nur im Terminal
+    // Codex: Auffangnetz für Auswahlen, die keine Erkennung kennt (z. B. nach einem Codex-Update), nie ohne Knöpfe
+    let panel = !auth && !tipScreen && !dialog ? parsePanel(visible, a.kind === "claude") ?? (a.kind === "codex" ? codexWaitPanel(visible, a.status === "blocked") : null) : null;
+    // Wartet der Agent dabei auf dich, kennt die App die Ansicht nicht: die Karte bietet an, das zu melden
+    if (panel && (a.status === "blocked" || hidden)) panel = { ...panel, unknown: true, ver: await agentVersion(a.kind || "claude").catch(() => "") };
     const ownTip = (a.kind === "codex" || a.kind === "agy" || a.kind === "opencode") && FEATURES.agentTips && i && a.status !== "working" && a.status !== "blocked" ? nextTip(APP_ROOT, STATE_DIR, a.kind) : null;
     return json({ feed: i?.feed.slice(-300) ?? [], screen, dialog, runsent: runSentOf(a), tip: ownTip || (tipInfoNow && tipScreen ? { ...tipInfoNow, options: tipScreen.options } : null), auth,
-      // Sonstiges offenes Menü im Terminal (z. B. /mcp): im Chat zeigen, sonst sieht man es nur im Terminal
-      // Codex: Auffangnetz für Auswahlen, die keine Erkennung kennt (z. B. nach einem Codex-Update), nie ohne Knöpfe
-      panel: !auth && !tipScreen && !dialog ? parsePanel(visible, a.kind === "claude") ?? (a.kind === "codex" ? codexWaitPanel(visible, a.status === "blocked") : null) : null,
+      panel,
       // Statuszeile beim Arbeiten (Dauer, Tokens), damit man sieht, dass wirklich noch etwas passiert
       spinner: a.status === "working" ? parseSpinner(visible) : null,
       // Eingereiht, aber von Claude noch nicht aufgenommen; nach Ende der Runde ist die Liste ohnehin leer

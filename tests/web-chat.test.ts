@@ -1546,3 +1546,39 @@ test("Unbekannte Codex-Ansicht (Auffangnetz): Karte mit Bildschirmausschnitt und
     await w.happyDOM.abort(); w.close();
   } finally { fake.quickFeed = null; fake.quickFeedExtra = {}; }
 });
+
+test("Unbekannte Ansicht (Agent wartet): Karte bietet Melden an, Knopf öffnet den ausgefüllten Bericht in der Vorschau", async () => {
+  fake.quickFeed = [{ t: "user", v: "Hallo" }];
+  fake.quickFeedExtra = { panel: { text: "Do you want to proceed?\n❯ 1. Yes\n  2. No", footer: "", unknown: true, ver: "2.1.341" } };
+  try {
+    const w = await boot();
+    const d = w.document;
+    (d.querySelector('[data-agent="w1:p2"]') as any).click();
+    await new Promise(r => setTimeout(r, 100));
+    const card = d.querySelector(".feed .panelcard") as any;
+    const btn = card.querySelector("[data-panelreport]") as any;
+    expect(btn).not.toBeNull();
+    calls.length = 0;
+    btn.click();
+    for (let i = 0; i < 100 && !calls.some(c => c.p === "/api/agents/w1:p2/report/preview"); i++) await new Promise(r => setTimeout(r, 20));
+    const body = calls.find(c => c.p === "/api/agents/w1:p2/report/preview")!.body;
+    expect(body.title).toContain("Ansicht nicht erkannt");
+    expect(body.title).toContain("2.1.341");
+    expect(body.text).toContain("Do you want to proceed?");
+    expect(body.severity).toBe("high");
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.quickFeed = null as any; fake.quickFeedExtra = {}; }
+});
+
+test("Menü ohne wartenden Agent (z. B. /mcp): kein Melden-Knopf", async () => {
+  fake.withPanel = true;
+  try {
+    const w = await boot();
+    const d = w.document;
+    (d.querySelector('[data-agent="w1:p2"]') as any).click();
+    await new Promise(r => setTimeout(r, 100));
+    expect(d.querySelector(".feed .panelcard")).not.toBeNull();
+    expect(d.querySelector("[data-panelreport]")).toBeNull();
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.withPanel = false; }
+});

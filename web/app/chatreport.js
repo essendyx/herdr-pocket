@@ -74,10 +74,12 @@
     cr.prev = null; paint();
   }
 
-  async function open(id) {
+  // fill: fertig ausgefüllter Bericht ({ title, text, severity }), dann gleich die Vorschau, es bleibt nur "Jetzt melden"
+  async function open(id, fill) {
     const a = byId(id); if (!a) return;
     const view = await snapshotView();
-    cr = { agent: id, title: "", text: "", severity: "mid", shots: [], view, withView: !!view, prev: null, busy: false, opt: false, undo: null, done: null, tries: 0, status: "", lokal: "" };
+    cr = { agent: id, title: (fill && fill.title) || "", text: (fill && fill.text) || "", severity: (fill && fill.severity) || "mid", shots: [], view, withView: !!view, prev: null, busy: false, opt: false, undo: null, done: null, tries: 0, status: "", lokal: "" };
+    if (fill) { preview(); return; }
     paint();
     setTimeout(() => { const t = $("#crTitle"); if (t) t.focus(); }, 0);
   }
