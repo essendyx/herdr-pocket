@@ -44,7 +44,7 @@
       const r = await API.get(base(id) + "?scope=" + scope);
       if (seq !== L.seq) return;
       L.data = r; L.err = "";
-      if (scope === "branch") { const before = s.badge; setBadge(s, r.runs, r.branch); if (before !== s.badge && state.agent === id) renderMain(); }
+      if (scope === "branch") { const before = s.badge; setBadge(s, r.runs, r.branch, r.also); if (before !== s.badge && state.agent === id) renderMain(); }
     } catch (e) { if (seq !== L.seq) return; L.err = e.message || "Fehler"; }
     L.busy = false; L.at = Date.now();
     paint(id);
@@ -68,9 +68,11 @@
   }
 
   // Zähler am Tab: Workflows, deren neuester Lauf auf diesem Branch fehlgeschlagen ist
-  function setBadge(s, runs, br) {
+  // also: weitere Branches des Agents (selbst gepusht, z. B. aus einem eigenen Worktree), zählen wie sein eigener
+  function setBadge(s, runs, br, also) {
+    const mine = br ? [br, ...(also || [])] : null;
     const seen = new Set(); let n = 0;
-    for (const r of runs) { if (br && r.branch !== br) continue; if (seen.has(r.name)) continue; seen.add(r.name); if (r.state === "fail") n++; }
+    for (const r of runs) { if (mine && !mine.includes(r.branch)) continue; const k = r.branch + "\0" + r.name; if (seen.has(k)) continue; seen.add(k); if (r.state === "fail") n++; }
     s.badge = n; s.bAt = Date.now();
     s.prog = ciProgress(runs, br);
     s.running = s.prog ? s.prog.total - s.prog.done : 0;
@@ -107,7 +109,7 @@
     s.bFetching = true; s.bAt = Date.now();
     try {
       const r = await API.get(base(a.id) + "?scope=branch&status=all");
-      const before = s.badge, wasRunning = s.running; setBadge(s, r.runs, r.branch);
+      const before = s.badge, wasRunning = s.running; setBadge(s, r.runs, r.branch, r.also);
       if ((before !== s.badge || wasRunning !== s.running) && state.agent === a.id) renderMain();
     } catch (_) {}
     s.bFetching = false;

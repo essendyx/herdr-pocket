@@ -8,7 +8,9 @@ import { matchRoute, type Route } from "../route.ts";
 import { json, fail } from "../http.ts";
 
 // workDir: Ordner, in dem der Agent gerade arbeitet (z. B. sein Worktree); ohne Angabe der Startordner
-export type GitDeps = { agentOf: (pane: string) => Agent | undefined; exec: Exec; activity: Activity; features: () => Features; workDir?: (a: Agent) => Promise<string | undefined> };
+export type GitDeps = { agentOf: (pane: string) => Agent | undefined; exec: Exec; activity: Activity; features: () => Features; workDir?: (a: Agent) => Promise<string | undefined>;
+  // pushed: Branches, die der Agent selbst gepusht hat (für die CI auf seinem Branch)
+  pushed?: (a: Agent) => Promise<string[]> };
 
 export function gitRoutes(d: GitDeps): Route {
   const { agentOf, exec, activity } = d;
@@ -39,7 +41,11 @@ export function gitRoutes(d: GitDeps): Route {
         return json({ ok: true });
       }
       if (req.method !== "GET" || r[3] === "/rerun") return fail(405, "Methode nicht erlaubt");
-      if (!r[2]) return json(await ciRuns(exec, dir, url.searchParams.get("scope") === "branch" ? "branch" : "all", url.searchParams.get("status") || "all"));
+      if (!r[2]) {
+        const scope = url.searchParams.get("scope") === "branch" ? "branch" : "all";
+        const also = scope === "branch" && d.pushed ? await d.pushed(a).catch(() => []) : [];
+        return json(await ciRuns(exec, dir, scope, url.searchParams.get("status") || "all", Date.now(), also));
+      }
       if (!r[3]) return json(await ciRun(exec, dir, r[2]));
       return json(await ciLog(exec, dir, r[2], url.searchParams.get("job") || ""));
     }

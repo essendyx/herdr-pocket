@@ -63,7 +63,7 @@ import { PushHub, setupVapid, shouldNotify, pushPayload as basePayload, waitingC
 import { addWorktree, dropWorktree, copyIncluded, checkSaved, removeWorktree, forgetWorktree, WorktreeError } from "./worktree.ts";
 import { ownerOf, mainOf, usedDirs, markFree, sweep, prune, costsByMain, type WtEntry } from "./wtstore.ts";
 import { handoffCommand } from "./handoff.ts";
-import { GitError, SAFE, hardened, type Exec } from "./git.ts";
+import { GitError, SAFE, hardened, pushedBranches, type Exec } from "./git.ts";
 import { inboxOrigin, instVersion, schluessel } from "./inbox.ts";
 import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
 import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, proxyPreview, previewBlocked, upstreamOf, type Preview } from "./preview.ts";
@@ -1026,7 +1026,7 @@ const gitApi = gitRoutes({ agentOf, exec, activity, features: () => FEATURES, wo
   // Echte Pfade vergleichen: ".." oder Symlinks führen nicht aus dem Startordner heraus
   const rw = realpathSync(w), rh = realpathSync(h);
   return rw.startsWith(rh.replace(/\/$/, "") + "/") ? rw : undefined;
-} });
+}, pushed: async a => pushedBranches((await session(a))?.feed ?? []) });
 const filesApi = fileRoutes({ agentOf, exec, activity });
 const previewApi = previewRoutes({ previewOrigin: PREVIEW_ORIGIN, origin: ORIGIN, gate: PV_GATE });
 const setupApi = setupRoutes({ stateDir: STATE_DIR, setupView, browserView, power, accounts });
