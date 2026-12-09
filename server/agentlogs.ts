@@ -211,11 +211,16 @@ export function codexMtime(sessionId: string): number {
 
 // ---------- opencode ----------
 export const opencodeDb = () => join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "opencode", "opencode.db");
-let ocDb: Database | null = null, ocPath = "";
+// Offen gehalten, aber nur solange die Datei dieselbe ist: Wird opencode.db gelöscht und neu angelegt (opencode neu
+// eingerichtet, Ordner aufgeräumt), läse ein alter Griff ewig die gelöschte Datei, neue Sitzungen kämen nie an.
+let ocDb: Database | null = null, ocPath = "", ocIno = -1;
 function db(path = opencodeDb()): Database | null {
-  if (ocDb && ocPath === path) return ocDb;
-  try { statSync(path); } catch { return null; }
-  try { ocDb = new Database(path, { readonly: true }); ocPath = path; return ocDb; } catch { return null; }
+  let ino: number;
+  try { ino = statSync(path).ino; } catch { return null; }
+  if (ocDb && ocPath === path && ocIno === ino) return ocDb;
+  try { ocDb?.close(); } catch {}
+  ocDb = null;
+  try { ocDb = new Database(path, { readonly: true }); ocPath = path; ocIno = ino; return ocDb; } catch { return null; }
 }
 const J = (s: string) => { try { return JSON.parse(s); } catch { return {}; } };
 const TOOL_NAME: Record<string, string> = { bash: "Bash", read: "Read", edit: "Edit", write: "Write", patch: "Edit", multiedit: "Edit", glob: "Glob", grep: "Grep", list: "List", webfetch: "WebFetch", websearch: "WebSearch", todowrite: "TodoWrite", task: "Task" };

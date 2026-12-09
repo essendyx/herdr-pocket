@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync } from "fs";
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { parseCodex, codexPath, readCodexFile, codexParseCount, readOpencode, opencodeMtime, diffItem, searchCodex, searchOpencode, agentSessionExists, guessCodexSession, resumedCodexSession, codexSessionFits, parseCodexLimits, codexFreshScreen } from "../server/agentlogs.ts";
@@ -109,6 +109,24 @@ test("opencode: Nachrichten und Teile aus SQLite, Diff, Plan aus todo, Änderung
   expect(agentSessionExists("opencode", "ses_1", p)).toBe(true);
   expect(agentSessionExists("opencode", "ses_x", p)).toBe(false);
   expect(readOpencode("ses_gibtsnicht", "", p)).toBeNull();
+});
+
+test("opencode: neu angelegte Datenbank wird neu geöffnet statt der gelöschten weiter gelesen", () => {
+  const p = join(mkdtempSync(join(tmpdir(), "oc-")), "opencode.db");
+  const make = (sid: string) => {
+    const d = new Database(p);
+    d.run("create table session (id text primary key, directory text)");
+    d.run("create table message (id text primary key, session_id text, time_created integer, time_updated integer, data text)");
+    d.run("create table part (id text primary key, message_id text, session_id text, time_created integer, time_updated integer, data text)");
+    d.run("insert into session values (?, '/w/p')", [sid]);
+    d.close();
+  };
+  make("ses_alt");
+  expect(readOpencode("ses_alt", "", p)).not.toBeNull();
+  rmSync(p);
+  make("ses_neu");
+  expect(readOpencode("ses_neu", "", p)).not.toBeNull();
+  expect(readOpencode("ses_alt", "", p)).toBeNull();
 });
 
 test("Diff-Text ohne Abschnitt ergibt nichts", () => {
