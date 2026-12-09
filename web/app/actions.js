@@ -314,8 +314,20 @@
       // Neuer Worktree-Ordner: Projektliste gleich neu laden, damit er beim nächsten Mal zur Wahl steht
       if (r.worktree) API.get("/api/projects").then(setProjects).catch(() => { H.projects = []; });
       toast(r.worktree ? T(kind === "shell" ? "Shell geöffnet in {ordner}" : "Agent gestartet in {ordner}", { ordner: r.worktree }) : kind === "shell" ? "Shell geöffnet" : "Agent gestartet");
-      setTimeout(() => (kind === "shell" ? openShell(r.pane) : byId(r.pane) ? openAgent(r.pane) : null), 1500);
+      if (kind === "shell") setTimeout(() => openShell(r.pane), 1500);
+      else openWhenListed(r.pane);
     } catch (e) { toast(e.message); }
+  }
+  // Neuer Agent: erst öffnen, wenn er im Stand auftaucht. Das dauert je nach Agent einige Sekunden, ein fester
+  // Zeitpunkt verpasste ihn oft. Bis zu 20 s nachfragen; hat man inzwischen selbst etwas anderes geöffnet, nicht dazwischenfunken.
+  async function openWhenListed(id) {
+    const was = state.agent, until = Date.now() + 20000;
+    while (Date.now() < until) {
+      await new Promise(res => setTimeout(res, 700));
+      if (state.agent !== was) return;
+      if (!byId(id)) { try { onState(await API.get("/api/state")); } catch (_) {} }
+      if (byId(id)) { if (state.agent === was) openAgent(id); return; }
+    }
   }
 
   // Sprachnachricht: im Browser aufnehmen, der Server lässt sie von Groq Whisper abschreiben (wie Riffado).
