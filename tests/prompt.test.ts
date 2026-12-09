@@ -259,3 +259,22 @@ test("Codex beim Start: Frage zum Vertrauen in Hooks wird als Frage mit drei Opt
   expect(d.options).toEqual(["Review hooks", "Trust all and continue", "Continue without trusting (hooks won't run)"]);
   expect(d.cursor).toBe(1);
 });
+
+// Claude Code 2.1.341 schreibt die Fußzeilen klein: "tab to amend · … · esc to cancel", "enter to confirm · esc to cancel"
+test("Bash-Dialog ab Claude Code 2.1.341: Fußzeile klein geschrieben", async () => {
+  const d = parseDialog(await read("screen-bash-2.1.341.txt"))!;
+  expect(d).not.toBeNull();
+  expect(d.kind).toBe("permission");
+  expect(d.title).toBe("Bash command");
+  expect(d.detail).toContain('python3 -c "print(1+1)"');
+  expect(d.question).toBe("Do you want to proceed?");
+  expect(d.options.length).toBe(4);
+  expect(d.options[2]).toContain("switch to auto mode");
+  expect(denyOption(d)).toBe(4);
+});
+
+test("Ordner-Vertrauen ab Claude Code 2.1.341: enter to confirm klein", async () => {
+  const d = parseDialog(await read("screen-trust-2.1.341.txt"))!;
+  expect(d).not.toBeNull();
+  expect(d.options).toContain("Yes, I trust this folder");
+});
