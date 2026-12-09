@@ -259,3 +259,11 @@ test("Codex beim Start: Frage zum Vertrauen in Hooks wird als Frage mit drei Opt
   expect(d.options).toEqual(["Review hooks", "Trust all and continue", "Continue without trusting (hooks won't run)"]);
   expect(d.cursor).toBe(1);
 });
+
+test("agentVersion: Version je Agent, unbekannter Agent leer", async () => {
+  const { agentVersion } = await import("../server/unknownscreen.ts");
+  const run = async (cmd: string[]) => cmd[0] === "claude" ? "2.1.341 (Claude Code)\n" : "opencode 1.4.2\n";
+  expect(await agentVersion("claude", run)).toBe("2.1.341");
+  expect(await agentVersion("opencode", run)).toBe("1.4.2");
+  expect(await agentVersion("agy", run)).toBe("");
+});
