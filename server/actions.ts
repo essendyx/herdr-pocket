@@ -2,7 +2,7 @@
 import { basename } from "path";
 import { parseTip } from "./tip.ts";
 import { call as herdrCall, HerdrError, DEFAULT_SOCKET } from "./herdr.ts";
-import { parseDialog, denyOption, parseAuth, parsePanel, markCurrentTab, markOpencodeCursor, type Dialog } from "./prompt.ts";
+import { parseDialog, denyOption, parseAuth, parsePanel, markCurrentTab, markOpencodeCursor, isOpencodeAlways, type Dialog } from "./prompt.ts";
 import type { Snapshot, Agent } from "./model.ts";
 import { readFileSync, readdirSync } from "fs";
 import { catalogOf, engineArgs, pick, ENGINE_NAME, CLAUDE_MODELS, CLAUDE_EFFORTS, type Catalog, type Engine } from "./models.ts";
@@ -128,7 +128,7 @@ export class Actions {
     const text: string = r?.read?.text ?? "";
     this.shown.set(pane, text);
     // Teilfragen (Claude) und Freigabe-Knöpfe (opencode): welcher dran ist, steht nur in den Farben
-    const tabs = /^\s*←.*→\s*$/m.test(text), oc = /Allow once.*Reject/.test(text);
+    const tabs = /^\s*←.*→\s*$/m.test(text), oc = /Allow once.*Reject|Confirm\s{2,}Cancel/.test(text);
     if (!tabs && !oc) return text;
     const a = await this.callFn("pane.read", { pane_id: pane, source: "visible", format: "ansi" }).catch(() => null);
     if (!a?.read?.text) return text;
@@ -257,6 +257,7 @@ export class Actions {
         // opencode: Knöpfe nebeneinander, rechts läuft im Kreis; vom markierten Knopf aus zählen
         const n = d.options.length, steps = ((option - (d.cursor || 1)) % n + n) % n;
         await this.callFn("pane.send_keys", { pane_id: pane, keys: [...Array(steps).fill("right"), "enter"] });
+        if (d.options[option - 1] === "Allow always") await this.confirmAlways(pane, d.hash);
         return;
       }
       if (d.input) {
@@ -274,6 +275,22 @@ export class Actions {
       }
       await this.callFn("pane.send_keys", { pane_id: pane, keys: [String(option)] });
     })());
+  }
+
+  // opencode fragt nach "Allow always" noch einmal nach ("Always allow", Confirm/Cancel). Die Wahl in der App war eindeutig,
+  // also selbst bestätigen; sonst bleibt opencode hängen und die App zeigt nichts mehr an.
+  private async confirmAlways(pane: string, was: string) {
+    for (let i = 0; i < 8; i++) {
+      await this.sleep(this.waitMs ? 250 : 0);
+      const d = await this.current(pane).catch(() => null);
+      if (isOpencodeAlways(d)) {
+        const steps = ((1 - (d!.cursor || 1)) % 2 + 2) % 2;
+        await this.callFn("pane.send_keys", { pane_id: pane, keys: [...Array(steps).fill("right"), "enter"] });
+        return;
+      }
+      // Ein anderer Dialog ist da: nichts anfassen. Noch die alte Freigabe oder gar keiner: kurz weiter warten
+      if (d && d.hash !== was) return;
+    }
   }
 
   // Ordner-Vertrauen beim ersten Start in einem Ordner: die Frage ist überflüssig, also gleich mit "Ja" beantworten

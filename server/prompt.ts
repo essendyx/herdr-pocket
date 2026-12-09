@@ -465,7 +465,7 @@ export function parseCodexQuestion(lines: string[]): Dialog | null {
 const OC_ROW = /^[\s┃│]*(▸?Allow once)\s{2,}(▸?Allow always)\s{2,}(▸?Reject)\b.*enter confirm/;
 export function parseOpencodeDialog(lines: string[]): Dialog | null {
   const row = lines.findIndex(l => OC_ROW.test(l));
-  if (row < 0) return null;
+  if (row < 0) return parseOpencodeAlways(lines);
   const m = lines[row].match(OC_ROW)!;
   const raw = [m[1], m[2], m[3]];
   const cursor = Math.max(1, raw.findIndex(o => o.startsWith("▸")) + 1);
@@ -479,16 +479,38 @@ export function parseOpencodeDialog(lines: string[]): Dialog | null {
   const hash = createHash("sha256").update(["opencode", title, detail].join("\n")).digest("hex").slice(0, 16);
   return { hash, kind: "permission", title: "opencode", question: title ? title + " freigeben?" : "Freigeben?", detail, options, descs: ["", "", ""], freeText: null, cursor, nav: "row" };
 }
+// Nach "Allow always" fragt opencode noch einmal nach: "△ Always allow", Hinweistext, Muster ("- /tmp/*"),
+// dann eine Zeile "Confirm   Cancel" mit "enter confirm" rechts (Confirm vorgewählt). Ohne Antwort bleibt opencode hängen.
+const OC_ALWAYS_ROW = /^[\s┃│]*(▸?Confirm)\s{2,}(▸?Cancel)\b.*enter confirm/;
+export function isOpencodeAlways(d: Dialog | null): boolean {
+  return !!d && d.title === "opencode" && d.options.join("|") === "Confirm|Cancel";
+}
+function parseOpencodeAlways(lines: string[]): Dialog | null {
+  const row = lines.findIndex(l => OC_ALWAYS_ROW.test(l));
+  if (row < 0) return null;
+  const m = lines[row].match(OC_ALWAYS_ROW)!;
+  const raw = [m[1], m[2]];
+  const cursor = Math.max(1, raw.findIndex(o => o.startsWith("▸")) + 1);
+  let head = -1;
+  for (let i = row - 1; i >= 0 && i >= row - 30; i--) if (/△\s*Always allow/.test(lines[i])) { head = i; break; }
+  if (head < 0) return null;
+  const detail = lines.slice(head + 1, row).map(l => l.replace(/^[\s┃│]+/, "").trim()).filter(Boolean).join("\n");
+  const hash = createHash("sha256").update(["opencode-always", detail].join("\n")).digest("hex").slice(0, 16);
+  return { hash, kind: "permission", title: "opencode", question: "Immer erlauben bestätigen?", detail, options: raw.map(o => o.replace(/^▸/, "")), descs: ["", ""], freeText: null, cursor, nav: "row" };
+}
+
 // Farbfassung: in der Knopfzeile den Knopf mit hellem Hintergrund (Text dunkel) suchen und im Text mit "▸" markieren
+const OC_BUTTONS = /(Allow once|Allow always|Reject|Confirm|Cancel)/;
+const ocButtonRow = (l: string) => /Allow once.*Reject/.test(l) || /Confirm\s{2,}Cancel\b/.test(l);
 export function markOpencodeCursor(text: string, ansi: string): string {
-  const row = ansi.split("\n").find(l => /Allow once/.test(l.replace(ESC_SEQ, "")) && /Reject/.test(l.replace(ESC_SEQ, "")));
+  const row = ansi.split("\n").find(l => ocButtonRow(l.replace(ESC_SEQ, "")));
   if (!row) return text;
-  const segs = [...row.matchAll(/((?:\x1b\[[0-9;]*m)+)(Allow once|Allow always|Reject)/g)];
+  const segs = [...row.matchAll(new RegExp("((?:\\x1b\\[[0-9;]*m)+)" + OC_BUTTONS.source, "g"))];
   const bg = (esc: string) => (esc.match(/48;2;(\d+);(\d+);(\d+)/) || []).slice(1).map(Number).reduce((a, b) => a + b, 0);
-  if (segs.length < 3) return text;
+  if (segs.length < 2) return text;
   const best = segs.reduce((a, b) => (bg(b[1]) > bg(a[1]) ? b : a));
   if (segs.filter(x => bg(x[1]) === bg(best[1])).length > 1) return text;
-  return text.split("\n").map(l => (/Allow once/.test(l) && /Reject/.test(l) && !l.includes("▸") ? l.replace(new RegExp("(\\s)" + best[2] + "\\b"), "$1▸" + best[2]) : l)).join("\n");
+  return text.split("\n").map(l => (ocButtonRow(l) && !l.includes("▸") ? l.replace(new RegExp("(\\s)" + best[2] + "\\b"), "$1▸" + best[2]) : l)).join("\n");
 }
 
 // ---------- Antigravity ----------

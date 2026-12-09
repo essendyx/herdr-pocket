@@ -47,6 +47,40 @@ test("opencode beantworten: vom markierten Knopf nach rechts zählen, dann Enter
   expect(calls.at(-1).p.keys).toEqual(["enter"]);
 });
 
+const ocAlways = await F("oc-always.txt"), ocAlwaysRow = await F("oc-always-row.ansi");
+
+test("opencode-Nachfrage nach Allow always: Confirm/Cancel, Muster im Detail, Cancel lehnt ab", () => {
+  const d = parseDialog(markOpencodeCursor(ocAlways, ocAlwaysRow))!;
+  expect(d).toMatchObject({ kind: "permission", title: "opencode", options: ["Confirm", "Cancel"], nav: "row", cursor: 1 });
+  expect(d.detail).toContain("- /tmp/*");
+  expect(denyOption(d)).toBe(2);
+  const moved = ocAlwaysRow.replace(/48;2;245;167;66m/g, "48;2;1;1;1m").replace(/48;2;30;30;30mCancel/, "48;2;245;167;66mCancel");
+  expect(parseDialog(markOpencodeCursor(ocAlways, moved))!.cursor).toBe(2);
+});
+
+test("opencode: Allow always in der App bestätigt die Nachfrage gleich mit", async () => {
+  let screen = ocText, ansi = ocRow;
+  const calls: any[] = [];
+  const fn = async (m: string, p: any) => {
+    calls.push({ m, p });
+    if (m === "pane.read") return { read: { text: p.format === "ansi" ? ansi : screen } };
+    if (m === "pane.send_keys" && p.keys.at(-1) === "enter" && screen === ocText) { screen = ocAlways; ansi = ocAlwaysRow; }
+    return {};
+  };
+  const a = new Actions(fn as any, snap, 0);
+  const d = (await a.dialog("w1:p1"))!;
+  await a.answer("w1:p1", d.hash, 2);
+  const keys = calls.filter(c => c.m === "pane.send_keys").map(c => c.p.keys);
+  expect(keys).toEqual([["right", "enter"], ["enter"]]);
+});
+
+test("opencode: Allow once bestätigt nichts nach", async () => {
+  const { calls, fn } = fake(ocText, ocRow);
+  const a = new Actions(fn as any, snap, 0);
+  await a.answer("w1:p1", (await a.dialog("w1:p1"))!.hash, 1);
+  expect(calls.filter(c => c.m === "pane.send_keys").length).toBe(1);
+});
+
 test("Codex beantworten: Pfeiltasten vom Zeiger aus, dann Enter", async () => {
   const { calls, fn } = fake(cxApprove, "");
   const a = new Actions(fn as any, snap);
