@@ -12,12 +12,21 @@ import { join } from "path";
 export type Ident = { id: string; label: string | null };
 export type Since = Record<string, { id: string; since: number }>;
 
+// ~/.claude.json ist groß und wird oft gefragt: je Datei und Änderungszeit zwischengespeichert
+const idents = new Map<string, { mtime: number; size: number; v: Ident | null }>();
 export function claudeIdent(home: string): Ident | null {
+  const f = join(home, ".claude.json");
+  let st: { mtimeMs: number; size: number };
+  try { st = statSync(f); } catch { idents.delete(f); return null; }
+  const c = idents.get(f);
+  if (c && c.mtime === st.mtimeMs && c.size === st.size) return c.v;
+  let v: Ident | null = null;
   try {
-    const a = JSON.parse(readFileSync(join(home, ".claude.json"), "utf8"))?.oauthAccount;
-    if (!a || typeof a.accountUuid !== "string" || !a.accountUuid) return null;
-    return { id: a.accountUuid, label: typeof a.emailAddress === "string" ? a.emailAddress : null };
-  } catch { return null; }
+    const a = JSON.parse(readFileSync(f, "utf8"))?.oauthAccount;
+    if (a && typeof a.accountUuid === "string" && a.accountUuid) v = { id: a.accountUuid, label: typeof a.emailAddress === "string" ? a.emailAddress : null };
+  } catch { return c?.v ?? null; }   // gerade halb geschrieben: letzter Stand
+  idents.set(f, { mtime: st.mtimeMs, size: st.size, v });
+  return v;
 }
 
 // Codex: Konto-ID aus auth.json (tokens.account_id oder aus dem id_token; nur gelesen, nicht geprüft)
