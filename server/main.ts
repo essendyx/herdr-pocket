@@ -1,7 +1,7 @@
 // herdr App: HTTP-API, WebSocket und statische Dateien.
 import { Doppelsperre } from "./doppelt.ts";
 import { DialogWatch } from "./dialogwatch.ts";
-import { usageView, limitAlerts, sendAt, usageFor } from "./usage.ts";
+import { usageView, limitAlerts, sendAt, usageFor, keepHigher } from "./usage.ts";
 import { cleanSnippets } from "./snippets.ts";
 import { diagnose, render as renderCheck } from "./doctor.ts";
 import { ensureAgentToken, agentAuthOk, NotifyLimit } from "./agentapi.ts";
@@ -455,19 +455,25 @@ function staleNow(force = false): Stale[] {
 }
 // Claude: usage.json schreibt die Statuszeile jeder laufenden Sitzung; stammt der Stand aus einer Sitzung mit
 // vorherigem Konto (tp: ihr Verlauf), gilt der letzte passende
-let claudeUsageGood: ReturnType<typeof usageView> = null;
+// Ältere Stände anderer Sitzungen desselben Fensters drücken die Anzeige nicht nach unten (keepHigher)
+let claudeUsageGood: ReturnType<typeof usageView> = null, claudeUsageAcct = "";
 function claudeUsage() {
   const raw = readJson<any>("usage.json", null);
   const tp = typeof raw?.tp === "string" && raw.tp.startsWith(PROJECTS_DIR + "/") && raw.tp.endsWith(".jsonl") ? raw.tp : "";
-  const me = tp ? claudeIdent(homedir()) : null;
+  const me = claudeIdent(homedir());
+  // Anderes Konto: der bisher höchste Stand gehört nicht mehr dazu
+  if ((me?.id || "") !== claudeUsageAcct) { claudeUsageAcct = me?.id || ""; claudeUsageGood = null; }
   const owner = tp && me ? sessionOwner(tp) : null;
   if (owner && me && owner !== me.id) return claudeUsageGood;
-  return (claudeUsageGood = usageView(raw));
+  return (claudeUsageGood = keepHigher(claudeUsageGood, usageView(raw)));
 }
+let codexUsageGood: ReturnType<typeof usageView> = null, codexUsageAcct = "";
 function codexUsageNow() {
   if (!(FEATURES.kinds || []).includes("codex")) return null;
+  const me = codexIdent(codexHome())?.id || "";
+  if (me !== codexUsageAcct) { codexUsageAcct = me; codexUsageGood = null; }
   const skip = new Set(staleNow().filter(a => a.kind === "codex").map(a => agentOf(a.id)?.sessionId).filter(Boolean).map(sid => codexPath(sid!)).filter(Boolean) as string[]);
-  return codexUsage(codexHome(), Date.now(), skip);
+  return (codexUsageGood = keepHigher(codexUsageGood, codexUsage(codexHome(), Date.now(), skip)));
 }
 async function restartForAccount(pane: string) {
   const a = agentOf(pane); if (!a) return;
