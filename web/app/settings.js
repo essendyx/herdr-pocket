@@ -203,7 +203,8 @@
     let more = "";
     if (live) more = '<div class="row col" data-acct-flow="' + p + '">' + acctFlowHTML(p, l, a) + '</div>';
     else if (l && l.state === "failed") more = '<div class="row col" role="alert"><small><b>Anmeldung nicht gelungen</b></small><small data-noi18n>' + esc(l.error || "") + '</small></div>';
-    return '<div class="row" data-acct="' + p + '"><div class="lbl">' + ACC_NAME[p] + who + '</div>' + btns + '</div>' + more;
+    const old = (p === "claude" || p === "codex") && H.oldAcctHTML ? H.oldAcctHTML(p) : "";
+    return '<div class="row" data-acct="' + p + '"><div class="lbl">' + ACC_NAME[p] + who + '</div>' + btns + '</div>' + more + (old ? '<div class="row col">' + old + '</div>' : "");
   }
   function acctFlowHTML(p, l, a) {
     // GitHub hält danach zwei Konten; das bisherige entfernt der Server nur hier, sein Token bei GitHub bleibt gültig

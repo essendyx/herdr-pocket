@@ -158,8 +158,11 @@
     };
     // Je Abo eine Zeile: Claude (Statuszeile) und ChatGPT (aus den Codex-Verläufen)
     const C = H.S.usageCodex, line = (name, u) => '<div class="qline"><span>' + name + '</span>' + (qw("5 h", u.five) || '<span class="q"></span>') + (qw("Woche", u.week) || '<span class="q"></span>') + '</div>';
-    $("#quota").innerHTML = (U ? line("Claude", U) : "") + (C ? line("ChatGPT", C) : "");
-    $("#quota").hidden = !U && !C;
+    // Nach einem Kontowechsel: Sitzungen mit vorherigem Konto (ihr Abo-Stand zählt nicht mehr), Neustart auf Nachfrage
+    const old = H.oldAcctHTML ? H.oldAcctHTML() : "";
+    const qh = (U ? line("Claude", U) : "") + (C ? line("ChatGPT", C) : "") + old;
+    if ($("#quota").innerHTML !== qh) $("#quota").innerHTML = qh;
+    $("#quota").hidden = !qh;
     if ($("#tabBadge").textContent !== String(c.blocked)) $("#tabBadge").textContent = c.blocked;
     $("#tabBadge").hidden = !c.blocked;
     // Eingeklappte Seitenleiste: wartende Agents am Agents-Knopf

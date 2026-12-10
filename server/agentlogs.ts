@@ -526,8 +526,9 @@ export function parseCodexLimits(text: string, nowSec = Date.now() / 1000): Usag
 // Abo-Stand: aus dem jüngsten Verlauf, der ihn enthält. Eine frische Sitzung ohne Antwort (oder ein Auftrag) hat noch
 // keine rate_limits, dann zählt die davor. Gelesen werden höchstens 20 Dateien, je Datei und Stand zwischengespeichert.
 const cxUsage = new Map<string, { mtime: number; u: Usage | null }>();
-export function codexUsage(home = codexHome(), now = Date.now()): Usage | null {
-  const files = recentRollouts(home, now).slice(0, 20);
+// skip: Verläufe, die nicht zählen (Sitzungen, die noch mit einem vorherigen Konto laufen, siehe accountswitch.ts)
+export function codexUsage(home = codexHome(), now = Date.now(), skip?: Set<string>): Usage | null {
+  const files = recentRollouts(home, now).slice(0, 20).filter(x => !skip?.has(x.f));
   for (const k of cxUsage.keys()) if (!files.some(x => x.f === k)) cxUsage.delete(k);
   for (const { f, t } of files) {
     let c = cxUsage.get(f);

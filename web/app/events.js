@@ -157,6 +157,7 @@
     if (t.dataset.shell) { openShell(t.dataset.shell); return; }
     if (t.dataset.agentHere) { agentHereAsk(t.dataset.agentHere); return; }
     if (t.dataset.closeShell) { closeShell(t.dataset.closeShell); return; }
+    if (t.dataset.oldAcct !== undefined) { H.oldAcctAsk(t.dataset.oldAcct); return; }
     if (t.dataset.closeProject) {
       const dir = t.dataset.closeProject;
       confirmSheet(T("Projekt „{name}“ beenden?", { name: projName(dir) }), "Alle Agents und Shells in diesem Ordner werden beendet.", [
