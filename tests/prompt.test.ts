@@ -279,6 +279,27 @@ test("Ordner-Vertrauen ab Claude Code 2.1.341: enter to confirm klein", async ()
   expect(d.options).toContain("Yes, I trust this folder");
 });
 
+test("Angebot des Vollbild-Renderers: die Frage ist die Zeile mit ?, die Punkte darunter sind Detail", async () => {
+  const d = parseDialog(await read("screen-fullscreen-angebot-2.1.341.txt"))!;
+  expect(d).not.toBeNull();
+  expect(d.question).toBe("Try the new fullscreen renderer?");
+  expect(d.title).toBe("");
+  expect(d.detail).toContain("· Selected text auto-copies to your clipboard");
+  expect(d.detail).toContain("· Flicker-free output");
+  expect(d.options).toEqual(["Yes, try it", "Not now"]);
+});
+
+test("Bash-Dialog im Vollbild-Renderer: Randstrich │ vor dem Befehl fällt weg", async () => {
+  const d = parseDialog(await read("screen-bash-vollbild-2.1.341.txt"))!;
+  expect(d).not.toBeNull();
+  expect(d.title).toBe("Bash command");
+  expect(d.question).toBe("Do you want to proceed?");
+  expect(d.detail).not.toContain("│");
+  expect(d.detail).toContain("git fetch -q origin && git log");
+  expect(d.detail).toContain('"chat|transcript|parse|screen" | head -30');
+  expect(d.options.length).toBe(4);
+});
+
 test("agentVersion: Version je Agent, unbekannter Agent leer", async () => {
   const { agentVersion } = await import("../server/unknownscreen.ts");
   const run = async (cmd: string[]) => cmd[0] === "claude" ? "2.1.341 (Claude Code)\n" : "opencode 1.4.2\n";
