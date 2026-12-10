@@ -52,12 +52,13 @@ import { pinKey, setPin, isPinned, followSessions, type PaneSessions } from "./p
 import { markSeen, isSeen } from "./seen.ts";
 import { pickSleepers, addSleeper, dropAwake, RESUME_KINDS, SLEEP_HOURS, DEFAULT_SLEEP_HOURS, type Sleeper } from "./sleep.ts";
 import { prepareClaude } from "./claudeprep.ts";
+import { claudePaneSession, classicTuiSettings } from "./claudesessions.ts";
 import { parseAuth, parsePanel, parseSpinner, parseWelcome, codexWaitPanel, type Welcome } from "./prompt.ts";
 import { UnknownScreens, agentVersion, codexVersion } from "./unknownscreen.ts";
 import { runSelftest, selftestMessage, screenSaver, type SelftestResult } from "./codexselftest.ts";
 import { listCommands, type Cmd } from "./commands.ts";
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName } from "./store.ts";
-import { call } from "./herdr.ts";
+import { call, DEFAULT_SOCKET } from "./herdr.ts";
 import { browserHealth, subPath, proxyHttp, isUpgrade, protocolsOf, targetUrl, openBridge, type Bridge } from "./browser.ts";
 import { PushHub, setupVapid, shouldNotify, pushPayload as basePayload, waitingCount, oneLiner } from "./push.ts";
 import { addWorktree, dropWorktree, copyIncluded, checkSaved, removeWorktree, forgetWorktree, WorktreeError } from "./worktree.ts";
@@ -399,8 +400,11 @@ process.on("unhandledRejection", e => console.error("Unbehandelt:", e));
 process.on("uncaughtException", e => console.error("Ausnahme:", e));
 const poller = new Poller();
 // Codex mit Hintergrunddienst meldet seine Sitzung ans falsche Fenster: dann selbst zuordnen (agentlogs.ts)
-poller.sessionCheck = a => a.kind !== "codex" || codexSessionFits(a.sessionId!, [a.cwd, a.home]);
-poller.sessionFallback = (a, all) => (a.kind === "codex" && (FEATURES.kinds || []).includes("codex") ? codexSessionFallback(a, all) : null);
+// Claude wechselt die Sitzung auch ohne neuen Hook-Bericht (/branch, Neustart beim Wechsel der Oberfläche), herdr behält
+// dann die alte: die Sitzung des laufenden Prozesses aus ~/.claude/sessions gilt (claudesessions.ts)
+const claudeNow = (a: { id: string }) => claudePaneSession(a.id, DEFAULT_SOCKET);
+poller.sessionCheck = a => a.kind === "claude" ? (claudeNow(a) ?? a.sessionId) === a.sessionId : a.kind !== "codex" || codexSessionFits(a.sessionId!, [a.cwd, a.home]);
+poller.sessionFallback = (a, all) => a.kind === "claude" ? claudeNow(a) : (a.kind === "codex" && (FEATURES.kinds || []).includes("codex") ? codexSessionFallback(a, all) : null);
 // Register der Worktrees, die die App für weitere Agents angelegt hat (wtstore.ts). Nur diese räumt sie auf oder blendet sie
 // aus; immer an Ort und Stelle ändern, damit ein laufender Aufräum-Durchlauf dieselben Einträge sieht.
 const wtLoaded = readJson<WtEntry[]>("worktrees.json", []);
@@ -413,6 +417,7 @@ const actions = new Actions(undefined as any, () => poller.snapshot);
 let settings: Settings = { ...DEFAULT_SETTINGS, ...readJson<Partial<Settings>>("settings.json", {}) };
 actions.codexFullAccess = () => !CODEX_CONTAINER && !!FEATURES.codexFullAccess;
 actions.beforeClaude = () => { prepareClaude(homedir(), PROJECTS_ROOT, !!settings.autoTrust); };
+actions.claudeArgs = () => { const f = classicTuiSettings(STATE_DIR); return f ? ["--settings", f] : []; };
 // Ein Modellkatalog für alle Stellen, an denen ein Modell gewählt wird (models.ts)
 // Abo-Verbrauch je Agent-Art (Senden nach dem Zurücksetzen, Warnung bei 80 und 95 Prozent)
 const USAGE_SRC = { claude: () => usageView(readJson("usage.json", null)), codex: () => (FEATURES.kinds || []).includes("codex") ? codexUsage() : null };
