@@ -7,6 +7,7 @@ import type { Snapshot, Agent } from "./model.ts";
 import { readFileSync, readdirSync } from "fs";
 import { catalogOf, engineArgs, pick, ENGINE_NAME, CLAUDE_MODELS, CLAUDE_EFFORTS, type Catalog, type Engine } from "./models.ts";
 import { codexPath } from "./agentlogs.ts";
+import { claudeDraft, ownerPrompt } from "./accountswitch.ts";
 import { pendingQuestionFile, codexQuestionDialog } from "./codexask.ts";
 
 type CallFn = (method: string, params: object, opts?: object) => Promise<any>;
@@ -591,6 +592,49 @@ export class Actions {
       await this.startIn(pane, a.cwd, fresh ? args : [...Actions.resumeArgs(kind, a.sessionId!), ...args], kind);
       return pane;
     })());
+  }
+  // Neustart nach einem Kontowechsel: wie restartAgent, aber Text im Eingabefeld bleibt erhalten (Claude), und die
+  // Rückfrage "This session belongs to another account" beantwortet die App mit "Copy to <neues Konto> and continue".
+  // Der Verlauf liegt danach als Kopie mit neuer Sitzungs-ID beim neuen Konto; das Original bleibt beim alten.
+  async restartForAccount(pane: string, cfg: { model?: string | null; effort?: string | null; mode?: string | null } = {}) {
+    const a = this.agent(pane);
+    const kind = a.kind || "claude";
+    let draft = "";
+    if (kind === "claude") {
+      draft = claudeDraft(await this.screen(pane).catch(() => "")) || "";
+      if (draft) {
+        // Strg+C leert das Feld; sonst landete /exit hinter dem Text
+        await this.callFn("pane.send_keys", { pane_id: pane, keys: ["ctrl+c"] });
+        await this.sleep(this.waitMs ? 400 : 0);
+        if (claudeDraft(await this.screen(pane).catch(() => ""))) throw new ActionError(409, "Eingabefeld ließ sich nicht leeren");
+      }
+    }
+    await this.restartAgent(pane, cfg);
+    if (kind !== "claude") return pane;
+    // Rückfrage abwarten (Claude lädt erst den Verlauf); ohne Rückfrage war die Sitzung schon beim neuen Konto
+    // Fertig, wenn das Eingabefeld zweimal hintereinander zu sehen ist (nicht nur kurz vor der Rückfrage)
+    let ready = 0;
+    for (let i = 0; i < 120; i++) {
+      await this.sleep(this.waitMs ? 500 : 0);
+      const s = await this.screen(pane).catch(() => "");
+      const st = ownerPrompt(s);
+      if (!st) {
+        ready = claudeDraft(s) !== null ? ready + 1 : 0;
+        if (ready >= 2) break;
+        continue;
+      }
+      ready = 0;
+      const key = st.moves > 0 ? "down" : "up";
+      for (let k = 0; k < Math.abs(st.moves); k++) await this.callFn("pane.send_keys", { pane_id: pane, keys: [key] });
+      if (st.moves) { await this.sleep(this.waitMs ? 300 : 0); if (ownerPrompt(await this.screen(pane).catch(() => ""))?.moves !== 0) continue; }
+      await this.callFn("pane.send_keys", { pane_id: pane, keys: ["enter"] });
+      await this.sleep(this.waitMs ? 800 : 0);
+    }
+    if (draft) {
+      const ok = ready >= 2 && await this.callFn("pane.send_input", { pane_id: pane, text: draft }).then(() => true, () => false);
+      if (!ok) throw new ActionError(502, "Neu gestartet, aber der Text aus dem Eingabefeld ließ sich nicht wieder eintragen: " + draft);
+    }
+    return pane;
   }
   private async gone(pane: string, tries: number) {
     for (let i = 0; i < tries; i++) {

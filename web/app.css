@@ -607,6 +607,9 @@ input, textarea, select { font-size: 16px !important; }
 .quota .qline > span:first-child { position: absolute; left: 0; top: 0; }
 .quota .qline .q { white-space: nowrap; min-width: 118px; }
 .quota .qline .mini { width: 32px; }
+.oldacct { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; color: var(--blocked); }
+.oldacct span { flex: 1 1 200px; }
+.oldacct .btn { padding: 4px 10px; font-size: 13px; }
 .quota .q small { color: var(--muted); opacity: 0.8; font-size: 11.5px; }
 /* Agent-Arten */
 .cfgmini.kind-codex, .cfg.kind-codex { color: #7fb4ff; border-color: color-mix(in srgb, #7fb4ff 45%, var(--line)); }

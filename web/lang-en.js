@@ -2012,5 +2012,18 @@ window.I18N_EN = {
 "git push, die PR-Anzeige und Pull Requests durch Agents gehen erst nach einer neuen Anmeldung wieder. „Nur auf diesem Server“ entfernt das Konto hier, sein Schlüssel bleibt bei GitHub gültig. „Schlüssel ungültig machen“ sperrt ihn auch bei GitHub, Kopien davon an anderen Stellen funktionieren dann nicht mehr.": "git push, the PR view and pull requests by agents only work again after a new sign-in. “Only on this server” removes the account here, its token stays valid on GitHub. “Revoke token” also revokes it on GitHub, copies of it elsewhere stop working.",
 "Nur auf diesem Server abmelden": "Only on this server",
 "Abmelden und Schlüssel ungültig machen": "Sign out and revoke token",
-"Von GitHub abgemeldet, Schlüssel ungültig gemacht": "Signed out of GitHub, token revoked"
+"Von GitHub abgemeldet, Schlüssel ungültig gemacht": "Signed out of GitHub, token revoked",
+"1 {name}-Sitzung läuft noch mit dem vorherigen Konto.": "1 {name} session is still running with the previous account.",
+"{n} {name}-Sitzungen laufen noch mit dem vorherigen Konto.": "{n} {name} sessions are still running with the previous account.",
+"Wird neu gestartet …": "Restarting …",
+"sobald fertig": "once done",
+"Diese Sitzungen nutzen noch das vorherige Konto, auch für die Abo-Anzeige. Ein Neustart setzt sie mit dem neuen Konto fort, Text im Eingabefeld bleibt erhalten. Arbeitende Sitzungen starten neu, sobald sie fertig sind.": "These sessions still use the previous account, including for the plan usage display. A restart continues them with the new account, text in the input field is kept. Working sessions restart once they are done.",
+"Claude legt dafür eine Kopie des Verlaufs im neuen Konto an, das Original bleibt beim vorherigen.": "Claude creates a copy of the history in the new account for this, the original stays with the previous one.",
+"Sitzungen mit neuem Konto neu starten?": "Restart sessions with the new account?",
+"{now} jetzt, {later} sobald fertig": "{now} now, {later} once done",
+"{n} werden neu gestartet": "{n} restarting",
+"Neu gestartet (neues Konto)": "Restarted (new account)",
+"Eingabefeld ließ sich nicht leeren": "Could not clear the input field",
+"Neustart nach Kontowechsel": "Restart after account switch",
+"Neu gestartet, aber der Text aus dem Eingabefeld ließ sich nicht wieder eintragen: ": "Restarted, but the text from the input field could not be put back: "
 };

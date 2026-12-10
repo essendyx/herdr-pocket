@@ -18,7 +18,7 @@ import { PromptQueue } from "./queue.ts";
 import { Activity, LABEL, answerLabel, toJsonl } from "./activity.ts";
 import { readSession, transcriptPath, type SessionInfo } from "./transcript.ts";
 import { agyPath, searchAgy, refreshAgyModels, agyAccount } from "./agy.ts";
-import { readAgentLog, codexPath, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, codexUsage, codexHome, codexFreshScreen } from "./agentlogs.ts";
+import { readAgentLog, codexPath, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, codexUsage, codexHome, codexFreshScreen, codexProcs } from "./agentlogs.ts";
 import { codexModels } from "./codexmodels.ts";
 import { catalogs, catalogOf, pick, CLAUDE_MODELS, defaultForArea, withGlobalModel, type ModelArea, type ModelDefaults } from "./models.ts";
 import { nextTip, answerTip } from "./agenttips.ts";
@@ -53,6 +53,7 @@ import { markSeen, isSeen } from "./seen.ts";
 import { pickSleepers, addSleeper, dropAwake, RESUME_KINDS, SLEEP_HOURS, DEFAULT_SLEEP_HOURS, type Sleeper } from "./sleep.ts";
 import { prepareClaude } from "./claudeprep.ts";
 import { claudePaneSession, classicTuiSettings } from "./claudesessions.ts";
+import { claudeIdent, codexIdent, trackSince, staleAgents, sessionOwner, type Since, type Stale } from "./accountswitch.ts";
 import { parseAuth, parsePanel, parseSpinner, parseWelcome, codexWaitPanel, type Welcome } from "./prompt.ts";
 import { UnknownScreens, agentVersion, codexVersion } from "./unknownscreen.ts";
 import { runSelftest, selftestMessage, screenSaver, type SelftestResult } from "./codexselftest.ts";
@@ -420,7 +421,85 @@ actions.beforeClaude = () => { prepareClaude(homedir(), PROJECTS_ROOT, !!setting
 actions.claudeArgs = () => { const f = classicTuiSettings(STATE_DIR); return f ? ["--settings", f] : []; };
 // Ein Modellkatalog für alle Stellen, an denen ein Modell gewählt wird (models.ts)
 // Abo-Verbrauch je Agent-Art (Senden nach dem Zurücksetzen, Warnung bei 80 und 95 Prozent)
-const USAGE_SRC = { claude: () => usageView(readJson("usage.json", null)), codex: () => (FEATURES.kinds || []).includes("codex") ? codexUsage() : null };
+const USAGE_SRC = { claude: () => claudeUsage(), codex: () => codexUsageNow() };
+
+// Kontowechsel: Sitzungen, die noch mit dem vorherigen Konto laufen (accountswitch.ts). Ihr Abo-Stand zählt nicht,
+// auf Wunsch startet die App sie neu, ruhende sofort, arbeitende sobald sie fertig sind.
+let accountSince: Since = readJson<Since>("account-since.json", {});
+let staleCache: { at: number; list: Stale[] } = { at: 0, list: [] };
+const accountRestarts = new Set<string>();   // Fenster, die neu starten sollen
+const accountRunning = new Set<string>();    // gerade dabei
+function idents() { return { claude: claudeIdent(homedir()), codex: (FEATURES.kinds || []).includes("codex") ? codexIdent(codexHome()) : null }; }
+function claudeFileOf(a: { id: string }): string | null {
+  const ag = agentOf(a.id);
+  if (!ag?.sessionId) return null;
+  for (const dir of [ag.home, ag.cwd]) {
+    if (!dir) continue;
+    const f = transcriptPath(dir, ag.sessionId);
+    if (existsSync(f)) return f;
+  }
+  return null;
+}
+function staleNow(force = false): Stale[] {
+  const now = Date.now();
+  if (!force && now - staleCache.at < 5000) return staleCache.list;
+  const id = idents();
+  let next = trackSince(accountSince, "claude", id.claude, now);
+  next = trackSince(next, "codex", id.codex, now);
+  if (next !== accountSince) { accountSince = next; writeJson("account-since.json", accountSince); }
+  const cx = id.codex ? codexProcs() : [];
+  const list = staleAgents(poller.snapshot.agents, { ...id, since: accountSince, claudeFile: claudeFileOf,
+    codexStart: a => cx.filter(p => p.pane === a.id).reduce((m, p) => m && m < p.start ? m : p.start, 0) });
+  staleCache = { at: now, list };
+  return list;
+}
+// Claude: usage.json schreibt die Statuszeile jeder laufenden Sitzung; stammt der Stand aus einer Sitzung mit
+// vorherigem Konto (tp: ihr Verlauf), gilt der letzte passende
+let claudeUsageGood: ReturnType<typeof usageView> = null;
+function claudeUsage() {
+  const raw = readJson<any>("usage.json", null);
+  const tp = typeof raw?.tp === "string" && raw.tp.startsWith(PROJECTS_DIR + "/") && raw.tp.endsWith(".jsonl") ? raw.tp : "";
+  const me = tp ? claudeIdent(homedir()) : null;
+  const owner = tp && me ? sessionOwner(tp) : null;
+  if (owner && me && owner !== me.id) return claudeUsageGood;
+  return (claudeUsageGood = usageView(raw));
+}
+function codexUsageNow() {
+  if (!(FEATURES.kinds || []).includes("codex")) return null;
+  const skip = new Set(staleNow().filter(a => a.kind === "codex").map(a => agentOf(a.id)?.sessionId).filter(Boolean).map(sid => codexPath(sid!)).filter(Boolean) as string[]);
+  return codexUsage(codexHome(), Date.now(), skip);
+}
+async function restartForAccount(pane: string) {
+  const a = agentOf(pane); if (!a) return;
+  accountRunning.add(pane);
+  const i = await session(a);
+  poller.hold(a);
+  try {
+    await actions.restartForAccount(a.id, { model: cfgOf(a.sessionId, i, "model") || i?.model, effort: cfgOf(a.sessionId, i, "effort") || i?.effort, mode: i?.mode });
+    activity.add({ s: "end", pane: a.id, project: a.project, w: "Neu gestartet (neues Konto)", d: a.title });
+    sessions.delete(a.id);
+  } catch (e: any) {
+    poller.release(a.id);
+    console.error("Neustart nach Kontowechsel:", a.project, e?.message || e);
+    // Sichtbar in der Aktivität, damit z. B. ein nicht wieder eingetragener Text nicht verloren geht
+    activity.add({ s: "end", pane: a.id, project: a.project, w: "Neustart nach Kontowechsel", d: String(e?.message || e) });
+  } finally { accountRestarts.delete(pane); accountRunning.delete(pane); staleCache.at = 0; scheduleState(); }
+}
+// Wartende Neustarts: sobald der Agent nicht mehr arbeitet und auf nichts wartet, nacheinander
+let accountTicking = false;
+async function accountTick() {
+  if (accountTicking || !accountRestarts.size) return;
+  accountTicking = true;
+  try {
+    for (const pane of [...accountRestarts]) {
+      const a = agentOf(pane);
+      if (!a || !staleNow(true).some(x => x.id === pane)) { accountRestarts.delete(pane); continue; }
+      if (a.status !== "idle" && a.status !== "done") continue;
+      await restartForAccount(pane);
+    }
+  } finally { accountTicking = false; }
+}
+setInterval(() => { void accountTick(); }, 3000);
 const modelCatalogs = () => catalogs({ kinds: FEATURES.kinds || [], home: homedir(), localModel: FEATURES.localModel, apiModel: aiSettings.baseUrl ? aiSettings.model : "", stateDir: STATE_DIR });
 // Antigravity: Modelle samt Effort-Stufen des angemeldeten Kontos ("agy models"),
 // beim Start, nach der Anmeldung, dann alle 6 Stunden; ohne Anmeldung die eingebaute Liste
@@ -692,7 +771,8 @@ async function stateJson() {
   // Schläfer im Worktree wie laufende Agents dem Hauptprojekt zuordnen; blockierte Worktrees zeigt die App mit Grund
   const sleepers = sleeping.map(x => { const e = ownerOf(wts, canon(x.cwd)); return { ...x, pinned: pins.includes(x.sessionId), ...(e ? { proj: e.main, project: basename(e.main), branch: e.branch } : {}) }; });
   const worktrees = wts.filter(e => e.blocked && !e.removedAt).map(e => ({ name: e.name, main: e.main, branch: e.branch, blocked: e.blocked! }));
-  return { ...s, agents, sleeping: sleepers, worktrees, browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: usageView(readJson("usage.json", null)), usageCodex: (FEATURES.kinds || []).includes("codex") ? codexUsage() : null };
+  return { ...s, agents, sleeping: sleepers, worktrees, browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: claudeUsage(), usageCodex: codexUsageNow(),
+    staleAccounts: staleNow().map(a => ({ id: a.id, kind: a.kind, project: a.project, title: plainTitle(a.title) || a.project, status: a.status, pending: accountRestarts.has(a.id) || accountRunning.has(a.id) })) };
 }
 
 // WebSocket-Verteilung
@@ -772,14 +852,17 @@ setInterval(async () => {
 }, 1000);
 
 // Verläufe beobachten: geänderte Datei heißt neuer Feed
-let codexUsageKey = "";
+let codexUsageKey = "", staleKey = "";
 const lastMtime = new Map<string, number>();
 const lastSid = new Map<string, string>();
 setInterval(() => {
   const um = (() => { try { return statSync(join(STATE_DIR, "usage.json")).mtimeMs; } catch { return 0; } })();
   if (um !== usageMtime) { usageMtime = um; scheduleState(); usageAlerts(); }
   // Codex-Abo: steht in der neuesten Verlaufsdatei, bei Änderung neu senden
-  if ((FEATURES.kinds || []).includes("codex")) { const cu = JSON.stringify(codexUsage()); if (cu !== codexUsageKey) { codexUsageKey = cu; scheduleState(); usageAlerts(); } }
+  if ((FEATURES.kinds || []).includes("codex")) { const cu = JSON.stringify(codexUsageNow()); if (cu !== codexUsageKey) { codexUsageKey = cu; scheduleState(); usageAlerts(); } }
+  // Sitzungen mit vorherigem Konto: Hinweis in der App aktualisieren
+  const sk = staleNow().map(a => a.id).join(",");
+  if (sk !== staleKey) { staleKey = sk; scheduleState(); }
   const tm = tipMtimeNow();
   if (tm !== tipMtime) { const first = tipMtime < 0; tipMtime = tm; if (!first) { scheduleState(); for (const a of poller.snapshot.agents) broadcast({ type: "feed", pane: a.id }); } }
   for (const a of poller.snapshot.agents) {
@@ -1189,6 +1272,16 @@ async function route(req: Request, url: URL): Promise<Response> {
     const token = crypto.randomUUID();
     undo.set(token, { info, exp: Date.now() + 120000 });
     return json({ undo: token });
+  }
+  // Nach einem Kontowechsel: alle Sitzungen mit vorherigem Konto neu starten (kind: nur Claude bzw. nur Codex).
+  // Ruhende sofort, arbeitende oder wartende sobald sie frei sind.
+  if (req.method === "POST" && url.pathname === "/api/accounts/restart-stale") {
+    const k = (await body()).kind;
+    const list = staleNow(true).filter(a => !k || a.kind === k);
+    for (const a of list) accountRestarts.add(a.id);
+    void accountTick();
+    scheduleState();
+    return json({ now: list.filter(a => a.status === "idle" || a.status === "done").length, later: list.filter(a => a.status !== "idle" && a.status !== "done").length });
   }
   // Hart neu starten: dieselbe Sitzung fortsetzen (fresh: neue Sitzung), Modell, Effort und Modus wie vorher
   if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/restart$/))) {
