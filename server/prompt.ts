@@ -21,8 +21,10 @@ export type Dialog = { hash: string; kind: "permission" | "question" | "trust"; 
 const OPTION = /^\s*(?:❯\s*)?(\d+)\.\s+(.*\S)\s*$/;
 const RULE = /^\s*[─━]{10,}\s*$/;
 const DASHED = /^\s*╌{10,}\s*$/;
-const FOOTER = /Esc to cancel/;
-const QFOOTER = /Enter to select/;
+// Claude Code bis 2.1.340: "Esc to cancel · Tab to amend", ab 2.1.341 klein und am Ende: "tab to amend · … · esc to cancel".
+// Nicht Codex' "Press enter to confirm or esc to cancel", das liest parseCodexDialog.
+const FOOTER = /Esc to cancel|(?:^|·)\s*esc to cancel\b/;
+const QFOOTER = /Enter to select/i;
 const REVIEW = /^\s*Review your answers\s*$/;
 const TABS = /^\s*←.*Submit.*→\s*$/;
 const FREE = /^Type something\.?$/i;
@@ -39,7 +41,7 @@ const BEHIND = /\s*Waiting for your answer \(ctrl\+End\) ↓\s*/;
 function parseTrust(lines: string[]): Dialog | null {
   const head = lines.map(l => l.trim()).lastIndexOf("Accessing workspace:");
   if (head < 0) return null;
-  const foot = lines.findIndex((l, k) => k > head && /Enter to confirm/.test(l));
+  const foot = lines.findIndex((l, k) => k > head && /Enter to confirm/i.test(l));
   if (foot < 0) return null;
   const body = lines.slice(head + 1, foot).map(l => l.trim());
   const yes = body.findIndex(l => /^(❯\s*)?Yes, I trust this folder$/.test(l));
@@ -212,7 +214,7 @@ export function parseAuth(screen: string): Auth | null {
   let url = "";
   for (let k = u; k < lines.length && lines[k].trim(); k++) url += lines[k].trim();
   const rest = lines.slice(u);
-  const paste = rest.some(l => /paste the URL/i.test(l)) && rest.some(l => /Enter to submit/.test(l));
+  const paste = rest.some(l => /paste the URL/i.test(l)) && rest.some(l => /Enter to submit/i.test(l));
   return { server, url, paste };
 }
 
@@ -221,7 +223,7 @@ export function parseAuth(screen: string): Auth | null {
 // codex: Auffangnetz für eine unbekannte Codex-Ansicht (siehe codexWaitPanel)
 // unknown: der Agent wartet, aber kein Erkenner kennt die Ansicht (typisch nach einem Agent-Update); ver: Version des Agents
 export type Panel = { text: string; footer: string; codex?: boolean; unknown?: boolean; ver?: string };
-const PANEL_FOOT = /\b(Esc to \w|Enter to \w|to navigate)/;
+const PANEL_FOOT = /\b(Esc to \w|Enter to \w|to navigate)/i;
 const SEP = /^\s*[─━▔]{10,}\s*$/;
 // claude: bei Claude Code gilt außerdem jede Anzeige als Menü, die das normale Eingabefeld (❯ zwischen zwei Linien) verdrängt hat,
 // z. B. /usage oder /status ohne Fußzeile. Inhalt ist dann alles unter der obersten ▔-Linie.
