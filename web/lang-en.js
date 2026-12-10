@@ -1990,5 +1990,22 @@ window.I18N_EN = {
 "Schnell, für die tägliche Arbeit": "Fast, for everyday work",
 "Stärkstes Modell, für anspruchsvolle Aufgaben": "Most capable model, for demanding tasks",
 "Schnell und stark, für die meiste Arbeit": "Fast and strong, for most work",
-"Bewährt, auch ohne Vorschauzugang": "Proven, also without preview access"
+"Bewährt, auch ohne Vorschauzugang": "Proven, also without preview access",
+"Konten": "Accounts",
+"Konten ließen sich nicht laden": "Could not load accounts",
+"Keine Konten": "No accounts",
+"Claude Code, Codex und die GitHub CLI sind auf diesem Server nicht installiert.": "Claude Code, Codex and the GitHub CLI are not installed on this server.",
+"Gilt für alle Agents auf diesem Server. Laufende Agents nutzen ein neues Konto erst nach einem Neustart.": "Applies to all agents on this server. Running agents use a new account only after a restart.",
+"Wechseln": "Switch",
+"Melde ab …": "Signing out …",
+"Kopiere den Einmalcode, öffne die Anmeldeseite und gib ihn dort ein.": "Copy the one-time code, open the sign-in page and enter it there.",
+"Angemeldet als {who}": "Signed in as {who}",
+"{name} ist angemeldet": "{name} is signed in",
+"Code fehlt": "Code missing",
+"Von {name} abmelden?": "Sign out of {name}?",
+"Agents können dann keine Pull Requests mehr anlegen, die App zeigt keine PRs und keinen CI-Stand.": "Agents can no longer open pull requests, and the app shows no PRs or CI status.",
+"Laufende {name}-Agents verlieren den Zugang, neue starten erst wieder mit einem angemeldeten Konto.": "Running {name} agents lose access, new ones only start again once an account is signed in.",
+"Von {name} abgemeldet": "Signed out of {name}",
+"Dieses Konto lässt sich hier nicht abmelden": "This account cannot be signed out here",
+"Abmelden ist nicht gelungen": "Sign-out failed"
 };

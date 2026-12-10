@@ -38,6 +38,13 @@ const STATUS: Record<AccountProvider, string[]> = {
   agy: [],      // aus ~/.gemini/antigravity-cli/antigravity-oauth-token
   gh: ["gh", "auth", "status", "--hostname", "github.com"],
 };
+// Abmelden aus den Einstellungen (Antigravity hat keinen Befehl dafür). GitHub kann mehrere Konten halten: gezielt das aktive.
+const LOGOUT: Partial<Record<AccountProvider, (who: string | null) => string[]>> = {
+  claude: () => ["claude", "auth", "logout"],
+  codex: () => ["codex", "logout"],
+  gh: who => ["gh", "auth", "logout", "--hostname", "github.com", ...(who ? ["--user", who] : [])],
+};
+export const canLogout = (p: AccountProvider) => !!LOGOUT[p];
 // Nur diese Anmeldeseiten werden weitergereicht, nie eine beliebige Adresse aus der Ausgabe
 const URLS: Record<AccountProvider, RegExp> = {
   claude: /https:\/\/(?:claude\.ai|console\.anthropic\.com|platform\.claude\.com)\/[^\s'"<>]+/,
@@ -144,6 +151,8 @@ export class Accounts {
     try { proc = spawnGroup(LOGIN[p], { env, cwd: tmp || this.home, stdin: "pipe" }); }
     catch { this.sessions.delete(p); throw new AccountError(503, BIN[p] + " lässt sich nicht starten"); }
     s.proc = proc;
+    // GitHub legt bei einer Anmeldung mit einem anderen Konto ein zweites an und macht es aktiv; das alte wird danach abgemeldet
+    const ghBefore = p === "gh" ? this.status("gh").then(a => a.loggedIn ? a.account : null, () => null) : Promise.resolve(null);
     if (tmp) void proc.exited.then(() => { try { rmSync(tmp, { recursive: true, force: true }); } catch {} });
     // agy: Bildschirme nach der Anmeldung selbst beantworten, jeden höchstens einmal (Zähler je Bildschirm)
     const seen = new Set<string>();
@@ -216,7 +225,11 @@ export class Accounts {
       await Bun.sleep(30);   // letzte Ausgabe einsammeln
       if (code === 0) {
         const st = await this.status(p);
-        if (st.loggedIn) { s.view.state = "done"; s.view.account = st.account; try { this.onDone?.(p); } catch {} return; }
+        if (st.loggedIn) {
+          const prev = await ghBefore;
+          if (prev && st.account && prev !== st.account) await this.run(LOGOUT.gh!(prev), 30_000).catch(() => null);
+          s.view.state = "done"; s.view.account = st.account; try { this.onDone?.(p); } catch {} return;
+        }
       }
       s.view.state = "failed";
       s.view.error = lastLine(s.out) || "Anmeldung ist nicht gelungen";
@@ -246,6 +259,20 @@ export class Accounts {
     if (mark && ["starting", "waiting", "verifying"].includes(s.view.state)) s.view.state = "cancelled";
     if (!mark) this.sessions.delete(p);
     if (s.proc) killGroup(s.proc);
+  }
+
+  // Abmelden; eine laufende Anmeldung desselben Kontos endet dabei. Liefert den Stand danach.
+  async logout(p: AccountProvider): Promise<Account> {
+    const cmd = LOGOUT[p];
+    if (!cmd) throw new AccountError(400, "Dieses Konto lässt sich hier nicht abmelden");
+    if (!this.installed(p)) throw new AccountError(404, BIN[p] + " ist nicht installiert");
+    this.cancel(p, false);
+    const before = await this.status(p);
+    if (!before.loggedIn) return before;
+    const r = await this.run(cmd(before.account), 30_000);
+    const after = await this.status(p);
+    if (after.loggedIn && after.account === before.account) throw new AccountError(502, lastLine(r.out) || "Abmelden ist nicht gelungen");
+    return after;
   }
 
   cancelAll(): void { for (const p of ACCOUNT_PROVIDERS) this.cancel(p, false); }

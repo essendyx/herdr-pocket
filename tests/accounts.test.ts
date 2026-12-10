@@ -1,5 +1,5 @@
 import { test, expect, beforeEach, afterEach } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, chmodSync, rmSync, existsSync, symlinkSync } from "fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, chmodSync, rmSync, existsSync, symlinkSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { Accounts, AccountError, parseLogin, stripAnsi } from "../server/accounts.ts";
@@ -18,10 +18,10 @@ beforeEach(() => {
   T = mkdtempSync(join(tmpdir(), "acc-")); H = join(T, "home"); BIN = join(T, "bin");
   mkdirSync(H); mkdirSync(BIN);
   // Nur die gefälschten CLIs und die Grundwerkzeuge im PATH, damit echte claude, codex oder gh nicht mitspielen
-  for (const t of ["touch", "mkdir", "sleep"]) symlinkSync(Bun.which(t)!, join(BIN, t));
+  for (const t of ["touch", "mkdir", "sleep", "rm", "cat"]) symlinkSync(Bun.which(t)!, join(BIN, t));
   fake("claude", `
 if [ "$1 $2" = "auth status" ]; then
-  if [ -f "$HOME/.in-claude" ]; then echo '{"loggedIn":true,"authMethod":"claude.ai","email":"alex@example.com","subscriptionType":"max"}'; exit 0; fi
+  if [ -f "$HOME/.in-claude" ]; then e=$(cat "$HOME/.in-claude"); [ -n "$e" ] || e=alex@example.com; echo '{"loggedIn":true,"authMethod":"claude.ai","email":"'$e'","subscriptionType":"max"}'; exit 0; fi
   echo '{"loggedIn":false,"authMethod":"none"}'; exit 1
 fi
 if [ "$1 $2" = "auth login" ]; then
@@ -30,8 +30,10 @@ if [ "$1 $2" = "auth login" ]; then
   printf "Paste code here if prompted > "
   read c
   if [ "$c" = "good-code#state" ]; then touch "$HOME/.in-claude"; echo "Login successful."; exit 0; fi
+  if [ "$c" = "bob-code#state" ]; then echo bob@example.com > "$HOME/.in-claude"; echo "Login successful."; exit 0; fi
   echo "OAuth error: Invalid code" >&2; exit 1
 fi
+if [ "$1 $2" = "auth logout" ]; then rm -f "$HOME/.in-claude"; echo "Successfully logged out from your Anthropic account."; exit 0; fi
 exit 2`);
   fake("codex", `
 while [ "$1" = "-c" ]; do shift 2; done
@@ -47,10 +49,11 @@ if [ "$1 $2" = "login --device-auth" ]; then
   echo '{"tokens":{"id_token":"eyJhbGciOiJub25lIn0.eyJlbWFpbCI6ImFsZXhAZXhhbXBsZS5jb20ifQ.x"}}' > "$HOME/.codex/auth.json"
   echo "Successfully logged in"; exit 0
 fi
+if [ "$1" = "logout" ]; then rm -f "$HOME/.codex/auth.json"; echo "Successfully logged out"; exit 0; fi
 exit 2`);
   fake("gh", `
 if [ "$1 $2" = "auth status" ]; then
-  if [ -f "$HOME/.in-gh" ]; then printf 'github.com\\n  \\342\\234\\223 Logged in to github.com account alexdev (keyring)\\n'; exit 0; fi
+  if [ -f "$HOME/.in-gh" ]; then u=$(cat "$HOME/.in-gh"); [ -n "$u" ] || u=alexdev; printf 'github.com\\n  \\342\\234\\223 Logged in to github.com account %s (keyring)\\n' "$u"; exit 0; fi
   echo "You are not logged into any GitHub hosts. To log in, run: gh auth login" >&2; exit 1
 fi
 if [ "$1 $2" = "auth login" ]; then
@@ -58,7 +61,15 @@ if [ "$1 $2" = "auth login" ]; then
   echo "! First copy your one-time code: A60B-F1F6" >&2
   echo "Open this URL to continue in your web browser: https://github.com/login/device" >&2
   while [ ! -f "$HOME/approve" ]; do sleep 0.05; done
-  touch "$HOME/.in-gh"; echo "✓ Authentication complete." >&2; exit 0
+  if [ -f "$HOME/.in-gh" ]; then cat "$HOME/.in-gh" > "$HOME/.gh-other"; fi
+  if [ -f "$HOME/gh-next" ]; then cat "$HOME/gh-next" > "$HOME/.in-gh"; else touch "$HOME/.in-gh"; fi
+  echo "✓ Authentication complete." >&2; exit 0
+fi
+if [ "$1 $2" = "auth logout" ]; then
+  echo "$*" >> "$HOME/gh-logouts"
+  if [ -f "$HOME/.gh-other" ]; then o=$(cat "$HOME/.gh-other"); [ -n "$o" ] || o=alexdev; if [ "$6" = "$o" ]; then rm -f "$HOME/.gh-other"; exit 0; fi; fi
+  if [ -f "$HOME/.in-gh" ]; then a=$(cat "$HOME/.in-gh"); [ -n "$a" ] || a=alexdev; if [ -z "$6" ] || [ "$6" = "$a" ]; then rm -f "$HOME/.in-gh"; echo "✓ Logged out of github.com account $a" >&2; exit 0; fi; fi
+  echo "not logged in to any hosts" >&2; exit 1
 fi
 exit 2`);
   acc = new Accounts({ env: { PATH: BIN, HOME: H }, home: H });
@@ -152,6 +163,77 @@ test("Abbrechen beendet den Vorgang, ein neuer Start ersetzt den alten", async (
   await Bun.sleep(300);
   expect(acc.view("codex")!.state).toBe("cancelled");
   expect(existsSync(join(H, ".codex/auth.json"))).toBe(false);
+});
+
+test("Abmelden: Claude, Codex und GitHub sind danach abgemeldet", async () => {
+  writeFileSync(join(H, ".in-claude"), ""); writeFileSync(join(H, ".in-gh"), "");
+  mkdirSync(join(H, ".codex")); writeFileSync(join(H, ".codex/auth.json"), '{"tokens":{}}');
+  expect(await acc.logout("claude")).toEqual({ provider: "claude", installed: true, loggedIn: false, account: null });
+  expect(await acc.logout("codex")).toMatchObject({ provider: "codex", loggedIn: false });
+  expect(await acc.logout("gh")).toMatchObject({ provider: "gh", loggedIn: false });
+  // GitHub: gezielt das angemeldete Konto, nicht irgendeins
+  expect(readFileSync(join(H, "gh-logouts"), "utf8").trim()).toBe("auth logout --hostname github.com --user alexdev");
+  // Schon abgemeldet: nichts zu tun, kein Fehler
+  expect(await acc.logout("gh")).toMatchObject({ loggedIn: false });
+  expect(readFileSync(join(H, "gh-logouts"), "utf8").trim().split("\n").length).toBe(1);
+});
+
+test("Abmelden: laufende Anmeldung wird abgebrochen; Antigravity und nicht Installiertes lehnt es ab", async () => {
+  writeFileSync(join(H, ".in-claude"), "");
+  await acc.start("claude");
+  await wait(() => acc.view("claude")?.state === "waiting");
+  await acc.logout("claude");
+  expect(acc.view("claude")).toBeNull();
+  await expect(acc.logout("agy")).rejects.toBeInstanceOf(AccountError);
+  rmSync(join(BIN, "codex"));
+  await expect(acc.logout("codex")).rejects.toBeInstanceOf(AccountError);
+});
+
+test("Abmelden scheitert: Fehlermeldung, Konto bleibt", async () => {
+  writeFileSync(join(H, ".in-claude"), "");
+  fake("claude", `
+if [ "$1 $2" = "auth status" ]; then echo '{"loggedIn":true,"email":"alex@example.com"}'; exit 0; fi
+if [ "$1 $2" = "auth logout" ]; then echo "network error" >&2; exit 1; fi
+exit 2`);
+  const e = await acc.logout("claude").catch(x => x);
+  expect(e).toBeInstanceOf(AccountError);
+  expect(e.message).toContain("network error");
+});
+
+test("Konto wechseln, Claude: das alte bleibt angemeldet, bis das neue bestätigt ist", async () => {
+  writeFileSync(join(H, ".in-claude"), "");
+  await acc.start("claude");
+  await wait(() => acc.view("claude")?.state === "waiting");
+  expect(await acc.status("claude")).toMatchObject({ loggedIn: true, account: "alex@example.com" });
+  acc.cancel("claude");
+  expect(await acc.status("claude")).toMatchObject({ loggedIn: true, account: "alex@example.com" });
+  await acc.start("claude");
+  await wait(() => acc.view("claude")?.state === "waiting");
+  await acc.submitCode("claude", "bob-code#state");
+  expect(await wait(() => acc.view("claude")?.state === "done")).toBe(true);
+  expect(acc.view("claude")!.account).toBe("bob@example.com");
+});
+
+test("Konto wechseln, GitHub: neues Konto aktiv, das alte wird danach abgemeldet", async () => {
+  writeFileSync(join(H, ".in-gh"), "");
+  writeFileSync(join(H, "gh-next"), "bobdev");
+  await acc.start("gh");
+  await wait(() => acc.view("gh")?.state === "waiting");
+  writeFileSync(join(H, "approve"), "");
+  expect(await wait(() => acc.view("gh")?.state === "done")).toBe(true);
+  expect(acc.view("gh")!.account).toBe("bobdev");
+  expect(readFileSync(join(H, "gh-logouts"), "utf8").trim()).toBe("auth logout --hostname github.com --user alexdev");
+  expect(existsSync(join(H, ".gh-other"))).toBe(false);
+  expect(await acc.status("gh")).toMatchObject({ loggedIn: true, account: "bobdev" });
+});
+
+test("GitHub: dasselbe Konto erneut angemeldet, nichts wird abgemeldet", async () => {
+  writeFileSync(join(H, ".in-gh"), "");
+  await acc.start("gh");
+  await wait(() => acc.view("gh")?.state === "waiting");
+  writeFileSync(join(H, "approve"), "");
+  expect(await wait(() => acc.view("gh")?.state === "done")).toBe(true);
+  expect(existsSync(join(H, "gh-logouts"))).toBe(false);
 });
 
 test("Zeitablauf: wartender Vorgang endet mit Meldung", async () => {

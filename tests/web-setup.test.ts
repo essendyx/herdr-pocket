@@ -261,3 +261,80 @@ test("Einrichtungsassistent: Antigravity mit Google-Konto, Seite öffnen, Code e
     await w.happyDOM.abort(); w.close();
   } finally { fake.SETUP = null; }
 });
+
+test("Einstellungen, Konten: Claude wechseln mit Code, Codex mit Einmalcode, GitHub abmelden; Assistent bleibt zu", async () => {
+  setupReset(false);
+  fake.SETUP.accounts[0] = { provider: "claude", installed: true, loggedIn: true, account: "alex@example.com" };
+  fake.SETUP.accounts[1] = { provider: "codex", installed: false, loggedIn: false, account: null };
+  try {
+    const w = await boot();
+    const d = w.document;
+    await tick(100);
+    (d.querySelector('[data-tab="settings"]') as any).click();
+    await tick(200);
+    const g = () => d.getElementById("acctGroup")!;
+    // Codex nicht installiert: keine Zeile; Claude und GitHub mit Konto, Wechseln und Abmelden
+    expect(g().querySelector('[data-acct="codex"]')).toBeNull();
+    expect(g().querySelector('[data-acct="claude"]')!.textContent).toContain("alex@example.com");
+    expect(g().querySelector('[data-acct="gh"]')!.textContent).toContain("alexdev");
+    expect(g().querySelector('[data-acct-logout="claude"]')).not.toBeNull();
+
+    // Claude wechseln: Anmeldeseite, Code einfügen, Enter schickt ab, fertig lädt die Konten neu
+    calls.length = 0;
+    fake.SETUP.next.claude = { state: "waiting", url: "https://claude.ai/oauth/authorize?x=1" };
+    (g().querySelector('[data-acct-login="claude"]') as any).click();
+    await tick(120);
+    expect(calls.some(c => c.m === "POST" && c.p === "/api/setup/login/claude")).toBe(true);
+    expect(calls.some(c => c.p === "/api/settings/accounts/claude/logout")).toBe(false);
+    const open = g().querySelector('[data-acct-flow="claude"] a') as any;
+    expect(open.getAttribute("href")).toBe("https://claude.ai/oauth/authorize?x=1");
+    expect(open.getAttribute("target")).toBe("_blank");
+    expect(open.getAttribute("rel")).toContain("noopener");
+    // Während die Anmeldung läuft: nur Abbrechen, kein Wechseln oder Abmelden
+    expect(g().querySelector('[data-acct-logout="claude"]')).toBeNull();
+    expect(g().querySelector('[data-acct-cancel="claude"]')).not.toBeNull();
+    const inp = d.getElementById("acctCode-claude") as any;
+    inp.value = "bob#code";
+    inp.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await tick();
+    expect(calls.find(c => c.p === "/api/setup/login/claude/code")!.body).toEqual({ code: "bob#code" });
+    expect(g().textContent).toContain("Code wird geprüft");
+    fake.SETUP.next.claude = { state: "done", account: "bob@example.com" };
+    fake.SETUP.accounts[0] = { provider: "claude", installed: true, loggedIn: true, account: "bob@example.com" };
+    await tick(150);
+    expect(g().querySelector('[data-acct="claude"]')!.textContent).toContain("bob@example.com");
+    expect(g().querySelector('[data-acct-flow="claude"]')).toBeNull();
+    expect(d.body.textContent).toContain("Angemeldet als bob@example.com");
+
+    // Abbrechen: Vorgang endet auf dem Server, Zeile wie vorher
+    fake.SETUP.next.gh = { state: "waiting", url: "https://github.com/login/device", code: "A60B-F1F6" };
+    (g().querySelector('[data-acct-login="gh"]') as any).click();
+    await tick(120);
+    expect(g().querySelector(".acctcode")!.textContent).toBe("A60B-F1F6");
+    expect(g().textContent).toContain("Warte auf deine Bestätigung");
+    calls.length = 0;
+    (g().querySelector('[data-acct-cancel="gh"]') as any).click();
+    await tick(80);
+    expect(calls.some(c => c.m === "DELETE" && c.p === "/api/setup/login/gh")).toBe(true);
+    expect(g().querySelector('[data-acct-logout="gh"]')).not.toBeNull();
+
+    // Abmelden fragt nach; Fehler kommt als Meldung, das Konto bleibt
+    fake.SETUP.logoutFail = "network error";
+    (g().querySelector('[data-acct-logout="gh"]') as any).click();
+    await tick();
+    expect(d.getElementById("sheetHost")!.textContent).toContain("Von GitHub abmelden?");
+    ([...d.querySelectorAll("#sheetHost [data-act]")].find((b: any) => b.textContent === "Abmelden") as any).click();
+    await tick(120);
+    expect(d.body.textContent).toContain("network error");
+    expect(g().querySelector('[data-acct="gh"]')!.textContent).toContain("alexdev");
+    (g().querySelector('[data-acct-logout="gh"]') as any).click();
+    await tick();
+    ([...d.querySelectorAll("#sheetHost [data-act]")].find((b: any) => b.textContent === "Abmelden") as any).click();
+    await tick(120);
+    expect(calls.filter(c => c.m === "POST" && c.p === "/api/settings/accounts/gh/logout").length).toBe(2);
+    expect(g().querySelector('[data-acct="gh"]')!.textContent).toContain("Nicht angemeldet");
+    expect(g().querySelector('[data-acct-login="gh"]')!.textContent).toBe("Anmelden");
+    expect(d.querySelector(".setupwiz")).toBeNull();
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.SETUP = null; }
+});

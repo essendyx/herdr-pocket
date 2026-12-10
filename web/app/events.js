@@ -462,6 +462,7 @@
   });
   document.addEventListener("keydown", e => {
     if (e.target.id === "q" && e.key === "Enter" && !e.isComposing) { e.preventDefault(); runSearch(); return; }
+    if (e.target.dataset && e.target.dataset.acctCode && e.key === "Enter" && !e.isComposing) { e.preventDefault(); H.acctSubmit(e.target.dataset.acctCode); return; }
     if (e.target.id === "msg" && (e.key === "Backspace" || e.key === "Delete") && !e.ctrlKey && !e.altKey && !e.metaKey && delImgToken(e.target, e.key === "Backspace")) { e.preventDefault(); return; }
     if (e.isComposing || e.altKey) return;
     const inMsg = e.target.id === "msg", ta = inMsg ? e.target : null;
