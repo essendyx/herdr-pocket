@@ -60,3 +60,9 @@ test("tipInfo liest die Erklärung zur Sitzung aus der Plugin-Datei", () => {
   expect(tipInfo(f, "fehlt")).toBeNull();
   expect(tipInfo(join(tmpdir(), "gibt-es-nicht.json"), "s1")).toBeNull();
 });
+
+test("Tipp auch, wenn die obere Linie des Eingabefelds den Sitzungsnamen trägt", async () => {
+  const s = (await read("screen-tip.txt")).replace(/^(─{20})─+$/m, "$1 mein Thema");
+  expect(s).toContain("─ mein Thema");
+  expect(parseTip(s)!.tag).toBe("Heads up");
+});

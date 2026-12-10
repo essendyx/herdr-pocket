@@ -240,9 +240,11 @@ const SEP = /^\s*[─━▔]{10,}\s*$/;
 // claude: bei Claude Code gilt außerdem jede Anzeige als Menü, die das normale Eingabefeld (❯ zwischen zwei Linien) verdrängt hat,
 // z. B. /usage oder /status ohne Fußzeile. Inhalt ist dann alles unter der obersten ▔-Linie.
 const TOPBAR = /^\s*▔{10,}\s*$/;
+// Obere Linie des Eingabefelds: ab Claude Code 2.1.341 steht rechts der Sitzungsname ("───── mein Thema")
+const BOX_TOP = /^\s*[─━]{10,}(?:\s+\S.*)?$/;
 function hasPromptBox(lines: string[]): boolean {
   const tail = lines.slice(-12);
-  return tail.some((l, k) => /^\s*❯/.test(l) && k > 0 && RULE.test(tail[k - 1]));
+  return tail.some((l, k) => /^\s*❯/.test(l) && k > 0 && BOX_TOP.test(tail[k - 1]));
 }
 export function parsePanel(screen: string, claude = false): Panel | null {
   const lines = screen.split("\n").map(l => l.replace(/\s+$/, ""));
