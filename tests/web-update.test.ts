@@ -198,8 +198,8 @@ test("PR testen: die Liste lädt beim Öffnen der Einstellungen neu und fragt na
     await tick(80);
     calls.length = 0;
     (d.querySelector('[data-tab="settings"]') as any).click();
-    await tick(40);
-    // Öffnen der Einstellungen holt die Liste frisch
+    // Öffnen der Einstellungen holt die Liste frisch (auf langsamen CI-Runnern dauert das länger als 40 ms)
+    for (let i = 0; i < 50 && !(calls.some(c => c.p === "/api/prtest") && d.querySelector('#prWrap [data-pr-switch="26"]')); i++) await tick(20);
     expect(calls.filter(c => c.p === "/api/prtest").length).toBeGreaterThanOrEqual(1);
     const btn = () => d.querySelector('#prWrap [data-pr-switch="26"]') as any;
     expect(btn().disabled).toBe(true);

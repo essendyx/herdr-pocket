@@ -218,6 +218,14 @@
     if (t.hasAttribute("data-clear")) { const ids = H.S.agents.filter(a => a.status === "done").map(a => a.id); H.S.agents.forEach(a => { if (a.status === "done") H.seenDone[a.id] = a.since; }); store.set("seenDone", H.seenDone); postSeen(ids); toast("Als gesehen markiert"); renderAll(); return; }
     if (t.dataset.tab) { setTab(t.dataset.tab); return; }
     if (t.hasAttribute("data-new")) { openSheet(); return; }
+    // Karte "Menü im Terminal" bei einer unbekannten Ansicht: Meldung fertig ausgefüllt, gleich in der Vorschau
+    if (t.hasAttribute("data-panelreport")) {
+      const id = state.agent, a = byId(id), p = (feeds[id] || {}).panel; if (!a || !p) return;
+      const who = kindName(a) + (p.ver ? " " + p.ver : "");
+      H.chatReportOpen(id, { title: T("Ansicht nicht erkannt: {agent}", { agent: who }), severity: "high",
+        text: T("{agent} wartet auf eine Eingabe, die App zeigt dafür nur die Karte „Menü im Terminal“ statt Knöpfen. Bildschirm:", { agent: who }) + "\n\n" + p.text + (p.footer ? "\n" + p.footer : "") });
+      return;
+    }
     if (t.dataset.wtStart) { openSheet(t.dataset.wtStart); return; }
     if (t.dataset.wtDel) {
       const x = (H.S.worktrees || []).find(w => w.name === t.dataset.wtDel); if (!x) return;
@@ -454,6 +462,7 @@
   });
   document.addEventListener("keydown", e => {
     if (e.target.id === "q" && e.key === "Enter" && !e.isComposing) { e.preventDefault(); runSearch(); return; }
+    if (e.target.dataset && e.target.dataset.acctCode && e.key === "Enter" && !e.isComposing) { e.preventDefault(); H.acctSubmit(e.target.dataset.acctCode); return; }
     if (e.target.id === "msg" && (e.key === "Backspace" || e.key === "Delete") && !e.ctrlKey && !e.altKey && !e.metaKey && delImgToken(e.target, e.key === "Backspace")) { e.preventDefault(); return; }
     if (e.isComposing || e.altKey) return;
     const inMsg = e.target.id === "msg", ta = inMsg ? e.target : null;

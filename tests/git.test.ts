@@ -342,3 +342,43 @@ test("CI: nach dem Merge kommen die Läufe des Merge-Commits auf main dazu, offe
   expect(pulls).toBe(2);
   expect(await afterMerge(exec as any, "/m", [{ id: 1, pr: null } as any], "alex")).toEqual([]);
 });
+
+test("pushedBranches: selbst gepushte Branches der letzten 24 Stunden, neueste zuerst, ohne main und Flags", async () => {
+  const { pushedBranches } = await import("../server/git.ts");
+  const now = Date.parse("2026-12-09T22:00:00Z"), h = 3600_000;
+  const b = (cmd: string, ago: number) => ({ t: "bash", cmd, at: now - ago });
+  const feed = [
+    b("git push -u origin alt", 30 * h),
+    b("cd x && git push -q -u origin fix-a 2>&1 | grep -v remote", 3 * h),
+    { t: "text", v: "git push origin nein" },
+    b("git -C /r push origin HEAD:refs/heads/fix-b && git push origin main", 2 * h),
+    b("git push --force-with-lease origin fix-a", 1 * h),
+    b("git push", 0.5 * h),
+    b("git push origin 'bad;name'", 0.2 * h),
+  ];
+  expect(pushedBranches(feed, now)).toEqual(["fix-a", "fix-b"]);
+  expect(pushedBranches([b("git push -u origin a", 1), b("git push -u origin b", 1), b("git push -u origin c", 1), b("git push -u origin d", 1)], now)).toEqual(["d", "c", "b"]);
+});
+
+test("CI: Läufe gepushter Branches kommen bei scope branch dazu, ohne doppelte", async () => {
+  const { ciRuns } = await import("../server/git.ts");
+  const run = (id: number, branch: string) => ({ id, name: "CI", display_title: "t", status: "in_progress", conclusion: null, event: "pull_request", head_branch: branch, head_sha: String(id).padStart(40, "0"), pull_requests: [], html_url: "", run_number: id });
+  const asked: string[] = [];
+  const exec = async (cmd: string[]) => {
+    if (cmd.includes("--abbrev-ref")) return { code: 0, out: "eigen\n", err: "" };
+    if (cmd[1] === "api" && cmd[2] === "user") return { code: 0, out: "alex\n", err: "" };
+    if (cmd[1] === "api") {
+      asked.push(cmd[2]);
+      const br = new URL("http://x/" + cmd[2]).searchParams.get("branch");
+      return { code: 0, out: JSON.stringify({ workflow_runs: br === "fix-a" ? [run(2, "fix-a"), run(1, "eigen")] : [run(1, "eigen")] }), err: "" };
+    }
+    return { code: 0, out: "", err: "" };
+  };
+  const r = await ciRuns(exec as any, "/also", "branch", "all", Date.now(), ["fix-a", "eigen", "x;y"]);
+  expect(r.also).toEqual(["fix-a"]);
+  expect(r.runs.map(x => x.id).sort()).toEqual([1, 2]);
+  expect(asked.filter(a => a.includes("branch=")).map(a => new URL("http://x/" + a).searchParams.get("branch"))).toEqual(["eigen", "fix-a"]);
+  // ohne also wie bisher, und bei scope all nie
+  expect((await ciRuns(exec as any, "/also2", "branch", "all")).also).toBeUndefined();
+  expect((await ciRuns(exec as any, "/also3", "all", "all", Date.now(), ["fix-a"])).also).toBeUndefined();
+});

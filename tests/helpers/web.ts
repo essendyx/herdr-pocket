@@ -51,6 +51,7 @@ function startServer() {
       calls.push({ m: req.method, p: decodeURIComponent(u.pathname), body });
       const J = (d: any) => Response.json(d);
       if (u.pathname.startsWith("/api/setup")) { const r = setupApi(req.method, u.pathname, body); if (r) return J(r); }
+      if (u.pathname.startsWith("/api/settings/accounts")) { const r = accountsApi(req.method, u.pathname); if (r) return r; }
       if (u.pathname === "/api/browser/power") { const r = browserApi(req.method, body); if (r) return J(r); }
       if (u.pathname.endsWith("/prompt") && body && (body.afterReset || body.at)) { calls.push({ m: req.method, p: decodeURIComponent(u.pathname), body }); return J({ queued: true, at: body.at || Date.now() + 3600_000 }); }
       if (u.pathname.endsWith("/prompt") && body && body.runline) fake.runsentMock[body.text] = Date.now();
@@ -293,6 +294,19 @@ export function setupApi(m: string, p: string, body: any) {
   else if (m === "DELETE") fake.SETUP.logins[prov] = { ...fake.SETUP.logins[prov], state: "cancelled" };
   else if (m === "GET" && fake.SETUP.next[prov]) { fake.SETUP.logins[prov] = { ...fake.SETUP.logins[prov], ...fake.SETUP.next[prov] }; delete fake.SETUP.next[prov]; }
   return fake.SETUP.logins[prov];
+}
+// Einstellungen, Konten: Stand aus SETUP (ohne SETUP keine Konten installiert), Abmelden setzt das Konto zurück;
+// SETUP.logoutFail = Meldung, mit der das nächste Abmelden scheitert
+export function accountsApi(m: string, p: string) {
+  const S = fake.SETUP;
+  const list = S ? S.accounts.filter((a: any) => a.provider !== "agy") : [];
+  if (m === "GET" && p === "/api/settings/accounts") return Response.json({ accounts: list, logins: S ? { claude: S.logins.claude, codex: S.logins.codex, gh: S.logins.gh } : {} });
+  const mm = p.match(/^\/api\/settings\/accounts\/(\w+)\/logout$/);
+  if (!mm || m !== "POST" || !S) return null;
+  if (S.logoutFail) { const error = S.logoutFail; S.logoutFail = null; return Response.json({ error }, { status: 502 }); }
+  const i = S.accounts.findIndex((a: any) => a.provider === mm[1]);
+  S.accounts[i] = { ...S.accounts[i], loggedIn: false, account: null };
+  return Response.json(S.accounts[i]);
 }
 // Browser für die Agents: SETUP.browser ist die Ansicht des Servers, SETUP.next.browser der nächste Abruf
 export function browserApi(m: string, body: any) {

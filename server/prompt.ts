@@ -221,7 +221,8 @@ export function parseAuth(screen: string): Auth | null {
 // Offenes Menü im Terminal (z. B. /mcp, /model): erkennbar an der Fußzeile mit "Esc to …", "Enter to …" oder "to navigate".
 // Liefert den Block darüber ohne Rahmen, damit der Chat ihn zeigen und mit Pfeiltasten bedienen kann.
 // codex: Auffangnetz für eine unbekannte Codex-Ansicht (siehe codexWaitPanel)
-export type Panel = { text: string; footer: string; codex?: boolean };
+// unknown: der Agent wartet, aber kein Erkenner kennt die Ansicht (typisch nach einem Agent-Update); ver: Version des Agents
+export type Panel = { text: string; footer: string; codex?: boolean; unknown?: boolean; ver?: string };
 const PANEL_FOOT = /\b(Esc to \w|Enter to \w|to navigate)/i;
 const SEP = /^\s*[─━▔]{10,}\s*$/;
 // claude: bei Claude Code gilt außerdem jede Anzeige als Menü, die das normale Eingabefeld (❯ zwischen zwei Linien) verdrängt hat,

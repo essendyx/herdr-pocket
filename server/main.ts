@@ -53,7 +53,7 @@ import { markSeen, isSeen } from "./seen.ts";
 import { pickSleepers, addSleeper, dropAwake, RESUME_KINDS, SLEEP_HOURS, DEFAULT_SLEEP_HOURS, type Sleeper } from "./sleep.ts";
 import { prepareClaude } from "./claudeprep.ts";
 import { parseAuth, parsePanel, parseSpinner, parseWelcome, codexWaitPanel, type Welcome } from "./prompt.ts";
-import { UnknownScreens, codexVersion } from "./unknownscreen.ts";
+import { UnknownScreens, agentVersion, codexVersion } from "./unknownscreen.ts";
 import { runSelftest, selftestMessage, screenSaver, type SelftestResult } from "./codexselftest.ts";
 import { listCommands, type Cmd } from "./commands.ts";
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName } from "./store.ts";
@@ -63,7 +63,7 @@ import { PushHub, setupVapid, shouldNotify, pushPayload as basePayload, waitingC
 import { addWorktree, dropWorktree, copyIncluded, checkSaved, removeWorktree, forgetWorktree, WorktreeError } from "./worktree.ts";
 import { ownerOf, mainOf, usedDirs, markFree, sweep, prune, costsByMain, type WtEntry } from "./wtstore.ts";
 import { handoffCommand } from "./handoff.ts";
-import { GitError, SAFE, hardened, type Exec } from "./git.ts";
+import { GitError, SAFE, hardened, pushedBranches, type Exec } from "./git.ts";
 import { inboxOrigin, instVersion, schluessel } from "./inbox.ts";
 import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
 import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, proxyPreview, previewBlocked, upstreamOf, type Preview } from "./preview.ts";
@@ -344,8 +344,10 @@ async function prAllowed(fresh = false): Promise<boolean> {
 }
 // Einrichtungsassistent: Konten von Claude, Codex, Antigravity und GitHub anmelden (die CLIs laufen wie die Agents unter TOOL_ENV)
 const accounts = new Accounts({ env: TOOL_ENV, home: homedir() });
+// GitHub-Konto gewechselt oder abgemeldet: die Zusage für PR-Tests neu prüfen
+const toolAccountChanged = (p: string) => { if (p === "gh") prPerm = null; };
 // Nach der Anmeldung bei Antigravity gleich die Modelle des Kontos holen
-accounts.onDone = p => { if (p === "agy") void refreshAgy(true); };
+accounts.onDone = p => { if (p === "agy") void refreshAgy(true); toolAccountChanged(p); };
 async function setupView() {
   const steps = setupSteps(FEATURES);
   const [acc, browser] = await Promise.all([Promise.all(steps.map(p => accounts.status(p))), browserView()]);
@@ -1026,10 +1028,10 @@ const gitApi = gitRoutes({ agentOf, exec, activity, features: () => FEATURES, wo
   // Echte Pfade vergleichen: ".." oder Symlinks führen nicht aus dem Startordner heraus
   const rw = realpathSync(w), rh = realpathSync(h);
   return rw.startsWith(rh.replace(/\/$/, "") + "/") ? rw : undefined;
-} });
+}, pushed: async a => pushedBranches((await session(a))?.feed ?? []) });
 const filesApi = fileRoutes({ agentOf, exec, activity });
 const previewApi = previewRoutes({ previewOrigin: PREVIEW_ORIGIN, origin: ORIGIN, gate: PV_GATE });
-const setupApi = setupRoutes({ stateDir: STATE_DIR, setupView, browserView, power, accounts });
+const setupApi = setupRoutes({ stateDir: STATE_DIR, setupView, browserView, power, accounts, accountChanged: toolAccountChanged });
 async function route(req: Request, url: URL): Promise<Response> {
   const p = url.pathname;
   const m = (re: RegExp) => matchRoute(p, re);
@@ -1057,11 +1059,14 @@ async function route(req: Request, url: URL): Promise<Response> {
     const auth = a.status === "working" || a.status === "blocked" ? parseAuth(visible) : null;
     // Maßgeblich ist das Terminal: steht dort kein Tipp mehr (z. B. nach "Dismiss"), gibt es keine Karte, auch wenn die Plugin-Datei noch hinterherhinkt
     // Codex, Antigravity und opencode haben kein Tipp-Plugin: eigene Tipps aus dem Katalog, nur wenn der Agent gerade nicht arbeitet
+    // Sonstiges offenes Menü im Terminal (z. B. /mcp): im Chat zeigen, sonst sieht man es nur im Terminal
+    // Codex: Auffangnetz für Auswahlen, die keine Erkennung kennt (z. B. nach einem Codex-Update), nie ohne Knöpfe
+    let panel = !auth && !tipScreen && !dialog ? parsePanel(visible, a.kind === "claude") ?? (a.kind === "codex" ? codexWaitPanel(visible, a.status === "blocked") : null) : null;
+    // Wartet der Agent dabei auf dich, kennt die App die Ansicht nicht: die Karte bietet an, das zu melden
+    if (panel && (a.status === "blocked" || hidden)) panel = { ...panel, unknown: true, ver: await agentVersion(a.kind || "claude").catch(() => "") };
     const ownTip = (a.kind === "codex" || a.kind === "agy" || a.kind === "opencode") && FEATURES.agentTips && i && a.status !== "working" && a.status !== "blocked" ? nextTip(APP_ROOT, STATE_DIR, a.kind) : null;
     return json({ feed: i?.feed.slice(-300) ?? [], screen, dialog, runsent: runSentOf(a), tip: ownTip || (tipInfoNow && tipScreen ? { ...tipInfoNow, options: tipScreen.options } : null), auth,
-      // Sonstiges offenes Menü im Terminal (z. B. /mcp): im Chat zeigen, sonst sieht man es nur im Terminal
-      // Codex: Auffangnetz für Auswahlen, die keine Erkennung kennt (z. B. nach einem Codex-Update), nie ohne Knöpfe
-      panel: !auth && !tipScreen && !dialog ? parsePanel(visible, a.kind === "claude") ?? (a.kind === "codex" ? codexWaitPanel(visible, a.status === "blocked") : null) : null,
+      panel,
       // Statuszeile beim Arbeiten (Dauer, Tokens), damit man sieht, dass wirklich noch etwas passiert
       spinner: a.status === "working" ? parseSpinner(visible) : null,
       // Eingereiht, aber von Claude noch nicht aufgenommen; nach Ende der Runde ist die Liste ohnehin leer

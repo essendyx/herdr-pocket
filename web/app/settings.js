@@ -9,10 +9,11 @@
   const aiName = (...a) => H.aiName(...a);
   const aiPlan = (...a) => H.aiPlan(...a);
   const confirmSheet = (...a) => H.confirmSheet(...a);
+  const copyText = (...a) => H.copyText(...a);
   const de = (...a) => H.de(...a);
   const refreshState = (...a) => H.refreshState(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
-  H.share({ applySec, bkClick, browserPower, cfgFields, enablePush, integClick, kindChips, kindHint, loadInteg, loadPr,
+  H.share({ acctSubmit, applySec, bkClick, browserPower, cfgFields, enablePush, integClick, kindChips, kindHint, loadInteg, loadPr,
     loadUpd, openCfg, openSec, prAlive, rbDrop, rbRestore, relInstall, relOpen, prLeave, prSwitch, refreshPushStatus, saveFeat, saveTtsSet, secClick,
     setSearch, settingsPane, setUpd, sleepSetHTML, get upd() { return upd; }, set upd(v) { upd = v; } });
   // Einstellungen und Push
@@ -71,6 +72,7 @@
         (feat().telegram ? sblock("Telegram", sgroup("tgGroup", tgSetHTML())) : "") +
         sblock("E-Mail", sgroup("mailGroup", mailSetHTML())),
       agents:
+        sblock("Konten", sgroup("acctGroup", acctSetHTML())) +
         sblock("KI-Standardmodelle", sgroup("modelDefaultsGroup", modelDefaultsHTML())) +
         sblock("Hintergrund-KI", sgroup("aiGroup", aiSetHTML())) +
         sblock("Vertrauen", sgroup("trustGroup", trustSetHTML())) +
@@ -174,6 +176,129 @@
     API.get("/api/doctor").then(v => { integ.doctor = { checks: v.checks || [] }; }).catch(e => { integ.doctor = { error: e.message || "Fehler" }; })
       .then(() => paintGroup("doctorGroup", doctorSetHTML));
   }
+  // Konten von Claude, Codex und GitHub: anmelden, wechseln und abmelden, ohne den Einrichtungsassistenten. Die Anmeldung
+  // läuft über dieselben Endpunkte wie im Assistenten; das bisherige Konto bleibt, bis das neue bestätigt ist.
+  const ACC_NAME = { claude: "Claude", codex: "Codex", gh: "GitHub" };
+  const ACC_LIVE = ["starting", "waiting", "verifying"];
+  const POLL = () => window.HERDR_SETUP_POLL || 1500;
+  let accTimer = null;
+  const accLogin = p => (integ.acct && integ.acct.logins && integ.acct.logins[p]) || null;
+  const accLive = p => { const l = accLogin(p); return !!(l && ACC_LIVE.includes(l.state)); };
+  function acctSetHTML() {
+    const v = integ.acct;
+    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    if (v.error) return '<div class="row"><div class="lbl">Konten ließen sich nicht laden<small data-noi18n>' + esc(T(v.error)) + '</small></div><button type="button" class="btn" data-acct-reload>Neu laden</button></div>';
+    const list = (v.accounts || []).filter(a => a.installed && ACC_NAME[a.provider]);
+    if (!list.length) return '<div class="row"><div class="lbl">Keine Konten<small>Claude Code, Codex und die GitHub CLI sind auf diesem Server nicht installiert.</small></div></div>';
+    return list.map(acctRowHTML).join("") +
+      '<div class="row col"><small>Gilt für alle Agents auf diesem Server. Laufende Agents nutzen ein neues Konto erst nach einem Neustart.</small></div>';
+  }
+  function acctRowHTML(a) {
+    const p = a.provider, l = accLogin(p), live = accLive(p), busy = integ.acct.busy === p;
+    const who = a.loggedIn ? '<small><span>Angemeldet als</span> <b data-noi18n>' + esc(a.account || "?") + '</b></small>' : '<small>Nicht angemeldet</small>';
+    const btns = live ? '<button type="button" class="btn" data-acct-cancel="' + p + '">Abbrechen</button>'
+      : '<div class="btnrow">' + (a.loggedIn
+        ? '<button type="button" class="btn" data-acct-login="' + p + '"' + (busy ? " disabled" : "") + '>Wechseln</button><button type="button" class="btn" data-acct-logout="' + p + '"' + (busy ? " disabled" : "") + '>' + (busy ? "Melde ab …" : "Abmelden") + '</button>'
+        : '<button type="button" class="btn primary" data-acct-login="' + p + '">Anmelden</button>') + '</div>';
+    let more = "";
+    if (live) more = '<div class="row col" data-acct-flow="' + p + '">' + acctFlowHTML(p, l, a) + '</div>';
+    else if (l && l.state === "failed") more = '<div class="row col" role="alert"><small><b>Anmeldung nicht gelungen</b></small><small data-noi18n>' + esc(l.error || "") + '</small></div>';
+    return '<div class="row" data-acct="' + p + '"><div class="lbl">' + ACC_NAME[p] + who + '</div>' + btns + '</div>' + more;
+  }
+  function acctFlowHTML(p, l, a) {
+    // GitHub hält danach zwei Konten; das bisherige entfernt der Server nur hier, sein Token bei GitHub bleibt gültig
+    const ghNote = p === "gh" && a.loggedIn && a.account ? '<small data-acct-ghnote>' + esc(T("Meldest du dich mit einem anderen Konto an, wird {who} danach nur von diesem Server entfernt. Sein Schlüssel bleibt bei GitHub gültig.", { who: a.account })) + '</small>' : "";
+    return acctStepHTML(p, l) + ghNote;
+  }
+  function acctStepHTML(p, l) {
+    if (l.state === "starting") return '<small>Anmeldung wird vorbereitet …</small>';
+    if (l.state === "verifying") return '<small>Code wird geprüft …</small>';
+    const open = l.url ? '<a class="btn primary" href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer">Anmeldeseite öffnen</a>' : "";
+    if (l.needsCode) {
+      return '<small>' + esc(T("Melde dich mit deinem {name}-Konto an und erlaube den Zugriff.", { name: ACC_NAME[p] })) + ' ' + esc(T("{name} zeigt danach einen Code an. Kopiere ihn und füge ihn hier ein.", { name: ACC_NAME[p] })) + '</small>' +
+        '<div class="btnrow">' + open + '</div>' +
+        field("acctCode-" + p, "Code von der Anmeldeseite", "", ' placeholder="Code einfügen" data-acct-code="' + p + '"') +
+        '<div class="btnrow"><button type="button" class="btn primary" data-acct-submit="' + p + '">Bestätigen</button></div>';
+    }
+    return '<small>Kopiere den Einmalcode, öffne die Anmeldeseite und gib ihn dort ein.</small>' +
+      '<div class="btnrow"><code class="acctcode" data-noi18n>' + esc(l.code || "") + '</code><button type="button" class="btn" data-acct-copy="' + p + '">Kopieren</button>' + open + '</div>' +
+      '<small>Warte auf deine Bestätigung …</small>';
+  }
+  const paintAcct = fresh => paintGroup("acctGroup", acctSetHTML, fresh);
+  function loadAcct() {
+    return API.get("/api/settings/accounts").then(v => { integ.acct = { accounts: v.accounts || [], logins: v.logins || {} }; })
+      .catch(e => { integ.acct = { error: e.message || "Fehler" }; })
+      .then(() => { paintAcct(); acctPoll(); });
+  }
+  // Solange eine Anmeldung läuft: ihren Stand abfragen; fertig heißt Konten neu laden
+  function acctPoll() {
+    clearTimeout(accTimer);
+    const live = Object.keys(ACC_NAME).filter(accLive);
+    if (!live.length) return;
+    accTimer = setTimeout(async () => {
+      if (!$("#acctGroup")) return;
+      let done = null;
+      for (const p of live) {
+        try {
+          const l = await API.get("/api/setup/login/" + p);
+          if (!integ.acct || !integ.acct.logins) return;
+          integ.acct.logins[p] = l;
+          if (l && l.state === "done") done = { p, who: l.account };
+        } catch (_) {}
+      }
+      if (done) {
+        integ.acct.logins[done.p] = null;
+        toast(done.who ? T("Angemeldet als {who}", { who: done.who }) : T("{name} ist angemeldet", { name: ACC_NAME[done.p] }));
+        return loadAcct();
+      }
+      paintAcct(); acctPoll();
+    }, POLL());
+  }
+  function acctStart(p) {
+    integ.acct.logins[p] = { provider: p, state: "starting" };
+    paintAcct();
+    API.post("/api/setup/login/" + p).then(l => { integ.acct.logins[p] = l; }).catch(e => { integ.acct.logins[p] = null; toast(e.message); })
+      .then(() => { paintAcct(); acctPoll(); });
+  }
+  function acctSubmit(p) {
+    const inp = $("#acctCode-" + p), code = inp ? inp.value.trim() : "";
+    if (!code) { toast("Code fehlt"); if (inp) inp.focus(); return; }
+    API.post("/api/setup/login/" + p + "/code", { code }).then(l => { integ.acct.logins[p] = l; }).catch(e => toast(e.message))
+      .then(() => { paintAcct(true); acctPoll(); });
+  }
+  function acctLogout(p) {
+    const name = ACC_NAME[p];
+    const go = revoke => {
+      integ.acct.busy = p; paintAcct();
+      API.post("/api/settings/accounts/" + p + "/logout", { revoke }).then(() => toast(revoke ? "Von GitHub abgemeldet, Schlüssel ungültig gemacht" : T("Von {name} abgemeldet", { name }))).catch(e => toast(e.message))
+        .then(() => { if (integ.acct) integ.acct.busy = null; return loadAcct(); });
+    };
+    // GitHub: wahlweise nur hier oder auch bei GitHub (gh widerruft dann den Token, Kopien woanders werden ungültig)
+    if (p === "gh") {
+      confirmSheet("Von GitHub abmelden?", "git push, die PR-Anzeige und Pull Requests durch Agents gehen erst nach einer neuen Anmeldung wieder. „Nur auf diesem Server“ entfernt das Konto hier, sein Schlüssel bleibt bei GitHub gültig. „Schlüssel ungültig machen“ sperrt ihn auch bei GitHub, Kopien davon an anderen Stellen funktionieren dann nicht mehr.", [
+        { l: "Nur auf diesem Server abmelden", kind: "primary", act: () => go(false) },
+        { l: "Abmelden und Schlüssel ungültig machen", kind: "danger", act: () => go(true) },
+        { l: "Abbrechen" }]);
+      return;
+    }
+    confirmSheet(T("Von {name} abmelden?", { name }), T("Laufende {name}-Agents verlieren den Zugang, neue starten erst wieder mit einem angemeldeten Konto.", { name }), [
+      { l: "Abmelden", kind: "danger", act: () => go(false) },
+      { l: "Abbrechen" }]);
+  }
+  function acctClick(t) {
+    const d = t.dataset;
+    if (d.acctLogin) { acctStart(d.acctLogin); return true; }
+    if (d.acctCancel) {
+      const p = d.acctCancel; integ.acct.logins[p] = null; clearTimeout(accTimer);
+      API.del("/api/setup/login/" + p).catch(() => {}).then(() => { paintAcct(); acctPoll(); });
+      return true;
+    }
+    if (d.acctSubmit) { acctSubmit(d.acctSubmit); return true; }
+    if (d.acctCopy) { const l = accLogin(d.acctCopy); if (l && l.code) copyText(l.code, "Kopiert"); return true; }
+    if (d.acctLogout) { acctLogout(d.acctLogout); return true; }
+    if (t.hasAttribute("data-acct-reload")) { integ.acct = null; paintAcct(); loadAcct(); return true; }
+    return false;
+  }
   // Claude Code fragt in einem neuen Ordner „Diesem Ordner vertrauen?“; auf Wunsch beantwortet der Server das selbst
   const trustSetHTML = () => sw("autoTrust", "Ordner-Vertrauen selbst bestätigen", "Beantwortet die Frage von Claude Code „Diesem Ordner vertrauen?“ automatisch. Aus ist sicherer: die Frage schützt vor Hooks und MCP-Servern aus fremden Repos.", !!H.settings.autoTrust);
   const SLEEP_OPTS = [[0, "Nie"], [2, "2 Std"], [6, "6 Std"], [12, "12 Std"], [24, "1 Tag"], [48, "2 Tage"]];
@@ -183,7 +308,7 @@
       '<div class="chips">' + SLEEP_OPTS.map(([h, l]) => '<button type="button" data-sleep-hours="' + h + '" aria-pressed="' + ((H.settings.sleepHours ?? 12) === h) + '">' + l + '</button>').join("") + '</div></div>';
   }
   // Einstellungen der Spracheingabe und der Browser-Integration: vom Server geladen, Gruppen werden einzeln neu gezeichnet
-  const integ = { doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
+  const integ = { acct: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
   // Funktionen an- und abschalten, wie im Installationsassistenten. Was nicht installiert ist, bleibt grau mit Hinweis.
   function featSetHTML() {
     const v = integ.feat;
@@ -827,6 +952,7 @@
   }
   function loadInteg() {
     loadDoctor();
+    loadAcct();
     API.get("/api/settings/voice").then(v => { integ.voice = v; paintInteg(); }).catch(e => toast(e.message));
     if (H.S.browser) API.get("/api/settings/browser").then(b => { integ.browser = b; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/tts").then(v => { integ.tts = v; paintInteg(); }).catch(e => toast(e.message));
@@ -851,6 +977,7 @@
   let restartArmed = 0;
   function integClick(t) {
     if (t.hasAttribute("data-doctor-run")) { loadDoctor(); return true; }
+    if (acctClick(t)) return true;
     if (t.dataset.mailPreset) {
       const [h, p, sec] = MAIL_PRESET[t.dataset.mailPreset];
       $("#mHost").value = h; $("#mPort").value = p; integ.mailSec = sec;

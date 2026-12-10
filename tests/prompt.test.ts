@@ -278,3 +278,11 @@ test("Ordner-Vertrauen ab Claude Code 2.1.341: enter to confirm klein", async ()
   expect(d).not.toBeNull();
   expect(d.options).toContain("Yes, I trust this folder");
 });
+
+test("agentVersion: Version je Agent, unbekannter Agent leer", async () => {
+  const { agentVersion } = await import("../server/unknownscreen.ts");
+  const run = async (cmd: string[]) => cmd[0] === "claude" ? "2.1.341 (Claude Code)\n" : "opencode 1.4.2\n";
+  expect(await agentVersion("claude", run)).toBe("2.1.341");
+  expect(await agentVersion("opencode", run)).toBe("1.4.2");
+  expect(await agentVersion("agy", run)).toBe("");
+});

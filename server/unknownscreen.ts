@@ -35,15 +35,19 @@ export class UnknownScreens {
   keepOnly(panes: string[]) { for (const p of [...this.last.keys()]) if (!panes.includes(p)) this.last.delete(p); }
 }
 
-// Installierte Codex-Version ("0.174.0"), eine Stunde zwischengespeichert
-let ver: { at: number; v: string } | null = null;
-export async function codexVersion(run: (cmd: string[]) => Promise<string> = defaultRun): Promise<string> {
-  if (ver && Date.now() - ver.at < 3600_000) return ver.v;
-  const out = await run(["codex", "--version"]).catch(() => "");
+// Installierte Version eines Agents ("0.174.0", "2.1.341"), je Agent eine Stunde zwischengespeichert
+const VER_CMD: Record<string, string> = { claude: "claude", codex: "codex", opencode: "opencode" };
+const vers = new Map<string, { at: number; v: string }>();
+export async function agentVersion(kind: string, run: (cmd: string[]) => Promise<string> = defaultRun): Promise<string> {
+  const cmd = VER_CMD[kind]; if (!cmd) return "";
+  const c = vers.get(kind);
+  if (c && Date.now() - c.at < 3600_000) return c.v;
+  const out = await run([cmd, "--version"]).catch(() => "");
   const v = out.match(/(\d+\.\d+\.\d+\S*)/)?.[1] ?? "";
-  ver = { at: Date.now(), v };
+  vers.set(kind, { at: Date.now(), v });
   return v;
 }
+export const codexVersion = (run?: (cmd: string[]) => Promise<string>) => agentVersion("codex", run);
 async function defaultRun(cmd: string[]): Promise<string> {
   const p = Bun.spawn(cmd, { stdout: "pipe", stderr: "ignore" });
   const t = setTimeout(() => p.kill(), 10_000);

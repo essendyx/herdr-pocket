@@ -374,13 +374,34 @@ export async function afterMerge(exec: Exec, cwd: string, runs: CiRun[], me: str
   const have = new Set(runs.map(r => r.id));
   return parseRuns(out, me, now).filter(r => !have.has(r.id));
 }
-const runCache = new Map<string, { at: number; v: { branch: string; me: string; runs: CiRun[] } }>();
-export async function ciRuns(exec: Exec, cwd: string, scope: "all" | "branch" = "all", status = "all", now = Date.now()): Promise<{ branch: string; me: string; runs: CiRun[] }> {
+// Branches, die der Agent in den letzten 24 Stunden selbst gepusht hat ("git push -u origin x", auch mit -C oder Flags),
+// neueste zuerst, höchstens drei. Arbeitet er in einem eigenen Worktree oder Branch neben dem Startordner, gehört deren CI
+// trotzdem zu seiner Arbeit. main/master und HEAD nicht: die laufen ohnehin über "nach dem Merge" mit.
+const BRANCH_OK = /^[A-Za-z0-9._\/-]{1,100}$/;
+export function pushedBranches(feed: { t: string; cmd?: string; at?: number }[], now = Date.now()): string[] {
+  const out: string[] = [];
+  for (let i = feed.length - 1; i >= 0 && out.length < 3; i--) {
+    const f = feed[i];
+    if (f.t !== "bash" || typeof f.cmd !== "string" || !f.at || now - f.at > 24 * 3600_000) continue;
+    const found: string[] = [];
+    for (const m of f.cmd.matchAll(/\bgit\s+(?:-C\s+\S+\s+)?push\b([^;&|\n]*)/g)) {
+      const words = m[1].trim().split(/\s+/).filter(w => w && !w.startsWith("-") && !/^[<>2]/.test(w));
+      const ref = words[1]?.split(":").pop()?.replace(/^refs\/heads\//, "").replace(/^\+/, "") || "";
+      if (ref && BRANCH_OK.test(ref) && !ref.startsWith("-") && !/^(HEAD|main|master)$/.test(ref)) found.push(ref);
+    }
+    for (const b of found.reverse()) if (!out.includes(b) && out.length < 3) out.push(b);
+  }
+  return out;
+}
+const runCache = new Map<string, { at: number; v: { branch: string; me: string; runs: CiRun[]; also?: string[] } }>();
+// also: weitere Branches des Agents (pushedBranches), nur bei scope "branch"
+export async function ciRuns(exec: Exec, cwd: string, scope: "all" | "branch" = "all", status = "all", now = Date.now(), also: string[] = []): Promise<{ branch: string; me: string; runs: CiRun[]; also?: string[] }> {
   if (!CI_STATUS.has(status)) throw new GitError(400, "Ungültiger Filter");
   const st = await exec(["git", "-C", cwd, ...SAFE, "rev-parse", "--abbrev-ref", "HEAD"], { timeoutMs: 5000 });
   const branch = st.code === 0 && st.out.trim() !== "HEAD" ? st.out.trim() : "";
   if (scope === "branch" && !branch) throw new GitError(409, "Kein Branch ausgecheckt");
-  const key = cwd + "\0" + scope + "\0" + status + "\0" + branch;
+  const extra = scope === "branch" ? also.filter(b => b !== branch && BRANCH_OK.test(b)).slice(0, 3) : [];
+  const key = cwd + "\0" + scope + "\0" + status + "\0" + branch + "\0" + extra.join(",");
   const c = runCache.get(key);
   if (c && now - c.at < 15_000) return c.v;
   const q = ["per_page=100"]; // gefiltert wird in der App, daher ein großer Ausschnitt
@@ -392,7 +413,15 @@ export async function ciRuns(exec: Exec, cwd: string, scope: "all" | "branch" = 
   // Nach dem Merge laufen auf main noch Workflows (CI, Image, Release) mit dem Merge-Commit: die gehören zur Arbeit
   // dieses Branches und kommen mit, damit die Anzeige im Chat bis zum Release reicht
   if (scope === "branch" && status === "all") runs.push(...await afterMerge(exec, cwd, runs, me, now).catch(() => []));
-  const v = { branch, me, runs };
+  // Gepushte Branches daneben (eigener Worktree): ihre Läufe samt denen nach dem Merge
+  for (const b of extra) {
+    const qb = ["per_page=20", "branch=" + encodeURIComponent(b), ...(status !== "all" ? ["status=" + status] : [])];
+    const more = await ghIn(exec, cwd, ["api", "repos/{owner}/{repo}/actions/runs?" + qb.join("&")]).then(r => parseRuns(r.out, me, now)).catch(() => [] as CiRun[]);
+    if (status === "all") more.push(...await afterMerge(exec, cwd, more, me, now).catch(() => []));
+    const have = new Set(runs.map(r => r.id));
+    runs.push(...more.filter(r => !have.has(r.id)));
+  }
+  const v = extra.length ? { branch, me, runs, also: extra } : { branch, me, runs };
   runCache.set(key, { at: now, v });
   if (runCache.size > 50) runCache.delete(runCache.keys().next().value!);
   return v;
