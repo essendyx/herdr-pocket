@@ -2003,9 +2003,14 @@ window.I18N_EN = {
 "{name} ist angemeldet": "{name} is signed in",
 "Code fehlt": "Code missing",
 "Von {name} abmelden?": "Sign out of {name}?",
-"Agents können dann keine Pull Requests mehr anlegen, die App zeigt keine PRs und keinen CI-Stand.": "Agents can no longer open pull requests, and the app shows no PRs or CI status.",
 "Laufende {name}-Agents verlieren den Zugang, neue starten erst wieder mit einem angemeldeten Konto.": "Running {name} agents lose access, new ones only start again once an account is signed in.",
 "Von {name} abgemeldet": "Signed out of {name}",
 "Dieses Konto lässt sich hier nicht abmelden": "This account cannot be signed out here",
-"Abmelden ist nicht gelungen": "Sign-out failed"
+"Abmelden ist nicht gelungen": "Sign-out failed",
+"Meldest du dich mit einem anderen Konto an, wird {who} danach nur von diesem Server entfernt. Sein Schlüssel bleibt bei GitHub gültig.": "If you sign in with a different account, {who} is then removed from this server only. Its token stays valid on GitHub.",
+"Von GitHub abmelden?": "Sign out of GitHub?",
+"git push, die PR-Anzeige und Pull Requests durch Agents gehen erst nach einer neuen Anmeldung wieder. „Nur auf diesem Server“ entfernt das Konto hier, sein Schlüssel bleibt bei GitHub gültig. „Schlüssel ungültig machen“ sperrt ihn auch bei GitHub, Kopien davon an anderen Stellen funktionieren dann nicht mehr.": "git push, the PR view and pull requests by agents only work again after a new sign-in. “Only on this server” removes the account here, its token stays valid on GitHub. “Revoke token” also revokes it on GitHub, copies of it elsewhere stop working.",
+"Nur auf diesem Server abmelden": "Only on this server",
+"Abmelden und Schlüssel ungültig machen": "Sign out and revoke token",
+"Von GitHub abgemeldet, Schlüssel ungültig gemacht": "Signed out of GitHub, token revoked"
 };

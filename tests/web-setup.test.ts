@@ -312,26 +312,34 @@ test("Einstellungen, Konten: Claude wechseln mit Code, Codex mit Einmalcode, Git
     await tick(120);
     expect(g().querySelector(".acctcode")!.textContent).toBe("A60B-F1F6");
     expect(g().textContent).toContain("Warte auf deine Bestätigung");
+    // Vorher ersichtlich: das bisherige Konto wird nur hier entfernt, sein Schlüssel bleibt gültig
+    expect(g().querySelector("[data-acct-ghnote]")!.textContent).toContain("wird alexdev danach nur von diesem Server entfernt");
     calls.length = 0;
     (g().querySelector('[data-acct-cancel="gh"]') as any).click();
     await tick(80);
     expect(calls.some(c => c.m === "DELETE" && c.p === "/api/setup/login/gh")).toBe(true);
     expect(g().querySelector('[data-acct-logout="gh"]')).not.toBeNull();
 
-    // Abmelden fragt nach; Fehler kommt als Meldung, das Konto bleibt
+    // GitHub abmelden fragt nach, mit zwei Wegen: nur hier oder Schlüssel auch bei GitHub ungültig machen
     fake.SETUP.logoutFail = "network error";
     (g().querySelector('[data-acct-logout="gh"]') as any).click();
     await tick();
-    expect(d.getElementById("sheetHost")!.textContent).toContain("Von GitHub abmelden?");
-    ([...d.querySelectorAll("#sheetHost [data-act]")].find((b: any) => b.textContent === "Abmelden") as any).click();
+    const sheet = d.getElementById("sheetHost")!;
+    expect(sheet.textContent).toContain("Von GitHub abmelden?");
+    expect(sheet.textContent).toContain("git push");
+    expect(sheet.textContent).toContain("bleibt bei GitHub gültig");
+    const btn = (t: string) => [...d.querySelectorAll("#sheetHost [data-act]")].find((b: any) => b.textContent === t) as any;
+    expect(btn("Abmelden und Schlüssel ungültig machen")).toBeTruthy();
+    btn("Nur auf diesem Server abmelden").click();
     await tick(120);
+    // Fehler kommt als Meldung, das Konto bleibt
     expect(d.body.textContent).toContain("network error");
     expect(g().querySelector('[data-acct="gh"]')!.textContent).toContain("alexdev");
     (g().querySelector('[data-acct-logout="gh"]') as any).click();
     await tick();
-    ([...d.querySelectorAll("#sheetHost [data-act]")].find((b: any) => b.textContent === "Abmelden") as any).click();
+    btn("Abmelden und Schlüssel ungültig machen").click();
     await tick(120);
-    expect(calls.filter(c => c.m === "POST" && c.p === "/api/settings/accounts/gh/logout").length).toBe(2);
+    expect(calls.filter(c => c.m === "POST" && c.p === "/api/settings/accounts/gh/logout").map(c => c.body)).toEqual([{ revoke: false }, { revoke: true }]);
     expect(g().querySelector('[data-acct="gh"]')!.textContent).toContain("Nicht angemeldet");
     expect(g().querySelector('[data-acct-login="gh"]')!.textContent).toBe("Anmelden");
     expect(d.querySelector(".setupwiz")).toBeNull();

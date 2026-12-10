@@ -39,10 +39,11 @@ const STATUS: Record<AccountProvider, string[]> = {
   gh: ["gh", "auth", "status", "--hostname", "github.com"],
 };
 // Abmelden aus den Einstellungen (Antigravity hat keinen Befehl dafür). GitHub kann mehrere Konten halten: gezielt das aktive.
-const LOGOUT: Partial<Record<AccountProvider, (who: string | null) => string[]>> = {
+// gh widerruft den Token sonst auch bei GitHub (Kopien woanders werden ungültig); das nur auf ausdrücklichen Wunsch.
+const LOGOUT: Partial<Record<AccountProvider, (who: string | null, revoke: boolean) => string[]>> = {
   claude: () => ["claude", "auth", "logout"],
   codex: () => ["codex", "logout"],
-  gh: who => ["gh", "auth", "logout", "--hostname", "github.com", ...(who ? ["--user", who] : [])],
+  gh: (who, revoke) => ["gh", "auth", "logout", "--hostname", "github.com", ...(who ? ["--user", who] : []), ...(revoke ? [] : ["--no-revoke"])],
 };
 export const canLogout = (p: AccountProvider) => !!LOGOUT[p];
 // Nur diese Anmeldeseiten werden weitergereicht, nie eine beliebige Adresse aus der Ausgabe
@@ -151,7 +152,8 @@ export class Accounts {
     try { proc = spawnGroup(LOGIN[p], { env, cwd: tmp || this.home, stdin: "pipe" }); }
     catch { this.sessions.delete(p); throw new AccountError(503, BIN[p] + " lässt sich nicht starten"); }
     s.proc = proc;
-    // GitHub legt bei einer Anmeldung mit einem anderen Konto ein zweites an und macht es aktiv; das alte wird danach abgemeldet
+    // GitHub legt bei einer Anmeldung mit einem anderen Konto ein zweites an und macht es aktiv; das alte wird danach von
+    // diesem Server entfernt, sein Token bleibt bei GitHub gültig
     const ghBefore = p === "gh" ? this.status("gh").then(a => a.loggedIn ? a.account : null, () => null) : Promise.resolve(null);
     if (tmp) void proc.exited.then(() => { try { rmSync(tmp, { recursive: true, force: true }); } catch {} });
     // agy: Bildschirme nach der Anmeldung selbst beantworten, jeden höchstens einmal (Zähler je Bildschirm)
@@ -227,7 +229,7 @@ export class Accounts {
         const st = await this.status(p);
         if (st.loggedIn) {
           const prev = await ghBefore;
-          if (prev && st.account && prev !== st.account) await this.run(LOGOUT.gh!(prev), 30_000).catch(() => null);
+          if (prev && st.account && prev !== st.account) await this.run(LOGOUT.gh!(prev, false), 30_000).catch(() => null);
           s.view.state = "done"; s.view.account = st.account; try { this.onDone?.(p); } catch {} return;
         }
       }
@@ -261,15 +263,16 @@ export class Accounts {
     if (s.proc) killGroup(s.proc);
   }
 
-  // Abmelden; eine laufende Anmeldung desselben Kontos endet dabei. Liefert den Stand danach.
-  async logout(p: AccountProvider): Promise<Account> {
+  // Abmelden; eine laufende Anmeldung desselben Kontos endet dabei. revoke: GitHub-Token auch bei GitHub ungültig machen.
+  // Liefert den Stand danach.
+  async logout(p: AccountProvider, o: { revoke?: boolean } = {}): Promise<Account> {
     const cmd = LOGOUT[p];
     if (!cmd) throw new AccountError(400, "Dieses Konto lässt sich hier nicht abmelden");
     if (!this.installed(p)) throw new AccountError(404, BIN[p] + " ist nicht installiert");
     this.cancel(p, false);
     const before = await this.status(p);
     if (!before.loggedIn) return before;
-    const r = await this.run(cmd(before.account), 30_000);
+    const r = await this.run(cmd(before.account, !!o.revoke), 30_000);
     const after = await this.status(p);
     if (after.loggedIn && after.account === before.account) throw new AccountError(502, lastLine(r.out) || "Abmelden ist nicht gelungen");
     return after;

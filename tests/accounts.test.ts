@@ -171,11 +171,17 @@ test("Abmelden: Claude, Codex und GitHub sind danach abgemeldet", async () => {
   expect(await acc.logout("claude")).toEqual({ provider: "claude", installed: true, loggedIn: false, account: null });
   expect(await acc.logout("codex")).toMatchObject({ provider: "codex", loggedIn: false });
   expect(await acc.logout("gh")).toMatchObject({ provider: "gh", loggedIn: false });
-  // GitHub: gezielt das angemeldete Konto, nicht irgendeins
-  expect(readFileSync(join(H, "gh-logouts"), "utf8").trim()).toBe("auth logout --hostname github.com --user alexdev");
+  // GitHub: gezielt das angemeldete Konto, nicht irgendeins, und ohne Widerruf bei GitHub
+  expect(readFileSync(join(H, "gh-logouts"), "utf8").trim()).toBe("auth logout --hostname github.com --user alexdev --no-revoke");
   // Schon abgemeldet: nichts zu tun, kein Fehler
   expect(await acc.logout("gh")).toMatchObject({ loggedIn: false });
   expect(readFileSync(join(H, "gh-logouts"), "utf8").trim().split("\n").length).toBe(1);
+});
+
+test("GitHub abmelden mit Widerruf: Token wird auch bei GitHub ungültig (kein --no-revoke)", async () => {
+  writeFileSync(join(H, ".in-gh"), "");
+  expect(await acc.logout("gh", { revoke: true })).toMatchObject({ loggedIn: false });
+  expect(readFileSync(join(H, "gh-logouts"), "utf8").trim()).toBe("auth logout --hostname github.com --user alexdev");
 });
 
 test("Abmelden: laufende Anmeldung wird abgebrochen; Antigravity und nicht Installiertes lehnt es ab", async () => {
@@ -214,7 +220,7 @@ test("Konto wechseln, Claude: das alte bleibt angemeldet, bis das neue bestätig
   expect(acc.view("claude")!.account).toBe("bob@example.com");
 });
 
-test("Konto wechseln, GitHub: neues Konto aktiv, das alte wird danach abgemeldet", async () => {
+test("Konto wechseln, GitHub: neues Konto aktiv, das alte wird danach nur hier entfernt", async () => {
   writeFileSync(join(H, ".in-gh"), "");
   writeFileSync(join(H, "gh-next"), "bobdev");
   await acc.start("gh");
@@ -222,7 +228,7 @@ test("Konto wechseln, GitHub: neues Konto aktiv, das alte wird danach abgemeldet
   writeFileSync(join(H, "approve"), "");
   expect(await wait(() => acc.view("gh")?.state === "done")).toBe(true);
   expect(acc.view("gh")!.account).toBe("bobdev");
-  expect(readFileSync(join(H, "gh-logouts"), "utf8").trim()).toBe("auth logout --hostname github.com --user alexdev");
+  expect(readFileSync(join(H, "gh-logouts"), "utf8").trim()).toBe("auth logout --hostname github.com --user alexdev --no-revoke");
   expect(existsSync(join(H, ".gh-other"))).toBe(false);
   expect(await acc.status("gh")).toMatchObject({ loggedIn: true, account: "bobdev" });
 });

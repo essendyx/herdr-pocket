@@ -201,11 +201,16 @@
         ? '<button type="button" class="btn" data-acct-login="' + p + '"' + (busy ? " disabled" : "") + '>Wechseln</button><button type="button" class="btn" data-acct-logout="' + p + '"' + (busy ? " disabled" : "") + '>' + (busy ? "Melde ab …" : "Abmelden") + '</button>'
         : '<button type="button" class="btn primary" data-acct-login="' + p + '">Anmelden</button>') + '</div>';
     let more = "";
-    if (live) more = '<div class="row col" data-acct-flow="' + p + '">' + acctFlowHTML(p, l) + '</div>';
+    if (live) more = '<div class="row col" data-acct-flow="' + p + '">' + acctFlowHTML(p, l, a) + '</div>';
     else if (l && l.state === "failed") more = '<div class="row col" role="alert"><small><b>Anmeldung nicht gelungen</b></small><small data-noi18n>' + esc(l.error || "") + '</small></div>';
     return '<div class="row" data-acct="' + p + '"><div class="lbl">' + ACC_NAME[p] + who + '</div>' + btns + '</div>' + more;
   }
-  function acctFlowHTML(p, l) {
+  function acctFlowHTML(p, l, a) {
+    // GitHub hält danach zwei Konten; das bisherige entfernt der Server nur hier, sein Token bei GitHub bleibt gültig
+    const ghNote = p === "gh" && a.loggedIn && a.account ? '<small data-acct-ghnote>' + esc(T("Meldest du dich mit einem anderen Konto an, wird {who} danach nur von diesem Server entfernt. Sein Schlüssel bleibt bei GitHub gültig.", { who: a.account })) + '</small>' : "";
+    return acctStepHTML(p, l) + ghNote;
+  }
+  function acctStepHTML(p, l) {
     if (l.state === "starting") return '<small>Anmeldung wird vorbereitet …</small>';
     if (l.state === "verifying") return '<small>Code wird geprüft …</small>';
     const open = l.url ? '<a class="btn primary" href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer">Anmeldeseite öffnen</a>' : "";
@@ -263,14 +268,22 @@
   }
   function acctLogout(p) {
     const name = ACC_NAME[p];
-    confirmSheet(T("Von {name} abmelden?", { name }),
-      p === "gh" ? "Agents können dann keine Pull Requests mehr anlegen, die App zeigt keine PRs und keinen CI-Stand." : T("Laufende {name}-Agents verlieren den Zugang, neue starten erst wieder mit einem angemeldeten Konto.", { name }), [
-        { l: "Abmelden", kind: "danger", act: () => {
-          integ.acct.busy = p; paintAcct();
-          API.post("/api/settings/accounts/" + p + "/logout").then(() => toast(T("Von {name} abgemeldet", { name }))).catch(e => toast(e.message))
-            .then(() => { if (integ.acct) integ.acct.busy = null; return loadAcct(); });
-        } },
+    const go = revoke => {
+      integ.acct.busy = p; paintAcct();
+      API.post("/api/settings/accounts/" + p + "/logout", { revoke }).then(() => toast(revoke ? "Von GitHub abgemeldet, Schlüssel ungültig gemacht" : T("Von {name} abgemeldet", { name }))).catch(e => toast(e.message))
+        .then(() => { if (integ.acct) integ.acct.busy = null; return loadAcct(); });
+    };
+    // GitHub: wahlweise nur hier oder auch bei GitHub (gh widerruft dann den Token, Kopien woanders werden ungültig)
+    if (p === "gh") {
+      confirmSheet("Von GitHub abmelden?", "git push, die PR-Anzeige und Pull Requests durch Agents gehen erst nach einer neuen Anmeldung wieder. „Nur auf diesem Server“ entfernt das Konto hier, sein Schlüssel bleibt bei GitHub gültig. „Schlüssel ungültig machen“ sperrt ihn auch bei GitHub, Kopien davon an anderen Stellen funktionieren dann nicht mehr.", [
+        { l: "Nur auf diesem Server abmelden", kind: "primary", act: () => go(false) },
+        { l: "Abmelden und Schlüssel ungültig machen", kind: "danger", act: () => go(true) },
         { l: "Abbrechen" }]);
+      return;
+    }
+    confirmSheet(T("Von {name} abmelden?", { name }), T("Laufende {name}-Agents verlieren den Zugang, neue starten erst wieder mit einem angemeldeten Konto.", { name }), [
+      { l: "Abmelden", kind: "danger", act: () => go(false) },
+      { l: "Abbrechen" }]);
   }
   function acctClick(t) {
     const d = t.dataset;

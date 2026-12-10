@@ -36,7 +36,7 @@ export function setupRoutes(d: SetupDeps): Route {
     if (lo && req.method === "POST") {
       const prov = lo[1] as AccountProvider;
       if (!SETTINGS_ACCOUNTS.includes(prov)) return fail(404, "Unbekanntes Konto");
-      try { const a = await accounts.logout(prov); d.accountChanged?.(prov); return json(a); }
+      try { const b = await body(); const a = await accounts.logout(prov, { revoke: b?.revoke === true }); d.accountChanged?.(prov); return json(a); }
       catch (e) { if (e instanceof AccountError) return fail(e.status, e.message); throw e; }
     }
     const lm = p.match(/^\/api\/setup\/login\/([a-z]+)(\/code)?$/);
