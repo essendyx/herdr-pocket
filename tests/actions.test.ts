@@ -669,6 +669,25 @@ test("Vor dem Start von Claude läuft die Vorbelegung, bei Codex nicht", async (
   await a.startAgent({ ws: "w1", cwd: "/home/alex/src/x", mode: "auto", model: "sonnet", effort: "high" } as any);
 });
 
+// Klassische Oberfläche: --settings kommt vor jedem Start von Claude dazu (neu, fortsetzen), bei Codex nicht
+test("Zusatzargumente für Claude stehen vorn, auch beim Fortsetzen, bei Codex nicht", async () => {
+  const { fn, calls } = startFake();
+  const a = new Actions(fn as any, () => snap("idle"), 0);
+  a.claudeArgs = () => ["--settings", "/s/claude-tui.json"];
+  const starts = () => calls.filter((c: any) => c.m === "agent.start").map((c: any) => c.p.args);
+  await a.startAgent({ ws: "w1", cwd: "/home/alex/src/x", mode: "auto", model: "sonnet", effort: "high" } as any);
+  await a.resume({ cwd: "/home/alex/src/x", sessionId: "abc", pane: "w1:p1", ws: "w1" });
+  await a.startAgent({ ws: "w1", cwd: "/home/alex/src/x", agent: "codex" } as any);
+  const [neu, fort, codex] = starts();
+  expect(neu.slice(0, 2)).toEqual(["--settings", "/s/claude-tui.json"]);
+  expect(fort).toEqual(["--settings", "/s/claude-tui.json", "--resume", "abc"]);
+  expect(codex).not.toContain("--settings");
+  // Fehler beim Anlegen der Datei verhindern den Start nicht
+  a.claudeArgs = () => { throw new Error("kaputt"); };
+  await a.claudeHere("w1:p1", { mode: "auto" });
+  expect(starts().at(-1)).toEqual(["--permission-mode", "auto"]);
+});
+
 // Codex-Fußzeile, wie Codex 0.168 sie zeigt
 const CX_DEFAULT = "› Ask Codex to do anything\n\n  GPT-6.2-Sol default · ~/src/x\n  ← for agents · ? for shortcuts            ⚠ 1 warning · f2 to view\n";
 const CX_PLAN = "› Ask Codex to do anything\n\n  GPT-6.2-Sol medium · ~/src/x            Plan mode (shift+tab to cycle)\n  ← for agents · ? for shortcuts\n";

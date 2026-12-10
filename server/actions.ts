@@ -449,11 +449,14 @@ export class Actions {
 
   // Wird vor jedem Start von Claude aufgerufen (main.ts: Ersteinrichtung vorbelegen); Fehler darin halten den Start nicht auf
   beforeClaude: (() => void) | null = null;
+  // Zusätzliche Argumente vor jedem Start von Claude (main.ts: klassische Oberfläche, siehe claudesessions.ts)
+  claudeArgs: () => string[] = () => [];
   // Codex mit "--sandbox danger-full-access" starten (main.ts: Schalter in den Einstellungen, Standard aus)
   codexFullAccess: () => boolean = () => false;
 
   private async startIn(pane: string, _cwd: string, args: string[], kind = "claude") {
     if (kind === "claude" && this.beforeClaude) { try { this.beforeClaude(); } catch {} }
+    if (kind === "claude") { try { args = [...this.claudeArgs(), ...args]; } catch {} }
     // Nach /exit meldet herdr den Agent schon als weg, bevor die Shell bereit ist: kurz warten und erneut versuchen
     for (let i = 0; ; i++) {
       try {
