@@ -286,3 +286,8 @@ test("agentVersion: Version je Agent, unbekannter Agent leer", async () => {
   expect(await agentVersion("opencode", run)).toBe("1.4.2");
   expect(await agentVersion("agy", run)).toBe("");
 });
+
+test("Eingabefeld mit Sitzungsname in der oberen Linie ist kein Menü (Claude Code ab 2.1.341)", async () => {
+  const { parsePanel } = await import("../server/prompt.ts");
+  expect(parsePanel(await read("screen-idle-session-title.txt"), true)).toBeNull();
+});
