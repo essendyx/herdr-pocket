@@ -146,6 +146,13 @@ export function parseDialog(screen: string): Dialog | null {
   let question = block.length ? block[block.length - 1] : "";
   // Fragen haben oben einen Reiter wie "☐ Test"
   let title = block[0] && block[0] !== question ? block[0].replace(/^▸?[☐☒✔✓■□]\s*/, "") : "";
+  // Freigabe, deren letzte Zeile keine Frage ist (z. B. "Try the new fullscreen renderer?" mit Punkten darunter):
+  // Frage ist die letzte Zeile mit "?"; steht sie ganz oben, gibt es keinen eigenen Titel
+  let qAt = block.length - 1;
+  if (kind === "permission" && !scrolled && question && !/\?\s*$/.test(question)) {
+    const k = block.map(l => /\?\s*$/.test(l)).lastIndexOf(true);
+    if (k >= 0) { qAt = k; question = block[k]; if (k === 0) title = ""; }
+  }
   // Mehrere Teilfragen: Reiterzeile "← ☒ Codex ☐ Conda-Envs ✔ Submit →"; beantwortete sind abgehakt, die erste offene ist dran
   let tabs: { label: string; done: boolean }[] | undefined, step: number | undefined;
   if (kind === "question" && block[0] && TABS.test(block[0])) {
@@ -173,12 +180,17 @@ export function parseDialog(screen: string): Dialog | null {
   const dashed = raw.map((l, k) => (DASHED.test(l) ? k : -1)).filter(k => k >= 0);
   let detailLines: string[];
   if (dashed.length >= 2) {
-    detailLines = raw.slice(dashed[0] + 1, dashed[dashed.length - 1]).map(l => l.trim()).filter(Boolean);
+    let inner = raw.slice(dashed[0] + 1, dashed[dashed.length - 1]).filter(l => l.trim());
+    // Vollbild-Renderer (ab 2.1.341): umgebrochene Befehle stehen hinter einem Randstrich "│", der gehört nicht dazu
+    if (inner.length && inner.every(l => /^\s*│/.test(l))) inner = inner.map(l => l.replace(/^\s*│/, ""));
+    detailLines = inner.map(l => l.trim()).filter(Boolean);
     const before = raw.slice(0, dashed[0]).map(l => l.trim()).filter(Boolean).slice(1).filter(l => !/^Tip:/.test(l));
     detailLines = before.concat(detailLines);
   } else {
     // Weggescrollt: die erste sichtbare Zeile ist Inhalt, kein Titel
-    detailLines = block.slice(scrolled && kind === "permission" ? 0 : 1, -1).filter(l => !/^Tip:/.test(l) && !DASHED.test(l));
+    // Ohne Titel (Frage ganz oben) gehört auch die erste Zeile zum Detail
+    const from = scrolled && kind === "permission" ? 0 : 1;
+    detailLines = block.filter((l, k) => k !== qAt && (k >= from || qAt === 0) && !/^Tip:/.test(l) && !DASHED.test(l));
   }
   const detail = detailLines.join("\n");
   const hash = createHash("sha256").update([kind, title, detail, question, options.join("|"), descs.join("|")].join("\n")).digest("hex").slice(0, 16);
