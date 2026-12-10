@@ -1,6 +1,7 @@
 // Betrieb im Docker-Container: Update über ein neues Image statt git, Neustarts über den Steuerdienst ctl.
 // Ein Stand gilt als übernehmbar, wenn GitHub Actions für den Commit grün ist und das Image dazu in GHCR liegt.
 import { mkdirSync, writeFileSync, rmSync } from "fs";
+import { ghApi, ghStatusText } from "./ghapi.ts";
 import { join } from "path";
 import { ciOf, blocker, UpdateError, type UpdateInfo } from "./update.ts";
 import { ctlRequest, ctlAvailable, type CtlCmd } from "./ctlclient.ts";
@@ -18,8 +19,8 @@ export function dockerMode(env: Record<string, string | undefined>): "image" | "
 }
 
 async function ghJson(f: typeof fetch, path: string): Promise<any> {
-  const r = await f("https://api.github.com" + path, { headers: { accept: "application/vnd.github+json", "user-agent": "herdr-pocket" } });
-  if (!r.ok) throw new UpdateError(502, "GitHub antwortet mit " + r.status);
+  const r = await ghApi(f, "https://api.github.com" + path);
+  if (!r.ok) throw new UpdateError(502, ghStatusText(r));
   return r.json();
 }
 
