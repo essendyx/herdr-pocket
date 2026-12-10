@@ -1068,7 +1068,8 @@ async function route(req: Request, url: URL): Promise<Response> {
     // Codex: Auffangnetz für Auswahlen, die keine Erkennung kennt (z. B. nach einem Codex-Update), nie ohne Knöpfe
     let panel = !auth && !tipScreen && !dialog ? parsePanel(visible, a.kind === "claude") ?? (a.kind === "codex" ? codexWaitPanel(visible, a.status === "blocked") : null) : null;
     // Wartet der Agent dabei auf dich, kennt die App die Ansicht nicht: die Karte bietet an, das zu melden
-    if (panel && (a.status === "blocked" || hidden)) panel = { ...panel, unknown: true, ver: await agentVersion(a.kind || "claude").catch(() => "") };
+    // Melden geht immer: die Karte erscheint nur, wenn die App die Ansicht nicht besser darstellen kann
+    if (panel) panel = { ...panel, ...(a.status === "blocked" || hidden ? { unknown: true } : {}), ver: await agentVersion(a.kind || "claude").catch(() => "") };
     const ownTip = (a.kind === "codex" || a.kind === "agy" || a.kind === "opencode") && FEATURES.agentTips && i && a.status !== "working" && a.status !== "blocked" ? nextTip(APP_ROOT, STATE_DIR, a.kind) : null;
     return json({ feed: i?.feed.slice(-300) ?? [], screen, dialog, runsent: runSentOf(a), tip: ownTip || (tipInfoNow && tipScreen ? { ...tipInfoNow, options: tipScreen.options } : null), auth,
       panel,

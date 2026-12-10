@@ -223,7 +223,8 @@
       const id = state.agent, a = byId(id), p = (feeds[id] || {}).panel; if (!a || !p) return;
       const who = kindName(a) + (p.ver ? " " + p.ver : "");
       H.chatReportOpen(id, { title: T("Ansicht nicht erkannt: {agent}", { agent: who }), severity: "high",
-        text: T("{agent} wartet auf eine Eingabe, die App zeigt dafür nur die Karte „Menü im Terminal“ statt Knöpfen. Bildschirm:", { agent: who }) + "\n\n" + p.text + (p.footer ? "\n" + p.footer : "") });
+        text: (p.unknown ? T("{agent} wartet auf eine Eingabe, die App zeigt dafür nur die Karte „Menü im Terminal“ statt Knöpfen. Bildschirm:", { agent: who })
+          : T("Die App zeigt die Karte „Menü im Terminal“ bei {agent}, obwohl dort vielleicht gar kein Menü offen ist. Bildschirm:", { agent: who })) + "\n\n" + p.text + (p.footer ? "\n" + p.footer : "") });
       return;
     }
     if (t.dataset.wtStart) { openSheet(t.dataset.wtStart); return; }

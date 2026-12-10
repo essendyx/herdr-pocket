@@ -1570,7 +1570,7 @@ test("Unbekannte Ansicht (Agent wartet): Karte bietet Melden an, Knopf öffnet d
   } finally { fake.quickFeed = null as any; fake.quickFeedExtra = {}; }
 });
 
-test("Menü ohne wartenden Agent (z. B. /mcp): kein Melden-Knopf", async () => {
+test("Menü ohne wartenden Agent (z. B. /mcp): Melden geht trotzdem, mit passendem Hinweis", async () => {
   fake.withPanel = true;
   try {
     const w = await boot();
@@ -1578,7 +1578,8 @@ test("Menü ohne wartenden Agent (z. B. /mcp): kein Melden-Knopf", async () => {
     (d.querySelector('[data-agent="w1:p2"]') as any).click();
     await new Promise(r => setTimeout(r, 100));
     expect(d.querySelector(".feed .panelcard")).not.toBeNull();
-    expect(d.querySelector("[data-panelreport]")).toBeNull();
+    expect(d.querySelector("[data-panelreport]")).not.toBeNull();
+    expect(d.querySelector(".panelreport")!.textContent).toContain("gehört hier keine Karte hin");
     await w.happyDOM.abort(); w.close();
   } finally { fake.withPanel = false; }
 });

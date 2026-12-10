@@ -312,3 +312,10 @@ test("Eingabefeld mit Sitzungsname in der oberen Linie ist kein Menü (Claude Co
   const { parsePanel } = await import("../server/prompt.ts");
   expect(parsePanel(await read("screen-idle-session-title.txt"), true)).toBeNull();
 });
+
+test("Ohne ▔-Linie und ohne erkanntes Eingabefeld: keine Menü-Karte (sperrt sonst das Senden)", async () => {
+  const { parsePanel } = await import("../server/prompt.ts");
+  // z. B. eine künftige Form des Eingabefelds, die die App noch nicht kennt
+  const s = "✻ Worked for 8s\n\n═══════════════ Thema ═══\n> \n═════════════════════════\n  ⏵⏵ auto mode on (shift+tab to cycle)\n";
+  expect(parsePanel(s, true)).toBeNull();
+});

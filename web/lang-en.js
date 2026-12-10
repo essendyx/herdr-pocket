@@ -2012,5 +2012,7 @@ window.I18N_EN = {
 "git push, die PR-Anzeige und Pull Requests durch Agents gehen erst nach einer neuen Anmeldung wieder. „Nur auf diesem Server“ entfernt das Konto hier, sein Schlüssel bleibt bei GitHub gültig. „Schlüssel ungültig machen“ sperrt ihn auch bei GitHub, Kopien davon an anderen Stellen funktionieren dann nicht mehr.": "git push, the PR view and pull requests by agents only work again after a new sign-in. “Only on this server” removes the account here, its token stays valid on GitHub. “Revoke token” also revokes it on GitHub, copies of it elsewhere stop working.",
 "Nur auf diesem Server abmelden": "Only on this server",
 "Abmelden und Schlüssel ungültig machen": "Sign out and revoke token",
-"Von GitHub abgemeldet, Schlüssel ungültig gemacht": "Signed out of GitHub, token revoked"
+"Von GitHub abgemeldet, Schlüssel ungültig gemacht": "Signed out of GitHub, token revoked",
+"Sieht das falsch aus oder gehört hier keine Karte hin? Dann melde die Ansicht.": "Does this look wrong, or should there be no card here? Then report the view.",
+"Die App zeigt die Karte „Menü im Terminal“ bei {agent}, obwohl dort vielleicht gar kein Menü offen ist. Bildschirm:": "The app shows the \"Menu in the terminal\" card for {agent}, although there may be no menu open there. Screen:"
 };
