@@ -757,6 +757,9 @@ input, textarea, select { font-size: 16px !important; }
 .row.col .field input { width: 100%; min-width: 0; font-size: 16px; }
 .btnrow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .row small.muted, .btnrow small.muted, .row.col > small { color: var(--muted); font-size: 13px; }
+/* Einstellungen, Konten: Einmalcode für Codex und GitHub */
+.acctcode { font: 600 17px/1.2 var(--font-mono); letter-spacing: 0.08em; padding: 7px 12px; border: 1px dashed var(--line); border-radius: 10px; align-self: center; user-select: all; }
+.row.col[role="alert"] > small b { color: var(--blocked); }
 .btn.warn { border-color: #d14343; color: #d14343; }
 
 /* Startkarte einer neuen Sitzung ohne Nachricht */

@@ -344,8 +344,10 @@ async function prAllowed(fresh = false): Promise<boolean> {
 }
 // Einrichtungsassistent: Konten von Claude, Codex, Antigravity und GitHub anmelden (die CLIs laufen wie die Agents unter TOOL_ENV)
 const accounts = new Accounts({ env: TOOL_ENV, home: homedir() });
+// GitHub-Konto gewechselt oder abgemeldet: die Zusage für PR-Tests neu prüfen
+const toolAccountChanged = (p: string) => { if (p === "gh") prPerm = null; };
 // Nach der Anmeldung bei Antigravity gleich die Modelle des Kontos holen
-accounts.onDone = p => { if (p === "agy") void refreshAgy(true); };
+accounts.onDone = p => { if (p === "agy") void refreshAgy(true); toolAccountChanged(p); };
 async function setupView() {
   const steps = setupSteps(FEATURES);
   const [acc, browser] = await Promise.all([Promise.all(steps.map(p => accounts.status(p))), browserView()]);
@@ -1029,7 +1031,7 @@ const gitApi = gitRoutes({ agentOf, exec, activity, features: () => FEATURES, wo
 }, pushed: async a => pushedBranches((await session(a))?.feed ?? []) });
 const filesApi = fileRoutes({ agentOf, exec, activity });
 const previewApi = previewRoutes({ previewOrigin: PREVIEW_ORIGIN, origin: ORIGIN, gate: PV_GATE });
-const setupApi = setupRoutes({ stateDir: STATE_DIR, setupView, browserView, power, accounts });
+const setupApi = setupRoutes({ stateDir: STATE_DIR, setupView, browserView, power, accounts, accountChanged: toolAccountChanged });
 async function route(req: Request, url: URL): Promise<Response> {
   const p = url.pathname;
   const m = (re: RegExp) => matchRoute(p, re);
