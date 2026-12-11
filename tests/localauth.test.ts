@@ -162,6 +162,15 @@ test("Passwort ändern beendet alle anderen Sitzungen, die eigene bleibt", async
   expect(a.check(req(t2))).toBe(false);
 });
 
+test("Passwort von der Kommandozeile (ohne req) beendet alle Sitzungen", async () => {
+  const { a } = make();
+  await a.setPassword("ein langes passwort");
+  const t1 = (await a.login("ein langes passwort", undefined, undefined, "")).token!;
+  expect(a.check(req(t1))).toBe(true);
+  await a.setPassword("noch ein langes pw", "ein langes passwort");
+  expect(a.check(req(t1))).toBe(false);
+});
+
 test("Gegen Durchprobieren mit wechselnden Adressen: höchstens 60 Fehlversuche in 15 Minuten insgesamt", async () => {
   const { a, tick } = make();
   await a.setPassword("ein langes passwort");
