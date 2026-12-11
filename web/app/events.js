@@ -173,26 +173,32 @@
     }
     if (t.hasAttribute("data-agent-menu")) {
       const a = byId(state.agent); if (!a) return;
+      // Kompakt: oben Kacheln für schnelle Schalter, dann Einstellungen, unten die Sitzung in einer Zeile.
+      // Kein Abbrechen-Knopf: Tippen daneben, Wischen oder Escape schließt das Menü.
+      const ic = d => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
       confirmSheet(a.project, a.title, [
-        { l: "Verlauf als Markdown kopieren", act: () => chatMarkdown(a).then(md => copyText(md, "Verlauf als Markdown kopiert")) },
-        ...(navigator.share ? [{ l: "Verlauf als Markdown teilen", act: () => chatMarkdown(a).then(md => navigator.share({ title: chatTitle(a), text: md })).catch(e => { if (e && e.name !== "AbortError") toast("Teilen ging nicht"); }) }] : []),
-        { l: a.pinned ? "Nicht mehr anheften" : "Anheften", act: () => act(() => API.put("/api/agents/" + enc(a.id) + "/pin", { pinned: !a.pinned }), a.pinned ? "Gelöst" : "Angeheftet").then(refreshState).catch(() => {}) },
+        { g: "tiles", l: a.pinned ? "Lösen" : "Anheften", t: a.pinned ? "Nicht mehr anheften" : "Anheften", ic: ic('<path d="M12 17v5M9 3h6l-1 6 4 4v2H6v-2l4-4z"/>' + (a.pinned ? '<path d="M3 3l18 18"/>' : "")),
+          act: () => act(() => API.put("/api/agents/" + enc(a.id) + "/pin", { pinned: !a.pinned }), a.pinned ? "Gelöst" : "Angeheftet").then(refreshState).catch(() => {}) },
         // Stumm: keine Push-Nachrichten für diesen Agent, er bleibt sonst wie er ist
-        { l: a.muted ? "Mitteilungen an" : "Mitteilungen aus", act: () => act(() => API.put("/api/agents/" + enc(a.id) + "/mute", { muted: !a.muted }), a.muted ? "Mitteilungen wieder an" : "Keine Mitteilungen mehr von diesem Agent").then(refreshState).catch(() => {}) },
-        { l: "Fehler in diesem Chat melden", act: () => H.chatReportOpen(a.id) },
-        ...(a.handoff ? [{ l: "Am Rechner weitermachen", act: () => handoffSheet(a) }] : []),
-        ...(canRename(a) ? [{ l: "Umbenennen", act: () => renameAgent(a) }] : []),
+        { g: "tiles", l: a.muted ? "Laut" : "Stumm", t: a.muted ? "Mitteilungen an" : "Mitteilungen aus", ic: ic('<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10 21h4"/>' + (a.muted ? '<path d="M3 3l18 18"/>' : "")),
+          act: () => act(() => API.put("/api/agents/" + enc(a.id) + "/mute", { muted: !a.muted }), a.muted ? "Mitteilungen wieder an" : "Keine Mitteilungen mehr von diesem Agent").then(refreshState).catch(() => {}) },
+        ...(canRename(a) ? [{ g: "tiles", l: "Name", t: "Umbenennen", ic: ic('<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>'), act: () => renameAgent(a) }] : []),
+        { g: "tiles", l: "Kopieren", t: "Verlauf als Markdown kopieren", ic: ic('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>'),
+          act: () => chatMarkdown(a).then(md => copyText(md, "Verlauf als Markdown kopiert")) },
+        ...(navigator.share ? [{ g: "tiles", l: "Teilen", t: "Verlauf als Markdown teilen", ic: ic('<path d="M4 12v8h16v-8M12 3v13M7 8l5-5 5 5"/>'),
+          act: () => chatMarkdown(a).then(md => navigator.share({ title: chatTitle(a), text: md })).catch(e => { if (e && e.name !== "AbortError") toast("Teilen ging nicht"); }) }] : []),
         ...(isClaude(a) || a.kind === "codex" ? [{ l: "Modus, Modell, Effort", act: () => openCfg(a.id) }] : canCfg(a) ? [{ l: "Modell, Effort", act: () => openCfg(a.id) }] : []),
-        ...(RESUMABLE(a) && a.sessionId ? [{ l: "Schlafen legen", act: () => sleepAgent(a.id) }] : []),
-        ...(RESUMABLE(a) ? [{ l: "Neu starten", act: () => confirmSheet(kindName(a) + " neu starten?", "Beendet " + kindName(a) + " in diesem Fenster, notfalls hart, auch wenn er gerade arbeitet oder hängt." + (isClaude(a) ? " Modell, Effort und Modus bleiben." : " Modell und Effort bleiben."), [
+        ...(a.handoff ? [{ l: "Am Rechner weitermachen", act: () => handoffSheet(a) }] : []),
+        ...(RESUMABLE(a) && a.sessionId ? [{ g: "sess", l: "Schlafen", t: "Schlafen legen", act: () => sleepAgent(a.id) }] : []),
+        ...(RESUMABLE(a) ? [{ g: "sess", l: "Neu starten", act: () => confirmSheet(kindName(a) + " neu starten?", "Beendet " + kindName(a) + " in diesem Fenster, notfalls hart, auch wenn er gerade arbeitet oder hängt." + (isClaude(a) ? " Modell, Effort und Modus bleiben." : " Modell und Effort bleiben."), [
           ...(a.sessionId ? [{ l: "Neu starten und Sitzung fortsetzen", kind: "primary", act: () => restartAgent(a.id, false) }] : []),
           { l: "Neu starten mit neuer Sitzung", kind: a.sessionId ? undefined : "primary", act: () => restartAgent(a.id, true) },
           { l: "Abbrechen" }]) }] : []),
-        { l: "Agent beenden", kind: "danger", act: () => confirmSheet("Agent beenden?", kindName(a) + " wird beendet. Die Sitzung lässt sich später fortsetzen.", [
+        { g: "sess", l: "Beenden", t: "Agent beenden", kind: "danger", act: () => confirmSheet("Agent beenden?", kindName(a) + " wird beendet. Die Sitzung lässt sich später fortsetzen.", [
           { l: "Beenden, Shell offen lassen", kind: "primary", act: () => endAgent(a.id, true) },
           { l: "Beenden und Fenster schließen", kind: "danger", act: () => endAgent(a.id, false) },
           { l: "Abbrechen" }]) },
-        { l: "Abbrechen" },
+        { l: "Fehler in diesem Chat melden", kind: "link", act: () => H.chatReportOpen(a.id) },
       ]);
       return;
     }

@@ -403,7 +403,7 @@ test("Stummschalten je Agent: Menüeintrag schickt muted, stumme Karte zeigt ein
   (d.querySelector('[data-agent="w1:p2"]') as any).click();
   await tick(100);
   (d.querySelector("[data-agent-menu]") as any).click();
-  const b = [...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Mitteilungen aus") as any;
+  const b = [...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Stumm") as any;
   expect(b).not.toBeUndefined();
   calls.length = 0;
   b.click();
@@ -422,7 +422,7 @@ test("Stummschalten je Agent: Menüeintrag schickt muted, stumme Karte zeigt ein
     (d2.querySelector('[data-agent="w1:p2"]') as any).click();
     await tick(100);
     (d2.querySelector("[data-agent-menu]") as any).click();
-    const on = [...d2.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Mitteilungen an") as any;
+    const on = [...d2.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Laut") as any;
     calls.length = 0;
     on.click();
     await tick(60);

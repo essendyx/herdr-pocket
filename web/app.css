@@ -422,6 +422,12 @@ svg { display: block; }
 .btn.danger { color: #d14343; }
 .stack { display: grid; gap: 8px; }
 .stack .btn { padding: 12px 14px; font-size: 15px; }
+.stack .brow { display: flex; gap: 8px; }
+.stack .brow .btn { flex: 1 1 0; min-width: 0; padding: 12px 6px; text-align: center; }
+.stack .brow.tiles .btn { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 10px 4px 8px; font-size: 12px; font-weight: 600; }
+.stack .tic svg { width: 20px; height: 20px; display: block; }
+.stack .tlb { line-height: 1.2; }
+.stack .btn.link { background: none; border: 0; padding: 6px; font-size: 13px; font-weight: 500; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
 .undo { position: absolute; z-index: 50; left: 50%; transform: translateX(-50%); bottom: calc(84px + env(safe-area-inset-bottom, 0px)); background: var(--fg); color: var(--bg); padding: 6px 6px 6px 14px; border-radius: 12px; display: flex; gap: 10px; align-items: center; font-size: 14px; white-space: nowrap; box-shadow: var(--shadow); }
 .undo button { color: var(--bg); font-weight: 700; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--bg) 18%, transparent); }
 /* Ideen aus Ovis: Kontext, Plan, Arbeitsblöcke, Warteschlange, Änderungen, Kontingent */
