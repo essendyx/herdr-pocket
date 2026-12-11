@@ -169,6 +169,10 @@ test("Passwort von der Kommandozeile (ohne req) beendet alle Sitzungen", async (
   expect(a.check(req(t1))).toBe(true);
   await a.setPassword("noch ein langes pw", "ein langes passwort");
   expect(a.check(req(t1))).toBe(false);
+  // Dasselbe Passwort erneut setzen (weiterer Installationslauf) ist kein Wechsel: Sitzungen bleiben
+  const t2 = (await a.login("noch ein langes pw", undefined, undefined, "")).token!;
+  await a.setPassword("noch ein langes pw");
+  expect(a.check(req(t2))).toBe(true);
 });
 
 test("Gegen Durchprobieren mit wechselnden Adressen: höchstens 60 Fehlversuche in 15 Minuten insgesamt", async () => {
