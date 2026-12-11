@@ -58,6 +58,7 @@ import { parseAuth, parsePanel, parseSpinner, parseWelcome, codexWaitPanel, type
 import { UnknownScreens, agentVersion, codexVersion } from "./unknownscreen.ts";
 import { runSelftest, selftestMessage, screenSaver, type SelftestResult } from "./codexselftest.ts";
 import { listCommands, type Cmd } from "./commands.ts";
+import { loadTabsConfig, parseTabsConfig, sweepTabs, TabSweeper, TabsConfigError } from "./browsertabs.ts";
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName } from "./store.ts";
 import { call, DEFAULT_SOCKET } from "./herdr.ts";
 import { browserHealth, subPath, proxyHttp, isUpgrade, protocolsOf, targetUrl, openBridge, type Bridge } from "./browser.ts";
@@ -357,7 +358,20 @@ async function setupView() {
   return { show: shouldShow(done, acc), done, steps, accounts: acc, logins: Object.fromEntries(steps.map(p => [p, accounts.view(p)])), browser };
 }
 // Browser für die Agents aus der App an- und abschalten (nur im Docker-Betrieb: ctl startet den Chrome-Container)
-const cdpReady = async () => { try { return (await fetch("http://127.0.0.1:" + (process.env.CDP_PORT || "9222") + "/json/version", { signal: AbortSignal.timeout(2000) })).ok; } catch { return false; } };
+const CDP_BASE = "http://127.0.0.1:" + (process.env.CDP_PORT || "9222");
+const cdpReady = async () => { try { return (await fetch(CDP_BASE + "/json/version", { signal: AbortSignal.timeout(2000) })).ok; } catch { return false; } };
+// Ungenutzte Tabs im Chrome schließen (Einstellungen > Browser), jede Minute geprüft
+const tabsConfig = () => loadTabsConfig(readJson<unknown>("browsertabs.json", {}));
+const tabSweeper = new TabSweeper();
+let tabSweeping = false;
+setInterval(async () => {
+  if (!BROWSER || !FEATURES.browser || tabSweeping) return;
+  tabSweeping = true;
+  try {
+    const closed = await sweepTabs(CDP_BASE, tabSweeper, tabsConfig());
+    if (closed.length) console.log("Browser: " + closed.length + " ungenutzte Tabs geschlossen: " + closed.map(t => t.url.slice(0, 80)).join(", "));
+  } catch {} finally { tabSweeping = false; }
+}, 60_000);
 const power = DOCKER ? new BrowserPower({
   stateDir: STATE_DIR,
   // Der Download von Chrome (etwa 1,1 GB) kann bei langsamer Leitung dauern
@@ -1878,7 +1892,11 @@ async function route(req: Request, url: URL): Promise<Response> {
     catch (e) { if (e instanceof TranscribeError) return fail(e.status, e.message); throw e; }
   }
   // Einstellungen: Browser-Integration (Chrome-Container, DevTools, MCP-Server in Claude Code)
-  if (req.method === "GET" && p === "/api/settings/browser") return json({ ...(await browserStatus(run, fetch, FEATURES.kinds || ["claude"], homedir(), { docker: !!DOCKER })), canRestart: !DOCKER || ctlAvailable(STATE_DIR) });
+  if (req.method === "GET" && p === "/api/settings/browser") return json({ ...(await browserStatus(run, fetch, FEATURES.kinds || ["claude"], homedir(), { docker: !!DOCKER })), canRestart: !DOCKER || ctlAvailable(STATE_DIR), tabs: tabsConfig() });
+  if (req.method === "PUT" && p === "/api/settings/browser/tabs") {
+    try { const tabs = parseTabsConfig(await body(), tabsConfig()); writeJson("browsertabs.json", tabs); return json({ tabs }); }
+    catch (e) { if (e instanceof TabsConfigError) return fail(400, e.message); throw e; }
+  }
   if (req.method === "PUT" && p === "/api/settings/browser/mcp") {
     try { const mcp = await setMcp(run, await body(), MCP_OUT); return json({ mcp }); }
     catch (e) { if (e instanceof BrowserCtlError) return fail(400, e.message); throw e; }
