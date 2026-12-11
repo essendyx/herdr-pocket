@@ -253,8 +253,11 @@ export function parsePanel(screen: string, claude = false): Panel | null {
   const footer = lines[lines.length - 1].trim();
   if (!PANEL_FOOT.test(footer)) {
     if (!claude || hasPromptBox(lines)) return null;
+    // Nur mit ▔-Linie oben (so zeichnet Claude seine Vollbild-Anzeigen). Ohne sie ist es eher ein Eingabefeld, das die App
+    // nicht erkennt (z. B. neue Form der Linie): dann lieber keine Karte, die das Senden sperrt.
     let top = -1;
     for (let k = lines.length - 1; k >= 0; k--) if (TOPBAR.test(lines[k])) { top = k; break; }
+    if (top < 0) return null;
     const block = lines.slice(top + 1);
     while (block.length && !block[0].trim()) block.shift();
     if (!block.length) return null;

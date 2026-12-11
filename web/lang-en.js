@@ -2042,6 +2042,8 @@ window.I18N_EN = {
 "Nur auf diesem Server abmelden": "Only on this server",
 "Abmelden und Schlüssel ungültig machen": "Sign out and revoke token",
 "Von GitHub abgemeldet, Schlüssel ungültig gemacht": "Signed out of GitHub, token revoked",
+"Sieht das falsch aus oder gehört hier keine Karte hin? Dann melde die Ansicht.": "Does this look wrong, or should there be no card here? Then report the view.",
+"Die App zeigt die Karte „Menü im Terminal“ bei {agent}, obwohl dort vielleicht gar kein Menü offen ist. Bildschirm:": "The app shows the \"Menu in the terminal\" card for {agent}, although there may be no menu open there. Screen:",
 "1 {name}-Sitzung läuft noch mit dem vorherigen Konto.": "1 {name} session is still running with the previous account.",
 "{n} {name}-Sitzungen laufen noch mit dem vorherigen Konto.": "{n} {name} sessions are still running with the previous account.",
 "Wird neu gestartet …": "Restarting …",
