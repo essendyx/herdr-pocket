@@ -1,6 +1,7 @@
 // herdr App, Teil status.js. Statusabfrage zu einem Agent, ohne ihn zu unterbrechen: Fenster über dem Chat, der Server
 // liest Verlauf und Bildschirm von außen und lässt ein Modell einen Lagebericht schreiben (server/statuscheck.ts).
-// Ohne Wahl läuft die Abfrage mit dem Modell des Agents; im Fenster lässt sich eine andere KI samt Modell wählen.
+// Das Fenster fragt erst nach dem Tippen auf „Abfragen“ ab: vorher lässt sich eine andere KI samt Modell wählen,
+// ohne Wahl läuft die Abfrage mit dem Modell des Agents.
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
@@ -11,7 +12,8 @@
   function html() {
     const a = byId(st.agent), head = T("Status des Agents");
     const cur = st.want !== undefined ? st.want : st.engine ? { engine: st.engine, model: st.model } : {};
-    const sel = H.engSelect("data-stmodel", "stModel", cur || {}, st.busy, T("KI und Modell für die Statusabfrage"), T("Modell des Agents"));
+    const own = a && a.model ? H.engModelName(a.kind, a.model) : "";
+    const sel = H.engSelect("data-stmodel", "stModel", cur || {}, st.busy, T("KI und Modell für die Statusabfrage"), T("Modell des Agents") + (own ? " (" + own + ")" : ""));
     const used = st.engine ? (H.AI_NAME[st.engine] || st.engine) + (st.model ? " · " + H.engModelName(st.engine, st.model) : "") : "";
     return '<div class="sheet-wrap" data-close><div class="sheet gutter report stq" role="dialog" aria-label="' + esc(head) + '"><div class="grab"></div><h2>' + esc(head) + '</h2>' +
       (a ? '<div class="cr-agent" data-noi18n>' + esc(a.project + (a.title && a.title !== a.project ? ": " + a.title : "")) + '</div>' : "") +
@@ -20,7 +22,7 @@
       (st.busy ? '<div class="loading" role="status">' + esc(T("Frage den Status ab …")) + '</div>'
         : st.err ? '<div class="hint" role="alert">' + esc(st.err) + '</div>'
         : st.text ? '<div class="stq-text md">' + H.mdText(st.text) + '</div><div class="hint" data-noi18n>' + esc(used + " · " + I18N.dt(new Date(st.at), { hour: "2-digit", minute: "2-digit" })) + '</div>' : "") +
-      '<div class="stack"><button type="button" class="btn primary" data-st-run' + (st.busy ? " disabled" : "") + '>' + esc(T("Erneut abfragen")) + '</button>' +
+      '<div class="stack"><button type="button" class="btn primary" data-st-run' + (st.busy ? " disabled" : "") + '>' + esc(st.at || st.err ? T("Erneut abfragen") : T("Abfragen")) + '</button>' +
       '<button type="button" class="btn" data-close-btn>' + esc(T("Schließen")) + '</button></div></div></div>';
   }
   const paint = () => { if (st) $("#sheetHost").innerHTML = html(); };
@@ -39,7 +41,7 @@
   function open(id) {
     if (!byId(id)) return;
     st = { agent: id, busy: false, text: "", err: "", engine: "", model: "", at: 0 };
-    paint(); run();
+    paint();
   }
   // Klicks aus events.js: true, wenn erledigt
   function click(t) {
