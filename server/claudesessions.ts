@@ -43,7 +43,8 @@ export function claudePaneSession(pane: string, socket?: string, now = Date.now(
   return cache.map.get(pane)?.sid ?? null;
 }
 
-// Von der App gestartete Claude-Sitzungen laufen mit der klassischen Oberfläche. Die neue Vollbild-Oberfläche
+// Von der App gestartete Claude-Sitzungen laufen mit der klassischen Oberfläche ("tui": "default", früher "classic",
+// das lehnt Claude Code seit 2.1.345 als ungültig ab und ignoriert es). Die neue Vollbild-Oberfläche
 // ("flicker-free", Einstellung "tui": "fullscreen") zeichnet den Bildschirm anders, die App erkennt darin Fragen,
 // Freigaben und Menüs nicht. Claude schaltet sie je Konto von selbst ein und schreibt das in die eigenen Einstellungen;
 // --settings mit dieser Datei hat Vorrang und lässt die Einstellungen des Nutzers unberührt.
@@ -51,5 +52,5 @@ export function classicTuiSettings(stateDir: string): string | null {
   const f = join(stateDir, "claude-tui.json");
   // herdr tippt den Befehl in die Shell: ein Pfad mit Leerzeichen oder Sonderzeichen ginge kaputt, dann lieber ohne
   if (!/^[\w./-]+$/.test(f)) return null;
-  try { mkdirSync(stateDir, { recursive: true }); writeFileSync(f, JSON.stringify({ tui: "classic" }) + "\n"); return f; } catch { return null; }
+  try { mkdirSync(stateDir, { recursive: true }); writeFileSync(f, JSON.stringify({ tui: "default" }) + "\n"); return f; } catch { return null; }
 }

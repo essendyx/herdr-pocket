@@ -14,7 +14,7 @@
   H.share({ agentHereAsk, answer, canRename, closeProject, closeShell, commentOn, copyText, dictate, endAgent,
     get handoffCmd() { return handoffCmd; }, set handoffCmd(v) { handoffCmd = v; }, handoffSheet,
     get laterFired() { return laterFired; }, set laterFired(v) { laterFired = v; }, laterPick, markVoice, noteDialogs,
-    optimizeMsg, get rec() { return rec; }, set rec(v) { rec = v; }, renameAgent, restartAgent, send, sendKey, setCfg, sleepAgent,
+    optimizeMsg, get rec() { return rec; }, set rec(v) { rec = v; }, renameAgent, restartAgent, oldAcctHTML, oldAcctAsk, send, sendKey, setCfg, sleepAgent,
     startNew, stopAgent, unqueue, get voice() { return voice; }, set voice(v) { voice = v; },
     get voiceBusy() { return voiceBusy; }, set voiceBusy(v) { voiceBusy = v; }, whenShort });
   // Aktionen
@@ -219,6 +219,36 @@
         catch (e) { toast(e.message); }
       });
     } catch (e) { toast(e.message); }
+  }
+  // Nach einem Kontowechsel laufen ältere Sitzungen mit dem vorherigen Konto weiter (Server: accountswitch.ts).
+  // kind: nur Claude bzw. nur Codex (Einstellungen), leer: alle (Liste)
+  const ACCT_NAME = { claude: "Claude", codex: "Codex" };
+  const oldAccts = kind => (H.S.staleAccounts || []).filter(a => !kind || a.kind === kind);
+  function oldAcctHTML(kind) {
+    const l = oldAccts(kind);
+    if (!l.length) return "";
+    const kinds = [...new Set(l.map(a => a.kind))], name = kinds.length === 1 ? ACCT_NAME[kinds[0]] || kinds[0] : "Agent";
+    const busy = l.every(a => a.pending);
+    const msg = l.length === 1 ? T("1 {name}-Sitzung läuft noch mit dem vorherigen Konto.", { name }) : T("{n} {name}-Sitzungen laufen noch mit dem vorherigen Konto.", { n: l.length, name });
+    return '<div class="oldacct" role="status"><span data-noi18n>' + esc(msg) + '</span>' +
+      (busy ? '<small>Wird neu gestartet …</small>' : '<button type="button" class="btn" data-old-acct="' + esc(kind || "") + '">Neu starten</button>') + '</div>';
+  }
+  function oldAcctAsk(kind) {
+    const l = oldAccts(kind).filter(a => !a.pending);
+    if (!l.length) return;
+    const names = l.map(a => "• " + a.project + (a.title && a.title !== a.project ? ": " + a.title : "") + (a.status === "idle" || a.status === "done" ? "" : " (" + T("sobald fertig") + ")")).join("\n");
+    const claude = l.some(a => a.kind === "claude");
+    const text = T("Diese Sitzungen nutzen noch das vorherige Konto, auch für die Abo-Anzeige. Ein Neustart setzt sie mit dem neuen Konto fort, Text im Eingabefeld bleibt erhalten. Arbeitende Sitzungen starten neu, sobald sie fertig sind.") +
+      (claude ? " " + T("Claude legt dafür eine Kopie des Verlaufs im neuen Konto an, das Original bleibt beim vorherigen.") : "") + "\n\n" + names;
+    confirmSheet(T("Sitzungen mit neuem Konto neu starten?"), text, [
+      { l: "Neu starten", kind: "primary", act: async () => {
+        try {
+          const r = await API.post("/api/accounts/restart-stale", { kind: kind || undefined });
+          toast(r.later ? T("{now} jetzt, {later} sobald fertig", { now: r.now, later: r.later }) : T("{n} werden neu gestartet", { n: r.now }));
+          refreshState();
+        } catch (e) { toast(e.message); }
+      } },
+      { l: "Abbrechen" }]);
   }
   // Projekt beenden: alle Fenster in diesem Ordner, leere Spaces räumt der Server mit weg
   async function closeProject(dir) {

@@ -96,8 +96,8 @@ export function pageHeaders(previewOrigin = "", inboxOrigin = ""): Record<string
   };
 }
 
-// Cookies für den Dev-Server ohne die eigenen der App und ohne Cloudflare Access
-const OWN = /^(?:__Host-)?(?:herdr_|CF_)/;
+// Cookies für den Dev-Server ohne die eigenen der App und ohne Cloudflare Access (gleiche Namensräume wie beim Setzen)
+const OWN = /^(?:__Host-|__Secure-)?(?:herdr_|CF_)/;
 export function stripOwnCookies(cookie: string | null): string {
   return (cookie || "").split(";").map(s => s.trim()).filter(s => s && !OWN.test(s.split("=")[0].trim())).join("; ");
 }

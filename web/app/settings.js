@@ -75,6 +75,7 @@
         sblock("Konten", sgroup("acctGroup", acctSetHTML())) +
         sblock("KI-Standardmodelle", sgroup("modelDefaultsGroup", modelDefaultsHTML())) +
         sblock("Hintergrund-KI", sgroup("aiGroup", aiSetHTML())) +
+        sblock("Statusabfrage", sgroup("statusGroup", statusSetHTML())) +
         sblock("Vertrauen", sgroup("trustGroup", trustSetHTML())) +
         sblock("Arbeitsspeicher", sgroup("sleepGroup", sleepSetHTML())),
       voice:
@@ -203,7 +204,8 @@
     let more = "";
     if (live) more = '<div class="row col" data-acct-flow="' + p + '">' + acctFlowHTML(p, l, a) + '</div>';
     else if (l && l.state === "failed") more = '<div class="row col" role="alert"><small><b>Anmeldung nicht gelungen</b></small><small data-noi18n>' + esc(l.error || "") + '</small></div>';
-    return '<div class="row" data-acct="' + p + '"><div class="lbl">' + ACC_NAME[p] + who + '</div>' + btns + '</div>' + more;
+    const old = (p === "claude" || p === "codex") && H.oldAcctHTML ? H.oldAcctHTML(p) : "";
+    return '<div class="row" data-acct="' + p + '"><div class="lbl">' + ACC_NAME[p] + who + '</div>' + btns + '</div>' + more + (old ? '<div class="row col">' + old + '</div>' : "");
   }
   function acctFlowHTML(p, l, a) {
     // GitHub hält danach zwei Konten; das bisherige entfernt der Server nur hier, sein Token bei GitHub bleibt gültig
@@ -726,6 +728,14 @@
       (v.keySource === "app" ? '<button type="button" class="btn" data-vclear>App-Schlüssel löschen</button>' : "") + '</div>' +
     '</div>';
   }
+  // Prompt der Statusabfrage (Knopf im Chat, solange ein Agent arbeitet)
+  function statusSetHTML() {
+    const v = integ.status;
+    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    return '<div class="row col"><div class="lbl">Prompt für den Lagebericht<small>Der Knopf „Status“ im Chat eines arbeitenden Agents schickt diesen Prompt mit Verlauf und Bildschirm an das Modell des Agents oder das im Fenster gewählte. Der Agent wird nicht unterbrochen.</small></div>' +
+      '<div class="field"><label for="stPrompt">Prompt</label><textarea id="stPrompt" rows="12" spellcheck="false" data-noi18n>' + esc(v.prompt) + '</textarea></div>' +
+      '<div class="btnrow"><button type="button" class="btn primary" data-stp-save>Speichern</button>' + (v.isDefault ? "" : '<button type="button" class="btn" data-stp-reset>Standard wiederherstellen</button>') + '</div></div>';
+  }
   function browserSetHTML() {
     const b = integ.browser;
     if (!b) return '<div class="row"><div class="lbl">Lade …</div></div>';
@@ -733,6 +743,13 @@
     const since = c.since ? I18N.dt(new Date(c.since), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
     return '<div class="row"><div class="lbl">Chrome-Container<small>' + (c.state === "running" ? "läuft seit " + esc(since) : esc(c.state)) + '</small></div>' + (b.canRestart === false ? "" : '<button type="button" class="btn" data-brestart>Neu starten</button>') + '</div>' +
       '<div class="row"><div class="lbl">DevTools-Port<small>' + (b.cdp.ok ? esc(b.cdp.browser || "erreichbar") : "nicht erreichbar") + '</small></div></div>' +
+      // Ältere Server kennen das Schließen ungenutzter Tabs noch nicht
+      (b.tabs ? '<div class="row col"><div class="lbl">Ungenutzte Tabs schließen<small>Tabs, die so lange weder sichtbar waren noch Adresse oder Titel geändert haben. Der letzte Tab bleibt immer offen.</small></div>' +
+        '<div class="chips"><button type="button" data-btabs-on="1" aria-pressed="' + b.tabs.on + '">An</button><button type="button" data-btabs-on="0" aria-pressed="' + !b.tabs.on + '">Aus</button></div>' +
+        field("bTabsMin", "Nach Minuten (5 bis 1440)", String(b.tabs.minutes), ' inputmode="numeric"') +
+        (b.tabs.keep ? '<div class="field"><label for="bTabsKeep">Immer offen lassen</label><textarea id="bTabsKeep" rows="3" autocapitalize="off" spellcheck="false" placeholder="z. B. herdr-app.example.com">' + esc(b.tabs.keep.join("\n")) + '</textarea></div>' +
+          '<small class="muted">Eine Adresse pro Zeile. Ohne Pfad gilt sie für die ganze Domain samt Subdomains, mit Pfad für alle Adressen, die so beginnen.</small>' : "") +
+        '<div class="btnrow"><button type="button" class="btn primary" data-btabs-save>Speichern</button></div></div>' : "") +
       // Je eingerichtetem Agent ein Eintrag; ältere Server liefern nur den von Claude Code
       (b.mcps || [{ kind: "claude", mcp: m }]).map((x, i) => '<div class="row"><div class="lbl">MCP-Server in ' + esc(x.kind === "opencode" ? "opencode" : KIND_CHIP[x.kind] || x.kind) + '<small>' + (x.mcp ? (x.mcp.connected ? "verbunden" : esc(x.mcp.status || "nicht verbunden")) + (x.mcp.version ? " · @playwright/mcp " + esc(x.mcp.version) : "") : "nicht eingetragen") + '</small></div>' + (i === 0 ? '<button type="button" class="btn" data-brefresh>Prüfen</button>' : "") + '</div>').join("") +
       // Version und Adresse ändern geht über "claude mcp", also nur mit Claude Code; sonst über install.sh
@@ -948,6 +965,7 @@
     paintGroup("ttsGroup", ttsSetHTML, f("ttsGroup"));
     paintGroup("tgGroup", tgSetHTML, f("tgGroup"));
     paintGroup("storeGroup", storeSetHTML, f("storeGroup"));
+    paintGroup("statusGroup", statusSetHTML, f("statusGroup"));
     paintGroup("featGroup", featSetHTML, f("featGroup"));
   }
   function loadInteg() {
@@ -958,6 +976,7 @@
     API.get("/api/settings/tts").then(v => { integ.tts = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/telegram").then(v => { integ.tg = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/storage").then(v => { integ.store = v; paintInteg(); }).catch(e => toast(e.message));
+    API.get("/api/settings/status-prompt").then(v => { integ.status = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/features").then(v => { integ.feat = v; paintInteg(); if (bBusy(v.browserJob)) browserPoll(); }).catch(e => toast(e.message));
     API.get("/api/settings/ai").then(v => { integ.ai = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/mail").then(v => { integ.mail = v; paintInteg(); }).catch(e => toast(e.message));
@@ -1026,6 +1045,11 @@
       API.del("/api/settings/telegram/groups/" + encodeURIComponent(t.dataset.gdel)).then(v => { setTg(v); toast("Entfernt"); }).catch(e => toast(e.message));
       return true;
     }
+    if (t.hasAttribute("data-stp-save") || t.hasAttribute("data-stp-reset")) {
+      const prompt = t.hasAttribute("data-stp-reset") ? "" : $("#stPrompt").value;
+      API.put("/api/settings/status-prompt", { prompt }).then(v => { integ.status = v; paintInteg("statusGroup"); toast("Gespeichert"); }, e => toast(e.message));
+      return true;
+    }
     if (t.dataset.storeDays !== undefined) { API.put("/api/settings/storage", { days: Number(t.dataset.storeDays) }).then(v => { integ.store = v; paintInteg(); toast("Gespeichert"); }, e => toast(e.message)); return true; }
     if (t.hasAttribute("data-vpreset")) { const p = VPRESET[t.dataset.vpreset]; $("#vBase").value = p[0]; $("#vModel").value = p[1]; return true; }
     if (t.hasAttribute("data-vsave")) { saveVoiceSet().catch(e => toast(e.message)); return true; }
@@ -1037,6 +1061,15 @@
       return true;
     }
     if (t.hasAttribute("data-blatest")) { $("#bVer").value = integ.browser.latest; return true; }
+    if (t.dataset.btabsOn !== undefined || t.hasAttribute("data-btabs-save")) {
+      const on = t.dataset.btabsOn !== undefined ? t.dataset.btabsOn === "1" : integ.browser.tabs.on;
+      const body = { on, minutes: Number(val("bTabsMin")) };
+      if ($("#bTabsKeep")) body.keep = $("#bTabsKeep").value.split("\n").map(x => x.trim()).filter(Boolean);
+      API.put("/api/settings/browser/tabs", body).then(r => {
+        integ.browser = Object.assign({}, integ.browser, { tabs: r.tabs }); paintInteg("browserSetGroup"); toast("Gespeichert");
+      }, e => toast(e.message));
+      return true;
+    }
     if (t.hasAttribute("data-brefresh")) { toast("Prüfe …"); API.get("/api/settings/browser").then(b => { integ.browser = b; paintInteg(); toast("Aktualisiert"); }, e => toast(e.message)); return true; }
     if (t.hasAttribute("data-bsave")) {
       toast("Trage den MCP-Server ein …");

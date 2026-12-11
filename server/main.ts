@@ -1,7 +1,7 @@
 // herdr App: HTTP-API, WebSocket und statische Dateien.
 import { Doppelsperre } from "./doppelt.ts";
 import { DialogWatch } from "./dialogwatch.ts";
-import { usageView, limitAlerts, sendAt, usageFor } from "./usage.ts";
+import { usageView, limitAlerts, sendAt, usageFor, keepHigher } from "./usage.ts";
 import { cleanSnippets } from "./snippets.ts";
 import { diagnose, render as renderCheck } from "./doctor.ts";
 import { ensureAgentToken, agentAuthOk, NotifyLimit } from "./agentapi.ts";
@@ -18,7 +18,7 @@ import { PromptQueue } from "./queue.ts";
 import { Activity, LABEL, answerLabel, toJsonl } from "./activity.ts";
 import { readSession, transcriptPath, type SessionInfo } from "./transcript.ts";
 import { agyPath, searchAgy, refreshAgyModels, agyAccount } from "./agy.ts";
-import { readAgentLog, codexPath, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, codexUsage, codexHome, codexFreshScreen } from "./agentlogs.ts";
+import { readAgentLog, codexPath, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, codexUsage, codexHome, codexFreshScreen, codexProcs } from "./agentlogs.ts";
 import { codexModels } from "./codexmodels.ts";
 import { catalogs, catalogOf, pick, CLAUDE_MODELS, defaultForArea, withGlobalModel, type ModelArea, type ModelDefaults } from "./models.ts";
 import { nextTip, answerTip } from "./agenttips.ts";
@@ -53,10 +53,13 @@ import { markSeen, isSeen } from "./seen.ts";
 import { pickSleepers, addSleeper, dropAwake, RESUME_KINDS, SLEEP_HOURS, DEFAULT_SLEEP_HOURS, type Sleeper } from "./sleep.ts";
 import { prepareClaude } from "./claudeprep.ts";
 import { claudePaneSession, classicTuiSettings } from "./claudesessions.ts";
+import { claudeIdent, codexIdent, trackSince, staleAgents, sessionOwner, type Since, type Stale } from "./accountswitch.ts";
 import { parseAuth, parsePanel, parseSpinner, parseWelcome, codexWaitPanel, type Welcome } from "./prompt.ts";
 import { UnknownScreens, agentVersion, codexVersion } from "./unknownscreen.ts";
 import { runSelftest, selftestMessage, screenSaver, type SelftestResult } from "./codexselftest.ts";
 import { listCommands, type Cmd } from "./commands.ts";
+import { loadTabsConfig, parseTabsConfig, sweepTabs, TabSweeper, TabsConfigError } from "./browsertabs.ts";
+import { loadStatusPrompt, saveStatusPrompt, agentModelPick, statusUserPrompt, StatusError, DEFAULT_STATUS_PROMPT } from "./statuscheck.ts";
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName } from "./store.ts";
 import { call, DEFAULT_SOCKET } from "./herdr.ts";
 import { browserHealth, subPath, proxyHttp, isUpgrade, protocolsOf, targetUrl, openBridge, type Bridge } from "./browser.ts";
@@ -356,7 +359,20 @@ async function setupView() {
   return { show: shouldShow(done, acc), done, steps, accounts: acc, logins: Object.fromEntries(steps.map(p => [p, accounts.view(p)])), browser };
 }
 // Browser für die Agents aus der App an- und abschalten (nur im Docker-Betrieb: ctl startet den Chrome-Container)
-const cdpReady = async () => { try { return (await fetch("http://127.0.0.1:" + (process.env.CDP_PORT || "9222") + "/json/version", { signal: AbortSignal.timeout(2000) })).ok; } catch { return false; } };
+const CDP_BASE = "http://127.0.0.1:" + (process.env.CDP_PORT || "9222");
+const cdpReady = async () => { try { return (await fetch(CDP_BASE + "/json/version", { signal: AbortSignal.timeout(2000) })).ok; } catch { return false; } };
+// Ungenutzte Tabs im Chrome schließen (Einstellungen > Browser), jede Minute geprüft
+const tabsConfig = () => loadTabsConfig(readJson<unknown>("browsertabs.json", {}));
+const tabSweeper = new TabSweeper();
+let tabSweeping = false;
+setInterval(async () => {
+  if (!BROWSER || !FEATURES.browser || tabSweeping) return;
+  tabSweeping = true;
+  try {
+    const closed = await sweepTabs(CDP_BASE, tabSweeper, tabsConfig());
+    if (closed.length) console.log("Browser: " + closed.length + " ungenutzte Tabs geschlossen: " + closed.map(t => t.url.slice(0, 80)).join(", "));
+  } catch {} finally { tabSweeping = false; }
+}, 60_000);
 const power = DOCKER ? new BrowserPower({
   stateDir: STATE_DIR,
   // Der Download von Chrome (etwa 1,1 GB) kann bei langsamer Leitung dauern
@@ -420,7 +436,91 @@ actions.beforeClaude = () => { prepareClaude(homedir(), PROJECTS_ROOT, !!setting
 actions.claudeArgs = () => { const f = classicTuiSettings(STATE_DIR); return f ? ["--settings", f] : []; };
 // Ein Modellkatalog für alle Stellen, an denen ein Modell gewählt wird (models.ts)
 // Abo-Verbrauch je Agent-Art (Senden nach dem Zurücksetzen, Warnung bei 80 und 95 Prozent)
-const USAGE_SRC = { claude: () => usageView(readJson("usage.json", null)), codex: () => (FEATURES.kinds || []).includes("codex") ? codexUsage() : null };
+const USAGE_SRC = { claude: () => claudeUsage(), codex: () => codexUsageNow() };
+
+// Kontowechsel: Sitzungen, die noch mit dem vorherigen Konto laufen (accountswitch.ts). Ihr Abo-Stand zählt nicht,
+// auf Wunsch startet die App sie neu, ruhende sofort, arbeitende sobald sie fertig sind.
+let accountSince: Since = readJson<Since>("account-since.json", {});
+let staleCache: { at: number; list: Stale[] } = { at: 0, list: [] };
+const accountRestarts = new Set<string>();   // Fenster, die neu starten sollen
+const accountRunning = new Set<string>();    // gerade dabei
+function idents() { return { claude: claudeIdent(homedir()), codex: (FEATURES.kinds || []).includes("codex") ? codexIdent(codexHome()) : null }; }
+function claudeFileOf(a: { id: string }): string | null {
+  const ag = agentOf(a.id);
+  if (!ag?.sessionId) return null;
+  for (const dir of [ag.home, ag.cwd]) {
+    if (!dir) continue;
+    const f = transcriptPath(dir, ag.sessionId);
+    if (existsSync(f)) return f;
+  }
+  return null;
+}
+function staleNow(force = false): Stale[] {
+  const now = Date.now();
+  if (!force && now - staleCache.at < 5000) return staleCache.list;
+  const id = idents();
+  let next = trackSince(accountSince, "claude", id.claude, now);
+  next = trackSince(next, "codex", id.codex, now);
+  if (next !== accountSince) { accountSince = next; writeJson("account-since.json", accountSince); }
+  const cx = id.codex ? codexProcs() : [];
+  const list = staleAgents(poller.snapshot.agents, { ...id, since: accountSince, claudeFile: claudeFileOf,
+    codexStart: a => cx.filter(p => p.pane === a.id).reduce((m, p) => m && m < p.start ? m : p.start, 0) });
+  staleCache = { at: now, list };
+  return list;
+}
+// Claude: usage.json schreibt die Statuszeile jeder laufenden Sitzung; stammt der Stand aus einer Sitzung mit
+// vorherigem Konto (tp: ihr Verlauf), gilt der letzte passende
+// Ältere Stände anderer Sitzungen desselben Fensters drücken die Anzeige nicht nach unten (keepHigher)
+let claudeUsageGood: ReturnType<typeof usageView> = null, claudeUsageAcct = "";
+function claudeUsage() {
+  const raw = readJson<any>("usage.json", null);
+  const tp = typeof raw?.tp === "string" && raw.tp.startsWith(PROJECTS_DIR + "/") && raw.tp.endsWith(".jsonl") ? raw.tp : "";
+  const me = claudeIdent(homedir());
+  // Anderes Konto: der bisher höchste Stand gehört nicht mehr dazu
+  if ((me?.id || "") !== claudeUsageAcct) { claudeUsageAcct = me?.id || ""; claudeUsageGood = null; }
+  const owner = tp && me ? sessionOwner(tp) : null;
+  if (owner && me && owner !== me.id) return claudeUsageGood;
+  return (claudeUsageGood = keepHigher(claudeUsageGood, usageView(raw)));
+}
+let codexUsageGood: ReturnType<typeof usageView> = null, codexUsageAcct = "";
+function codexUsageNow() {
+  if (!(FEATURES.kinds || []).includes("codex")) return null;
+  const me = codexIdent(codexHome())?.id || "";
+  if (me !== codexUsageAcct) { codexUsageAcct = me; codexUsageGood = null; }
+  const skip = new Set(staleNow().filter(a => a.kind === "codex").map(a => agentOf(a.id)?.sessionId).filter(Boolean).map(sid => codexPath(sid!)).filter(Boolean) as string[]);
+  return (codexUsageGood = keepHigher(codexUsageGood, codexUsage(codexHome(), Date.now(), skip)));
+}
+async function restartForAccount(pane: string) {
+  const a = agentOf(pane); if (!a) return;
+  accountRunning.add(pane);
+  const i = await session(a);
+  poller.hold(a);
+  try {
+    await actions.restartForAccount(a.id, { model: cfgOf(a.sessionId, i, "model") || i?.model, effort: cfgOf(a.sessionId, i, "effort") || i?.effort, mode: i?.mode });
+    activity.add({ s: "end", pane: a.id, project: a.project, w: "Neu gestartet (neues Konto)", d: a.title });
+    sessions.delete(a.id);
+  } catch (e: any) {
+    poller.release(a.id);
+    console.error("Neustart nach Kontowechsel:", a.project, e?.message || e);
+    // Sichtbar in der Aktivität, damit z. B. ein nicht wieder eingetragener Text nicht verloren geht
+    activity.add({ s: "end", pane: a.id, project: a.project, w: "Neustart nach Kontowechsel", d: String(e?.message || e) });
+  } finally { accountRestarts.delete(pane); accountRunning.delete(pane); staleCache.at = 0; scheduleState(); }
+}
+// Wartende Neustarts: sobald der Agent nicht mehr arbeitet und auf nichts wartet, nacheinander
+let accountTicking = false;
+async function accountTick() {
+  if (accountTicking || !accountRestarts.size) return;
+  accountTicking = true;
+  try {
+    for (const pane of [...accountRestarts]) {
+      const a = agentOf(pane);
+      if (!a || !staleNow(true).some(x => x.id === pane)) { accountRestarts.delete(pane); continue; }
+      if (a.status !== "idle" && a.status !== "done") continue;
+      await restartForAccount(pane);
+    }
+  } finally { accountTicking = false; }
+}
+setInterval(() => { void accountTick(); }, 3000);
 const modelCatalogs = () => catalogs({ kinds: FEATURES.kinds || [], home: homedir(), localModel: FEATURES.localModel, apiModel: aiSettings.baseUrl ? aiSettings.model : "", stateDir: STATE_DIR });
 // Antigravity: Modelle samt Effort-Stufen des angemeldeten Kontos ("agy models"),
 // beim Start, nach der Anmeldung, dann alle 6 Stunden; ohne Anmeldung die eingebaute Liste
@@ -692,7 +792,8 @@ async function stateJson() {
   // Schläfer im Worktree wie laufende Agents dem Hauptprojekt zuordnen; blockierte Worktrees zeigt die App mit Grund
   const sleepers = sleeping.map(x => { const e = ownerOf(wts, canon(x.cwd)); return { ...x, pinned: pins.includes(x.sessionId), ...(e ? { proj: e.main, project: basename(e.main), branch: e.branch } : {}) }; });
   const worktrees = wts.filter(e => e.blocked && !e.removedAt).map(e => ({ name: e.name, main: e.main, branch: e.branch, blocked: e.blocked! }));
-  return { ...s, agents, sleeping: sleepers, worktrees, browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: usageView(readJson("usage.json", null)), usageCodex: (FEATURES.kinds || []).includes("codex") ? codexUsage() : null };
+  return { ...s, agents, sleeping: sleepers, worktrees, browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: claudeUsage(), usageCodex: codexUsageNow(),
+    staleAccounts: staleNow().map(a => ({ id: a.id, kind: a.kind, project: a.project, title: plainTitle(a.title) || a.project, status: a.status, pending: accountRestarts.has(a.id) || accountRunning.has(a.id) })) };
 }
 
 // WebSocket-Verteilung
@@ -772,14 +873,17 @@ setInterval(async () => {
 }, 1000);
 
 // Verläufe beobachten: geänderte Datei heißt neuer Feed
-let codexUsageKey = "";
+let codexUsageKey = "", staleKey = "";
 const lastMtime = new Map<string, number>();
 const lastSid = new Map<string, string>();
 setInterval(() => {
   const um = (() => { try { return statSync(join(STATE_DIR, "usage.json")).mtimeMs; } catch { return 0; } })();
   if (um !== usageMtime) { usageMtime = um; scheduleState(); usageAlerts(); }
   // Codex-Abo: steht in der neuesten Verlaufsdatei, bei Änderung neu senden
-  if ((FEATURES.kinds || []).includes("codex")) { const cu = JSON.stringify(codexUsage()); if (cu !== codexUsageKey) { codexUsageKey = cu; scheduleState(); usageAlerts(); } }
+  if ((FEATURES.kinds || []).includes("codex")) { const cu = JSON.stringify(codexUsageNow()); if (cu !== codexUsageKey) { codexUsageKey = cu; scheduleState(); usageAlerts(); } }
+  // Sitzungen mit vorherigem Konto: Hinweis in der App aktualisieren
+  const sk = staleNow().map(a => a.id).join(",");
+  if (sk !== staleKey) { staleKey = sk; scheduleState(); }
   const tm = tipMtimeNow();
   if (tm !== tipMtime) { const first = tipMtime < 0; tipMtime = tm; if (!first) { scheduleState(); for (const a of poller.snapshot.agents) broadcast({ type: "feed", pane: a.id }); } }
   for (const a of poller.snapshot.agents) {
@@ -1191,6 +1295,16 @@ async function route(req: Request, url: URL): Promise<Response> {
     undo.set(token, { info, exp: Date.now() + 120000 });
     return json({ undo: token });
   }
+  // Nach einem Kontowechsel: alle Sitzungen mit vorherigem Konto neu starten (kind: nur Claude bzw. nur Codex).
+  // Ruhende sofort, arbeitende oder wartende sobald sie frei sind.
+  if (req.method === "POST" && url.pathname === "/api/accounts/restart-stale") {
+    const k = (await body()).kind;
+    const list = staleNow(true).filter(a => !k || a.kind === k);
+    for (const a of list) accountRestarts.add(a.id);
+    void accountTick();
+    scheduleState();
+    return json({ now: list.filter(a => a.status === "idle" || a.status === "done").length, later: list.filter(a => a.status !== "idle" && a.status !== "done").length });
+  }
   // Hart neu starten: dieselbe Sitzung fortsetzen (fresh: neue Sitzung), Modell, Effort und Modus wie vorher
   if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/restart$/))) {
     const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
@@ -1247,6 +1361,11 @@ async function route(req: Request, url: URL): Promise<Response> {
     const b = await body();
     const dir = typeof b.dir === "string" ? b.dir.replace(/\/+$/, "") : "";
     if (!dir.startsWith("/") || dir.length < 2) return fail(400, "Ordner ungültig");
+    // Nur Projekte im Projektordner: sonst ließe sich mit einem beliebigen Pfad (z. B. dem Heimatordner oder "/") jedes
+    // Fenster schließen. Echte Pfade vergleichen, damit ein Symlink nicht am Vergleich vorbeiführt.
+    const cdir = canon(dir), rootA = ROOT_RAW.replace(/\/+$/, ""), rootB = projectsReal().replace(/\/+$/, "");
+    const under = (p: string, r: string) => !!r && (p === r || p.startsWith(r + "/"));
+    if (!under(cdir, rootA) && !under(cdir, rootB)) return fail(400, "Ordner liegt nicht im Projektordner");
     // Die Worktrees des Projekts gehören dazu (die App zeigt sie unter dem Hauptprojekt)
     let closed = await actions.closeProject(dir);
     for (const d of wts.filter(e => e.main === canon(dir) && !e.removedAt).map(e => e.dir)) closed += await actions.closeProject(d);
@@ -1294,7 +1413,7 @@ async function route(req: Request, url: URL): Promise<Response> {
   }
   // ---------- Gespräch ----------
   // Diese Funktionen brauchen einen KI-Anbieter (Aufträge: einen Agent mit Werkzeugen); ohne klar ablehnen statt mit einem Prozessfehler
-  if (req.method === "POST" && (/^\/api\/talk\//.test(p) || ["/api/optimize", "/api/jobs/optimize", "/api/brief/summarize"].includes(p)) && !aiProvider())
+  if (req.method === "POST" && (/^\/api\/talk\//.test(p) || /^\/api\/agents\/[^/]+\/status$/.test(p) || ["/api/optimize", "/api/jobs/optimize", "/api/brief/summarize"].includes(p)) && !aiProvider())
     return fail(409, "Kein KI-Anbieter eingerichtet: unter Einstellungen, Hintergrund-KI Claude, Codex, Antigravity, opencode oder eine eigene API wählen");
   if (req.method === "POST" && (p === "/api/jobs" || /^\/api\/jobs\/[^/]+\/run$/.test(p)) && !canRunJobs(FEATURES.kinds || []))
     return fail(409, "Aufträge brauchen Claude Code, Codex, Antigravity oder opencode");
@@ -1411,6 +1530,35 @@ async function route(req: Request, url: URL): Promise<Response> {
   if (req.method === "GET" && p === "/api/jobs") return json({ jobs: jobs.view(), telegram: !!telegramToken(STATE_DIR) && telegramGroups(STATE_DIR).length > 0, tgGroups: telegramGroups(STATE_DIR), tgDefault: telegramOf(STATE_DIR)?.chat || "" });
   if (req.method === "POST" && p === "/api/jobs") {
     try { return json(jobs.upsert(await body())); } catch (e) { if (e instanceof JobError) return fail(e.status, e.message); throw e; }
+  }
+  // Statusabfrage: Lagebericht zu einem Agent, ohne ihn zu unterbrechen (Verlauf und Bildschirm von außen gelesen).
+  // Ohne Wahl das Modell, mit dem der Agent gerade läuft; sonst KI und Modell aus dem Fenster.
+  if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/status$/))) {
+    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
+    const b = await body();
+    const i = await session(a);
+    let engine: string, model: string | undefined;
+    if (b.engine) {
+      const e = aiEngine(b.engine); if (!PROVIDERS.includes(e as Provider)) return fail(400, e);
+      const mo = aiModel(b.model, true, e); if (typeof mo === "string") return fail(400, mo);
+      engine = e; model = mo.model;
+    } else {
+      const own = agentModelPick(a.kind, cfgOf(a.sessionId, i, "model") ?? i?.model ?? null, modelCatalogs());
+      const e = own && PROVIDERS.includes(own.engine as Provider) ? own.engine : aiEngine(undefined);
+      if (!PROVIDERS.includes(e as Provider)) return fail(400, e);
+      engine = e; model = own && own.engine === e ? own.model : (() => { const mo = aiModel(undefined, false, e); return typeof mo === "string" ? undefined : mo.model; })();
+    }
+    const screen = await readVisible(a.id);
+    const user = statusUserPrompt({ project: a.project, cwd: a.cwd, title: plainTitle(a.title), status: a.status, kind: a.kind, workingSince: a.status === "working" ? a.since || null : null, lastActive: i?.last || null, openTool: i?.openTool || null, now: Date.now() }, i?.feed || [], screen, settings.lang === "en" ? "en" : "de");
+    try {
+      const text = await aiComplete(aiCtx(engine as Provider)!, { system: loadStatusPrompt(STATE_DIR), user, model, claudeModel: model, timeoutMs: 240_000 });
+      return json({ text, engine, model: model || "", at: Date.now() });
+    } catch (e: any) { return fail(e?.status || 502, e?.message || String(e)); }
+  }
+  if (req.method === "GET" && p === "/api/settings/status-prompt") { const prompt = loadStatusPrompt(STATE_DIR); return json({ prompt, standard: DEFAULT_STATUS_PROMPT, isDefault: prompt === DEFAULT_STATUS_PROMPT }); }
+  if (req.method === "PUT" && p === "/api/settings/status-prompt") {
+    try { const prompt = saveStatusPrompt(STATE_DIR, (await body()).prompt); return json({ prompt, standard: DEFAULT_STATUS_PROMPT, isDefault: prompt === DEFAULT_STATUS_PROMPT }); }
+    catch (e) { if (e instanceof StatusError) return fail(e.status, e.message); throw e; }
   }
   if (req.method === "POST" && p === "/api/optimize") {
     try { const b = await body(); const e = aiEngine(b.engine); if (!PROVIDERS.includes(e as Provider)) return fail(400, e);
@@ -1775,7 +1923,11 @@ async function route(req: Request, url: URL): Promise<Response> {
     catch (e) { if (e instanceof TranscribeError) return fail(e.status, e.message); throw e; }
   }
   // Einstellungen: Browser-Integration (Chrome-Container, DevTools, MCP-Server in Claude Code)
-  if (req.method === "GET" && p === "/api/settings/browser") return json({ ...(await browserStatus(run, fetch, FEATURES.kinds || ["claude"], homedir(), { docker: !!DOCKER })), canRestart: !DOCKER || ctlAvailable(STATE_DIR) });
+  if (req.method === "GET" && p === "/api/settings/browser") return json({ ...(await browserStatus(run, fetch, FEATURES.kinds || ["claude"], homedir(), { docker: !!DOCKER })), canRestart: !DOCKER || ctlAvailable(STATE_DIR), tabs: tabsConfig() });
+  if (req.method === "PUT" && p === "/api/settings/browser/tabs") {
+    try { const tabs = parseTabsConfig(await body(), tabsConfig()); writeJson("browsertabs.json", tabs); return json({ tabs }); }
+    catch (e) { if (e instanceof TabsConfigError) return fail(400, e.message); throw e; }
+  }
   if (req.method === "PUT" && p === "/api/settings/browser/mcp") {
     try { const mcp = await setMcp(run, await body(), MCP_OUT); return json({ mcp }); }
     catch (e) { if (e instanceof BrowserCtlError) return fail(400, e.message); throw e; }

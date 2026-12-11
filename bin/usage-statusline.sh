@@ -9,5 +9,8 @@ rl=$(printf '%s' "$in" | jq -c '.rate_limits // empty' 2>/dev/null) || exit 0
 mkdir -p "$dir" 2>/dev/null && chmod 700 "$dir" 2>/dev/null
 tmp="$dir/.usage.$$"
 umask 077
-printf '{"at":%s,"rate_limits":%s}\n' "$(date +%s)" "$rl" > "$tmp" && mv -f "$tmp" "$dir/usage.json"
+# tp: Verlauf der Sitzung. Läuft sie nach einem Kontowechsel noch mit dem vorherigen Konto, verwirft die App den Stand.
+tp=$(printf '%s' "$in" | jq -c '.transcript_path // ""' 2>/dev/null) || tp='""'
+[ -n "$tp" ] || tp='""'
+printf '{"at":%s,"tp":%s,"rate_limits":%s}\n' "$(date +%s)" "$tp" "$rl" > "$tmp" && mv -f "$tmp" "$dir/usage.json"
 exit 0
