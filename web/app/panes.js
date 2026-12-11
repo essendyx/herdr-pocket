@@ -1,0 +1,51 @@
+// herdr App, Teil panes.js. Seitenleisten am Rechner einklappen: links die Liste (dann eine schmale Leiste mit Symbolen),
+// rechts die Aktivität. Ab 1320 px ist die Aktivität eine eigene Spalte, offen bis man sie zuklappt (pro Gerät gemerkt).
+// Darunter ist sie zu und legt sich auf Wunsch über den Inhalt; ein Klick daneben oder Esc schließt sie wieder.
+// Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
+(function () {
+  const H = window.HerdrApp;
+  const { app, isDesk, store, T } = H;
+  const WIDE = matchMedia("(min-width: 1320px)");
+  let overlay = false;   // Aktivität über dem Inhalt (schmaler Bildschirm), nur bis zum Schließen
+  const listOpen = () => store.get("paneList", "open") !== "closed";
+  const actOpen = () => isDesk() && (WIDE.matches ? store.get("paneAct", "open") !== "closed" : overlay);
+  function apply() {
+    const l = listOpen(), a = actOpen();
+    app.dataset.list = l ? "open" : "closed";
+    app.dataset.act = a ? "open" : "closed";
+    document.querySelectorAll('[data-pane-toggle="list"]').forEach(b => b.setAttribute("aria-expanded", String(l)));
+    document.querySelectorAll('[data-pane-toggle="act"]').forEach(b => {
+      b.setAttribute("aria-expanded", String(a));
+      b.setAttribute("aria-pressed", String(a));
+      b.title = T(a ? "Aktivität ausblenden (Strg+Alt+B)" : "Aktivität einblenden (Strg+Alt+B)");
+    });
+    if (a) H.renderSide();
+  }
+  function toggle(which) {
+    if (which === "list") store.set("paneList", listOpen() ? "closed" : "open");
+    else if (WIDE.matches) store.set("paneAct", actOpen() ? "closed" : "open");
+    else overlay = !overlay;
+    apply();
+    // Nach dem Einklappen den Fokus nicht im Nichts lassen
+    if (which === "list") { const b = document.querySelector(listOpen() ? '#p-list .topbar [data-pane-toggle="list"]' : '.rail [data-pane-toggle="list"]'); if (b) b.focus({ preventScroll: true }); }
+  }
+  document.addEventListener("click", e => {
+    const t = e.target.closest && e.target.closest("[data-pane-toggle]");
+    if (t) { e.preventDefault(); e.stopPropagation(); toggle(t.dataset.paneToggle); return; }
+    // Über dem Inhalt: Klick daneben schließt (nicht in Dialogen, die darüber liegen)
+    if (overlay && !WIDE.matches && !e.target.closest("#p-side, #sheetHost")) { overlay = false; apply(); }
+  }, true);
+  document.addEventListener("keydown", e => {
+    if (!isDesk()) return;
+    const mod = (e.ctrlKey || e.metaKey) && !e.shiftKey;
+    if (mod && !e.altKey && e.key.toLowerCase() === "b") { e.preventDefault(); toggle("list"); return; }
+    if (mod && e.altKey && (e.key.toLowerCase() === "b" || e.code === "KeyB")) { e.preventDefault(); toggle("act"); return; }
+    // Esc schließt zuerst die Aktivität über dem Inhalt, bevor es an Agent oder Terminal geht
+    if (e.key === "Escape" && !e.isComposing && overlay && !WIDE.matches && !document.querySelector("#sheetHost > *")) { e.preventDefault(); e.stopImmediatePropagation(); overlay = false; apply(); }
+  }, true);
+  // Breite wechselt: über dem Inhalt geöffnete Aktivität schließen, gemerkte Wahl für breite Bildschirme gilt wieder
+  WIDE.addEventListener("change", () => { overlay = false; apply(); });
+  matchMedia("(min-width: 960px)").addEventListener("change", apply);
+  apply();
+  Object.assign(H, { actOpen, listOpen, togglePane: toggle });
+})();

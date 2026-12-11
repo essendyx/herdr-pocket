@@ -8,7 +8,7 @@ export type Sleeper = {
   sleptAt: number; lastActive: number | null; auto: boolean;
 };
 
-export const RESUME_KINDS = new Set(["claude", "codex", "opencode"]);
+export const RESUME_KINDS = new Set(["claude", "codex", "agy", "opencode"]);
 // 0 = aus
 export const SLEEP_HOURS = [0, 2, 6, 12, 24, 48];
 export const DEFAULT_SLEEP_HOURS = 12;

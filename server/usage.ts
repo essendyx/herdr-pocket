@@ -17,6 +17,24 @@ export function usageView(raw: any, nowSec = Date.now() / 1000): Usage | null {
   return { at: (Number(raw.at) || 0) * 1000, five, week };
 }
 
+// Innerhalb eines Fensters (gleicher Zeitpunkt des Zurücksetzens) steigt der Verbrauch nur. Claude Code merkt sich den Stand
+// aber je Sitzung aus deren letzter Anfrage, und ruhende Sitzungen schreiben diesen alten Stand beim Neuzeichnen der
+// Statuszeile erneut (5-Stunden-Anzeige springt z. B. zwischen 4 und 9 %). Deshalb gilt je Fenster der höchste gesehene
+// Wert. prev nur vom selben Konto übergeben; abgelaufene Fenster fallen weg.
+const SAME_WINDOW_MS = 10 * 60_000;   // Codex meldet den Zeitpunkt mit ein paar Sekunden Abweichung
+export function keepHigher(prev: Usage | null, next: Usage | null, now = Date.now()): Usage | null {
+  if (!prev) return next;
+  const pick = (p: Window, n: Window): Window => {
+    const pv = p && p.resetsAt > now ? p : null;
+    if (!n) return pv;
+    if (pv && Math.abs(pv.resetsAt - n.resetsAt) < SAME_WINDOW_MS && pv.pct > n.pct) return pv;
+    return n;
+  };
+  const five = pick(prev.five, next?.five ?? null), week = pick(prev.week, next?.week ?? null);
+  if (!five && !week) return null;
+  return { at: Math.max(prev.at, next?.at ?? 0), five, week };
+}
+
 // Warnung, wenn ein Fenster 80 bzw. 95 Prozent erreicht: je Fenster und Zurücksetzen nur die höchste neu erreichte Schwelle.
 // sent: bereits gemeldete Schlüssel "fenster:resetsAt:schwelle"; Einträge vergangener Fenster fallen weg.
 export const LIMIT_THRESHOLDS = [80, 95];
@@ -53,7 +71,8 @@ export function sendAt(b: { at?: unknown; afterReset?: unknown }, u: Usage | nul
   return t;
 }
 
-// Abo der Agent-Art: Claude aus usage.json (Statuszeile), Codex aus seinen Sitzungsdateien; opencode hat keins
+// Abo der Agent-Art: Claude aus usage.json (Statuszeile), Codex aus seinen Sitzungsdateien; Antigravity und
+// opencode schreiben keine Grenzen mit
 export function usageFor(kind: string | undefined, src: { claude: () => Usage | null; codex: () => Usage | null }): Usage | null {
   if (kind === "codex") return src.codex();
   if (!kind || kind === "claude") return src.claude();

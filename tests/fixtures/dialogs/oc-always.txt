@@ -1,0 +1,15 @@
+
+
+
+     ▣  Build · Local model
+
+  ┃
+  ┃  △ Always allow
+  ┃
+  ┃  This will allow the following patterns until OpenCode is restarted
+  ┃
+  ┃  - /tmp/*
+  ┃
+  ┃
+  ┃   Confirm   Cancel                                                                     ⇆ select  enter confirm
+  ┃

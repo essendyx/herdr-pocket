@@ -4,7 +4,7 @@
 [![Release](https://img.shields.io/github/v/release/essendyx/herdr-pocket)](https://github.com/essendyx/herdr-pocket/releases/latest)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Your coding agents, in your pocket.** A self-hosted web app for [herdr](https://github.com/herdrdev/herdr) that lets you watch, steer and unblock Claude Code, Codex and opencode agents from your phone or desktop.
+**Your coding agents, in your pocket.** A self-hosted web app for [herdr](https://github.com/herdrdev/herdr) that lets you watch, steer and unblock Claude Code, Codex, Antigravity CLI and opencode agents from your phone or desktop.
 
 Coding agents stop whenever they need an approval or an answer. Once you leave the keyboard, nobody sees that, and the agent sits idle for hours. herdr-pocket shows every agent's state at a glance, notifies you when one is waiting, and lets you answer with a tap.
 
@@ -35,7 +35,7 @@ Coding agents stop whenever they need an approval or an answer. Once you leave t
 - **Unblock:** approve or deny tool calls, answer multiple-choice and free-text questions, and drive any terminal menu (`/model`, `/mcp`, ...) from the chat.
 - **Chat:** full transcript with tool calls, diffs and plans; send prompts, images and voice messages; slash command autocomplete; prompt queue.
 - **Review:** git changes with inline review comments, commit and push, pull requests with CI status, a file browser and editor, dev server preview.
-- **Agents:** start Claude Code, Codex or opencode in any project, in a separate git worktree when needed; idle agents sleep and resume on tap.
+- **Agents:** start Claude Code, Codex, Antigravity CLI or opencode in any project, in a separate git worktree when needed; idle agents sleep and resume on tap.
 - **Notifications:** web push when an agent waits or finishes (approve right from the notification), usage limit alerts, a briefing of what happened while you were away.
 - **More:** scheduled jobs, voice conversations about an agent's work, cost tracking at API prices, cross-session search, backup and restore.
 

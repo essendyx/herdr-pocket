@@ -2,7 +2,7 @@
 
 [← README](../README.md)
 
-Complete feature list. For a per-agent overview (Claude Code, Codex, opencode) see [funktionsmatrix.md](funktionsmatrix.md) (German).
+Complete feature list. For a per-agent overview (Claude Code, Codex, Antigravity CLI, opencode) see [funktionsmatrix.md](funktionsmatrix.md) (German).
 
 herdr-pocket is a small [Bun](https://bun.sh) server that talks to the herdr socket API on the same machine and serves a single-page app. Live updates go over a WebSocket.
 
@@ -12,8 +12,8 @@ herdr-pocket is a small [Bun](https://bun.sh) server that talks to the herdr soc
 - "Done" turns into "ready" once you open the chat, and this is stored on the server, so it counts on every device
 - Pin agents to the top with the pin on each card or from the agent menu (stored on the server, works for sleeping agents too)
 - Idle agents go to sleep to save RAM (each Claude process holds about 300 MB): after a configurable time without a message (default 12 hours, or never) Claude is ended and the agent stays in the list as a dashed, greyed out card in its usual place. Tapping it resumes the session with `claude --resume` and the same model, effort and mode, in its old space. Pinned, working and waiting agents are never touched; you can also put an agent to sleep by hand from its menu
-- Start new agents: Claude Code, Codex or a local model via opencode, in an existing or new project (each project gets its own herdr space in the background); pick model and effort for Claude and for Codex (Codex models come from its own model list)
-- Change mode, model and effort per Claude session, model and effort per Codex session; end agents (with undo), close shells or stop a whole project
+- Start new agents: Claude Code, Codex, Antigravity CLI (with your Google account) or a local model via opencode, in an existing or new project (each project gets its own herdr space in the background); pick model and effort for Claude and for Codex (Codex models come from its own model list), model and effort for Antigravity (list from `agy models`, refreshed every 6 hours)
+- Change mode, model and effort per Claude session, model and effort per Codex session, model and effort per Antigravity session; end agents (with undo), close shells or stop a whole project
 
 ## Approvals and questions
 - Allow or deny Claude Code permission prompts straight from the list
@@ -45,7 +45,7 @@ herdr-pocket is a small [Bun](https://bun.sh) server that talks to the herdr soc
 - Commit with your own message (all or selected files), discard changes of a single file, push; hooks of the repository only run for commit and push
 - Review like a pull request: tap any line of a diff to leave a comment, collect comments across files, then "Send review" hands them to the agent as one message with file and line numbers
 - Start a new agent in its own git worktree (`<project>-<branch>` next to the project), so parallel agents do not get in each other's way: by default when the project already has an agent; cleaned up automatically once everything is pushed
-- "Continue on the computer": the exact command to resume the session in a terminal (`claude --resume`, `codex resume`, `opencode --session`)
+- "Continue on the computer": the exact command to resume the session in a terminal (`claude --resume`, `codex resume`, `agy --conversation`, `opencode --session`)
 - Dev server preview: ports opened by a process inside an agent's project folder (Vite, Next, ...) show up as "Preview" on the card and in the chat and open inside the app under `/preview/<port>/`, behind the same login. With `HERDR_APP_PREVIEW_ORIGIN` (recommended) it runs on a host name of its own instead, so the previewed page cannot reach the app. Absolute paths and the HMR WebSocket of the dev server reach it through a cookie as long as the app does not know the path itself. Under the app's own address the preview only answers requests that come from the app itself or from the address bar, so another site cannot send you into it. Only local ports of processes in an agent folder, never Claude's own ports, the app or Chrome
 - Briefing at the top of the list: what happened since you last tapped "Read" (at most three days), per agent with messages, steps, files, commits and API cost. "Summarize" lets Haiku write two sentences per agent through `claude -p` on your subscription, without saving a session
 - Search across all transcripts, including ended and sleeping sessions (ripgrep, at least 3 characters): a hit opens the running chat, wakes a sleeping agent or resumes an ended session with `claude --resume` in its folder
@@ -56,18 +56,19 @@ herdr-pocket is a small [Bun](https://bun.sh) server that talks to the herdr soc
 - Web push notifications when an agent waits for you or is done, with quiet hours; allow or deny a permission prompt right from the notification, mute single agents, optional detail (the command waiting for approval, the start of the last answer)
 - Alerts when the 5-hour or weekly limit of Claude or Codex passes 80 and 95 percent, and "send later": a message that waits until that agent's limit resets or until a set time
 - Prompt templates (snippets) stored on the server, one tap to insert
-- MCP server `herdr` for the agents themselves (Claude, Codex, opencode): `notify_user` sends you a push, `list_agents` shows what the other agents do; set up by the installer
+- MCP server `herdr` for the agents themselves (Claude, Codex, Antigravity, opencode): `notify_user` sends you a push, `list_agents` shows what the other agents do; set up by the installer
 - *Settings > System status* checks herdr, the agent tools, disk space, https, sign-in, push, browser and updates and says what to fix
 - Activity log including your answers to approvals, exportable as JSON Lines
-- Settings for voice messages (any OpenAI-compatible transcription API: Groq, OpenAI, LiteLLM, ...) and for the browser integration (status of the Chrome container, DevTools port and MCP server, change the `@playwright/mcp` version, restart the container)
+- Settings for voice messages (any OpenAI-compatible transcription API: Groq, OpenAI, LiteLLM, ...) and for the browser integration (status of the Chrome container, DevTools port and MCP server, change the `@playwright/mcp` version, restart the container, close tabs unused for a set number of minutes: on by default after 30 minutes, the last tab and tabs on an address exception list always stay open)
 - Cost over time under Activity > Cost: what all sessions including subagents would have cost at API list prices for 7, 30 or 90 days, per day (tap a bar for that day's projects), per project, the most expensive sessions (open, wake or resume) and per model, compared with the period before
 - Badge on the app icon with the number of agents waiting for you, home-screen shortcuts "Waiting agents" and "New agent"
 - Activity timeline, swipe-back gesture, bottom sheets you can swipe away, dark and light theme
 
 ## Voice talk, scheduled jobs, sharing
 
+- **Status check:** While an agent works, the pulse button in its chat asks for a status report without interrupting it. The app reads the agent's history and the visible screen of its pane from outside and has a model write a report: current state and step, hangs or risks, progress, an estimated remaining time and a recommendation. By default it uses the model the agent runs on; the window lets you pick any other configured AI and model. The prompt is editable under *Settings > Agents > Status check*.
 - **Live talk:** The headset button in a Claude chat opens a voice conversation about that agent. The app listens and notices when you stop speaking. Your speech goes through the configured transcription service, and a persistent `claude -p` (stream-json, no tools, your subscription) answers with the agent's transcript as context. Each sentence is spoken as soon as it is complete, and you can interrupt by talking. If you ask for work, Claude hands a written task to the agent. The voice comes from an OpenAI-compatible `/audio/speech` endpoint when a key is set in the settings, otherwise from the browser.
-- **Jobs tab:** Cron-scheduled runs (`claude -p` or `codex exec`, see Settings, background AI) in a folder of your choice, without prompts. Results arrive by Telegram (bot token and chat id in the settings), push, or e-mail (sent by the app over SMTP, any provider: Gmail with an app password, Microsoft 365, your own relay). The last 20 runs are kept.
+- **Jobs tab:** Cron-scheduled runs (`claude -p`, `codex exec` or `agy --print`, see Settings, background AI) in a folder of your choice, without prompts. Results arrive by Telegram (bot token and chat id in the settings), push, or e-mail (sent by the app over SMTP, any provider: Gmail with an app password, Microsoft 365, your own relay). The last 20 runs are kept.
 - **Share target:** On Android, the installed app appears in the share menu. Shared text and files land in the chat input of the agent you pick.
 - **Cleanup:** Attachments and pasted images older than the configured period (default 30 days) are deleted hourly.
 
@@ -75,4 +76,5 @@ herdr-pocket is a small [Bun](https://bun.sh) server that talks to the herdr soc
 
 - **Language:** The interface is in English by default; German can be picked per device under *Settings > Language*. Push notifications, job e-mails and the background AI (talk, summaries, job results) follow the language last chosen. Chat content, terminal output and code are never translated.
 - **Own sign-in:** Without Cloudflare Access the app can protect itself: a password (argon2id), optionally a second step with an authenticator app (TOTP, QR code in the settings), or passkeys (fingerprint, face, device PIN) that sign you in without the password. Sessions last 30 days and can be ended on all devices. Forgot the password? `bun server/authcli.ts passwort` on the machine sets a new one, `zweiter-faktor-weg` removes the authenticator, `abmelden` ends all sessions.
+- **Accounts:** *Settings > Agents and AI > Accounts* shows who is signed in to Claude, Codex and GitHub and lets you switch or sign out without the setup wizard. Switching keeps the old account until the new sign-in is confirmed; GitHub then removes the old account from this server only, its token stays valid. Signing out of GitHub asks whether to sign out only on this server or also revoke the token on GitHub. Running agents pick up the new account after a restart.
 - **Export and import:** *Settings > Back up and move* downloads settings, jobs, pinned agents and tips as one file. Keys, passwords and the sign-in are only included if you ask for it, and then encrypted with a password of your choice (PBKDF2-SHA256 with 600,000 rounds, AES-256-GCM). Importing shows what will be replaced and restarts the app.

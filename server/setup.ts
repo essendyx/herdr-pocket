@@ -3,11 +3,12 @@ import { existsSync, readFileSync, writeFileSync, renameSync, chmodSync } from "
 import { join } from "path";
 import type { Account, AccountProvider } from "./accounts.ts";
 
-// Claude und Codex, wenn als Agent gewählt; GitHub, wenn die Funktion Pull Requests und CI an ist
+// Claude, Codex und Antigravity, wenn als Agent gewählt; GitHub, wenn die Funktion Pull Requests und CI an ist
 export function setupSteps(f: { kinds: string[]; gh?: boolean }): AccountProvider[] {
   const s: AccountProvider[] = [];
   if (f.kinds.includes("claude")) s.push("claude");
   if (f.kinds.includes("codex")) s.push("codex");
+  if (f.kinds.includes("agy")) s.push("agy");
   if (f.gh) s.push("gh");
   return s;
 }

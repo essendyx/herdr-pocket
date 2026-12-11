@@ -277,3 +277,15 @@ test("Claude: Nachrichten und Antworten tragen ihre Zeit", () => {
   expect(f.find(x => x.t === "user" && x.v === "Noch was").at).toBe(Date.parse("2026-12-04T10:00:09.000Z"));
   expect(f.find(x => x.t === "tool").at).toBeUndefined();
 });
+
+test("Verlauf: Arbeitsordner ist der letzte cwd aus Nachrichten (z. B. nach dem Wechsel in einen Worktree)", async () => {
+  const { parseTranscript } = await import("../server/transcript.ts");
+  const l = (o: any) => JSON.stringify(o);
+  const t = [
+    l({ type: "user", cwd: "/p", timestamp: "2026-12-07T10:00:00Z", message: { content: "hi" } }),
+    l({ type: "assistant", cwd: "/p/.claude/worktrees/x", timestamp: "2026-12-07T10:00:01Z", message: { content: [{ type: "text", text: "ok" }] } }),
+    l({ type: "system", cwd: "/anders" }),
+  ].join("\n");
+  expect(parseTranscript(t).workDir).toBe("/p/.claude/worktrees/x");
+  expect(parseTranscript("").workDir).toBe("");
+});

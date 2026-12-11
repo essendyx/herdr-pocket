@@ -71,11 +71,11 @@
     return { engine: e, model: m };
   }
   // Auswahlfeld über alle KIs, nach KI gruppiert; Wert "ki|modell". Nur, wenn es überhaupt etwas zu wählen gibt.
-  function engSelect(attr, id, cur, busy, label) {
+  function engSelect(attr, id, cur, busy, label, none) {
     if (!MC) { loadModels(); return ""; }
     const list = MC.engines.filter(c => c.models.length);
     if (list.reduce((n, c) => n + c.models.length, 0) < 2) return "";
-    return '<select class="optsel" ' + attr + (id ? ' id="' + id + '"' : "") + ' aria-label="' + esc(label) + '"' + (busy ? " disabled" : "") + '><option value=""' + (!cur || !cur.engine ? " selected" : "") + '>Standardmodell</option>' + list.map(c =>
+    return '<select class="optsel" ' + attr + (id ? ' id="' + id + '"' : "") + ' aria-label="' + esc(label) + '"' + (busy ? " disabled" : "") + '><option value=""' + (!cur || !cur.engine ? " selected" : "") + '>' + esc(none || "Standardmodell") + '</option>' + list.map(c =>
       '<optgroup label="' + esc(H.AI_NAME[c.engine] || c.name) + '">' + c.models.map(x => '<option value="' + esc(c.engine + "|" + x.id) + '"' + (c.engine === cur.engine && x.id === cur.model ? " selected" : "") + ' data-noi18n>' + esc(x.name) + (x.id === c.model && c.models.length > 1 ? " " + T("(Vorgabe)") : "") + '</option>').join("") + '</optgroup>').join("") + '</select>';
   }
   const splitPick = v => { const i = String(v).indexOf("|"); return { engine: v.slice(0, i), model: v.slice(i + 1) }; };
@@ -87,5 +87,5 @@
   }
   const optSelect = (id, busy) => engSelect("data-optmodel", id, optPick(), busy, "KI und Modell zum Verbessern");
   // Für die anderen Teile: Konstanten
-  Object.assign(H, { catOf, engModelName, mcHooks, optSelect, splitPick });
+  Object.assign(H, { catOf, engModelName, engSelect, mcHooks, optSelect, splitPick });
 })();

@@ -94,6 +94,12 @@
     return out + mdTables(s.slice(last).replace(/^\n/, ""));
   }
   const isDesk = () => matchMedia("(min-width: 960px)").matches;
+  // Neustart eines Agents (Modell, Effort, Neu starten): er fehlt kurz in der Liste. Solange bleibt sein Chat offen,
+  // statt auf einen anderen Agent zu springen. Endet, sobald er wieder da ist, spätestens nach einer Minute.
+  const neustart = {};
+  const halte = id => { neustart[id] = Date.now() + 60000; };
+  const haelt = id => !!id && neustart[id] > Date.now();
+  const losgelassen = id => { delete neustart[id]; };
   // iPhone/iPad-App vom Home-Bildschirm: dort liefert die Spracherkennung nichts, also kein Mikrofon-Knopf
   const IOS_APP = /iPhone|iPad|iPod/.test(navigator.userAgent) && (navigator.standalone === true || matchMedia("(display-mode: standalone)").matches);
   const store = {
@@ -139,10 +145,10 @@
   const countText = (a, sh) => (a ? PL(a, "{n} Agent", "{n} Agents") : T("keine Agents")) + (sh ? " · " + PL(sh, "{n} Shell", "{n} Shells") : "");
   const modelName = id => { if (!id) return "unbekannt"; const m = MODELS.find(x => id.includes(x.v)); return m ? m.n : id.replace(/^claude-/, ""); };
   const modelKey = id => { const m = MODELS.find(x => (id || "").includes(x.v)); return m ? m.v : "opus"; };
-  // Agent-Arten: Claude, Codex (ChatGPT-Abo), opencode mit lokalem Modell
-  const KIND_NAME = { claude: "Claude", codex: "Codex", opencode: "Lokale KI" };
+  // Agent-Arten: Claude, Codex (ChatGPT-Abo), Antigravity (Google-Konto), opencode mit lokalem Modell
+  const KIND_NAME = { claude: "Claude", codex: "Codex", agy: "Antigravity", opencode: "Lokale KI" };
   // Eingerichtete Bausteine vom Server (features.json oder Erkennung); ohne Angabe gilt alles als da (ältere Server)
-  const feat = () => S.features || { kinds: ["claude", "codex", "opencode"], localModel: "", telegram: true, mail: true, search: true, gh: true };
+  const feat = () => S.features || { kinds: ["claude", "codex", "agy", "opencode"], localModel: "", telegram: true, mail: true, search: true, gh: true };
   // Aufträge, Optimierer, Zusammenfassung und Gespräch laufen über "claude -p": ohne Claude ausgeblendet
   const hasClaude = () => feat().kinds.includes("claude");
   // Hintergrund-KI (Optimierer, Zusammenfassung, Gespräch): Claude, Codex oder eigene API; Aufträge nur Claude oder Codex
@@ -150,13 +156,14 @@
   const hasAi = () => !!aiProv();
   const hasJobs = () => (S.ai ? !!S.ai.jobs : hasClaude());
   const localName = () => "Lokale KI" + (feat().localModel ? " · " + feat().localModel : "");
-  const KIND_LONG = { codex: "Codex · ChatGPT-Abo", get opencode() { return localName(); } };
+  const KIND_LONG = { codex: "Codex · ChatGPT-Abo", agy: "Antigravity · Google-Konto", get opencode() { return localName(); } };
   const isClaude = a => !a.kind || a.kind === "claude";
-  // Chatverlauf gibt es für Claude und, sobald die Sitzung bekannt ist, für Codex und opencode
-  // Agents, die eine Sitzung fortsetzen können (claude --resume, codex resume, opencode --session)
-  const RESUMABLE = a => !!a && (isClaude(a) || a.kind === "codex" || a.kind === "opencode");
-  const kindName = a => (!a || isClaude(a) ? "Claude" : a.kind === "codex" ? "Codex" : a.kind === "opencode" ? "opencode" : "Der Agent");
-  const hasChat = a => !!a && (isClaude(a) || ((a.kind === "codex" || a.kind === "opencode") && !!a.sessionId));
+  // Chatverlauf gibt es für Claude und, sobald die Sitzung bekannt ist, für Codex, Antigravity und opencode
+  // Agents, die eine Sitzung fortsetzen können (claude --resume, codex resume, agy --conversation, opencode --session)
+  const ENGINE_KINDS = ["codex", "agy", "opencode"];
+  const RESUMABLE = a => !!a && (isClaude(a) || ENGINE_KINDS.includes(a.kind));
+  const kindName = a => (!a || isClaude(a) ? "Claude" : a.kind === "codex" ? "Codex" : a.kind === "agy" ? "Antigravity" : a.kind === "opencode" ? "opencode" : "Der Agent");
+  const hasChat = a => !!a && (isClaude(a) || (ENGINE_KINDS.includes(a.kind) && !!a.sessionId));
   // Agent arbeitet und hat in den letzten 3 Minuten den Browser bedient (Browser-MCP oder früher Claude in Chrome)
   const BROWSER_WINDOW = 3 * 60 * 1000;
   const usesBrowser = a => !!(a && a.status === "working" && a.browserAt && Date.now() - a.browserAt < BROWSER_WINDOW);
@@ -218,7 +225,7 @@
   // Nachricht im Eingabefeld von der Hintergrund-KI verbessern lassen: Modell je KI gemerkt, Rückgängig je Agent
   let optBusy = null, optUndo = null;
   let armed = null, armT, toastT, undoT, undoFn = null, pending = [], cfgAgent = null;
-  // Zuletzt gewählte Einstellungen beim neuen Agent: Claude (mode, model, effort) und je weiterer Engine (eng.codex, eng.opencode)
+  // Zuletzt gewählte Einstellungen beim neuen Agent: Claude (mode, model, effort) und je weiterer Engine (eng.codex, eng.agy, eng.opencode)
   const draft = Object.assign({ mode: "auto", model: "", effort: "high" }, store.get("newDraft", {}));
   draft.eng = Object.assign({}, draft.eng);
   if (draft.cxModel && !draft.eng.codex) draft.eng.codex = { model: draft.cxModel, effort: draft.cxEffort };
@@ -227,7 +234,7 @@
   // Damit "Standardmodell" (Einstellungen, KI-Standardmodelle) greift, diese Vorbelegung einmal leeren; danach bleibt jede Wahl.
   if (draft.v !== 2) { if (draft.model === "opus") draft.model = ""; draft.eng = {}; draft.v = 2; store.set("newDraft", draft); }
   // Für die anderen Teile: Konstanten
-  Object.assign(H, { $, aiProv, API, app, BACK, BROWSER_VERB, browserTool, CAPPED, CHEV, CLEARX, countText, draft, EFF,
+  Object.assign(H, { halte, haelt, losgelassen, $, aiProv, API, app, BACK, BROWSER_VERB, browserTool, CAPPED, CHEV, CLEARX, countText, draft, EFF,
     EFFORTS, esc, feat, feeds, GLOBE_SVG, hasAi, hasChat, hasJobs, home, IOS_APP, isClaude, isDesk, KEYMAP, KIND_LONG,
     CODEX_MODES, KIND_NAME, kindName, md, MODE, modelKey, modelName, MODELS, MODES, MUTE_SVG, PIN_SVG, PL, RANK, RESUMABLE, safeSvg,
     SEND, SHORT, ST, state, store, T, TERM_SVG, usesBrowser, webUrl });

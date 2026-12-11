@@ -10,7 +10,8 @@ export type TipInfo = { tag: string; line: string; explanation: string };
 // Der Stern vor dem Kennzeichen blinkt: im ausgeschalteten Moment stehen dort zwei Leerzeichen
 const HEAD = /^(?:✦ |  )([A-Z][\w' ]{0,30}?)\s+·\s+(.*\S)\s*$/;
 const OPTS = /^\s*\d+:\s+\S/;
-const RULE = /^\s*[─━]{10,}\s*$/;
+// Auch die obere Linie des Eingabefelds, rechts mit Sitzungsname
+const RULE = /^\s*[─━]{10,}(?:\s+\S.*)?$/;
 
 export function parseTip(screen: string): Tip | null {
   const lines = screen.split("\n");

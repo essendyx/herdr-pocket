@@ -1,5 +1,10 @@
 // Verbindung zum herdr-App-Server: fetch-Hilfen und WebSocket mit Neuverbindung.
 (function () {
+// Letzte Fehler der Seite (Skriptfehler, abgelehnte Promises, fehlgeschlagene Anfragen) für "Fehler in diesem Chat melden"
+const errors = [];
+const note = s => { errors.push(new Date().toISOString().slice(11, 19) + " " + String(s).slice(0, 1000)); if (errors.length > 50) errors.shift(); };
+window.addEventListener("error", e => note("Fehler: " + (e.message || "?") + (e.filename ? " (" + e.filename.replace(location.origin, "") + ":" + e.lineno + ":" + e.colno + ")" : "")));
+window.addEventListener("unhandledrejection", e => note("Unbehandelt: " + (e.reason && (e.reason.stack || e.reason.message) || e.reason)));
 class ApiError extends Error {
   constructor(status, message, data) { super(message); this.status = status; this.data = data || {}; }
 }
@@ -11,6 +16,7 @@ async function req(method, path, body, isForm) {
   try {
     res = await fetch(path, { method, headers, body: isForm ? body : body !== undefined ? JSON.stringify(body) : undefined, credentials: "same-origin", redirect: "manual" });
   } catch (_) {
+    note(method + " " + path + ": keine Verbindung");
     throw new ApiError(0, "Keine Verbindung zum Server");
   }
   // Cloudflare Access leitet nach Ablauf auf den Login um (redirect manual: opaqueredirect bzw. 3xx)
@@ -25,7 +31,7 @@ async function req(method, path, body, isForm) {
     throw new ApiError(res.status, "Server nicht erreichbar (" + res.status + ")");
   }
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, data.error || "Fehler " + res.status, data);
+  if (!res.ok) { note(method + " " + path + ": " + res.status + " " + (data.error || "")); throw new ApiError(res.status, data.error || "Fehler " + res.status, data); }
   return data;
 }
 
@@ -60,5 +66,5 @@ function connect(onMessage, onState) {
   });
   return { close() { stopped = true; clearTimeout(timer); ws && ws.close(); } };
 }
-  window.HerdrApi = { ApiError, get, post, put, del, upload, connect, authLost: () => location.reload() };
+  window.HerdrApi = { errors, ApiError, get, post, put, del, upload, connect, authLost: () => location.reload() };
 })();

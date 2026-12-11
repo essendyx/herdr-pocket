@@ -1,6 +1,7 @@
-// Verläufe von Codex und opencode im selben Format wie bei Claude Code (Feed, Plan, Kontext, Änderungen).
+// Verläufe von Codex, opencode und Antigravity im selben Format wie bei Claude Code (Feed, Plan, Kontext, Änderungen).
 // Codex: JSONL unter $CODEX_HOME/sessions/JJJJ/MM/TT/rollout-<zeit>-<sitzung>.jsonl
 // opencode: SQLite ~/.local/share/opencode/opencode.db (Tabellen session, message, part, todo)
+// Antigravity: JSONL unter ~/.gemini/antigravity-cli/brain/<unterhaltung> (Einzelheiten in agy.ts)
 // Die Sitzungskennung meldet die herdr-Integration des jeweiligen Agents (agent_session).
 import { Database } from "bun:sqlite";
 import { homedir } from "os";
@@ -10,12 +11,13 @@ import { splitAnswers, stamp, readTail, slimLine, MAX_READ, type FeedItem, type 
 import { snippet, type SessionHits } from "./search.ts";
 import type { Usage, Window } from "./usage.ts";
 import { runCmd } from "./proc.ts";
+import { readAgy, agyMtime, agySessionExists } from "./agy.ts";
 
 const MAX_DIFF_LINES = 300;
 const MAX_FEED = 600;
 
 function blank(): SessionInfo {
-  return { last: 0, pending: [], feed: [], plan: [], subs: 0, ctx: 0, model: null, effort: null, cfgAt: 0, mode: null, changes: [], browserAt: 0, openTool: null, dropped: null };
+  return { last: 0, pending: [], feed: [], plan: [], subs: 0, ctx: 0, model: null, effort: null, cfgAt: 0, mode: null, changes: [], browserAt: 0, openTool: null, dropped: null, workDir: "" };
 }
 const oneLine = (s: unknown, n = 120) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 
@@ -39,6 +41,14 @@ const planOf = (steps: { text: string; status: string }[]): PlanStep[] =>
   steps.filter(s => s.text).map(s => [oneLine(s.text, 200), PLAN_STATE[String(s.status).toLowerCase().replace(/[\s-]/g, "_")] || "todo"]);
 
 // ---------- Codex ----------
+// Neue Sitzung ohne erste Nachricht: Codex legt die Verlaufsdatei erst mit der ersten Nachricht an, bis dahin zeigt
+// das Terminal nur Begrüßung und Logo. Das ist ein leerer Chat, kein Bildschirm zum Abbilden.
+// Erkennung: Begrüßung da, höchstens eine Eingabezeile ("› …", der Platzhalter) und keine Ausgabe ("• …").
+export function codexFreshScreen(text: string): boolean {
+  if (!/OpenAI Codex \(v/.test(text)) return false;
+  const lines = text.split("\n");
+  return lines.filter(l => /^\s*› /.test(l)).length <= 1 && !lines.some(l => /^\s*• /.test(l));
+}
 export const codexHome = () => process.env.CODEX_HOME || join(homedir(), ".codex");
 const codexPaths = new Map<string, string>();
 // Sitzungen ohne Datei (noch nicht angelegt, anderes CODEX_HOME): einige Sekunden nicht erneut rekursiv suchen
@@ -201,11 +211,16 @@ export function codexMtime(sessionId: string): number {
 
 // ---------- opencode ----------
 export const opencodeDb = () => join(process.env.XDG_DATA_HOME || join(homedir(), ".local", "share"), "opencode", "opencode.db");
-let ocDb: Database | null = null, ocPath = "";
+// Offen gehalten, aber nur solange die Datei dieselbe ist: Wird opencode.db gelöscht und neu angelegt (opencode neu
+// eingerichtet, Ordner aufgeräumt), läse ein alter Griff ewig die gelöschte Datei, neue Sitzungen kämen nie an.
+let ocDb: Database | null = null, ocPath = "", ocIno = -1;
 function db(path = opencodeDb()): Database | null {
-  if (ocDb && ocPath === path) return ocDb;
-  try { statSync(path); } catch { return null; }
-  try { ocDb = new Database(path, { readonly: true }); ocPath = path; return ocDb; } catch { return null; }
+  let ino: number;
+  try { ino = statSync(path).ino; } catch { return null; }
+  if (ocDb && ocPath === path && ocIno === ino) return ocDb;
+  try { ocDb?.close(); } catch {}
+  ocDb = null;
+  try { ocDb = new Database(path, { readonly: true }); ocPath = path; ocIno = ino; return ocDb; } catch { return null; }
 }
 const J = (s: string) => { try { return JSON.parse(s); } catch { return {}; } };
 const TOOL_NAME: Record<string, string> = { bash: "Bash", read: "Read", edit: "Edit", write: "Write", patch: "Edit", multiedit: "Edit", glob: "Glob", grep: "Grep", list: "List", webfetch: "WebFetch", websearch: "WebSearch", todowrite: "TodoWrite", task: "Task" };
@@ -271,11 +286,13 @@ export function readOpencode(sessionId: string, cwd = "", path?: string): Sessio
 export async function readAgentLog(kind: string, sessionId: string, cwd: string): Promise<SessionInfo | null> {
   if (kind === "codex") return readCodex(sessionId, cwd);
   if (kind === "opencode") return readOpencode(sessionId, cwd);
+  if (kind === "agy") return readAgy(sessionId, cwd);
   return null;
 }
 export function agentLogMtime(kind: string, sessionId: string): number {
   if (kind === "codex") return codexMtime(sessionId);
   if (kind === "opencode") return opencodeMtime(sessionId);
+  if (kind === "agy") return agyMtime(sessionId);
   return 0;
 }
 
@@ -340,6 +357,7 @@ export function searchOpencode(q: string, path?: string): SessionHits[] {
 export function agentSessionExists(kind: string, sessionId: string, path?: string): boolean {
   if (kind === "codex") return !!codexPath(sessionId);
   if (kind === "opencode") { const d = db(path); try { return !!d?.query("select 1 from session where id = ?").get(sessionId); } catch { return false; } }
+  if (kind === "agy") return agySessionExists(sessionId);
   return false;
 }
 
@@ -349,7 +367,7 @@ export function agentSessionExists(kind: string, sessionId: string, path?: strin
 // Ersatz: Codex-Prozess des Fensters über HERDR_PANE_ID in /proc finden, dann die neueste Verlaufsdatei im selben Ordner,
 // die nach dem Start dieses Prozesses begonnen hat. Sitzungen anderer Fenster werden übersprungen.
 
-export type ProcInfo = { pid: number; pane: string; start: number };
+export type ProcInfo = { pid: number; pane: string; start: number; args?: string[] };
 let bootMs = 0;
 function procStart(pid: number): number {
   try {
@@ -369,7 +387,7 @@ export function codexProcs(): ProcInfo[] {
       const cmd = readFileSync("/proc/" + p + "/cmdline", "utf8").split("\0");
       if (!cmd[0] || !/(^|\/)codex$/.test(cmd[0]) || cmd.includes("app-server")) continue;
       const pane = readFileSync("/proc/" + p + "/environ", "utf8").split("\0").find(e => e.startsWith("HERDR_PANE_ID="))?.slice(14);
-      if (pane) out.push({ pid: Number(p), pane, start: procStart(Number(p)) });
+      if (pane) out.push({ pid: Number(p), pane, start: procStart(Number(p)), args: cmd.slice(1).filter(Boolean) });
     } catch {}
   }
   return out;
@@ -437,6 +455,20 @@ export function codexSessionFits(sid: string, cwd: string | (string | undefined)
   const dirs = (Array.isArray(cwd) ? cwd : [cwd]).filter(Boolean);
   return !h.exec && (!dirs.length || dirs.includes(h.cwd));
 }
+// Fortgesetzte Sitzung ("codex resume [Optionen] <sitzung>"): Codex schreibt in die alte Verlaufsdatei weiter, die vor dem
+// Prozessstart beginnt und darum beim Raten nach neuen Dateien nie gefunden wird. Erst die Sitzung aus der Befehlszeile,
+// sonst (Auswahl, "--last", Name statt ID) der Fenstertitel über session_index.jsonl, wenn er genau eine passende Sitzung nennt.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export function resumedCodexSession(args: string[], cwd: string, taken: Set<string>, home = codexHome(), title = ""): string | null {
+  const at = args.indexOf("resume");
+  if (at < 0) return null;
+  const sid = args.slice(at + 1).find(x => UUID.test(x));
+  if (sid && !taken.has(sid) && codexSessionFits(sid, cwd, home)) return sid;
+  const name = title.split(" | ")[0].trim();
+  if (!name) return null;
+  const hit = [...codexThreadNames(home)].filter(([id, n]) => n === name && !taken.has(id) && codexPath(id, home) && codexSessionFits(id, cwd, home)).map(([id]) => id);
+  return hit.length === 1 ? hit[0] : null;
+}
 // Für den Poller: höchstens alle 5 s je Fenster nachsehen
 const guessAt = new Map<string, { at: number; sid: string | null }>();
 export function codexSessionFallback(a: { id: string; kind: string; cwd: string; title?: string }, all: { id: string; sessionId: string | null }[], now = Date.now()): string | null {
@@ -445,26 +477,25 @@ export function codexSessionFallback(a: { id: string; kind: string; cwd: string;
   if (c && now - c.at < 5000) return c.sid;
   const p = codexProcs().find(x => x.pane === a.id);
   const taken = new Set(all.filter(x => x.id !== a.id && x.sessionId).map(x => x.sessionId!));
-  const sid = p ? guessCodexSession(p.start, a.cwd, taken, codexHome(), now, a.title || "") : null;
+  const sid = p ? (resumedCodexSession(p.args || [], a.cwd, taken, codexHome(), a.title || "") ?? guessCodexSession(p.start, a.cwd, taken, codexHome(), now, a.title || "")) : null;
   guessAt.set(a.id, { at: now, sid });
   return sid;
 }
 
 // ---------- Codex-Abo (5 Stunden, Woche) ----------
 // Codex schreibt die Grenzen des ChatGPT-Abos in jede Verlaufsdatei (token_count.rate_limits). Die neueste Angabe zählt.
-let cxUsage: { file: string; mtime: number; u: Usage | null } | null = null;
-function newestRollout(home: string, now: number): string | null {
-  let best: { f: string; t: number } | null = null;
-  for (const d of [now, now - 86400_000, now - 2 * 86400_000]) {
-    const x = new Date(d), dir = join(home, "sessions", String(x.getFullYear()), String(x.getMonth() + 1).padStart(2, "0"), String(x.getDate()).padStart(2, "0"));
+// Codex-Verläufe der letzten Tage, neueste zuerst
+function recentRollouts(home: string, now: number, days = 7): { f: string; t: number }[] {
+  const out: { f: string; t: number }[] = [];
+  for (let k = 0; k < days; k++) {
+    const x = new Date(now - k * 86400_000), dir = join(home, "sessions", String(x.getFullYear()), String(x.getMonth() + 1).padStart(2, "0"), String(x.getDate()).padStart(2, "0"));
     let files: string[] = []; try { files = readdirSync(dir); } catch { continue; }
     for (const f of files) {
       if (!f.endsWith(".jsonl")) continue;
-      try { const t = statSync(join(dir, f)).mtimeMs; if (!best || t > best.t) best = { f: join(dir, f), t }; } catch {}
+      try { out.push({ f: join(dir, f), t: statSync(join(dir, f)).mtimeMs }); } catch {}
     }
-    if (best) break;
   }
-  return best?.f ?? null;
+  return out.sort((x, y) => y.t - x.t);
 }
 export function parseCodexLimits(text: string, nowSec = Date.now() / 1000): Usage | null {
   const lines = text.split("\n");
@@ -492,17 +523,26 @@ export function parseCodexLimits(text: string, nowSec = Date.now() / 1000): Usag
   }
   return null;
 }
-export function codexUsage(home = codexHome(), now = Date.now()): Usage | null {
-  const f = newestRollout(home, now);
-  if (!f) return null;
-  let mtime = 0; try { mtime = statSync(f).mtimeMs; } catch { return null; }
-  if (cxUsage && cxUsage.file === f && cxUsage.mtime === mtime) return cxUsage.u;
-  let u: Usage | null = null;
-  try {
-    const st = statSync(f), size = Math.min(st.size, 512 * 1024);
-    const fd = openSync(f, "r"); const buf = Buffer.alloc(size); readSync(fd, buf, 0, size, st.size - size); closeSync(fd);
-    u = parseCodexLimits(buf.toString("utf8"), now / 1000);
-  } catch {}
-  cxUsage = { file: f, mtime, u };
-  return u;
+// Abo-Stand: aus dem jüngsten Verlauf, der ihn enthält. Eine frische Sitzung ohne Antwort (oder ein Auftrag) hat noch
+// keine rate_limits, dann zählt die davor. Gelesen werden höchstens 20 Dateien, je Datei und Stand zwischengespeichert.
+const cxUsage = new Map<string, { mtime: number; u: Usage | null }>();
+// skip: Verläufe, die nicht zählen (Sitzungen, die noch mit einem vorherigen Konto laufen, siehe accountswitch.ts)
+export function codexUsage(home = codexHome(), now = Date.now(), skip?: Set<string>): Usage | null {
+  const files = recentRollouts(home, now).slice(0, 20).filter(x => !skip?.has(x.f));
+  for (const k of cxUsage.keys()) if (!files.some(x => x.f === k)) cxUsage.delete(k);
+  for (const { f, t } of files) {
+    let c = cxUsage.get(f);
+    if (!c || c.mtime !== t) {
+      let u: Usage | null = null;
+      try {
+        const st = statSync(f), size = Math.min(st.size, 512 * 1024);
+        const fd = openSync(f, "r"); const buf = Buffer.alloc(size); readSync(fd, buf, 0, size, st.size - size); closeSync(fd);
+        u = parseCodexLimits(buf.toString("utf8"), now / 1000);
+      } catch {}
+      c = { mtime: t, u };
+      cxUsage.set(f, c);
+    }
+    if (c.u) return c.u;
+  }
+  return null;
 }

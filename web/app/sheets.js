@@ -3,7 +3,7 @@
 (function () {
   const H = window.HerdrApp;
   const { $, API, app, areaPick, byId, cfgFields, closePreview, draft, esc, feat, focusSel, kindChips, kindHint,
-    loadModels, mcHooks, pickFields, projDir, projName, renderMain, sleepers, state, T, toast, webUrl } = H;
+    loadModels, mcHooks, pickFields, projDir, projName, renderMain, sleepers, state, T, toast } = H;
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ banner, confirmSheet, get newKind() { return newKind; }, set newKind(v) { newKind = v; }, openModal,
     openSheet, get projects() { return projects; }, set projects(v) { projects = v; },
@@ -37,6 +37,7 @@
       '<div class="field"><label>Agent</label><div class="chips" id="kindChips">' + kindChips(initialKind) + '</div><div class="hint" id="kindHint">' + esc(kindHint(initialKind)) + '</div></div>' +
       '<div id="draftCfg" style="display:grid;gap:14px"' + (initialKind === "claude" ? "" : " hidden") + '>' + cfgFields(draft, "new-") + '</div>' +
       '<div id="engCfg" style="display:grid;gap:14px"' + (initialKind === "claude" ? " hidden" : "") + '>' + (initialKind === "claude" ? "" : pickFields("new", initialKind, draft.eng[initialKind])) + '</div>' +
+      '<div class="field" id="nameBox"' + (initialKind === "claude" || initialKind === "codex" ? "" : " hidden") + '><label for="nn">Name (optional)</label><input id="nn" maxlength="80" autocomplete="off" placeholder="Wie die Unterhaltung heißen soll"><div class="hint">Steht in der Liste und im Fenstertitel. Ohne Namen benennt der Agent die Unterhaltung selbst.</div></div>' +
       '<div class="field" id="firstMsg"><label for="nt">Erste Nachricht (optional)</label><textarea id="nt" rows="3" placeholder="Was soll der Agent tun?"></textarea></div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-start style="flex:1">Starten</button><button type="button" class="btn" data-close-btn>Abbrechen</button></div></div></div>';
     newKind = initialKind;
@@ -151,39 +152,85 @@
   sheetObserver.observe($("#sheetHost"), { childList: true });
   $("#sheetHost")._observer = sheetObserver;
 
-  // Fehler melden oder Idee vorschlagen: Formular, dann Vorschau des geschwärzten Texts, dann senden (gh) oder GitHub-Seite öffnen
-  const newReport = kind => ({ kind, title: "", text: "", diag: kind !== "idea", prev: null, busy: false });
+  // Fehler melden oder Idee vorschlagen: Formular, dann Vorschau des geschwärzten Texts mit der Prüfung der Inbox
+  // (pruefung.js), dann senden. Der Server reicht über den Einreichungsdienst ein, zurück kommt nur eine Nummer.
+  // kontakt: freiwillig, nur für diese Meldung, wird nirgends gespeichert und nicht vorausgefüllt.
+  const newReport = kind => ({ kind, title: "", text: "", kontakt: "", diag: kind !== "idea", prev: null, busy: false, tries: 0, status: "", done: "" });
   let report = newReport("bug");
+  const reportOpen = () => !!$("#sheetHost .report");
+  const rpChk = H.pruefung(() => !!(report.prev && !report.done && reportOpen()), () => paintRpSend());
+  const rpOn = () => !!(report.prev && report.prev.via === "inbox" && H.inboxOrigin());
+  const rpOff = () => report.busy || !rpChk.token;
+  const rpLabel = () => report.busy ? "Sende …" : report.tries ? "Erneut senden" : report.kind === "idea" ? "Jetzt vorschlagen" : "Jetzt melden";
   function reportHTML() {
     const r = report, p = r.prev, idea = r.kind === "idea";
     const head = idea ? "Idee vorschlagen" : "Fehler melden";
-    return '<div class="sheet-wrap" data-close><div class="sheet gutter report" role="dialog" aria-label="' + head + '"><div class="grab"></div><h2>' + head + '</h2>' +
-      (p ? '<div class="hint">' + (p.via === "gh" ? "Wird mit deinem GitHub-Konto als Issue in " + esc(p.repo) + " angelegt." : "Öffnet GitHub mit dieser Meldung, dort nur noch auf „Create“ tippen (" + esc(p.why || "") + ").") + ' Öffentlich sichtbar.</div>' +
-          '<div class="field"><label>Titel</label><div class="rp-title">' + esc(p.title) + '</div></div>' +
-          '<div class="field"><label>Text, wie er gesendet wird</label><pre class="rp-body">' + esc(p.body) + '</pre></div>' +
-          '<div class="stack"><button type="button" class="btn primary" data-report-send' + (r.busy ? " disabled" : "") + '>' + (r.busy ? "Sende …" : p.via === "gh" ? (idea ? "Jetzt vorschlagen" : "Jetzt melden") : "Auf GitHub öffnen") + '</button>' +
-          '<button type="button" class="btn" data-report-edit>Zurück und ändern</button></div>'
-        : '<div class="field"><label for="rpTitle">Titel</label><input id="rpTitle" maxlength="200" placeholder="' + (idea ? "Kurz: was soll die App können?" : "Kurz: was geht nicht?") + '" value="' + esc(r.title) + '"></div>' +
-          '<div class="field"><label for="rpText">' + (idea ? "Was wünschst du dir?" : "Was ist passiert?") + '</label><textarea id="rpText" rows="6" placeholder="' + (idea ? "Was möchtest du tun können, und wofür brauchst du es?" : "Was hast du gemacht, was hast du erwartet, was kam stattdessen?") + '">' + esc(r.text) + '</textarea></div>' +
-          '<label class="rp-diag"><input type="checkbox" id="rpDiag"' + (r.diag ? " checked" : "") + '> Diagnosedaten anhängen (App-Stand, System, Versionen, eingeschaltete Funktionen, letzte Serverfehler)</label>' +
-          '<div class="stack"><button type="button" class="btn primary" data-report-preview' + (r.busy ? " disabled" : "") + '>' + (r.busy ? "Bereite vor …" : "Vorschau") + '</button></div>') +
-      '</div></div>';
+    const wrap = inner => '<div class="sheet-wrap" data-close><div class="sheet gutter report" role="dialog" aria-label="' + head + '"><div class="grab"></div><h2>' + head + '</h2>' + inner + '</div></div>';
+    if (r.done) return wrap('<div class="hint">' + esc(T(idea ? "Danke! Deine Idee ist unter der Nummer {nummer} eingegangen." : "Danke! Deine Meldung ist unter der Nummer {nummer} eingegangen.", { nummer: r.done })) + '</div>' +
+      '<div class="stack"><button type="button" class="btn" data-close-btn>Schließen</button></div>');
+    if (p) {
+      const on = rpOn();
+      return wrap('<div class="hint">' + (on ? "Geht über den Einreichungsdienst an ein privates Repo, zurück kommt nur eine Nummer." : "Einreichen ist abgeschaltet. Den Text kannst du von hier kopieren.") + ' Schlüssel, Adressen und Namen sind geschwärzt.</div>' +
+        '<div class="field"><label>Titel</label><div class="rp-title" data-noi18n>' + esc(p.title) + '</div></div>' +
+        '<div class="field"><label>Text, wie er gesendet wird</label><pre class="rp-body" data-noi18n>' + esc(p.text) + '</pre></div>' +
+        (p.diag ? '<div class="field"><label>Diagnose</label><pre class="rp-body rp-diagbody" data-noi18n>' + esc(p.diag) + '</pre></div>' : "") +
+        (p.kontakt ? '<div class="field"><label>Kontakt für Rückfragen</label><div class="rp-title" data-noi18n>' + esc(p.kontakt) + '</div></div>' : "") +
+        (on ? H.pruefungHTML("rpCheck") : "") +
+        '<div class="hint cr-status" role="status">' + esc(r.status) + '</div>' +
+        '<div class="stack">' + (on ? '<button type="button" class="btn primary" data-report-send' + (rpOff() ? " disabled" : "") + '>' + rpLabel() + '</button>' : "") +
+        '<button type="button" class="btn" data-report-edit' + (r.busy ? " disabled" : "") + '>Zurück und ändern</button></div>');
+    }
+    return wrap('<div class="field"><label for="rpTitle">Titel</label><input id="rpTitle" maxlength="200" placeholder="' + (idea ? "Kurz: was soll die App können?" : "Kurz: was geht nicht?") + '" value="' + esc(r.title) + '"></div>' +
+      '<div class="field"><label for="rpText">' + (idea ? "Was wünschst du dir?" : "Was ist passiert?") + '</label><textarea id="rpText" rows="6" placeholder="' + (idea ? "Was möchtest du tun können, und wofür brauchst du es?" : "Was hast du gemacht, was hast du erwartet, was kam stattdessen?") + '">' + esc(r.text) + '</textarea></div>' +
+      '<div class="field"><label for="rpKontakt">Kontakt für Rückfragen (optional)</label><input id="rpKontakt" maxlength="200" autocomplete="off" value="' + esc(r.kontakt) + '">' +
+        '<div class="hint">Nur wenn du eine Antwort möchtest. Geht mit dieser Meldung mit und wird in der App nicht gespeichert.</div></div>' +
+      '<label class="rp-diag"><input type="checkbox" id="rpDiag"' + (r.diag ? " checked" : "") + '> Diagnosedaten anhängen (App-Stand, System, Versionen, eingeschaltete Funktionen, letzte Serverfehler)</label>' +
+      '<div class="stack"><button type="button" class="btn primary" data-report-preview' + (r.busy ? " disabled" : "") + '>' + (r.busy ? "Bereite vor …" : "Vorschau") + '</button></div>');
   }
-  const paintReport = () => { $("#sheetHost").innerHTML = reportHTML(); };
-  function readReport() { const t = $("#rpTitle"), x = $("#rpText"), d = $("#rpDiag"); if (t) report.title = t.value; if (x) report.text = x.value; if (d) report.diag = d.checked; }
+  const paintReport = () => { $("#sheetHost").innerHTML = reportHTML(); rpChk.neu($("#rpCheck")); };
+  // Knopf und Statuszeile der Vorschau, ohne das iframe anzufassen (neu einhängen hieße neu laden)
+  function paintRpSend() {
+    const b = $("#sheetHost [data-report-send]"), e = $("#sheetHost [data-report-edit]"), st = $("#sheetHost .report .cr-status");
+    if (b) { b.disabled = rpOff(); b.textContent = T(rpLabel()); }
+    if (e) e.disabled = report.busy;
+    if (st) st.textContent = report.status;
+  }
+  function readReport() {
+    const t = $("#rpTitle"), x = $("#rpText"), k = $("#rpKontakt"), d = $("#rpDiag");
+    if (t) report.title = t.value; if (x) report.text = x.value; if (k) report.kontakt = k.value; if (d) report.diag = d.checked;
+  }
   async function reportStep(send) {
-    readReport(); report.busy = true; paintReport();
+    if (send) return reportSend();
+    readReport(); if (report.busy) return;
+    const me = report, idea = report.kind === "idea", kontakt = report.kontakt.trim();
+    report.busy = true; paintReport();
     try {
-      const idea = report.kind === "idea";
-      // Absenden schickt genau den Text der Vorschau mit dem Siegel des Servers, nichts wird neu erzeugt
-      const pv = report.prev;
-      const r = send && pv ? await API.post("/api/report", { title: pv.title, body: pv.body, sig: pv.sig, ...(idea ? { kind: "idea" } : {}) })
-        : await API.post("/api/report/preview", { title: report.title, text: report.text, diag: report.diag, ...(idea ? { kind: "idea" } : {}) });
-      if (send && r.created) { report = newReport(report.kind); closeSheet(); toast((idea ? "Vorgeschlagen, danke: " : "Gemeldet, danke: ") + r.url); return; }
-      if (send && webUrl(r.url)) { window.open(webUrl(r.url), "_blank", "noopener"); report = newReport(report.kind); closeSheet(); return; }
-      report.prev = r;
+      const r = await API.post("/api/report/preview", { title: report.title, text: report.text, diag: report.diag, ...(kontakt ? { kontakt } : {}), ...(idea ? { kind: "idea" } : {}) });
+      if (report === me) { report.prev = r; report.tries = 0; report.status = ""; }
     } catch (e) { toast(e.message); }
-    report.busy = false; paintReport();
+    if (report === me) { report.busy = false; if (reportOpen()) paintReport(); }
+  }
+  // Absenden schickt genau den Text der Vorschau mit dem Siegel des Servers, dazu das Token der Prüfung. Nach jedem
+  // Versuch eine neue Prüfung (ein Token gilt nur einmal); die Vorschau bleibt, "Erneut senden" braucht keine neue.
+  async function reportSend() {
+    const p = report.prev;
+    if (!p || !rpOn() || rpOff()) return;
+    const me = report;
+    report.busy = true; report.status = ""; paintRpSend();
+    try {
+      const r = await API.post("/api/report", { kind: p.kind, title: p.title, text: p.text, ...(p.diag ? { diag: p.diag } : {}), ...(p.kontakt ? { kontakt: p.kontakt } : {}), sig: p.sig, turnstile: rpChk.token });
+      if (report !== me) return;
+      report.busy = false; report.tries++;
+      if (r.nummer) { report.done = r.nummer; if (reportOpen()) paintReport(); return; }
+      report.status = H.sendeFehler(r, T("Nicht gesendet."));
+    } catch (e) {
+      if (report !== me) return;
+      report.busy = false;
+      // Vorschau passt nicht mehr (Neustart des Servers): zurück zum Formular, dort neu laden
+      if (e.status === 409) { toast(e.message); report.prev = null; report.tries = 0; report.status = ""; if (reportOpen()) paintReport(); return; }
+      report.tries++; report.status = e.message;
+    }
+    if (reportOpen()) { rpChk.neu($("#rpCheck")); paintRpSend(); }
   }
   function showUndo(text, fn) {
     $("#undoText").textContent = text; H.undoFn = fn; $("#undo").hidden = false;

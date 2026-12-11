@@ -1,0 +1,30 @@
+
+  >_ OpenAI Codex (v0.174.0)
+     ~/src/s/…/scratchpad/codexprobe
+
+• Model changed to gpt-6.2-sol medium for Plan
+mode.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+──────────────────────────────────────────────────
+› Ask Codex to do anything
+──────────────────────────────────────────────────
+  GPT-6.2-Sol medium · ~/src/
+  x
+  ← for agents               Plan mode · ⚠ 1 · f2

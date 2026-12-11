@@ -20,7 +20,7 @@ Zeichen: ✓ geht, ◐ teilweise, ✗ geht nicht, n/a ergibt keinen Sinn.
 | Modell und Effort beim Start wählen | ✓ | ✓ | ✗ | Claude: feste Liste; Codex: Liste aus `~/.codex/models_cache.json` (pflegt Codex selbst), Vorgabe aus `~/.codex/config.toml`, Start mit `codex -m … -c model_reasoning_effort=…` |
 | Modell und Effort im laufenden Agent wechseln | ✓ | ✓ | ✗ | beenden und Sitzung mit den neuen Werten fortsetzen (`claude --resume … --model … --effort …`, `codex resume … -m … -c model_reasoning_effort=…`); gilt nur für diesen Agent, die Vorgabe bleibt |
 | Modus wechseln | ✓ | ◐ | ✗ | Claude: vier Modi per Shift+Tab, erkannt an der Fußzeile; Codex: Standard und Plan per Shift+Tab, erkannt an „Plan mode“ rechts in der Fußzeile. Codex nimmt im Plan-Modus einen eigenen Effort (`plan_mode_reasoning_effort`, Vorgabe medium) |
-| Umbenennen | ✓ | ✓ | ✗ | `/rename <name>`, beide setzen den Namen als Fenstertitel (Codex: „Name \| Ordner“) |
+| Umbenennen | ✓ | ✓ | ✗ | `/rename <name>`, im Agent-Menü oder gleich beim Start (Feld „Name“ im Dialog Neuer Agent, geht vor der ersten Nachricht raus); beide setzen den Namen als Fenstertitel (Codex: „Name \| Ordner“) |
 | Neu starten, Schlafen legen, Aufwecken | ✓ | ✓ | ✓ | `claude --resume`, `codex resume`, `opencode --session`; Codex braucht die Sitzung vom herdr-Hook (Hook-Vertrauen); Claude und Codex behalten Modell und Effort |
 | Slash-Befehle vervollständigen | ✓ | ✓ | ✓ | Claude: eingebaut plus `~/.claude`, Projekt, Plugins; Codex und opencode: feste, im Programm geprüfte Liste |
 | Kosten, Token, Abo-Anzeige | ✓ | ✗ | ✗ | bewusst nur Claude: Codex läuft übers ChatGPT-Abo, opencode oft mit lokaler KI, Listenpreise wären irreführend |
@@ -32,10 +32,30 @@ Zeichen: ✓ geht, ◐ teilweise, ✗ geht nicht, n/a ergibt keinen Sinn.
 | E-Mail aus Aufträgen | ✓ | ✓ | ✓ | die App schickt per SMTP, egal welche KI den Auftrag ausführt |
 | Tipps („Wusste ich schon“, „Im Chat besprechen“) | ✓ | ✓ | ✓ | Claude: Plugin `cc-plugin-you-should-know@builtin`; Codex und opencode: eigener Katalog `install/tips/*.json`, gemerkt in `tips.json` |
 | Zitieren einer älteren Antwort | ✓ | ✓ | ✓ | Chatverlauf |
-| Fehler melden, Idee vorschlagen | ✓ | ✓ | ✓ | `gh issue create` mit Label `bug` bzw. `enhancement` (ohne Rechte dafür ohne Label), sonst vorausgefüllte GitHub-Seite |
+| Fehler melden, Idee vorschlagen | ✓ | ✓ | ✓ | über den Einreichungsdienst (`HERDR_APP_INBOX_URL`, Art `meldung` bzw. `idee`) an ein privates Repo, mit Prüfung (Turnstile), zurück kommt nur eine Nummer |
 | Git-Tab, Vorschau, Anhänge, Push, Telegram, Sprache | ✓ | ✓ | ✓ | unabhängig vom Agent |
+| Tab CI (GitHub Actions) | ✓ | ✓ | ✓ | alle Läufe des Repositorys oder nur des Branches, Filter fehlgeschlagen und läuft, Lauf mit Jobs und Fehlerzeilen, fehlgeschlagene neu starten; braucht die GitHub-Verbindung |
 
-**Stand nach Stufe 1 und 2 (Chat):** Chat, Antwortknöpfe, Zitieren, Vorlesen, Browser und Tipps gehen mit allen drei Agents. Seit Stufe 2 auch Freigaben, Neustart, Schlafen, Suche und Slash-Befehle. Seit Stufe 3 laufen Gespräch, Optimierer, Zusammenfassung und Aufträge über eine wählbare Hintergrund-KI (Einstellungen, Hintergrund-KI). Nur noch an Claude gebunden: die vier Claude-Modi und die Kostenübersicht; Codex kennt nur Standard und Plan.
+**Stand nach Stufe 1 und 2 (Chat):** Chat, Antwortknöpfe, Zitieren, Vorlesen, Browser und Tipps gehen mit allen vier Agents. Seit Stufe 2 auch Freigaben, Neustart, Schlafen, Suche und Slash-Befehle. Seit Stufe 3 laufen Gespräch, Optimierer, Zusammenfassung und Aufträge über eine wählbare Hintergrund-KI (Einstellungen, Hintergrund-KI). Nur noch an Claude gebunden: die vier Claude-Modi und die Kostenübersicht; Codex kennt nur Standard und Plan.
+
+**Gemini CLI (2026-12-08 bis 2026-12-09):** entfernt, Nachfolger ist Antigravity. Ältere Einstellungen mit `gemini` (Agents in `features.json`, Hintergrund-KI, Gesprächs-KI, Agent eines Auftrags) fallen beim Laden still heraus bzw. auf den Standard zurück.
+
+**Antigravity (agy, seit 2026-12-08):** Googles Antigravity CLI ist der Nachfolger der Gemini CLI für private Google-Konten (die Gemini CLI lehnt diese inzwischen ab: „This client is no longer supported for Gemini Code Assist for individuals“):
+
+| Funktion | Antigravity | Woran es hängt |
+|---|---|---|
+| Liste, Status, Sitzung | ✓ | herdrs eigene Integration `antigravity-cli` (meldet die Unterhaltung), Status aus herdrs Bildschirmerkennung |
+| Freigaben, Rückfragen, Ordner-Vertrauen | ✓ | Bildschirm: Optionen über der Hinweiszeile „↑/↓ Navigate“, Ziffer wählt sofort; „Write-in…“ ist die eigene Antwort |
+| Chatverlauf | ✓ | `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript_full.jsonl`; Änderungen als Diff aus den Argumenten von `edit_file`, Plan aus `update_steps` |
+| Modell und Effort (Start und laufend) | ✓ | Liste aus `agy models` (alle 6 h, Effort steckt als Endung in der ID), Start mit `--model … --effort …`, Wechsel per `agy --conversation <id> …` |
+| Umbenennen | ✓ | `/rename <name>` |
+| Suche | ✓ | ripgrep über die Verläufe, Ordner aus `conversation_summaries.db` |
+| Hintergrund-KI, Aufträge | ✓ | `agy --print=… --output-format json` (Hintergrund-KI im Modus `plan`, Aufträge mit `--dangerously-skip-permissions`) |
+| Browser-MCP, MCP `herdr` | ✓ | `mcpServers` in `~/.gemini/config/mcp_config.json` |
+| Antwortknöpfe | ✓ | `~/.gemini/GEMINI.md` |
+| Anmeldung | ✓ | Einrichtungsassistent: Google OAuth im Pseudo-Terminal, Code einfügen; die App klickt die erste Einrichtung durch und lehnt dabei die Weitergabe der Interaktionsdaten ab |
+
+Welche Modelle es gibt, hängt am Abo des Google-Kontos (ein AI-Pro-Probeabo bekam am 2026-12-08 nur Gemini 4 Hydrogen).
 
 **Wichtig für Codex:** Codex führt den herdr-Hook erst aus, wenn man ihm einmal vertraut („Hooks need review“, Auswahl „Trust all and continue“). Ohne das meldet Codex weder Status noch Sitzung an herdr, und die App zeigt nur das Terminal.
 
@@ -77,7 +97,7 @@ Zeichen: ✓ geht, ◐ teilweise, ✗ geht nicht, n/a ergibt keinen Sinn.
 | Schlafen nach x Stunden, Anhänge löschen, Ruhezeiten | Standardwerte | ✓ |
 | Projektordner | ✓ | ✗ (nur Assistent) |
 | Bilderordner, Upload-Ordner | ✗ (Standard) | ✗ |
-| Tipps (Claude-Plugin, eigene für Codex und opencode) | ✓ | ✓ |
+| Tipps (Claude-Plugin, eigene für Codex, Antigravity und opencode) | ✓ | ✓ |
 
 ## 4. Ausbau in Stufen
 
@@ -87,7 +107,7 @@ Zeichen: ✓ geht, ◐ teilweise, ✗ geht nicht, n/a ergibt keinen Sinn.
 3. Projektordner einstellbar (`HERDR_APP_PROJECTS`, Standard `~/src`), im Assistenten gefragt.
 4. Funktionen, die Claude brauchen, ohne Claude ausblenden (Aufträge, Gespräch, Optimierer, Zusammenfassen, Abo, Kosten) statt Fehler zu zeigen.
 5. Tipps: Claude-Plugin `cc-plugin-you-should-know@builtin` im Assistenten und unter Funktionen ein- und ausschalten (`enabledPlugins` in `~/.claude/settings.json`).
-6. Fehler melden aus der App: Issue über `gh` (eigener GitHub-Name), sonst vorausgefüllte GitHub-Seite; Vorschau und automatische Schwärzung vor dem Senden.
+6. Fehler melden aus der App: über den Einreichungsdienst an ein privates Repo des Projekts; Vorschau und automatische Schwärzung vor dem Senden.
 7. Installer: Architektur prüfen (Browser nur auf x86_64), dnf und pacman neben apt, ufw/firewalld erkennen.
 
 **Stufe 2, Chat für alle Agents (erledigt 2026-12-03; Kosten bewusst nur bei Claude)**

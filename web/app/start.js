@@ -35,7 +35,8 @@
     if (prev.agents.length) autoSpeak(prev);
     noteDialogs();
     // Ein Agent ist weg: Ansicht schließen
-    if (state.agent && !byId(state.agent) && prev.agents.some(a => a.id === state.agent)) { if (!isDesk()) app.dataset.mview = "list"; state.agent = null; }
+    if (state.agent && byId(state.agent) && !prev.agents.some(a => a.id === state.agent)) H.losgelassen(state.agent);
+    if (state.agent && !byId(state.agent) && prev.agents.some(a => a.id === state.agent) && !H.haelt(state.agent)) { if (!isDesk()) app.dataset.mview = "list"; state.agent = null; }
     // Tipp im offenen Agent neu aufgetaucht oder verschwunden: Karte nachladen
     if (state.agent) { const o = prev.agents.find(a => a.id === state.agent), n = byId(state.agent); if (n && (o ? o.tip && o.tip.line : null) !== (n.tip ? n.tip.line : null)) loadFeed(state.agent); }
     if ((state.tab === "browser" && !H.S.browser) || (state.tab === "jobs" && !hasJobs())) { setTab(state.list); return; }
@@ -68,6 +69,7 @@
     H.wsOnline = online; renderConn();
     if (!online) return;
     loadUpd();
+    API.post("/api/update/probe").catch(() => {});   // App geöffnet: gleich nach einem neuen Release sehen
     if (wsSeen) { if (state.agent) loadFeed(state.agent); loadActivity(); }
     wsSeen = true;
   });
@@ -76,12 +78,12 @@
   loadBrief();
   loadShare();
   // Für jobs.js und talk.js: was sie von der App brauchen
-  // Name und Abo der Hintergrund-KI (Aufträge, Live-Gespräch): Claude, Codex oder eigene API
-  const aiName = () => ({ claude: "Claude", codex: "Codex" })[aiProv()] || "die KI";
-  const aiPlan = () => ({ claude: "dein Claude-Abo", codex: "dein ChatGPT-Abo", opencode: "deine lokale KI", openai: "deine eigene API" })[aiProv()] || "deine Hintergrund-KI";
+  // Name und Abo der Hintergrund-KI (Aufträge, Live-Gespräch): Claude, Codex, Antigravity, lokale KI oder eigene API
+  const aiName = () => ({ claude: "Claude", codex: "Codex", agy: "Antigravity" })[aiProv()] || "die KI";
+  const aiPlan = () => ({ claude: "dein Claude-Abo", codex: "dein ChatGPT-Abo", agy: "dein Google-Konto", opencode: "deine lokale KI", openai: "deine eigene API" })[aiProv()] || "deine Hintergrund-KI";
   window.HerdrUI = { API, esc, modal: openModal, focusSel, voice: () => ("speechSynthesis" in window ? appVoice() : null), features: feat, toast, mdText, usd, aiName, aiPlan, aiProv, loadModels, catOf, areaPick, normPick, pickOf, pickFields, engModelName, optSelect, optPick, KIND_CHIP, rerender: () => { if (state.tab === "jobs") renderMain(); }, agent: id => byId(id), feedOf: id => feeds[id], ago, closeSheet, comment: commentOn, confirm: confirmSheet, copy: copyText, git: id => gits[id], loadGit };
   setInterval(() => { if (document.visibilityState === "visible") loadBrief(); }, 5 * 60_000);
-  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { loadBrief(); if (state.tab === "settings" && H.upd && !H.upd.docker) loadPr(); } });
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { loadBrief(); API.post("/api/update/probe").catch(() => {}); if (state.tab === "settings" && H.upd && !H.upd.docker) loadPr(); } });
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
     navigator.serviceWorker.addEventListener("message", e => { if (e.data && e.data.type === "open" && e.data.pane) openAgent(e.data.pane); });
@@ -175,6 +177,8 @@
     let g = null;
     const target = () => {
       if (isDesk()) return null;
+      // Einstellungen am Handy: aus einem Bereich zurück zur Übersicht, nicht aus den ganzen Einstellungen
+      if (state.tab === "settings" && $(".setwrap.insec:not(.wide)")) return { el: $("#p-main"), back: () => H.openSec(null) };
       if (app.dataset.mview === "main" && (state.agent || state.shell)) return { el: $("#p-main"), back: goBack };
       if (app.dataset.mview === "list" && state.list === "projects" && state.project) return { el: $("#p-list"), back: () => { state.project = null; renderList(); } };
       return null;

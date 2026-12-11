@@ -1,4 +1,4 @@
-// Eigene Tipps für Agents ohne Tipp-Plugin (Codex, opencode): Katalog im Repo (install/tips/<agent>.json),
+// Eigene Tipps für Agents ohne Tipp-Plugin (Codex, Antigravity, opencode): Katalog im Repo (install/tips/<agent>.json),
 // gemerkt wird auf dem Server (tips.json im Zustandsordner), also auf allen Geräten gleich.
 // "Wusste ich schon" merkt den Tipp für immer, "Später" blendet ihn einen Tag aus.
 import { readFileSync, writeFileSync, renameSync } from "fs";
@@ -34,7 +34,7 @@ export function nextTip(root: string, stateDir: string, kind: string, now = Date
   const s = load(stateDir);
   const t = catalog(root, kind).find(x => !s.known.includes(x.id) && !((s.later[x.id] || 0) > now));
   if (!t) return null;
-  return { tag: kind === "codex" ? "Codex-Tipp" : kind === "opencode" ? "opencode-Tipp" : "Tipp", line: t.line, explanation: t.explanation || "", id: t.id, own: true,
+  return { tag: kind === "codex" ? "Codex-Tipp" : kind === "agy" ? "Antigravity-Tipp" : kind === "opencode" ? "opencode-Tipp" : "Tipp", line: t.line, explanation: t.explanation || "", id: t.id, own: true,
     options: [{ key: "known", label: "Knew this already" }, { key: "later", label: "Dismiss" }] };
 }
 

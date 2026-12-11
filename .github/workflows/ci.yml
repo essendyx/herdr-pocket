@@ -2,6 +2,9 @@
 # (tests/e2e/docker-*.sh) auf Ubuntu 22.04, 24.04 und arm64, dazu bis zu seiner Ablösung der alte Installer
 # (install-legacy.sh, tests/e2e/install-e2e.sh). Nach grüner CI auf main baut image.yml das Image für GHCR.
 # Der Job "CI grün" fasst alles zusammen: nur ihn verlangt das Ruleset auf main, danach merged GitHub per Auto-Merge.
+# Nach dem Merge läuft die CI auf main noch einmal. Hat sie genau denselben Dateistand (Git-Tree) wie ein Pull Request
+# dieses Repos, dessen CI schon ganz grün war, übernimmt sie dieses Ergebnis statt alles neu zu testen ("Schon getestet?").
+# Hat sich main zwischen Test und Merge bewegt, ist der Tree ein anderer und alles läuft voll.
 name: CI
 
 on:
@@ -20,8 +23,43 @@ permissions:
   contents: read
 
 jobs:
+  # Dateistand dieses Laufs; auf main (Push): gab es für ihn schon eine ganz grüne PR-CI? Beweis ist das Artefakt
+  # ci-gruen-<tree>, das der Job "CI grün" nach Erfolg ablegt. Nur von Läufen dieses Repos, nie aus Forks.
+  vorab:
+    name: Schon getestet?
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tree: ${{ steps.pruefen.outputs.tree }}
+      getestet: ${{ steps.pruefen.outputs.getestet }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Dateistand und frühere Ergebnisse
+        id: pruefen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EREIGNIS: ${{ github.event_name }}
+        run: |
+          TREE=$(git rev-parse 'HEAD^{tree}')
+          echo "tree=$TREE" >> "$GITHUB_OUTPUT"
+          echo "Dateistand: $TREE"
+          GETESTET=nein
+          if [ "$EREIGNIS" = push ]; then
+            N=$(gh api "repos/$REPO/actions/artifacts?name=ci-gruen-$TREE&per_page=20" \
+              --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.repository_id != null and .workflow_run.head_repository_id == .workflow_run.repository_id)] | length' || echo 0)
+            [ "${N:-0}" -gt 0 ] && GETESTET=ja
+          fi
+          echo "getestet=$GETESTET" >> "$GITHUB_OUTPUT"
+          if [ "$GETESTET" = ja ]; then echo "::notice::Dieser Dateistand war schon im Pull Request ganz grün. Tests werden übersprungen."; fi
+
   test:
     name: Tests
+    needs: vorab
+    if: needs.vorab.outputs.getestet != 'ja'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -123,13 +161,27 @@ jobs:
   gruen:
     name: CI grün
     if: always()
-    needs: [test, docker, pakete, install]
+    needs: [vorab, test, docker, pakete, install]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: Ergebnis aller Jobs
         env:
           ERGEBNISSE: ${{ join(needs.*.result, ' ') }}
+          VORAB: ${{ needs.vorab.result }}
+          GETESTET: ${{ needs.vorab.outputs.getestet }}
         run: |
           echo "Ergebnisse: $ERGEBNISSE"
+          [ "$VORAB" = success ] || { echo "::error::Der Job \"Schon getestet?\" ist nicht grün ($VORAB)."; exit 1; }
+          if [ "$GETESTET" = ja ]; then echo "Ergebnis aus dem Pull Request mit demselben Dateistand übernommen."; exit 0; fi
           for r in $ERGEBNISSE; do [ "$r" = success ] || { echo "::error::Nicht alle Jobs sind grün ($ERGEBNISSE)."; exit 1; }; done
+      # Beleg für die CI auf main nach dem Merge: dieser Dateistand ist ganz grün getestet (nur nach vollem Lauf)
+      - name: Beleg für diesen Dateistand
+        if: needs.vorab.outputs.getestet != 'ja'
+        run: echo "${{ needs.vorab.outputs.tree }}" > ci-gruen.txt
+      - uses: actions/upload-artifact@v4
+        if: needs.vorab.outputs.getestet != 'ja'
+        with:
+          name: ci-gruen-${{ needs.vorab.outputs.tree }}
+          path: ci-gruen.txt
+          retention-days: 14

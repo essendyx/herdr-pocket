@@ -11,13 +11,20 @@ export type Dialog = { hash: string; kind: "permission" | "question" | "trust"; 
   // behind: Claude hat die Ansicht hochgescrollt ("Waiting for your answer (ctrl+End) ↓"), die erste Taste würde nur zurückscrollen
   behind?: boolean;
   // nav "row": Optionen nebeneinander (opencode), Auswahl mit links/rechts ab cursor (läuft im Kreis), dann Enter
-  nav?: "row" };
+  // "list": Codex, vom Zeiger › aus mit Pfeiltasten zur Option, dann Enter (Ziffern wirken je nach Fenster unterschiedlich)
+  nav?: "row" | "list";
+  // input: Codex-Formularfeld ohne Auswahl, die Antwort wird getippt (Option freeText ist nur Platzhalter)
+  input?: boolean;
+  // notes: Codex-Frage (request_user_input), eigener Text geht als Notiz an die Option freeText (Pfeile, Tab, tippen, Enter)
+  notes?: boolean };
 
 const OPTION = /^\s*(?:❯\s*)?(\d+)\.\s+(.*\S)\s*$/;
 const RULE = /^\s*[─━]{10,}\s*$/;
 const DASHED = /^\s*╌{10,}\s*$/;
-const FOOTER = /Esc to cancel/;
-const QFOOTER = /Enter to select/;
+// Claude Code bis 2.1.340: "Esc to cancel · Tab to amend", ab 2.1.341 klein und am Ende: "tab to amend · … · esc to cancel".
+// Nicht Codex' "Press enter to confirm or esc to cancel", das liest parseCodexDialog.
+const FOOTER = /Esc to cancel|(?:^|·)\s*esc to cancel\b/;
+const QFOOTER = /Enter to select/i;
 const REVIEW = /^\s*Review your answers\s*$/;
 const TABS = /^\s*←.*Submit.*→\s*$/;
 const FREE = /^Type something\.?$/i;
@@ -34,7 +41,7 @@ const BEHIND = /\s*Waiting for your answer \(ctrl\+End\) ↓\s*/;
 function parseTrust(lines: string[]): Dialog | null {
   const head = lines.map(l => l.trim()).lastIndexOf("Accessing workspace:");
   if (head < 0) return null;
-  const foot = lines.findIndex((l, k) => k > head && /Enter to confirm/.test(l));
+  const foot = lines.findIndex((l, k) => k > head && /Enter to confirm/i.test(l));
   if (foot < 0) return null;
   const body = lines.slice(head + 1, foot).map(l => l.trim());
   const yes = body.findIndex(l => /^(❯\s*)?Yes, I trust this folder$/.test(l));
@@ -75,6 +82,12 @@ export function parseDialog(screen: string): Dialog | null {
   });
   const trust = parseTrust(lines);
   if (trust) return trust;
+  // Codex-Frage zuerst: der Plan darüber hat oft eigene Listen mit "1.", die sonst als Claude-Dialog gelesen würden
+  const cxq = parseCodexQuestion(lines);
+  if (cxq) return cxq;
+  // Antigravity: Fußzeile "↑/↓ Navigate · …" unter den Optionen ("> 1. Yes, run command")
+  const ag = parseAgyDialog(lines);
+  if (ag) return ag;
   // Letzte Option "1." suchen, von dort die Optionen einsammeln
   let first = -1;
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -90,7 +103,7 @@ export function parseDialog(screen: string): Dialog | null {
     let top0 = first - 1;
     while (top0 >= 0 && !RULE.test(lines[top0])) top0--;
     const above = lines.slice(top0 + 1, first);
-    if (!above.some(l => REVIEW.test(l)) || !above.some(l => TABS.test(l))) return null;
+    if (!above.some(l => REVIEW.test(l)) || !above.some(l => TABS.test(l))) return parseCodexDialog(lines) ?? parseOpencodeDialog(lines);
     review = true;
     footerAt = lines.length;
   }
@@ -119,7 +132,7 @@ export function parseDialog(screen: string): Dialog | null {
       else options[k] += " " + l.trim();
     }
   }
-  if (options.length < 2) return null;
+  if (options.length < 2) return parseCodexDialog(lines) ?? parseOpencodeDialog(lines);
   // Mehrfachauswahl: "[ ] Rot" / "[✔] Gruen"; der Zustand gehört nicht in den Hash, damit Umschalten keinen neuen Dialog macht
   const boxed = options.map(o => o.match(BOX));
   const multi = kind === "question" && boxed.filter(Boolean).length >= 2;
@@ -133,6 +146,13 @@ export function parseDialog(screen: string): Dialog | null {
   let question = block.length ? block[block.length - 1] : "";
   // Fragen haben oben einen Reiter wie "☐ Test"
   let title = block[0] && block[0] !== question ? block[0].replace(/^▸?[☐☒✔✓■□]\s*/, "") : "";
+  // Freigabe, deren letzte Zeile keine Frage ist (z. B. "Try the new fullscreen renderer?" mit Punkten darunter):
+  // Frage ist die letzte Zeile mit "?"; steht sie ganz oben, gibt es keinen eigenen Titel
+  let qAt = block.length - 1;
+  if (kind === "permission" && !scrolled && question && !/\?\s*$/.test(question)) {
+    const k = block.map(l => /\?\s*$/.test(l)).lastIndexOf(true);
+    if (k >= 0) { qAt = k; question = block[k]; if (k === 0) title = ""; }
+  }
   // Mehrere Teilfragen: Reiterzeile "← ☒ Codex ☐ Conda-Envs ✔ Submit →"; beantwortete sind abgehakt, die erste offene ist dran
   let tabs: { label: string; done: boolean }[] | undefined, step: number | undefined;
   if (kind === "question" && block[0] && TABS.test(block[0])) {
@@ -160,12 +180,17 @@ export function parseDialog(screen: string): Dialog | null {
   const dashed = raw.map((l, k) => (DASHED.test(l) ? k : -1)).filter(k => k >= 0);
   let detailLines: string[];
   if (dashed.length >= 2) {
-    detailLines = raw.slice(dashed[0] + 1, dashed[dashed.length - 1]).map(l => l.trim()).filter(Boolean);
+    let inner = raw.slice(dashed[0] + 1, dashed[dashed.length - 1]).filter(l => l.trim());
+    // Vollbild-Renderer (ab 2.1.341): umgebrochene Befehle stehen hinter einem Randstrich "│", der gehört nicht dazu
+    if (inner.length && inner.every(l => /^\s*│/.test(l))) inner = inner.map(l => l.replace(/^\s*│/, ""));
+    detailLines = inner.map(l => l.trim()).filter(Boolean);
     const before = raw.slice(0, dashed[0]).map(l => l.trim()).filter(Boolean).slice(1).filter(l => !/^Tip:/.test(l));
     detailLines = before.concat(detailLines);
   } else {
     // Weggescrollt: die erste sichtbare Zeile ist Inhalt, kein Titel
-    detailLines = block.slice(scrolled && kind === "permission" ? 0 : 1, -1).filter(l => !/^Tip:/.test(l) && !DASHED.test(l));
+    // Ohne Titel (Frage ganz oben) gehört auch die erste Zeile zum Detail
+    const from = scrolled && kind === "permission" ? 0 : 1;
+    detailLines = block.filter((l, k) => k !== qAt && (k >= from || qAt === 0) && !/^Tip:/.test(l) && !DASHED.test(l));
   }
   const detail = detailLines.join("\n");
   const hash = createHash("sha256").update([kind, title, detail, question, options.join("|"), descs.join("|")].join("\n")).digest("hex").slice(0, 16);
@@ -201,21 +226,25 @@ export function parseAuth(screen: string): Auth | null {
   let url = "";
   for (let k = u; k < lines.length && lines[k].trim(); k++) url += lines[k].trim();
   const rest = lines.slice(u);
-  const paste = rest.some(l => /paste the URL/i.test(l)) && rest.some(l => /Enter to submit/.test(l));
+  const paste = rest.some(l => /paste the URL/i.test(l)) && rest.some(l => /Enter to submit/i.test(l));
   return { server, url, paste };
 }
 
 // Offenes Menü im Terminal (z. B. /mcp, /model): erkennbar an der Fußzeile mit "Esc to …", "Enter to …" oder "to navigate".
 // Liefert den Block darüber ohne Rahmen, damit der Chat ihn zeigen und mit Pfeiltasten bedienen kann.
-export type Panel = { text: string; footer: string };
-const PANEL_FOOT = /\b(Esc to \w|Enter to \w|to navigate)/;
+// codex: Auffangnetz für eine unbekannte Codex-Ansicht (siehe codexWaitPanel)
+// unknown: der Agent wartet, aber kein Erkenner kennt die Ansicht (typisch nach einem Agent-Update); ver: Version des Agents
+export type Panel = { text: string; footer: string; codex?: boolean; unknown?: boolean; ver?: string };
+const PANEL_FOOT = /\b(Esc to \w|Enter to \w|to navigate)/i;
 const SEP = /^\s*[─━▔]{10,}\s*$/;
 // claude: bei Claude Code gilt außerdem jede Anzeige als Menü, die das normale Eingabefeld (❯ zwischen zwei Linien) verdrängt hat,
 // z. B. /usage oder /status ohne Fußzeile. Inhalt ist dann alles unter der obersten ▔-Linie.
 const TOPBAR = /^\s*▔{10,}\s*$/;
+// Obere Linie des Eingabefelds: ab Claude Code 2.1.341 steht rechts der Sitzungsname ("───── mein Thema")
+const BOX_TOP = /^\s*[─━]{10,}(?:\s+\S.*)?$/;
 function hasPromptBox(lines: string[]): boolean {
   const tail = lines.slice(-12);
-  return tail.some((l, k) => /^\s*❯/.test(l) && k > 0 && RULE.test(tail[k - 1]));
+  return tail.some((l, k) => /^\s*❯/.test(l) && k > 0 && BOX_TOP.test(tail[k - 1]));
 }
 export function parsePanel(screen: string, claude = false): Panel | null {
   const lines = screen.split("\n").map(l => l.replace(/\s+$/, ""));
@@ -296,41 +325,156 @@ export function parseWelcome(screen: string): Welcome | null {
 }
 
 // ---------- Codex und opencode ----------
-// Codex: nummerierte Optionen mit "›" als Zeiger, Fußzeile "Press enter to confirm or esc to cancel" bzw.
-// "enter confirm · esc skip". Ziffern wählen direkt. Kürzel wie "(y)" am Ende fallen weg.
-const CX_OPT = /^\s*(?:›\s*)?(\d+)\.\s+(.*\S)\s*$/;
-const CX_FOOT = /(press enter to confirm|esc to cancel|enter (?:confirm|continue)\b.*esc)/i;
+// Codex: nummerierte Optionen mit "›" als Zeiger, rechts daneben oft eine Beschreibung (zwei Leerzeichen Abstand).
+// Fußzeilen: "Press enter to confirm or esc to cancel" (Freigaben), "enter select · esc back" (Plan umsetzen, /permissions),
+// "enter continue · esc back" (Ordner-Vertrauen), "enter to submit | esc to cancel" (MCP-Werkzeug, MCP-Bestätigung).
+// Beantwortet wird immer mit Pfeiltasten und Enter: Ziffern wählen manchmal direkt, manchmal bewegen sie nur den Zeiger.
+const CX_OPT = /^(\s*(?:›\s*)?)(\d+)\.\s+(.*?)(?:\s{2,}(\S.*?))?\s*$/;
+const CX_FOOT = /(press enter to confirm|esc to cancel|enter (?:confirm|continue|select)\b.*esc|enter to submit\b)/i;
+const CX_KEY = /\s*\((?:[a-z]|esc)\)$/i;
+const CX_PERM = /^(Would you like to|Allow the .+ to run tool|Approve app tool call)/i;
 export function parseCodexDialog(lines: string[]): Dialog | null {
   let foot = -1;
   for (let i = lines.length - 1; i >= 0 && i >= lines.length - 12; i--) if (CX_FOOT.test(lines[i])) { foot = i; break; }
   if (foot < 0) return null;
   let first = -1;
-  for (let i = foot - 1; i >= 0; i--) { const m = lines[i].match(CX_OPT); if (m && m[1] === "1") { first = i; break; } }
+  for (let i = foot - 1; i >= 0 && i >= foot - 40; i--) { const m = lines[i].match(CX_OPT); if (m && m[2] === "1") { first = i; break; } }
   if (first < 0) return null;
-  const options: string[] = [];
+  const options: string[] = [], descs: string[] = [];
   let cursor = 1;
   for (let i = first; i < foot; i++) {
     const m = lines[i].match(CX_OPT);
-    if (m && Number(m[1]) === options.length + 1) { options.push(m[2].replace(/\s*\((?:y|n|p|a|esc)\)$/i, "")); if (/^\s*›/.test(lines[i])) cursor = options.length; }
-    else if (lines[i].trim() && options.length) options[options.length - 1] += " " + lines[i].trim();
+    if (m && Number(m[2]) === options.length + 1) {
+      options.push(m[3].replace(CX_KEY, "")); descs.push((m[4] || "").replace(CX_KEY, ""));
+      if (m[1].includes("›")) cursor = options.length;
+    } else if (lines[i].trim() && options.length) {
+      const k = options.length - 1;
+      // Umbruch: eingerückt unter der Beschreibung gehört er zur Beschreibung, sonst zur Option
+      if (descs[k]) descs[k] += " " + lines[i].trim(); else options[k] += " " + lines[i].trim();
+    }
   }
   if (options.length < 2) return null;
   // Block darüber bis zur ersten Leerzeilen-Lücke von zwei Zeilen oder höchstens 12 Zeilen
   const block: string[] = [];
+  let top = first;
   for (let i = first - 1, gap = 0; i >= 0 && block.length < 12; i--) {
     const t = lines[i].trim();
     if (!t) { if (++gap >= 2 && block.length) break; continue; }
     gap = 0;
-    if (/^[•›]\s/.test(t) || /^[╭╰│]/.test(t)) break;
-    block.unshift(t);
+    if (/^[•›▸■✔✗]\s/.test(t) || /^[╭╰│]/.test(t)) break;
+    block.unshift(t); top = i;
   }
-  const perm = block.some(l => /^Would you like to/i.test(l) || /^\$ /.test(l));
-  const qi = block.findIndex(l => /\?$/.test(l));
-  const question = qi >= 0 ? block[qi] : block[0] || "";
-  const detail = block.filter(l => l !== question).join("\n");
+  // "Field 1/1" (MCP) ist nur Zählerei
+  const body = block.filter(l => !/^Field \d+\/\d+\b/.test(l));
+  // Ordner-Vertrauen beim ersten Start in einem Ordner
+  const yes = options.findIndex(o => /^Trust and continue$/.test(o));
+  if (yes >= 0) {
+    const detail = body.find(l => l.startsWith("/")) || "";
+    const hash = createHash("sha256").update(["codex-trust", detail, options.join("|")].join("\n")).digest("hex").slice(0, 16);
+    return { hash, kind: "trust", title: "Codex", question: "Diesem Ordner vertrauen?", detail, options, descs, freeText: null, cursor, nav: "list" };
+  }
+  const found = body.findIndex(l => CX_PERM.test(l) || /\?$/.test(l));
+  const qi = found >= 0 ? found : 0;
+  const question = body[qi] || "";
+  let detail = body.filter((l, k) => k !== qi).join("\n");
+  const perm = CX_PERM.test(question) || body.some(l => /^\$ /.test(l));
+  // Dateiänderung: der Diff steht darüber als eigener Block "• Edited datei (+1 -1)"
+  if (/make the following edits/i.test(question)) {
+    let e = -1;
+    for (let i = top - 1; i >= 0 && i >= top - 60; i--) { if (/^•\s+(Edited|Added|Deleted|Updated|Created|Moved)\b/.test(lines[i].trim())) { e = i; break; } if (/^[•›]\s/.test(lines[i].trim())) break; }
+    if (e >= 0) {
+      const diff = lines.slice(e, top).map(l => l.replace(/\s+$/, "")).filter(l => l.trim() && !/^\s*\+ Show details$/.test(l));
+      const ind = Math.min(...diff.slice(1).map(l => l.match(/^\s*/)![0].length), 99);
+      detail = [diff[0].trim().replace(/^•\s+/, ""), ...diff.slice(1).map(l => l.slice(ind === 99 ? 0 : ind))].join("\n") + (detail ? "\n" + detail : "");
+    }
+  }
   const kind: Dialog["kind"] = perm ? "permission" : "question";
-  const hash = createHash("sha256").update(["codex", kind, question, detail, options.join("|")].join("\n")).digest("hex").slice(0, 16);
-  return { hash, kind, title: perm ? "Codex" : "", question, detail, options, descs: options.map(() => ""), freeText: null, cursor };
+  const hash = createHash("sha256").update(["codex", kind, question, detail, options.join("|"), descs.join("|")].join("\n")).digest("hex").slice(0, 16);
+  return { hash, kind, title: "Codex", question, detail, options, descs, freeText: null, cursor, nav: "list" };
+}
+
+// Codex-Frage (request_user_input), z. B. im Plan-Modus:
+//   Question 1/2 (2 unanswered)
+//   What is your favorite color?
+//   › 1. Blue (Recommended)  Choose blue as your favorite color.
+//     2. Green               Choose green ...           (lange Beschreibungen brechen eingerückt um)
+//     3. None of the above   Optionally, add details in notes (tab)
+//   tab to add notes | enter to submit answer | ←/→ to navigate questions | esc to interrupt
+// Bei offener Notiz steht zwischen zwei Linien das Notizfeld, Fußzeile dann "tab or esc to clear notes | enter to submit all".
+// Gleich aufgebaut sind Formulare eines MCP-Servers (elicitation), ein Feld nach dem anderen:
+//   Field 3/5 (1 required unanswered)
+//   Server: cxtest
+//   Bitte Testdaten eingeben          (Nachricht des Servers)
+//   Name                              (Feld, darunter evtl. Beschreibung)
+//   ─────────
+//   › Type your answer                (Textfeld; Auswahlfelder und Ja/Nein haben stattdessen Optionen)
+//   ─────────
+//   enter to submit answer | ^p / ^n change field | f6 to decline | esc to cancel
+const CXQ_FOOT = /\benter to submit (?:answer|all)\b/;
+const CXQ_HEAD = /^\s*(Question|Field) (\d+)\/(\d+)\b/;
+const CXQ_OPT = /^(\s*(?:›\s*)?)(\d+)\.\s+(.*?)(?:\s{2,}(\S.*?))?\s*$/;
+export function parseCodexQuestion(lines: string[]): Dialog | null {
+  let foot = -1;
+  for (let i = lines.length - 1; i >= 0 && i >= lines.length - 8; i--) if (CXQ_FOOT.test(lines[i])) { foot = i; break; }
+  if (foot < 0) return null;
+  let head = -1;
+  for (let i = foot - 1; i >= 0 && i >= foot - 50; i--) if (CXQ_HEAD.test(lines[i])) { head = i; break; }
+  let first = -1;
+  for (let i = foot - 1; i > head && i >= foot - 40; i--) { const m = lines[i].match(CXQ_OPT); if (m && m[2] === "1") { first = i; break; } }
+  // Textfeld: zwischen zwei Linien eine Zeile mit "›", darüber keine Optionen
+  let box = -1;
+  if (first < 0 && head >= 0) for (let i = head + 1; i < foot; i++) if (RULE.test(lines[i]) && /^\s*›/.test(lines[i + 1] || "") && RULE.test(lines[i + 2] || "")) { box = i; break; }
+  if (first < 0 && box < 0) return null;
+  const options: string[] = [], descs: string[] = [];
+  let cursor = 1;
+  if (first >= 0) for (let i = first; i < foot; i++) {
+    const l = lines[i];
+    if (RULE.test(l)) break;
+    const m = l.match(CXQ_OPT);
+    if (m && Number(m[2]) === options.length + 1) {
+      options.push(m[3]); descs.push(m[4] || "");
+      if (m[1].includes("›")) cursor = options.length;
+    } else if (l.trim() && options.length) {
+      const k = options.length - 1;
+      descs[k] = (descs[k] ? descs[k] + " " : "") + l.trim();
+    }
+  }
+  if (first >= 0 && options.length < 2) return null;
+  const end = first >= 0 ? first : box;
+  const field = head >= 0 && lines[head].match(CXQ_HEAD)![1] === "Field";
+  let question = "", title = "Codex", step: number | undefined, tabs: Dialog["tabs"];
+  if (head >= 0) {
+    let text = lines.slice(head + 1, end).map(l => l.trim()).filter(Boolean);
+    if (field) {
+      // MCP-Formular: Servername als Titel, Nachricht des Servers und Feldname als Frage
+      const srv = text.find(l => /^Server: /.test(l));
+      if (srv) title = "MCP " + srv.replace(/^Server:\s*/, "");
+      text = text.filter(l => l !== srv);
+    }
+    question = text.join(field ? " · " : " ");
+    const [, , n, m] = lines[head].match(CXQ_HEAD)!;
+    if (Number(m) > 1) { step = Number(n) - 1; tabs = Array.from({ length: Number(m) }, (_, k) => ({ label: String(k + 1), done: k < step! })); }
+  } else {
+    for (let i = first - 1; i >= 0 && i >= first - 4; i--) { const t = lines[i].trim(); if (!t) { if (question) break; continue; } if (/^[•›]\s/.test(t)) break; question = question ? t + " " + question : t; }
+  }
+  const headKey = head >= 0 ? lines[head].replace(/\(.*$/, "").trim() : "";
+  if (box >= 0) {
+    // Textfeld: Antwort wird getippt; optionale Felder lassen sich leer abschicken
+    const hint = lines[box + 1].trim().replace(/^›\s*/, "");
+    const optional = /\(optional\)$/.test(hint);
+    const place = hint.replace(/\s*\(optional\)$/, "");
+    const opts = ["Eigene Antwort", ...(optional ? ["Leer lassen"] : [])];
+    const hash = createHash("sha256").update(["codex-field", headKey, question, place].join("\n")).digest("hex").slice(0, 16);
+    const d: Dialog = { hash, kind: "question", title: place && place !== "Type your answer" ? title + " · " + place : title, question, detail: "", options: opts, descs: opts.map(() => ""), freeText: 1, cursor: 1, nav: "list", input: true };
+    if (tabs) { d.tabs = tabs; d.step = step; }
+    return d;
+  }
+  const fi = field ? -1 : options.findIndex(o => /^None of the above$/i.test(o));
+  const hash = createHash("sha256").update(["codex-q", headKey, question, options.join("|"), descs.join("|")].join("\n")).digest("hex").slice(0, 16);
+  const d: Dialog = { hash, kind: "question", title, question, detail: "", options, descs, freeText: fi >= 0 ? fi + 1 : null, cursor, nav: "list" };
+  if (fi >= 0) d.notes = true;
+  if (tabs) { d.tabs = tabs; d.step = step; }
+  return d;
 }
 
 // opencode: "△ Permission required", darunter Art und Befehl, dann eine Zeile "Allow once   Allow always   Reject"
@@ -338,7 +482,7 @@ export function parseCodexDialog(lines: string[]): Dialog | null {
 const OC_ROW = /^[\s┃│]*(▸?Allow once)\s{2,}(▸?Allow always)\s{2,}(▸?Reject)\b.*enter confirm/;
 export function parseOpencodeDialog(lines: string[]): Dialog | null {
   const row = lines.findIndex(l => OC_ROW.test(l));
-  if (row < 0) return null;
+  if (row < 0) return parseOpencodeAlways(lines);
   const m = lines[row].match(OC_ROW)!;
   const raw = [m[1], m[2], m[3]];
   const cursor = Math.max(1, raw.findIndex(o => o.startsWith("▸")) + 1);
@@ -352,14 +496,148 @@ export function parseOpencodeDialog(lines: string[]): Dialog | null {
   const hash = createHash("sha256").update(["opencode", title, detail].join("\n")).digest("hex").slice(0, 16);
   return { hash, kind: "permission", title: "opencode", question: title ? title + " freigeben?" : "Freigeben?", detail, options, descs: ["", "", ""], freeText: null, cursor, nav: "row" };
 }
+// Nach "Allow always" fragt opencode noch einmal nach: "△ Always allow", Hinweistext, Muster ("- /tmp/*"),
+// dann eine Zeile "Confirm   Cancel" mit "enter confirm" rechts (Confirm vorgewählt). Ohne Antwort bleibt opencode hängen.
+const OC_ALWAYS_ROW = /^[\s┃│]*(▸?Confirm)\s{2,}(▸?Cancel)\b.*enter confirm/;
+export function isOpencodeAlways(d: Dialog | null): boolean {
+  return !!d && d.title === "opencode" && d.options.join("|") === "Confirm|Cancel";
+}
+function parseOpencodeAlways(lines: string[]): Dialog | null {
+  const row = lines.findIndex(l => OC_ALWAYS_ROW.test(l));
+  if (row < 0) return null;
+  const m = lines[row].match(OC_ALWAYS_ROW)!;
+  const raw = [m[1], m[2]];
+  const cursor = Math.max(1, raw.findIndex(o => o.startsWith("▸")) + 1);
+  let head = -1;
+  for (let i = row - 1; i >= 0 && i >= row - 30; i--) if (/△\s*Always allow/.test(lines[i])) { head = i; break; }
+  if (head < 0) return null;
+  const detail = lines.slice(head + 1, row).map(l => l.replace(/^[\s┃│]+/, "").trim()).filter(Boolean).join("\n");
+  const hash = createHash("sha256").update(["opencode-always", detail].join("\n")).digest("hex").slice(0, 16);
+  return { hash, kind: "permission", title: "opencode", question: "Immer erlauben bestätigen?", detail, options: raw.map(o => o.replace(/^▸/, "")), descs: ["", ""], freeText: null, cursor, nav: "row" };
+}
+
 // Farbfassung: in der Knopfzeile den Knopf mit hellem Hintergrund (Text dunkel) suchen und im Text mit "▸" markieren
+const OC_BUTTONS = /(Allow once|Allow always|Reject|Confirm|Cancel)/;
+const ocButtonRow = (l: string) => /Allow once.*Reject/.test(l) || /Confirm\s{2,}Cancel\b/.test(l);
 export function markOpencodeCursor(text: string, ansi: string): string {
-  const row = ansi.split("\n").find(l => /Allow once/.test(l.replace(ESC_SEQ, "")) && /Reject/.test(l.replace(ESC_SEQ, "")));
+  const row = ansi.split("\n").find(l => ocButtonRow(l.replace(ESC_SEQ, "")));
   if (!row) return text;
-  const segs = [...row.matchAll(/((?:\x1b\[[0-9;]*m)+)(Allow once|Allow always|Reject)/g)];
+  const segs = [...row.matchAll(new RegExp("((?:\\x1b\\[[0-9;]*m)+)" + OC_BUTTONS.source, "g"))];
   const bg = (esc: string) => (esc.match(/48;2;(\d+);(\d+);(\d+)/) || []).slice(1).map(Number).reduce((a, b) => a + b, 0);
-  if (segs.length < 3) return text;
+  if (segs.length < 2) return text;
   const best = segs.reduce((a, b) => (bg(b[1]) > bg(a[1]) ? b : a));
   if (segs.filter(x => bg(x[1]) === bg(best[1])).length > 1) return text;
-  return text.split("\n").map(l => (/Allow once/.test(l) && /Reject/.test(l) && !l.includes("▸") ? l.replace(new RegExp("(\\s)" + best[2] + "\\b"), "$1▸" + best[2]) : l)).join("\n");
+  return text.split("\n").map(l => (ocButtonRow(l) && !l.includes("▸") ? l.replace(new RegExp("(\\s)" + best[2] + "\\b"), "$1▸" + best[2]) : l)).join("\n");
+}
+
+// ---------- Antigravity ----------
+// Dialoge ersetzen das Eingabefeld und enden mit einer Hinweiszeile über "esc to cancel":
+//   Freigabe:  "Command" / Linie / "Requesting permission for:" / Befehl / "Run this command?" / "> 1. Yes, run command" …
+//              Hinweis "↑/↓ Navigate · tab Amend · ctrl+g edit/expand command" (bei Änderungen "· f full diff")
+//   Frage:     "Question" / Linie / "Question 1/1: …?" / "> 1. Rot" … "4. Write-in..." / "↑/↓ Navigate · enter Select · esc Skip"
+//   Vertrauen: "Do you trust the contents of this project?" / "> Yes, I trust this folder" / "No, exit" / "… enter Confirm"
+// ">" markiert die gewählte Option; eine Ziffer wählt sofort (von Hand geprüft mit agy 1.5.26 in herdr).
+const AG_HINT = /^\s*↑\/↓ Navigate\b/;
+const AG_OPT = /^\s*(>\s+)?(\d+)\.\s+(.*\S)\s*$/;
+const AG_RULE = /^\s*─{10,}/;
+const AG_FREE = /^Write-in\.*$/i;
+export function parseAgyDialog(lines: string[]): Dialog | null {
+  let hint = -1;
+  // in den letzten 8 nicht leeren Zeilen (darunter höchstens "esc to cancel" und die Modellzeile)
+  for (let i = lines.length - 1, n = 0; i >= 0 && n < 8; i--) {
+    if (!lines[i].trim()) continue;
+    n++;
+    if (AG_HINT.test(lines[i])) { hint = i; break; }
+  }
+  if (hint < 0) return null;
+  const hintText = lines[hint];
+  // Optionen direkt über dem Hinweis einsammeln (nach oben)
+  const raw: string[] = [];
+  let top = hint;
+  for (let i = hint - 1; i >= 0 && raw.length < 30; i--) {
+    const l = lines[i];
+    if (!l.trim()) { if (raw.length) break; continue; }
+    if (AG_RULE.test(l)) break;
+    if (!/^\s{0,4}(>\s+|\s{2})?\S/.test(l)) break;
+    raw.unshift(l); top = i;
+    if (/^\s*(>\s+)?1\.\s/.test(l)) break;
+  }
+  const numbered = raw.length > 0 && AG_OPT.test(raw[0]) && AG_OPT.exec(raw[0])![2] === "1";
+  const opts: string[] = [];
+  let cursor = 1;
+  if (numbered) {
+    for (const l of raw) {
+      const m = l.match(AG_OPT);
+      if (m && Number(m[2]) === opts.length + 1) { opts.push(m[3]); if (m[1]) cursor = opts.length; }
+      else if (opts.length) opts[opts.length - 1] += " " + l.trim();   // umgebrochene Option
+    }
+  } else {
+    // Vertrauen: Optionen ohne Nummern
+    // nur eingerückte Zeilen bzw. die mit ">" (von unten), der Text darüber steht am Zeilenanfang
+    for (let k = raw.length - 1; k >= 0; k--) {
+      const m = raw[k].match(/^(>\s+|\s{2,})(\S.*\S)\s*$/);
+      if (!m) break;
+      opts.unshift(m[2]);
+    }
+    cursor = Math.max(1, raw.slice(raw.length - opts.length).findIndex(l => /^>\s/.test(l)) + 1);
+  }
+  if (opts.length < 2) return null;
+  // Kopf: alles zwischen der letzten Linie über den Optionen und den Optionen
+  let rule = -1;
+  for (let i = top - 1; i >= 0 && i >= top - 60; i--) if (AG_RULE.test(lines[i])) { rule = i; break; }
+  const head = lines.slice(rule + 1, top).map(l => l.trim()).filter(Boolean);
+  const title0 = rule > 0 ? lines[rule - 1].trim() : "";
+  if (!numbered) {
+    const near = [...lines.slice(Math.max(0, top - 8), top), ...raw].map(l => l.trim()).filter(Boolean);
+    if (!near.some(l => /trust the contents of this project/i.test(l))) return null;
+    const path = near.find(l => l.startsWith("/")) || "";
+    const hash = createHash("sha256").update(["agy-trust", path, opts.join("|")].join("\n")).digest("hex").slice(0, 16);
+    return { hash, kind: "trust", title: "Antigravity", question: "Diesem Ordner vertrauen?", detail: path, options: opts, descs: opts.map(() => ""), freeText: null, cursor, nav: "list" };
+  }
+  const isQuestion = /enter Select/i.test(hintText) || /^Question\b/.test(title0);
+  if (isQuestion) {
+    const qline = [...head].reverse().find(l => /^Question \d+\/\d+:/.test(l)) || head[head.length - 1] || "";
+    const question = qline.replace(/^Question \d+\/\d+:\s*/, "");
+    const fi = opts.findIndex(o => AG_FREE.test(o));
+    const step = /^Question (\d+)\/(\d+):/.exec(qline);
+    const hash = createHash("sha256").update(["agy-q", question, opts.join("|")].join("\n")).digest("hex").slice(0, 16);
+    return { hash, kind: "question", title: step && step[2] !== "1" ? `Antigravity · Frage ${step[1]}/${step[2]}` : "Antigravity", question, detail: "", options: fi >= 0 ? opts.map((o, k) => (k === fi ? "Eigene Antwort" : o)) : opts, descs: opts.map(() => ""), freeText: fi >= 0 ? fi + 1 : null, cursor };
+  }
+  // Freigabe: Frage ist die letzte Zeile mit "?", Detail dazwischen (ohne "Requesting permission for:")
+  const qi = head.map(l => /\?\s*$/.test(l)).lastIndexOf(true);
+  const question = qi >= 0 ? head[qi] : "Freigeben?";
+  const detail = head.slice(0, qi < 0 ? head.length : qi).filter(l => !/^Requesting permission for:?$/i.test(l)).join("\n").slice(0, 4000);
+  const title = title0 && title0.length < 40 ? title0 : "Antigravity";
+  const hash = createHash("sha256").update(["agy", title, question, detail, opts.join("|")].join("\n")).digest("hex").slice(0, 16);
+  return { hash, kind: "permission", title, question, detail, options: opts, descs: opts.map(() => ""), freeText: null, cursor };
+}
+
+// Auffangnetz für Codex: eine Auswahl oder Abfrage, die keiner der Erkenner kennt (z. B. nach einem Codex-Update).
+// Erkannt an der Fußzeile mit Tastenhinweisen (enter/esc ...), die das normale Eingabefeld ("? for shortcuts") ersetzt.
+// blocked: herdr meldet "wartet", dann zur Not auch ohne solche Fußzeile das Ende des Bildschirms zeigen.
+const CX_HINT = /\b(enter|esc|tab|space)\b/i;
+const CX_IDLE = /\bfor (?:shortcuts|agents)\b|\besc to interrupt\b/i;
+export function codexWaitPanel(screen: string, blocked = false): Panel | null {
+  const lines = screen.split("\n").map(l => l.replace(/\s+$/, ""));
+  while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+  if (!lines.length) return null;
+  const footer = lines[lines.length - 1].trim();
+  // Normales Eingabefeld (Linie, "› …", Linie) in den letzten Zeilen: Codex wartet nur auf eine neue Nachricht
+  const tail = lines.slice(-8);
+  const composer = tail.some((l, k) => /^\s*›/.test(l) && k > 0 && RULE.test(tail[k - 1]) && RULE.test(tail[k + 1] || ""));
+  const hinted = CX_HINT.test(footer) && !CX_IDLE.test(footer) && !composer;
+  if (!hinted && !blocked) return null;
+  // Block über der Fußzeile: bis zu einer Lücke von zwei Leerzeilen, höchstens 30 Zeilen
+  const end = hinted ? lines.length - 1 : lines.length;
+  let k = end - 1, gap = 0;
+  const block: string[] = [];
+  for (; k >= 0 && block.length < 30; k--) {
+    if (!lines[k].trim()) { if (++gap >= 2 && block.some(l => l.trim())) break; block.unshift(""); continue; }
+    gap = 0; block.unshift(lines[k]);
+  }
+  while (block.length && !block[0].trim()) block.shift();
+  while (block.length && !block[block.length - 1].trim()) block.pop();
+  if (!block.length) return null;
+  const ind = Math.min(...block.filter(l => l.trim()).map(l => l.match(/^\s*/)![0].length));
+  return { text: block.map(l => l.slice(ind)).join("\n"), footer: hinted ? footer : "", codex: true };
 }

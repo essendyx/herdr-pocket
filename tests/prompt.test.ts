@@ -259,3 +259,56 @@ test("Codex beim Start: Frage zum Vertrauen in Hooks wird als Frage mit drei Opt
   expect(d.options).toEqual(["Review hooks", "Trust all and continue", "Continue without trusting (hooks won't run)"]);
   expect(d.cursor).toBe(1);
 });
+
+// Claude Code 2.1.341 schreibt die Fußzeilen klein: "tab to amend · … · esc to cancel", "enter to confirm · esc to cancel"
+test("Bash-Dialog ab Claude Code 2.1.341: Fußzeile klein geschrieben", async () => {
+  const d = parseDialog(await read("screen-bash-2.1.341.txt"))!;
+  expect(d).not.toBeNull();
+  expect(d.kind).toBe("permission");
+  expect(d.title).toBe("Bash command");
+  expect(d.detail).toContain('python3 -c "print(1+1)"');
+  expect(d.question).toBe("Do you want to proceed?");
+  expect(d.options.length).toBe(4);
+  expect(d.options[2]).toContain("switch to auto mode");
+  expect(denyOption(d)).toBe(4);
+});
+
+test("Ordner-Vertrauen ab Claude Code 2.1.341: enter to confirm klein", async () => {
+  const d = parseDialog(await read("screen-trust-2.1.341.txt"))!;
+  expect(d).not.toBeNull();
+  expect(d.options).toContain("Yes, I trust this folder");
+});
+
+test("Angebot des Vollbild-Renderers: die Frage ist die Zeile mit ?, die Punkte darunter sind Detail", async () => {
+  const d = parseDialog(await read("screen-fullscreen-angebot-2.1.341.txt"))!;
+  expect(d).not.toBeNull();
+  expect(d.question).toBe("Try the new fullscreen renderer?");
+  expect(d.title).toBe("");
+  expect(d.detail).toContain("· Selected text auto-copies to your clipboard");
+  expect(d.detail).toContain("· Flicker-free output");
+  expect(d.options).toEqual(["Yes, try it", "Not now"]);
+});
+
+test("Bash-Dialog im Vollbild-Renderer: Randstrich │ vor dem Befehl fällt weg", async () => {
+  const d = parseDialog(await read("screen-bash-vollbild-2.1.341.txt"))!;
+  expect(d).not.toBeNull();
+  expect(d.title).toBe("Bash command");
+  expect(d.question).toBe("Do you want to proceed?");
+  expect(d.detail).not.toContain("│");
+  expect(d.detail).toContain("git fetch -q origin && git log");
+  expect(d.detail).toContain('"chat|transcript|parse|screen" | head -30');
+  expect(d.options.length).toBe(4);
+});
+
+test("agentVersion: Version je Agent, unbekannter Agent leer", async () => {
+  const { agentVersion } = await import("../server/unknownscreen.ts");
+  const run = async (cmd: string[]) => cmd[0] === "claude" ? "2.1.341 (Claude Code)\n" : "opencode 1.4.2\n";
+  expect(await agentVersion("claude", run)).toBe("2.1.341");
+  expect(await agentVersion("opencode", run)).toBe("1.4.2");
+  expect(await agentVersion("agy", run)).toBe("");
+});
+
+test("Eingabefeld mit Sitzungsname in der oberen Linie ist kein Menü (Claude Code ab 2.1.341)", async () => {
+  const { parsePanel } = await import("../server/prompt.ts");
+  expect(parsePanel(await read("screen-idle-session-title.txt"), true)).toBeNull();
+});

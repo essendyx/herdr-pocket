@@ -669,9 +669,36 @@ test("Vor dem Start von Claude läuft die Vorbelegung, bei Codex nicht", async (
   await a.startAgent({ ws: "w1", cwd: "/home/alex/src/x", mode: "auto", model: "sonnet", effort: "high" } as any);
 });
 
+// Klassische Oberfläche: --settings kommt vor jedem Start von Claude dazu (neu, fortsetzen), bei Codex nicht
+test("Zusatzargumente für Claude stehen vorn, auch beim Fortsetzen, bei Codex nicht", async () => {
+  const { fn, calls } = startFake();
+  const a = new Actions(fn as any, () => snap("idle"), 0);
+  a.claudeArgs = () => ["--settings", "/s/claude-tui.json"];
+  const starts = () => calls.filter((c: any) => c.m === "agent.start").map((c: any) => c.p.args);
+  await a.startAgent({ ws: "w1", cwd: "/home/alex/src/x", mode: "auto", model: "sonnet", effort: "high" } as any);
+  await a.resume({ cwd: "/home/alex/src/x", sessionId: "abc", pane: "w1:p1", ws: "w1" });
+  await a.startAgent({ ws: "w1", cwd: "/home/alex/src/x", agent: "codex" } as any);
+  const [neu, fort, codex] = starts();
+  expect(neu.slice(0, 2)).toEqual(["--settings", "/s/claude-tui.json"]);
+  expect(fort).toEqual(["--settings", "/s/claude-tui.json", "--resume", "abc"]);
+  expect(codex).not.toContain("--settings");
+  // Fehler beim Anlegen der Datei verhindern den Start nicht
+  a.claudeArgs = () => { throw new Error("kaputt"); };
+  await a.claudeHere("w1:p1", { mode: "auto" });
+  expect(starts().at(-1)).toEqual(["--permission-mode", "auto"]);
+});
+
 // Codex-Fußzeile, wie Codex 0.168 sie zeigt
 const CX_DEFAULT = "› Ask Codex to do anything\n\n  GPT-6.2-Sol default · ~/src/x\n  ← for agents · ? for shortcuts            ⚠ 1 warning · f2 to view\n";
 const CX_PLAN = "› Ask Codex to do anything\n\n  GPT-6.2-Sol medium · ~/src/x            Plan mode (shift+tab to cycle)\n  ← for agents · ? for shortcuts\n";
+test("codexMode mit echten Bildschirmen von Codex 0.174 (Plan mode in der unteren Zeile, auch schmal)", async () => {
+  const f = (n: string) => Bun.file(import.meta.dir + "/fixtures/screens/" + n).text();
+  expect(codexMode(await f("screen-codex-default.txt"))).toBe("default");
+  expect(codexMode(await f("screen-codex-plan.txt"))).toBe("plan");
+  expect(codexMode(await f("screen-codex-plan-narrow.txt"))).toBe("plan");
+  expect(codexMode("  ← for agents · ? for shortcuts            Plan mode (shift+tab to cycle)\n")).toBe("plan");
+});
+
 test("codexMode liest Standard und Plan aus der Fußzeile, ohne Fußzeile null", () => {
   expect(codexMode(CX_DEFAULT)).toBe("default");
   expect(codexMode(CX_PLAN)).toBe("plan");
@@ -732,4 +759,48 @@ test("rename schickt /rename mit bereinigtem Namen, nur bei Claude und Codex und
   expect((await new Actions(k.fn as any, () => snap("working"), 0).rename("w1:p1", "x").catch(e => e)).status).toBe(409);
   const oc: Snapshot = { ...snap("idle"), agents: snap("idle").agents.map(x => ({ ...x, kind: "opencode" })) };
   expect((await new Actions(k.fn as any, () => oc, 0).rename("w1:p1", "x").catch(e => e)).status).toBe(400);
+});
+
+test("startAgent mit Name: erst /rename, dann die erste Nachricht; bei opencode kein Name", async () => {
+  const p9 = (kind: string): Snapshot => ({ ...snap("idle"), agents: [{ ...snap("idle").agents[0], id: "w1:p9", kind }] });
+  const cx = startFake();
+  await new Actions(cx.fn as any, () => p9("codex"), 0).startAgent({ ws: "w1", cwd: "/x", agent: "codex", name: " Login\nbauen ", prompt: "Los" } as any);
+  expect(cx.calls.filter(c => c.m === "pane.send_input").map(c => c.p.text)).toEqual(["/rename Login bauen", "Los"]);
+  const cl = startFake();
+  await new Actions(cl.fn as any, () => p9("claude"), 0).startAgent({ ws: "w1", cwd: "/x", mode: "auto", model: "sonnet", effort: "high", name: "Nur Name" });
+  expect(cl.calls.filter(c => c.m === "agent.prompt").map(c => c.p.text)).toEqual(["/rename Nur Name"]);
+  const oc = startFake();
+  await new Actions(oc.fn as any, () => p9("opencode"), 0).startAgent({ ws: "w1", cwd: "/x", agent: "opencode", name: "Egal" } as any);
+  expect(oc.calls.some(c => c.m === "pane.send_input" || c.m === "agent.prompt")).toBe(false);
+});
+
+test("startAgent mit Name bei blockiertem Terminal: Name und Nachricht der Reihe nach in die Warteschlange", async () => {
+  const p9: Snapshot = { ...snap("blocked"), agents: [{ ...snap("blocked").agents[0], id: "w1:p9", kind: "codex" }] };
+  const trust = await Bun.file(import.meta.dir + "/fixtures/screens/screen-trust.txt").text();
+  const { fn } = fake(() => trust, {
+    "tab.create": () => ({ tab: { tab_id: "w1:t9" } }), "pane.list": () => ({ panes: [{ pane_id: "w1:p9", tab_id: "w1:t9" }] }), "agent.start": () => ({}),
+  });
+  const a = new Actions(fn as any, () => p9, 0);
+  const queued: string[] = [];
+  a.onPending = (_p, t) => { queued.push(t); };
+  await a.startAgent({ ws: "w1", cwd: "/x", agent: "codex", name: "Thema", prompt: "Los" } as any);
+  expect(queued).toEqual(["/rename Thema", "Los"]);
+});
+
+test("Codex mit vollem Zugriff (Einstellung): neue und fortgesetzte Sitzungen mit --sandbox danger-full-access, Claude unberührt", async () => {
+  const w = startFake();
+  const a = new Actions(w.fn as any, () => snap("idle"), 0);
+  a.codexFullAccess = () => true;
+  await a.startAgent({ ws: "w1", cwd: "/x", agent: "codex" } as any);
+  expect(w.calls.find(c => c.m === "agent.start")!.p.args).toEqual(["--sandbox", "danger-full-access"]);
+  const r = startFake();
+  const b = new Actions(r.fn as any, () => snap("idle"), 0);
+  b.codexFullAccess = () => true;
+  await b.resume({ cwd: "/x", sessionId: "sid-9", kind: "codex", pane: "w1:p3", ws: "w1" }, { model: "gpt-6-luna" });
+  expect(r.calls.find(c => c.m === "agent.start")!.p.args).toEqual(["resume", "sid-9", "--sandbox", "danger-full-access", "-m", "gpt-6-luna"]);
+  const c = startFake();
+  const d = new Actions(c.fn as any, () => snap("idle"), 0);
+  d.codexFullAccess = () => true;
+  await d.resume({ cwd: "/x", sessionId: "sid-9", kind: "claude", pane: "w1:p3", ws: "w1" });
+  expect(c.calls.find(x => x.m === "agent.start")!.p.args).toEqual(["--resume", "sid-9"]);
 });

@@ -1,5 +1,6 @@
 // Hintergrund-KI: Optimierer, Zusammenfassung, Live-Gespräch und Aufträge über einen wählbaren Anbieter.
-// claude: "claude -p". codex: "codex exec" (ChatGPT-Abo). opencode: "opencode run" (lokale KI). openai: jede
+// claude: "claude -p". codex: "codex exec" (ChatGPT-Abo). agy: "agy --print" (Antigravity). opencode: "opencode run"
+// (lokale KI). openai: jede
 // OpenAI-kompatible API (OpenAI, LiteLLM, Ollama, vLLM ...) mit Adresse, Modell und optionalem Schlüssel.
 // Das Modell kommt bei jedem Aufruf mit (Katalog in models.ts); ohne Angabe gilt die Vorgabe des Anbieters.
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync, renameSync, unlinkSync } from "fs";
@@ -8,8 +9,9 @@ import { join } from "path";
 import type { Proc, StartProc } from "./talk.ts";
 import { engineArgs } from "./models.ts";
 
-export type Provider = "claude" | "codex" | "opencode" | "openai";
-export const PROVIDERS: Provider[] = ["claude", "codex", "opencode", "openai"];
+export type Provider = "claude" | "codex" | "agy" | "opencode" | "openai";
+// Ein gespeicherter Anbieter, den es nicht mehr gibt (z. B. "gemini", die entfernte Gemini CLI), gilt als "auto"
+export const PROVIDERS: Provider[] = ["claude", "codex", "agy", "opencode", "openai"];
 export type AiSettings = { provider: "auto" | Provider; baseUrl: string; model: string };
 export const DEFAULT_AI: AiSettings = { provider: "auto", baseUrl: "", model: "" };
 export type Spawn = (cmd: string[], cwd: string, timeoutMs: number, env?: Record<string, string>) => Promise<{ code: number; out: string; err: string }>;
@@ -50,16 +52,16 @@ export function saveAi(dir: string, b: any): AiSettings {
   return s;
 }
 
-// Welcher Anbieter gilt: ausdrücklich gewählt (wenn nutzbar), sonst automatisch Claude, Codex, eigene API, opencode
+// Welcher Anbieter gilt: ausdrücklich gewählt (wenn nutzbar), sonst automatisch Claude, Codex, Antigravity, eigene API, opencode
 // (eine eingetragene API ist bewusst eingerichtet und geht der lokalen KI vor)
 export function pickProvider(s: AiSettings, kinds: string[]): Provider | null {
   const api = !!(s.baseUrl && s.model);
   const ok = (p: Provider) => (p === "openai" ? api : kinds.includes(p));
   if (s.provider !== "auto") return ok(s.provider) ? s.provider : null;
-  return (["claude", "codex", "openai", "opencode"] as Provider[]).find(ok) ?? null;
+  return (["claude", "codex", "agy", "openai", "opencode"] as Provider[]).find(ok) ?? null;
 }
-// Aufträge brauchen einen Agent mit Werkzeugen; jeder Auftrag wählt seinen eigenen (Claude, Codex oder opencode)
-export const JOB_ENGINES = ["claude", "codex", "opencode"];
+// Aufträge brauchen einen Agent mit Werkzeugen; jeder Auftrag wählt seinen eigenen (Claude, Codex, Antigravity oder opencode)
+export const JOB_ENGINES = ["claude", "codex", "agy", "opencode"];
 export const canRunJobs = (kinds: string[]) => kinds.some(k => JOB_ENGINES.includes(k));
 
 // ---------- Einmalige Antwort ----------
@@ -109,6 +111,25 @@ async function viaOpencode(spawn: Spawn, prompt: string, cwd: string, timeoutMs:
   return { code: r.code, text: res.text, cost: res.cost, err: r.err };
 }
 
+// Antigravity: "agy -p … --output-format json" antwortet mit {conversation_id, status: SUCCESS|ERROR, response, error, usage}.
+// write: Auftrag, Werkzeuge ohne Rückfrage (--dangerously-skip-permissions); sonst Modus "plan" (liest nur, ändert nichts).
+// Der Auftrag steht als eigenes Argument hinter "--prompt=", damit ein führender Bindestrich nicht als Schalter gilt.
+export function agyRunArgs(prompt: string, opts: { model?: string; effort?: string; write?: boolean } = {}): string[] {
+  return ["agy", "--output-format", "json", ...engineArgs("agy", { model: opts.model, effort: opts.effort }),
+    ...(opts.write ? ["--dangerously-skip-permissions"] : ["--mode", "plan"]), "--print=" + prompt];
+}
+export function parseAgyRun(out: string): { text: string; error: string } {
+  const a = out.indexOf("{"), b = out.lastIndexOf("}");
+  let j: any = null; if (a >= 0 && b > a) { try { j = JSON.parse(out.slice(a, b + 1)); } catch {} }
+  const err = j && (j.status === "ERROR" || j.error) ? String(j.error?.message || j.error || "Fehler").slice(0, 300) : "";
+  return { text: typeof j?.response === "string" && !err ? j.response.trim() : "", error: err };
+}
+async function viaAgy(spawn: Spawn, prompt: string, cwd: string, timeoutMs: number, o: { model?: string; effort?: string; write?: boolean } = {}): Promise<{ code: number; text: string; err: string }> {
+  const r = await spawn(agyRunArgs(prompt, o), cwd, timeoutMs);
+  const res = parseAgyRun(r.out);
+  return { code: r.code, text: res.text, err: res.error || r.err };
+}
+
 function apiHeaders(key: string): Record<string, string> {
   return { "content-type": "application/json", ...(key ? { authorization: "Bearer " + key } : {}) };
 }
@@ -125,6 +146,11 @@ export async function complete(c: Ctx, a: Ask): Promise<string> {
   if (c.provider === "codex") {
     const r = await viaCodex(c.spawn, a.system + "\n\n" + a.user, a.cwd || "/tmp", timeoutMs, false, { model: a.model, effort: a.effort });
     if (!r.text) throw new AiError(502, r.err.trim().split("\n").slice(-3).join(" ").slice(0, 300) || "Codex hat nicht geantwortet");
+    return r.text;
+  }
+  if (c.provider === "agy") {
+    const r = await viaAgy(c.spawn, a.system + "\n\n" + a.user, a.cwd || "/tmp", timeoutMs, { model: a.model, effort: a.effort });
+    if (!r.text) throw new AiError(502, r.err.trim().split("\n").slice(-3).join(" ").slice(0, 300) || "Antigravity hat nicht geantwortet");
     return r.text;
   }
   if (c.provider === "opencode") {
@@ -214,11 +240,14 @@ async function apiTurn(c: Ctx, history: Msg[], emit: (d: string) => void): Promi
   return full;
 }
 
-// Codex und opencode im Gespräch: ganzer Verlauf als ein Aufruf, Antwort am Stück
+// Codex, Antigravity und opencode im Gespräch: ganzer Verlauf als ein Aufruf, Antwort am Stück
 async function cliTurn(c: Ctx, model: string | undefined, history: Msg[], emit: (d: string) => void): Promise<string> {
   const prompt = history.map(m => (m.role === "system" ? m.content : (m.role === "user" ? "NUTZER: " : "DU: ") + m.content)).join("\n\n") + "\n\nDU:";
-  const r = c.provider === "opencode" ? await viaOpencode(c.spawn, prompt, "/tmp", 120_000, model) : await viaCodex(c.spawn, prompt, "/tmp", 120_000, false, { model });
-  if (!r.text) throw new Error(r.err.trim().split("\n").pop() || (c.provider === "opencode" ? "opencode" : "Codex") + " hat nicht geantwortet");
+  const r = c.provider === "opencode" ? await viaOpencode(c.spawn, prompt, "/tmp", 120_000, model)
+    : c.provider === "agy" ? await viaAgy(c.spawn, prompt, "/tmp", 120_000, { model })
+      : await viaCodex(c.spawn, prompt, "/tmp", 120_000, false, { model });
+  const who = ({ opencode: "opencode", agy: "Antigravity" } as Record<string, string>)[c.provider] || "Codex";
+  if (!r.text) throw new Error(r.err.trim().split("\n").pop() || who + " hat nicht geantwortet");
   emit(r.text); return r.text;
 }
 
@@ -233,6 +262,11 @@ export type JobOut = { code: number; text: string; cost: number; ok: boolean; er
 // Codex-Auftrag: darf im Ordner schreiben und ins Netz, sonst nichts. Mails schickt die App selbst (mail.ts)
 export async function runCodexJob(spawn: Spawn, prompt: string, cwd: string, timeoutMs: number, m: { model?: string; effort?: string } = {}): Promise<JobOut> {
   const r = await viaCodex(spawn, prompt, cwd, timeoutMs, true, m);
+  return { code: r.code, text: r.text, cost: 0, ok: r.code === 0 && !!r.text, err: r.err };
+}
+// Antigravity-Auftrag: im Ordner des Auftrags, Werkzeuge ohne Rückfrage
+export async function runAgyJob(spawn: Spawn, prompt: string, cwd: string, timeoutMs: number, m: { model?: string; effort?: string } = {}): Promise<JobOut> {
+  const r = await viaAgy(spawn, prompt, cwd, timeoutMs, { ...m, write: true });
   return { code: r.code, text: r.text, cost: 0, ok: r.code === 0 && !!r.text, err: r.err };
 }
 // opencode-Auftrag: läuft im Ordner des Auftrags mit dem gewählten Modell

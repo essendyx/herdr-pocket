@@ -42,6 +42,8 @@
     markTabs(); app.dataset.mview = "main";
     setHash("#agent-" + id.replace(/:/g, "-"));
     renderAll(); loadFeed(id);
+    // Am Rechner gleich lostippen können; am Handy nicht, dort schöbe die Tastatur den Chat weg
+    if (isDesk()) setTimeout(() => { const ta = $("#msg"); if (ta && state.agent === id && !ta.closest("[inert]")) try { ta.focus({ preventScroll: true }); } catch (_) {} }, 0);
   }
   function openShell(id) {
     state.shell = id; state.agent = null;

@@ -9,10 +9,11 @@
   const aiName = (...a) => H.aiName(...a);
   const aiPlan = (...a) => H.aiPlan(...a);
   const confirmSheet = (...a) => H.confirmSheet(...a);
+  const copyText = (...a) => H.copyText(...a);
   const de = (...a) => H.de(...a);
   const refreshState = (...a) => H.refreshState(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
-  H.share({ applySec, bkClick, browserPower, cfgFields, enablePush, integClick, kindChips, kindHint, loadInteg, loadPr,
+  H.share({ acctSubmit, applySec, bkClick, browserPower, cfgFields, enablePush, integClick, kindChips, kindHint, loadInteg, loadPr,
     loadUpd, openCfg, openSec, prAlive, rbDrop, rbRestore, relInstall, relOpen, prLeave, prSwitch, refreshPushStatus, saveFeat, saveTtsSet, secClick,
     setSearch, settingsPane, setUpd, sleepSetHTML, get upd() { return upd; }, set upd(v) { upd = v; } });
   // Einstellungen und Push
@@ -21,20 +22,20 @@
     return '<div class="row"><div class="lbl">' + label + (sub ? '<small>' + sub + '</small>' : "") + '</div><button type="button" class="switch" role="switch" data-sw="' + key + '" aria-checked="' + !!on + '" aria-label="' + label + '"></button></div>';
   }
   // Nur Agents anbieten, die auf dem Rechner eingerichtet sind; die Shell geht immer
-  const KIND_CHIP = { claude: "Claude Code", codex: "Codex", opencode: "Lokale KI" };
+  const KIND_CHIP = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "Lokale KI" };
   function kindChips(selected) {
     return [...feat().kinds, "shell"].map(k => '<button type="button" aria-pressed="' + (k === selected) + '" data-chip data-kind="' + esc(k) + '">' + esc(KIND_CHIP[k] || (k === "shell" ? "Shell" : k)) + '</button>').join("");
   }
   function kindHint(k) {
     const m = feat().localModel;
-    return { claude: "Claude Code mit deinem Claude-Abo.", codex: "OpenAI Codex mit deinem ChatGPT-Abo.", opencode: "opencode mit " + (m || "einem lokalen Modell") + ". Nichts verlässt das eigene Netz.", shell: "Eine leere Shell im Projektordner." }[k] || "";
+    return { claude: "Claude Code mit deinem Claude-Abo.", codex: "OpenAI Codex mit deinem ChatGPT-Abo.", agy: "Antigravity CLI mit deinem Google-Konto, mit den Gemini-4-Modellen deines Abos.", opencode: "opencode mit " + (m || "einem lokalen Modell") + ". Nichts verlässt das eigene Netz.", shell: "Eine leere Shell im Projektordner." }[k] || "";
   }
   // Einstellungen in Bereichen: am Rechner links eine Leiste und rechts der gewählte Bereich, am Handy eine Übersicht,
   // aus der sich jeder Bereich als eigene Seite öffnet. Alle Gruppen stehen immer im DOM (nur versteckt), damit ihre
   // Ladevorgänge und paintGroup unverändert weiterlaufen; die Suche zeigt passende Gruppen aus allen Bereichen.
   const SI = p => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + p + '</svg>';
   const SET_SECS = [
-    { id: "general", t: "Allgemein", d: "Sprache, Zeitformat, Name und dieses Gerät", ic: SI('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>') },
+    { id: "general", t: "Allgemein", d: "Sprache, Zeitformat, Name und Darstellung", ic: SI('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>') },
     { id: "notify", t: "Benachrichtigungen", d: "Push, Ruhezeit, Telegram und E-Mail", ic: SI('<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>') },
     { id: "agents", t: "Agents und KI", d: "Modelle, Hintergrund-KI, Speicher", ic: SI('<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 7V4M9 12h.01M15 12h.01M9.5 15.5h5"/>') },
     { id: "voice", t: "Spracheingabe und Stimme", d: "Diktieren, Gespräch und Vorlesen", ic: SI('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>') },
@@ -58,20 +59,23 @@
           '<div class="row col"><div class="lbl">Datumsformat<small>Gilt für dieses Gerät</small></div><div class="chips">' +
           [["", "Automatisch"], ["dmy.", "31.12.2026"], ["dmy/", "31/12/2026"], ["mdy/", "12/31/2026"], ["ymd-", "2026-12-31"]].map(([v, l]) => '<button type="button" data-datefmt="' + v + '" aria-pressed="' + (I18N.datefmt === v) + '">' + l + '</button>').join("") + '</div></div>' +
           '<div class="row"><div class="field" style="flex:1;margin:0"><label for="sName">Name der App</label><input id="sName" maxlength="30" autocomplete="off" value="' + esc(H.settings.name || "herdr") + '"><small>Oben links, im Titel des Tabs und in Push-Nachrichten, auf allen Geräten</small></div><button type="button" class="btn" data-name-save>Speichern</button></div></div>') +
-        sblock("Dieses Gerät", '<div class="group" id="pushGroup"><div class="row"><div class="lbl">Push-Nachrichten<small id="pushInfo">Prüfe …</small></div><span id="pushAction"></span></div>' +
+        sblock("Dieses Gerät", '<div class="group">' +
           '<div class="row"><div class="lbl">Darstellung<small>Hell oder dunkel, gilt für dieses Gerät</small></div><div class="chips">' +
           [["auto", "Automatisch"], ["light", "Hell"], ["dark", "Dunkel"]].map(([v, l]) => '<button type="button" data-theme-set="' + v + '" aria-pressed="' + (THEME.value === v) + '">' + l + '</button>').join("") + '</div></div></div>'),
       notify:
+        sblock("Push auf diesem Gerät", '<div class="group" id="pushGroup"><div class="row"><div class="lbl">Push-Nachrichten<small id="pushInfo">Prüfe …</small></div><span id="pushAction"></span></div></div>') +
         sblock("Benachrichtigen, wenn ein Agent", '<div class="group">' + sw("blocked", "auf eine Freigabe wartet", "Kommt immer, auch nachts", H.settings.notify.blocked) + sw("done", "fertig ist", "", H.settings.notify.done) + sw("working", "anfängt zu arbeiten", "Meist zu viel, darum aus", H.settings.notify.working) +
-          sw("detail", "Befehl und Antwort in der Mitteilung zeigen", "Bei Freigaben der Befehl mit Erlauben und Ablehnen direkt in der Mitteilung, bei „fertig“ der Anfang der Antwort. Aus: nur Projekt und Status.", H.settings.notify.detail === true) + '</div>') +
+          sw("detail", "KI-Zusammenfassung bei „fertig“", "Eine Zeile in der Mitteilung: was gemacht wurde oder welche Frage offen ist. Aus: nur Projekt und Status.", H.settings.notify.detail === true) + '</div>') +
         sblock("Ruhe", '<div class="group">' + sw("quiet", "Nachts nur Freigaben, 22:00 bis 7:00", "„Fertig“ und „Arbeitet“ kommen dann nicht", H.settings.quiet) + '</div>') +
         sblock("So sieht eine Push-Nachricht aus", '<div class="lock"><div class="clock">' + new Date().toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) + '</div><div class="date">' + I18N.date(new Date(), { weekday: "long", day: "numeric", month: "long" }) + '</div>' +
           '<div class="notif"><div class="ic">' + esc((H.settings.name || "h").charAt(0).toLowerCase()) + '</div><div class="a">' + esc(ex) + ' wartet auf dich</div><div class="w">jetzt</div><div class="b">Titel der Sitzung</div></div></div>') +
         (feat().telegram ? sblock("Telegram", sgroup("tgGroup", tgSetHTML())) : "") +
         sblock("E-Mail", sgroup("mailGroup", mailSetHTML())),
       agents:
+        sblock("Konten", sgroup("acctGroup", acctSetHTML())) +
         sblock("KI-Standardmodelle", sgroup("modelDefaultsGroup", modelDefaultsHTML())) +
         sblock("Hintergrund-KI", sgroup("aiGroup", aiSetHTML())) +
+        sblock("Statusabfrage", sgroup("statusGroup", statusSetHTML())) +
         sblock("Vertrauen", sgroup("trustGroup", trustSetHTML())) +
         sblock("Arbeitsspeicher", sgroup("sleepGroup", sleepSetHTML())),
       voice:
@@ -89,8 +93,8 @@
         sblock("Update", sgroup("updGroup", updSetHTML())) +
         '<div class="sblock" id="prWrap">' + prSetHTML() + '</div>',
       help:
-        sblock("Rückmeldung", '<div class="group"><div class="row"><div class="lbl">Etwas geht nicht?<small>Landet als Issue auf GitHub. Das Repo ist öffentlich: vor dem Senden siehst du genau, was rausgeht, Schlüssel, Adressen und Namen werden geschwärzt.</small></div><button type="button" class="btn" data-report="bug">Melden</button></div>' +
-          '<div class="row"><div class="lbl">Idee oder Wunsch?<small>Schlag eine neue Funktion oder Verbesserung vor. Landet ebenfalls öffentlich als Issue auf GitHub.</small></div><button type="button" class="btn" data-report="idea">Vorschlagen</button></div></div>'),
+        sblock("Rückmeldung", '<div class="group"><div class="row"><div class="lbl">Etwas geht nicht?<small>Landet privat beim Projekt, über den Einreichungsdienst. Vor dem Senden siehst du genau, was rausgeht, Schlüssel, Adressen und Namen werden geschwärzt.</small></div><button type="button" class="btn" data-report="bug">Melden</button></div>' +
+          '<div class="row"><div class="lbl">Idee oder Wunsch?<small>Schlag eine neue Funktion oder Verbesserung vor. Landet ebenfalls privat beim Projekt.</small></div><button type="button" class="btn" data-report="idea">Vorschlagen</button></div></div>'),
     };
     const nav = SET_SECS.map(x => '<button type="button" class="snav" data-sset="' + x.id + '"><span class="sic">' + x.ic + '</span><span class="stx"><b>' + x.t + '</b><small>' + x.d + '</small></span><span class="sbadge" data-sbadge="' + x.id + '" hidden></span><span class="schev">' + SCHEV + '</span></button>').join("");
     return '<div class="setwrap">' +
@@ -173,6 +177,130 @@
     API.get("/api/doctor").then(v => { integ.doctor = { checks: v.checks || [] }; }).catch(e => { integ.doctor = { error: e.message || "Fehler" }; })
       .then(() => paintGroup("doctorGroup", doctorSetHTML));
   }
+  // Konten von Claude, Codex und GitHub: anmelden, wechseln und abmelden, ohne den Einrichtungsassistenten. Die Anmeldung
+  // läuft über dieselben Endpunkte wie im Assistenten; das bisherige Konto bleibt, bis das neue bestätigt ist.
+  const ACC_NAME = { claude: "Claude", codex: "Codex", gh: "GitHub" };
+  const ACC_LIVE = ["starting", "waiting", "verifying"];
+  const POLL = () => window.HERDR_SETUP_POLL || 1500;
+  let accTimer = null;
+  const accLogin = p => (integ.acct && integ.acct.logins && integ.acct.logins[p]) || null;
+  const accLive = p => { const l = accLogin(p); return !!(l && ACC_LIVE.includes(l.state)); };
+  function acctSetHTML() {
+    const v = integ.acct;
+    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    if (v.error) return '<div class="row"><div class="lbl">Konten ließen sich nicht laden<small data-noi18n>' + esc(T(v.error)) + '</small></div><button type="button" class="btn" data-acct-reload>Neu laden</button></div>';
+    const list = (v.accounts || []).filter(a => a.installed && ACC_NAME[a.provider]);
+    if (!list.length) return '<div class="row"><div class="lbl">Keine Konten<small>Claude Code, Codex und die GitHub CLI sind auf diesem Server nicht installiert.</small></div></div>';
+    return list.map(acctRowHTML).join("") +
+      '<div class="row col"><small>Gilt für alle Agents auf diesem Server. Laufende Agents nutzen ein neues Konto erst nach einem Neustart.</small></div>';
+  }
+  function acctRowHTML(a) {
+    const p = a.provider, l = accLogin(p), live = accLive(p), busy = integ.acct.busy === p;
+    const who = a.loggedIn ? '<small><span>Angemeldet als</span> <b data-noi18n>' + esc(a.account || "?") + '</b></small>' : '<small>Nicht angemeldet</small>';
+    const btns = live ? '<button type="button" class="btn" data-acct-cancel="' + p + '">Abbrechen</button>'
+      : '<div class="btnrow">' + (a.loggedIn
+        ? '<button type="button" class="btn" data-acct-login="' + p + '"' + (busy ? " disabled" : "") + '>Wechseln</button><button type="button" class="btn" data-acct-logout="' + p + '"' + (busy ? " disabled" : "") + '>' + (busy ? "Melde ab …" : "Abmelden") + '</button>'
+        : '<button type="button" class="btn primary" data-acct-login="' + p + '">Anmelden</button>') + '</div>';
+    let more = "";
+    if (live) more = '<div class="row col" data-acct-flow="' + p + '">' + acctFlowHTML(p, l, a) + '</div>';
+    else if (l && l.state === "failed") more = '<div class="row col" role="alert"><small><b>Anmeldung nicht gelungen</b></small><small data-noi18n>' + esc(l.error || "") + '</small></div>';
+    const old = (p === "claude" || p === "codex") && H.oldAcctHTML ? H.oldAcctHTML(p) : "";
+    return '<div class="row" data-acct="' + p + '"><div class="lbl">' + ACC_NAME[p] + who + '</div>' + btns + '</div>' + more + (old ? '<div class="row col">' + old + '</div>' : "");
+  }
+  function acctFlowHTML(p, l, a) {
+    // GitHub hält danach zwei Konten; das bisherige entfernt der Server nur hier, sein Token bei GitHub bleibt gültig
+    const ghNote = p === "gh" && a.loggedIn && a.account ? '<small data-acct-ghnote>' + esc(T("Meldest du dich mit einem anderen Konto an, wird {who} danach nur von diesem Server entfernt. Sein Schlüssel bleibt bei GitHub gültig.", { who: a.account })) + '</small>' : "";
+    return acctStepHTML(p, l) + ghNote;
+  }
+  function acctStepHTML(p, l) {
+    if (l.state === "starting") return '<small>Anmeldung wird vorbereitet …</small>';
+    if (l.state === "verifying") return '<small>Code wird geprüft …</small>';
+    const open = l.url ? '<a class="btn primary" href="' + esc(l.url) + '" target="_blank" rel="noopener noreferrer">Anmeldeseite öffnen</a>' : "";
+    if (l.needsCode) {
+      return '<small>' + esc(T("Melde dich mit deinem {name}-Konto an und erlaube den Zugriff.", { name: ACC_NAME[p] })) + ' ' + esc(T("{name} zeigt danach einen Code an. Kopiere ihn und füge ihn hier ein.", { name: ACC_NAME[p] })) + '</small>' +
+        '<div class="btnrow">' + open + '</div>' +
+        field("acctCode-" + p, "Code von der Anmeldeseite", "", ' placeholder="Code einfügen" data-acct-code="' + p + '"') +
+        '<div class="btnrow"><button type="button" class="btn primary" data-acct-submit="' + p + '">Bestätigen</button></div>';
+    }
+    return '<small>Kopiere den Einmalcode, öffne die Anmeldeseite und gib ihn dort ein.</small>' +
+      '<div class="btnrow"><code class="acctcode" data-noi18n>' + esc(l.code || "") + '</code><button type="button" class="btn" data-acct-copy="' + p + '">Kopieren</button>' + open + '</div>' +
+      '<small>Warte auf deine Bestätigung …</small>';
+  }
+  const paintAcct = fresh => paintGroup("acctGroup", acctSetHTML, fresh);
+  function loadAcct() {
+    return API.get("/api/settings/accounts").then(v => { integ.acct = { accounts: v.accounts || [], logins: v.logins || {} }; })
+      .catch(e => { integ.acct = { error: e.message || "Fehler" }; })
+      .then(() => { paintAcct(); acctPoll(); });
+  }
+  // Solange eine Anmeldung läuft: ihren Stand abfragen; fertig heißt Konten neu laden
+  function acctPoll() {
+    clearTimeout(accTimer);
+    const live = Object.keys(ACC_NAME).filter(accLive);
+    if (!live.length) return;
+    accTimer = setTimeout(async () => {
+      if (!$("#acctGroup")) return;
+      let done = null;
+      for (const p of live) {
+        try {
+          const l = await API.get("/api/setup/login/" + p);
+          if (!integ.acct || !integ.acct.logins) return;
+          integ.acct.logins[p] = l;
+          if (l && l.state === "done") done = { p, who: l.account };
+        } catch (_) {}
+      }
+      if (done) {
+        integ.acct.logins[done.p] = null;
+        toast(done.who ? T("Angemeldet als {who}", { who: done.who }) : T("{name} ist angemeldet", { name: ACC_NAME[done.p] }));
+        return loadAcct();
+      }
+      paintAcct(); acctPoll();
+    }, POLL());
+  }
+  function acctStart(p) {
+    integ.acct.logins[p] = { provider: p, state: "starting" };
+    paintAcct();
+    API.post("/api/setup/login/" + p).then(l => { integ.acct.logins[p] = l; }).catch(e => { integ.acct.logins[p] = null; toast(e.message); })
+      .then(() => { paintAcct(); acctPoll(); });
+  }
+  function acctSubmit(p) {
+    const inp = $("#acctCode-" + p), code = inp ? inp.value.trim() : "";
+    if (!code) { toast("Code fehlt"); if (inp) inp.focus(); return; }
+    API.post("/api/setup/login/" + p + "/code", { code }).then(l => { integ.acct.logins[p] = l; }).catch(e => toast(e.message))
+      .then(() => { paintAcct(true); acctPoll(); });
+  }
+  function acctLogout(p) {
+    const name = ACC_NAME[p];
+    const go = revoke => {
+      integ.acct.busy = p; paintAcct();
+      API.post("/api/settings/accounts/" + p + "/logout", { revoke }).then(() => toast(revoke ? "Von GitHub abgemeldet, Schlüssel ungültig gemacht" : T("Von {name} abgemeldet", { name }))).catch(e => toast(e.message))
+        .then(() => { if (integ.acct) integ.acct.busy = null; return loadAcct(); });
+    };
+    // GitHub: wahlweise nur hier oder auch bei GitHub (gh widerruft dann den Token, Kopien woanders werden ungültig)
+    if (p === "gh") {
+      confirmSheet("Von GitHub abmelden?", "git push, die PR-Anzeige und Pull Requests durch Agents gehen erst nach einer neuen Anmeldung wieder. „Nur auf diesem Server“ entfernt das Konto hier, sein Schlüssel bleibt bei GitHub gültig. „Schlüssel ungültig machen“ sperrt ihn auch bei GitHub, Kopien davon an anderen Stellen funktionieren dann nicht mehr.", [
+        { l: "Nur auf diesem Server abmelden", kind: "primary", act: () => go(false) },
+        { l: "Abmelden und Schlüssel ungültig machen", kind: "danger", act: () => go(true) },
+        { l: "Abbrechen" }]);
+      return;
+    }
+    confirmSheet(T("Von {name} abmelden?", { name }), T("Laufende {name}-Agents verlieren den Zugang, neue starten erst wieder mit einem angemeldeten Konto.", { name }), [
+      { l: "Abmelden", kind: "danger", act: () => go(false) },
+      { l: "Abbrechen" }]);
+  }
+  function acctClick(t) {
+    const d = t.dataset;
+    if (d.acctLogin) { acctStart(d.acctLogin); return true; }
+    if (d.acctCancel) {
+      const p = d.acctCancel; integ.acct.logins[p] = null; clearTimeout(accTimer);
+      API.del("/api/setup/login/" + p).catch(() => {}).then(() => { paintAcct(); acctPoll(); });
+      return true;
+    }
+    if (d.acctSubmit) { acctSubmit(d.acctSubmit); return true; }
+    if (d.acctCopy) { const l = accLogin(d.acctCopy); if (l && l.code) copyText(l.code, "Kopiert"); return true; }
+    if (d.acctLogout) { acctLogout(d.acctLogout); return true; }
+    if (t.hasAttribute("data-acct-reload")) { integ.acct = null; paintAcct(); loadAcct(); return true; }
+    return false;
+  }
   // Claude Code fragt in einem neuen Ordner „Diesem Ordner vertrauen?“; auf Wunsch beantwortet der Server das selbst
   const trustSetHTML = () => sw("autoTrust", "Ordner-Vertrauen selbst bestätigen", "Beantwortet die Frage von Claude Code „Diesem Ordner vertrauen?“ automatisch. Aus ist sicherer: die Frage schützt vor Hooks und MCP-Servern aus fremden Repos.", !!H.settings.autoTrust);
   const SLEEP_OPTS = [[0, "Nie"], [2, "2 Std"], [6, "6 Std"], [12, "12 Std"], [24, "1 Tag"], [48, "2 Tage"]];
@@ -182,7 +310,7 @@
       '<div class="chips">' + SLEEP_OPTS.map(([h, l]) => '<button type="button" data-sleep-hours="' + h + '" aria-pressed="' + ((H.settings.sleepHours ?? 12) === h) + '">' + l + '</button>').join("") + '</div></div>';
   }
   // Einstellungen der Spracheingabe und der Browser-Integration: vom Server geladen, Gruppen werden einzeln neu gezeichnet
-  const integ = { doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
+  const integ = { acct: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
   // Funktionen an- und abschalten, wie im Installationsassistenten. Was nicht installiert ist, bleibt grau mit Hinweis.
   function featSetHTML() {
     const v = integ.feat;
@@ -190,9 +318,13 @@
     const f = v.features, a = v.avail, INST = "nicht installiert, einrichten mit install.sh";
     const row = (key, label, sub, on, can) => '<div class="row"><div class="lbl">' + label + (sub ? '<small>' + esc(sub) + '</small>' : "") + '</div><button type="button" class="switch" role="switch" data-feat="' + key + '" aria-checked="' + !!on + '" aria-label="' + esc(label) + '"' + (can ? "" : " disabled") + '></button></div>';
     const kind = (k, label, sub) => row("kind:" + k, label, a[k] ? sub : INST, f.kinds.includes(k), a[k] || f.kinds.includes(k));
-    return '<div class="row"><div class="lbl">Einrichtungsassistent<small>Konten von Claude, Codex und GitHub anmelden</small></div><button type="button" class="btn" data-setup-open>Öffnen</button></div>' +
+    return '<div class="row"><div class="lbl">Einrichtungsassistent<small>Konten von Claude, Codex, Antigravity und GitHub anmelden</small></div><button type="button" class="btn" data-setup-open>Öffnen</button></div>' +
       kind("claude", "Claude Code", "Agent mit Claude-Abo") +
       kind("codex", "Codex", "Agent mit ChatGPT-Abo" + (v.docker ? " · Sandbox: Container" : "")) +
+      (f.kinds.includes("codex") ? (v.codexContainer
+        ? row("codexFullAccess", "Codex mit vollem Zugriff", "im Container immer an, die Grenze ist der Container selbst", true, false)
+        : row("codexFullAccess", "Codex mit vollem Zugriff", "startet und setzt Sitzungen fort mit --sandbox danger-full-access, ohne Sandbox", f.codexFullAccess, true)) : "") +
+      kind("agy", "Antigravity", "Agent mit Google-Konto (Antigravity CLI, Gemini 4)") +
       kind("opencode", "Lokale KI", "opencode mit lokalem Modell") +
       (f.kinds.includes("opencode") ? '<div class="row col">' + field("fModel", "Name des lokalen Modells", f.localModel, 'placeholder="z. B. Qwen 3.5 9B" maxlength="40"') + '</div>' : "") +
       (v.docker ? browserRow(v, row) : row("browser", "Browser-Tab", a.browser ? "Chrome der Agents ansehen und bedienen" : "nicht eingerichtet, einrichten mit install.sh", f.browser && a.browser, a.browser)) +
@@ -202,7 +334,7 @@
       row("gh", "Pull Requests und CI", a.gh ? "über die GitHub CLI" : "GitHub CLI fehlt", f.gh, a.gh || f.gh) +
       row("answers", "Antwortknöpfe", answersSub(v.answers), v.answers.state !== "aus", Object.values(v.answers.agents).some(x => x !== "eigen")) +
       (a.claude && f.kinds.includes("claude") ? row("tips", "Tipps in Claude Code", "Plugin „You should know“ mit „Wusste ich schon“", v.tips, true) : "") +
-      (f.kinds.some(k => k === "codex" || k === "opencode") ? row("agentTips", "Tipps für Codex und opencode", "Karte über dem Eingabefeld, gemerkt auf dem Server", f.agentTips !== false, true) : "") +
+      (f.kinds.some(k => k === "codex" || k === "agy" || k === "opencode") ? row("agentTips", "Tipps für Codex, Antigravity und opencode", "Karte über dem Eingabefeld, gemerkt auf dem Server", f.agentTips !== false, true) : "") +
       row("usage", "Abo-Anzeige im Kopf", v.usage === "fremd" ? "es gibt schon eine andere Statuszeile in ~/.claude/settings.json" : "Statuszeile in ~/.claude/settings.json", v.usage === "an", v.usage !== "fremd");
   }
   // Docker-Betrieb: der Schalter lädt und startet Chrome über ctl bzw. hält ihn an; Fortschritt aus /api/settings/features
@@ -347,6 +479,63 @@
     const g = $("#updGroup"); if (g) g.innerHTML = updSetHTML();
     paintPr(); reSearch();
     prAlive();
+    updCard();
+  }
+  // Hinweiskarte unten (Handy über der Leiste, Rechner unten rechts), ohne in die Einstellungen zu müssen:
+  // 1. neue Version verfügbar: einmal je Version und Gerät, „Später“ merkt sich die Version
+  // 2. ein anderes Gerät hat aktualisiert, diese Seite zeigt noch den alten Stand: neu laden
+  let verSeen = null, cardKey = "";
+  const UPD_SKIP = "herdr-upd-skip";
+  function updCard() {
+    const u = upd; if (!u) return;
+    if (u.version && verSeen == null) verSeen = u.version;
+    let k = "", html = "";
+    if (u.version && verSeen && u.version !== verSeen && !updApplying) {
+      k = "reload:" + u.version;
+      html = cardHTML("reload", T("App wurde aktualisiert"), T("Version {v} läuft jetzt. Lade neu, um sie zu nutzen.", { v: u.version }),
+        '<button type="button" class="btn primary" data-updc="reload">' + esc(T("Neu laden")) + '</button>');
+    } else if (u.channel === "release" && u.available && u.release && !u.blocker && u.state !== "prtest" && u.state !== "unknown" && u.docker !== "dev") {
+      const tag = u.release.tag;
+      let skip = ""; try { skip = localStorage.getItem(UPD_SKIP) || ""; } catch (_) {}
+      if (skip !== tag || updApplying) {
+        k = "avail:" + tag + ":" + (u.busy || updApplying ? 1 : 0);
+        const busy = u.busy || updApplying;
+        html = cardHTML("avail", T("Neue Version verfügbar"), T("{neu} ist bereit, installiert ist {alt}.", { neu: tag, alt: u.version || (u.current || "").slice(0, 7) }),
+          (busy ? "" : '<button type="button" class="btn" data-updc="details">'  + esc(T("Was ist neu")) + '</button>') +
+          '<button type="button" class="btn primary" data-updc="apply"' + (busy ? " disabled" : "") + '>' + esc(busy ? T("Aktualisiere …") : T("Jetzt aktualisieren")) + '</button>');
+      }
+    }
+    if (k === cardKey) return;
+    cardKey = k;
+    let el = document.getElementById("updCard");
+    if (!html) { if (el) { el.classList.remove("show"); setTimeout(() => { if (!cardKey && el.parentNode) el.remove(); }, 250); } return; }
+    if (!el) {
+      el = document.createElement("div"); el.id = "updCard"; el.className = "updcard"; el.setAttribute("role", "dialog"); el.setAttribute("aria-live", "polite");
+      el.addEventListener("click", updCardClick);
+      document.body.appendChild(el);
+      requestAnimationFrame(() => requestAnimationFrame(() => el.classList.add("show")));
+    }
+    el.innerHTML = html; el.setAttribute("aria-label", el.querySelector("b").textContent);
+  }
+  function cardHTML(kind, title, sub, btns) {
+    const icon = kind === "reload"
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>'
+      : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>';
+    return '<div class="updc-ic ' + kind + '" aria-hidden="true">' + icon + '</div><div class="updc-tx"><b>' + esc(title) + '</b><span data-noi18n>' + esc(sub) + '</span></div>' +
+      (kind === "avail" ? '<button type="button" class="updc-x" data-updc="later" aria-label="' + esc(T("Später")) + '" title="' + esc(T("Später")) + '">×</button>' : "") +
+      '<div class="updc-btns">' + btns + '</div>';
+  }
+  function updCardClick(e) {
+    const b = e.target.closest("[data-updc]"); if (!b || b.disabled) return;
+    const a = b.dataset.updc;
+    if (a === "reload") { location.reload(); return; }
+    if (a === "later") { try { localStorage.setItem(UPD_SKIP, upd.release.tag); } catch (_) {} cardKey = "-"; updCard(); return; }
+    if (a === "details") {
+      const t = document.querySelector('.tabbar [data-tab="settings"], [data-tab="settings"]'); if (t) t.click();
+      setTimeout(() => { openSec("system"); const g = $("#updGroup"); if (g) g.scrollIntoView({ block: "start", behavior: "smooth" }); }, 60);
+      return;
+    }
+    if (a === "apply") { applyUpd(); updCard(); }
   }
   function loadUpd() { API.get("/api/update").then(v => { setUpd(v); if (!v.docker) loadPr(); }).catch(() => {}); }
   // Im PR-Test: einmal melden, dass die Oberfläche fertig geladen hat (erste Darstellung da und /api/update sagt prtest).
@@ -454,7 +643,7 @@
       { l: "Zurückspielen", kind: "primary", act: () => go(true) }, { l: "Behalten", act: () => go(false) }, { l: "Abbrechen" }]);
   }
   // Antwortknöpfe je Agent: in welcher globalen Anweisungsdatei die Regel steht
-  const RULE_PATH = { claude: "~/.claude/CLAUDE.md", codex: "~/.codex/AGENTS.md", opencode: "~/.config/opencode/AGENTS.md" };
+  const RULE_PATH = { claude: "~/.claude/CLAUDE.md", codex: "~/.codex/AGENTS.md", agy: "~/.gemini/GEMINI.md", opencode: "~/.config/opencode/AGENTS.md" };
   function answersSub(x) {
     const parts = Object.entries(x.agents).map(([k, st]) => (KIND_CHIP[k] || k) + ": " + (st === "eigen" ? "von Hand" : st === "an" ? "an" : "aus"));
     return "Regel in " + Object.keys(x.agents).map(k => RULE_PATH[k] || k).join(", ") + (parts.length > 1 || x.state !== "aus" ? " (" + parts.join(", ") + ")" : "") + ". Gilt für neu gestartete Sitzungen";
@@ -539,6 +728,14 @@
       (v.keySource === "app" ? '<button type="button" class="btn" data-vclear>App-Schlüssel löschen</button>' : "") + '</div>' +
     '</div>';
   }
+  // Prompt der Statusabfrage (Knopf im Chat, solange ein Agent arbeitet)
+  function statusSetHTML() {
+    const v = integ.status;
+    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    return '<div class="row col"><div class="lbl">Prompt für den Lagebericht<small>Der Knopf „Status“ im Chat eines arbeitenden Agents schickt diesen Prompt mit Verlauf und Bildschirm an das Modell des Agents oder das im Fenster gewählte. Der Agent wird nicht unterbrochen.</small></div>' +
+      '<div class="field"><label for="stPrompt">Prompt</label><textarea id="stPrompt" rows="12" spellcheck="false" data-noi18n>' + esc(v.prompt) + '</textarea></div>' +
+      '<div class="btnrow"><button type="button" class="btn primary" data-stp-save>Speichern</button>' + (v.isDefault ? "" : '<button type="button" class="btn" data-stp-reset>Standard wiederherstellen</button>') + '</div></div>';
+  }
   function browserSetHTML() {
     const b = integ.browser;
     if (!b) return '<div class="row"><div class="lbl">Lade …</div></div>';
@@ -546,6 +743,13 @@
     const since = c.since ? I18N.dt(new Date(c.since), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
     return '<div class="row"><div class="lbl">Chrome-Container<small>' + (c.state === "running" ? "läuft seit " + esc(since) : esc(c.state)) + '</small></div>' + (b.canRestart === false ? "" : '<button type="button" class="btn" data-brestart>Neu starten</button>') + '</div>' +
       '<div class="row"><div class="lbl">DevTools-Port<small>' + (b.cdp.ok ? esc(b.cdp.browser || "erreichbar") : "nicht erreichbar") + '</small></div></div>' +
+      // Ältere Server kennen das Schließen ungenutzter Tabs noch nicht
+      (b.tabs ? '<div class="row col"><div class="lbl">Ungenutzte Tabs schließen<small>Tabs, die so lange weder sichtbar waren noch Adresse oder Titel geändert haben. Der letzte Tab bleibt immer offen.</small></div>' +
+        '<div class="chips"><button type="button" data-btabs-on="1" aria-pressed="' + b.tabs.on + '">An</button><button type="button" data-btabs-on="0" aria-pressed="' + !b.tabs.on + '">Aus</button></div>' +
+        field("bTabsMin", "Nach Minuten (5 bis 1440)", String(b.tabs.minutes), ' inputmode="numeric"') +
+        (b.tabs.keep ? '<div class="field"><label for="bTabsKeep">Immer offen lassen</label><textarea id="bTabsKeep" rows="3" autocapitalize="off" spellcheck="false" placeholder="z. B. herdr-app.example.com">' + esc(b.tabs.keep.join("\n")) + '</textarea></div>' +
+          '<small class="muted">Eine Adresse pro Zeile. Ohne Pfad gilt sie für die ganze Domain samt Subdomains, mit Pfad für alle Adressen, die so beginnen.</small>' : "") +
+        '<div class="btnrow"><button type="button" class="btn primary" data-btabs-save>Speichern</button></div></div>' : "") +
       // Je eingerichtetem Agent ein Eintrag; ältere Server liefern nur den von Claude Code
       (b.mcps || [{ kind: "claude", mcp: m }]).map((x, i) => '<div class="row"><div class="lbl">MCP-Server in ' + esc(x.kind === "opencode" ? "opencode" : KIND_CHIP[x.kind] || x.kind) + '<small>' + (x.mcp ? (x.mcp.connected ? "verbunden" : esc(x.mcp.status || "nicht verbunden")) + (x.mcp.version ? " · @playwright/mcp " + esc(x.mcp.version) : "") : "nicht eingetragen") + '</small></div>' + (i === 0 ? '<button type="button" class="btn" data-brefresh>Prüfen</button>' : "") + '</div>').join("") +
       // Version und Adresse ändern geht über "claude mcp", also nur mit Claude Code; sonst über install.sh
@@ -583,7 +787,7 @@
     return API.put("/api/settings/mail", body).then(v => { integ.mail = v; integ.mailSec = null; paintInteg("mailGroup"); API.get("/api/settings/features").then(f => { integ.feat = f; paintInteg(); }); toast(body.host ? "Gespeichert" : "Mailserver entfernt"); });
   }
   // Hintergrund-KI: wer Optimierer, Zusammenfassung, Gespräch und Aufträge übernimmt
-  const AI_NAME = { claude: "Claude Code", codex: "Codex", opencode: "opencode", openai: "Eigene API" };
+  const AI_NAME = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "opencode", openai: "Eigene API" };
   function aiSetHTML() {
     const a = integ.ai;
     if (!a) return '<div class="row"><div class="lbl">Lade …</div></div>';
@@ -594,8 +798,8 @@
     const chip = (k, l) => '<button type="button" data-ai-prov="' + k + '" aria-pressed="' + (a.provider === k) + '">' + l + '</button>';
     return '<div class="row col">' +
       '<div class="lbl">Anbieter<small>Für Nachricht verbessern, Zusammenfassen, Live-Gespräch und Aufträge. Gerade aktiv: ' + esc(eff) +
-        (a.effective && !a.jobs ? '. Aufträge brauchen Claude Code, Codex oder opencode.' : ". Aufträge wählen ihren Agent selbst.") + '</small></div>' +
-      '<div class="chips">' + chip("auto", "Automatisch") + ["claude", "codex", "opencode"].filter(k => feat().kinds.includes(k)).map(k => chip(k, AI_NAME[k])).join("") + chip("openai", "Eigene API") + '</div>' +
+        (a.effective && !a.jobs ? '. Aufträge brauchen Claude Code, Codex, Antigravity oder opencode.' : ". Aufträge wählen ihren Agent selbst.") + '</small></div>' +
+      '<div class="chips">' + chip("auto", "Automatisch") + ["claude", "codex", "agy", "opencode"].filter(k => feat().kinds.includes(k)).map(k => chip(k, AI_NAME[k])).join("") + chip("openai", "Eigene API") + '</div>' +
       (own ? field("aiBase", "Adresse (OpenAI-kompatibel, z. B. LiteLLM, Ollama, OpenAI)", a.baseUrl, ' inputmode="url" placeholder="http://127.0.0.1:11434/v1"') +
         field("aiModel", "Modell", a.model) +
         field("aiKey", "API-Schlüssel (leer bei lokalen Diensten)", "", ' type="password" placeholder="' + (a.hasKey ? "gespeichert, leer lassen zum Behalten" : "kein Schlüssel") + '"')
@@ -761,15 +965,18 @@
     paintGroup("ttsGroup", ttsSetHTML, f("ttsGroup"));
     paintGroup("tgGroup", tgSetHTML, f("tgGroup"));
     paintGroup("storeGroup", storeSetHTML, f("storeGroup"));
+    paintGroup("statusGroup", statusSetHTML, f("statusGroup"));
     paintGroup("featGroup", featSetHTML, f("featGroup"));
   }
   function loadInteg() {
     loadDoctor();
+    loadAcct();
     API.get("/api/settings/voice").then(v => { integ.voice = v; paintInteg(); }).catch(e => toast(e.message));
     if (H.S.browser) API.get("/api/settings/browser").then(b => { integ.browser = b; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/tts").then(v => { integ.tts = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/telegram").then(v => { integ.tg = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/storage").then(v => { integ.store = v; paintInteg(); }).catch(e => toast(e.message));
+    API.get("/api/settings/status-prompt").then(v => { integ.status = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/features").then(v => { integ.feat = v; paintInteg(); if (bBusy(v.browserJob)) browserPoll(); }).catch(e => toast(e.message));
     API.get("/api/settings/ai").then(v => { integ.ai = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/mail").then(v => { integ.mail = v; paintInteg(); }).catch(e => toast(e.message));
@@ -789,6 +996,7 @@
   let restartArmed = 0;
   function integClick(t) {
     if (t.hasAttribute("data-doctor-run")) { loadDoctor(); return true; }
+    if (acctClick(t)) return true;
     if (t.dataset.mailPreset) {
       const [h, p, sec] = MAIL_PRESET[t.dataset.mailPreset];
       $("#mHost").value = h; $("#mPort").value = p; integ.mailSec = sec;
@@ -837,6 +1045,11 @@
       API.del("/api/settings/telegram/groups/" + encodeURIComponent(t.dataset.gdel)).then(v => { setTg(v); toast("Entfernt"); }).catch(e => toast(e.message));
       return true;
     }
+    if (t.hasAttribute("data-stp-save") || t.hasAttribute("data-stp-reset")) {
+      const prompt = t.hasAttribute("data-stp-reset") ? "" : $("#stPrompt").value;
+      API.put("/api/settings/status-prompt", { prompt }).then(v => { integ.status = v; paintInteg("statusGroup"); toast("Gespeichert"); }, e => toast(e.message));
+      return true;
+    }
     if (t.dataset.storeDays !== undefined) { API.put("/api/settings/storage", { days: Number(t.dataset.storeDays) }).then(v => { integ.store = v; paintInteg(); toast("Gespeichert"); }, e => toast(e.message)); return true; }
     if (t.hasAttribute("data-vpreset")) { const p = VPRESET[t.dataset.vpreset]; $("#vBase").value = p[0]; $("#vModel").value = p[1]; return true; }
     if (t.hasAttribute("data-vsave")) { saveVoiceSet().catch(e => toast(e.message)); return true; }
@@ -848,6 +1061,15 @@
       return true;
     }
     if (t.hasAttribute("data-blatest")) { $("#bVer").value = integ.browser.latest; return true; }
+    if (t.dataset.btabsOn !== undefined || t.hasAttribute("data-btabs-save")) {
+      const on = t.dataset.btabsOn !== undefined ? t.dataset.btabsOn === "1" : integ.browser.tabs.on;
+      const body = { on, minutes: Number(val("bTabsMin")) };
+      if ($("#bTabsKeep")) body.keep = $("#bTabsKeep").value.split("\n").map(x => x.trim()).filter(Boolean);
+      API.put("/api/settings/browser/tabs", body).then(r => {
+        integ.browser = Object.assign({}, integ.browser, { tabs: r.tabs }); paintInteg("browserSetGroup"); toast("Gespeichert");
+      }, e => toast(e.message));
+      return true;
+    }
     if (t.hasAttribute("data-brefresh")) { toast("Prüfe …"); API.get("/api/settings/browser").then(b => { integ.browser = b; paintInteg(); toast("Aktualisiert"); }, e => toast(e.message)); return true; }
     if (t.hasAttribute("data-bsave")) {
       toast("Trage den MCP-Server ein …");
@@ -869,8 +1091,11 @@
     const info = $("#pushInfo"), actEl = $("#pushAction");
     if (!info) return;
     const supported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
-    if (!supported || !standalone()) {
-      info.textContent = /iPhone|iPad/.test(navigator.userAgent) && !standalone() ? "Erst über Teilen, „Zum Home-Bildschirm“ installieren und von dort öffnen" : supported ? "Für Push die App installieren" : "Dieser Browser kann keine Push-Nachrichten";
+    // iOS kann Web-Push nur in der installierten App, andere Browser (z. B. Chrome, Edge am PC) auch im normalen Tab
+    const iosTab = /iPhone|iPad/.test(navigator.userAgent) && !standalone();
+    if (!supported || iosTab) {
+      // Ohne https (z. B. Aufruf über die IP-Adresse) gibt es keinen Service Worker, also auch kein Push
+      info.textContent = iosTab ? "Erst über Teilen, „Zum Home-Bildschirm“ installieren und von dort öffnen" : !window.isSecureContext ? "Geht nur über https, nicht über die IP-Adresse" : "Dieser Browser kann keine Push-Nachrichten";
       actEl.innerHTML = ""; return;
     }
     let sub = null;
@@ -904,8 +1129,27 @@
       '<div class="field" role="group" aria-labelledby="' + gid + 'm"><label id="' + gid + 'm">Modell</label><div class="radios">' + (pre ? '<button type="button" data-set="' + pre + 'model" data-val="" aria-pressed="' + !c.model + '"><span class="r"></span><span><b>Standardmodell</b></span></button>' : "") + MODELS.map(x => '<button type="button" data-set="' + pre + 'model" data-val="' + x.v + '" aria-pressed="' + (c.model === x.v) + '"><span class="r"></span><span><b>' + esc(x.n) + '</b>' + (x.d ? '<small>' + esc(x.d) + '</small>' : "") + '</span></button>').join("") + '</div></div>' +
       '<div class="field" role="group" aria-labelledby="' + gid + 'e"><label id="' + gid + 'e">Effort</label><div class="segw">' + EFFORTS.map(e => '<button type="button" data-set="' + pre + 'effort" data-val="' + e[0] + '" aria-pressed="' + (c.effort === e[0]) + '">' + esc(e[1]) + '</button>').join("") + '</div><div class="hint">Mehr Effort heißt gründlicher, aber langsamer und teurer.</div></div>';
   }
-  // Laufender Agent ohne Claude (Codex, opencode): ein Tipp auf Modell oder Effort setzt die Sitzung mit den neuen Werten fort
-  async function openEngineCfg(a) {
+  // Laufender Agent ohne Claude (Codex, Antigravity, opencode): ein Tipp auf Modell oder Effort setzt die Sitzung mit den neuen Werten fort
+  // Ein Knopf, eine Wahl: Tipp auf Modus, Modell oder Effort zeigt nur dieses Feld, Überschrift statt Projektname.
+  // Ohne only (Agent-Menü) bleibt das ganze Sheet. Felder erkennt man am Ende ihrer Label-ID: o Modus, m Modell, e Effort.
+  const CFG_FIELD = { mode: ["o", "Modus"], model: ["m", "Modell"], effort: ["e", "Effort"] };
+  function cfgOnly(a, only) {
+    const f = CFG_FIELD[only]; if (!f) return;
+    const sh = $("#sheetHost .sheet"); if (!sh) return;
+    sh.querySelectorAll('.field[role="group"]').forEach(el => {
+      const id = el.getAttribute("aria-labelledby") || "";
+      if (!id.endsWith(f[0])) { el.remove(); return; }
+      const l = el.querySelector("label"); if (l) l.remove();
+    });
+    const h = sh.querySelector("h2"), sub = sh.querySelector("h2 + .hint");
+    if (h) h.textContent = T(f[1]);
+    if (sub) { sub.textContent = a.project + (a.title ? " · " + a.title : ""); sub.setAttribute("data-noi18n", ""); }
+    const busy = a.status === "working" || a.status === "blocked";
+    const last = sh.querySelector(".btnrow"), note = last && last.previousElementSibling;
+    if (note && note.classList.contains("hint") && only === "mode" && !busy) note.textContent = T("Gilt sofort, nur für diesen Agent.");
+    sh.setAttribute("aria-label", T(f[1]));
+  }
+  async function openEngineCfg(a, only) {
     await loadModels();
     const busy = a.status === "working" || a.status === "blocked";
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Agent einstellen"><div class="grab"></div><h2>' + esc(a.project) + '</h2><div class="hint">' + esc(a.title) + '</div>' +
@@ -913,6 +1157,7 @@
       (a.sessionId ? pickFields("cfg", a.kind, { model: a.model, effort: a.effort }) : "") +
       '<div class="hint">' + (busy ? "Der Agent arbeitet gerade. Änderungen gehen erst, wenn er fertig ist." : a.sessionId ? "Modell und Effort starten die Sitzung kurz neu, der Verlauf bleibt. Gilt nur für diesen Agent." : "Modell und Effort gehen erst, wenn die Sitzung eine Nachricht hat.") + '</div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-close-btn style="flex:1">Fertig</button></div></div></div>';
+    cfgOnly(a, only);
   }
   // Codex: Standard oder Plan, wie Shift+Tab im Agent
   function codexModeField(mode) {
@@ -920,17 +1165,18 @@
     return '<div class="field" role="group" aria-labelledby="cf-cxo"><label id="cf-cxo">Modus</label><div class="segw">' + CODEX_MODES.map(x => '<button type="button" data-set="mode" data-val="' + x.v + '" aria-pressed="' + (m.v === x.v) + '">' + esc(x.s) + '</button>').join("") + '</div><div class="hint">' + esc(m.d) + '</div></div>';
   }
   // Modell wählbar: Claude immer, die anderen mit Sitzung (der Wechsel setzt sie fort). Codex immer, wegen des Modus.
-  const canCfg = a => isClaude(a) || a.kind === "codex" || (a.kind === "opencode" && !!a.sessionId);
-  function openCfg(id) {
+  const canCfg = a => isClaude(a) || a.kind === "codex" || ((a.kind === "agy" || a.kind === "opencode") && !!a.sessionId);
+  function openCfg(id, only) {
     H.cfgAgent = id || state.agent;
     const a = byId(H.cfgAgent); if (!a) return;
-    if (!isClaude(a)) { if (canCfg(a)) openEngineCfg(a); return; }
+    if (!isClaude(a)) { if (canCfg(a)) openEngineCfg(a, only); return; }
     const c = { mode: a.mode || "default", model: modelKey(a.model), effort: a.effort || "high" };
     const busy = a.status === "working" || a.status === "blocked";
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Agent einstellen"><div class="grab"></div><h2>' + esc(a.project) + '</h2><div class="hint">' + esc(a.title) + '</div>' +
       cfgFields(c, "") +
       '<div class="hint">' + (busy ? "Der Agent arbeitet gerade. Änderungen gehen erst, wenn er fertig ist." : "Modell und Effort starten die Sitzung kurz neu, der Verlauf bleibt. Gilt nur für diesen Agent.") + '</div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-close-btn style="flex:1">Fertig</button></div></div></div>';
+    cfgOnly(a, only);
   }
   // Für die anderen Teile: Konstanten
   Object.assign(H, { AI_NAME, applyUpd, canCfg, integ, KIND_CHIP, trustSetHTML });

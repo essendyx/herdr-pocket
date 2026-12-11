@@ -14,7 +14,7 @@
   H.share({ agentHereAsk, answer, canRename, closeProject, closeShell, commentOn, copyText, dictate, endAgent,
     get handoffCmd() { return handoffCmd; }, set handoffCmd(v) { handoffCmd = v; }, handoffSheet,
     get laterFired() { return laterFired; }, set laterFired(v) { laterFired = v; }, laterPick, markVoice, noteDialogs,
-    optimizeMsg, get rec() { return rec; }, set rec(v) { rec = v; }, renameAgent, restartAgent, send, sendKey, setCfg, sleepAgent,
+    optimizeMsg, get rec() { return rec; }, set rec(v) { rec = v; }, renameAgent, restartAgent, oldAcctHTML, oldAcctAsk, send, sendKey, setCfg, sleepAgent,
     startNew, stopAgent, unqueue, get voice() { return voice; }, set voice(v) { voice = v; },
     get voiceBusy() { return voiceBusy; }, set voiceBusy(v) { voiceBusy = v; }, whenShort });
   // Aktionen
@@ -68,7 +68,7 @@
   function openLater() {
     const a = byId(state.agent); if (!a || state.shell || !$("#msg")) return;
     if (!readDraft(a.id).trim()) { toast("Erst eine Nachricht eintippen"); return; }
-    // Abo der Agent-Art: Claude und Codex haben je eigene Limits, opencode keins
+    // Abo der Agent-Art: Claude und Codex haben je eigene Limits, Antigravity und opencode melden keine
     const U = isClaude(a) ? H.S.usage : a.kind === "codex" ? H.S.usageCodex : null, now = Date.now(), btn = [];
     if (U && U.five && U.five.resetsAt > now) btn.push('<button type="button" class="btn" data-later="five">' + esc(T("Wenn das 5-Stunden-Limit zurückgesetzt ist (um {zeit})", { zeit: whenShort(U.five.resetsAt) })) + '</button>');
     if (U && U.week && U.week.resetsAt > now) btn.push('<button type="button" class="btn" data-later="week">' + esc(T("Wenn das Wochenlimit zurückgesetzt ist ({zeit})", { zeit: whenShort(U.week.resetsAt) })) + '</button>');
@@ -174,7 +174,7 @@
       toast("Gesendet: " + label);
     } catch (e) { toast(e.message); }
   }
-  // Stopp: unterbricht den laufenden Schritt mit Esc (Claude Code und Codex einmal; opencode will Esc zweimal,
+  // Stopp: unterbricht den laufenden Schritt mit Esc (Claude Code, Codex und Antigravity einmal; opencode will Esc zweimal,
   // das erste zeigt nur "esc again to interrupt")
   // Vor jedem Esc den Status frisch holen: während der Rückfrage kann der Agent fertig geworden sein, und Esc
   // im Leerlauf löscht bei manchen Agents die Eingabe oder öffnet ein Menü
@@ -204,6 +204,7 @@
   async function restartAgent(id, fresh) {
     const a = byId(id); if (!a) return;
     toast("Starte neu …");
+    H.halte(id);
     try { await API.post("/api/agents/" + enc(id) + "/restart", { fresh }); toast(a.project + (fresh ? " startet mit neuer Sitzung" : " neu gestartet")); refreshState(); }
     catch (e) { toast(e.message || "Neu starten ging nicht"); }
   }
@@ -218,6 +219,36 @@
         catch (e) { toast(e.message); }
       });
     } catch (e) { toast(e.message); }
+  }
+  // Nach einem Kontowechsel laufen ältere Sitzungen mit dem vorherigen Konto weiter (Server: accountswitch.ts).
+  // kind: nur Claude bzw. nur Codex (Einstellungen), leer: alle (Liste)
+  const ACCT_NAME = { claude: "Claude", codex: "Codex" };
+  const oldAccts = kind => (H.S.staleAccounts || []).filter(a => !kind || a.kind === kind);
+  function oldAcctHTML(kind) {
+    const l = oldAccts(kind);
+    if (!l.length) return "";
+    const kinds = [...new Set(l.map(a => a.kind))], name = kinds.length === 1 ? ACCT_NAME[kinds[0]] || kinds[0] : "Agent";
+    const busy = l.every(a => a.pending);
+    const msg = l.length === 1 ? T("1 {name}-Sitzung läuft noch mit dem vorherigen Konto.", { name }) : T("{n} {name}-Sitzungen laufen noch mit dem vorherigen Konto.", { n: l.length, name });
+    return '<div class="oldacct" role="status"><span data-noi18n>' + esc(msg) + '</span>' +
+      (busy ? '<small>Wird neu gestartet …</small>' : '<button type="button" class="btn" data-old-acct="' + esc(kind || "") + '">Neu starten</button>') + '</div>';
+  }
+  function oldAcctAsk(kind) {
+    const l = oldAccts(kind).filter(a => !a.pending);
+    if (!l.length) return;
+    const names = l.map(a => "• " + a.project + (a.title && a.title !== a.project ? ": " + a.title : "") + (a.status === "idle" || a.status === "done" ? "" : " (" + T("sobald fertig") + ")")).join("\n");
+    const claude = l.some(a => a.kind === "claude");
+    const text = T("Diese Sitzungen nutzen noch das vorherige Konto, auch für die Abo-Anzeige. Ein Neustart setzt sie mit dem neuen Konto fort, Text im Eingabefeld bleibt erhalten. Arbeitende Sitzungen starten neu, sobald sie fertig sind.") +
+      (claude ? " " + T("Claude legt dafür eine Kopie des Verlaufs im neuen Konto an, das Original bleibt beim vorherigen.") : "") + "\n\n" + names;
+    confirmSheet(T("Sitzungen mit neuem Konto neu starten?"), text, [
+      { l: "Neu starten", kind: "primary", act: async () => {
+        try {
+          const r = await API.post("/api/accounts/restart-stale", { kind: kind || undefined });
+          toast(r.later ? T("{now} jetzt, {later} sobald fertig", { now: r.now, later: r.later }) : T("{n} werden neu gestartet", { n: r.now }));
+          refreshState();
+        } catch (e) { toast(e.message); }
+      } },
+      { l: "Abbrechen" }]);
   }
   // Projekt beenden: alle Fenster in diesem Ordner, leere Spaces räumt der Server mit weg
   async function closeProject(dir) {
@@ -255,6 +286,7 @@
   async function setCfg(id, k, v) {
     const a = byId(id); if (!a) return;
     toast(k === "mode" ? "Modus wird gesetzt …" : "Sitzung startet mit neuen Einstellungen …");
+    if (k !== "mode") H.halte(id);
     if (!isClaude(a) && k === "mode") {
       try {
         await API.post("/api/agents/" + enc(id) + "/config", { mode: v });
@@ -276,8 +308,8 @@
       toast(k === "mode" ? "Modus: " + MODE[v].l : k === "model" ? "Modell: " + MODELS.find(m => m.v === v).n : "Effort: " + EFF[v]);
     } catch (e) { toast(e.message); }
   }
-  // Unterhaltung umbenennen ("/rename <name>"), Claude und Codex. Vorbelegt mit dem Titel ohne Codex-Zusatz " | Ordner".
-  function canRename(a) { return a.kind === "claude" || a.kind === "codex"; }
+  // Unterhaltung umbenennen ("/rename <name>"), Claude, Codex und Antigravity. Vorbelegt mit dem Titel ohne Codex-Zusatz " | Ordner".
+  function canRename(a) { return a.kind === "claude" || a.kind === "codex" || a.kind === "agy"; }
   function renameAgent(a) {
     confirmSheet("Umbenennen", "Der Name steht danach in der Liste und im Fenstertitel. Geht nur, wenn der Agent nicht arbeitet.", [
       { l: "Umbenennen", kind: "primary", act: async v => {
@@ -300,7 +332,7 @@
     if (wtOn && !wt) { toast("Name für den Branch fehlt"); return; }
     if (wt && (wt.length > 100 || wt.startsWith("-") || !/^[A-Za-z0-9._\/-]+$/.test(wt))) { toast("Branch-Name ungültig"); return; }
     // Zusammen mit einem Agent: in dessen Ordner (Hauptordner oder sein Worktree), der Server kennt ihn als Ordner unter root
-    const body = { agent: kind === "shell" ? undefined : kind, project: np || (mate ? projName(mate.home || mate.cwd) : $("#np").value), newProject: np || undefined, mode: draft.mode, model: draft.model, effort: draft.effort, prompt: kind === "shell" ? "" : $("#nt").value, shell: kind === "shell" };
+    const body = { agent: kind === "shell" ? undefined : kind, project: np || (mate ? projName(mate.home || mate.cwd) : $("#np").value), newProject: np || undefined, mode: draft.mode, model: draft.model, effort: draft.effort, prompt: kind === "shell" ? "" : $("#nt").value, shell: kind === "shell", name: kind === "claude" || kind === "codex" ? $("#nn").value.trim() || undefined : undefined };
     // Modell und Effort gehören zum gewählten Agent: bei Claude die Claude-Wahl samt Modus, sonst die der Engine
     if (wt) body.worktree = wt;
     if (kind !== "claude" && kind !== "shell") { const p = pickOf(kind, draft.eng[kind]); draft.eng[kind] = p; Object.assign(body, { mode: undefined, model: p.model, effort: p.effort }); }
@@ -312,8 +344,20 @@
       // Neuer Worktree-Ordner: Projektliste gleich neu laden, damit er beim nächsten Mal zur Wahl steht
       if (r.worktree) API.get("/api/projects").then(setProjects).catch(() => { H.projects = []; });
       toast(r.worktree ? T(kind === "shell" ? "Shell geöffnet in {ordner}" : "Agent gestartet in {ordner}", { ordner: r.worktree }) : kind === "shell" ? "Shell geöffnet" : "Agent gestartet");
-      setTimeout(() => (kind === "shell" ? openShell(r.pane) : byId(r.pane) ? openAgent(r.pane) : null), 1500);
+      if (kind === "shell") setTimeout(() => openShell(r.pane), 1500);
+      else openWhenListed(r.pane);
     } catch (e) { toast(e.message); }
+  }
+  // Neuer Agent: erst öffnen, wenn er im Stand auftaucht. Das dauert je nach Agent einige Sekunden, ein fester
+  // Zeitpunkt verpasste ihn oft. Bis zu 20 s nachfragen; hat man inzwischen selbst etwas anderes geöffnet, nicht dazwischenfunken.
+  async function openWhenListed(id) {
+    const was = state.agent, until = Date.now() + 20000;
+    while (Date.now() < until) {
+      await new Promise(res => setTimeout(res, 700));
+      if (state.agent !== was) return;
+      if (!byId(id)) { try { onState(await API.get("/api/state")); } catch (_) {} }
+      if (byId(id)) { if (state.agent === was) openAgent(id); return; }
+    }
   }
 
   // Sprachnachricht: im Browser aufnehmen, der Server lässt sie von Groq Whisper abschreiben (wie Riffado).
@@ -416,7 +460,8 @@
     catch (e) { clearTimeout(recWatch); rec = null; mark(false); toast("Diktieren ging nicht"); }
   }
 
-  // Am Rechner weitermachen: Befehl, der dieselbe Sitzung im Terminal fortsetzt (claude --resume, codex resume, opencode --session)
+  // Am Rechner weitermachen: Befehl, der dieselbe Sitzung im Terminal fortsetzt (claude --resume, codex resume,
+  // agy --conversation, opencode --session)
   let handoffCmd = "";
   function handoffSheet(a) {
     handoffCmd = a.handoff || "";

@@ -15,13 +15,27 @@ const BUILTIN: Cmd[] = [
   ["status", "Status anzeigen"], ["statusline", "Statuszeile einrichten"], ["todos", "Aufgabenliste anzeigen"], ["usage", "Abo-Verbrauch anzeigen"],
 ].map(([name, desc]) => ({ name, desc }));
 
-// Codex und opencode: nur Befehle, die in den installierten Programmen nachgewiesen sind
+// Codex, Antigravity und opencode: nur Befehle, die in den installierten Programmen nachgewiesen sind
 const CODEX: Cmd[] = [
   ["compact", "Unterhaltung zusammenfassen, Kontext frei machen"], ["diff", "Änderungen anzeigen (git diff)"], ["exit", "Codex beenden"],
   ["export", "Unterhaltung exportieren"], ["goal", "Ziel für die Sitzung setzen"], ["init", "AGENTS.md für das Projekt anlegen"],
   ["mcp", "MCP-Dienste anzeigen"], ["model", "Modell und Denkaufwand wählen"], ["new", "Neue Unterhaltung"],
   ["permissions", "Freigaben einstellen"], ["resume", "Frühere Unterhaltung fortsetzen"], ["review", "Code-Review der Änderungen"],
   ["side", "Nebenfrage, ohne den Verlauf zu stören"], ["status", "Sitzung, Modell und Verbrauch anzeigen"],
+].map(([name, desc]) => ({ name, desc }));
+// Antigravity CLI 1.5.26: aus dem Befehlsmenü des Programms (eigene Skills und Plugins kommen dort zusätzlich dazu)
+const AGY: Cmd[] = [
+  ["add-dir", "Weiteren Ordner freigeben"], ["agents", "Eigene Agents anzeigen"], ["artifact", "Artefakte ansehen"],
+  ["boost", "Mehrere Agents für eine schwierige Aufgabe"], ["browser", "Browser-Agent für Aufgaben im Web"],
+  ["btw", "Nebenfrage, ohne die laufende Aufgabe zu stören"], ["clear", "Neue Unterhaltung"], ["codesearch", "Code im Projekt durchsuchen"],
+  ["compact", "Unterhaltung zusammenfassen, Kontext frei machen"], ["config", "Einstellungen"], ["context", "Kontextverbrauch anzeigen"],
+  ["copy", "Letzte Antwort kopieren"], ["diff", "Änderungen anzeigen"], ["effort", "Denkaufwand wählen"], ["exit", "Antigravity beenden"],
+  ["fork", "Unterhaltung abzweigen"], ["goal", "Bis zum Ziel durcharbeiten"], ["grill-me", "Plan im Gespräch klären"], ["help", "Hilfe"],
+  ["hooks", "Hooks verwalten"], ["learn", "Aus Erfolgen und Korrekturen Regeln ableiten"], ["mcp", "MCP-Dienste verwalten"],
+  ["model", "Modell wählen"], ["permissions", "Freigaben einstellen"], ["plan", "Erst planen, dann ausführen"], ["plugin", "Plugins verwalten"],
+  ["rename", "Unterhaltung umbenennen"], ["resume", "Frühere Unterhaltung fortsetzen"], ["rewind", "Zurückspulen"],
+  ["schedule", "Wiederkehrend oder zeitversetzt ausführen"], ["skills", "Skills anzeigen"], ["tasks", "Hintergrundaufgaben anzeigen"],
+  ["teamwork", "Team von Agents für große Projekte"], ["usage", "Kontingent anzeigen"],
 ].map(([name, desc]) => ({ name, desc }));
 const OPENCODE: Cmd[] = [
   ["compact", "Unterhaltung zusammenfassen, Kontext frei machen"], ["editor", "Nachricht im Editor schreiben"], ["exit", "opencode beenden"],
@@ -56,6 +70,7 @@ function scan(base: string, prefix: string): Cmd[] {
 export function listCommands(home: string, cwd: string, kind = "claude"): Cmd[] {
   if (kind === "codex") return CODEX;
   if (kind === "opencode") return OPENCODE;
+  if (kind === "agy") return AGY;
   const claude = join(home, ".claude");
   const all: Cmd[] = [...BUILTIN, ...scan(claude, ""), ...(cwd && existsSync(cwd) ? scan(join(cwd, ".claude"), "") : [])];
   let enabled: Record<string, boolean> = {};

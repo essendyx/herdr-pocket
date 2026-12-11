@@ -1,6 +1,7 @@
 // herdr App: HTTP-API, WebSocket und statische Dateien.
+import { Doppelsperre } from "./doppelt.ts";
 import { DialogWatch } from "./dialogwatch.ts";
-import { usageView, limitAlerts, sendAt, usageFor } from "./usage.ts";
+import { usageView, limitAlerts, sendAt, usageFor, keepHigher } from "./usage.ts";
 import { cleanSnippets } from "./snippets.ts";
 import { diagnose, render as renderCheck } from "./doctor.ts";
 import { ensureAgentToken, agentAuthOk, NotifyLimit } from "./agentapi.ts";
@@ -16,7 +17,8 @@ import { Actions, ActionError, codexMode } from "./actions.ts";
 import { PromptQueue } from "./queue.ts";
 import { Activity, LABEL, answerLabel, toJsonl } from "./activity.ts";
 import { readSession, transcriptPath, type SessionInfo } from "./transcript.ts";
-import { readAgentLog, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, codexUsage } from "./agentlogs.ts";
+import { agyPath, searchAgy, refreshAgyModels, agyAccount } from "./agy.ts";
+import { readAgentLog, codexPath, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, codexUsage, codexHome, codexFreshScreen, codexProcs } from "./agentlogs.ts";
 import { codexModels } from "./codexmodels.ts";
 import { catalogs, catalogOf, pick, CLAUDE_MODELS, defaultForArea, withGlobalModel, type ModelArea, type ModelDefaults } from "./models.ts";
 import { nextTip, answerTip } from "./agenttips.ts";
@@ -28,7 +30,8 @@ import { loadConfig, ConfigError } from "./config.ts";
 import { imagePath, imageName } from "./images.ts";
 import { MAX_UPLOAD, saveUpload, uploadPath } from "./uploads.ts";
 import { cleanOld, usage as storageUsage } from "./cleanup.ts";
-import { JobStore, JobError, sendTelegram, runMessage, optimizePrompt, type Spawn } from "./jobs.ts";
+import { JobStore, JobError, sendTelegram, runMessage, optimizePrompt, askText, type Spawn } from "./jobs.ts";
+import { buildBundle, ChatReportError, dateiListe, einreichen, nochmalEinreichen, OPTIMIZE_REPORT_SYSTEM, optimizeInput, parseOptimized, Pending, readErrors, readShots, cleanView, saveLocal, severityOf, type AgentMeta, type Bundle, type EinreichenDeps } from "./chatreport.ts";
 import { matchRoute } from "./route.ts";
 import { json, fail } from "./http.ts";
 import { gitRoutes } from "./routes/git.ts";
@@ -41,7 +44,7 @@ import { pushRoutes } from "./routes/push.ts";
 import { IntegError, telegramOf, telegramView, saveTelegram, telegramToken, telegramGroups, saveTelegramGroup, removeTelegramGroup, telegramChatTitle, TG_CHAT_RE, ttsOf, ttsView, saveTts, talkModel, talkEngine, speech } from "./integ.ts";
 import { Talk, startClaude, systemPrompt, feedSince, routeTasks, newsNote, untrusted } from "./talk.ts";
 import { loadSmtp, saveSmtp, smtpPass, sendMail, MailError } from "./mail.ts";
-import { loadAi, saveAi, aiKey, pickProvider, PROVIDERS, type Provider, canRunJobs, JOB_ENGINES, complete as aiComplete, talkStarter, runCodexJob, runOpencodeJob, AiError, type Ctx as AiCtx, type Ask } from "./ai.ts";
+import { loadAi, saveAi, aiKey, pickProvider, PROVIDERS, type Provider, canRunJobs, JOB_ENGINES, complete as aiComplete, talkStarter, runCodexJob, runOpencodeJob, runAgyJob, AiError, type Ctx as AiCtx, type Ask } from "./ai.ts";
 import { transcribe, MAX_AUDIO, TranscribeError } from "./transcribe.ts";
 import { voiceProvider, voiceView, saveVoice, VoiceError } from "./voice.ts";
 import { browserStatus, setMcp, restartBrowser, toolPath, BrowserCtlError, type Run } from "./browserctl.ts";
@@ -49,16 +52,23 @@ import { pinKey, setPin, isPinned, followSessions, type PaneSessions } from "./p
 import { markSeen, isSeen } from "./seen.ts";
 import { pickSleepers, addSleeper, dropAwake, RESUME_KINDS, SLEEP_HOURS, DEFAULT_SLEEP_HOURS, type Sleeper } from "./sleep.ts";
 import { prepareClaude } from "./claudeprep.ts";
-import { parseAuth, parsePanel, parseSpinner, parseWelcome, type Welcome } from "./prompt.ts";
+import { claudePaneSession, classicTuiSettings } from "./claudesessions.ts";
+import { claudeIdent, codexIdent, trackSince, staleAgents, sessionOwner, type Since, type Stale } from "./accountswitch.ts";
+import { parseAuth, parsePanel, parseSpinner, parseWelcome, codexWaitPanel, type Welcome } from "./prompt.ts";
+import { UnknownScreens, agentVersion, codexVersion } from "./unknownscreen.ts";
+import { runSelftest, selftestMessage, screenSaver, type SelftestResult } from "./codexselftest.ts";
 import { listCommands, type Cmd } from "./commands.ts";
+import { loadTabsConfig, parseTabsConfig, sweepTabs, TabSweeper, TabsConfigError } from "./browsertabs.ts";
+import { loadStatusPrompt, saveStatusPrompt, agentModelPick, statusUserPrompt, StatusError, DEFAULT_STATUS_PROMPT } from "./statuscheck.ts";
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName } from "./store.ts";
-import { call } from "./herdr.ts";
+import { call, DEFAULT_SOCKET } from "./herdr.ts";
 import { browserHealth, subPath, proxyHttp, isUpgrade, protocolsOf, targetUrl, openBridge, type Bridge } from "./browser.ts";
-import { PushHub, setupVapid, shouldNotify, pushPayload as basePayload, waitingCount } from "./push.ts";
+import { PushHub, setupVapid, shouldNotify, pushPayload as basePayload, waitingCount, oneLiner } from "./push.ts";
 import { addWorktree, dropWorktree, copyIncluded, checkSaved, removeWorktree, forgetWorktree, WorktreeError } from "./worktree.ts";
 import { ownerOf, mainOf, usedDirs, markFree, sweep, prune, costsByMain, type WtEntry } from "./wtstore.ts";
 import { handoffCommand } from "./handoff.ts";
-import { GitError, SAFE, hardened, type Exec } from "./git.ts";
+import { GitError, SAFE, hardened, pushedBranches, type Exec } from "./git.ts";
+import { inboxOrigin, instVersion, schluessel } from "./inbox.ts";
 import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
 import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, proxyPreview, previewBlocked, upstreamOf, type Preview } from "./preview.ts";
 import { activitySince, commitsSince, briefSince, summarize, summaryKey, cachedSummary, mapLimit, type BriefItem, type BriefSource } from "./brief.ts";
@@ -72,7 +82,7 @@ import { readTail } from "./transcript.ts";
 import type { Agent, Status } from "./model.ts";
 import { lookForQuestion, homeOf } from "./model.ts";
 import { checkUpdate, applyUpdate, blocker, UpdateError, type Release, type UpdateInfo } from "./update.ts";
-import { redact, prepare, submit, ghReady, newIssueUrl, ReportError, kindOf, sealReport, unsealReport, type RedactCtx } from "./bugreport.ts";
+import { redact, prepare, ReportError, kindOf, sealReport, unsealReport, meldungEinreichen, type RedactCtx } from "./bugreport.ts";
 import { hostname, userInfo } from "os";
 import { LocalAuth, AuthError } from "./localauth.ts";
 import { tr, setAppLang } from "./i18n.ts";
@@ -81,7 +91,7 @@ import { makeExport, readExport, applyImport, BackupError } from "./backup.ts";
 import { githubRepo } from "./update.ts";
 import { markStateFormat, STATE_FORMAT, stateFormat } from "./stateformat.ts";
 import { dropRollbackBackup, makeRollbackBackup, restoreRollbackBackup, rollbackInfo } from "./rollback.ts";
-import { checkReleaseImage, checkReleaseGit, channelFor, installReleaseGit, installReleaseImage, listReleases } from "./release.ts";
+import { checkReleaseImage, checkReleaseGit, channelFor, installReleaseGit, installReleaseImage, listReleases, probeLatest } from "./release.ts";
 import { appState, checkPrUpdate, canTestPrs, listPrs, switchPr, leavePr, guardReady, unitOf, markHealthy, takeRollback, readMarker, worktreeLock, viewState, isHealthy, aliveFromThisBoot, switchGate, HEALTHY_AFTER, PR_CHANGED, FOREIGN_PR, type AppState } from "./prtest.ts";
 import { dockerMode, checkImageUpdate, applyImageUpdate, restartAgents, syncBusy } from "./dockerops.ts";
 import { ctlRequest, ctlAvailable, ctlFailure } from "./ctlclient.ts";
@@ -104,6 +114,10 @@ const sameOrigin = (req: Request) => originOk(req, ORIGIN, ALLOWED_HOSTS);
 // Vorschau der Dev-Server auf eigenem Host (empfohlen): dann nie im Origin der App
 let PREVIEW_ORIGIN = "";
 try { PREVIEW_ORIGIN = previewOrigin(process.env.HERDR_APP_PREVIEW_ORIGIN, ORIGIN); }
+catch (e) { console.error("Konfiguration: " + (e as Error).message); process.exit(1); }
+// Einreichungsdienst (Prüfseite als Frame, Einreichungen vom Server aus); leer = aus
+let INBOX_ORIGIN = "";
+try { INBOX_ORIGIN = inboxOrigin(process.env.HERDR_APP_INBOX_URL); }
 catch (e) { console.error("Konfiguration: " + (e as Error).message); process.exit(1); }
 const PREVIEW_HOST = PREVIEW_ORIGIN ? new URL(PREVIEW_ORIGIN).host.toLowerCase() : "";
 const PV_GATE = new PreviewGate();
@@ -139,6 +153,8 @@ try { markStateFormat(STATE_DIR); } catch (e) { console.error("Datenformat:", e)
 const APP_ROOT = join(import.meta.dir, "..");
 // Docker-Betrieb: "image" (App aus dem Image, Update über ctl), "dev" (Quellordner eingehängt), null (ohne Docker)
 const DOCKER = dockerMode(process.env);
+// Im Container läuft Codex über docker/codex-wrapper.sh schon ohne Sandbox (außer POCKET_CODEX_SANDBOX=bwrap); der Schalter zeigt das nur an
+const CODEX_CONTAINER = !!DOCKER && process.env.POCKET_CODEX_SANDBOX !== "bwrap";
 const POCKET_REPO = process.env.HERDR_POCKET_REPO || "essendyx/herdr-pocket";
 if (DOCKER) setInterval(() => { try { syncBusy(STATE_DIR, poller.snapshot.agents); } catch {} }, 3000);
 
@@ -164,10 +180,35 @@ function redactCtx(): RedactCtx {
 }
 // Siegel für die Vorschau einer Meldung (nur im Speicher: nach einem Neustart die Vorschau einfach neu laden)
 const REPORT_KEY = randomBytes(32);
-const REPORT_REPO = process.env.HERDR_APP_REPORT_REPO || "essendyx/herdr-pocket";
-async function reportRepo(): Promise<string> {
-  const r = await exec(["git", "-C", APP_ROOT, "remote", "get-url", "origin"], { timeoutMs: 5000 });
-  return (r.code === 0 && githubRepo(r.out)) || REPORT_REPO;
+// Fehler zu einem Chat (chatreport.ts): über den Einreichungsdienst (INBOX_ORIGIN), lokal liegt immer eine Kopie
+const chatReports = new Pending();
+// Wer einreicht: Version wie im Update-Bereich (Release-Tag), Name der Installation, falls eingestellt. Einen Kontakt
+// hängt nur Meldung oder Idee an, wenn der Nutzer ihn dort eingetragen hat (bugreport.ts).
+function inboxDeps(): EinreichenDeps {
+  return { fetch, inbox: INBOX_ORIGIN, stateDir: STATE_DIR, schluessel: () => schluessel(STATE_DIR),
+    inst: () => {
+      const commit = DOCKER === "image" ? process.env.HERDR_POCKET_COMMIT || "" : update?.current || "";
+      const name = String(settings.name || "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, "").trim().slice(0, 80);
+      return { version: instVersion(update?.version, commit), ...(name ? { name } : {}) };
+    } };
+}
+// Was zum Agent gehört: Metadaten mit Git-Stand, ganzer Verlauf, Rohverlauf der Sitzung
+async function chatReportData(a: Agent) {
+  const i = await session(a);
+  const dir = i?.workDir || homeOf(a) || a.cwd;
+  const git = async (args: string[]) => { const r = await exec(["git", "-C", dir, ...args], { timeoutMs: 5000 }); return r.code === 0 ? r.out.trim() : ""; };
+  const [branch, commit, dirty] = await Promise.all([git(["rev-parse", "--abbrev-ref", "HEAD"]), git(["rev-parse", "--short", "HEAD"]), git(["status", "--porcelain"])]);
+  const meta: AgentMeta = { id: a.id, kind: a.kind, project: a.project, title: plainTitle(a.title), status: a.status, cwd: a.cwd, home: a.home, workDir: i?.workDir,
+    sessionId: a.sessionId, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? null, effort: cfgOf(a.sessionId, i, "effort") ?? i?.effort ?? null,
+    mode: a.kind === "codex" ? await codexModeOf(a.id) : i?.mode ?? null, ctx: i?.ctx ?? 0, branch: branch || undefined, commit: commit || undefined, dirty: !!dirty };
+  const feed = i?.feed ?? [];
+  let raw: { name: string; text: string } | undefined;
+  try {
+    const path = a.sessionId ? (a.kind === "claude" ? transcriptPath(a.cwd, a.sessionId) : a.kind === "codex" ? codexPath(a.sessionId) : a.kind === "agy" ? agyPath(a.sessionId) : null) : null;
+    // Immer transkript.jsonl, den Namen erwartet die Inbox; welcher Agent, steht in meta.json
+    if (path) raw = { name: "transkript.jsonl", text: await readTail(path) };
+  } catch {}
+  return { meta, feed, truncated: feed.length > 0 && feed[0].t !== "user" && feed[0].t !== "bash", raw };
 }
 async function diagnostics(ua: string): Promise<string> {
   const v = async (cmd: string[]) => { const w = whichTool(cmd[0]); if (!w) return "fehlt"; const r = await exec([w, ...cmd.slice(1)], { timeoutMs: 8000 }); return (r.out || r.err).trim().split("\n")[0].slice(0, 80) || "?"; };
@@ -278,6 +319,21 @@ async function runUpdateCheck() {
 }
 setTimeout(runUpdateCheck, 20_000);
 setInterval(runUpdateCheck, 30 * 60_000);
+// Jede Minute und beim Öffnen der App: nur latest.json des neuesten Releases ansehen (keine API-Anfrage). Volle Prüfung
+// nur, wenn dort ein anderer Release steht als bei der letzten Probe bzw. der letzten vollen Prüfung.
+let probeKey = "", probeAt = 0, probing = false;
+async function probeUpdate(minGapMs = 0) {
+  if (probing || updateBusy || DOCKER === "dev" || Date.now() - probeAt < minGapMs) return;
+  probing = true; probeAt = Date.now();
+  try {
+    const l = await probeLatest(fetch, await releaseRepo());
+    if (!l) return;
+    const key = l.tag + " " + l.sha, known = update?.release?.tag === l.tag;
+    // Jeder neue Stand löst genau eine volle Prüfung aus, auch wenn sie scheitert: kein Dauerfeuer auf die API
+    if (key !== probeKey) { probeKey = key; if (!known) await runUpdateCheck(); }
+  } catch {} finally { probing = false; }
+}
+setInterval(() => { void probeUpdate(); }, 60_000);
 // PR testen: Berechtigung (Schreibrecht des gh-Kontos auf POCKET_REPO, origin zeigt auf dieses Repo) eine Stunde
 // im Speicher; schreibende Endpunkte fragen frisch (fresh = true)
 let prPerm: { at: number; ok: boolean } | null = null;
@@ -290,8 +346,12 @@ async function prAllowed(fresh = false): Promise<boolean> {
   prPerm = ok ? { at: Date.now(), ok } : null;
   return ok;
 }
-// Einrichtungsassistent: Konten von Claude, Codex und GitHub anmelden (die CLIs laufen wie die Agents unter TOOL_ENV)
+// Einrichtungsassistent: Konten von Claude, Codex, Antigravity und GitHub anmelden (die CLIs laufen wie die Agents unter TOOL_ENV)
 const accounts = new Accounts({ env: TOOL_ENV, home: homedir() });
+// GitHub-Konto gewechselt oder abgemeldet: die Zusage für PR-Tests neu prüfen
+const toolAccountChanged = (p: string) => { if (p === "gh") prPerm = null; };
+// Nach der Anmeldung bei Antigravity gleich die Modelle des Kontos holen
+accounts.onDone = p => { if (p === "agy") void refreshAgy(true); toolAccountChanged(p); };
 async function setupView() {
   const steps = setupSteps(FEATURES);
   const [acc, browser] = await Promise.all([Promise.all(steps.map(p => accounts.status(p))), browserView()]);
@@ -299,7 +359,20 @@ async function setupView() {
   return { show: shouldShow(done, acc), done, steps, accounts: acc, logins: Object.fromEntries(steps.map(p => [p, accounts.view(p)])), browser };
 }
 // Browser für die Agents aus der App an- und abschalten (nur im Docker-Betrieb: ctl startet den Chrome-Container)
-const cdpReady = async () => { try { return (await fetch("http://127.0.0.1:" + (process.env.CDP_PORT || "9222") + "/json/version", { signal: AbortSignal.timeout(2000) })).ok; } catch { return false; } };
+const CDP_BASE = "http://127.0.0.1:" + (process.env.CDP_PORT || "9222");
+const cdpReady = async () => { try { return (await fetch(CDP_BASE + "/json/version", { signal: AbortSignal.timeout(2000) })).ok; } catch { return false; } };
+// Ungenutzte Tabs im Chrome schließen (Einstellungen > Browser), jede Minute geprüft
+const tabsConfig = () => loadTabsConfig(readJson<unknown>("browsertabs.json", {}));
+const tabSweeper = new TabSweeper();
+let tabSweeping = false;
+setInterval(async () => {
+  if (!BROWSER || !FEATURES.browser || tabSweeping) return;
+  tabSweeping = true;
+  try {
+    const closed = await sweepTabs(CDP_BASE, tabSweeper, tabsConfig());
+    if (closed.length) console.log("Browser: " + closed.length + " ungenutzte Tabs geschlossen: " + closed.map(t => t.url.slice(0, 80)).join(", "));
+  } catch {} finally { tabSweeping = false; }
+}, 60_000);
 const power = DOCKER ? new BrowserPower({
   stateDir: STATE_DIR,
   // Der Download von Chrome (etwa 1,1 GB) kann bei langsamer Leitung dauern
@@ -308,7 +381,7 @@ const power = DOCKER ? new BrowserPower({
   after: async on => {
     saveFeatures(STATE_DIR, { browser: on });
     FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool);
-    // Einrichtung wie beim Start von herdr: trägt den MCP-Server browser bei Claude, Codex und opencode ein bzw. aus
+    // Einrichtung wie beim Start von herdr: trägt den MCP-Server browser bei Claude, Codex, Antigravity und opencode ein bzw. aus
     const r = await run(["pocket-setup"], 5 * 60_000);
     if (r.code !== 0) console.log("pocket-setup: " + r.out.slice(-500));
     scheduleState();
@@ -321,7 +394,7 @@ async function browserView() {
   const on = available && FEATURES.browser;
   return { docker: !!DOCKER, available, reason, on, running: on ? await cdpReady() : false, job: power?.job() ?? null, ctl: !!DOCKER && ctlAvailable(STATE_DIR) };
 }
-const featureView = () => ({ docker: DOCKER, browserJob: power?.job() ?? null, browserX64: process.arch === "x64", features: FEATURES, avail: availability(homedir(), whichTool, !!BROWSER, STATE_DIR), answers: answersState(homedir(), FEATURES.kinds), usage: usageState(homedir()), tips: tipsState(homedir()) });
+const featureView = () => ({ docker: DOCKER, codexContainer: CODEX_CONTAINER, browserJob: power?.job() ?? null, browserX64: process.arch === "x64", features: FEATURES, avail: availability(homedir(), whichTool, !!BROWSER, STATE_DIR), answers: answersState(homedir(), FEATURES.kinds), usage: usageState(homedir()), tips: tipsState(homedir()) });
 const run: Run = async (cmd, timeoutMs = 30_000) => {
   const r = await runCmd(cmd, { env: TOOL_ENV, timeoutMs });
   return { code: r.code, out: r.out + r.err };
@@ -343,8 +416,11 @@ process.on("unhandledRejection", e => console.error("Unbehandelt:", e));
 process.on("uncaughtException", e => console.error("Ausnahme:", e));
 const poller = new Poller();
 // Codex mit Hintergrunddienst meldet seine Sitzung ans falsche Fenster: dann selbst zuordnen (agentlogs.ts)
-poller.sessionCheck = a => a.kind !== "codex" || codexSessionFits(a.sessionId!, [a.cwd, a.home]);
-poller.sessionFallback = (a, all) => (a.kind === "codex" && (FEATURES.kinds || []).includes("codex") ? codexSessionFallback(a, all) : null);
+// Claude wechselt die Sitzung auch ohne neuen Hook-Bericht (/branch, Neustart beim Wechsel der Oberfläche), herdr behält
+// dann die alte: die Sitzung des laufenden Prozesses aus ~/.claude/sessions gilt (claudesessions.ts)
+const claudeNow = (a: { id: string }) => claudePaneSession(a.id, DEFAULT_SOCKET);
+poller.sessionCheck = a => a.kind === "claude" ? (claudeNow(a) ?? a.sessionId) === a.sessionId : a.kind !== "codex" || codexSessionFits(a.sessionId!, [a.cwd, a.home]);
+poller.sessionFallback = (a, all) => a.kind === "claude" ? claudeNow(a) : (a.kind === "codex" && (FEATURES.kinds || []).includes("codex") ? codexSessionFallback(a, all) : null);
 // Register der Worktrees, die die App für weitere Agents angelegt hat (wtstore.ts). Nur diese räumt sie auf oder blendet sie
 // aus; immer an Ort und Stelle ändern, damit ein laufender Aufräum-Durchlauf dieselben Einträge sieht.
 const wtLoaded = readJson<WtEntry[]>("worktrees.json", []);
@@ -355,11 +431,106 @@ const dropWt = (dir: string) => { for (let i = wts.length - 1; i >= 0; i--) if (
 poller.projectOf = a => { const e = ownerOf(wts, canon(a.home || a.cwd)); return e ? { main: e.main, branch: e.branch } : null; };
 const actions = new Actions(undefined as any, () => poller.snapshot);
 let settings: Settings = { ...DEFAULT_SETTINGS, ...readJson<Partial<Settings>>("settings.json", {}) };
+actions.codexFullAccess = () => !CODEX_CONTAINER && !!FEATURES.codexFullAccess;
 actions.beforeClaude = () => { prepareClaude(homedir(), PROJECTS_ROOT, !!settings.autoTrust); };
+actions.claudeArgs = () => { const f = classicTuiSettings(STATE_DIR); return f ? ["--settings", f] : []; };
 // Ein Modellkatalog für alle Stellen, an denen ein Modell gewählt wird (models.ts)
 // Abo-Verbrauch je Agent-Art (Senden nach dem Zurücksetzen, Warnung bei 80 und 95 Prozent)
-const USAGE_SRC = { claude: () => usageView(readJson("usage.json", null)), codex: () => (FEATURES.kinds || []).includes("codex") ? codexUsage() : null };
-const modelCatalogs = () => catalogs({ kinds: FEATURES.kinds || [], home: homedir(), localModel: FEATURES.localModel, apiModel: aiSettings.baseUrl ? aiSettings.model : "" });
+const USAGE_SRC = { claude: () => claudeUsage(), codex: () => codexUsageNow() };
+
+// Kontowechsel: Sitzungen, die noch mit dem vorherigen Konto laufen (accountswitch.ts). Ihr Abo-Stand zählt nicht,
+// auf Wunsch startet die App sie neu, ruhende sofort, arbeitende sobald sie fertig sind.
+let accountSince: Since = readJson<Since>("account-since.json", {});
+let staleCache: { at: number; list: Stale[] } = { at: 0, list: [] };
+const accountRestarts = new Set<string>();   // Fenster, die neu starten sollen
+const accountRunning = new Set<string>();    // gerade dabei
+function idents() { return { claude: claudeIdent(homedir()), codex: (FEATURES.kinds || []).includes("codex") ? codexIdent(codexHome()) : null }; }
+function claudeFileOf(a: { id: string }): string | null {
+  const ag = agentOf(a.id);
+  if (!ag?.sessionId) return null;
+  for (const dir of [ag.home, ag.cwd]) {
+    if (!dir) continue;
+    const f = transcriptPath(dir, ag.sessionId);
+    if (existsSync(f)) return f;
+  }
+  return null;
+}
+function staleNow(force = false): Stale[] {
+  const now = Date.now();
+  if (!force && now - staleCache.at < 5000) return staleCache.list;
+  const id = idents();
+  let next = trackSince(accountSince, "claude", id.claude, now);
+  next = trackSince(next, "codex", id.codex, now);
+  if (next !== accountSince) { accountSince = next; writeJson("account-since.json", accountSince); }
+  const cx = id.codex ? codexProcs() : [];
+  const list = staleAgents(poller.snapshot.agents, { ...id, since: accountSince, claudeFile: claudeFileOf,
+    codexStart: a => cx.filter(p => p.pane === a.id).reduce((m, p) => m && m < p.start ? m : p.start, 0) });
+  staleCache = { at: now, list };
+  return list;
+}
+// Claude: usage.json schreibt die Statuszeile jeder laufenden Sitzung; stammt der Stand aus einer Sitzung mit
+// vorherigem Konto (tp: ihr Verlauf), gilt der letzte passende
+// Ältere Stände anderer Sitzungen desselben Fensters drücken die Anzeige nicht nach unten (keepHigher)
+let claudeUsageGood: ReturnType<typeof usageView> = null, claudeUsageAcct = "";
+function claudeUsage() {
+  const raw = readJson<any>("usage.json", null);
+  const tp = typeof raw?.tp === "string" && raw.tp.startsWith(PROJECTS_DIR + "/") && raw.tp.endsWith(".jsonl") ? raw.tp : "";
+  const me = claudeIdent(homedir());
+  // Anderes Konto: der bisher höchste Stand gehört nicht mehr dazu
+  if ((me?.id || "") !== claudeUsageAcct) { claudeUsageAcct = me?.id || ""; claudeUsageGood = null; }
+  const owner = tp && me ? sessionOwner(tp) : null;
+  if (owner && me && owner !== me.id) return claudeUsageGood;
+  return (claudeUsageGood = keepHigher(claudeUsageGood, usageView(raw)));
+}
+let codexUsageGood: ReturnType<typeof usageView> = null, codexUsageAcct = "";
+function codexUsageNow() {
+  if (!(FEATURES.kinds || []).includes("codex")) return null;
+  const me = codexIdent(codexHome())?.id || "";
+  if (me !== codexUsageAcct) { codexUsageAcct = me; codexUsageGood = null; }
+  const skip = new Set(staleNow().filter(a => a.kind === "codex").map(a => agentOf(a.id)?.sessionId).filter(Boolean).map(sid => codexPath(sid!)).filter(Boolean) as string[]);
+  return (codexUsageGood = keepHigher(codexUsageGood, codexUsage(codexHome(), Date.now(), skip)));
+}
+async function restartForAccount(pane: string) {
+  const a = agentOf(pane); if (!a) return;
+  accountRunning.add(pane);
+  const i = await session(a);
+  poller.hold(a);
+  try {
+    await actions.restartForAccount(a.id, { model: cfgOf(a.sessionId, i, "model") || i?.model, effort: cfgOf(a.sessionId, i, "effort") || i?.effort, mode: i?.mode });
+    activity.add({ s: "end", pane: a.id, project: a.project, w: "Neu gestartet (neues Konto)", d: a.title });
+    sessions.delete(a.id);
+  } catch (e: any) {
+    poller.release(a.id);
+    console.error("Neustart nach Kontowechsel:", a.project, e?.message || e);
+    // Sichtbar in der Aktivität, damit z. B. ein nicht wieder eingetragener Text nicht verloren geht
+    activity.add({ s: "end", pane: a.id, project: a.project, w: "Neustart nach Kontowechsel", d: String(e?.message || e) });
+  } finally { accountRestarts.delete(pane); accountRunning.delete(pane); staleCache.at = 0; scheduleState(); }
+}
+// Wartende Neustarts: sobald der Agent nicht mehr arbeitet und auf nichts wartet, nacheinander
+let accountTicking = false;
+async function accountTick() {
+  if (accountTicking || !accountRestarts.size) return;
+  accountTicking = true;
+  try {
+    for (const pane of [...accountRestarts]) {
+      const a = agentOf(pane);
+      if (!a || !staleNow(true).some(x => x.id === pane)) { accountRestarts.delete(pane); continue; }
+      if (a.status !== "idle" && a.status !== "done") continue;
+      await restartForAccount(pane);
+    }
+  } finally { accountTicking = false; }
+}
+setInterval(() => { void accountTick(); }, 3000);
+const modelCatalogs = () => catalogs({ kinds: FEATURES.kinds || [], home: homedir(), localModel: FEATURES.localModel, apiModel: aiSettings.baseUrl ? aiSettings.model : "", stateDir: STATE_DIR });
+// Antigravity: Modelle samt Effort-Stufen des angemeldeten Kontos ("agy models"),
+// beim Start, nach der Anmeldung, dann alle 6 Stunden; ohne Anmeldung die eingebaute Liste
+let agyModelsAt = 0;
+const refreshAgy = async (force = false) => {
+  if (!(FEATURES.kinds || []).includes("agy") || !whichTool("agy") || !agyAccount().loggedIn || (!force && Date.now() - agyModelsAt < 6 * 3600_000)) return;
+  agyModelsAt = Date.now();
+  if (await refreshAgyModels(STATE_DIR, cmd => exec(cmd, { cwd: "/tmp", timeoutMs: 60_000 }))) scheduleState();
+};
+setTimeout(() => void refreshAgy(), 25_000); setInterval(() => void refreshAgy(), 3600_000);
 const areaDefault = (area: ModelArea, opts: { engine?: string; engines?: string[] } = {}) => defaultForArea(modelCatalogs(), settings.modelDefaults, area, opts);
 // Modell und Effort beim Start eines Agents (neuer Agent und "hier starten"): Ausdrückliches, sonst Vorgabe "Agenten"/"Allgemein"
 // dieser KI, für Claude zuletzt Opus mit hohem Effort
@@ -375,7 +546,7 @@ const cleanupDays = () => { const d = Number(readJson<{ days?: number }>("storag
 const runCleanup = () => { try { const n = cleanOld(UPLOAD_DIR, IMG_DIR, cleanupDays()); if (n) console.log("Aufgeräumt: " + n + " alte Anhänge"); } catch (e) { console.error("Aufräumen:", e); } };
 setTimeout(runCleanup, 60_000); setInterval(runCleanup, 3600_000);
 
-// Geplante Aufträge: der Agent des Auftrags (Claude, Codex, opencode) im Ordner des Auftrags, Ergebnis per Telegram und Push
+// Geplante Aufträge: der Agent des Auftrags (Claude, Codex, Antigravity, opencode) im Ordner des Auftrags, Ergebnis per Telegram und Push
 const jobSpawn: Spawn = (cmd, cwd, timeoutMs, env) => exec(cmd, { cwd, timeoutMs, env });
 // Gruppe des Auftrags, sonst die Standardgruppe
 const jobChat = (j: { tgChat?: string }) => j.tgChat || telegramOf(STATE_DIR)?.chat || "";
@@ -441,6 +612,7 @@ jobs.runner = (j, prompt, timeoutMs) => {
   const mo = typeof r === "string" ? {} : r;
   if (j.engine === "codex") return runCodexJob(sp, prompt, j.cwd, timeoutMs, mo);
   if (j.engine === "opencode") return runOpencodeJob(sp, prompt, j.cwd, timeoutMs, mo.model);
+  if (j.engine === "agy") return runAgyJob(sp, prompt, j.cwd, timeoutMs, mo);
   return Promise.resolve(null);
 };
 // Ältere Aufträge liefen über die Hintergrund-KI (Claude oder Codex): einmal so festschreiben
@@ -472,6 +644,8 @@ const shares = new Map<string, { at: number; title: string; text: string; url: s
 // Startauftrag, den ein blockierendes Terminal (z. B. Ordner-Vertrauen) aufhält: geht raus, sobald der Agent frei ist
 actions.onPending = (pane, text, cwd) => { queue.push(pane, text, undefined, cwd || homeOf(agentOf(pane))); scheduleState(); };
 const queue = new PromptQueue(join(STATE_DIR, "queue.json"));
+// Dieselbe Nachricht an denselben Agent kurz hintereinander nur einmal (server/doppelt.ts)
+const doppelt = new Doppelsperre();
 // Agents, an die gerade eine Nachricht aus der Warteschlange geht (Statuswechsel und Wiederholung teilen sich das)
 const delivering = new Set<string>();
 const activity = new Activity();
@@ -547,7 +721,7 @@ async function loginRoute(req: Request, url: URL, ok: boolean, ip: string): Prom
 const sessions = new Map<string, { mtime: number; info: SessionInfo | null }>();
 function mtimeOf(a: Agent): number {
   if (!a.sessionId) return 0;
-  if (a.kind === "codex" || a.kind === "opencode") return agentLogMtime(a.kind, a.sessionId);
+  if (a.kind === "codex" || a.kind === "agy" || a.kind === "opencode") return agentLogMtime(a.kind, a.sessionId);
   try { return statSync(transcriptPath(a.cwd, a.sessionId)).mtimeMs; } catch { return 0; }
 }
 async function session(a: Agent): Promise<SessionInfo | null> {
@@ -556,7 +730,7 @@ async function session(a: Agent): Promise<SessionInfo | null> {
   if (c && c.mtime === m) return c.info;
   let info: SessionInfo | null = null;
   try {
-    if (a.sessionId && m) info = a.kind === "codex" || a.kind === "opencode" ? await readAgentLog(a.kind, a.sessionId, a.cwd) : await readSession(a.cwd, a.sessionId);
+    if (a.sessionId && m) info = a.kind === "codex" || a.kind === "agy" || a.kind === "opencode" ? await readAgentLog(a.kind, a.sessionId, a.cwd) : await readSession(a.cwd, a.sessionId);
   } catch (e) { console.error("Verlauf:", e); }
   sessions.set(a.id, { mtime: m, info });
   return info;
@@ -604,7 +778,8 @@ async function stateJson() {
     const hidden = lookForQuestion(a, !!i?.openTool);
     if (hidden) maybeBlocked.add(a.id); else maybeBlocked.delete(a.id);
     const dialog = a.status === "blocked" || hidden ? await actions.dialog(a.id).catch(() => null) : null;
-    if (hidden && dialog) a = { ...a, status: "blocked" };
+    // Codex mit offener, aber unbekannter Auswahl (Auffangnetz) wartet ebenso auf dich
+    if (hidden && (dialog || (a.kind === "codex" && codexWaitPanel(actions.lastScreen(a.id))))) a = { ...a, status: "blocked" };
     const tip = tipInfo(TIP_FILE, a.sessionId);
     const lastActive = i?.last || mtimeOf(a) || null;
     // Token-Verbrauch der Sitzung samt Subagents; liest nur, was seit dem letzten Mal dazugekommen ist
@@ -612,12 +787,13 @@ async function stateJson() {
     const welcome = !i && a.kind === "claude" ? await welcomeOf(a.id) : null;
     const cmode = a.kind === "codex" ? await codexModeOf(a.id) : null;
     const usage = tp ? await sessionUsage(tp, tp.replace(/\.jsonl$/, "") + "/subagents").catch(() => null) : null;
-    return { ...a, title: plainTitle(a.title), welcome, usage, pinned: isPinned(pins, a), muted: isPinned(mutes, a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: cfgOf(a.sessionId, i, "effort") ?? i?.effort ?? welcome?.effort ?? null, mode: a.kind === "codex" ? cmode : i?.mode ?? null, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId) };
+    return { ...a, title: plainTitle(a.title), welcome, usage, pinned: isPinned(pins, a), muted: isPinned(mutes, a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: cfgOf(a.sessionId, i, "effort") ?? i?.effort ?? welcome?.effort ?? null, mode: a.kind === "codex" ? cmode : i?.mode ?? null, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
   }));
   // Schläfer im Worktree wie laufende Agents dem Hauptprojekt zuordnen; blockierte Worktrees zeigt die App mit Grund
   const sleepers = sleeping.map(x => { const e = ownerOf(wts, canon(x.cwd)); return { ...x, pinned: pins.includes(x.sessionId), ...(e ? { proj: e.main, project: basename(e.main), branch: e.branch } : {}) }; });
   const worktrees = wts.filter(e => e.blocked && !e.removedAt).map(e => ({ name: e.name, main: e.main, branch: e.branch, blocked: e.blocked! }));
-  return { ...s, agents, sleeping: sleepers, worktrees, browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: usageView(readJson("usage.json", null)), usageCodex: (FEATURES.kinds || []).includes("codex") ? codexUsage() : null };
+  return { ...s, agents, sleeping: sleepers, worktrees, browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: claudeUsage(), usageCodex: codexUsageNow(),
+    staleAccounts: staleNow().map(a => ({ id: a.id, kind: a.kind, project: a.project, title: plainTitle(a.title) || a.project, status: a.status, pending: accountRestarts.has(a.id) || accountRunning.has(a.id) })) };
 }
 
 // WebSocket-Verteilung
@@ -635,6 +811,39 @@ const dialogWatch = new DialogWatch();
 const maybeBlocked = new Set<string>();
 let dialogBusy = false;
 const trusted = new Set<string>();
+const unknownScreens = new UnknownScreens(join(STATE_DIR, "unknown-screens"), u => {
+  const msg = "Codex " + (u.version || "") + " zeigt in " + u.project + " eine Ansicht, die die App nicht kennt. Im Chat gibt es dafür vorerst nur die Tasten-Karte. Bildschirm gespeichert: " + u.file;
+  console.log("Unbekannte Codex-Ansicht:", u.pane, u.file);
+  activity.add({ s: "notify", pane: u.pane, project: u.project, w: "Unbekannte Codex-Ansicht", d: msg + "\n\n" + u.text.slice(0, 1500) });
+  const token = telegramToken(STATE_DIR), chat = telegramOf(STATE_DIR)?.chat;
+  if (token && chat) void sendTelegram(token, chat, msg + "\n\n" + u.text.slice(0, 1500)).catch(e => console.error("Telegram:", e));
+});
+// Selbsttest nach einem Codex-Update: läuft einmal je neuer Version (zwei Minuten nach dem Start, dann alle sechs Stunden geprüft)
+let selftestRunning = false;
+async function codexSelftest(why: string) {
+  if (selftestRunning) return;
+  selftestRunning = true;
+  try {
+    const version = await codexVersion();
+    const r = await runSelftest({ call, actions, version, codexHome: codexHome(), dir: join(homedir(), ".cache", "herdr-app", "codex-selbsttest-" + Date.now().toString(36)),
+      saveScreen: screenSaver(join(STATE_DIR, "unknown-screens"), version) });
+    writeJson("codex-selftest.json", r);
+    const msg = selftestMessage(r);
+    console.log("Codex-Selbsttest (" + why + "):", msg);
+    activity.add({ s: "notify", pane: "", project: "herdr-pocket", w: r.ok ? "Codex-Selbsttest bestanden" : "Codex-Selbsttest mit Problemen", d: msg });
+    const token = telegramToken(STATE_DIR), chat = telegramOf(STATE_DIR)?.chat;
+    if (token && chat) void sendTelegram(token, chat, msg).catch(e => console.error("Telegram:", e));
+    if (!r.ok) void pushHub.notifyAll({ title: tr("Codex-Selbsttest mit Problemen", L()), body: msg.slice(0, 180), pane: "" }).catch(() => {});
+  } catch (e) { console.error("Codex-Selbsttest:", e); }
+  finally { selftestRunning = false; }
+}
+async function selftestIfNewCodex() {
+  if (!(FEATURES.kinds || []).includes("codex")) return;
+  const v = await codexVersion();
+  const last = readJson<SelftestResult | null>("codex-selftest.json", null);
+  if (v && v !== last?.version) await codexSelftest("neue Version " + v);
+}
+setTimeout(() => { void selftestIfNewCodex(); setInterval(() => void selftestIfNewCodex(), 6 * 3600_000); }, 120_000);
 setInterval(async () => {
   if (dialogBusy) return; dialogBusy = true;
   try {
@@ -648,21 +857,33 @@ setInterval(async () => {
         trusted.add(a.id + d.hash);
         if (await actions.autoTrust(a.id).catch(() => false)) { console.log("Ordner-Vertrauen bestätigt:", a.id, d.detail); changed = true; continue; }
       }
-      if (dialogWatch.update(a.id, d ? d.hash : null)) { changed = true; broadcast({ type: "feed", pane: a.id }); }
+      // Codex wartet auf etwas Unbekanntes (keine Erkennung): Tasten-Karte im Chat, einmal melden
+      let key = d ? d.hash : null;
+      if (!d && a.kind === "codex") {
+        const screen = actions.lastScreen(a.id);
+        const panel = parsePanel(screen) ? null : codexWaitPanel(screen, a.status === "blocked");
+        if (panel) key = "p:" + Bun.hash(panel.text).toString(36);
+        unknownScreens.check(a.id, a.project, await codexVersion(), panel, screen);
+      }
+      if (dialogWatch.update(a.id, key)) { changed = true; broadcast({ type: "feed", pane: a.id }); }
     }
+    unknownScreens.keepOnly(blocked.map(a => a.id));
     if (changed) scheduleState();
   } finally { dialogBusy = false; }
 }, 1000);
 
 // Verläufe beobachten: geänderte Datei heißt neuer Feed
-let codexUsageKey = "";
+let codexUsageKey = "", staleKey = "";
 const lastMtime = new Map<string, number>();
 const lastSid = new Map<string, string>();
 setInterval(() => {
   const um = (() => { try { return statSync(join(STATE_DIR, "usage.json")).mtimeMs; } catch { return 0; } })();
   if (um !== usageMtime) { usageMtime = um; scheduleState(); usageAlerts(); }
   // Codex-Abo: steht in der neuesten Verlaufsdatei, bei Änderung neu senden
-  if ((FEATURES.kinds || []).includes("codex")) { const cu = JSON.stringify(codexUsage()); if (cu !== codexUsageKey) { codexUsageKey = cu; scheduleState(); usageAlerts(); } }
+  if ((FEATURES.kinds || []).includes("codex")) { const cu = JSON.stringify(codexUsageNow()); if (cu !== codexUsageKey) { codexUsageKey = cu; scheduleState(); usageAlerts(); } }
+  // Sitzungen mit vorherigem Konto: Hinweis in der App aktualisieren
+  const sk = staleNow().map(a => a.id).join(",");
+  if (sk !== staleKey) { staleKey = sk; scheduleState(); }
   const tm = tipMtimeNow();
   if (tm !== tipMtime) { const first = tipMtime < 0; tipMtime = tm; if (!first) { scheduleState(); for (const a of poller.snapshot.agents) broadcast({ type: "feed", pane: a.id }); } }
   for (const a of poller.snapshot.agents) {
@@ -908,10 +1129,18 @@ async function briefItems(): Promise<{ since: number; items: BriefItem[] }> {
 const agentOf = (pane: string) => poller.snapshot.agents.find(a => a.id === pane);
 
 // Routen nach Bereichen (server/routes/)
-const gitApi = gitRoutes({ agentOf, exec, activity, features: () => FEATURES });
+// Git und CI im Ordner, in dem der Agent gerade arbeitet (laut Verlauf, z. B. sein Worktree), aber nur innerhalb seines
+// Startordners und nur, wenn es ihn noch gibt; sonst der Startordner
+const gitApi = gitRoutes({ agentOf, exec, activity, features: () => FEATURES, workDir: async a => {
+  const w = (await session(a))?.workDir, h = homeOf(a);
+  if (!w || !h || w === h || !existsSync(w)) return undefined;
+  // Echte Pfade vergleichen: ".." oder Symlinks führen nicht aus dem Startordner heraus
+  const rw = realpathSync(w), rh = realpathSync(h);
+  return rw.startsWith(rh.replace(/\/$/, "") + "/") ? rw : undefined;
+}, pushed: async a => pushedBranches((await session(a))?.feed ?? []) });
 const filesApi = fileRoutes({ agentOf, exec, activity });
 const previewApi = previewRoutes({ previewOrigin: PREVIEW_ORIGIN, origin: ORIGIN, gate: PV_GATE });
-const setupApi = setupRoutes({ stateDir: STATE_DIR, setupView, browserView, power, accounts });
+const setupApi = setupRoutes({ stateDir: STATE_DIR, setupView, browserView, power, accounts, accountChanged: toolAccountChanged });
 async function route(req: Request, url: URL): Promise<Response> {
   const p = url.pathname;
   const m = (re: RegExp) => matchRoute(p, re);
@@ -926,6 +1155,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     const i = await session(a);
     let screen: string | null = null;
     if (!i) screen = (await call("pane.read", { pane_id: a.id, source: "recent", lines: 80 }).catch(() => null))?.read?.text ?? null;
+    if (screen && a.kind === "codex" && codexFreshScreen(screen)) screen = null;
     const hidden = lookForQuestion(a, !!i?.openTool);
     if (hidden) maybeBlocked.add(a.id); else maybeBlocked.delete(a.id);
     const dialog = a.status === "blocked" || hidden ? await actions.dialog(a.id).catch(() => null) : null;
@@ -937,11 +1167,15 @@ async function route(req: Request, url: URL): Promise<Response> {
     // MCP-Anmeldung im Terminal: als Karte mit sauberem Link und Feld für die Adresse aus dem Browser
     const auth = a.status === "working" || a.status === "blocked" ? parseAuth(visible) : null;
     // Maßgeblich ist das Terminal: steht dort kein Tipp mehr (z. B. nach "Dismiss"), gibt es keine Karte, auch wenn die Plugin-Datei noch hinterherhinkt
-    // Codex und opencode haben kein Tipp-Plugin: eigene Tipps aus dem Katalog, nur wenn der Agent gerade nicht arbeitet
-    const ownTip = (a.kind === "codex" || a.kind === "opencode") && FEATURES.agentTips && i && a.status !== "working" && a.status !== "blocked" ? nextTip(APP_ROOT, STATE_DIR, a.kind) : null;
+    // Codex, Antigravity und opencode haben kein Tipp-Plugin: eigene Tipps aus dem Katalog, nur wenn der Agent gerade nicht arbeitet
+    // Sonstiges offenes Menü im Terminal (z. B. /mcp): im Chat zeigen, sonst sieht man es nur im Terminal
+    // Codex: Auffangnetz für Auswahlen, die keine Erkennung kennt (z. B. nach einem Codex-Update), nie ohne Knöpfe
+    let panel = !auth && !tipScreen && !dialog ? parsePanel(visible, a.kind === "claude") ?? (a.kind === "codex" ? codexWaitPanel(visible, a.status === "blocked") : null) : null;
+    // Wartet der Agent dabei auf dich, kennt die App die Ansicht nicht: die Karte bietet an, das zu melden
+    if (panel && (a.status === "blocked" || hidden)) panel = { ...panel, unknown: true, ver: await agentVersion(a.kind || "claude").catch(() => "") };
+    const ownTip = (a.kind === "codex" || a.kind === "agy" || a.kind === "opencode") && FEATURES.agentTips && i && a.status !== "working" && a.status !== "blocked" ? nextTip(APP_ROOT, STATE_DIR, a.kind) : null;
     return json({ feed: i?.feed.slice(-300) ?? [], screen, dialog, runsent: runSentOf(a), tip: ownTip || (tipInfoNow && tipScreen ? { ...tipInfoNow, options: tipScreen.options } : null), auth,
-      // Sonstiges offenes Menü im Terminal (z. B. /mcp): im Chat zeigen, sonst sieht man es nur im Terminal
-      panel: !auth && !tipScreen && !dialog ? parsePanel(visible, a.kind === "claude") : null,
+      panel,
       // Statuszeile beim Arbeiten (Dauer, Tokens), damit man sieht, dass wirklich noch etwas passiert
       spinner: a.status === "working" ? parseSpinner(visible) : null,
       // Eingereiht, aber von Claude noch nicht aufgenommen; nach Ende der Runde ist die Liste ohnehin leer
@@ -985,6 +1219,9 @@ async function route(req: Request, url: URL): Promise<Response> {
     const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
     const b = await body();
     const text = String(b.text || "").trim(); if (!text) return fail(400, "Leere Nachricht");
+    // Doppelt abgeschickt (Doppelklick, Knopf nach dem Neuzeichnen wieder frei): nur einmal zustellen.
+    // "Nochmal senden" einer Befehlszeile ist gewollt und hat eine eigene Bestätigung.
+    if (!b.runline && !doppelt.erstmals(a.id, text)) return json({ ok: true, doppelt: true });
     // Später zustellen (fester Zeitpunkt oder nach dem Zurücksetzen des Limits): immer über die Warteschlange
     let at: number | undefined;
     try { at = sendAt(b, usageFor(a.kind, USAGE_SRC)); } catch (e: any) { return fail(400, e.message); }
@@ -1057,6 +1294,16 @@ async function route(req: Request, url: URL): Promise<Response> {
     undo.set(token, { info, exp: Date.now() + 120000 });
     return json({ undo: token });
   }
+  // Nach einem Kontowechsel: alle Sitzungen mit vorherigem Konto neu starten (kind: nur Claude bzw. nur Codex).
+  // Ruhende sofort, arbeitende oder wartende sobald sie frei sind.
+  if (req.method === "POST" && url.pathname === "/api/accounts/restart-stale") {
+    const k = (await body()).kind;
+    const list = staleNow(true).filter(a => !k || a.kind === k);
+    for (const a of list) accountRestarts.add(a.id);
+    void accountTick();
+    scheduleState();
+    return json({ now: list.filter(a => a.status === "idle" || a.status === "done").length, later: list.filter(a => a.status !== "idle" && a.status !== "done").length });
+  }
   // Hart neu starten: dieselbe Sitzung fortsetzen (fresh: neue Sitzung), Modell, Effort und Modus wie vorher
   if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/restart$/))) {
     const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
@@ -1113,6 +1360,11 @@ async function route(req: Request, url: URL): Promise<Response> {
     const b = await body();
     const dir = typeof b.dir === "string" ? b.dir.replace(/\/+$/, "") : "";
     if (!dir.startsWith("/") || dir.length < 2) return fail(400, "Ordner ungültig");
+    // Nur Projekte im Projektordner: sonst ließe sich mit einem beliebigen Pfad (z. B. dem Heimatordner oder "/") jedes
+    // Fenster schließen. Echte Pfade vergleichen, damit ein Symlink nicht am Vergleich vorbeiführt.
+    const cdir = canon(dir), rootA = ROOT_RAW.replace(/\/+$/, ""), rootB = projectsReal().replace(/\/+$/, "");
+    const under = (p: string, r: string) => !!r && (p === r || p.startsWith(r + "/"));
+    if (!under(cdir, rootA) && !under(cdir, rootB)) return fail(400, "Ordner liegt nicht im Projektordner");
     // Die Worktrees des Projekts gehören dazu (die App zeigt sie unter dem Hauptprojekt)
     let closed = await actions.closeProject(dir);
     for (const d of wts.filter(e => e.main === canon(dir) && !e.removedAt).map(e => e.dir)) closed += await actions.closeProject(d);
@@ -1160,10 +1412,10 @@ async function route(req: Request, url: URL): Promise<Response> {
   }
   // ---------- Gespräch ----------
   // Diese Funktionen brauchen einen KI-Anbieter (Aufträge: einen Agent mit Werkzeugen); ohne klar ablehnen statt mit einem Prozessfehler
-  if (req.method === "POST" && (/^\/api\/talk\//.test(p) || ["/api/optimize", "/api/jobs/optimize", "/api/brief/summarize"].includes(p)) && !aiProvider())
-    return fail(409, "Kein KI-Anbieter eingerichtet: unter Einstellungen, Hintergrund-KI Claude, Codex, opencode oder eine eigene API wählen");
+  if (req.method === "POST" && (/^\/api\/talk\//.test(p) || /^\/api\/agents\/[^/]+\/status$/.test(p) || ["/api/optimize", "/api/jobs/optimize", "/api/brief/summarize"].includes(p)) && !aiProvider())
+    return fail(409, "Kein KI-Anbieter eingerichtet: unter Einstellungen, Hintergrund-KI Claude, Codex, Antigravity, opencode oder eine eigene API wählen");
   if (req.method === "POST" && (p === "/api/jobs" || /^\/api\/jobs\/[^/]+\/run$/.test(p)) && !canRunJobs(FEATURES.kinds || []))
-    return fail(409, "Aufträge brauchen Claude Code, Codex oder opencode");
+    return fail(409, "Aufträge brauchen Claude Code, Codex, Antigravity oder opencode");
   if (req.method === "POST" && (r = m(/^\/api\/talk\/([^/]+)$/))) {
     const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
     const b = await body();
@@ -1278,6 +1530,35 @@ async function route(req: Request, url: URL): Promise<Response> {
   if (req.method === "POST" && p === "/api/jobs") {
     try { return json(jobs.upsert(await body())); } catch (e) { if (e instanceof JobError) return fail(e.status, e.message); throw e; }
   }
+  // Statusabfrage: Lagebericht zu einem Agent, ohne ihn zu unterbrechen (Verlauf und Bildschirm von außen gelesen).
+  // Ohne Wahl das Modell, mit dem der Agent gerade läuft; sonst KI und Modell aus dem Fenster.
+  if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/status$/))) {
+    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
+    const b = await body();
+    const i = await session(a);
+    let engine: string, model: string | undefined;
+    if (b.engine) {
+      const e = aiEngine(b.engine); if (!PROVIDERS.includes(e as Provider)) return fail(400, e);
+      const mo = aiModel(b.model, true, e); if (typeof mo === "string") return fail(400, mo);
+      engine = e; model = mo.model;
+    } else {
+      const own = agentModelPick(a.kind, cfgOf(a.sessionId, i, "model") ?? i?.model ?? null, modelCatalogs());
+      const e = own && PROVIDERS.includes(own.engine as Provider) ? own.engine : aiEngine(undefined);
+      if (!PROVIDERS.includes(e as Provider)) return fail(400, e);
+      engine = e; model = own && own.engine === e ? own.model : (() => { const mo = aiModel(undefined, false, e); return typeof mo === "string" ? undefined : mo.model; })();
+    }
+    const screen = await readVisible(a.id);
+    const user = statusUserPrompt({ project: a.project, cwd: a.cwd, title: plainTitle(a.title), status: a.status, kind: a.kind, workingSince: a.status === "working" ? a.since || null : null, lastActive: i?.last || null, openTool: i?.openTool || null, now: Date.now() }, i?.feed || [], screen, settings.lang === "en" ? "en" : "de");
+    try {
+      const text = await aiComplete(aiCtx(engine as Provider)!, { system: loadStatusPrompt(STATE_DIR), user, model, claudeModel: model, timeoutMs: 240_000 });
+      return json({ text, engine, model: model || "", at: Date.now() });
+    } catch (e: any) { return fail(e?.status || 502, e?.message || String(e)); }
+  }
+  if (req.method === "GET" && p === "/api/settings/status-prompt") { const prompt = loadStatusPrompt(STATE_DIR); return json({ prompt, standard: DEFAULT_STATUS_PROMPT, isDefault: prompt === DEFAULT_STATUS_PROMPT }); }
+  if (req.method === "PUT" && p === "/api/settings/status-prompt") {
+    try { const prompt = saveStatusPrompt(STATE_DIR, (await body()).prompt); return json({ prompt, standard: DEFAULT_STATUS_PROMPT, isDefault: prompt === DEFAULT_STATUS_PROMPT }); }
+    catch (e) { if (e instanceof StatusError) return fail(e.status, e.message); throw e; }
+  }
   if (req.method === "POST" && p === "/api/optimize") {
     try { const b = await body(); const e = aiEngine(b.engine); if (!PROVIDERS.includes(e as Provider)) return fail(400, e);
       const mo = aiModel(b.model, true, e); if (typeof mo === "string") return fail(400, mo);
@@ -1306,23 +1587,64 @@ async function route(req: Request, url: URL): Promise<Response> {
   // ---------- Speicher ----------
   // ---------- Update aus GitHub ----------
   if (req.method === "GET" && p === "/api/update") return json(updateView());
-  // ---------- Fehler melden ----------
+  // ---------- Fehler melden, Idee vorschlagen ----------
+  // Vorschau: geschwärzter Text plus Siegel. Absenden: genau dieser Text, nur mit gültigem Siegel, über die Inbox.
+  // Antwort beim Absenden { nummer } oder { gesendet: false, fehler, captcha?, aus? }
   if (req.method === "POST" && (p === "/api/report/preview" || p === "/api/report")) {
     const b = await body();
     try {
-      const diag = b.diag ? await diagnostics(String(req.headers.get("user-agent") || "")) : undefined;
-      const gh = FEATURES.gh ? whichTool("gh") : null;
-      // Vorschau: geschwärzter Text plus Siegel. Absenden: genau dieser Text, nur mit gültigem Siegel.
-      const prep = p === "/api/report/preview"
-        ? prepare({ title: String(b.title || ""), text: String(b.text || ""), diag, kind: kindOf(b.kind) }, await reportRepo(), redactCtx(), await ghReady(exec, gh))
-        : unsealReport(REPORT_KEY, b, await reportRepo(), await ghReady(exec, gh));
-      const sig = sealReport(REPORT_KEY, prep);
-      if (p === "/api/report/preview" || prep.via === "web") return json({ ...prep, sig, url: prep.via === "web" ? newIssueUrl(prep.repo, prep.title, prep.body, undefined, prep.label) : undefined });
-      const issue = await submit(exec, gh!, prep);
-      return json({ ...prep, created: true, url: issue });
+      if (p === "/api/report/preview") {
+        const diag = b.diag ? await diagnostics(String(req.headers.get("user-agent") || "")) : undefined;
+        const prep = prepare({ title: String(b.title || ""), text: String(b.text || ""), diag, kind: kindOf(b.kind), kontakt: String(b.kontakt || "") }, redactCtx(), !!INBOX_ORIGIN);
+        return json({ ...prep, sig: sealReport(REPORT_KEY, prep) });
+      }
+      const prep = unsealReport(REPORT_KEY, b, !!INBOX_ORIGIN);
+      return json(await meldungEinreichen(inboxDeps(), prep, String(b.turnstile || "")));
     } catch (e: any) { if (e instanceof ReportError) return fail(e.status, e.message); return fail(500, e?.message || String(e)); }
   }
+  // ---------- Fehler zu einem Chat melden ----------
+  if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/report\/(optimize|preview)$/))) {
+    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
+    const b = await body();
+    try {
+      const d = await chatReportData(a);
+      if (r[2] === "optimize") {
+        const text = String(b.text || "");
+        if (text.trim().length < 3) return fail(400, "Erst beschreiben, was passiert ist");
+        if (text.length > 20_000) return fail(400, "Die Beschreibung ist zu lang");
+        const e = aiEngine(b.engine); if (!PROVIDERS.includes(e as Provider)) return fail(400, e);
+        const mo = aiModel(b.model, true, e); if (typeof mo === "string") return fail(400, mo);
+        const out = await askText(jobSpawn, OPTIMIZE_REPORT_SYSTEM, optimizeInput(String(b.title || ""), text, d.meta, d.feed), mo.model || "opus", homeOf(a) || a.cwd, aiAsk(e as Provider));
+        return json(parseOptimized(out, String(b.title || "")));
+      }
+      const bundle = buildBundle({ title: String(b.title || ""), text: String(b.text || ""), severity: severityOf(b.severity), agent: d.meta, feed: d.feed, truncated: d.truncated, raw: d.raw,
+        diag: await diagnostics(String(req.headers.get("user-agent") || "")), client: typeof b.client === "object" && b.client ? b.client : {}, errors: readErrors(b.errors),
+        shots: readShots(b.shots), view: cleanView(b.view) });
+      chatReports.put(bundle);
+      return json({ id: bundle.id, title: bundle.title, body: bundle.summary, inbox: !!INBOX_ORIGIN, files: dateiListe(bundle) });
+    } catch (e: any) {
+      if (e instanceof ChatReportError || e instanceof JobError) return fail(e.status, e.message);
+      return fail(502, e?.message || String(e));
+    }
+  }
+  // Absenden: Rumpf { id, turnstile }. Erst lokal speichern, dann an die Inbox. Antwort { id, local, nummer } oder
+  // { id, local, gesendet: false, fehler, captcha?, aus? }; das Paket bleibt dann lokal für "Erneut senden".
+  if (req.method === "POST" && p === "/api/report/chat") {
+    const b = await body();
+    const bundle: Bundle | null = chatReports.take(String(b.id || ""));
+    if (!bundle) return fail(409, "Die Vorschau ist abgelaufen, bitte neu laden");
+    const local = saveLocal(STATE_DIR, bundle);
+    return json(await einreichen(inboxDeps(), bundle, local, String(b.turnstile || "")));
+  }
+  // Erneut senden: Rumpf { id, turnstile }, liest das Paket aus <state>/reports/<id>/
+  if (req.method === "POST" && p === "/api/report/chat/retry") {
+    const b = await body();
+    const r = await nochmalEinreichen(inboxDeps(), String(b.id || ""), String(b.turnstile || ""));
+    return r ? json(r) : fail(404, "Bericht nicht gefunden");
+  }
   if (req.method === "POST" && p === "/api/update/check") { await runUpdateCheck(); return json(updateView()); }
+  // App wieder im Vordergrund: kurz nachsehen (höchstens alle 30 s), das Ergebnis kommt über den WebSocket
+  if (req.method === "POST" && p === "/api/update/probe") { void probeUpdate(30_000); return json({ ok: true }); }
   if (req.method === "POST" && p === "/api/update/apply") {
     if (updateBusy) return fail(409, "Update läuft schon");
     if (DOCKER === "dev") return fail(409, "Entwicklungsmodus, Update über git im Quellordner");
@@ -1555,6 +1877,7 @@ async function route(req: Request, url: URL): Promise<Response> {
       if (typeof b.usage === "boolean") setUsage(homedir(), b.usage, "sh " + join(APP_ROOT, "bin", "usage-statusline.sh"));
     } catch (e: any) { return fail(400, e.message || "Ging nicht"); }
     FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool);
+    if (Array.isArray(b.kinds) && b.kinds.includes("agy")) void refreshAgy(true);
     scheduleState();
     return json(featureView());
   }
@@ -1599,7 +1922,11 @@ async function route(req: Request, url: URL): Promise<Response> {
     catch (e) { if (e instanceof TranscribeError) return fail(e.status, e.message); throw e; }
   }
   // Einstellungen: Browser-Integration (Chrome-Container, DevTools, MCP-Server in Claude Code)
-  if (req.method === "GET" && p === "/api/settings/browser") return json({ ...(await browserStatus(run, fetch, FEATURES.kinds || ["claude"], homedir(), { docker: !!DOCKER })), canRestart: !DOCKER || ctlAvailable(STATE_DIR) });
+  if (req.method === "GET" && p === "/api/settings/browser") return json({ ...(await browserStatus(run, fetch, FEATURES.kinds || ["claude"], homedir(), { docker: !!DOCKER })), canRestart: !DOCKER || ctlAvailable(STATE_DIR), tabs: tabsConfig() });
+  if (req.method === "PUT" && p === "/api/settings/browser/tabs") {
+    try { const tabs = parseTabsConfig(await body(), tabsConfig()); writeJson("browsertabs.json", tabs); return json({ tabs }); }
+    catch (e) { if (e instanceof TabsConfigError) return fail(400, e.message); throw e; }
+  }
   if (req.method === "PUT" && p === "/api/settings/browser/mcp") {
     try { const mcp = await setMcp(run, await body(), MCP_OUT); return json({ mcp }); }
     catch (e) { if (e instanceof BrowserCtlError) return fail(400, e.message); throw e; }
@@ -1616,6 +1943,14 @@ async function route(req: Request, url: URL): Promise<Response> {
   }
   // Modelle und Effort-Stufen von Codex (aus dem Cache, den Codex selbst pflegt) für den Dialog "Neuer Agent"
   if (req.method === "GET" && p === "/api/codex/models") return json(codexModels());
+  // Selbsttest nach Codex-Updates: letztes Ergebnis lesen oder von Hand starten
+  if (req.method === "GET" && p === "/api/codex/selftest") return json({ running: selftestRunning, last: readJson<SelftestResult | null>("codex-selftest.json", null) });
+  if (req.method === "POST" && p === "/api/codex/selftest") {
+    if (!(FEATURES.kinds || []).includes("codex")) return fail(409, "Codex ist nicht eingerichtet");
+    if (selftestRunning) return fail(409, "Selbsttest läuft schon");
+    void codexSelftest("von Hand");
+    return json({ running: true });
+  }
   if (req.method === "GET" && p === "/api/models") return json({ engines: modelCatalogs(), ai: aiProvider() });
   if (req.method === "GET" && p === "/api/projects") {
     const root = PROJECTS_ROOT;
@@ -1666,7 +2001,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     }
     ({ model, effort } = agentPick(agent, model, effort));
     let pane;
-    try { pane = await actions.startAgent({ ws: b.ws || undefined, newSpace: b.newSpace || undefined, cwd, mode: b.mode, model, effort, prompt: b.prompt, shell: !!b.shell, agent }); }
+    try { pane = await actions.startAgent({ ws: b.ws || undefined, newSpace: b.newSpace || undefined, cwd, mode: b.mode, model, effort, prompt: b.prompt, shell: !!b.shell, agent, name: typeof b.name === "string" ? b.name : undefined }); }
     catch (e) {
       if (wt) { await dropWorktree(exec, repoDir, wt).catch(() => {}); dropWt(wt.dir); saveWts(); }
       throw e;
@@ -1692,10 +2027,11 @@ async function route(req: Request, url: URL): Promise<Response> {
     try {
       const q = url.searchParams.get("q") || "";
       const r2 = await searchTranscripts(PROJECTS_DIR, q);
-      // Codex und opencode dazu, wenn eingeschaltet; alle zusammen nach letzter Aktivität
+      // Codex, Antigravity und opencode dazu, wenn eingeschaltet; alle zusammen nach letzter Aktivität
       const kinds = FEATURES.kinds || ["claude"];
       const more = [
         ...(kinds.includes("codex") ? await searchCodex(q.trim()).catch(() => []) : []),
+        ...(kinds.includes("agy") ? await searchAgy(q.trim()).catch(() => []) : []),
         ...(kinds.includes("opencode") ? searchOpencode(q.trim()) : []),
       ];
       r2.sessions = [...r2.sessions.map(s => ({ ...s, kind: "claude" })), ...more].sort((a, b) => b.last - a.last).slice(0, 40);
@@ -1709,7 +2045,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (running) return json({ pane: running.id });
     if (sleeping.some(x => x.sessionId === sid)) return fail(409, "Der Agent schläft, bitte aufwecken");
     const b = await body();
-    const cwd = String(b.cwd || ""), kind = ["codex", "opencode"].includes(b.kind) ? b.kind : "claude";
+    const cwd = String(b.cwd || ""), kind = ["codex", "agy", "opencode"].includes(b.kind) ? b.kind : "claude";
     if (!cwd.startsWith("/") || normalize(cwd) !== cwd) return fail(400, "Ordner ungültig");
     // Ein schon aufgeräumter App-Worktree darf fehlen, er wird unten neu angelegt
     const appWt = !!mainOf(wts, canon(cwd));
@@ -1739,7 +2075,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     let disk: { free: number; total: number } | null = null;
     try { const st = statfsSync(homedir()); disk = { free: st.bavail * st.bsize, total: st.blocks * st.bsize }; } catch {}
     const tools: Record<string, boolean> = {};
-    for (const t of ["claude", "codex", "opencode", "git", "gh", "rg"]) tools[t] = !!whichTool(t);
+    for (const t of ["claude", "codex", "agy", "opencode", "git", "gh", "rg"]) tools[t] = !!whichTool(t);
     return json({ checks: diagnose({
       herdr: poller.snapshot.ok, kinds, tools, diskFreeBytes: disk?.free ?? null, diskTotalBytes: disk?.total ?? null,
       origin: ORIGIN, auth: CFG.auth.kind, pushSubs: pushHub.count(),
@@ -1834,7 +2170,7 @@ async function route(req: Request, url: URL): Promise<Response> {
 }
 export const extraRoutes: ((req: Request, url: URL) => Promise<Response | null>)[] = [];
 
-const serveStatic = webRoutes({ webDir: WEB, previewOrigin: PREVIEW_ORIGIN, appName, appIcons });
+const serveStatic = webRoutes({ webDir: WEB, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, appName, appIcons });
 
 export const server = Bun.serve({
   hostname: HOST,
@@ -2017,22 +2353,31 @@ if (!DOCKER) {
   void appState(exec, APP_ROOT, STATE_DIR).then(s => { if (!appSt) appSt = s; broadcast({ type: "update", data: updateView() }); }).catch(e => console.error("Zustand des App-Ordners:", e));
   if (readMarker(STATE_DIR)) setTimeout(tryHealthy, HEALTHY_AFTER);
 }
+// KI für den Einzeiler in der Mitteilung: eingerichteter Anbieter, sonst Haiku über "claude -p" mit dem Abo
+const pushAsk = async (prompt: string): Promise<string> => {
+  const ask = aiAsk();
+  if (ask) return ask({ system: "Du schreibst sehr kurze Mitteilungstexte.", user: prompt, claudeModel: "haiku", timeoutMs: 25_000 });
+  if (!aiProvider()) return "";
+  const r = await exec(["claude", "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--", prompt], { cwd: "/tmp", timeoutMs: 25_000 });
+  return r.code === 0 ? r.out : "";
+};
 hooks.onStatus.push((a, _from, to, s) => {
   if (!shouldNotify(to, s, new Date(), isPinned(mutes, a))) return;
   const waiting = waitingCount(poller.snapshot.agents, a.id, to);
   const pushPayload = (...x: Parameters<typeof basePayload>) => ({ ...basePayload(...x), waiting });
   if (to === "done" && settings.notify.detail === true) {
     // Fertig: letzte Antwort des Agents als Text, damit man ohne Öffnen sieht, was rausgekommen ist
-    void session(a).then(i => { const t = [...(i?.feed || [])].reverse().find(f => f.t === "text") as { v: string } | undefined; return pushHub.notifyAll(pushPayload(a, to, L(), null, true, t?.v || "")); }).catch(e => console.error("Push:", e));
+    // dazu ein KI-Einzeiler (was gemacht wurde, offene Frage); ohne KI oder bei Fehler der Antwortanfang
+    void session(a).then(async i => {
+      const rev = [...(i?.feed || [])].reverse();
+      const reply = (rev.find(f => f.t === "text") as { v: string } | undefined)?.v || "";
+      const ask = (rev.find(f => f.t === "user") as { v: string } | undefined)?.v || "";
+      const summary = await oneLiner(pushAsk, a.project, ask, reply, L());
+      return pushHub.notifyAll(pushPayload(a, to, L(), true, reply, summary));
+    }).catch(e => console.error("Push:", e));
     return;
   }
-  if (to !== "blocked") { pushHub.notifyAll(pushPayload(a, to, L())).catch(e => console.error("Push:", e)); return; }
-  // Freigabe: den Dialog kurz abwarten (erscheint oft erst nach dem Statuswechsel), damit Befehl und Knöpfe mitkommen
-  void (async () => {
-    let d: Awaited<ReturnType<typeof actions.dialog>> | null = null;
-    for (let i = 0; i < 4 && !d; i++) { d = await actions.dialog(a.id).catch(() => null); if (!d) await Bun.sleep(400); }
-    await pushHub.notifyAll(pushPayload(a, to, L(), d, settings.notify.detail === true));
-  })().catch(e => console.error("Push:", e));
+  pushHub.notifyAll(pushPayload(a, to, L())).catch(e => console.error("Push:", e));
 });
 // Agent-Schnittstelle und Push erst hier: sie brauchen pushHub
 agentRoute = agentApiRoutes({ poller, settings: () => settings, pushHub, activity, limit: agentNotifyLimit });

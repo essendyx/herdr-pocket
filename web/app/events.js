@@ -34,10 +34,13 @@
     const t = e.target.closest("[data-cfgfor], [data-pin-agent], [data-pin-session], [data-forget], button, [data-approve], [data-deny], [data-close], [data-open-browser], [data-preview]");
     if (!t) return;
     if (t.dataset.preview) { e.stopPropagation(); openPreview(Number(t.dataset.preview)); return; }
+    if (t.hasAttribute("data-status")) { if (H.statusOpen) H.statusOpen(state.agent); return; }
     if (t.hasAttribute("data-talk")) { const a = byId(state.agent); if (a && window.HerdrTalk) window.HerdrTalk.open(a); return; }
     if (t.dataset.shareTo) { shareTo(t.dataset.shareTo); return; }
     if (window.HerdrJobs && window.HerdrJobs.click(t)) return;
     if (window.HerdrFiles && window.HerdrFiles.click(t)) return;
+    if (H.chatReportClick && H.chatReportClick(t)) return;
+    if (H.statusClick && H.statusClick(t)) return;
     if (t.hasAttribute("data-pv-close")) { closePreview(); return; }
     if (t.hasAttribute("data-pv-reload")) { if ($(".pview .pvbody")) previewLogin(); else { const f = $(".pview iframe"); if (f) f.src = f.src; } return; }
     if (t.hasAttribute("data-pv-signin")) { previewSignin(); return; }
@@ -156,6 +159,7 @@
     if (t.dataset.shell) { openShell(t.dataset.shell); return; }
     if (t.dataset.agentHere) { agentHereAsk(t.dataset.agentHere); return; }
     if (t.dataset.closeShell) { closeShell(t.dataset.closeShell); return; }
+    if (t.dataset.oldAcct !== undefined) { H.oldAcctAsk(t.dataset.oldAcct); return; }
     if (t.dataset.closeProject) {
       const dir = t.dataset.closeProject;
       confirmSheet(T("Projekt „{name}“ beenden?", { name: projName(dir) }), "Alle Agents und Shells in diesem Ordner werden beendet.", [
@@ -175,6 +179,7 @@
         { l: a.pinned ? "Nicht mehr anheften" : "Anheften", act: () => act(() => API.put("/api/agents/" + enc(a.id) + "/pin", { pinned: !a.pinned }), a.pinned ? "Gelöst" : "Angeheftet").then(refreshState).catch(() => {}) },
         // Stumm: keine Push-Nachrichten für diesen Agent, er bleibt sonst wie er ist
         { l: a.muted ? "Mitteilungen an" : "Mitteilungen aus", act: () => act(() => API.put("/api/agents/" + enc(a.id) + "/mute", { muted: !a.muted }), a.muted ? "Mitteilungen wieder an" : "Keine Mitteilungen mehr von diesem Agent").then(refreshState).catch(() => {}) },
+        { l: "Fehler in diesem Chat melden", act: () => H.chatReportOpen(a.id) },
         ...(a.handoff ? [{ l: "Am Rechner weitermachen", act: () => handoffSheet(a) }] : []),
         ...(canRename(a) ? [{ l: "Umbenennen", act: () => renameAgent(a) }] : []),
         ...(isClaude(a) || a.kind === "codex" ? [{ l: "Modus, Modell, Effort", act: () => openCfg(a.id) }] : canCfg(a) ? [{ l: "Modell, Effort", act: () => openCfg(a.id) }] : []),
@@ -191,7 +196,7 @@
       ]);
       return;
     }
-    if (t.hasAttribute("data-cfg")) { openCfg(); return; }
+    if (t.hasAttribute("data-cfg")) { openCfg(null, t.dataset.cfg || undefined); return; }
     if (t.dataset.pick === "new") {
       // Anderes Modell: bisheriger Effort bleibt, wenn das neue Modell ihn kennt, sonst dessen Vorgabe
       // "Standardmodell" gewählt: Modell bleibt leer, ein Effort-Tipp setzt nur den Effort
@@ -216,6 +221,14 @@
     if (t.hasAttribute("data-clear")) { const ids = H.S.agents.filter(a => a.status === "done").map(a => a.id); H.S.agents.forEach(a => { if (a.status === "done") H.seenDone[a.id] = a.since; }); store.set("seenDone", H.seenDone); postSeen(ids); toast("Als gesehen markiert"); renderAll(); return; }
     if (t.dataset.tab) { setTab(t.dataset.tab); return; }
     if (t.hasAttribute("data-new")) { openSheet(); return; }
+    // Karte "Menü im Terminal" bei einer unbekannten Ansicht: Meldung fertig ausgefüllt, gleich in der Vorschau
+    if (t.hasAttribute("data-panelreport")) {
+      const id = state.agent, a = byId(id), p = (feeds[id] || {}).panel; if (!a || !p) return;
+      const who = kindName(a) + (p.ver ? " " + p.ver : "");
+      H.chatReportOpen(id, { title: T("Ansicht nicht erkannt: {agent}", { agent: who }), severity: "high",
+        text: T("{agent} wartet auf eine Eingabe, die App zeigt dafür nur die Karte „Menü im Terminal“ statt Knöpfen. Bildschirm:", { agent: who }) + "\n\n" + p.text + (p.footer ? "\n" + p.footer : "") });
+      return;
+    }
     if (t.dataset.wtStart) { openSheet(t.dataset.wtStart); return; }
     if (t.dataset.wtDel) {
       const x = (H.S.worktrees || []).find(w => w.name === t.dataset.wtDel); if (!x) return;
@@ -341,10 +354,10 @@
       if (ta && u && u.key === state.agent) { ta.value = u.text; autoGrow(ta); H.drafts[u.key] = u.text; store.set("drafts", H.drafts); }
       renderMain(); return;
     }
-    if (t.hasAttribute("data-report")) { const k = t.dataset.report === "idea" ? "idea" : "bug"; if (H.report.kind !== k) H.report = newReport(k); H.report.prev = null; paintReport(); return; }
+    if (t.hasAttribute("data-report")) { const k = t.dataset.report === "idea" ? "idea" : "bug"; if (H.report.kind !== k || H.report.done) H.report = newReport(k); H.report.prev = null; H.report.tries = 0; H.report.status = ""; paintReport(); return; }
     if (t.hasAttribute("data-report-preview") && !t.disabled) { reportStep(false); return; }
     if (t.hasAttribute("data-report-send") && !t.disabled) { reportStep(true); return; }
-    if (t.hasAttribute("data-report-edit")) { H.report.prev = null; paintReport(); return; }
+    if (t.hasAttribute("data-report-edit") && !t.disabled) { H.report.prev = null; H.report.tries = 0; H.report.status = ""; paintReport(); return; }
     if (t.hasAttribute("data-upd-check") && !t.disabled) { t.disabled = true; API.post("/api/update/check").then(setUpd).catch(e => { toast(e.message); loadUpd(); }); return; }
     if (t.hasAttribute("data-upd-apply") && !t.disabled) { applyUpd(); return; }
     if (t.hasAttribute("data-rel-open")) { relOpen(); return; }
@@ -413,7 +426,7 @@
       if (t.dataset.kind) {
         const k = t.dataset.kind;
         H.newKind = k;
-        $("#draftCfg").hidden = k !== "claude"; $("#engCfg").hidden = k === "claude" || k === "shell"; $("#firstMsg").hidden = k === "shell";
+        $("#draftCfg").hidden = k !== "claude"; $("#engCfg").hidden = k === "claude" || k === "shell"; $("#firstMsg").hidden = k === "shell"; $("#nameBox").hidden = k !== "claude" && k !== "codex";
         if (!$("#engCfg").hidden) $("#engCfg").innerHTML = pickFields("new", k, draft.eng[k]);
         $("#kindHint").textContent = kindHint(k);
       }
@@ -452,6 +465,7 @@
   });
   document.addEventListener("keydown", e => {
     if (e.target.id === "q" && e.key === "Enter" && !e.isComposing) { e.preventDefault(); runSearch(); return; }
+    if (e.target.dataset && e.target.dataset.acctCode && e.key === "Enter" && !e.isComposing) { e.preventDefault(); H.acctSubmit(e.target.dataset.acctCode); return; }
     if (e.target.id === "msg" && (e.key === "Backspace" || e.key === "Delete") && !e.ctrlKey && !e.altKey && !e.metaKey && delImgToken(e.target, e.key === "Backspace")) { e.preventDefault(); return; }
     if (e.isComposing || e.altKey) return;
     const inMsg = e.target.id === "msg", ta = inMsg ? e.target : null;

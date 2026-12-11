@@ -53,20 +53,34 @@ test("Laufender Codex-Agent: Modell und Effort im Kopf, Wechsel schickt beides z
     const head = [...d.querySelectorAll(".cfgrow .cfg")].map((b: any) => b.textContent).join("|");
     expect(head).toContain("GPT-6-Luna");
     expect(head).toContain("Effortmittel");
-    (d.querySelector(".cfgrow [data-cfg]") as any).click();
+    // Jeder Knopf zeigt nur seine Wahl: Modus nur den Modus
+    (d.querySelector('.cfgrow [data-cfg="mode"]') as any).click();
     await new Promise(r => setTimeout(r, 100));
+    expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Modus");
+    expect(d.querySelectorAll('#sheetHost [data-set="mode"]').length).toBe(2);
+    expect(d.querySelector('#sheetHost [data-pick="cfg"]')).toBeNull();
+    (d.querySelector("#sheetHost [data-close-btn]") as any).click();
+    (d.querySelector('.cfgrow [data-cfg="effort"]') as any).click();
+    await new Promise(r => setTimeout(r, 100));
+    expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Effort");
+    expect(d.querySelector('#sheetHost [data-pick="cfg"][data-k="model"]')).toBeNull();
+    // Effort-Stufen des aktuellen Modells, "ultra" gibt es bei Luna nicht
+    expect([...d.querySelectorAll('#sheetHost [data-pick="cfg"][data-k="effort"]')].map((b: any) => b.dataset.val)).toEqual(["low", "medium", "high"]);
+    (d.querySelector("#sheetHost [data-close-btn]") as any).click();
+    (d.querySelector('.cfgrow [data-cfg="model"]') as any).click();
+    await new Promise(r => setTimeout(r, 100));
+    expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Modell");
+    expect(d.querySelector('#sheetHost [data-pick="cfg"][data-k="effort"]')).toBeNull();
     const models = [...d.querySelectorAll('#sheetHost [data-pick="cfg"][data-k="model"]')].map((b: any) => b.dataset.val);
     expect(models).toEqual(["gpt-6.2-sol", "gpt-6-luna"]);
     expect(d.querySelector('#sheetHost [data-pick="cfg"][data-k="model"][aria-pressed="true"]')!.getAttribute("data-val")).toBe("gpt-6-luna");
-    // Effort-Stufen des aktuellen Modells, "ultra" gibt es bei Luna nicht
-    expect([...d.querySelectorAll('#sheetHost [data-pick="cfg"][data-k="effort"]')].map((b: any) => b.dataset.val)).toEqual(["low", "medium", "high"]);
     calls.length = 0;
     (d.querySelector('#sheetHost [data-pick="cfg"][data-k="model"][data-val="gpt-6.2-sol"]') as any).click();
     await new Promise(r => setTimeout(r, 100));
     const post = calls.find(c => c.m === "POST" && c.p === "/api/agents/w1:p2/config")!;
     expect(post.body).toEqual({ model: "gpt-6.2-sol", effort: "medium" });
     // Effort allein: Modell geht mit, sonst nähme "codex resume" die Vorgabe
-    (d.querySelector(".cfgrow [data-cfg]") as any).click();
+    (d.querySelector('.cfgrow [data-cfg="effort"]') as any).click();
     await new Promise(r => setTimeout(r, 100));
     calls.length = 0;
     (d.querySelector('#sheetHost [data-pick="cfg"][data-k="effort"][data-val="high"]') as any).click();
@@ -104,7 +118,7 @@ test("Shell: Agent hier starten fragt nach der Art, Codex geht an /agent; nur ei
   expect(b.textContent).toBe("Agent hier starten");
   b.click();
   const opts = [...d.querySelectorAll("#sheetHost [data-act]")].map(x => x.textContent);
-  expect(opts).toEqual(["Claude Code", "Codex", "Lokale KI", "Abbrechen"]);
+  expect(opts).toEqual(["Claude Code", "Codex", "Antigravity", "Lokale KI", "Abbrechen"]);
   calls.length = 0;
   ([...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Codex") as any).click();
   await new Promise(r => setTimeout(r, 50));
@@ -441,4 +455,57 @@ test("Projekte statt Spaces: Übersicht je Ordner, Projekt beenden, Start ohne S
   expect(post.body.ws).toBeUndefined();
   expect(post.body.newSpace).toBeUndefined();
   await w.happyDOM.abort(); w.close();
+});
+
+test("Neuer Agent mit Name: Feld bei Claude und Codex, nicht bei opencode und Shell, geht als name mit", async () => {
+  const st = STATE as any, was = st.features;
+  st.features = { kinds: ["claude", "codex", "opencode"], localModel: "", telegram: false, mail: false, search: false, gh: false };
+  try {
+    const w = await boot(); const d = w.document;
+    (d.querySelector("[data-new]") as any).click();
+    await tick(150);
+    const box = d.getElementById("nameBox") as any;
+    expect(box.hidden).toBe(false);
+    (d.querySelector('#kindChips [data-kind="opencode"]') as any).click();
+    expect(box.hidden).toBe(true);
+    (d.querySelector('#kindChips [data-kind="codex"]') as any).click();
+    expect(box.hidden).toBe(false);
+    (d.getElementById("nn") as any).value = "  Login bauen ";
+    calls.length = 0;
+    (d.querySelector("[data-start]") as any).click();
+    await tick(100);
+    expect(calls.find(c => c.m === "POST" && c.p === "/api/agents")!.body).toMatchObject({ agent: "codex", name: "Login bauen" });
+    await w.happyDOM.abort(); w.close();
+  } finally { st.features = was; }
+});
+
+test("Claude-Kopf: Modus, Modell und Effort öffnen je nur ihre Wahl, das Agent-Menü alles", async () => {
+  const ag = (STATE as any).agents[1], was = ag.status;
+  ag.status = "idle";
+  try {
+  const w = await boot(); const d = w.document;
+  (d.querySelector('[data-agent="w1:p2"]') as any).click();
+  await tick(150);
+  const groups = () => [...d.querySelectorAll('#sheetHost .field[role="group"]')].length;
+  for (const [k, h] of [["mode", "Modus"], ["model", "Modell"], ["effort", "Effort"]]) {
+    (d.querySelector('.cfgrow [data-cfg="' + k + '"]') as any).click();
+    await tick(40);
+    expect(d.querySelector("#sheetHost h2")!.textContent).toBe(h);
+    expect(groups()).toBe(1);
+    expect(d.querySelector('#sheetHost .field[role="group"] label')).toBeNull();
+    (d.querySelector("#sheetHost [data-close-btn]") as any).click();
+  }
+  (d.querySelector('.cfgrow [data-cfg="mode"]') as any).click();
+  await tick(40);
+  calls.length = 0;
+  (d.querySelector('#sheetHost [data-set="mode"][data-val="plan"]') as any).click();
+  await tick(60);
+  expect(calls.find(c => c.m === "POST" && c.p === "/api/agents/w1:p2/config")!.body).toEqual({ mode: "plan" });
+  expect(d.querySelector("#sheetHost .sheet")).toBeNull();
+  (d.querySelector("[data-agent-menu]") as any).click();
+  ([...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Modus, Modell, Effort") as any).click();
+  await tick(40);
+  expect(groups()).toBe(3);
+  await w.happyDOM.abort(); w.close();
+  } finally { ag.status = was; }
 });

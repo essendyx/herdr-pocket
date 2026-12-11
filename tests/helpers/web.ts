@@ -51,6 +51,7 @@ function startServer() {
       calls.push({ m: req.method, p: decodeURIComponent(u.pathname), body });
       const J = (d: any) => Response.json(d);
       if (u.pathname.startsWith("/api/setup")) { const r = setupApi(req.method, u.pathname, body); if (r) return J(r); }
+      if (u.pathname.startsWith("/api/settings/accounts")) { const r = accountsApi(req.method, u.pathname); if (r) return r; }
       if (u.pathname === "/api/browser/power") { const r = browserApi(req.method, body); if (r) return J(r); }
       if (u.pathname.endsWith("/prompt") && body && (body.afterReset || body.at)) { calls.push({ m: req.method, p: decodeURIComponent(u.pathname), body }); return J({ queued: true, at: body.at || Date.now() + 3600_000 }); }
       if (u.pathname.endsWith("/prompt") && body && body.runline) fake.runsentMock[body.text] = Date.now();
@@ -70,8 +71,12 @@ function startServer() {
       if (u.pathname === "/api/projects/close") return J({ closed: 2 });
       if (u.pathname === "/api/agents" && req.method === "POST") return body && body.worktree === "dup" ? Response.json({ error: "Den Ordner idlegame-dup gibt es schon" }, { status: 409 }) : J({ pane: "w1:p9", ...(body && body.worktree ? { worktree: "idlegame-" + body.worktree.replace(/\//g, "-") } : {}) });
       if (u.pathname === "/api/preview/ticket") return J({ url: "http://localhost:" + srv.port + "/__herdr/auth?t=tk&to=%2Fpreview%2F" + body.port + "%2F" });
-      if (u.pathname === "/api/report/preview") return J({ repo: "o/r", title: "Titel", body: "Text\n<details><summary>Diagnose</summary>", via: "gh", sig: "siegel" });
-      if (u.pathname === "/api/report") return J({ repo: "o/r", title: "Titel", body: "x", via: "gh", created: true, url: "https://github.com/o/r/issues/9" });
+      // Fehler zu einem Chat: Vorschau und Absenden (Antworten der Reihe nach aus fake.CR_SEND)
+      if (/^\/api\/agents\/[^/]+\/report\/preview$/.test(u.pathname)) return J({ id: fake.CR_ID || "2026-12-08-aaaaaa", title: body?.title || "Titel", body: "Zusammenfassung des Berichts", inbox: true, files: fake.CR_FILES || [{ path: "chat.md", size: "1.2 KB" }] });
+      if (u.pathname === "/api/report/chat" || u.pathname === "/api/report/chat/retry") { const a = (fake.CR_SEND || []).shift(); if (a && a.__status) return Response.json({ error: a.error }, { status: a.__status }); if (a) return J(a); } if (u.pathname === "/api/report/chat" || u.pathname === "/api/report/chat/retry") return J({ id: "2026-12-08-aaaaaa", local: "/state/reports/2026-12-08-aaaaaa", nummer: "2026-12-08-8e8f19" });
+      // Meldung und Idee: Vorschau mit Siegel, Absenden über die Inbox (Antworten der Reihe nach aus fake.RP_SEND)
+      if (u.pathname === "/api/report/preview") return J({ kind: body?.kind || "bug", title: body?.title || "Titel", text: "Text der Meldung", ...(body?.diag ? { diag: "App: abc" } : {}), ...(body?.kontakt ? { kontakt: body.kontakt } : {}), via: fake.RP_VIA || "inbox", sig: "siegel" });
+      if (u.pathname === "/api/report") { const a = (fake.RP_SEND || []).shift(); if (a && a.__status) return Response.json({ error: a.error }, { status: a.__status }); return J(a || { nummer: "2026-12-08-1a2b3c" }); }
       // Fremder PR im PR-Test: ohne Bestätigung lehnt der Server ab und nennt die PR-Nummer
       if (u.pathname === "/api/update/apply" && fake.applyForeign && body?.confirmForeign !== fake.applyForeign) return Response.json({ error: "Fremder PR", foreignPr: fake.applyForeign }, { status: 403 });
       if (u.pathname === "/api/update/apply") return J({ ok: true, restarting: true });
@@ -97,13 +102,19 @@ function startServer() {
       if (u.pathname.endsWith("/changes")) return J({ changes: [{ f: "/home/alex/src/idlegame/a.ts", lines: ["@@ -1 +1 @@", "-a", "+b"], add: 1, del: 1 }] });
       if (u.pathname.includes("/fs/")) return fsApi(u, body);
       if (u.pathname.endsWith("/git")) return J(GIT);
-      if (u.pathname.endsWith("/git/ci")) return J({ branch: "feat/login", runs: [{ id: 7, name: "CI", title: "Login", state: "fail", event: "pull_request", at: Date.now() - 60_000, url: "https://github.com/a/b/actions/runs/7", sha: "abc" }] });
-      if (u.pathname.endsWith("/git/ci/7")) return J({ origin: fake.CI_ORIGIN ?? { fork: false, actor: "alex", me: "alex", foreign: false }, jobs: [{ id: 70, name: "Tests", state: "fail", url: "https://github.com/a/b/actions/runs/7/job/70", failedStep: "bun test" }, { id: 71, name: "Lint", state: "ok", url: "", failedStep: null }] });
+      if (u.pathname.endsWith("/git/ci")) {
+        lastQuery = u.search;
+        const br = u.searchParams.get("scope") === "branch", runs = (fake.CI_RUNS ?? CI_RUNS).filter((r: any) => !br || r.branch === "feat/login");
+        if (fake.CI_DELAY && !br) await new Promise(r => setTimeout(r, fake.CI_DELAY));
+        return J({ branch: "feat/login", me: "alex", runs });
+      }
+      if (u.pathname.endsWith("/git/ci/7/rerun")) return J({ ok: true });
+      if (u.pathname.endsWith("/git/ci/7")) return J({ run: { ...CI_RUNS[0], ...(fake.CI_RUN || {}) }, jobs: [{ id: 70, name: "Tests", state: "fail", url: "https://github.com/a/b/actions/runs/7/job/70", failedStep: "bun test", dur: 60_000 }, { id: 71, name: "Lint", state: "ok", url: "", failedStep: null, dur: 5_000 }] });
       if (u.pathname.endsWith("/git/ci/7/log")) { lastQuery = u.search; return J({ lines: [{ step: "bun test", text: "error: expected 1, got 2", hit: true }], total: 50 }); }
-      if (u.pathname === "/api/snippets") { if (req.method === "PUT") fake.SNIPS = body.snippets.map((x: any, i: number) => ({ id: x.id || "n" + i, title: x.title || x.text.slice(0, 60), text: x.text })); return J({ snippets: fake.SNIPS }); }
-      if (u.pathname === "/api/doctor") return J({ checks: [{ id: "herdr", level: "ok", text: "herdr läuft und antwortet" }, { id: "disk", level: "warn", text: "Noch 8 GB frei", hint: "Bald aufräumen, Chrome und Updates brauchen mehrere GB" }, { id: "tool:codex", level: "error", text: "codex ist nicht installiert", hint: "Einrichtungsassistent öffnen <b>" }] });
       if (u.pathname.endsWith("/git/discard")) return body.path === "neu.md" ? Response.json({ error: "Konflikte bitte den Agent lösen lassen" }, { status: 409 }) : J({ ok: true });
       if (u.pathname.endsWith("/git/commit")) return body.message === "fail" ? Response.json({ error: "Nichts zu committen" }, { status: 409 }) : J({ ok: true, subject: body.message });
+      if (u.pathname === "/api/snippets") { if (req.method === "PUT") fake.SNIPS = body.snippets.map((x: any, i: number) => ({ id: x.id || "n" + i, title: x.title || x.text.slice(0, 60), text: x.text })); return J({ snippets: fake.SNIPS }); }
+      if (u.pathname === "/api/doctor") return J({ checks: [{ id: "herdr", level: "ok", text: "herdr läuft und antwortet" }, { id: "disk", level: "warn", text: "Noch 8 GB frei", hint: "Bald aufräumen, Chrome und Updates brauchen mehrere GB" }, { id: "tool:codex", level: "error", text: "codex ist nicht installiert", hint: "Einrichtungsassistent öffnen <b>" }] });
       if (u.pathname.endsWith("/git/diff")) { lastQuery = u.search; return J({ path: u.searchParams.get("path"), lines: ["@@ -1 +1 @@", "-alt", "+neu"], more: 0, binary: false }); }
       if (u.pathname === "/api/search") { lastQuery = u.search; return J(SEARCH); }
       if (u.pathname.endsWith("/resume")) return J({ pane: "w1:p2" });
@@ -230,6 +241,12 @@ export const GIT = { repo: true, root: "/home/alex/src/idlegame", gh: true,
   status: { branch: "feat/login", upstream: "origin/feat/login", ahead: 2, behind: 0, files: [{ path: "src/a.ts", x: ".", y: "M", kind: "geändert", staged: false }, { path: "neu.md", x: "?", y: "?", kind: "unverfolgt", staged: false }] },
   commits: [{ hash: "abcdef123", subject: "Login gebaut", at: Date.now() - 60_000, author: "A", pushed: false }, { hash: "123456789", subject: "Start", at: Date.now() - 86400_000, author: "A", pushed: true }],
   pr: { number: 12, title: "Login", url: "https://github.com/a/b/pull/12", state: "OPEN", draft: false, checks: [{ name: "test", state: "ok" }, { name: "lint", state: "fail" }] } };
+export const CI_RUNS = [
+  { id: 7, name: "CI", title: "Login", number: 412, state: "fail", conclusion: "failure", event: "pull_request", branch: "feat/login", pr: 12, actor: "alex", fork: false, foreign: false, at: Date.now() - 240_000, dur: 372_000, url: "https://github.com/a/b/actions/runs/7", sha: "a1b2c3d4" },
+  { id: 8, name: "Image", title: "Release", number: 208, state: "run", conclusion: "in_progress", event: "push", branch: "main", pr: null, actor: "alex", fork: false, foreign: false, at: Date.now() - 60_000, dur: 63_000, url: "", sha: "b1" },
+  { id: 10, name: "Meldungen", title: "Meldungen", number: 166, state: "skip", conclusion: "skipped", event: "workflow_run", branch: "main", pr: null, actor: "alex", fork: false, foreign: false, at: Date.now() - 30_000, dur: 1_000, url: "", sha: "d1" },
+  { id: 9, name: "CI", title: "Dark Mode", number: 405, state: "ok", conclusion: "success", event: "pull_request", branch: "patch-1", pr: 60, actor: "mallory", fork: true, foreign: true, at: Date.now() - 86400_000, dur: 350_000, url: "", sha: "c1" },
+];
 export const SEARCH = { truncated: false, sessions: [
   { sessionId: "s7", cwd: "/home/alex/src/web", project: "web", last: Date.now() - 86400_000, pane: null, sleeping: false, hits: [{ role: "du", at: 1, snippet: "Das Tunnel-Problem <b>" }] },
   { sessionId: "s2", cwd: "/home/alex/src/idlegame", project: "idlegame", last: Date.now(), pane: "w1:p2", sleeping: false, hits: [{ role: "claude", at: 2, snippet: "Tunnel läuft" }] },
@@ -271,12 +288,25 @@ export function setupApi(m: string, p: string, body: any) {
   const mm = p.match(/^\/api\/setup\/login\/(\w+)(\/code)?$/);
   if (!mm) return null;
   const prov = mm[1];
-  const base = { provider: prov, url: null, code: null, needsCode: prov === "claude", error: null, account: null, startedAt: Date.now() };
+  const base = { provider: prov, url: null, code: null, needsCode: prov === "claude" || prov === "agy", error: null, account: null, startedAt: Date.now() };
   if (m === "POST" && !mm[2]) fake.SETUP.logins[prov] = { ...base, state: "starting" };
   else if (m === "POST" && mm[2]) fake.SETUP.logins[prov] = { ...fake.SETUP.logins[prov], state: "verifying" };
   else if (m === "DELETE") fake.SETUP.logins[prov] = { ...fake.SETUP.logins[prov], state: "cancelled" };
   else if (m === "GET" && fake.SETUP.next[prov]) { fake.SETUP.logins[prov] = { ...fake.SETUP.logins[prov], ...fake.SETUP.next[prov] }; delete fake.SETUP.next[prov]; }
   return fake.SETUP.logins[prov];
+}
+// Einstellungen, Konten: Stand aus SETUP (ohne SETUP keine Konten installiert), Abmelden setzt das Konto zurück;
+// SETUP.logoutFail = Meldung, mit der das nächste Abmelden scheitert
+export function accountsApi(m: string, p: string) {
+  const S = fake.SETUP;
+  const list = S ? S.accounts.filter((a: any) => a.provider !== "agy") : [];
+  if (m === "GET" && p === "/api/settings/accounts") return Response.json({ accounts: list, logins: S ? { claude: S.logins.claude, codex: S.logins.codex, gh: S.logins.gh } : {} });
+  const mm = p.match(/^\/api\/settings\/accounts\/(\w+)\/logout$/);
+  if (!mm || m !== "POST" || !S) return null;
+  if (S.logoutFail) { const error = S.logoutFail; S.logoutFail = null; return Response.json({ error }, { status: 502 }); }
+  const i = S.accounts.findIndex((a: any) => a.provider === mm[1]);
+  S.accounts[i] = { ...S.accounts[i], loggedIn: false, account: null };
+  return Response.json(S.accounts[i]);
 }
 // Browser für die Agents: SETUP.browser ist die Ansicht des Servers, SETUP.next.browser der nächste Abruf
 export function browserApi(m: string, body: any) {

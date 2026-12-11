@@ -73,3 +73,19 @@ test("limitAlerts: schwankender Zeitpunkt des Zurücksetzens (Codex, ein paar Se
   const r4 = limitAlerts({ at: 0, five: { pct: 85, resetsAt: t + 5 * 3600_000 }, week: null }, r3.sent);
   expect(r4.alerts.length).toBe(1);
 });
+
+test("keepHigher: im selben Fenster zählt der höchste Stand, neues Fenster gilt sofort", async () => {
+  const { keepHigher } = await import("../server/usage.ts");
+  const now = 1_000_000;
+  const u = (five: number, fiveAt: number, week = 1) => ({ at: now, five: { pct: five, resetsAt: fiveAt }, week: { pct: week, resetsAt: now + 9e8 } });
+  // Ruhende Sitzung schreibt ihren alten Stand (4 %) nach der aktiven (9 %): bleibt bei 9
+  expect(keepHigher(u(9, now + 5000), u(4, now + 5000), now)!.five!.pct).toBe(9);
+  expect(keepHigher(u(4, now + 5000), u(9, now + 5000), now)!.five!.pct).toBe(9);
+  // Codex: Zeitpunkt mit ein paar Sekunden Abweichung ist dasselbe Fenster
+  expect(keepHigher(u(9, now + 5000), u(4, now + 8000), now)!.five!.pct).toBe(9);
+  // Neues Fenster (nach dem Zurücksetzen): der neue, niedrige Wert gilt
+  expect(keepHigher(u(90, now + 5000), u(2, now + 5000 + 5 * 3600_000), now)!.five!.pct).toBe(2);
+  // Abgelaufenes altes Fenster ohne neuen Wert: fällt weg
+  expect(keepHigher(u(90, now - 1), { at: now, five: null, week: null }, now)?.five ?? null).toBeNull();
+  expect(keepHigher(null, u(3, now + 5000), now)!.five!.pct).toBe(3);
+});

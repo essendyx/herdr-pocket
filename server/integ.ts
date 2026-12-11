@@ -75,15 +75,21 @@ export const TTS_DEFAULT = {
   baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini-tts", voice: "marin",
   instructions: "Sprich natürlich, warm und zügig, wie in einem lockeren Gespräch auf Deutsch.",
   talkModel: "",
-  // Modell fürs Gespräch je Hintergrund-KI (claude, codex, opencode); talkModel bleibt für Claude (ältere Einstellungen)
+  // Modell fürs Gespräch je Hintergrund-KI (claude, codex, agy, opencode); talkModel bleibt für Claude (ältere Einstellungen)
   talkModels: {} as Record<string, string>,
-  // KI fürs Gespräch: "" = die Hintergrund-KI, sonst claude, codex, opencode oder openai (eigene API)
+  // KI fürs Gespräch: "" = die Hintergrund-KI, sonst claude, codex, agy, opencode oder openai (eigene API)
   talkEngine: "",
 };
 export type Tts = typeof TTS_DEFAULT;
 export const TALK_MODELS = ["haiku", "sonnet", "opus", "fable"];
-const TALK_ENGINES = ["claude", "codex", "opencode", "openai"];
-const ttsCfg = (dir: string): Tts => ({ ...TTS_DEFAULT, ...readJson<Partial<Tts>>("tts.json", {}, dir) });
+const TALK_ENGINES = ["claude", "codex", "agy", "opencode", "openai"];
+// Eine KI, die es nicht mehr gibt (z. B. "gemini", die entfernte Gemini CLI), fällt still auf die Vorgabe zurück
+const ttsCfg = (dir: string): Tts => {
+  const c: Tts = { ...TTS_DEFAULT, ...readJson<Partial<Tts>>("tts.json", {}, dir) };
+  if (c.talkEngine && !TALK_ENGINES.includes(c.talkEngine)) c.talkEngine = "";
+  if (c.talkModels && typeof c.talkModels === "object") c.talkModels = Object.fromEntries(Object.entries(c.talkModels).filter(([e]) => TALK_ENGINES.includes(e)));
+  return c;
+};
 
 export function ttsOf(dir: string): (Tts & { key: string }) | null {
   const key = readKey(join(dir, "tts.key"));

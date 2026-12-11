@@ -1,5 +1,5 @@
 // Browser-Integration aus den Einstellungen: Zustand von Chrome-Container, DevTools-Port und MCP-Server "browser"
-// je eingerichtetem Agent (Claude Code, Codex, opencode) ansehen, den MCP-Server in Claude Code neu eintragen
+// je eingerichtetem Agent (Claude Code, Codex, Antigravity, opencode) ansehen, den MCP-Server in Claude Code neu eintragen
 // und den Container neu starten.
 import { readFileSync } from "fs";
 import { join } from "path";
@@ -37,6 +37,12 @@ export function parseOpencodeMcp(json: string): McpInfo | null {
   const b = j?.mcp?.browser; if (!b || !Array.isArray(b.command)) return null;
   return fromArgs(b.enabled === false ? "aus" : "eingetragen", b.command.map(String));
 }
+// Antigravity: Eintrag mcpServers.browser in ~/.gemini/config/mcp_config.json (command und args getrennt, disabled)
+export function parseAgyMcp(json: string): McpInfo | null {
+  let j: any; try { j = JSON.parse(json); } catch { return null; }
+  const b = j?.mcpServers?.browser; if (!b || typeof b.command !== "string") return null;
+  return fromArgs(b.disabled === true ? "aus" : "eingetragen", [b.command, ...(Array.isArray(b.args) ? b.args.map(String) : [])]);
+}
 function fromArgs(status: string, args: string[]): McpInfo {
   const opt = (name: string) => { const i = args.indexOf("--" + name); return i >= 0 ? args[i + 1] ?? null : null; };
   const pkg = args.find(a => a.startsWith(PACKAGE + "@"));
@@ -66,8 +72,11 @@ export async function browserStatus(run: Run, fetchFn: typeof fetch = fetch, kin
   const [state, since] = ins.code === 0 ? ins.out.trim().split(/\s+/) : [];
   let oc: string | null = null;
   if (kinds.includes("opencode")) { try { oc = readFileSync(join(home, ".config/opencode/opencode.json"), "utf8"); } catch {} }
-  const mcps = kinds.filter(k => k === "claude" || k === "codex" || k === "opencode").map(kind => ({
-    kind, mcp: kind === "claude" ? parseMcpGet(get.out) : kind === "codex" ? parseCodexMcp(cx.out) : oc ? parseOpencodeMcp(oc) : null,
+  let ag: string | null = null;
+  if (kinds.includes("agy")) { try { ag = readFileSync(join(home, ".gemini/config/mcp_config.json"), "utf8"); } catch {} }
+  const mcps = kinds.filter(k => k === "claude" || k === "codex" || k === "agy" || k === "opencode").map(kind => ({
+    kind, mcp: kind === "claude" ? parseMcpGet(get.out) : kind === "codex" ? parseCodexMcp(cx.out)
+      : kind === "agy" ? (ag ? parseAgyMcp(ag) : null) : oc ? parseOpencodeMcp(oc) : null,
   }));
   // mcp: Eintrag in Claude Code (für ältere Oberflächen und das Ändern der Version), sonst der erste vorhandene
   const mcp = mcps.find(x => x.kind === "claude")?.mcp ?? mcps.find(x => x.mcp)?.mcp ?? null;

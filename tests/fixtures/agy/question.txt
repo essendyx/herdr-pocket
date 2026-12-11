@@ -1,0 +1,37 @@
+u@host:/home/u/proj$ agy
+
+      ▄▀▀▄        Antigravity CLI 1.5.26
+     ▀▀▀▀▀▀       nutzer@example.com (Google AI Pro · Trial)
+    ▀▀▀▀▀▀▀▀      Gemini 4 Hydrogen (High)
+   ▄▀▀    ▀▀▄     /home/u/proj
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Führe 'echo test2 > t2.txt' aus.
+
+● Ran (echo test2 > t2.txt && cat t2.txt) (ctrl+o to expand)
+
+  Der Befehl echo test2 > t2.txt wurde erfolgreich im Arbeitsverzeichnis ausgeführt.
+
+  Die Datei t2.txt wurde mit dem Inhalt test2 erstellt.
+
+────────────────────────────────────────────────────────────
+> Frag mich mit deinem Rückfrage-Werkzeug, ob ich Rot, Grün oder Blau mag.
+
+▸ Thought for 3s, 486 tokens
+  User request targets a specific querying capability regarding favorite colors. Formulating the prompt structure for the interaction while evaluating whether to prepend...
+
+? Welche Farbe magst du (Rot, Grün oder Blau)?
+
+Question
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+Question 1/1: Welche Farbe magst du (Rot, Grün oder Blau)?
+
+> 1. Rot
+  2. Grün
+  3. Blau
+  4. Write-in...
+
+  ↑/↓ Navigate · enter Select · esc Skip
+esc to cancel                                                                                                                                        Gemini 4 Hydrogen · high

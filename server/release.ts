@@ -2,6 +2,7 @@
 // den gerade gepushten Code. Ein Release entsteht nur aus einem Stand mit grüner CI und fertigem Image
 // (.github/workflows/release.yml), darum gibt es hier keine CI-Prüfung. Ein Stand, der schon neuer ist als der
 // Release (z. B. vorher im Kanal "Entwicklung"), wird nie angeboten und nie zurückgesetzt.
+import { ghApi, ghStatusText } from "./ghapi.ts";
 import { githubRepo, moveTested, smokeTest, UpdateError, type UpdateInfo, type Release } from "./update.ts";
 import type { Exec } from "./git.ts";
 import { imageExists, imageTag } from "./dockerops.ts";
@@ -13,25 +14,37 @@ export function formatBlock(target: number, data: number): UpdateError | null {
   return target < data ? new UpdateError(409, "Diese Version kann die gespeicherten Daten nicht lesen, sie sind in einem neueren Format") : null;
 }
 
-const H = { headers: { accept: "application/vnd.github+json", "user-agent": "herdr-pocket" } };
 async function ghJson(f: typeof fetch, path: string): Promise<any> {
-  const r = await f("https://api.github.com" + path, H);
-  if (!r.ok) throw new UpdateError(502, "GitHub antwortet mit " + r.status);
+  const r = await ghApi(f, "https://api.github.com" + path);
+  if (!r.ok) throw new UpdateError(502, ghStatusText(r));
   return r.json();
 }
 
 // Neuester veröffentlichter Release (ohne Entwürfe und Vorabversionen); null, wenn es noch keinen gibt.
 // withSha=false: Commit nicht über die API nachschlagen (der git-Weg liest ihn aus dem geholten Tag).
 export async function latestRelease(f: typeof fetch, repo: string, withSha = true): Promise<Release | null> {
-  const r = await f("https://api.github.com/repos/" + repo + "/releases/latest", H);
+  const r = await ghApi(f, "https://api.github.com/repos/" + repo + "/releases/latest");
   if (r.status === 404) return null;
-  if (!r.ok) throw new UpdateError(502, "GitHub antwortet mit " + r.status);
+  if (!r.ok) throw new UpdateError(502, ghStatusText(r));
   const x = (await r.json()) as any;
   const tag = String(x.tag_name || "");
   if (!/^v\d+\.\d+\.\d+$/.test(tag)) return null;
   const rel = relOf(x);
   if (withSha) rel.sha = await tagSha(f, repo, tag);
   return rel;
+}
+
+// Schnelle Probe: latest.json, die der Release-Workflow an jeden Release hängt. Kommt über github.com (Weiterleitung
+// auf den Download), nicht über die API, zählt also nicht gegen deren Grenze von 60 Anfragen pro Stunde.
+// null: kein Release oder ein Release ohne latest.json (ältere Releases); dann bleibt es bei der vollen Prüfung.
+export type LatestProbe = { tag: string; sha: string };
+export async function probeLatest(f: typeof fetch, repo: string): Promise<LatestProbe | null> {
+  const r = await f("https://github.com/" + repo + "/releases/latest/download/latest.json", { headers: { "user-agent": "herdr-pocket" }, redirect: "follow" });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new UpdateError(502, "GitHub antwortet mit " + r.status);
+  const j = (await r.json().catch(() => null)) as any;
+  const tag = String(j?.tag || ""), sha = String(j?.sha || "");
+  return /^v\d+\.\d+\.\d+$/.test(tag) && /^[0-9a-f]{40}$/.test(sha) ? { tag, sha } : null;
 }
 
 const relOf = (x: any): Release => {

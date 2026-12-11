@@ -3,6 +3,7 @@
 // Port starten (eigener leerer Zustandsordner, ohne herdr), erst wenn der antwortet neu starten. Sonst zurück auf den
 // alten Stand. Den Neustart macht systemd (Restart=on-failure): die App beendet sich mit Code 75.
 import { mkdtempSync, rmSync } from "fs";
+import { ghApi } from "./ghapi.ts";
 import { tmpdir } from "os";
 import { join } from "path";
 import type { Exec } from "./git.ts";
@@ -39,7 +40,7 @@ export function ciState(runs: { status: string; conclusion: string | null }[]): 
 // nicht, sonst wäre ein Commit während eines Releases "laufend" oder nach einem abgebrochenen Release "rot".
 export async function ciOf(f: typeof fetch, repo: string, sha: string): Promise<Ci> {
   try {
-    const r = await f("https://api.github.com/repos/" + repo + "/actions/runs?head_sha=" + sha + "&event=push&per_page=50", { headers: { accept: "application/vnd.github+json", "user-agent": "herdr-pocket" } });
+    const r = await ghApi(f, "https://api.github.com/repos/" + repo + "/actions/runs?head_sha=" + sha + "&event=push&per_page=50");
     if (!r.ok) return "unknown";
     const runs = (((await r.json()) as any).workflow_runs || []).filter((x: any) => x.path === ".github/workflows/ci.yml")
       .sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at)));

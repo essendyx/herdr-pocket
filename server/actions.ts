@@ -2,17 +2,20 @@
 import { basename } from "path";
 import { parseTip } from "./tip.ts";
 import { call as herdrCall, HerdrError, DEFAULT_SOCKET } from "./herdr.ts";
-import { parseDialog, denyOption, parseAuth, parsePanel, markCurrentTab, markOpencodeCursor, type Dialog } from "./prompt.ts";
+import { parseDialog, denyOption, parseAuth, parsePanel, markCurrentTab, markOpencodeCursor, isOpencodeAlways, type Dialog } from "./prompt.ts";
 import type { Snapshot, Agent } from "./model.ts";
 import { readFileSync, readdirSync } from "fs";
 import { catalogOf, engineArgs, pick, ENGINE_NAME, CLAUDE_MODELS, CLAUDE_EFFORTS, type Catalog, type Engine } from "./models.ts";
+import { codexPath } from "./agentlogs.ts";
+import { claudeDraft, ownerPrompt } from "./accountswitch.ts";
+import { pendingQuestionFile, codexQuestionDialog } from "./codexask.ts";
 
 type CallFn = (method: string, params: object, opts?: object) => Promise<any>;
 export type KillFn = (pane: string, signal: "SIGTERM" | "SIGKILL", kind?: string) => number;
 
 // Prozesse des Agents einer Pane finden: herdr gibt jedem Kind HERDR_PANE_ID mit. Agent ist der oberste Prozess, dessen
 // Programmname (comm oder ein Pfad in der Kommandozeile) zur Art passt (claude, codex als Node-Skript oder Binary,
-// opencode), dazu alle seine Nachfahren (Subagents, MCP-Server, das native Codex-Binary). Shell und andere Jobs bleiben.
+// agy, opencode), dazu alle seine Nachfahren (Subagents, MCP-Server, das native Codex-Binary). Shell und andere Jobs bleiben.
 // socket: nur Prozesse dieses herdr (eine zweite Installation unter derselben UID hat dieselben kurzen Pane-IDs);
 // Prozesse ohne HERDR_SOCKET_PATH (ältere herdr) zählen mit.
 export function paneAgentPids(pane: string, kind = "claude", proc = "/proc", socket?: string): number[] {
@@ -53,7 +56,7 @@ const TYPED_TTL_MS = 10 * 60_000;
 
 // Ziffern fehlen bewusst: Freigaben laufen nur über answer() mit Hash-Prüfung
 export const KEYS = new Set(["enter", "esc", "tab", "shift+tab", "up", "down", "left", "right", "ctrl+c", "ctrl+d"]);
-export const AGENT_KINDS = new Set(["claude", "codex", "opencode"]);
+export const AGENT_KINDS = new Set(["claude", "codex", "agy", "opencode"]);
 // Claude: aus dem zentralen Katalog (models.ts)
 export const MODELS = new Set(CLAUDE_MODELS.map(m => m.id));
 export const EFFORTS = new Set(CLAUDE_EFFORTS);
@@ -75,7 +78,8 @@ export function footerMode(screen: string): Mode | null {
 export const CODEX_MODES = ["default", "plan"] as const;
 export function codexMode(screen: string): "default" | "plan" | null {
   const tail = screen.split("\n").filter(l => l.trim()).slice(-4);
-  if (tail.some(l => /\bPlan mode( \(shift\+tab to cycle\))?\s*$/.test(l))) return "plan";
+  // Bis Codex 0.168 am Ende der Modellzeile, ab 0.174 in der Zeile darunter vor dem Warnhinweis ("Plan mode · ⚠ 1")
+  if (tail.some(l => /\bPlan mode( \(shift\+tab to cycle\))?(\s*$|\s+·\s)/.test(l))) return "plan";
   if (tail.some(l => /^\s{2}\S.* · .*[/~]/.test(l) || /\? for shortcuts/.test(l))) return "default";
   return null;
 }
@@ -89,9 +93,14 @@ export class Actions {
   // Modellkataloge der eingerichteten Agents (models.ts), setzt main.ts
   catalogs: () => Catalog[] = () => [];
 
-  // Modell und Effort für Codex und opencode aus dem Katalog. strict: Unbekanntes ist ein Fehler (400), Lücken füllt die Vorgabe.
+  // Modell und Effort für Codex, Antigravity und opencode aus dem Katalog. strict: Unbekanntes ist ein Fehler (400), Lücken füllt die Vorgabe.
   // Sonst (Fortsetzen, Neustart) bleibt nur, was gültig ist; Fehlendes übernimmt der Agent aus seiner Sitzung.
   private engineCfg(kind: string, want: { model?: string | null; effort?: string | null }, strict: boolean): string[] {
+    // Codex ohne Sandbox (Einstellung "Codex mit vollem Zugriff"): gilt für neue und fortgesetzte Sitzungen
+    const full = kind === "codex" && this.codexFullAccess() ? ["--sandbox", "danger-full-access"] : [];
+    return [...full, ...this.modelCfg(kind, want, strict)];
+  }
+  private modelCfg(kind: string, want: { model?: string | null; effort?: string | null }, strict: boolean): string[] {
     const cat = catalogOf(this.catalogs(), kind) ?? { engine: kind as Engine, name: ENGINE_NAME[kind as Engine] || kind, models: [], model: null, hint: "" };
     const w = { model: want.model || undefined, effort: want.effort || undefined };
     if (strict) {
@@ -112,11 +121,15 @@ export class Actions {
     return a;
   }
   private sleep(ms: number) { return ms ? Bun.sleep(ms) : Promise.resolve(); }
+  // Zuletzt gelesener Bildschirm je Pane (für das Auffangnetz unbekannter Codex-Ansichten, spart ein zweites Lesen)
+  private shown = new Map<string, string>();
+  lastScreen(pane: string): string { return this.shown.get(pane) ?? ""; }
   private async screen(pane: string): Promise<string> {
     const r = await this.callFn("pane.read", { pane_id: pane, source: "visible" });
     const text: string = r?.read?.text ?? "";
+    this.shown.set(pane, text);
     // Teilfragen (Claude) und Freigabe-Knöpfe (opencode): welcher dran ist, steht nur in den Farben
-    const tabs = /^\s*←.*→\s*$/m.test(text), oc = /Allow once.*Reject/.test(text);
+    const tabs = /^\s*←.*→\s*$/m.test(text), oc = /Allow once.*Reject|Confirm\s{2,}Cancel/.test(text);
     if (!tabs && !oc) return text;
     const a = await this.callFn("pane.read", { pane_id: pane, source: "visible", format: "ansi" }).catch(() => null);
     if (!a?.read?.text) return text;
@@ -132,8 +145,22 @@ export class Actions {
   }
 
   async dialog(pane: string): Promise<(Dialog & { deny: number }) | null> {
-    const d = parseDialog(await this.screen(pane));
+    const d = await this.current(pane);
     return d ? { ...d, deny: denyOption(d) } : null;
+  }
+  // Offener Dialog wie ihn die App zeigt; answer/answerText prüfen gegen genau diesen (gleicher Hash)
+  private async current(pane: string): Promise<Dialog | null> {
+    const screen = await this.screen(pane);
+    let d = parseDialog(screen);
+    // Codex-Frage: Text und Optionen aus dem Sitzungsprotokoll, der Bildschirm liefert nur Frage-Nummer und Zeiger
+    const a = this.snapshot().agents.find(x => x.id === pane);
+    if (a?.kind === "codex" && a.sessionId && (!d || d.kind === "question")) {
+      const path = codexPath(a.sessionId);
+      const p = path ? await pendingQuestionFile(path).catch(() => null) : null;
+      const q = p ? codexQuestionDialog(p, screen, d) : null;
+      if (q) d = q;
+    }
+    return d;
   }
 
   // Startauftrag, der wegen eines blockierenden Terminals nicht raus konnte: main.ts reiht ihn in die Warteschlange
@@ -216,7 +243,7 @@ export class Actions {
   // Freigabe-Schutz: nur antworten, wenn noch derselbe Dialog offen ist
   async answer(pane: string, hash: string, option: number | "esc" | "submit") {
     return this.wrap((async () => {
-      const d = parseDialog(await this.screen(pane));
+      const d = await this.current(pane);
       if (!d || d.hash !== hash) throw new ActionError(409, "Dialog hat sich geändert");
       await this.unscroll(pane, d);
       if (option === "esc") { await this.callFn("pane.send_keys", { pane_id: pane, keys: ["esc"] }); return; }
@@ -231,10 +258,17 @@ export class Actions {
         // opencode: Knöpfe nebeneinander, rechts läuft im Kreis; vom markierten Knopf aus zählen
         const n = d.options.length, steps = ((option - (d.cursor || 1)) % n + n) % n;
         await this.callFn("pane.send_keys", { pane_id: pane, keys: [...Array(steps).fill("right"), "enter"] });
+        if (d.options[option - 1] === "Allow always") await this.confirmAlways(pane, d.hash);
         return;
       }
-      if (d.kind === "trust") {
-        // Keine Nummern: vom Cursor mit Pfeiltasten zur Option, dann bestätigen
+      if (d.input) {
+        // Codex-Textfeld: die einzige Knopf-Option ist "Leer lassen", also nur Enter
+        if (option !== 2 || d.options.length < 2) throw new ActionError(400, "Antwort bitte ins Eingabefeld schreiben");
+        await this.callFn("pane.send_keys", { pane_id: pane, keys: ["enter"] });
+        return;
+      }
+      if (d.kind === "trust" || d.nav === "list") {
+        // Keine Nummern (Claude-Vertrauen) bzw. Codex: vom Cursor mit Pfeiltasten zur Option, dann bestätigen
         const diff = option - (d.cursor || 1);
         const moves = Array(Math.abs(diff)).fill(diff > 0 ? "down" : "up");
         await this.callFn("pane.send_keys", { pane_id: pane, keys: [...moves, "enter"] });
@@ -244,11 +278,27 @@ export class Actions {
     })());
   }
 
+  // opencode fragt nach "Allow always" noch einmal nach ("Always allow", Confirm/Cancel). Die Wahl in der App war eindeutig,
+  // also selbst bestätigen; sonst bleibt opencode hängen und die App zeigt nichts mehr an.
+  private async confirmAlways(pane: string, was: string) {
+    for (let i = 0; i < 8; i++) {
+      await this.sleep(this.waitMs ? 250 : 0);
+      const d = await this.current(pane).catch(() => null);
+      if (isOpencodeAlways(d)) {
+        const steps = ((1 - (d!.cursor || 1)) % 2 + 2) % 2;
+        await this.callFn("pane.send_keys", { pane_id: pane, keys: [...Array(steps).fill("right"), "enter"] });
+        return;
+      }
+      // Ein anderer Dialog ist da: nichts anfassen. Noch die alte Freigabe oder gar keiner: kurz weiter warten
+      if (d && d.hash !== was) return;
+    }
+  }
+
   // Ordner-Vertrauen beim ersten Start in einem Ordner: die Frage ist überflüssig, also gleich mit "Ja" beantworten
   async autoTrust(pane: string): Promise<boolean> {
-    const d = parseDialog(await this.screen(pane));
+    const d = await this.current(pane);
     if (!d || d.kind !== "trust") return false;
-    const yes = d.options.findIndex(o => /^Yes, I trust this folder$/.test(o)) + 1;
+    const yes = d.options.findIndex(o => /^(Yes, I trust this folder|Trust and continue)$/.test(o)) + 1;
     if (!yes) return false;
     await this.answer(pane, d.hash, yes);
     return true;
@@ -269,12 +319,25 @@ export class Actions {
   // Eigene Antwort auf eine Auswahlfrage: Option "Type something." wählen, Text tippen, abschicken
   async answerText(pane: string, hash: string, text: string) {
     return this.wrap((async () => {
-      const d = parseDialog(await this.screen(pane));
+      const d = await this.current(pane);
       if (!d || d.hash !== hash) throw new ActionError(409, "Dialog hat sich geändert");
       if (d.kind !== "question" || !d.freeText) throw new ActionError(400, "Diese Frage erlaubt keinen eigenen Text");
       const t = String(text || "").replace(/\s*\n\s*/g, " ").trim();
       if (!t) throw new ActionError(400, "Text fehlt");
       await this.unscroll(pane, d);
+      if (d.input) {
+        // Codex-Textfeld: tippen und abschicken
+        await this.callFn("pane.send_input", { pane_id: pane, text: t, keys: ["enter"] });
+        return;
+      }
+      if (d.notes) {
+        // Codex: Cursor auf "None of the above", Tab öffnet das Notizfeld, tippen, Enter schickt ab
+        const diff = d.freeText - (d.cursor || 1);
+        await this.callFn("pane.send_keys", { pane_id: pane, keys: [...Array(Math.abs(diff)).fill(diff > 0 ? "down" : "up"), "tab"] });
+        await this.sleep(this.waitMs);
+        await this.callFn("pane.send_input", { pane_id: pane, text: t, keys: ["enter"] });
+        return;
+      }
       if (d.multi) {
         // Mehrfachauswahl: Ziffer würde nur umschalten. Cursor in die Freitext-Zeile, tippen; abgeschickt wird mit "Submit"
         await this.callFn("pane.send_keys", { pane_id: pane, keys: this.moveTo(d, d.cursor ?? 1, d.freeText) });
@@ -302,7 +365,7 @@ export class Actions {
 
   async setConfig(pane: string, cfg: Cfg) {
     const a = this.agent(pane);
-    if (a.kind === "codex" || a.kind === "opencode") return this.setEngineConfig(a, a.kind, cfg);
+    if (a.kind === "codex" || a.kind === "agy" || a.kind === "opencode") return this.setEngineConfig(a, a.kind, cfg);
     if (a.kind && a.kind !== "claude") throw new ActionError(400, "Bei diesem Agent lässt sich kein Modell wählen");
     if (a.status === "working" || a.status === "blocked") throw new ActionError(409, "Geht nur, wenn der Agent nicht arbeitet");
     if (cfg.model && !MODELS.has(cfg.model)) throw new ActionError(400, "Unbekanntes Modell");
@@ -328,8 +391,10 @@ export class Actions {
     })());
   }
 
-  // Codex und opencode: Modell und Effort wechseln heißt beenden und dieselbe Sitzung mit den neuen Werten fortsetzen
-  // ("codex resume <sitzung> -m … -c model_reasoning_effort=…", "opencode --session <sitzung> -m anbieter/modell").
+  // Codex, Antigravity und opencode: Modell und Effort wechseln heißt beenden und dieselbe Sitzung mit den neuen Werten fortsetzen
+  // ("codex resume <sitzung> -m … -c model_reasoning_effort=…",
+  // "agy --conversation <sitzung> --model … --effort …",
+  // "opencode --session <sitzung> -m anbieter/modell").
   // /model im Agent würde die Vorgabe für alle künftigen Sitzungen ändern.
   private setEngineConfig(a: { id: string; cwd: string; sessionId?: string | null; status: string }, kind: string, cfg: { mode?: string; model?: string; effort?: string }) {
     if (cfg.mode && kind === "codex") return this.setCodexMode(a, cfg.mode);
@@ -364,10 +429,10 @@ export class Actions {
     })());
   }
 
-  // Unterhaltung umbenennen: Claude und Codex kennen beide "/rename <name>" und setzen den Namen als Fenstertitel
+  // Unterhaltung umbenennen: Claude, Codex und Antigravity kennen "/rename <name>"
   async rename(pane: string, name: unknown) {
     const a = this.agent(pane);
-    if (a.kind !== "claude" && a.kind !== "codex") throw new ActionError(400, "Umbenennen geht nur bei Claude und Codex");
+    if (a.kind !== "claude" && a.kind !== "codex" && a.kind !== "agy") throw new ActionError(400, "Umbenennen geht nur bei Claude, Codex und Antigravity");
     if (a.status === "working" || a.status === "blocked") throw new ActionError(409, "Geht nur, wenn der Agent nicht arbeitet");
     const n = cleanName(name);
     if (!n) throw new ActionError(400, "Name fehlt");
@@ -384,14 +449,19 @@ export class Actions {
 
   // Sitzung fortsetzen: jeder Agent hat seine eigene Schreibweise
   static resumeArgs(kind: string | undefined, sid: string): string[] {
-    return kind === "codex" ? ["resume", sid] : kind === "opencode" ? ["--session", sid] : ["--resume", sid];
+    return kind === "codex" ? ["resume", sid] : kind === "opencode" ? ["--session", sid] : kind === "agy" ? ["--conversation", sid] : ["--resume", sid];
   }
 
   // Wird vor jedem Start von Claude aufgerufen (main.ts: Ersteinrichtung vorbelegen); Fehler darin halten den Start nicht auf
   beforeClaude: (() => void) | null = null;
+  // Zusätzliche Argumente vor jedem Start von Claude (main.ts: klassische Oberfläche, siehe claudesessions.ts)
+  claudeArgs: () => string[] = () => [];
+  // Codex mit "--sandbox danger-full-access" starten (main.ts: Schalter in den Einstellungen, Standard aus)
+  codexFullAccess: () => boolean = () => false;
 
   private async startIn(pane: string, _cwd: string, args: string[], kind = "claude") {
     if (kind === "claude" && this.beforeClaude) { try { this.beforeClaude(); } catch {} }
+    if (kind === "claude") { try { args = [...this.claudeArgs(), ...args]; } catch {} }
     // Nach /exit meldet herdr den Agent schon als weg, bevor die Shell bereit ist: kurz warten und erneut versuchen
     for (let i = 0; ; i++) {
       try {
@@ -419,14 +489,14 @@ export class Actions {
     throw new ActionError(504, "Agent hat sich nicht beendet");
   }
 
-  // agent: claude (Standard), codex (ChatGPT-Abo) oder opencode (lokale KI über LiteLLM). Modus nur bei claude,
+  // agent: claude (Standard), codex (ChatGPT-Abo), agy (Antigravity, Google-Konto) oder opencode (lokale KI über LiteLLM). Modus nur bei claude,
   // Modell und Effort bei claude und codex (bei codex frei aus der Liste von Codex, hier nur das Format geprüft).
-  async startAgent(o: { ws?: string; newSpace?: string; cwd: string; mode?: Mode; model?: string; effort?: string; prompt?: string; shell?: boolean; agent?: string }): Promise<string> {
+  async startAgent(o: { ws?: string; newSpace?: string; cwd: string; mode?: Mode; model?: string; effort?: string; prompt?: string; shell?: boolean; agent?: string; name?: string }): Promise<string> {
     if (!o.cwd) throw new ActionError(400, "Projektordner fehlt");
     const kind = o.agent || "claude";
     if (!o.shell && !AGENT_KINDS.has(kind)) throw new ActionError(400, "Unbekannter Agent");
     if (!o.shell && kind === "claude" && (!MODELS.has(o.model!) || !EFFORTS.has(o.effort!) || !MODES.includes(o.mode!))) throw new ActionError(400, "Ungültige Einstellungen");
-    const extra = !o.shell && (kind === "codex" || kind === "opencode") ? this.engineCfg(kind, o, true) : [];
+    const extra = !o.shell && kind !== "claude" ? this.engineCfg(kind, o, true) : [];
     return this.wrap((async () => {
       let ws = o.ws;
       let tabId: string | undefined;
@@ -451,18 +521,25 @@ export class Actions {
       if (!pane) throw new ActionError(500, "Neues Fenster nicht gefunden");
       if (o.shell) return pane;
       await this.startIn(pane, o.cwd, kind === "claude" ? this.args(o) : extra, kind);
-      if (o.prompt?.trim()) {
+      // Name (optional, Claude und Codex): als "/rename <name>" vor der ersten Nachricht, sobald der Agent bereit ist
+      const name = kind === "claude" || kind === "codex" ? cleanName(o.name) : "";
+      const first = [name ? "/rename " + name : "", o.prompt?.trim() ? o.prompt : ""].filter(Boolean);
+      if (first.length) {
         for (let i = 0; i < 40; i++) {
           await this.sleep(500);
           const a = this.snapshot().agents.find(x => x.id === pane);
           // blocked: z. B. Ordner-Vertrauen, weiter warten bringt nichts, der Auftrag kommt dann in die Warteschlange
           if (a && (a.status === "idle" || a.status === "done" || a.status === "blocked")) break;
         }
-        try { await this.sendPrompt(pane, o.prompt); }
-        catch (e) {
-          // Terminal blockt (z. B. Ordner-Vertrauen): Auftrag geht raus, sobald der Agent frei ist
-          if (e instanceof ActionError && e.status === 409 && this.onPending) this.onPending(pane, o.prompt, o.cwd);
-          else throw e;
+        for (let i = 0; i < first.length; i++) {
+          try { await this.sendPrompt(pane, first[i]); }
+          catch (e) {
+            // Terminal blockt (z. B. Ordner-Vertrauen): Name und Auftrag gehen der Reihe nach raus, sobald der Agent frei ist
+            if (e instanceof ActionError && e.status === 409 && this.onPending) { for (const t of first.slice(i)) this.onPending(pane, t, o.cwd); break; }
+            throw e;
+          }
+          // Codex braucht nach /rename einen Moment, sonst landet die Nachricht im Namensdialog
+          if (i < first.length - 1) await this.sleep(this.waitMs ? 1000 : 0);
         }
       }
       return pane;
@@ -520,6 +597,49 @@ export class Actions {
       return pane;
     })());
   }
+  // Neustart nach einem Kontowechsel: wie restartAgent, aber Text im Eingabefeld bleibt erhalten (Claude), und die
+  // Rückfrage "This session belongs to another account" beantwortet die App mit "Copy to <neues Konto> and continue".
+  // Der Verlauf liegt danach als Kopie mit neuer Sitzungs-ID beim neuen Konto; das Original bleibt beim alten.
+  async restartForAccount(pane: string, cfg: { model?: string | null; effort?: string | null; mode?: string | null } = {}) {
+    const a = this.agent(pane);
+    const kind = a.kind || "claude";
+    let draft = "";
+    if (kind === "claude") {
+      draft = claudeDraft(await this.screen(pane).catch(() => "")) || "";
+      if (draft) {
+        // Strg+C leert das Feld; sonst landete /exit hinter dem Text
+        await this.callFn("pane.send_keys", { pane_id: pane, keys: ["ctrl+c"] });
+        await this.sleep(this.waitMs ? 400 : 0);
+        if (claudeDraft(await this.screen(pane).catch(() => ""))) throw new ActionError(409, "Eingabefeld ließ sich nicht leeren");
+      }
+    }
+    await this.restartAgent(pane, cfg);
+    if (kind !== "claude") return pane;
+    // Rückfrage abwarten (Claude lädt erst den Verlauf); ohne Rückfrage war die Sitzung schon beim neuen Konto
+    // Fertig, wenn das Eingabefeld zweimal hintereinander zu sehen ist (nicht nur kurz vor der Rückfrage)
+    let ready = 0;
+    for (let i = 0; i < 120; i++) {
+      await this.sleep(this.waitMs ? 500 : 0);
+      const s = await this.screen(pane).catch(() => "");
+      const st = ownerPrompt(s);
+      if (!st) {
+        ready = claudeDraft(s) !== null ? ready + 1 : 0;
+        if (ready >= 2) break;
+        continue;
+      }
+      ready = 0;
+      const key = st.moves > 0 ? "down" : "up";
+      for (let k = 0; k < Math.abs(st.moves); k++) await this.callFn("pane.send_keys", { pane_id: pane, keys: [key] });
+      if (st.moves) { await this.sleep(this.waitMs ? 300 : 0); if (ownerPrompt(await this.screen(pane).catch(() => ""))?.moves !== 0) continue; }
+      await this.callFn("pane.send_keys", { pane_id: pane, keys: ["enter"] });
+      await this.sleep(this.waitMs ? 800 : 0);
+    }
+    if (draft) {
+      const ok = ready >= 2 && await this.callFn("pane.send_input", { pane_id: pane, text: draft }).then(() => true, () => false);
+      if (!ok) throw new ActionError(502, "Neu gestartet, aber der Text aus dem Eingabefeld ließ sich nicht wieder eintragen: " + draft);
+    }
+    return pane;
+  }
   private async gone(pane: string, tries: number) {
     for (let i = 0; i < tries; i++) {
       await this.sleep(this.waitMs ? 250 : 0);
@@ -539,7 +659,7 @@ export class Actions {
     if (!await this.gone(pane, 12)) throw new ActionError(504, "Agent ließ sich nicht beenden");
   }
 
-  // Agent in einer offenen Shell starten (Claude, Codex oder opencode)
+  // Agent in einer offenen Shell starten (Claude, Codex, Antigravity oder opencode)
   agentHere(pane: string, kind: string, cfg: Cfg) {
     if (!AGENT_KINDS.has(kind)) return Promise.reject(new ActionError(400, "Unbekannter Agent"));
     if (kind === "claude" && ((cfg.mode && !MODES.includes(cfg.mode)) || (cfg.model && !MODELS.has(cfg.model)) || (cfg.effort && !EFFORTS.has(cfg.effort)))) {

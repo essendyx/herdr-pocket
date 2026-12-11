@@ -6,19 +6,22 @@ import { writeAtomic } from "./atomic.ts";
 import { join, dirname } from "path";
 
 export type Features = {
-  kinds: string[];        // startbare Agents: claude, codex, opencode
+  kinds: string[];        // startbare Agents: claude, codex, agy (Antigravity), opencode
   localModel: string;     // Anzeigename des Modells hinter opencode ("Lokale KI · …"), leer = ohne Modellname
   telegram: boolean;      // Telegram für Aufträge (Einstellungen und Auftragsformular)
   mail: boolean;          // Mail-Versand der Aufträge: per SMTP aus der App (smtp.json) oder über ein Mail-Werkzeug des Agents
   search: boolean;        // Suche über alle Verläufe (ripgrep)
   gh: boolean;            // Pull Requests und CI im Tab Änderungen (GitHub CLI)
   browser: boolean;       // Browser-Tab (nur, wenn HERDR_APP_BROWSER_UPSTREAM gesetzt ist)
-  agentTips: boolean;     // eigene Tipps für Codex und opencode (Claude hat dafür sein Plugin)
+  agentTips: boolean;     // eigene Tipps für Codex, Antigravity und opencode (Claude hat dafür sein Plugin)
+  codexFullAccess: boolean; // Codex mit "--sandbox danger-full-access" starten (Standard aus)
 };
-export type Avail = { claude: boolean; codex: boolean; opencode: boolean; rg: boolean; gh: boolean; browser: boolean; mailMcp: boolean; smtp: boolean };
+export type Avail = { claude: boolean; codex: boolean; agy: boolean; opencode: boolean; rg: boolean; gh: boolean; browser: boolean; mailMcp: boolean; smtp: boolean };
 const hasSmtp = (stateDir: string) => !!readObj(join(stateDir, "smtp.json")).host;
 
-const KINDS = ["claude", "codex", "opencode"];
+// Reihenfolge wie überall in der App: Claude, Codex, Antigravity, opencode
+// Ältere features.json kann noch "gemini" (die entfernte Gemini CLI) enthalten: fällt beim Laden still heraus
+export const KINDS = ["claude", "codex", "agy", "opencode"];
 type Which = (cmd: string) => string | null;
 
 function readObj(path: string): Record<string, any> {
@@ -45,19 +48,20 @@ export function loadFeatures(stateDir: string, home: string, which: Which): Feat
     gh: bool("gh", () => !!which("gh")),
     browser: bool("browser", () => true),
     agentTips: bool("agentTips", () => true),
+    codexFullAccess: bool("codexFullAccess", () => false),
   };
 }
 
 // Was sich überhaupt einschalten lässt (installiert bzw. eingerichtet)
 export function availability(home: string, which: Which, browserConfigured: boolean, stateDir = ""): Avail {
-  return { claude: !!which("claude"), codex: !!which("codex"), opencode: !!which("opencode"), rg: !!which("rg"), gh: !!which("gh"), browser: browserConfigured, mailMcp: hasMailMcp(home), smtp: !!stateDir && hasSmtp(stateDir) };
+  return { claude: !!which("claude"), codex: !!which("codex"), agy: !!which("agy"), opencode: !!which("opencode"), rg: !!which("rg"), gh: !!which("gh"), browser: browserConfigured, mailMcp: hasMailMcp(home), smtp: !!stateDir && hasSmtp(stateDir) };
 }
 
 // Schalter aus den Einstellungen: nur gültige Werte übernehmen, in features.json schreiben (600)
 export function saveFeatures(stateDir: string, patch: Record<string, unknown>): void {
   const path = join(stateDir, "features.json");
   const f = readObj(path);
-  for (const k of ["telegram", "mail", "search", "gh", "browser", "agentTips"]) if (typeof patch[k] === "boolean") f[k] = patch[k];
+  for (const k of ["telegram", "mail", "search", "gh", "browser", "agentTips", "codexFullAccess"]) if (typeof patch[k] === "boolean") f[k] = patch[k];
   if (Array.isArray(patch.kinds)) {
     const kinds = KINDS.filter(k => (patch.kinds as unknown[]).includes(k));
     if (!kinds.length) throw new Error("Mindestens ein Agent muss an bleiben");
@@ -74,6 +78,8 @@ export function saveFeatures(stateDir: string, patch: Record<string, unknown>): 
 export const RULE_FILES: Record<string, (home: string) => string> = {
   claude: h => join(h, ".claude", "CLAUDE.md"),
   codex: h => join(process.env.CODEX_HOME || join(h, ".codex"), "AGENTS.md"),
+  // Antigravity liest ~/.gemini/GEMINI.md
+  agy: h => join(h, ".gemini", "GEMINI.md"),
   opencode: h => join(h, ".config", "opencode", "AGENTS.md"),
 };
 const MARK = (n: string) => ["<!-- herdr-pocket:" + n + ":start -->", "<!-- herdr-pocket:" + n + ":end -->"];
@@ -116,10 +122,12 @@ export function setAnswers(home: string, agents: string[], on: boolean, ruleFile
   const cur = answersState(home, agents).agents;
   if (!on && Object.keys(cur).length && Object.values(cur).every(v => v === "eigen")) throw new Error("Die Regel steht von Hand in den Anweisungsdateien, bitte dort ändern");
   const rule = on ? readFileSync(ruleFile, "utf8") : null;
-  for (const a of Object.keys(RULE_FILES)) {
-    const f = RULE_FILES[a](home);
+  // Je Datei einmal, an, sobald einer der Agents dieser Datei eingeschaltet ist
+  const want = new Map<string, boolean>();
+  for (const a of Object.keys(RULE_FILES)) { const f = RULE_FILES[a](home); want.set(f, (want.get(f) || false) || agents.includes(a)); }
+  for (const [f, use] of want) {
     if (answersIn(f) === "eigen") continue;
-    setBlock(f, "antworten", agents.includes(a) ? rule : null);
+    setBlock(f, "antworten", use ? rule : null);
   }
 }
 

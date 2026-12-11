@@ -16,6 +16,14 @@
   const tsearchHTML = (...a) => H.tsearchHTML(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ act, ago, renderConn, renderList, toast, wake });
+  // Statuszahlen: am Handy seitlich wischen, am PC schiebt das Mausrad die Reihe seitlich (nur wenn sie überläuft)
+  { const c = $("#counts");
+    if (c) c.addEventListener("wheel", e => {
+      if (c.scrollWidth <= c.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+      const max = c.scrollWidth - c.clientWidth, x = c.scrollLeft;
+      if ((e.deltaY < 0 && x <= 0) || (e.deltaY > 0 && x >= max - 1)) return;
+      e.preventDefault(); c.scrollLeft = x + e.deltaY;
+    }, { passive: false }); }
   const byId = id => H.S.agents.find(a => a.id === id);
   const shellById = id => H.S.shells.find(x => x.id === id);
   // Projekt = fester Ordner des Agents (home, sonst cwd) bzw. der Shell. Spaces gibt es in der App nicht, der Server legt
@@ -150,10 +158,15 @@
     };
     // Je Abo eine Zeile: Claude (Statuszeile) und ChatGPT (aus den Codex-Verläufen)
     const C = H.S.usageCodex, line = (name, u) => '<div class="qline"><span>' + name + '</span>' + (qw("5 h", u.five) || '<span class="q"></span>') + (qw("Woche", u.week) || '<span class="q"></span>') + '</div>';
-    $("#quota").innerHTML = (U ? line("Claude", U) : "") + (C ? line("ChatGPT", C) : "");
-    $("#quota").hidden = !U && !C;
+    // Nach einem Kontowechsel: Sitzungen mit vorherigem Konto (ihr Abo-Stand zählt nicht mehr), Neustart auf Nachfrage
+    const old = H.oldAcctHTML ? H.oldAcctHTML() : "";
+    const qh = (U ? line("Claude", U) : "") + (C ? line("ChatGPT", C) : "") + old;
+    if ($("#quota").innerHTML !== qh) $("#quota").innerHTML = qh;
+    $("#quota").hidden = !qh;
     if ($("#tabBadge").textContent !== String(c.blocked)) $("#tabBadge").textContent = c.blocked;
     $("#tabBadge").hidden = !c.blocked;
+    // Eingeklappte Seitenleiste: wartende Agents am Agents-Knopf
+    const rb = $("#railBadge"); if (rb) { rb.textContent = c.blocked; rb.hidden = !c.blocked; }
     $("#counts").hidden = state.list === "projects";
     $("#q").placeholder = state.list === "projects" ? "Projekt suchen" : "Projekt oder Thema suchen";
 

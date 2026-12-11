@@ -198,8 +198,8 @@ test("PR testen: die Liste lädt beim Öffnen der Einstellungen neu und fragt na
     await tick(80);
     calls.length = 0;
     (d.querySelector('[data-tab="settings"]') as any).click();
-    await tick(40);
-    // Öffnen der Einstellungen holt die Liste frisch
+    // Öffnen der Einstellungen holt die Liste frisch (auf langsamen CI-Runnern dauert das länger als 40 ms)
+    for (let i = 0; i < 50 && !(calls.some(c => c.p === "/api/prtest") && d.querySelector('#prWrap [data-pr-switch="26"]')); i++) await tick(20);
     expect(calls.filter(c => c.p === "/api/prtest").length).toBeGreaterThanOrEqual(1);
     const btn = () => d.querySelector('#prWrap [data-pr-switch="26"]') as any;
     expect(btn().disabled).toBe(true);
@@ -501,4 +501,60 @@ test("Versionen: Sicherung vor dem Rücksprung zurückspielen oder löschen", as
     expect(d.querySelector(".relbackup")).toBeNull();
     await w.happyDOM.abort(); w.close();
   } finally { fake.UPD = was; delete fake.RELS; }
+});
+
+test("Update-Karte: neue Version unten mit Später, Was ist neu, Jetzt aktualisieren; einmal je Version", async () => {
+  const was = fake.UPD;
+  fake.UPD = { ...fake.UPD, channel: "release", state: "production", available: true, blocker: null, version: "v1.14.1",
+    release: { tag: "v1.15.0", at: Date.now(), url: "https://github.com/x/y/releases/tag/v1.15.0", notes: "Tab CI" } };
+  try {
+    let w = await boot(); let d = w.document;
+    await tick(60);
+    const card = () => d.getElementById("updCard");
+    expect(card()!.textContent).toContain("Neue Version verfügbar");
+    expect(card()!.textContent).toContain("v1.15.0 ist bereit, installiert ist v1.14.1.");
+    // Was ist neu: Einstellungen, Bereich System mit dem Update
+    (card()!.querySelector('[data-updc="details"]') as any).click();
+    await tick(120);
+    expect(d.getElementById("updGroup")).not.toBeNull();
+    calls.length = 0;
+    (card()!.querySelector('[data-updc="apply"]') as any).click();
+    await tick(30);
+    expect(calls.some(c => c.p === "/api/update/apply" && c.m === "POST")).toBe(true);
+    expect((card()!.querySelector('[data-updc="apply"]') as any).disabled).toBe(true);
+    await w.happyDOM.abort(); w.close();
+    // Später: diese Version nicht mehr zeigen, auch nach dem Neuladen nicht
+    w = await boot(); d = w.document; await tick(60);
+    (card()!.querySelector('[data-updc="later"]') as any).click();
+    await tick(10);
+    expect(card()?.classList.contains("show") ?? false).toBe(false);
+    expect(w.localStorage.getItem("herdr-upd-skip")).toBe("v1.15.0");
+    FakeWS.last!.push({ type: "update", data: fake.UPD });
+    await tick(20);
+    expect(card()?.classList.contains("show") ?? false).toBe(false);
+    // Eine noch neuere Version erscheint wieder
+    FakeWS.last!.push({ type: "update", data: { ...fake.UPD, release: { ...fake.UPD.release, tag: "v1.16.0" } } });
+    await tick(20);
+    expect(card()!.textContent).toContain("v1.16.0");
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.UPD = was; }
+});
+
+test("Update-Karte: anderes Gerät hat aktualisiert, diese Seite bietet Neu laden an; gesperrt oder Entwicklung ohne Karte", async () => {
+  const was = fake.UPD;
+  fake.UPD = { ...fake.UPD, channel: "release", state: "production", available: false, version: "v1.14.1" };
+  try {
+    let w = await boot(); let d = w.document; await tick(60);
+    expect(d.getElementById("updCard")).toBeNull();
+    FakeWS.last!.push({ type: "update", data: { ...fake.UPD, version: "v1.15.0" } });
+    await tick(20);
+    const c = d.getElementById("updCard")!;
+    expect(c.textContent).toContain("App wurde aktualisiert");
+    expect(c.querySelector('[data-updc="reload"]')).not.toBeNull();
+    await w.happyDOM.abort(); w.close();
+    fake.UPD = { ...fake.UPD, available: true, blocker: "Die Tests auf GitHub sind fehlgeschlagen", release: { tag: "v1.15.0", at: 0, url: "", notes: "" } };
+    w = await boot(); d = w.document; await tick(60);
+    expect(d.getElementById("updCard")).toBeNull();
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.UPD = was; }
 });

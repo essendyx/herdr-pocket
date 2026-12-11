@@ -260,65 +260,125 @@ test("Dateiname mit Pathspec-Magie betrifft beim Verwerfen und Commit nur sich s
   } finally { rmSync(d3, { recursive: true, force: true }); }
 });
 
-test("CI: Läufe, Jobs und Fehlerzeilen aus der gh-Ausgabe", async () => {
-  const { parseRuns, parseJobs, failedLines } = await import("../server/git.ts");
-  const runs = parseRuns(JSON.stringify([
-    { databaseId: 1, workflowName: "CI", displayTitle: "PR", status: "completed", conclusion: "failure", event: "pull_request", createdAt: "2026-12-07T08:55:34Z", url: "u", headSha: "abc" },
-    { databaseId: 2, workflowName: "Image", displayTitle: "x", status: "in_progress", conclusion: "", event: "push", createdAt: "2026-12-07T09:00:00Z", url: "u2", headSha: "def" },
-    { name: "ohne Nummer" },
-  ]));
-  expect(runs.map(r => [r.id, r.state])).toEqual([[1, "fail"], [2, "run"]]);
-  expect(parseRuns("kaputt")).toEqual([]);
+test("CI: Läufe aus der REST-API mit Zustand, Dauer, PR und Herkunft", async () => {
+  const { parseRuns, parseJobs } = await import("../server/git.ts");
+  const now = Date.parse("2026-12-07T10:10:00Z");
+  const run = (o: any) => ({ id: 1, name: "CI", display_title: "Login", run_number: 412, status: "completed", conclusion: "success", event: "pull_request", head_branch: "feat",
+    run_started_at: "2026-12-07T10:00:00Z", created_at: "2026-12-07T09:59:00Z", updated_at: "2026-12-07T10:06:12Z", html_url: "u", head_sha: "abc",
+    pull_requests: [{ number: 12 }], head_repository: { full_name: "o/r" }, repository: { full_name: "o/r" }, triggering_actor: { login: "Alex" }, ...o });
+  const runs = parseRuns(JSON.stringify({ workflow_runs: [
+    run({}), run({ id: 2, conclusion: "failure" }), run({ id: 3, status: "in_progress", conclusion: null }), run({ id: 4, conclusion: "skipped" }),
+    run({ id: 5, conclusion: "startup_failure" }), run({ id: 6, head_repository: { full_name: "x/r" } }), run({ id: 7, triggering_actor: { login: "mallory" } }), { name: "ohne id" },
+  ] }), "alex", now);
+  expect(runs.map(r => [r.id, r.state])).toEqual([[1, "ok"], [2, "fail"], [3, "run"], [4, "skip"], [5, "fail"], [6, "ok"], [7, "ok"]]);
+  expect(runs[0]).toMatchObject({ number: 412, pr: 12, branch: "feat", dur: 372_000, foreign: false, fork: false });
+  expect(runs[2].dur).toBe(600_000);
+  expect(runs.filter(r => r.foreign).map(r => r.id)).toEqual([6, 7]);
+  expect(runs[5].fork).toBe(true);
+  // Ohne eigenes Konto (gh api user scheitert) gilt alles als fremd
+  expect(parseRuns(JSON.stringify({ workflow_runs: [run({})] }), "", now)[0].foreign).toBe(true);
+  expect(parseRuns("kaputt", "alex")).toEqual([]);
   const jobs = parseJobs(JSON.stringify({ jobs: [
-    { databaseId: 10, name: "Tests", status: "completed", conclusion: "failure", url: "j", steps: [{ name: "Setup", conclusion: "success" }, { name: "bun test", conclusion: "failure" }] },
-    { databaseId: 11, name: "Lint", status: "completed", conclusion: "success", url: "k", steps: [] },
-  ] }));
-  expect(jobs).toEqual([{ id: 10, name: "Tests", state: "fail", url: "j", failedStep: "bun test" }, { id: 11, name: "Lint", state: "ok", url: "k", failedStep: null }]);
-  const log = "Tests\tbun test\t﻿2026-12-07T09:00:49.9873537Z ##[group]Run bun test\n" +
+    { databaseId: 10, name: "Tests", status: "completed", conclusion: "failure", url: "j", startedAt: "2026-12-07T10:00:00Z", completedAt: "2026-12-07T10:01:00Z", steps: [{ name: "Setup", conclusion: "success" }, { name: "bun test", conclusion: "failure" }] },
+    { databaseId: 11, name: "Lint", status: "in_progress", conclusion: "", url: "k", startedAt: "2026-12-07T10:09:00Z", steps: [] },
+  ] }), now);
+  expect(jobs).toEqual([{ id: 10, name: "Tests", state: "fail", url: "j", failedStep: "bun test", dur: 60_000 }, { id: 11, name: "Lint", state: "run", url: "k", failedStep: null, dur: 60_000 }]);
+});
+
+test("CI: Fehlerzeilen aus gh run view --log-failed", async () => {
+  const { failedLines } = await import("../server/git.ts");
+  const log = "Tests\tbun test\t\uFEFF2026-12-07T09:00:49.9873537Z ##[group]Run bun test\n" +
     "Tests\tbun test\t2026-12-07T09:00:50.1Z \x1b[31m✗ Chrome-Container läuft\x1b[0m\n" +
     "Tests\tbun test\t2026-12-07T09:00:51.1Z alles normal\n" +
     "Tests\tbun test\t2026-12-07T09:00:52.1Z ##[error]Process completed with exit code 1.\n";
   const f = failedLines(log);
   expect(f.total).toBe(4);
   expect(f.lines.map(l => l.text)).toEqual(["##[group]Run bun test", "✗ Chrome-Container läuft", "##[error]Process completed with exit code 1."]);
-  // Nur die allgemeine Schlusszeile: dann die letzten Zeilen, damit man den eigentlichen Fehler sieht
   const g = failedLines("J\tS\t2026-12-07T09:00:50.1Z Status: Downloaded\nJ\tS\t2026-12-07T09:00:50.2Z FEHL Compose-Dateien\nJ\tS\t2026-12-07T09:00:50.3Z ##[error]Process completed with exit code 1.\n");
   expect(g.lines.map(l => l.text)).toEqual(["Status: Downloaded", "FEHL Compose-Dateien", "##[error]Process completed with exit code 1."]);
-  expect(failedLines("J\tS\t2026-12-07T09:00:50.1Z ok eins\nJ\tS\t2026-12-07T09:00:50.3Z ##[error]Process completed with exit code 1.\n").lines.length).toBe(2);
-  expect(f.lines[0].step).toBe("bun test");
-  // Ohne Treffer die letzten Zeilen
   expect(failedLines("J\tS\t2026-12-07T09:00:52.1Z nur Text\n").lines.map(l => l.text)).toEqual(["nur Text"]);
 });
 
-test("CI: Lauf- und Job-Nummern nur als Ziffern", async () => {
-  const { ciJobs, ciLog } = await import("../server/git.ts");
-  const exec = async () => ({ code: 0, out: "/x", err: "" });
-  expect((await ciJobs(exec as any, "/x", "1; rm").catch(e => e)).status).toBe(400);
-  expect((await ciLog(exec as any, "/x", "1", "--web").catch(e => e)).status).toBe(400);
-});
-
-test("CI: nur Läufe mit Commit im Ordner, Herkunft fremd bei Fork, anderem Konto oder ohne Angaben", async () => {
-  const { ciRuns, parseOrigin } = await import("../server/git.ts");
-  const list = JSON.stringify([
-    { databaseId: 1, workflowName: "CI", status: "completed", conclusion: "success", headSha: "aaaaaaa1" },
-    { databaseId: 2, workflowName: "CI", status: "completed", conclusion: "failure", headSha: "bbbbbbb2" },
-    { databaseId: 3, workflowName: "CI", status: "completed", conclusion: "failure", headSha: "--evil" },
-  ]);
+test("CI: Nummern nur als Ziffern, Filter nur bekannte Werte, Branch aus git, nicht aus der Anfrage", async () => {
+  const { ciRun, ciLog, ciRerun, ciRuns } = await import("../server/git.ts");
   const seen: string[][] = [];
   const exec = async (cmd: string[]) => {
     seen.push(cmd);
-    if (cmd[0] === "gh") return { code: 0, out: list, err: "" };
-    if (cmd.includes("cat-file")) return { code: cmd[cmd.length - 1].startsWith("aaaaaaa1") ? 0 : 1, out: "", err: "" };
     if (cmd.includes("--show-toplevel")) return { code: 0, out: "/r\n", err: "" };
+    if (cmd.includes("--abbrev-ref")) return { code: 0, out: "feat/x\n", err: "" };
+    if (cmd[1] === "api" && cmd[2] === "user") return { code: 0, out: "alex\n", err: "" };
+    if (cmd[1] === "api") return { code: 0, out: JSON.stringify({ workflow_runs: [] }), err: "" };
     return { code: 0, out: "", err: "" };
   };
-  const r = await ciRuns(exec as any, "/r", "feat");
-  expect(r.runs.map(x => x.id)).toEqual([1]);
-  expect(seen.some(c => c.includes("--evil^{commit}"))).toBe(false);
-  const run = (head: string, actor: string) => JSON.stringify({ head_repository: { full_name: head }, repository: { full_name: "o/r" }, triggering_actor: { login: actor } });
-  expect(parseOrigin(run("o/r", "Alex"), "alex").foreign).toBe(false);
-  expect(parseOrigin(run("x/r", "alex"), "alex")).toEqual({ fork: true, actor: "alex", me: "alex", foreign: true });
-  expect(parseOrigin(run("o/r", "mallory"), "alex").foreign).toBe(true);
-  expect(parseOrigin("", "alex").foreign).toBe(true);
-  expect(parseOrigin(run("o/r", "alex"), "").foreign).toBe(true);
+  expect((await ciRun(exec as any, "/x", "1; rm").catch(e => e)).status).toBe(400);
+  expect((await ciLog(exec as any, "/x", "1", "--web").catch(e => e)).status).toBe(400);
+  expect((await ciRerun(exec as any, "/x", "-1").catch(e => e)).status).toBe(400);
+  expect((await ciRuns(exec as any, "/x", "all", "queued&x=1").catch(e => e)).status).toBe(400);
+  await ciRuns(exec as any, "/y", "branch", "failure");
+  const api = seen.find(c => c[0] === "gh" && String(c[2]).startsWith("repos/"))!;
+  expect(api[2]).toBe("repos/{owner}/{repo}/actions/runs?per_page=100&branch=feat%2Fx&status=failure");
+  seen.length = 0;
+  await ciRerun(exec as any, "/y", "77");
+  expect(seen.find(c => c[0] === "gh")).toEqual(["gh", "run", "rerun", "77", "--failed"]);
+});
+
+test("CI: nach dem Merge kommen die Läufe des Merge-Commits auf main dazu, offene PRs nicht", async () => {
+  const { afterMerge } = await import("../server/git.ts");
+  const sha = "a".repeat(40);
+  const run = (id: number, branch: string, pr: number | null) => ({ id, name: "CI", display_title: "t", status: "in_progress", conclusion: null, event: "push", head_branch: branch, head_sha: sha, pull_requests: pr ? [{ number: pr }] : [], html_url: "", run_number: id });
+  let merged = false, pulls = 0;
+  const exec = async (cmd: string[]) => {
+    if (cmd.includes("--show-toplevel")) return { code: 0, out: "/r\n", err: "" };
+    if (String(cmd[2]).includes("/pulls/")) { pulls++; return { code: 0, out: JSON.stringify(merged ? { merged_at: "2026-12-07", merge_commit_sha: sha } : { merged_at: null, merge_commit_sha: sha }), err: "" }; }
+    if (String(cmd[2]).includes("head_sha=" + sha)) return { code: 0, out: JSON.stringify({ workflow_runs: [run(9, "main", null), run(10, "main", null)] }), err: "" };
+    return { code: 1, out: "", err: "" };
+  };
+  const mine = [{ id: 9, pr: 5 } as any];
+  expect(await afterMerge(exec as any, "/m", mine, "alex")).toEqual([]);
+  merged = true;
+  const r = await afterMerge(exec as any, "/m", mine, "alex");
+  expect(r.map(x => [x.id, x.branch])).toEqual([[10, "main"]]);
+  await afterMerge(exec as any, "/m", mine, "alex");
+  expect(pulls).toBe(2);
+  expect(await afterMerge(exec as any, "/m", [{ id: 1, pr: null } as any], "alex")).toEqual([]);
+});
+
+test("pushedBranches: selbst gepushte Branches der letzten 24 Stunden, neueste zuerst, ohne main und Flags", async () => {
+  const { pushedBranches } = await import("../server/git.ts");
+  const now = Date.parse("2026-12-09T22:00:00Z"), h = 3600_000;
+  const b = (cmd: string, ago: number) => ({ t: "bash", cmd, at: now - ago });
+  const feed = [
+    b("git push -u origin alt", 30 * h),
+    b("cd x && git push -q -u origin fix-a 2>&1 | grep -v remote", 3 * h),
+    { t: "text", v: "git push origin nein" },
+    b("git -C /r push origin HEAD:refs/heads/fix-b && git push origin main", 2 * h),
+    b("git push --force-with-lease origin fix-a", 1 * h),
+    b("git push", 0.5 * h),
+    b("git push origin 'bad;name'", 0.2 * h),
+  ];
+  expect(pushedBranches(feed, now)).toEqual(["fix-a", "fix-b"]);
+  expect(pushedBranches([b("git push -u origin a", 1), b("git push -u origin b", 1), b("git push -u origin c", 1), b("git push -u origin d", 1)], now)).toEqual(["d", "c", "b"]);
+});
+
+test("CI: Läufe gepushter Branches kommen bei scope branch dazu, ohne doppelte", async () => {
+  const { ciRuns } = await import("../server/git.ts");
+  const run = (id: number, branch: string) => ({ id, name: "CI", display_title: "t", status: "in_progress", conclusion: null, event: "pull_request", head_branch: branch, head_sha: String(id).padStart(40, "0"), pull_requests: [], html_url: "", run_number: id });
+  const asked: string[] = [];
+  const exec = async (cmd: string[]) => {
+    if (cmd.includes("--abbrev-ref")) return { code: 0, out: "eigen\n", err: "" };
+    if (cmd[1] === "api" && cmd[2] === "user") return { code: 0, out: "alex\n", err: "" };
+    if (cmd[1] === "api") {
+      asked.push(cmd[2]);
+      const br = new URL("http://x/" + cmd[2]).searchParams.get("branch");
+      return { code: 0, out: JSON.stringify({ workflow_runs: br === "fix-a" ? [run(2, "fix-a"), run(1, "eigen")] : [run(1, "eigen")] }), err: "" };
+    }
+    return { code: 0, out: "", err: "" };
+  };
+  const r = await ciRuns(exec as any, "/also", "branch", "all", Date.now(), ["fix-a", "eigen", "x;y"]);
+  expect(r.also).toEqual(["fix-a"]);
+  expect(r.runs.map(x => x.id).sort()).toEqual([1, 2]);
+  expect(asked.filter(a => a.includes("branch=")).map(a => new URL("http://x/" + a).searchParams.get("branch"))).toEqual(["eigen", "fix-a"]);
+  // ohne also wie bisher, und bei scope all nie
+  expect((await ciRuns(exec as any, "/also2", "branch", "all")).also).toBeUndefined();
+  expect((await ciRuns(exec as any, "/also3", "all", "all", Date.now(), ["fix-a"])).also).toBeUndefined();
 });

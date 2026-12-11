@@ -15,9 +15,11 @@ hasnt() { ! grep -qF -- "$2" "$1" 2>/dev/null || { echo "     '$2' steht noch in
 sums() { (cd "$H" && find .claude/CLAUDE.md .claude/settings.json .claude/hooks .codex .config/opencode .config/herdr-app/features.json -type f 2>/dev/null \
   | grep -v -e '/sessions/' -e '/log/' -e '\.bak-herdr-pocket$' -e 'models_cache' -e '/tmp/' | sort | xargs -r sha256sum); }
 
+# AG_GEMINI stammt aus der Zeit mit der Gemini CLI: muss still ignoriert werden
 cat > "$S/install.conf" <<'C'
 AG_CLAUDE=j
 AG_CODEX=j
+AG_GEMINI=j
 AG_OPENCODE=j
 LOCAL_MODEL='Qwen Test'
 ANSWERS=j
@@ -46,6 +48,7 @@ for f in .claude/CLAUDE.md .codex/AGENTS.md .config/opencode/AGENTS.md; do
 done
 check "Codex-MCP browser" has "$H/.codex/config.toml" "# herdr-pocket:browser:start"
 check "Codex-MCP herdr" has "$H/.codex/config.toml" "# herdr-pocket:herdr:start"
+check "AG_GEMINI ignoriert: kein ~/.gemini" test ! -e "$H/.gemini"
 check "opencode-MCP herdr" bash -c "jq -e '.mcp.herdr.command[1] == \"/opt/herdr-pocket/bin/herdr-mcp.ts\"' '$H/.config/opencode/opencode.json' >/dev/null"
 check "opencode-MCP browser" bash -c "jq -e '.mcp.browser.command | index(\"--cdp-endpoint\")' '$H/.config/opencode/opencode.json' >/dev/null"
 # Eigene API (AI_BASE) wird Anbieter für opencode; der Schlüssel bleibt in seiner Datei, opencode liest ihn per {file:}

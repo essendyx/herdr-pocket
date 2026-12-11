@@ -6,7 +6,7 @@ useWebServer();
 
 test("Dateien: vierter Tab, Ordner durchblättern, Git-Markierung, Datei öffnen", async () => {
   const { w, d } = await openFiles();
-  expect([...d.querySelectorAll(".segw [data-view]")].map((b: any) => b.dataset.view)).toEqual(["chat", "changes", "files", "term"]);
+  expect([...d.querySelectorAll(".segw [data-view]")].map((b: any) => b.dataset.view)).toEqual(["chat", "changes", "files", "ci", "term"]);
   expect(d.querySelector('[data-view="files"]')!.getAttribute("aria-pressed")).toBe("true");
   // Kein Eingabefeld für den Chat im Tab Dateien
   expect(d.querySelector("#p-main .composer")).toBeNull();

@@ -1,9 +1,9 @@
 import { test, expect } from "bun:test";
 import { Database } from "bun:sqlite";
-import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync } from "fs";
+import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { parseCodex, codexPath, readCodexFile, codexParseCount, readOpencode, opencodeMtime, diffItem, searchCodex, searchOpencode, agentSessionExists, guessCodexSession, codexSessionFits, parseCodexLimits } from "../server/agentlogs.ts";
+import { parseCodex, codexPath, readCodexFile, codexParseCount, readOpencode, opencodeMtime, diffItem, searchCodex, searchOpencode, agentSessionExists, guessCodexSession, resumedCodexSession, codexSessionFits, parseCodexLimits, codexFreshScreen } from "../server/agentlogs.ts";
 
 const L = (o: any) => JSON.stringify(o);
 const ev = (item: any, ts = "2026-12-03T10:00:00.000Z") => L({ timestamp: ts, type: "event_msg", payload: { type: "item_completed", item } });
@@ -109,6 +109,24 @@ test("opencode: Nachrichten und Teile aus SQLite, Diff, Plan aus todo, Änderung
   expect(agentSessionExists("opencode", "ses_1", p)).toBe(true);
   expect(agentSessionExists("opencode", "ses_x", p)).toBe(false);
   expect(readOpencode("ses_gibtsnicht", "", p)).toBeNull();
+});
+
+test("opencode: neu angelegte Datenbank wird neu geöffnet statt der gelöschten weiter gelesen", () => {
+  const p = join(mkdtempSync(join(tmpdir(), "oc-")), "opencode.db");
+  const make = (sid: string) => {
+    const d = new Database(p);
+    d.run("create table session (id text primary key, directory text)");
+    d.run("create table message (id text primary key, session_id text, time_created integer, time_updated integer, data text)");
+    d.run("create table part (id text primary key, message_id text, session_id text, time_created integer, time_updated integer, data text)");
+    d.run("insert into session values (?, '/w/p')", [sid]);
+    d.close();
+  };
+  make("ses_alt");
+  expect(readOpencode("ses_alt", "", p)).not.toBeNull();
+  rmSync(p);
+  make("ses_neu");
+  expect(readOpencode("ses_neu", "", p)).not.toBeNull();
+  expect(readOpencode("ses_alt", "", p)).toBeNull();
 });
 
 test("Diff-Text ohne Abschnitt ergibt nichts", () => {
@@ -236,4 +254,55 @@ test("Codex: Nachrichten und Antworten tragen ihre Zeit, ohne Zeit kein Feld", (
     L({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ type: "output_text", text: "Ok" }] } }),
   ].join("\n")).feed;
   expect(old).toEqual([{ t: "user", v: "Hallo", at: Date.parse("2026-12-04T09:02:00.000Z") }, { t: "text", v: "Ok" }]);
+});
+
+test("codexUsage: neueste Sitzung ohne Abo-Stand (frisch, ohne Antwort) nimmt den der Sitzung davor", async () => {
+  const { codexUsage } = await import("../server/agentlogs.ts");
+  const { mkdtempSync, mkdirSync, writeFileSync, utimesSync, rmSync } = await import("fs");
+  const { tmpdir } = await import("os");
+  const { join } = await import("path");
+  const home = mkdtempSync(join(tmpdir(), "cx-usage-"));
+  try {
+    const now = Date.now(), d = new Date(now);
+    const dir = join(home, "sessions", String(d.getFullYear()), String(d.getMonth() + 1).padStart(2, "0"), String(d.getDate()).padStart(2, "0"));
+    mkdirSync(dir, { recursive: true });
+    const reset = Math.floor(now / 1000) + 3600;
+    const alt = join(dir, "rollout-a.jsonl"), neu = join(dir, "rollout-b.jsonl");
+    writeFileSync(alt, JSON.stringify({ timestamp: new Date(now).toISOString(), type: "event_msg", payload: { type: "token_count", rate_limits: { primary: { used_percent: 42, window_minutes: 300, resets_at: reset }, secondary: { used_percent: 7, window_minutes: 10080, resets_at: reset + 86400 } } } }) + "\n");
+    writeFileSync(neu, JSON.stringify({ timestamp: new Date(now).toISOString(), type: "session_meta", payload: {} }) + "\n");
+    utimesSync(alt, (now - 60_000) / 1000, (now - 60_000) / 1000);
+    const u = codexUsage(home, now)!;
+    expect(u.five!.pct).toBe(42);
+    expect(u.week!.pct).toBe(7);
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
+test("Codex fortgesetzt (codex resume): Sitzung aus der Befehlszeile, sonst über den Fenstertitel, nie fremde", () => {
+  const home = mkdtempSync(join(tmpdir(), "codex-"));
+  const day = join(home, "sessions", "2026", "12", "01");
+  mkdirSync(day, { recursive: true });
+  const mk = (sid: string, cwd: string) => writeFileSync(join(day, "rollout-2026-12-01T10-00-00-" + sid + ".jsonl"), L({ timestamp: "2026-12-01T10:00:00.000Z", type: "session_meta", payload: { id: sid, cwd } }) + "\n");
+  const A = "aaaaaaaa-1111-2222-3333-444444444444", B = "bbbbbbbb-1111-2222-3333-444444444444", C = "cccccccc-1111-2222-3333-444444444444";
+  mk(A, "/w/infra"); mk(B, "/w/infra"); mk(C, "/w/anders");
+  // Alte Datei, Prozess erst Tage später gestartet: das Raten nach neuen Dateien findet sie nicht
+  expect(guessCodexSession(Date.parse("2026-12-07T20:00:00.000Z"), "/w/infra", new Set(), home, Date.parse("2026-12-07T20:05:00.000Z"))).toBeNull();
+  expect(resumedCodexSession(["resume", A], "/w/infra", new Set(), home)).toBe(A);
+  expect(resumedCodexSession(["resume", "--sandbox", "danger-full-access", A, "-m", "gpt-x"], "/w/infra", new Set(), home)).toBe(A);
+  expect(resumedCodexSession(["-c", 'sandbox_mode="danger-full-access"', "resume", A], "/w/infra", new Set(), home)).toBe(A);
+  expect(resumedCodexSession(["resume", C], "/w/infra", new Set(), home)).toBeNull();      // anderer Ordner
+  expect(resumedCodexSession(["resume", A], "/w/infra", new Set([A]), home)).toBeNull();   // gehört schon einem anderen Fenster
+  expect(resumedCodexSession([], "/w/infra", new Set(), home, "Planung | infra")).toBeNull(); // kein resume: Sache des Ratens
+  // Auswahl oder Name statt ID: der Fenstertitel entscheidet, nur bei genau einem Treffer
+  writeFileSync(join(home, "session_index.jsonl"), [L({ id: A, thread_name: "Planung" }), L({ id: B, thread_name: "Doppelt" }), L({ id: C, thread_name: "Doppelt" })].join("\n") + "\n");
+  expect(resumedCodexSession(["resume"], "/w/infra", new Set(), home, "Planung | infra")).toBe(A);
+  expect(resumedCodexSession(["resume", "--last"], "/w/infra", new Set(), home, "Doppelt | infra")).toBe(B);  // C liegt in einem anderen Ordner
+  expect(resumedCodexSession(["resume"], "/w/infra", new Set(), home, "Unbekannt | infra")).toBeNull();
+});
+
+test("Codex frisch gestartet: Begrüßung ohne Nachrichten ist ein leerer Chat, mit Verlauf nicht", () => {
+  const head = ">_ OpenAI Codex (v0.174.0)\n   ~/src/Infrastruktur\n\n   .:##:.\n  '##::##'\n";
+  const box = "────────\n› Ask Codex to do anything\n────────\n  GPT-6.1 Terra default · ~/src/Infrastruktur\n";
+  expect(codexFreshScreen(head + box)).toBe(true);
+  expect(codexFreshScreen(head + "› Wie spät ist es?\n\n• Es ist 21 Uhr.\n" + box)).toBe(false);
+  expect(codexFreshScreen("› Wie spät ist es?\n• Es ist 21 Uhr.\n" + box)).toBe(false);   // ohne Begrüßung (weggescrollt)
 });
