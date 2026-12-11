@@ -77,6 +77,6 @@ test("Klassische Oberfläche: Einstellungsdatei für --settings, nicht bei Pfade
   const d = mkdtempSync(join(tmpdir(), "state-"));
   const f = classicTuiSettings(d)!;
   expect(f).toBe(join(d, "claude-tui.json"));
-  expect(JSON.parse(readFileSync(f, "utf8"))).toEqual({ tui: "classic" });
+  expect(JSON.parse(readFileSync(f, "utf8"))).toEqual({ tui: "default" });
   expect(classicTuiSettings(join(d, "mit leerzeichen"))).toBeNull();
 });
