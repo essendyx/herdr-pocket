@@ -1,5 +1,6 @@
 // Englische Fassung der Oberflächentexte (Schlüssel: deutscher Text im Code), siehe i18n.js
 window.I18N_EN = {
+"Codex hat nicht umgeschaltet. Arbeitet er noch? Dann nach der Antwort erneut versuchen.": "Codex did not switch. Is it still working? Then try again after the reply.",
 "App wurde aktualisiert": "App updated",
 "Version {v} läuft jetzt. Lade neu, um sie zu nutzen.": "Version {v} is now running. Reload to use it.",
 "{neu} ist bereit, installiert ist {alt}.": "{neu} is ready, {alt} is installed.",

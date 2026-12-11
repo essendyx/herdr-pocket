@@ -722,6 +722,23 @@ test("setConfig bei Codex: Modus per Shift+Tab, bis die Fußzeile passt", async 
   expect((await new Actions(fn as any, () => codexSnap("working"), 0).setConfig("w1:p1", { mode: "plan" }).catch(e => e)).status).toBe(409);
 });
 
+test("setConfig bei Codex: übergeht Codex Shift+Tab (arbeitet noch), genau ein Druck und klare Meldung", async () => {
+  const { calls, fn } = fake(() => CX_DEFAULT);
+  const e = await new Actions(fn as any, () => codexSnap("idle"), 0).setConfig("w1:p1", { mode: "plan" }).catch(e => e);
+  expect(e.status).toBe(409);
+  expect(e.message).toContain("Arbeitet er noch");
+  expect(calls.filter(c => c.m === "pane.send_keys").length).toBe(1);
+});
+
+test("setConfig bei Codex: langsames Neuzeichnen führt nicht zum Zurückschalten", async () => {
+  let plan = false, reads = 0, pending = 0;
+  const { calls, fn } = fake(() => { reads++; if (pending && reads >= pending) { plan = !plan; pending = 0; } return plan ? CX_PLAN : CX_DEFAULT; },
+    { "pane.send_keys": () => { pending = reads + 4; return {}; } });
+  await new Actions(fn as any, () => codexSnap("idle"), 0).setConfig("w1:p1", { mode: "plan" });
+  expect(plan).toBe(true);
+  expect(calls.filter(c => c.m === "pane.send_keys").length).toBe(1);
+});
+
 test("setConfig bei Codex: ohne erkennbare Fußzeile keine Tasten", async () => {
   const { calls, fn } = fake(() => "  Name thread\n  enter submit · esc back\n");
   expect((await new Actions(fn as any, () => codexSnap("idle"), 0).setConfig("w1:p1", { mode: "plan" }).catch(e => e)).status).toBe(409);
