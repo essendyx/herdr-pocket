@@ -851,6 +851,7 @@ window.I18N_EN = {
 "Der Agent arbeitet ungestört weiter. Verlauf und Bildschirm werden von außen gelesen.": "The agent keeps working undisturbed. History and screen are read from outside.",
 "Frage den Status ab …": "Checking status …",
 "Erneut abfragen": "Check again",
+"Abfragen": "Check",
 "Status abfragen, ohne den Agent zu unterbrechen": "Check status without interrupting the agent",
 "Status abfragen": "Check status",
 "Statusabfrage": "Status check",
