@@ -2056,5 +2056,10 @@ window.I18N_EN = {
 "Neu gestartet (neues Konto)": "Restarted (new account)",
 "Eingabefeld ließ sich nicht leeren": "Could not clear the input field",
 "Neustart nach Kontowechsel": "Restart after account switch",
-"Neu gestartet, aber der Text aus dem Eingabefeld ließ sich nicht wieder eintragen: ": "Restarted, but the text from the input field could not be put back: "
+"Neu gestartet, aber der Text aus dem Eingabefeld ließ sich nicht wieder eintragen: ": "Restarted, but the text from the input field could not be put back: ",
+"Lösen": "Unpin",
+"Laut": "Unmute",
+"Stumm": "Mute",
+"Schlafen": "Sleep",
+"Name": "Name"
 };

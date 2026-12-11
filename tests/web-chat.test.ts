@@ -1238,7 +1238,7 @@ test("Agent-Menü: Verlauf als Markdown kopieren und teilen", async () => {
     await tick(120);
     const item = (label: string) => [...d.querySelectorAll("#sheetHost button")].find((b: any) => b.textContent === label) as any;
     (d.querySelector("[data-agent-menu]") as any).click();
-    item("Verlauf als Markdown kopieren").click();
+    item("Kopieren").click();
     await tick(60);
     expect(copied.startsWith("# idlegame: Prio 1\n")).toBe(true);
     expect(copied).toContain("- Agent: Claude (Sonnet 5.5)");
@@ -1247,7 +1247,7 @@ test("Agent-Menü: Verlauf als Markdown kopieren und teilen", async () => {
     expect(copied).toContain("## Du\n\nMach X\n\n## Claude\n\n- Werkzeug Bash: `` ls -la | grep `x` ``\n\nErledigt **fett**\n\n- Bearbeitet: a.ts (+1 −2)\n\n## Du\n\nDanke");
     expect(d.getElementById("toast")!.textContent).toBe("Verlauf als Markdown kopiert");
     (d.querySelector("[data-agent-menu]") as any).click();
-    item("Verlauf als Markdown teilen").click();
+    item("Teilen").click();
     await tick(60);
     expect(shared.title).toBe("idlegame: Prio 1");
     expect(shared.text).toBe(copied.replace(/- Datum: .*/, shared.text.match(/- Datum: .*/)[0]));
@@ -1258,8 +1258,8 @@ test("Agent-Menü: Verlauf als Markdown kopieren und teilen", async () => {
     await tick(120);
     (w2.document.querySelector("[data-agent-menu]") as any).click();
     const labels = [...w2.document.querySelectorAll("#sheetHost button")].map((b: any) => b.textContent);
-    expect(labels).toContain("Verlauf als Markdown kopieren");
-    expect(labels).not.toContain("Verlauf als Markdown teilen");
+    expect(labels).toContain("Kopieren");
+    expect(labels).not.toContain("Teilen");
     await w2.happyDOM.abort(); w2.close();
   } finally { fake.quickFeed = null; }
 });
@@ -1273,7 +1273,7 @@ test("Verlauf als Markdown: ohne Steuerzeichen, Geheimnisse maskiert, Hinweis be
     (d.querySelector('[data-agent="w1:p2"]') as any).click();
     await tick(120);
     (d.querySelector("[data-agent-menu]") as any).click();
-    ([...d.querySelectorAll("#sheetHost button")].find((b: any) => b.textContent === "Verlauf als Markdown kopieren") as any).click();
+    ([...d.querySelectorAll("#sheetHost button")].find((b: any) => b.textContent === "Kopieren") as any).click();
     await tick(60);
     await w.happyDOM.abort(); w.close();
     return copied;
