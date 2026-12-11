@@ -142,9 +142,13 @@ export class LocalAuth {
     if (pw.length > 200) throw new AuthError(400, "Passwort ist zu lang");
     const s = this.read();
     if (s && old !== undefined && !(await Bun.password.verify(String(old), s.pass))) { this.failed(); throw new AuthError(403, "Bisheriges Passwort stimmt nicht"); }
+    // Dasselbe Passwort erneut setzen (z. B. ein weiterer Installationslauf) ist kein Wechsel: Sitzungen bleiben.
+    const same = s ? await Bun.password.verify(pw, s.pass).catch(() => false) : false;
     const pass = await Bun.password.hash(pw, { algorithm: "argon2id" });
     this.write({ pass, totp: s?.totp, passkeys: s?.passkeys || [] });
-    if (req) this.keepOnly(req);
+    // Aus der App (req): nur die eigene Sitzung bleibt. Von der Kommandozeile ohne req bei einem echten Wechsel: alle
+    // Sitzungen enden, auch die von einem gestohlenen Gerät (sonst überlebte ein Cookie den Wechsel bis zu 30 Tage).
+    if (req) this.keepOnly(req); else if (!same) this.saveSessions({});
   }
   // Vor Änderungen am Konto (Authenticator-App, Passkeys): das aktuelle Passwort. Ein Konto ohne Passwort braucht
   // stattdessen eine frische Anmeldung (Sitzung jünger als FRESH_MS). Wer nur ein offenes Gerät oder ein gestohlenes

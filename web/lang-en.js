@@ -1127,6 +1127,7 @@ window.I18N_EN = {
 "Ordner gibt es nicht": "Folder does not exist",
 "Ordner gibt es nicht mehr": "Folder no longer exists",
 "Ordner ungültig": "Folder is invalid",
+"Ordner liegt nicht im Projektordner": "Folder is not inside the projects folder",
 "Ordner-Vertrauen selbst bestätigen": "Confirm folder trust automatically",
 "PR erstellen lassen": "Have a PR created",
 "Passkey entfernt": "Passkey removed",

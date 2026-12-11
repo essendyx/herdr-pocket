@@ -1345,6 +1345,11 @@ async function route(req: Request, url: URL): Promise<Response> {
     const b = await body();
     const dir = typeof b.dir === "string" ? b.dir.replace(/\/+$/, "") : "";
     if (!dir.startsWith("/") || dir.length < 2) return fail(400, "Ordner ungültig");
+    // Nur Projekte im Projektordner: sonst ließe sich mit einem beliebigen Pfad (z. B. dem Heimatordner oder "/") jedes
+    // Fenster schließen. Echte Pfade vergleichen, damit ein Symlink nicht am Vergleich vorbeiführt.
+    const cdir = canon(dir), rootA = ROOT_RAW.replace(/\/+$/, ""), rootB = projectsReal().replace(/\/+$/, "");
+    const under = (p: string, r: string) => !!r && (p === r || p.startsWith(r + "/"));
+    if (!under(cdir, rootA) && !under(cdir, rootB)) return fail(400, "Ordner liegt nicht im Projektordner");
     // Die Worktrees des Projekts gehören dazu (die App zeigt sie unter dem Hauptprojekt)
     let closed = await actions.closeProject(dir);
     for (const d of wts.filter(e => e.main === canon(dir) && !e.removedAt).map(e => e.dir)) closed += await actions.closeProject(d);
