@@ -75,6 +75,7 @@
         sblock("Konten", sgroup("acctGroup", acctSetHTML())) +
         sblock("KI-Standardmodelle", sgroup("modelDefaultsGroup", modelDefaultsHTML())) +
         sblock("Hintergrund-KI", sgroup("aiGroup", aiSetHTML())) +
+        sblock("Statusabfrage", sgroup("statusGroup", statusSetHTML())) +
         sblock("Vertrauen", sgroup("trustGroup", trustSetHTML())) +
         sblock("Arbeitsspeicher", sgroup("sleepGroup", sleepSetHTML())),
       voice:
@@ -727,6 +728,14 @@
       (v.keySource === "app" ? '<button type="button" class="btn" data-vclear>App-Schlüssel löschen</button>' : "") + '</div>' +
     '</div>';
   }
+  // Prompt der Statusabfrage (Knopf im Chat, solange ein Agent arbeitet)
+  function statusSetHTML() {
+    const v = integ.status;
+    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    return '<div class="row col"><div class="lbl">Prompt für den Lagebericht<small>Der Knopf „Status“ im Chat eines arbeitenden Agents schickt diesen Prompt mit Verlauf und Bildschirm an das Modell des Agents oder das im Fenster gewählte. Der Agent wird nicht unterbrochen.</small></div>' +
+      '<div class="field"><label for="stPrompt">Prompt</label><textarea id="stPrompt" rows="12" spellcheck="false" data-noi18n>' + esc(v.prompt) + '</textarea></div>' +
+      '<div class="btnrow"><button type="button" class="btn primary" data-stp-save>Speichern</button>' + (v.isDefault ? "" : '<button type="button" class="btn" data-stp-reset>Standard wiederherstellen</button>') + '</div></div>';
+  }
   function browserSetHTML() {
     const b = integ.browser;
     if (!b) return '<div class="row"><div class="lbl">Lade …</div></div>';
@@ -956,6 +965,7 @@
     paintGroup("ttsGroup", ttsSetHTML, f("ttsGroup"));
     paintGroup("tgGroup", tgSetHTML, f("tgGroup"));
     paintGroup("storeGroup", storeSetHTML, f("storeGroup"));
+    paintGroup("statusGroup", statusSetHTML, f("statusGroup"));
     paintGroup("featGroup", featSetHTML, f("featGroup"));
   }
   function loadInteg() {
@@ -966,6 +976,7 @@
     API.get("/api/settings/tts").then(v => { integ.tts = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/telegram").then(v => { integ.tg = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/storage").then(v => { integ.store = v; paintInteg(); }).catch(e => toast(e.message));
+    API.get("/api/settings/status-prompt").then(v => { integ.status = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/features").then(v => { integ.feat = v; paintInteg(); if (bBusy(v.browserJob)) browserPoll(); }).catch(e => toast(e.message));
     API.get("/api/settings/ai").then(v => { integ.ai = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/mail").then(v => { integ.mail = v; paintInteg(); }).catch(e => toast(e.message));
@@ -1032,6 +1043,11 @@
     if (t.dataset.gdel) {
       if (t.dataset.armed !== "1") { t.dataset.armed = "1"; t.textContent = "Wirklich entfernen?"; setTimeout(() => { if (t.isConnected) { t.dataset.armed = ""; t.textContent = "Entfernen"; } }, 4000); return true; }
       API.del("/api/settings/telegram/groups/" + encodeURIComponent(t.dataset.gdel)).then(v => { setTg(v); toast("Entfernt"); }).catch(e => toast(e.message));
+      return true;
+    }
+    if (t.hasAttribute("data-stp-save") || t.hasAttribute("data-stp-reset")) {
+      const prompt = t.hasAttribute("data-stp-reset") ? "" : $("#stPrompt").value;
+      API.put("/api/settings/status-prompt", { prompt }).then(v => { integ.status = v; paintInteg("statusGroup"); toast("Gespeichert"); }, e => toast(e.message));
       return true;
     }
     if (t.dataset.storeDays !== undefined) { API.put("/api/settings/storage", { days: Number(t.dataset.storeDays) }).then(v => { integ.store = v; paintInteg(); toast("Gespeichert"); }, e => toast(e.message)); return true; }

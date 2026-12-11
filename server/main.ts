@@ -59,6 +59,7 @@ import { UnknownScreens, agentVersion, codexVersion } from "./unknownscreen.ts";
 import { runSelftest, selftestMessage, screenSaver, type SelftestResult } from "./codexselftest.ts";
 import { listCommands, type Cmd } from "./commands.ts";
 import { loadTabsConfig, parseTabsConfig, sweepTabs, TabSweeper, TabsConfigError } from "./browsertabs.ts";
+import { loadStatusPrompt, saveStatusPrompt, agentModelPick, statusUserPrompt, StatusError, DEFAULT_STATUS_PROMPT } from "./statuscheck.ts";
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName } from "./store.ts";
 import { call, DEFAULT_SOCKET } from "./herdr.ts";
 import { browserHealth, subPath, proxyHttp, isUpgrade, protocolsOf, targetUrl, openBridge, type Bridge } from "./browser.ts";
@@ -1411,7 +1412,7 @@ async function route(req: Request, url: URL): Promise<Response> {
   }
   // ---------- Gespräch ----------
   // Diese Funktionen brauchen einen KI-Anbieter (Aufträge: einen Agent mit Werkzeugen); ohne klar ablehnen statt mit einem Prozessfehler
-  if (req.method === "POST" && (/^\/api\/talk\//.test(p) || ["/api/optimize", "/api/jobs/optimize", "/api/brief/summarize"].includes(p)) && !aiProvider())
+  if (req.method === "POST" && (/^\/api\/talk\//.test(p) || /^\/api\/agents\/[^/]+\/status$/.test(p) || ["/api/optimize", "/api/jobs/optimize", "/api/brief/summarize"].includes(p)) && !aiProvider())
     return fail(409, "Kein KI-Anbieter eingerichtet: unter Einstellungen, Hintergrund-KI Claude, Codex, Antigravity, opencode oder eine eigene API wählen");
   if (req.method === "POST" && (p === "/api/jobs" || /^\/api\/jobs\/[^/]+\/run$/.test(p)) && !canRunJobs(FEATURES.kinds || []))
     return fail(409, "Aufträge brauchen Claude Code, Codex, Antigravity oder opencode");
@@ -1528,6 +1529,35 @@ async function route(req: Request, url: URL): Promise<Response> {
   if (req.method === "GET" && p === "/api/jobs") return json({ jobs: jobs.view(), telegram: !!telegramToken(STATE_DIR) && telegramGroups(STATE_DIR).length > 0, tgGroups: telegramGroups(STATE_DIR), tgDefault: telegramOf(STATE_DIR)?.chat || "" });
   if (req.method === "POST" && p === "/api/jobs") {
     try { return json(jobs.upsert(await body())); } catch (e) { if (e instanceof JobError) return fail(e.status, e.message); throw e; }
+  }
+  // Statusabfrage: Lagebericht zu einem Agent, ohne ihn zu unterbrechen (Verlauf und Bildschirm von außen gelesen).
+  // Ohne Wahl das Modell, mit dem der Agent gerade läuft; sonst KI und Modell aus dem Fenster.
+  if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/status$/))) {
+    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
+    const b = await body();
+    const i = await session(a);
+    let engine: string, model: string | undefined;
+    if (b.engine) {
+      const e = aiEngine(b.engine); if (!PROVIDERS.includes(e as Provider)) return fail(400, e);
+      const mo = aiModel(b.model, true, e); if (typeof mo === "string") return fail(400, mo);
+      engine = e; model = mo.model;
+    } else {
+      const own = agentModelPick(a.kind, cfgOf(a.sessionId, i, "model") ?? i?.model ?? null, modelCatalogs());
+      const e = own && PROVIDERS.includes(own.engine as Provider) ? own.engine : aiEngine(undefined);
+      if (!PROVIDERS.includes(e as Provider)) return fail(400, e);
+      engine = e; model = own && own.engine === e ? own.model : (() => { const mo = aiModel(undefined, false, e); return typeof mo === "string" ? undefined : mo.model; })();
+    }
+    const screen = await readVisible(a.id);
+    const user = statusUserPrompt({ project: a.project, cwd: a.cwd, title: plainTitle(a.title), status: a.status, kind: a.kind, workingSince: a.status === "working" ? a.since || null : null, lastActive: i?.last || null, openTool: i?.openTool || null, now: Date.now() }, i?.feed || [], screen, settings.lang === "en" ? "en" : "de");
+    try {
+      const text = await aiComplete(aiCtx(engine as Provider)!, { system: loadStatusPrompt(STATE_DIR), user, model, claudeModel: model, timeoutMs: 240_000 });
+      return json({ text, engine, model: model || "", at: Date.now() });
+    } catch (e: any) { return fail(e?.status || 502, e?.message || String(e)); }
+  }
+  if (req.method === "GET" && p === "/api/settings/status-prompt") { const prompt = loadStatusPrompt(STATE_DIR); return json({ prompt, standard: DEFAULT_STATUS_PROMPT, isDefault: prompt === DEFAULT_STATUS_PROMPT }); }
+  if (req.method === "PUT" && p === "/api/settings/status-prompt") {
+    try { const prompt = saveStatusPrompt(STATE_DIR, (await body()).prompt); return json({ prompt, standard: DEFAULT_STATUS_PROMPT, isDefault: prompt === DEFAULT_STATUS_PROMPT }); }
+    catch (e) { if (e instanceof StatusError) return fail(e.status, e.message); throw e; }
   }
   if (req.method === "POST" && p === "/api/optimize") {
     try { const b = await body(); const e = aiEngine(b.engine); if (!PROVIDERS.includes(e as Provider)) return fail(400, e);

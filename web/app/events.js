@@ -34,11 +34,13 @@
     const t = e.target.closest("[data-cfgfor], [data-pin-agent], [data-pin-session], [data-forget], button, [data-approve], [data-deny], [data-close], [data-open-browser], [data-preview]");
     if (!t) return;
     if (t.dataset.preview) { e.stopPropagation(); openPreview(Number(t.dataset.preview)); return; }
+    if (t.hasAttribute("data-status")) { if (H.statusOpen) H.statusOpen(state.agent); return; }
     if (t.hasAttribute("data-talk")) { const a = byId(state.agent); if (a && window.HerdrTalk) window.HerdrTalk.open(a); return; }
     if (t.dataset.shareTo) { shareTo(t.dataset.shareTo); return; }
     if (window.HerdrJobs && window.HerdrJobs.click(t)) return;
     if (window.HerdrFiles && window.HerdrFiles.click(t)) return;
     if (H.chatReportClick && H.chatReportClick(t)) return;
+    if (H.statusClick && H.statusClick(t)) return;
     if (t.hasAttribute("data-pv-close")) { closePreview(); return; }
     if (t.hasAttribute("data-pv-reload")) { if ($(".pview .pvbody")) previewLogin(); else { const f = $(".pview iframe"); if (f) f.src = f.src; } return; }
     if (t.hasAttribute("data-pv-signin")) { previewSignin(); return; }

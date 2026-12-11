@@ -1305,3 +1305,5 @@ body.loginpage { overflow: auto; min-height: 100dvh; display: grid; place-items:
 .segw.segv button { flex: 1 1 auto; white-space: nowrap; overflow-wrap: normal; padding-inline: 6px; }
 .cisearch select { width: auto; max-width: 38%; padding-right: 4px; }
 .cibtns a.btn { text-decoration: none; color: var(--fg); display: inline-flex; align-items: center; }
+.stq .cr-agent { font-size: 13px; color: var(--muted); margin: -4px 0 10px; }
+.stq .stq-text { margin: 12px 0 6px; overflow-wrap: anywhere; line-height: 1.5; }
