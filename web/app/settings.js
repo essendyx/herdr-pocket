@@ -734,6 +734,11 @@
     const since = c.since ? I18N.dt(new Date(c.since), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
     return '<div class="row"><div class="lbl">Chrome-Container<small>' + (c.state === "running" ? "läuft seit " + esc(since) : esc(c.state)) + '</small></div>' + (b.canRestart === false ? "" : '<button type="button" class="btn" data-brestart>Neu starten</button>') + '</div>' +
       '<div class="row"><div class="lbl">DevTools-Port<small>' + (b.cdp.ok ? esc(b.cdp.browser || "erreichbar") : "nicht erreichbar") + '</small></div></div>' +
+      // Ältere Server kennen das Schließen ungenutzter Tabs noch nicht
+      (b.tabs ? '<div class="row col"><div class="lbl">Ungenutzte Tabs schließen<small>Tabs, die so lange weder sichtbar waren noch Adresse oder Titel geändert haben. Der letzte Tab bleibt immer offen.</small></div>' +
+        '<div class="chips"><button type="button" data-btabs-on="1" aria-pressed="' + b.tabs.on + '">An</button><button type="button" data-btabs-on="0" aria-pressed="' + !b.tabs.on + '">Aus</button></div>' +
+        field("bTabsMin", "Nach Minuten (5 bis 1440)", String(b.tabs.minutes), ' inputmode="numeric"') +
+        '<div class="btnrow"><button type="button" class="btn primary" data-btabs-save>Speichern</button></div></div>' : "") +
       // Je eingerichtetem Agent ein Eintrag; ältere Server liefern nur den von Claude Code
       (b.mcps || [{ kind: "claude", mcp: m }]).map((x, i) => '<div class="row"><div class="lbl">MCP-Server in ' + esc(x.kind === "opencode" ? "opencode" : KIND_CHIP[x.kind] || x.kind) + '<small>' + (x.mcp ? (x.mcp.connected ? "verbunden" : esc(x.mcp.status || "nicht verbunden")) + (x.mcp.version ? " · @playwright/mcp " + esc(x.mcp.version) : "") : "nicht eingetragen") + '</small></div>' + (i === 0 ? '<button type="button" class="btn" data-brefresh>Prüfen</button>' : "") + '</div>').join("") +
       // Version und Adresse ändern geht über "claude mcp", also nur mit Claude Code; sonst über install.sh
@@ -1038,6 +1043,13 @@
       return true;
     }
     if (t.hasAttribute("data-blatest")) { $("#bVer").value = integ.browser.latest; return true; }
+    if (t.dataset.btabsOn !== undefined || t.hasAttribute("data-btabs-save")) {
+      const on = t.dataset.btabsOn !== undefined ? t.dataset.btabsOn === "1" : integ.browser.tabs.on;
+      API.put("/api/settings/browser/tabs", { on, minutes: Number(val("bTabsMin")) }).then(r => {
+        integ.browser = Object.assign({}, integ.browser, { tabs: r.tabs }); paintInteg("browserSetGroup"); toast("Gespeichert");
+      }, e => toast(e.message));
+      return true;
+    }
     if (t.hasAttribute("data-brefresh")) { toast("Prüfe …"); API.get("/api/settings/browser").then(b => { integ.browser = b; paintInteg(); toast("Aktualisiert"); }, e => toast(e.message)); return true; }
     if (t.hasAttribute("data-bsave")) {
       toast("Trage den MCP-Server ein …");
