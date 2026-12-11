@@ -1894,7 +1894,7 @@ async function route(req: Request, url: URL): Promise<Response> {
   // Einstellungen: Browser-Integration (Chrome-Container, DevTools, MCP-Server in Claude Code)
   if (req.method === "GET" && p === "/api/settings/browser") return json({ ...(await browserStatus(run, fetch, FEATURES.kinds || ["claude"], homedir(), { docker: !!DOCKER })), canRestart: !DOCKER || ctlAvailable(STATE_DIR), tabs: tabsConfig() });
   if (req.method === "PUT" && p === "/api/settings/browser/tabs") {
-    try { const tabs = parseTabsConfig(await body()); writeJson("browsertabs.json", tabs); return json({ tabs }); }
+    try { const tabs = parseTabsConfig(await body(), tabsConfig()); writeJson("browsertabs.json", tabs); return json({ tabs }); }
     catch (e) { if (e instanceof TabsConfigError) return fail(400, e.message); throw e; }
   }
   if (req.method === "PUT" && p === "/api/settings/browser/mcp") {

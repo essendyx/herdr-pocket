@@ -1,12 +1,30 @@
 // Ungenutzte Tabs im Chrome des Browsers (DevTools-Port) schließen, einstellbar unter Einstellungen > Browser.
 // Ein Tab gilt als benutzt, solange er der sichtbare Tab ist oder seine Adresse oder sein Titel sich ändert (so auch,
 // wenn ein Agent ihn über den MCP-Server steuert). Die Zeit zählt ab dem ersten Blick der App auf den Tab, nach einem
-// Neustart von App oder Chrome schließt also nichts sofort. Der letzte offene Tab bleibt immer stehen.
+// Neustart von App oder Chrome schließt also nichts sofort. Der letzte offene Tab bleibt immer stehen, ebenso Tabs auf
+// der Ausnahmeliste (keep): ein Eintrag ohne "/" gilt für den Host samt Subdomains, sonst als Anfang der Adresse.
 
-export type TabsConfig = { on: boolean; minutes: number };
-export const DEFAULT_TABS: TabsConfig = { on: true, minutes: 30 };
-export const MIN_MINUTES = 5, MAX_MINUTES = 1440;
+export type TabsConfig = { on: boolean; minutes: number; keep: string[] };
+export const DEFAULT_TABS: TabsConfig = { on: true, minutes: 30, keep: [] };
+export const MIN_MINUTES = 5, MAX_MINUTES = 1440, MAX_KEEP = 50;
 export class TabsConfigError extends Error {}
+
+const noScheme = (u: string) => u.trim().replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").toLowerCase();
+const KEEP_ENTRY = /^[^\s]{1,200}$/;
+function cleanKeep(x: unknown): string[] {
+  if (!Array.isArray(x)) return [];
+  const out: string[] = [];
+  for (const e of x) {
+    const v = typeof e === "string" ? noScheme(e).replace(/\/+$/, "") : "";
+    if (v && KEEP_ENTRY.test(v) && !out.includes(v)) out.push(v);
+  }
+  return out.slice(0, MAX_KEEP);
+}
+// Steht der Tab auf der Ausnahmeliste?
+export function isKept(url: string, keep: string[]): boolean {
+  const u = noScheme(url), host = u.split(/[/?#]/)[0].replace(/:\d+$/, "");
+  return keep.some(k => k.includes("/") ? u.startsWith(k) : host === k || host.endsWith("." + k) || u.split(/[/?#]/)[0] === k);
+}
 
 // Gespeicherten Stand lesen: Ungültiges fällt still auf den Standard zurück
 export function loadTabsConfig(x: any): TabsConfig {
@@ -14,14 +32,23 @@ export function loadTabsConfig(x: any): TabsConfig {
   return {
     on: typeof x?.on === "boolean" ? x.on : DEFAULT_TABS.on,
     minutes: Number.isInteger(m) && m >= MIN_MINUTES && m <= MAX_MINUTES ? m : DEFAULT_TABS.minutes,
+    keep: cleanKeep(x?.keep),
   };
 }
-// Eingabe aus den Einstellungen: streng prüfen
-export function parseTabsConfig(x: any): TabsConfig {
+// Eingabe aus den Einstellungen: streng prüfen. Ohne keep (ältere Oberfläche) bleibt die bisherige Liste.
+export function parseTabsConfig(x: any, prev: TabsConfig = DEFAULT_TABS): TabsConfig {
   if (typeof x?.on !== "boolean") throw new TabsConfigError("Schalter für ungenutzte Tabs fehlt");
   const m = Number(x?.minutes);
   if (!Number.isInteger(m) || m < MIN_MINUTES || m > MAX_MINUTES) throw new TabsConfigError("Minuten zwischen 5 und 1440 angeben");
-  return { on: x.on, minutes: m };
+  let keep = prev.keep;
+  if (x.keep !== undefined) {
+    if (!Array.isArray(x.keep) || x.keep.some((e: unknown) => typeof e !== "string")) throw new TabsConfigError("Ausnahmeliste ist ungültig");
+    const raw = x.keep.map((e: string) => e.trim()).filter(Boolean);
+    if (raw.length > MAX_KEEP) throw new TabsConfigError("Höchstens 50 Adressen auf der Ausnahmeliste");
+    if (raw.some((e: string) => !KEEP_ENTRY.test(noScheme(e)))) throw new TabsConfigError("Adressen ohne Leerzeichen angeben, eine pro Zeile");
+    keep = cleanKeep(raw);
+  }
+  return { on: x.on, minutes: m, keep };
 }
 
 export type Tab = { id: string; url: string; title: string; visible: boolean };
@@ -39,7 +66,7 @@ export class TabSweeper {
     }
     if (!cfg.on || tabs.length < 2) return [];
     const used = (id: string) => this.seen.get(id)!.used;
-    const stale = tabs.filter(t => now - used(t.id) >= cfg.minutes * 60_000).sort((a, b) => used(b.id) - used(a.id));
+    const stale = tabs.filter(t => !isKept(t.url, cfg.keep) && now - used(t.id) >= cfg.minutes * 60_000).sort((a, b) => used(b.id) - used(a.id));
     // Alle ungenutzt: der zuletzt benutzte bleibt
     if (stale.length === tabs.length) stale.shift();
     return stale.map(t => t.id);

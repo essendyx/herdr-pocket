@@ -59,7 +59,7 @@ herdr-pocket is a small [Bun](https://bun.sh) server that talks to the herdr soc
 - MCP server `herdr` for the agents themselves (Claude, Codex, Antigravity, opencode): `notify_user` sends you a push, `list_agents` shows what the other agents do; set up by the installer
 - *Settings > System status* checks herdr, the agent tools, disk space, https, sign-in, push, browser and updates and says what to fix
 - Activity log including your answers to approvals, exportable as JSON Lines
-- Settings for voice messages (any OpenAI-compatible transcription API: Groq, OpenAI, LiteLLM, ...) and for the browser integration (status of the Chrome container, DevTools port and MCP server, change the `@playwright/mcp` version, restart the container, close tabs unused for a set number of minutes: on by default after 30 minutes, the last tab always stays open)
+- Settings for voice messages (any OpenAI-compatible transcription API: Groq, OpenAI, LiteLLM, ...) and for the browser integration (status of the Chrome container, DevTools port and MCP server, change the `@playwright/mcp` version, restart the container, close tabs unused for a set number of minutes: on by default after 30 minutes, the last tab and tabs on an address exception list always stay open)
 - Cost over time under Activity > Cost: what all sessions including subagents would have cost at API list prices for 7, 30 or 90 days, per day (tap a bar for that day's projects), per project, the most expensive sessions (open, wake or resume) and per model, compared with the period before
 - Badge on the app icon with the number of agents waiting for you, home-screen shortcuts "Waiting agents" and "New agent"
 - Activity timeline, swipe-back gesture, bottom sheets you can swipe away, dark and light theme

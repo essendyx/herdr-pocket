@@ -738,6 +738,8 @@
       (b.tabs ? '<div class="row col"><div class="lbl">Ungenutzte Tabs schließen<small>Tabs, die so lange weder sichtbar waren noch Adresse oder Titel geändert haben. Der letzte Tab bleibt immer offen.</small></div>' +
         '<div class="chips"><button type="button" data-btabs-on="1" aria-pressed="' + b.tabs.on + '">An</button><button type="button" data-btabs-on="0" aria-pressed="' + !b.tabs.on + '">Aus</button></div>' +
         field("bTabsMin", "Nach Minuten (5 bis 1440)", String(b.tabs.minutes), ' inputmode="numeric"') +
+        (b.tabs.keep ? '<div class="field"><label for="bTabsKeep">Immer offen lassen</label><textarea id="bTabsKeep" rows="3" autocapitalize="off" spellcheck="false" placeholder="z. B. herdr-app.example.com">' + esc(b.tabs.keep.join("\n")) + '</textarea></div>' +
+          '<small class="muted">Eine Adresse pro Zeile. Ohne Pfad gilt sie für die ganze Domain samt Subdomains, mit Pfad für alle Adressen, die so beginnen.</small>' : "") +
         '<div class="btnrow"><button type="button" class="btn primary" data-btabs-save>Speichern</button></div></div>' : "") +
       // Je eingerichtetem Agent ein Eintrag; ältere Server liefern nur den von Claude Code
       (b.mcps || [{ kind: "claude", mcp: m }]).map((x, i) => '<div class="row"><div class="lbl">MCP-Server in ' + esc(x.kind === "opencode" ? "opencode" : KIND_CHIP[x.kind] || x.kind) + '<small>' + (x.mcp ? (x.mcp.connected ? "verbunden" : esc(x.mcp.status || "nicht verbunden")) + (x.mcp.version ? " · @playwright/mcp " + esc(x.mcp.version) : "") : "nicht eingetragen") + '</small></div>' + (i === 0 ? '<button type="button" class="btn" data-brefresh>Prüfen</button>' : "") + '</div>').join("") +
@@ -1045,7 +1047,9 @@
     if (t.hasAttribute("data-blatest")) { $("#bVer").value = integ.browser.latest; return true; }
     if (t.dataset.btabsOn !== undefined || t.hasAttribute("data-btabs-save")) {
       const on = t.dataset.btabsOn !== undefined ? t.dataset.btabsOn === "1" : integ.browser.tabs.on;
-      API.put("/api/settings/browser/tabs", { on, minutes: Number(val("bTabsMin")) }).then(r => {
+      const body = { on, minutes: Number(val("bTabsMin")) };
+      if ($("#bTabsKeep")) body.keep = $("#bTabsKeep").value.split("\n").map(x => x.trim()).filter(Boolean);
+      API.put("/api/settings/browser/tabs", body).then(r => {
         integ.browser = Object.assign({}, integ.browser, { tabs: r.tabs }); paintInteg("browserSetGroup"); toast("Gespeichert");
       }, e => toast(e.message));
       return true;
