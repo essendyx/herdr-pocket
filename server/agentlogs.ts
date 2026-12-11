@@ -233,6 +233,21 @@ export function opencodeMtime(sessionId: string, path?: string): number {
   } catch { return 0; }
 }
 
+// Nach /clear (bzw. /new) zeigt opencode nur seinen Startbildschirm, die neue Sitzung entsteht erst mit der nächsten
+// Nachricht. herdr behält so lange die alte Sitzung, die App zeigte deren Chat weiter. Erkennbar am Fenstertitel: opencode
+// setzt auf dem Startbildschirm "OpenCode", in einer Sitzung "OC | <Titel>". "OpenCode" steht auch bei einer frischen
+// Sitzung ohne eigenen Titel ("New session - …"); die gilt weiter. Nur wenn die gemeldete Sitzung schon einen Titel hat,
+// ist sie veraltet.
+export function opencodeStale(sessionId: string, title: string, path?: string): boolean {
+  if (title.trim() !== "OpenCode") return false;
+  const d = db(path); if (!d) return false;
+  try {
+    const s = d.query("select title from session where id = ?").get(sessionId) as any;
+    const t = String(s?.title || "");
+    return !!t && !/^(New|Child) session - /.test(t);
+  } catch { return false; }
+}
+
 export function readOpencode(sessionId: string, cwd = "", path?: string): SessionInfo | null {
   const d = db(path); if (!d) return null;
   try {

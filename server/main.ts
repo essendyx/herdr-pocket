@@ -18,7 +18,7 @@ import { PromptQueue } from "./queue.ts";
 import { Activity, LABEL, answerLabel, toJsonl } from "./activity.ts";
 import { readSession, transcriptPath, type SessionInfo } from "./transcript.ts";
 import { agyPath, searchAgy, refreshAgyModels, agyAccount } from "./agy.ts";
-import { readAgentLog, codexPath, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, codexUsage, codexHome, codexFreshScreen, codexProcs } from "./agentlogs.ts";
+import { readAgentLog, codexPath, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, opencodeStale, codexUsage, codexHome, codexFreshScreen, codexProcs } from "./agentlogs.ts";
 import { codexModels } from "./codexmodels.ts";
 import { catalogs, catalogOf, pick, CLAUDE_MODELS, defaultForArea, withGlobalModel, type ModelArea, type ModelDefaults } from "./models.ts";
 import { nextTip, answerTip } from "./agenttips.ts";
@@ -419,7 +419,8 @@ const poller = new Poller();
 // Claude wechselt die Sitzung auch ohne neuen Hook-Bericht (/branch, Neustart beim Wechsel der Oberfläche), herdr behält
 // dann die alte: die Sitzung des laufenden Prozesses aus ~/.claude/sessions gilt (claudesessions.ts)
 const claudeNow = (a: { id: string }) => claudePaneSession(a.id, DEFAULT_SOCKET);
-poller.sessionCheck = a => a.kind === "claude" ? (claudeNow(a) ?? a.sessionId) === a.sessionId : a.kind !== "codex" || codexSessionFits(a.sessionId!, [a.cwd, a.home]);
+// opencode nach /clear auf dem Startbildschirm: die gemeldete Sitzung ist die alte (agentlogs.ts, opencodeStale)
+poller.sessionCheck = a => a.kind === "claude" ? (claudeNow(a) ?? a.sessionId) === a.sessionId : a.kind === "opencode" ? !opencodeStale(a.sessionId!, a.title || "") : a.kind !== "codex" || codexSessionFits(a.sessionId!, [a.cwd, a.home]);
 poller.sessionFallback = (a, all) => a.kind === "claude" ? claudeNow(a) : (a.kind === "codex" && (FEATURES.kinds || []).includes("codex") ? codexSessionFallback(a, all) : null);
 // Register der Worktrees, die die App für weitere Agents angelegt hat (wtstore.ts). Nur diese räumt sie auf oder blendet sie
 // aus; immer an Ort und Stelle ändern, damit ein laufender Aufräum-Durchlauf dieselben Einträge sieht.
