@@ -102,6 +102,12 @@ function startServer() {
       if (u.pathname.endsWith("/changes")) return J({ changes: [{ f: "/home/alex/src/idlegame/a.ts", lines: ["@@ -1 +1 @@", "-a", "+b"], add: 1, del: 1 }] });
       if (u.pathname.includes("/fs/")) return fsApi(u, body);
       if (u.pathname.endsWith("/git")) return J(GIT);
+      // Zweitmeinung: Stand aus fake.ZM (Vorgabe: Claude und Codex, noch kein Lauf), Start gibt fake.ZM_START zurück
+      if (u.pathname.endsWith("/zweitmeinung")) {
+        if (req.method === "POST") return J({ job: fake.ZM_START || null });
+        if (req.method === "DELETE") return J({ ok: true });
+        return J(fake.ZM || { avail: ["claude", "codex"], preferred: "codex", job: null });
+      }
       if (u.pathname.endsWith("/git/ci")) {
         lastQuery = u.search;
         const br = u.searchParams.get("scope") === "branch", runs = (fake.CI_RUNS ?? CI_RUNS).filter((r: any) => !br || r.branch === "feat/login");

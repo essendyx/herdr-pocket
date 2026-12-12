@@ -41,6 +41,7 @@
     if (window.HerdrJobs && window.HerdrJobs.click(t)) return;
     if (window.HerdrFiles && window.HerdrFiles.click(t)) return;
     if (H.chatReportClick && H.chatReportClick(t)) return;
+    if (H.zmClick && H.zmClick(t)) return;
     if (H.statusClick && H.statusClick(t)) return;
     if (t.hasAttribute("data-pv-close")) { closePreview(); return; }
     if (t.hasAttribute("data-pv-reload")) { if ($(".pview .pvbody")) previewLogin(); else { const f = $(".pview iframe"); if (f) f.src = f.src; } return; }
@@ -198,6 +199,7 @@
           act: () => chatMarkdown(a).then(md => navigator.share({ title: chatTitle(a), text: md })).catch(e => { if (e && e.name !== "AbortError") toast("Teilen ging nicht"); }) }] : []),
         ...(isClaude(a) || a.kind === "codex" ? [{ l: "Modus, Modell, Effort", act: () => openCfg(a.id) }] : canCfg(a) ? [{ l: "Modell, Effort", act: () => openCfg(a.id) }] : []),
         ...(a.handoff ? [{ l: "Am Rechner weitermachen", act: () => handoffSheet(a) }] : []),
+        ...(H.zmOpen ? [{ l: "Zweitmeinung", act: () => H.zmOpen(a.id) }] : []),
         ...(RESUMABLE(a) && a.sessionId ? [{ g: "sess", l: "Schlafen", t: "Schlafen legen", act: () => sleepAgent(a.id) }] : []),
         ...(RESUMABLE(a) ? [{ g: "sess", l: "Neu starten", act: () => confirmSheet(kindName(a) + " neu starten?", "Beendet " + kindName(a) + " in diesem Fenster, notfalls hart, auch wenn er gerade arbeitet oder hängt." + (isClaude(a) ? " Modell, Effort und Modus bleiben." : " Modell und Effort bleiben."), [
           ...(a.sessionId ? [{ l: "Neu starten und Sitzung fortsetzen", kind: "primary", act: () => restartAgent(a.id, false) }] : []),
