@@ -56,7 +56,8 @@ test("Verlauf: Nachrichten, Befehl, Lesen, Änderung als Diff, Rückfrage, Plan,
   expect(i.feed.every((f: any) => f.t !== "tool" || f.s === "ok")).toBe(true);
   expect(i.plan).toEqual([["Schritt A", "done"], ["Schritt B", "run"]]);
   expect(i.model).toBe("gemini-4-hydrogen-high");
-  expect(i.ctx).toBeGreaterThan(1000);
+  expect(i.ctxTok).toBeGreaterThan(1000);
+  expect(i.ctx).toBe(0);
   expect(i.openTool).toBeNull();
   expect(i.last).toBeGreaterThan(0);
 });

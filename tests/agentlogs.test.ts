@@ -20,13 +20,15 @@ test("Codex: aufbereitete Einträge werden zu Chat, Werkzeugen, Diff, Antwortkn�
     ev({ type: "FileChange", status: "completed", changes: { "/w/p/a.txt": { type: "update", unified_diff: "@@ -1 +1 @@\n-hallo\n+servus\n" } } }),
     ev({ type: "FileChange", status: "failed", changes: { "/w/p/b.txt": { type: "update", unified_diff: "@@ -1 +1 @@\n-x\n+y\n" } } }),
     L({ type: "response_item", payload: { type: "function_call", name: "update_plan", arguments: L({ plan: [{ step: "Lesen", status: "completed" }, { step: "Ändern", status: "in_progress" }, { step: "Testen", status: "pending" }] }) } }),
-    L({ type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: 1234 } } } }),
+    L({ type: "event_msg", payload: { type: "token_count", info: { last_token_usage: { input_tokens: 1234, output_tokens: 16, total_tokens: 1250 }, model_context_window: 5000 } } }),
     ev({ type: "AgentMessage", content: [{ type: "Text", text: "Fertig. Weiter?\n\n```antworten\n[{\"label\":\"Ja\",\"text\":\"Ja, weiter\"},{\"label\":\"Nein\",\"text\":\"Nein\"}]\n```" }] }, "2026-12-03T10:05:00.000Z"),
   ].join("\n");
   const i = parseCodex(text);
   expect(i.model).toBe("gpt-x");
   expect(i.effort).toBe("xhigh");
-  expect(i.ctx).toBe(1234);
+  expect(i.ctxTok).toBe(1250);
+  expect(i.ctxWin).toBe(5000);
+  expect(i.ctx).toBe(25);
   expect(i.last).toBe(Date.parse("2026-12-03T10:05:00.000Z"));
   expect(i.feed.map(x => x.t)).toEqual(["user", "text", "tool", "tool", "tool", "diff", "tool", "text"]);
   expect(i.feed[2]).toEqual({ t: "tool", k: "Bash", a: "bash -lc ls -la", s: "ok" });
@@ -89,7 +91,9 @@ test("opencode: Nachrichten und Teile aus SQLite, Diff, Plan aus todo, Änderung
   d.close();
   const i = readOpencode("ses_1", "", p)!;
   expect(i.model).toBe("qwen");
-  expect(i.ctx).toBe(600);
+  // Fenstergröße für "qwen" ist unbekannt: Token ja, Prozent nicht
+  expect(i.ctxTok).toBe(600);
+  expect(i.ctx).toBe(0);
   expect(i.feed).toEqual([
     { t: "user", v: "Bitte ändern", at: 1000 },
     { t: "tool", k: "Bash", a: "ls", s: "ok" },
