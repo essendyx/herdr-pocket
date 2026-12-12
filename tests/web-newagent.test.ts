@@ -1,7 +1,7 @@
 // Web-Oberfläche: Neuer Agent, Startdialog, Worktrees, Codex und opencode. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
 import { join } from "path";
-import { boot, calls, change, fake, FakeWS, openProject, STATE, tick, useWebServer, withWt, WT_AGENT, X_AGENT } from "./helpers/web.ts";
+import { boot, calls, change, fake, FakeWS, openProject, STATE, tick, until, useWebServer, withWt, WT_AGENT, X_AGENT } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -195,17 +195,17 @@ test("Neuer Agent in eigenem Worktree: Schalter nur bei bestehendem Projekt, Bra
   expect(d.querySelector("#toast")!.textContent).toBe("Branch-Name ungültig");
   br.value = "feat/login";
   (d.querySelector("[data-start]") as any).click();
-  await tick(120);
+  // Auf Anfrage, Toast und Projektliste warten statt fester Zeit (unter Last in der CI zu kurz)
+  await until(() => calls.find(c => c.m === "POST" && c.p === "/api/agents") || null);
   expect(calls.find(c => c.m === "POST" && c.p === "/api/agents")!.body).toMatchObject({ project: "idlegame", worktree: "feat/login" });
-  expect(d.querySelector("#toast")!.textContent).toBe("Agent gestartet in idlegame-feat-login");
-  expect(calls.some(c => c.m === "GET" && c.p === "/api/projects")).toBe(true);
+  await until(() => d.querySelector("#toast")!.textContent === "Agent gestartet in idlegame-feat-login" || null);
+  await until(() => calls.some(c => c.m === "GET" && c.p === "/api/projects") || null);
   // Fehler vom Server als Toast
   (d.querySelector("[data-new]") as any).click();
   await tick(150);
   (d.getElementById("wtBranch") as any).value = "dup";
   (d.querySelector("[data-start]") as any).click();
-  await tick(120);
-  expect(d.querySelector("#toast")!.textContent).toBe("Den Ordner idlegame-dup gibt es schon");
+  await until(() => d.querySelector("#toast")!.textContent === "Den Ordner idlegame-dup gibt es schon" || null);
   await w.happyDOM.abort(); w.close();
 }, 20_000);   // viele Schritte mit Wartezeiten: die üblichen 5 s reichen auf einem ausgelasteten CI-Runner nicht
 
