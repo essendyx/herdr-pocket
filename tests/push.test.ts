@@ -113,4 +113,8 @@ test("Einzeiler-Prompt enthält Auftrag, Antwort und Fragenregel", () => {
   expect(s).toContain("Soll ich committen?");
   expect(s).toContain("Frage: ");
   expect(oneLinerPrompt("app", "", "r", "en")).toContain("Question: ");
+  // Sprache kommt aus dem Chat, die App-Sprache ist nur Rückfall
+  expect(s).toContain("Sprache: die des Chats");
+  expect(oneLinerPrompt("app", "", "r", "en")).toContain("Ist sie nicht erkennbar, schreibe auf Englisch");
+  expect(s).toContain("Ist sie nicht erkennbar, schreibe auf Deutsch");
 });

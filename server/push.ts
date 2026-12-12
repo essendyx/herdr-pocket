@@ -80,8 +80,10 @@ export function oneLinerPrompt(project: string, ask: string, reply: string, lang
   return "Ein KI-Coding-Agent im Projekt \"" + project + "\" ist gerade fertig geworden.\n" +
     (ask ? "<auftrag>\n" + cut(plainReply(ask), 1500) + "\n</auftrag>\n" : "") +
     "<antwort>\n" + cut(plainReply(reply), 4000) + "\n</antwort>\n\n" +
-    "Schreibe " + (lang === "en" ? "auf Englisch" : "auf Deutsch") + " EINE kurze Zeile (höchstens 90 Zeichen) für eine Handy-Mitteilung: was konkret gemacht wurde oder herauskam. " +
-    "Stellt der Agent eine Frage oder wartet auf eine Entscheidung, beginne mit \"" + (lang === "en" ? "Question: " : "Frage: ") + "\" und nenne die Frage knapp. " +
+    "Schreibe EINE kurze Zeile (höchstens 90 Zeichen) für eine Handy-Mitteilung: was konkret gemacht wurde oder herauskam. " +
+    "Sprache: die des Chats, also die, in der Auftrag und Antwort geschrieben sind (im Zweifel die der Antwort), nicht die Sprache dieser Anweisung. " +
+    "Ist sie nicht erkennbar, schreibe " + (lang === "en" ? "auf Englisch" : "auf Deutsch") + ". " +
+    "Stellt der Agent eine Frage oder wartet auf eine Entscheidung, beginne mit \"Frage: \" (auf Englisch \"Question: \", sonst das Wort für Frage in der Sprache des Chats) und nenne die Frage knapp. " +
     "Nur die Zeile, ohne Einleitung, ohne Anführungszeichen, ohne Markdown, ohne Gedankenstriche.";
 }
 // Antwort der KI säubern: erste Zeile, Gedankenstriche zu Komma, Anführungszeichen weg, hart gekürzt
