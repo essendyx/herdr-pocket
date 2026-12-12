@@ -329,7 +329,7 @@
       const id = state.agent, v = t.dataset.quick; if (!id || t.disabled) return;
       t.closest(".quick").querySelectorAll("button").forEach(b => { b.disabled = true; });
       t.textContent = "Sende …";
-      act(() => API.post("/api/agents/" + enc(id) + "/prompt", { text: v }), "Gesendet: " + (t.dataset.qlabel || v))
+      act(() => API.post("/api/agents/" + enc(id) + "/prompt", feeds[id] && feeds[id].turnDone ? { text: v, now: true } : { text: v }), "Gesendet: " + (t.dataset.qlabel || v))
         .then(() => { setTimeout(() => loadFeed(id), 700); })
         .catch(() => { stale(t); renderMain(); });
       return;

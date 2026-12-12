@@ -1001,6 +1001,33 @@ test("Ja/Nein-Frage am Ende der Antwort bekommt Knöpfe, die als Nachricht sende
   } finally { ag.status = was; fake.quickFeed = null; }
 });
 
+test("Antwortknöpfe auch, wenn nur noch Hintergrund-Agents laufen (Runde beendet), und sie senden sofort", async () => {
+  const ag = STATE.agents[1] as any, was = ag.status;
+  ag.status = "working";
+  const feed = [{ t: "text", v: "Soll ich den Cache leeren?", opts: [{ label: "Ja", text: "Ja, leeren." }, { label: "Nein", text: "Nein, lassen." }] }];
+  try {
+    const open = async (extra: any) => {
+      fake.quickFeed = feed; fake.quickFeedExtra = extra;
+      const w = await boot();
+      (w.document.querySelector('[data-agent="w1:p2"]') as any).click();
+      await new Promise(r => setTimeout(r, 100));
+      return w;
+    };
+    // Agent arbeitet wirklich: keine Knöpfe
+    let w = await open({});
+    expect(w.document.querySelector(".feed .quick")).toBeNull();
+    await w.happyDOM.abort(); w.close();
+    w = await open({ turnDone: true });
+    const btns = [...w.document.querySelectorAll(".feed .quick button")] as any[];
+    expect(btns.map(b => b.textContent)).toEqual(["Ja", "Nein"]);
+    calls.length = 0;
+    btns[0].click();
+    await new Promise(r => setTimeout(r, 50));
+    expect(calls.find(c => c.p.endsWith("/prompt"))!.body).toEqual({ text: "Ja, leeren.", now: true });
+    await w.happyDOM.abort(); w.close();
+  } finally { ag.status = was; fake.quickFeed = null; fake.quickFeedExtra = {}; }
+});
+
 test("Zitieren: ganze Antwort oder markierter Teil landet als Zitat im Eingabefeld", async () => {
   const long = "Erster Absatz.\n" + "x".repeat(700);
   fake.quickFeed = [{ t: "text", v: "Soll ich A oder B machen?\nZweite Zeile." }, { t: "user", v: "weiter" }, { t: "text", v: long }];
