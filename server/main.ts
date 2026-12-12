@@ -36,6 +36,8 @@ import { buildBundle, ChatReportError, dateiListe, einreichen, nochmalEinreichen
 import { matchRoute } from "./route.ts";
 import { json, fail } from "./http.ts";
 import { gitRoutes } from "./routes/git.ts";
+import { prcRoutes } from "./routes/prcomments.ts";
+import { PrComments } from "./prcomments.ts";
 import { fileRoutes } from "./routes/files.ts";
 import { previewRoutes } from "./routes/preview.ts";
 import { setupRoutes } from "./routes/setup.ts";
@@ -653,6 +655,7 @@ const shares = new Map<string, { at: number; title: string; text: string; url: s
 // Startauftrag, den ein blockierendes Terminal (z. B. Ordner-Vertrauen) aufhält: geht raus, sobald der Agent frei ist
 actions.onPending = (pane, text, cwd) => { queue.push(pane, text, undefined, cwd || homeOf(agentOf(pane))); scheduleState(); };
 const queue = new PromptQueue(join(STATE_DIR, "queue.json"));
+const prc = new PrComments(join(STATE_DIR, "prcomments.json"), exec);
 // Dieselbe Nachricht an denselben Agent kurz hintereinander nur einmal (server/doppelt.ts)
 const doppelt = new Doppelsperre();
 // Agents, an die gerade eine Nachricht aus der Warteschlange geht (Statuswechsel und Wiederholung teilen sich das)
@@ -797,7 +800,7 @@ async function stateJson() {
     const welcome = !i && a.kind === "claude" ? await welcomeOf(a.id) : null;
     const cmode = a.kind === "codex" ? await codexModeOf(a.id) : null;
     const usage = tp ? await sessionUsage(tp, tp.replace(/\.jsonl$/, "") + "/subagents").catch(() => null) : null;
-    return { ...a, title: plainTitle(a.title), welcome, usage, pinned: isPinned(pins, a), pinOrder: pinIndex(pins, a), muted: isPinned(mutes, a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: cfgOf(a.sessionId, i, "effort") ?? i?.effort ?? welcome?.effort ?? null, mode: a.kind === "codex" ? cmode : i?.mode ?? null, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
+    return { ...a, title: plainTitle(a.title), welcome, usage, pinned: isPinned(pins, a), pinOrder: pinIndex(pins, a), muted: isPinned(mutes, a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: cfgOf(a.sessionId, i, "effort") ?? i?.effort ?? welcome?.effort ?? null, mode: a.kind === "codex" ? cmode : i?.mode ?? null, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
   }));
   // Schläfer im Worktree wie laufende Agents dem Hauptprojekt zuordnen; blockierte Worktrees zeigt die App mit Grund
   const sleepers = sleeping.map(x => { const e = ownerOf(wts, canon(x.cwd)); return { ...x, pinned: pins.includes(x.sessionId), pinOrder: pins.indexOf(x.sessionId), ...(e ? { proj: e.main, project: basename(e.main), branch: e.branch } : {}) }; });
@@ -1178,6 +1181,24 @@ const zm = new SecondOpinions({ exec, stateDir: STATE_DIR, lang: L, gh: () => !!
   } });
 const zmApi = zweitmeinungRoutes({ zm, agentOf, homeOf, dirOf: async a => (await agentWorkDir(a).catch(() => undefined)) || homeOf(a)!,
   avail: () => (FEATURES.kinds || []).filter(k => ZM_KINDS.includes(k) && !!whichTool(k)) });
+// Kommentare zum offenen PR (server/prcomments.ts): beim Öffnen des Chats und im Hintergrund für alle Agents
+const prDir = async (a: Agent) => (await agentWorkDir(a).catch(() => undefined)) || homeOf(a) || a.cwd;
+const prcApi = prcRoutes({ agentOf, prc, features: () => FEATURES, dirOf: prDir, changed: () => scheduleState() });
+let prcBusy = false;
+async function prcTick() {
+  if (!FEATURES.gh || prcBusy) return;
+  prcBusy = true;
+  let changed = false;
+  try {
+    for (const a of poller.snapshot.agents.slice(0, 40)) {
+      const before = prc.count(a);
+      await prc.load(await prDir(a), { agent: { id: a.id, home: homeOf(a) || a.cwd } }).catch(() => null);
+      if (prc.count(a) !== before) changed = true;
+    }
+  } finally { prcBusy = false; }
+  if (changed) scheduleState();
+}
+setTimeout(() => { void prcTick(); setInterval(() => void prcTick(), 60_000); }, 45_000);
 const filesApi = fileRoutes({ agentOf, exec, activity });
 const previewApi = previewRoutes({ previewOrigin: PREVIEW_ORIGIN, origin: ORIGIN, gate: PV_GATE });
 // Gespräch über alle Agents: Stand jedes Agents (wartende mit ihrer offenen Frage) und die Zusammenfassung seit "Gelesen"
@@ -2082,6 +2103,7 @@ async function route(req: Request, url: URL): Promise<Response> {
   }
   { const res = await gitApi(req, url); if (res) return res; }
   { const res = await zmApi(req, url); if (res) return res; }
+  { const res = await prcApi(req, url); if (res) return res; }
   { const res = await filesApi(req, url); if (res) return res; }
   { const res = await previewApi(req, url); if (res) return res; }
   // Zusammenfassung über alle Agents

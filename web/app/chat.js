@@ -332,13 +332,15 @@
     if (F.tip) h.push(tipHTML(F.tip));
     if (F.dropped && a.status !== "working") h.push(dropHTML(F.dropped));
     if (a.budget && a.budget.hit && H.budgetCard) h.push(H.budgetCard(a));
+    // Neue Kommentare zum PR (prkommentare.js)
+    const prc = H.prcCardHTML ? H.prcCardHTML(a) : ""; if (prc) h.push(prc);
     h.push((a.queue || []).map(q => '<div class="queued"><div data-noi18n>' + esc(q.text) + '</div><small>' + (q.at ? esc(T("Wird um {zeit} gesendet", { zeit: whenShort(q.at) })) : esc(T("Wird nach diesem Zug gesendet"))) + '<button type="button" data-qnow="' + esc(q.id) + '">Jetzt senden</button><button type="button" data-qdel="' + esc(q.id) + '">Verwerfen</button></small></div>').join(""));
     return h;
   }
   function changesHTML(a) {
     const d = H.changes[a.id];
     const dm = diffMode();
-    let h = '<div class="changes' + (dm === "split" ? " wide" : "") + '"><div class="segw dmode"><button type="button" data-diffmode="split" aria-pressed="' + (dm === "split") + '">Nebeneinander</button><button type="button" data-diffmode="unified" aria-pressed="' + (dm === "unified") + '">Untereinander</button></div>' + (H.zmHTML ? H.zmHTML(a) : "") + reviewBarHTML(a) + gitHTML(a) + '<div class="gsec">In dieser Sitzung</div>';
+    let h = '<div class="changes' + (dm === "split" ? " wide" : "") + '"><div class="segw dmode"><button type="button" data-diffmode="split" aria-pressed="' + (dm === "split") + '">Nebeneinander</button><button type="button" data-diffmode="unified" aria-pressed="' + (dm === "unified") + '">Untereinander</button></div>' + (H.zmHTML ? H.zmHTML(a) : "") + reviewBarHTML(a) + (H.prcCardHTML ? H.prcCardHTML(a) : "") + gitHTML(a) + '<div class="gsec">In dieser Sitzung</div>';
     if (!d) return h + '<div class="loading">Lade …</div></div>';
     if (!d.length) return h + '<div class="empty">Seit Beginn der Sitzung hat dieser Agent keine Dateien geändert.</div></div>';
     const add = d.reduce((n, x) => n + x.add, 0), del = d.reduce((n, x) => n + x.del, 0);

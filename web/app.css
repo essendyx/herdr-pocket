@@ -1301,6 +1301,24 @@ body.loginpage { overflow: auto; min-height: 100dvh; display: grid; place-items:
 .cic { width: 18px; height: 18px; flex: none; border-radius: 50%; display: grid; place-items: center; font-size: 11px; font-weight: 900; color: var(--bg); margin-top: 1px; box-sizing: border-box; }
 .cic.ok { background: var(--done); } .cic.bad { background: #e5534b; } .cic.skip { background: var(--line); color: var(--muted); }
 .cfg.cirun { gap: 6px; color: var(--blocked); } .cfg.cirun .cic { width: 12px; height: 12px; margin: 0; border-width: 2px; }
+.cfg.cifail { gap: 6px; color: #e5534b; } .cfg.cifail .cic { width: 14px; height: 14px; font-size: 9px; margin: 0; }
+.cfg.cifix { color: #e5534b; font-weight: 600; }
+.cifixbar { display: flex; gap: 10px; align-items: center; background: var(--surface); border: 1px solid #e5534b; border-radius: 12px; padding: 10px; margin-bottom: 10px; }
+.cifixbar .btn { flex: none; }
+/* Kommentare zum PR (prkommentare.js): im Chat und im Tab Änderungen */
+.prccard { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin: 10px 0; }
+.prchead { display: flex; gap: 8px; align-items: baseline; margin-bottom: 6px; } .prchead b { flex: 1; min-width: 0; font-size: 14px; }
+.prchead .prn { color: var(--muted); font-weight: 600; font-size: 13px; }
+.prclink { font-size: 12.5px; white-space: nowrap; }
+.prc { display: flex; gap: 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+.prcsel { padding-top: 2px; } .prcm { flex: 1; min-width: 0; }
+.prcwho { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font-size: 13px; }
+.prcwho small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; } .prcwho code { font-size: 11.5px; }
+.prcbot { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; }
+.prcbody { max-height: 14em; overflow: auto; font-size: 14px; margin-top: 3px; }
+.prcbtns { margin-top: 8px; flex-wrap: wrap; }
+.prcbots { display: flex; gap: 6px; align-items: center; color: var(--muted); font-size: 12.5px; margin-top: 8px; }
+.card .bmark.prcmark { color: var(--blocked); background: var(--blocked-soft, var(--surface)); }
 .cic.run { border: 2.5px solid var(--blocked); border-right-color: transparent; animation: cispin 1s linear infinite; }
 @keyframes cispin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .cic.run { animation: none; } }

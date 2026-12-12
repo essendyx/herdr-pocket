@@ -40,6 +40,7 @@ Zeichen: ✓ geht, ◐ teilweise, ✗ geht nicht, n/a ergibt keinen Sinn.
 | Fehler melden, Idee vorschlagen | ✓ | ✓ | ✓ | über den Einreichungsdienst (`HERDR_APP_INBOX_URL`, Art `meldung` bzw. `idee`) an ein privates Repo, mit Prüfung (Turnstile), zurück kommt nur eine Nummer |
 | Git-Tab, Vorschau, Anhänge, Push, Telegram, Sprache | ✓ | ✓ | ✓ | unabhängig vom Agent |
 | Tab CI (GitHub Actions) | ✓ | ✓ | ✓ | alle Läufe des Repositorys oder nur des Branches, Filter fehlgeschlagen und läuft, Lauf mit Jobs und Fehlerzeilen, fehlgeschlagene neu starten; braucht die GitHub-Verbindung |
+| CI rot: Agent reparieren lassen, PR-Kommentare in den Chat | ✓ | ✓ | ✓ | Text geht über das Eingabefeld bzw. `/prompt` (Warteschlange, wenn der Agent arbeitet), also für jeden Agent gleich; braucht die GitHub-Verbindung |
 
 **Stand nach Stufe 1 und 2 (Chat):** Chat, Antwortknöpfe, Zitieren, Vorlesen, Browser und Tipps gehen mit allen vier Agents. Seit Stufe 2 auch Freigaben, Neustart, Schlafen, Suche und Slash-Befehle. Seit Stufe 3 laufen Gespräch, Optimierer, Zusammenfassung und Aufträge über eine wählbare Hintergrund-KI (Einstellungen, Hintergrund-KI). Nur noch an Claude gebunden: die vier Claude-Modi und die Kostenübersicht; Codex kennt nur Standard und Plan.
 

@@ -305,7 +305,7 @@ export type CiLog = { lines: { step: string; text: string; hit: boolean }[]; tot
 const ID = /^\d{1,20}$/;
 const ANSI = /\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07/g;
 
-async function ghIn(exec: Exec, cwd: string, args: string[], timeoutMs = 20_000) {
+export async function ghIn(exec: Exec, cwd: string, args: string[], timeoutMs = 20_000) {
   const top = await exec(["git", "-C", cwd, ...SAFE, "rev-parse", "--show-toplevel"], { timeoutMs: 5000 });
   if (top.code !== 0) throw new GitError(404, "Kein Git-Repository");
   const root = top.out.trim();
