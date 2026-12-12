@@ -289,3 +289,22 @@ test("Verlauf: Arbeitsordner ist der letzte cwd aus Nachrichten (z. B. nach dem 
   expect(parseTranscript(t).workDir).toBe("/p/.claude/worktrees/x");
   expect(parseTranscript("").workDir).toBe("");
 });
+
+test("Runde beendet trotz laufender Hintergrund-Agents: turnDone bis zur nächsten Nachricht", () => {
+  const L = (o: any) => JSON.stringify(o);
+  const base = [
+    L({ type: "user", timestamp: "2026-12-12T11:40:00Z", message: { role: "user", content: "Los" } }),
+    L({ type: "assistant", timestamp: "2026-12-12T11:50:07Z", message: { content: [{ type: "text", text: "Soll ich?\n\n```antworten\n[{\"label\": \"Ja\", \"text\": \"Ja, mach.\"}, {\"label\": \"Nein\", \"text\": \"Nein, lass.\"}]\n```" }] } }),
+  ];
+  expect(parseTranscript(base.join("\n")).turnDone).toBe(false);
+  const done = [...base, L({ type: "system", subtype: "turn_duration", timestamp: "2026-12-12T11:50:07Z" }), L({ type: "system", subtype: "informational", timestamp: "2026-12-12T11:50:08Z" })];
+  const i = parseTranscript(done.join("\n"));
+  expect(i.turnDone).toBe(true);
+  expect((i.feed[i.feed.length - 1] as any).opts.length).toBe(2);
+  // Ein Hintergrund-Agent meldet sich zurück: Claude arbeitet wieder
+  const again = [...done, L({ type: "user", timestamp: "2026-12-12T11:55:00Z", message: { role: "user", content: "<task-notification>\n<status>completed</status>\n</task-notification>" } })];
+  expect(parseTranscript(again.join("\n")).turnDone).toBe(false);
+  // Zeilen eines Subagents (Sidechain) ändern nichts
+  const side = [...done, L({ type: "assistant", isSidechain: true, timestamp: "2026-12-12T11:51:00Z", message: { content: [{ type: "text", text: "x" }] } })];
+  expect(parseTranscript(side.join("\n")).turnDone).toBe(true);
+});

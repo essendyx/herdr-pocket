@@ -15,7 +15,7 @@ export type Answer = { label: string; text: string };
 // Zeit einer Nachricht für den Chat (ms seit 1970); ohne lesbare Zeit kein Feld
 export const stamp = (ts: unknown): { at?: number } => { const at = typeof ts === "number" ? ts : Date.parse(String(ts || "")); return at > 0 ? { at } : {}; };
 export type PlanStep = [string, "done" | "run" | "todo"];
-export type SessionInfo = { last: number; pending: string[]; feed: FeedItem[]; plan: PlanStep[]; subs: number; ctx: number; model: string | null; effort: string | null; cfgAt: number; mode: string | null; changes: FeedItem[]; browserAt: number; openTool: string | null; dropped: { id: string; at: number; reason: string } | null; workDir: string };
+export type SessionInfo = { last: number; pending: string[]; feed: FeedItem[]; plan: PlanStep[]; subs: number; ctx: number; model: string | null; effort: string | null; cfgAt: number; mode: string | null; changes: FeedItem[]; browserAt: number; openTool: string | null; dropped: { id: string; at: number; reason: string } | null; workDir: string; turnDone?: boolean };
 
 const MAX_DIFF_LINES = 300;
 
@@ -121,6 +121,9 @@ export function parseTranscript(text: string): SessionInfo {
   let dropped: SessionInfo["dropped"] = null;
   // Ordner, in dem der Agent zuletzt gearbeitet hat (Claude schreibt ihn in jede Zeile, z. B. nach dem Wechsel in einen Worktree)
   let workDir = "";
+  // Runde beendet (Claude schreibt turn_duration). Laufen danach noch Hintergrund-Agents, meldet das Terminal weiter
+  // "arbeitet", obwohl Claude schon auf dich wartet (z. B. mit Antwortknöpfen)
+  let turnDone = false;
 
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
@@ -164,6 +167,8 @@ export function parseTranscript(text: string): SessionInfo {
       dropped = { id: String(o.uuid || o.timestamp), at: Date.parse(o.timestamp) || 0, reason: String(o.promptSubmitEnding.ending.reason || "") };
       continue;
     }
+    if (o.type === "system" && !o.isSidechain && o.subtype === "turn_duration") { turnDone = true; continue; }
+    if (!o.isSidechain && (o.type === "assistant" || (o.type === "user" && !o.isMeta))) turnDone = false;
     if (o.type === "permission-mode") { mode = o.permissionMode ?? mode; continue; }
     if (o.type === "system" && o.subtype === "compact_boundary") { compactTrigger = String(o.compactMetadata?.trigger || ""); continue; }
     if (o.type === "user" && o.isCompactSummary) {
@@ -276,7 +281,7 @@ export function parseTranscript(text: string): SessionInfo {
   // Letztes Werkzeug noch ohne Ergebnis (z. B. eine offene Frage): herdr erkennt hochgescrollte Fragen nicht als "wartet"
   const lastTool = [...feed].reverse().find(x => x.t === "tool") as Extract<FeedItem, { t: "tool" }> | undefined;
   const openTool = lastTool && lastTool.s === "run" ? lastTool.k : null;
-  return { last, pending, feed, plan, subs: openAgents.size, ctx, model, effort, cfgAt, mode, changes: feed.filter(x => x.t === "diff"), browserAt, openTool, dropped, workDir };
+  return { last, pending, feed, plan, subs: openAgents.size, ctx, model, effort, cfgAt, mode, changes: feed.filter(x => x.t === "diff"), browserAt, openTool, dropped, workDir, turnDone };
 }
 
 // Große Verläufe nur ab dem Ende lesen (ab einer Zeilengrenze), damit der Server nicht blockiert

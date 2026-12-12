@@ -1247,6 +1247,8 @@ async function route(req: Request, url: URL): Promise<Response> {
       panel,
       // Statuszeile beim Arbeiten (Dauer, Tokens), damit man sieht, dass wirklich noch etwas passiert
       spinner: a.status === "working" ? parseSpinner(visible) : null,
+      // Runde zu Ende, aber Hintergrund-Agents laufen noch: Claude wartet trotzdem auf dich (Antwortknöpfe zeigen, sofort senden)
+      turnDone: a.status === "working" && !!i?.turnDone,
       // Eingereiht, aber von Claude noch nicht aufgenommen; nach Ende der Runde ist die Liste ohnehin leer
       pending: a.status === "working" || a.status === "blocked" ? i?.pending ?? [] : [],
       // Von einem Plugin-Hook verworfene Nachricht (cache-tax bei kaltem Cache): im Chat bestätigen oder verwerfen

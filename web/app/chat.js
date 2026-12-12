@@ -320,7 +320,7 @@
     flush(a.status === "working" && F.feed.length && (F.feed[F.feed.length - 1].t === "tool" || F.feed[F.feed.length - 1].t === "diff"));
     if (a.status === "working") h.push(thinkingHTML(a, F) + (H.watchChat ? H.watchChat(a) : ""));
     const lastIt = F.feed[F.feed.length - 1];
-    if (lastIt && lastIt.t === "text" && a.status !== "working" && a.status !== "blocked" && !(F.pending || []).length && !(a.queue || []).length) {
+    if (lastIt && lastIt.t === "text" && (a.status !== "working" || F.turnDone) && a.status !== "blocked" && !(F.pending || []).length && !(a.queue || []).length) {
       if (lastIt.opts && lastIt.opts.length) h.push(quickHTML(lastIt.opts));
       else { const q = quickQuestion(lastIt.v); if (q) h.push(quickHTML(yesNo(q))); }
     }
