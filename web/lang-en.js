@@ -2061,5 +2061,6 @@ window.I18N_EN = {
 "Laut": "Unmute",
 "Stumm": "Mute",
 "Schlafen": "Sleep",
-"Name": "Name"
+"Name": "Name",
+"„{name}“ nicht mehr angeheftet": "“{name}” unpinned"
 };

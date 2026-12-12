@@ -220,6 +220,31 @@ test("Nadel auf der Karte heftet an und ab, ohne den Chat zu öffnen; bei Schlaf
   await w.happyDOM.abort(); w.close();
 });
 
+test("Nadel: Lösen zeigt Rückgängig, Rückgängig heftet wieder an; Anheften zeigt nichts", async () => {
+  const w = await boot();
+  const d = w.document;
+  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map((a: any) => a.id === "w1:p2" ? { ...a, pinned: true } : a) } });
+  await new Promise(r => setTimeout(r, 20));
+  calls.length = 0;
+  (d.querySelector('[data-pin-agent="w1:p2"]') as any).click();
+  await new Promise(r => setTimeout(r, 50));
+  expect(calls.find(c => c.p === "/api/agents/w1:p2/pin")?.body).toEqual({ pinned: false });
+  expect((d.getElementById("undo") as any).hidden).toBe(false);
+  expect(d.getElementById("undoText")!.textContent).toContain("nicht mehr angeheftet");
+  calls.length = 0;
+  (d.getElementById("undoBtn") as any).click();
+  await new Promise(r => setTimeout(r, 50));
+  expect(calls.find(c => c.p === "/api/agents/w1:p2/pin")?.body).toEqual({ pinned: true });
+  expect((d.getElementById("undo") as any).hidden).toBe(true);
+  // Anheften braucht kein Rückgängig
+  FakeWS.last!.push({ type: "state", data: STATE });
+  await new Promise(r => setTimeout(r, 20));
+  (d.querySelector('[data-pin-agent="w1:p1"]') as any).click();
+  await new Promise(r => setTimeout(r, 20));
+  expect((d.getElementById("undo") as any).hidden).toBe(true);
+  await w.happyDOM.abort(); w.close();
+});
+
 test("Schlafende: Entfernen fragt nach und schickt DELETE, ohne aufzuwecken", async () => {
   const w = await boot();
   const d = w.document;
