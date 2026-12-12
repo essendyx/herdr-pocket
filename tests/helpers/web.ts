@@ -116,6 +116,10 @@ function startServer() {
       }
       if (u.pathname.endsWith("/git/ci/7/rerun")) return J({ ok: true });
       if (u.pathname.endsWith("/git/ci/7")) return J({ run: { ...CI_RUNS[0], ...(fake.CI_RUN || {}) }, jobs: [{ id: 70, name: "Tests", state: "fail", url: "https://github.com/a/b/actions/runs/7/job/70", failedStep: "bun test", dur: 60_000 }, { id: 71, name: "Lint", state: "ok", url: "", failedStep: null, dur: 5_000 }] });
+      // Kommentare zum PR (prkommentare.js): fake.PRC ist die Antwort, erledigt nimmt die IDs heraus
+      if (u.pathname.endsWith("/git/prcomments")) return J(fake.PRC ?? { pr: null, comments: [], bots: 0, hideBots: false });
+      if (u.pathname.endsWith("/git/prcomments/done")) { fake.PRC = { ...fake.PRC, comments: fake.PRC.comments.filter((c: any) => !body.ids.includes(c.id)) }; return J({ ok: true, ...fake.PRC }); }
+      if (u.pathname === "/api/prcomments/settings") return J({ hideBots: body.hideBots });
       if (u.pathname.endsWith("/git/ci/7/log")) { lastQuery = u.search; return J({ lines: [{ step: "bun test", text: "error: expected 1, got 2", hit: true }], total: 50 }); }
       if (u.pathname.endsWith("/git/discard")) return body.path === "neu.md" ? Response.json({ error: "Konflikte bitte den Agent lösen lassen" }, { status: 409 }) : J({ ok: true });
       if (u.pathname.endsWith("/git/commit")) return body.message === "fail" ? Response.json({ error: "Nichts zu committen" }, { status: 409 }) : J({ ok: true, subject: body.message });

@@ -197,7 +197,7 @@
           '<button type="button" class="iconbtn" data-agent-menu title="Mehr"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>' +
         '</div>';
     const segHTML = '<div class="gutter" style="padding-block:8px 0;background:var(--bg)"><div class="segw segv"><button type="button" data-view="chat" aria-pressed="' + (state.view === "chat") + '">Chat</button><button type="button" data-view="changes" aria-pressed="' + (state.view === "changes") + '">Änderungen</button><button type="button" data-view="files" class="' + (window.HerdrFiles && HerdrFiles.dirty(a.id) ? "dirty" : "") + '" aria-pressed="' + (state.view === "files") + '">Dateien</button>' + (H.ciTab() ? '<button type="button" data-view="ci" aria-pressed="' + (state.view === "ci") + '">CI' + (H.ciBadge(a) ? '<span class="cibdg" aria-label="' + esc(T("{n} fehlgeschlagen", { n: H.ciBadge(a) })) + '">● ' + H.ciBadge(a) + '</span>' : "") + '</button>' : "") + '<button type="button" data-view="term" aria-pressed="' + (state.view === "term") + '">Terminal</button></div></div>';
-    if (H.ciTab()) H.ciPrefetch(a);
+    if (H.ciTab()) { H.ciPrefetch(a); if (state.view === "chat" || state.view === "changes") H.prcPrefetch(a); }
     // CI: eigener Bereich ohne Eingabefeld, bleibt beim Neuzeichnen stehen (Scrollen); ci.js füllt ihn
     if (state.view === "ci" && H.ciTab()) {
       keepFiles(m, headHTML + segHTML + '<div class="cipane scroll gutter" id="cipane" data-key="' + esc(a.id) + '"></div>', a.id, "cipane");

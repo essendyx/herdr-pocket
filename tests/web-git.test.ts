@@ -315,7 +315,7 @@ test("Tab CI: alle Läufe mit Status, Filter, Lauf mit Jobs und Fehlerzeilen, an
     await tick(80);
     expect(d.querySelector(".cipane")).not.toBeNull();
     expect(d.querySelectorAll(".cipane [data-ci-run]").length).toBe(3);
-    expect(d.querySelectorAll(".cipane .cic.bad").length).toBe(1);
+    expect(d.querySelectorAll(".cipane #cires .cic.bad").length).toBe(1);
     expect(d.querySelectorAll(".cipane .cic.run").length).toBe(1);
     expect(d.querySelector('[data-ci-run="9"]')!.textContent).toContain("fremd");
     const shown = () => [...d.querySelectorAll(".cipane [data-ci-run]")].map((x: any) => x.dataset.ciRun).sort().join();
