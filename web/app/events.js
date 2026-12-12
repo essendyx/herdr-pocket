@@ -43,6 +43,7 @@
     if (H.chatReportClick && H.chatReportClick(t)) return;
     if (H.zmClick && H.zmClick(t)) return;
     if (H.statusClick && H.statusClick(t)) return;
+    if (H.watchClick && H.watchClick(t)) return;
     if (t.hasAttribute("data-pv-close")) { closePreview(); return; }
     if (t.hasAttribute("data-pv-reload")) { if ($(".pview .pvbody")) previewLogin(); else { const f = $(".pview iframe"); if (f) f.src = f.src; } return; }
     if (t.hasAttribute("data-pv-signin")) { previewSignin(); return; }
@@ -198,6 +199,8 @@
         ...(navigator.share ? [{ g: "tiles", l: "Teilen", t: "Verlauf als Markdown teilen", ic: ic('<path d="M4 12v8h16v-8M12 3v13M7 8l5-5 5 5"/>'),
           act: () => chatMarkdown(a).then(md => navigator.share({ title: chatTitle(a), text: md })).catch(e => { if (e && e.name !== "AbortError") toast("Teilen ging nicht"); }) }] : []),
         ...(isClaude(a) || a.kind === "codex" ? [{ l: "Modus, Modell, Effort", act: () => openCfg(a.id) }] : canCfg(a) ? [{ l: "Modell, Effort", act: () => openCfg(a.id) }] : []),
+        // Budget: Zeit für alle Agents, Kosten nur bei Claude (waechter.js)
+        ...(H.budgetSheet ? [{ l: a.budget ? "Budget ändern" : "Budget setzen", act: () => H.budgetSheet(a.id) }] : []),
         ...(a.handoff ? [{ l: "Am Rechner weitermachen", act: () => handoffSheet(a) }] : []),
         ...(H.zmOpen ? [{ l: "Zweitmeinung", act: () => H.zmOpen(a.id) }] : []),
         ...(RESUMABLE(a) && a.sessionId ? [{ g: "sess", l: "Schlafen", t: "Schlafen legen", act: () => sleepAgent(a.id) }] : []),

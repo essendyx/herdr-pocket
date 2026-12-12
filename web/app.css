@@ -747,6 +747,14 @@ input, textarea, select { font-size: 16px !important; }
 .bframe .btouch { position: absolute; inset: 0; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .card .bmark { grid-column: 2 / 4; justify-self: start; display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--working); background: var(--working-soft); border-radius: 999px; padding: 2px 9px 2px 7px; margin-top: 4px; }
 .bmark svg, .btool .k svg, .blivebtn svg { width: 14px; height: 14px; flex: none; }
+/* Hänger-Wächter und Budget (waechter.js) */
+.card .bchip { color: var(--muted); background: var(--surface); border: 1px solid var(--line); padding: 2px 9px; }
+.bchip.hit { color: #d14343; border-color: color-mix(in srgb, #d14343 45%, var(--line)); }
+.dhead .bchip { flex: none; font-size: 12px; font-weight: 600; border: 1px solid var(--line); background: var(--surface); color: var(--muted); border-radius: 999px; padding: 4px 10px; white-space: nowrap; }
+.card .stallmark { grid-column: 2 / 4; position: relative; z-index: 2; pointer-events: none; display: flex; align-items: center; gap: 8px; margin-top: 4px; font-size: 12px; color: var(--muted); }
+.card .stallmark .btn { pointer-events: auto; padding: 2px 10px; font-size: 12px; }
+.stallhint { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 8px; font-size: 13px; color: var(--muted); }
+.stallhint .btn { padding: 4px 12px; font-size: 13px; }
 .btool .k { display: inline-flex; align-items: center; gap: 6px; color: var(--working); }
 .btool .blive { flex: none; font-size: 12px; font-weight: 600; color: var(--accent); border: 1px solid var(--line); border-radius: 999px; padding: 2px 9px; }
 .thinking .blivebtn { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 5px 12px; color: var(--working); }
