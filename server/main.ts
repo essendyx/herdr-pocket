@@ -81,6 +81,7 @@ import { isLongRequest, IDLE_TIMEOUT } from "./longreq.ts";
 import { CostIndex } from "./costs.ts";
 import { readTail } from "./transcript.ts";
 import { clearRename } from "./clearname.ts";
+import { SecondOpinions, zweitmeinungRoutes, reviewerName, ZM_KINDS } from "./zweitmeinung.ts";
 import { readFile } from "fs/promises";
 import type { Agent, Status } from "./model.ts";
 import { lookForQuestion, homeOf } from "./model.ts";
@@ -1151,13 +1152,27 @@ const agentOf = (pane: string) => poller.snapshot.agents.find(a => a.id === pane
 // Routen nach Bereichen (server/routes/)
 // Git und CI im Ordner, in dem der Agent gerade arbeitet (laut Verlauf, z. B. sein Worktree), aber nur innerhalb seines
 // Startordners und nur, wenn es ihn noch gibt; sonst der Startordner
-const gitApi = gitRoutes({ agentOf, exec, activity, features: () => FEATURES, workDir: async a => {
+const agentWorkDir = async (a: Agent): Promise<string | undefined> => {
   const w = (await session(a))?.workDir, h = homeOf(a);
   if (!w || !h || w === h || !existsSync(w)) return undefined;
   // Echte Pfade vergleichen: ".." oder Symlinks führen nicht aus dem Startordner heraus
   const rw = realpathSync(w), rh = realpathSync(h);
   return rw.startsWith(rh.replace(/\/$/, "") + "/") ? rw : undefined;
-}, pushed: async a => pushedBranches((await session(a))?.feed ?? []) });
+};
+const gitApi = gitRoutes({ agentOf, exec, activity, features: () => FEATURES, workDir: agentWorkDir, pushed: async a => pushedBranches((await session(a))?.feed ?? []) });
+// Zweitmeinung (zweitmeinung.ts): ein anderer Agent prüft headless und nur lesend die Änderungen, im selben Ordner wie Git
+const zm = new SecondOpinions({ exec, stateDir: STATE_DIR, lang: L, gh: () => !!FEATURES.gh,
+  run: (cmd, o) => runCmd(cmd, { cwd: o.cwd, env: { ...TOOL_ENV, ...(o.env || {}) }, timeoutMs: o.timeoutMs, signal: o.signal }),
+  modelOf: kind => { const cat = catalogOf(modelCatalogs(), kind); const r = cat ? pick(withGlobalModel(cat, areaDefault("job", { engine: cat.engine })), {}, false) : {}; return typeof r === "string" ? {} : r; },
+  // Fertig und der Chat ist auf keinem Gerät offen: Push (nicht für stumme Agents, nicht in der Ruhezeit)
+  onDone: j => {
+    const a = agentOf(j.pane); if (!a || zm.watched(j.pane) || isPinned(mutes, a)) return;
+    const h = new Date().getHours(); if (settings.quiet && (h >= 22 || h < 7)) return;
+    const body = j.state === "error" ? tr("Fehlgeschlagen", L()) + ": " + tr(j.error || "", L()) : tr(j.items.length === 1 ? "{n} Hinweis von {agent}" : "{n} Hinweise von {agent}", L()).replace("{n}", String(j.items.length)).replace("{agent}", reviewerName(j.reviewer));
+    pushHub.notifyAll({ title: tr("Zweitmeinung fertig", L()) + ": " + a.project, body: body.slice(0, 180), pane: a.id }).catch(e => console.error("Push:", e));
+  } });
+const zmApi = zweitmeinungRoutes({ zm, agentOf, homeOf, dirOf: async a => (await agentWorkDir(a).catch(() => undefined)) || homeOf(a)!,
+  avail: () => (FEATURES.kinds || []).filter(k => ZM_KINDS.includes(k) && !!whichTool(k)) });
 const filesApi = fileRoutes({ agentOf, exec, activity });
 const previewApi = previewRoutes({ previewOrigin: PREVIEW_ORIGIN, origin: ORIGIN, gate: PV_GATE });
 const setupApi = setupRoutes({ stateDir: STATE_DIR, setupView, browserView, power, accounts, accountChanged: toolAccountChanged });
@@ -2030,6 +2045,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     return json({ pane, worktree });
   }
   { const res = await gitApi(req, url); if (res) return res; }
+  { const res = await zmApi(req, url); if (res) return res; }
   { const res = await filesApi(req, url); if (res) return res; }
   { const res = await previewApi(req, url); if (res) return res; }
   // Zusammenfassung über alle Agents

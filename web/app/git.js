@@ -49,12 +49,16 @@
     const list = reviewOf(a.id);
     if (!list.length) return "";
     return '<div class="rvbar"><div class="rvhint">' + esc(PL(list.length, "{n} Kommentar zu Zeilen", "{n} Kommentare zu Zeilen")) + '</div>' +
+      (H.zmListHTML ? H.zmListHTML(a, list) : "") +
       '<div class="btnrow"><button type="button" class="btn primary" data-rv-send>' + esc(T("Review senden ({n})", { n: list.length })) + '</button><button type="button" class="btn ghost" data-rv-clear>Alle verwerfen</button></div></div>';
   }
   // Nachricht an den Agent: je Kommentar Ort, die Diff-Zeile als Zitat und der Kommentar
   function reviewText(list) {
     const loc = c => !c.n ? c.f : c.k === "-" ? T("{datei}, entfernte Zeile {zeile} (alter Stand)", { datei: c.f, zeile: String(c.n) }) : c.f + ":" + c.n;
-    return T("Review deiner Änderungen:") + "\n\n" + list.map(c => loc(c) + "\n> " + (c.k === " " ? "" : c.k) + c.line + "\n" + c.text).join("\n\n") + "\n\n" + T("Bitte arbeite die Punkte ab.");
+    // Kommentare aus der Zweitmeinung (zweitmeinung.js): mit Prüfer und Schwere, die Gesamteinschätzung ohne Ort
+    const who = c => c.by && H.zmTag ? "[" + T("Zweitmeinung") + " " + H.zmTag(c) + "] " : "";
+    const head = c => !c.f && c.by ? T("Gesamteinschätzung") : loc(c);
+    return T("Review deiner Änderungen:") + "\n\n" + list.map(c => head(c) + (c.line || c.n ? "\n> " + (c.k === " " ? "" : c.k) + c.line : "") + "\n" + who(c) + c.text).join("\n\n") + "\n\n" + T("Bitte arbeite die Punkte ab.");
   }
   let rvTarget = null;
   function reviewSheet(t) {

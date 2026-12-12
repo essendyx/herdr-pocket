@@ -1040,6 +1040,21 @@ input, textarea, select { font-size: 16px !important; }
 .dt tr.rvc .rvdel { float: right; border: 0; background: none; color: var(--muted); font-size: 18px; line-height: 1; padding: 0 4px; cursor: pointer; }
 .rvbar { display: grid; gap: 8px; background: color-mix(in srgb, var(--working) 8%, var(--surface)); border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px; }
 .rvbar .rvhint { font-size: 13px; color: var(--muted); }
+.dt tr.rvc .rvby { font-size: 11px; color: var(--muted); margin-right: 6px; }
+.zmcard:empty { display: none; }
+.zmcard { display: grid; gap: 8px; border: 1px solid var(--line); border-radius: var(--r); padding: 10px 12px; background: var(--surface); }
+.zmcard .zmrow { display: flex; gap: 8px; align-items: center; font-size: 14px; }
+.zmcard .zmrow small { color: var(--muted); }
+.zmcard .spin { width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--working); border-radius: 50%; animation: cispin 0.9s linear infinite; flex: none; }
+.zmlist { display: grid; gap: 6px; }
+.zmitem { border-left: 3px solid var(--working); background: var(--surface); border-radius: 6px; padding: 6px 8px; font-size: 13px; }
+.zmitem.sev-high { border-left-color: #d14343; }
+.zmitem.sev-low { border-left-color: var(--line); }
+.zmitem .zmh { display: flex; gap: 8px; align-items: baseline; }
+.zmitem .zmh code { overflow-wrap: anywhere; }
+.zmitem .zmh small { color: var(--muted); flex: 1; }
+.zmitem .rvdel { border: 0; background: none; color: var(--muted); font-size: 18px; line-height: 1; padding: 0 4px; cursor: pointer; }
+.zmitem .zmt { white-space: pre-wrap; margin-top: 2px; }
 .rvline { font-family: var(--font-mono); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface-2); border-radius: 8px; padding: 8px 10px; margin: 0 0 12px; max-height: 8em; overflow: auto; }
 
 /* Einstellungen: Telegram-Gruppen */

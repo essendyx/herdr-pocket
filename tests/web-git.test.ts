@@ -449,3 +449,49 @@ test("Leiste: ein einzelner Workflow zeigt nur läuft oder wartet, kein 0/1", as
     } finally { delete fake.CI_RUNS; }
   }
 });
+
+test("Zweitmeinung: Prüfer und Umfang wählen, Fortschritt, Ergebnis landet gekennzeichnet im Review", async () => {
+  fake.ZM = { avail: ["claude", "codex"], preferred: "codex", job: null };
+  try {
+    const w = await boot(); const d = w.document;
+    (d.querySelector('[data-agent="w1:p2"]') as any).click();
+    await tick(80);
+    (d.querySelector('[data-view="changes"]') as any).click();
+    (await until(() => d.querySelector(".zmcard [data-zm-open]")) as any).click();
+    await until(() => d.querySelector("#sheetHost .zmsheet"));
+    expect(d.querySelector('[data-zm-rev="codex"]')!.getAttribute("aria-pressed")).toBe("true");
+    expect(d.querySelector('[data-zm-scope="uncommitted"]')!.getAttribute("aria-pressed")).toBe("true");
+    (d.querySelector('[data-zm-scope="branch"]') as any).click();
+    const home = "/home/alex/src/idlegame";
+    const run = { id: "j1", home, reviewer: "codex", name: "Codex", scope: "branch", base: "origin/main", state: "running", phase: "review", at: Date.now(), elapsed: 5000, timeoutMs: 900000, files: 2, truncated: false, summary: "", items: [], error: "" };
+    fake.ZM_START = run;
+    fake.ZM = { avail: ["claude", "codex"], preferred: "codex", job: run };
+    calls.length = 0;
+    (d.querySelector("[data-zm-start]") as any).click();
+    await until(() => calls.some(c => c.m === "POST" && c.p.endsWith("/zweitmeinung")));
+    expect(calls.find(c => c.m === "POST" && c.p.endsWith("/zweitmeinung"))!.body).toEqual({ reviewer: "codex", scope: "branch" });
+    const card = await until(() => d.querySelector(".zmcard [data-zm-cancel]"));
+    expect(card.closest(".zmcard")!.textContent).toContain("Codex prüft die Änderungen");
+    // Fertig: zwei Hinweise (einer an einer Diff-Zeile) und die Gesamteinschätzung
+    fake.ZM = { avail: ["claude", "codex"], preferred: "codex", job: { ...run, state: "done", phase: "", summary: "Fast gut.",
+      items: [{ file: "a.ts", line: 1, severity: "high", comment: "Null fehlt", k: "+", text: "b" }, { file: "src/x.ts", line: 9, severity: "low", comment: "Name unklar" }] } };
+    await until(() => d.querySelector(".zmlist"), 5000);
+    expect(d.querySelectorAll(".zmlist .zmitem").length).toBe(3);
+    expect(d.querySelector(".zmitem.sev-high")!.textContent).toContain("von Codex, hoch");
+    expect([...d.querySelectorAll(".rvc")].some((r: any) => r.textContent.includes("Null fehlt"))).toBe(true);
+    expect(d.querySelector("[data-rv-send]")!.textContent).toBe("Review senden (3)");
+    // Einen verwerfen, dann senden
+    const drop = [...d.querySelectorAll(".zmitem")].find((x: any) => x.textContent.includes("Name unklar"))!.querySelector("[data-rvdel]") as any;
+    drop.click();
+    await tick(30);
+    expect(d.querySelector("[data-rv-send]")!.textContent).toBe("Review senden (2)");
+    calls.length = 0;
+    (d.querySelector("[data-rv-send]") as any).click();
+    await until(() => calls.find(c => c.p === "/api/agents/w1:p2/prompt"));
+    expect(calls.find(c => c.p === "/api/agents/w1:p2/prompt")!.body.text).toBe("Review deiner Änderungen:\n\nGesamteinschätzung\n[Zweitmeinung von Codex] Fast gut.\n\na.ts:1\n> +b\n[Zweitmeinung von Codex, hoch] Null fehlt\n\nBitte arbeite die Punkte ab.");
+    // Dasselbe Ergebnis wird nicht noch einmal übernommen
+    await tick(2300);
+    expect(w.localStorage.getItem("herdr:reviews")).not.toContain("Fast gut.");
+    await w.happyDOM.abort(); w.close();
+  } finally { delete fake.ZM; delete fake.ZM_START; }
+});

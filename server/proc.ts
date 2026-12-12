@@ -4,7 +4,8 @@
 import type { Subprocess } from "bun";
 
 export type ProcResult = { code: number; out: string; err: string; timedOut: boolean };
-export type ProcOpts = { cwd?: string; env?: Record<string, string | undefined>; timeoutMs?: number; graceMs?: number; drainMs?: number };
+// signal: Abbruch von außen (z. B. Knopf in der Oberfläche), wirkt wie das Zeitlimit auf die ganze Gruppe
+export type ProcOpts = { cwd?: string; env?: Record<string, string | undefined>; timeoutMs?: number; graceMs?: number; drainMs?: number; signal?: AbortSignal };
 
 // Signal an die ganze Gruppe (das Kind ist Gruppenführer), sonst wenigstens an das Kind selbst
 export function killGroup(p: { pid: number; kill: (s?: any) => void }, signal: NodeJS.Signals = "SIGTERM") {
@@ -48,8 +49,15 @@ export async function runCmd(cmd: string[], o: ProcOpts = {}): Promise<ProcResul
   let timedOut = false;
   const disarm = armTimeout(p, o.timeoutMs ?? 30_000, o.graceMs ?? 3000, () => { timedOut = true; });
   const out = collect(p.stdout as any), err = collect(p.stderr as any);
+  const abort = () => {
+    killGroup(p, "SIGTERM");
+    const k = setTimeout(() => killGroup(p, "SIGKILL"), o.graceMs ?? 3000);
+    (k as any).unref?.();
+  };
+  if (o.signal?.aborted) abort(); else o.signal?.addEventListener("abort", abort, { once: true });
   const code = await p.exited;
   disarm();
+  o.signal?.removeEventListener("abort", abort);
   // Enkel mit geerbter Pipe: nur noch kurz nachlesen
   const drained = await Promise.race([Promise.all([out.done, err.done]).then(() => true), Bun.sleep(o.drainMs ?? 2000).then(() => false)]);
   if (!drained) { out.stop(); err.stop(); }
