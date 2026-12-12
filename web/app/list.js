@@ -101,7 +101,7 @@
         : '<span class="cfgmini kind-' + esc(a.kind) + '">' + esc(KIND_NAME[a.kind] || a.kind) + '</span>') +
       (usesBrowser(a) && H.S.browser ? '<button type="button" class="bmark" data-open-browser title="Browser live ansehen">' + GLOBE_SVG + 'Browser</button>' : "") +
       previewsOf(a).slice(0, 1).map(p => '<button type="button" class="bmark pmark" data-preview="' + Number(p.port) + '" title="Dev-Server ansehen">Vorschau :' + Number(p.port) + '</button>').join("") +
-      ask + '</div>';
+      (H.watchCard ? H.watchCard(a) : "") + ask + '</div>';
   }
 
   function shellHTML(x) {

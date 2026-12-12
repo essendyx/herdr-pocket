@@ -318,7 +318,7 @@
     F.feed.forEach((x, i) => { if (x.t === "tool" || x.t === "diff") grp.push(x); else { flush(); h.push(itemHTML(x, x.t === "text" && endsTurn(i))); } });
     // Die letzte Gruppe gehört zur laufenden Runde, auch wenn gerade kein Werkzeug läuft (Claude denkt zwischen zwei Schritten)
     flush(a.status === "working" && F.feed.length && (F.feed[F.feed.length - 1].t === "tool" || F.feed[F.feed.length - 1].t === "diff"));
-    if (a.status === "working") h.push(thinkingHTML(a, F));
+    if (a.status === "working") h.push(thinkingHTML(a, F) + (H.watchChat ? H.watchChat(a) : ""));
     const lastIt = F.feed[F.feed.length - 1];
     if (lastIt && lastIt.t === "text" && a.status !== "working" && a.status !== "blocked" && !(F.pending || []).length && !(a.queue || []).length) {
       if (lastIt.opts && lastIt.opts.length) h.push(quickHTML(lastIt.opts));
@@ -331,6 +331,7 @@
     if (F.panel) h.push(panelHTML(F.panel));
     if (F.tip) h.push(tipHTML(F.tip));
     if (F.dropped && a.status !== "working") h.push(dropHTML(F.dropped));
+    if (a.budget && a.budget.hit && H.budgetCard) h.push(H.budgetCard(a));
     h.push((a.queue || []).map(q => '<div class="queued"><div data-noi18n>' + esc(q.text) + '</div><small>' + (q.at ? esc(T("Wird um {zeit} gesendet", { zeit: whenShort(q.at) })) : esc(T("Wird nach diesem Zug gesendet"))) + '<button type="button" data-qnow="' + esc(q.id) + '">Jetzt senden</button><button type="button" data-qdel="' + esc(q.id) + '">Verwerfen</button></small></div>').join(""));
     return h;
   }

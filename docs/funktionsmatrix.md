@@ -24,6 +24,9 @@ Zeichen: ✓ geht, ◐ teilweise, ✗ geht nicht, n/a ergibt keinen Sinn.
 | Neu starten, Schlafen legen, Aufwecken | ✓ | ✓ | ✓ | `claude --resume`, `codex resume`, `opencode --session`; Codex braucht die Sitzung vom herdr-Hook (Hook-Vertrauen); Claude und Codex behalten Modell und Effort |
 | Slash-Befehle vervollständigen | ✓ | ✓ | ✓ | Claude: eingebaut plus `~/.claude`, Projekt, Plugins; Codex und opencode: feste, im Programm geprüfte Liste |
 | Kosten, Token, Abo-Anzeige | ✓ | ✗ | ✗ | bewusst nur Claude: Codex läuft übers ChatGPT-Abo, opencode oft mit lokaler KI, Listenpreise wären irreführend |
+| Hänger-Wächter | ✓ | ✓ | ✓ | Fingerabdruck aus Änderungszeit des Verlaufs und Bildschirm ohne Uhr und Spinner (`server/waechter.ts`); Claude zeigt zusätzlich den Token-Zähler |
+| Budget: Arbeitszeit | ✓ | ✓ | ✓ | Zeit im Zustand „arbeitet“; Anhalten mit Esc wie der Stopp-Knopf (opencode zweimal) |
+| Budget: Kosten | ✓ | ✗ | ✗ | wie Kosten oben bewusst nur Claude (`cost.ts`) |
 | Suche in allen Verläufen | ✓ | ✓ | ✓ | Claude und Codex per ripgrep, opencode per SQLite; Fortsetzen aus der Suche je Agent |
 | Zusammenfassung (Briefing) | ◐ | ◐ | ◐ | Zählung nur aus Claude-Verläufen, Text über die Hintergrund-KI |
 | Aufträge (geplante Läufe) | ✓ | ✓ | ✗ | `claude -p` oder `codex exec` (schreibt nur im Ordner, darf ins Netz); eine reine API hat keine Werkzeuge |

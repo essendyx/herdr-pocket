@@ -101,6 +101,8 @@ import { ctlRequest, ctlAvailable, ctlFailure } from "./ctlclient.ts";
 import { BrowserPower } from "./browserpower.ts";
 import { Accounts } from "./accounts.ts";
 import { setupSteps, setupDone, shouldShow } from "./setup.ts";
+import { Waechter, hangMinOf, HANG_MINUTES } from "./waechter.ts";
+import { budgetRoutes } from "./routes/waechter.ts";
 import { loadFeatures, saveFeatures, availability, answersState, setAnswers, usageState, setUsage, tipsState, setTips } from "./features.ts";
 
 const HOST = process.env.HOST || "127.0.0.1";
@@ -653,6 +655,7 @@ const doppelt = new Doppelsperre();
 // Agents, an die gerade eine Nachricht aus der Warteschlange geht (Statuswechsel und Wiederholung teilen sich das)
 const delivering = new Set<string>();
 const activity = new Activity();
+let waechter!: Waechter;   // Hänger-Wächter und Budget, unten nach pushHub angelegt
 // Sprache für Push-Nachrichten und Mails: die zuletzt in der App gewählte
 const L = () => settings.lang || "en";
 // Name der App (Einstellungen), auch Absendername von Mails
@@ -791,7 +794,7 @@ async function stateJson() {
     const welcome = !i && a.kind === "claude" ? await welcomeOf(a.id) : null;
     const cmode = a.kind === "codex" ? await codexModeOf(a.id) : null;
     const usage = tp ? await sessionUsage(tp, tp.replace(/\.jsonl$/, "") + "/subagents").catch(() => null) : null;
-    return { ...a, title: plainTitle(a.title), welcome, usage, pinned: isPinned(pins, a), pinOrder: pinIndex(pins, a), muted: isPinned(mutes, a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: cfgOf(a.sessionId, i, "effort") ?? i?.effort ?? welcome?.effort ?? null, mode: a.kind === "codex" ? cmode : i?.mode ?? null, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
+    return { ...a, title: plainTitle(a.title), welcome, usage, pinned: isPinned(pins, a), pinOrder: pinIndex(pins, a), muted: isPinned(mutes, a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: cfgOf(a.sessionId, i, "effort") ?? i?.effort ?? welcome?.effort ?? null, mode: a.kind === "codex" ? cmode : i?.mode ?? null, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
   }));
   // Schläfer im Worktree wie laufende Agents dem Hauptprojekt zuordnen; blockierte Worktrees zeigt die App mit Grund
   const sleepers = sleeping.map(x => { const e = ownerOf(wts, canon(x.cwd)); return { ...x, pinned: pins.includes(x.sessionId), pinOrder: pins.indexOf(x.sessionId), ...(e ? { proj: e.main, project: basename(e.main), branch: e.branch } : {}) }; });
@@ -2181,7 +2184,8 @@ async function route(req: Request, url: URL): Promise<Response> {
       }
       modelDefaults = next;
     }
-    settings = { notify: { blocked: !!b.notify?.blocked, done: !!b.notify?.done, working: !!b.notify?.working, detail: typeof b.notify?.detail === "boolean" ? b.notify.detail : settings.notify.detail === true }, quiet: !!b.quiet, sleepHours, lang, name: cleanName(b.name, settings.name || "herdr"), autoTrust: typeof b.autoTrust === "boolean" ? b.autoTrust : !!settings.autoTrust, modelDefaults };
+    settings = { notify: { blocked: !!b.notify?.blocked, done: !!b.notify?.done, working: !!b.notify?.working, detail: typeof b.notify?.detail === "boolean" ? b.notify.detail : settings.notify.detail === true }, quiet: !!b.quiet, sleepHours, lang, name: cleanName(b.name, settings.name || "herdr"), autoTrust: typeof b.autoTrust === "boolean" ? b.autoTrust : !!settings.autoTrust, modelDefaults,
+      hangMin: b.hangMin != null && HANG_MINUTES.includes(Number(b.hangMin)) ? Number(b.hangMin) : hangMinOf(settings) };
     setAppLang(lang);
     writeJson("settings.json", settings);
     return json(settings);
@@ -2428,6 +2432,24 @@ hooks.onStatus.push((a, _from, to, s) => {
 // Agent-Schnittstelle und Push erst hier: sie brauchen pushHub
 agentRoute = agentApiRoutes({ poller, settings: () => settings, pushHub, activity, limit: agentNotifyLimit });
 extraRoutes.push(pushRoutes({ vapidKey, pushHub, settings: () => settings, lang: L }));
+
+// Hänger-Wächter und Budget je Agent (waechter.ts): alle 15 s ein Blick auf die arbeitenden Agents
+const claudeCost = async (a: Agent): Promise<number | null> => {
+  if (a.kind !== "claude" || !a.sessionId || !mtimeOf(a)) return null;
+  const tp = transcriptPath(a.cwd, a.sessionId);
+  return (await sessionUsage(tp, tp.replace(/\.jsonl$/, "") + "/subagents")).cost;
+};
+waechter = new Waechter({
+  agents: () => poller.snapshot.agents, screen: readVisible, logMtime: mtimeOf, cost: claudeCost,
+  dialogOpen: async a => maybeBlocked.has(a.id) || !!(await actions.dialog(a.id).catch(() => null)),
+  keys: (id, k) => actions.sendKeys(id, k), prompt: (id, t) => actions.sendPrompt(id, t),
+  notify: p => pushHub.notifyAll(p).catch(e => console.error("Push:", e)),
+  settings: () => settings, muted: a => isPinned(mutes, a), lang: L,
+  changed: pane => { scheduleState(); if (pane) broadcast({ type: "feed", pane }); },
+  log: (a, w) => broadcast({ type: "activity", entry: activity.add({ s: "end", pane: a.id, project: a.project, w, d: a.title }) }),
+});
+setInterval(() => { void waechter.tick().catch(e => console.error("Wächter:", e)); }, 15_000);
+extraRoutes.push(budgetRoutes({ agentOf, waechter, cost: claudeCost }));
 
 poller.start(1000);
 console.log(`herdr App lauscht auf http://${HOST}:${PORT}${DEV ? " (DEV, ohne Access-Prüfung)" : ""}`);
