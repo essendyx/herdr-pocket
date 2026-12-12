@@ -207,7 +207,7 @@ test("Neuer Agent in eigenem Worktree: Schalter nur bei bestehendem Projekt, Bra
   await tick(120);
   expect(d.querySelector("#toast")!.textContent).toBe("Den Ordner idlegame-dup gibt es schon");
   await w.happyDOM.abort(); w.close();
-});
+}, 20_000);   // viele Schritte mit Wartezeiten: die üblichen 5 s reichen auf einem ausgelasteten CI-Runner nicht
 
 test("Worktree-Agent steht im Projekt smarthome und zeigt agent/1 in seiner Zeile", async () => {
   await withWt(async () => {
