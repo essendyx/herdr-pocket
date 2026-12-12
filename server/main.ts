@@ -79,6 +79,8 @@ import { keepOnly } from "./bounded.ts";
 import { isLongRequest, IDLE_TIMEOUT } from "./longreq.ts";
 import { CostIndex } from "./costs.ts";
 import { readTail } from "./transcript.ts";
+import { clearRename } from "./clearname.ts";
+import { readFile } from "fs/promises";
 import type { Agent, Status } from "./model.ts";
 import { lookForQuestion, homeOf } from "./model.ts";
 import { checkUpdate, applyUpdate, blocker, UpdateError, type Release, type UpdateInfo } from "./update.ts";
@@ -943,6 +945,22 @@ setInterval(() => {
     actions.sendPrompt(id, next.text).catch(() => queue.restore(id, next)).finally(() => { delivering.delete(id); scheduleState(); });
   }
 }, 20_000);
+
+// Fester Name nach /clear (siehe clearname.ts): nach der ersten Antwort einmal "/rename" ohne Namen, dann benennt
+// Claude die Sitzung neu. Erledigte Sitzungen merken, damit nicht jeder Statuswechsel den Verlauf liest.
+const clearNamed = new Set<string>();
+hooks.onStatus.push((a, _from, to) => {
+  if (a.kind !== "claude" || !a.sessionId || (to !== "done" && to !== "idle")) return;
+  const sid = a.sessionId;
+  // Eben zugestellte Nachricht aus der Warteschlange: der Agent arbeitet gleich weiter, beim nächsten Fertig nachsehen
+  if (clearNamed.has(sid) || delivering.has(a.id)) return;
+  void readFile(transcriptPath(a.cwd, sid), "utf8").then(async t => {
+    const r = clearRename(t);
+    if (r === "later") return;
+    if (r === "now") await actions.sendPrompt(a.id, "/rename");
+    clearNamed.add(sid);
+  }).catch(() => {}); // Verlauf fehlt oder ein Dialog ist offen: beim nächsten Fertig erneut
+});
 
 // Rückgängig nach dem Beenden
 const undo = new Map<string, { info: any; exp: number }>();
