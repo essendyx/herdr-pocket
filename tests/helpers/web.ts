@@ -119,6 +119,7 @@ function startServer() {
       if (u.pathname.endsWith("/git/ci/7/log")) { lastQuery = u.search; return J({ lines: [{ step: "bun test", text: "error: expected 1, got 2", hit: true }], total: 50 }); }
       if (u.pathname.endsWith("/git/discard")) return body.path === "neu.md" ? Response.json({ error: "Konflikte bitte den Agent lösen lassen" }, { status: 409 }) : J({ ok: true });
       if (u.pathname.endsWith("/git/commit")) return body.message === "fail" ? Response.json({ error: "Nichts zu committen" }, { status: 409 }) : J({ ok: true, subject: body.message });
+      if (u.pathname.startsWith("/api/backlog") && fake.backlog) return J(fake.backlog(req.method, u.pathname, body));
       if (u.pathname === "/api/snippets") { if (req.method === "PUT") fake.SNIPS = body.snippets.map((x: any, i: number) => ({ id: x.id || "n" + i, title: x.title || x.text.slice(0, 60), text: x.text })); return J({ snippets: fake.SNIPS }); }
       if (u.pathname === "/api/doctor") return J({ checks: [{ id: "herdr", level: "ok", text: "herdr läuft und antwortet" }, { id: "disk", level: "warn", text: "Noch 8 GB frei", hint: "Bald aufräumen, Chrome und Updates brauchen mehrere GB" }, { id: "tool:codex", level: "error", text: "codex ist nicht installiert", hint: "Einrichtungsassistent öffnen <b>" }] });
       if (u.pathname.endsWith("/git/diff")) { lastQuery = u.search; return J({ path: u.searchParams.get("path"), lines: ["@@ -1 +1 @@", "-alt", "+neu"], more: 0, binary: false }); }

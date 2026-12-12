@@ -28,6 +28,7 @@
       app.dataset.mview = "main";
       if (t === "activity") { loadActivity(); if (state.actView === "costs") loadCosts(); }
       if (t === "jobs" && window.HerdrJobs) window.HerdrJobs.load();
+      if (t === "backlog" && window.HerdrBacklog) window.HerdrBacklog.load();
     }
     if (t === "browser") setHash("#browser"); else if (location.hash === "#browser") setHash("#");
     markTabs(); renderAll();

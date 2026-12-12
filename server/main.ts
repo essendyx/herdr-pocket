@@ -41,6 +41,8 @@ import { previewRoutes } from "./routes/preview.ts";
 import { setupRoutes } from "./routes/setup.ts";
 import { webRoutes } from "./routes/web.ts";
 import { agentApiRoutes } from "./routes/agentapi.ts";
+import { backlogRoutes } from "./routes/backlog.ts";
+import { Backlog } from "./backlog.ts";
 import { pushRoutes } from "./routes/push.ts";
 import { talkAllRoutes } from "./routes/talkall.ts";
 import type { OvAgent } from "./talkall.ts";
@@ -2414,6 +2416,14 @@ function usageAlerts() {
 const AGENT_TOKEN = ensureAgentToken(STATE_DIR);
 const STREAMDECK_TOKEN = ensureStreamdeckToken(STATE_DIR);
 const agentNotifyLimit = new NotifyLimit(10, 60_000);
+// Aufgaben-Backlog (backlog.json): jede Änderung geht an alle offenen Apps, Agents legen höchstens 10 Einträge je Minute ab
+const backlog = new Backlog(STATE_DIR, () => broadcast({ type: "backlog" }));
+const backlogLimit = new NotifyLimit(10, 60_000);
+// Projektordner zu einem Arbeitsordner (Agent im Worktree der App: dessen Hauptprojekt), leer außerhalb des Projektordners
+function projectOfDir(cwd: string): string {
+  const root = projectsReal(), c = canon(normalize(cwd)), e = ownerOf(wts, c), dir = e ? e.main : c;
+  return dir.startsWith(root + "/") ? dir.slice(root.length + 1).split("/")[0] : "";
+}
 let agentRoute: (req: Request, url: URL) => Promise<Response>;
 
 // Web Push
@@ -2479,7 +2489,8 @@ hooks.onStatus.push((a, _from, to, s) => {
   pushHub.notifyAll(pushPayload(a, to, L())).catch(e => console.error("Push:", e));
 });
 // Agent-Schnittstelle und Push erst hier: sie brauchen pushHub
-agentRoute = agentApiRoutes({ poller, settings: () => settings, pushHub, activity, limit: agentNotifyLimit });
+agentRoute = agentApiRoutes({ poller, settings: () => settings, pushHub, activity, limit: agentNotifyLimit, backlog, backlogLimit, projectOf: projectOfDir });
+extraRoutes.push(backlogRoutes({ backlog }));
 extraRoutes.push(pushRoutes({ vapidKey, pushHub, settings: () => settings, lang: L }));
 
 // Hänger-Wächter und Budget je Agent (waechter.ts): alle 15 s ein Blick auf die arbeitenden Agents

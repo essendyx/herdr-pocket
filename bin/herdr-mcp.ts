@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
-// MCP-Server "herdr" für die Agents (stdio, JSON-RPC 2.0 zeilenweise): schickt dem Nutzer eine Push-Mitteilung aufs Handy
-// und zeigt, was die anderen Agents gerade tun. Spricht mit der App auf diesem Rechner über /api/agent/* mit dem Token aus
+// MCP-Server "herdr" für die Agents (stdio, JSON-RPC 2.0 zeilenweise): schickt dem Nutzer eine Push-Mitteilung aufs Handy,
+// zeigt, was die anderen Agents gerade tun, und legt Folgeaufgaben im Backlog der App ab. Spricht mit der App auf diesem Rechner über /api/agent/* mit dem Token aus
 // agent-token im Zustandsordner. Adresse: HERDR_APP_URL (Vorgabe http://127.0.0.1:7683), Zustand: HERDR_APP_STATE.
 import { readFileSync } from "fs";
 import { homedir } from "os";
@@ -36,6 +36,11 @@ export const TOOLS = [
     description: "List the coding agents running on this server with project, folder, kind and status (working, blocked = waiting for the user, done, idle).",
     inputSchema: { type: "object", properties: {} },
   },
+  {
+    name: "add_backlog_item",
+    description: "Put a follow-up task into the user's backlog in the herdr app, for later. Use it for work that is out of scope right now but should not be forgotten (the user can start an agent from it with one tap). Do not use it for the current task, and do not duplicate items. Write the text as a self-contained task description, Markdown allowed.",
+    inputSchema: { type: "object", properties: { text: { type: "string", description: "The task, self-contained: what and why, with file names or links where useful" }, project: { type: "string", description: "Optional project folder name; defaults to the project you are working in" } }, required: ["text"] },
+  },
 ];
 
 export async function callTool(name: string, args: any): Promise<{ content: { type: "text"; text: string }[]; isError?: boolean }> {
@@ -48,6 +53,10 @@ export async function callTool(name: string, args: any): Promise<{ content: { ty
       const r = await api("GET", "/api/agent/agents");
       const lines = (r.agents || []).map((a: any) => `${a.project} (${a.kind}, ${a.status}) in ${a.cwd}`);
       return { content: [{ type: "text", text: lines.length ? lines.join("\n") : "No agents running." }] };
+    }
+    if (name === "add_backlog_item") {
+      const r = await api("POST", "/api/agent/backlog", { text: String(args?.text || ""), project: args?.project ? String(args.project) : undefined, cwd: process.cwd() });
+      return { content: [{ type: "text", text: "Added to the backlog" + (r.project ? " for project " + r.project : "") + "." }] };
     }
     return { content: [{ type: "text", text: "Unknown tool " + name }], isError: true };
   } catch (e: any) {

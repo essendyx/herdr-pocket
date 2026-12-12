@@ -13,6 +13,7 @@ beforeAll(() => {
     if (req.headers.get("x-herdr-agent-token") !== "t".repeat(43)) return Response.json({ error: "Nicht angemeldet" }, { status: 401 });
     const u = new URL(req.url);
     if (u.pathname === "/api/agent/notify") { got.push(await req.json()); return Response.json({ ok: true, devices: 2 }); }
+    if (u.pathname === "/api/agent/backlog") { const b: any = await req.json(); got.push(b); return Response.json({ ok: true, id: "b1", project: b.project || "app" }); }
     if (u.pathname === "/api/agent/agents") return Response.json({ agents: [{ project: "app", kind: "claude", status: "working", cwd: "/p/app" }] });
     return Response.json({ error: "x" }, { status: 404 });
   } });
@@ -26,7 +27,7 @@ test("MCP: initialize und tools/list", async () => {
   const i = await handle({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } });
   expect(i.result.serverInfo.name).toBe("herdr");
   const l = await handle({ jsonrpc: "2.0", id: 2, method: "tools/list" });
-  expect(l.result.tools.map((t: any) => t.name)).toEqual(["notify_user", "list_agents"]);
+  expect(l.result.tools.map((t: any) => t.name)).toEqual(["notify_user", "list_agents", "add_backlog_item"]);
   expect(await handle({ jsonrpc: "2.0", method: "notifications/initialized" })).toBeNull();
   expect((await handle({ jsonrpc: "2.0", id: 3, method: "unbekannt" })).error.code).toBe(-32601);
 });
@@ -37,6 +38,14 @@ test("MCP: notify_user schickt die Mitteilung samt Ordner an die App", async () 
   expect(r.result.isError).toBeFalsy();
   expect(r.result.content[0].text).toContain("2 device");
   expect(got.at(-1)).toMatchObject({ message: "Deploy fertig", cwd: process.cwd() });
+});
+
+test("MCP: add_backlog_item legt die Aufgabe samt Ordner im Backlog ab", async () => {
+  const { handle } = await import("../bin/herdr-mcp.ts");
+  const r = await handle({ jsonrpc: "2.0", id: 7, method: "tools/call", params: { name: "add_backlog_item", arguments: { text: "Später: Tests für den Export" } } });
+  expect(r.result.isError).toBeFalsy();
+  expect(r.result.content[0].text).toBe("Added to the backlog for project app.");
+  expect(got.at(-1)).toMatchObject({ text: "Später: Tests für den Export", cwd: process.cwd() });
 });
 
 test("MCP: list_agents liefert eine lesbare Liste, falsches Token ergibt einen Fehler statt Absturz", async () => {

@@ -885,7 +885,7 @@
   const bk = { secrets: false, file: null, name: "", check: null };
   function bkSetHTML() {
     const c = bk.check;
-    return '<div class="row col"><div class="lbl">Exportieren<small>Einstellungen, Aufträge, angeheftete Agents und Tipps als Datei. Laufendes (Aktivität, Verläufe) bleibt draußen.</small></div>' +
+    return '<div class="row col"><div class="lbl">Exportieren<small>Einstellungen, Aufträge, Backlog, angeheftete Agents und Tipps als Datei. Laufendes (Aktivität, Verläufe) bleibt draußen.</small></div>' +
       '<div class="row"><div class="lbl">Mit Geheimnissen<small>Schlüssel, Passwörter, Push und Anmeldung, verschlüsselt mit einem eigenen Passwort</small></div><button type="button" class="switch" role="switch" data-bk-sec aria-checked="' + bk.secrets + '" aria-label="Mit Geheimnissen"></button></div>' +
       (bk.secrets ? pwField("bkPw", "Passwort für die Datei (mindestens 10 Zeichen)", "new-password") : "") +
       '<div class="btnrow"><button type="button" class="btn primary" data-bk-export>Exportieren</button></div></div>' +

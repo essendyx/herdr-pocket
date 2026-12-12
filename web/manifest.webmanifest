@@ -46,6 +46,19 @@
           "type": "image/png"
         }
       ]
+    },
+    {
+      "name": "New idea",
+      "short_name": "New idea",
+      "description": "Note an idea in the backlog",
+      "url": "/#idea",
+      "icons": [
+        {
+          "src": "/icon-192.png",
+          "sizes": "192x192",
+          "type": "image/png"
+        }
+      ]
     }
   ],
   "share_target": {

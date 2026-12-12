@@ -54,6 +54,7 @@
     if (m.type === "state") { onState(m.data); if (window.HerdrTalk) window.HerdrTalk.onState(m.data); }
     else if (m.type === "update") setUpd(m.data);
     else if (m.type === "jobs") { if (window.HerdrJobs) window.HerdrJobs.load(); }
+    else if (m.type === "backlog") { if (window.HerdrBacklog) window.HerdrBacklog.load(); }
     else if (m.type === "feed") { if (m.pane === state.agent) { loadFeed(m.pane); if (state.view === "changes") loadChanges(m.pane); if (state.view === "files" && window.HerdrFiles) { HerdrFiles.onFeed(m.pane); loadGit(m.pane); } } else delete feeds[m.pane]; }
     else if (m.type === "activity") {
       H.activity.unshift(m.entry); renderSide(); if (state.tab === "activity" && state.actView !== "costs") renderMain();
@@ -70,7 +71,7 @@
     if (!online) return;
     loadUpd();
     API.post("/api/update/probe").catch(() => {});   // App geöffnet: gleich nach einem neuen Release sehen
-    if (wsSeen) { if (state.agent) loadFeed(state.agent); loadActivity(); }
+    if (wsSeen) { if (state.agent) loadFeed(state.agent); loadActivity(); if (window.HerdrBacklog) window.HerdrBacklog.load(); }
     wsSeen = true;
   });
   API.get("/api/settings").then(s => { H.settings = s; showName(s.name); syncAppIcon(); const g = $("#trustGroup"); if (g) g.innerHTML = trustSetHTML(); }).catch(() => {});
@@ -88,16 +89,17 @@
     navigator.serviceWorker.register("/sw.js").catch(() => {});
     navigator.serviceWorker.addEventListener("message", e => { if (e.data && e.data.type === "open" && e.data.pane) openAgent(e.data.pane); });
   }
-  // App-Kurzbefehle (lange auf das App-Symbol drücken): #waiting zeigt nur wartende Agents, #new öffnet "Neuer Agent".
-  // Beim Start und, falls die App schon offen war, beim Wechsel des Hashes.
+  // App-Kurzbefehle (lange auf das App-Symbol drücken): #waiting zeigt nur wartende Agents, #new öffnet "Neuer Agent",
+  // #idea eine neue Idee im Backlog. Beim Start und, falls die App schon offen war, beim Wechsel des Hashes.
   function shortcutHash() {
-    if (location.hash !== "#waiting" && location.hash !== "#new") return;
+    if (location.hash !== "#waiting" && location.hash !== "#new" && location.hash !== "#idea") return;
     const sc = location.hash.slice(1);
     setHash(location.pathname);
     const ws = setInterval(() => {
       if (!H.loaded) return;
       clearInterval(ws);
       if (sc === "new") { openSheet(); return; }
+      if (sc === "idea") { if (window.HerdrBacklog) window.HerdrBacklog.openNew({ tab: true }); return; }
       if (state.agent && !isDesk()) goBack();
       state.filter = "blocked"; if (state.tab !== "agents") setTab("agents"); else renderList();
     }, 100);
