@@ -102,19 +102,21 @@
     return d;
   }
 
+  // a: der Agent fürs Einzelgespräch; { all: true }: Gespräch über alle Agents (server/talkall.ts)
   async function open(a) {
     if (T) close();
+    const all = !!(a && a.all);
     const host = document.createElement("div");
     host.className = "talk"; host.dataset.state = "connecting";
     host.setAttribute("role", "dialog"); host.setAttribute("aria-modal", "true"); host.setAttribute("aria-labelledby", "talkTitle");
-    host.innerHTML = '<div class="talkhead gutter"><div class="t"><b id="talkTitle" data-noi18n>' + U().esc(a.project) + '</b><small>' + U().esc(I18N.t("Live-Gespräch")) + ' · <span data-noi18n>' + U().esc(a.title || "") + '</span></small></div><button type="button" class="iconbtn" data-talk-close aria-label="Beenden">✕</button></div>' +
+    host.innerHTML = '<div class="talkhead gutter"><div class="t"><b id="talkTitle" data-noi18n>' + U().esc(all ? I18N.t("Alle Agents") : a.project) + '</b><small>' + U().esc(I18N.t("Live-Gespräch")) + (all ? "" : ' · <span data-noi18n>' + U().esc(a.title || "") + '</span>') + '</small></div><button type="button" class="iconbtn" data-talk-close aria-label="Beenden">✕</button></div>' +
       '<div class="orbwrap"><div class="orb"><i></i><i></i><i></i></div><div class="tstatus" role="status" aria-live="polite">Verbinde …</div></div>' +
       '<div class="tlog gutter" aria-live="polite"></div>' +
       '<div class="tbtns"><button type="button" class="round tmute" data-talk-mute aria-label="Mikrofon stumm" title="Mikrofon stumm"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>' +
       '<button type="button" class="round tskip" data-talk-skip aria-label="Antwort abbrechen" title="Antwort abbrechen"><svg viewBox="0 0 24 24" fill="currentColor"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>' +
       '<button type="button" class="tend" data-talk-close>Beenden</button></div>';
     document.getElementById("app").appendChild(host);
-    T = { agent: a.id, status: a.status, state: "connecting", muted: false, ctl: null, turn: 0, pendingDone: false, buf: [], pre: [] };
+    T = { all, agent: all ? null : a.id, status: all ? null : a.status, statuses: all ? statusMap(a.agents) : null, state: "connecting", muted: false, ctl: null, turn: 0, pendingDone: false, buf: [], pre: [] };
     const t = T;
     // Dialog: Fokus hinein, Hintergrund inert, beim Schließen Fokus zurück
     t.release = U().modal ? U().modal(host, close) : null;
@@ -246,7 +248,7 @@
     setState("thinking");
     let buf = "", full = "", line = null;
     try {
-      const r = await fetch("/api/talk/" + enc(t.agent), { method: "POST", headers: { "X-Herdr-App": "1", "Content-Type": "application/json" }, body: JSON.stringify(body), credentials: "same-origin", signal: ctl.signal });
+      const r = await fetch(t.all ? "/api/talkall" : "/api/talk/" + enc(t.agent), { method: "POST", headers: { "X-Herdr-App": "1", "Content-Type": "application/json" }, body: JSON.stringify(body), credentials: "same-origin", signal: ctl.signal });
       if (!r.ok || !r.body) { const d = await r.json().catch(() => ({})); throw new Error(d.error || "Fehler " + r.status); }
       talkWho = r.headers.get("x-herdr-talk-engine") || "";
       const rd = r.body.getReader(), dec = new TextDecoder(); let rest = "";
@@ -273,8 +275,11 @@
           } else if (e.t === "confirm") {
             // Im Gespräch war Verlauf des Agents (fremde Inhalte möglich): Auftrag nur nach Tipp auf den Knopf
             proposal(t, e.v);
+          } else if (e.t === "propose") {
+            // Gespräch über alle Agents: Auftrag oder Antwort mit Ziel, geht nur nach Tipp raus
+            proposeAll(t, e.v);
           } else if (e.t === "error") {
-            log("sys", e.v, "err");
+            log("sys", e.vars ? I18N.t(e.v, e.vars) : e.v, "err");
           }
         }
       }
@@ -304,6 +309,31 @@
     const el = $(".talk .tlog"); if (el) el.scrollTop = el.scrollHeight;
   }
 
+  // Vorschlag aus dem Gespräch über alle Agents: Ziel-Agent und Inhalt zeigen, erst der Knopf schickt ab
+  function proposeAll(t, p) {
+    if (!p || !p.agent) return;
+    const what = p.kind === "answer" ? (p.option ? p.option + ") " + (p.optionText || "") : p.text || "") : p.text;
+    const d = log("sys", I18N.t(p.kind === "answer" ? "Antwort an {agent}: {text}" : "Auftrag an {agent}: {text}", { agent: p.name, text: what }), "handoff confirm");
+    if (!d) return;
+    const row = document.createElement("div"); row.className = "btnrow";
+    const ok = document.createElement("button"); ok.type = "button"; ok.className = "btn primary";
+    ok.textContent = I18N.t(p.kind === "answer" ? "Antwort senden" : "An Agent senden");
+    const no = document.createElement("button"); no.type = "button"; no.className = "btn"; no.textContent = I18N.t("Verwerfen");
+    ok.addEventListener("click", async () => {
+      ok.disabled = no.disabled = true;
+      try {
+        let queued = false;
+        if (p.kind === "answer") await U().API.post("/api/agents/" + enc(p.agent) + "/answer", p.option ? { hash: p.hash, option: p.option } : { hash: p.hash, text: p.text });
+        else queued = !!(await U().API.post("/api/talkall/forward", { agent: p.agent, text: p.text })).queued;
+        d.textContent = I18N.t(queued ? "In der Warteschlange von {agent}: {text}" : "→ An {agent}: {text}", { agent: p.name, text: what }); d.className = "tline handoff";
+      } catch (err) { ok.disabled = no.disabled = false; log("sys", err.message, "err"); }
+    });
+    no.addEventListener("click", () => { d.textContent = I18N.t("Verworfen: {text}", { text: what }); d.className = "tline info"; });
+    row.appendChild(ok); row.appendChild(no); d.appendChild(row);
+    const el = $(".talk .tlog"); if (el) el.scrollTop = el.scrollHeight;
+  }
+  const statusMap = agents => Object.fromEntries((agents || []).map(x => [x.id, x.status]));
+
   // Agent fertig geworden, während wir reden: kurz Bescheid geben, sobald gerade nichts läuft
   function maybeDone() {
     const t = T; if (!t || !t.pendingDone || t.ctl || t.speaker.busy || t.state === "hearing" || t.state === "transcribing") return;
@@ -312,6 +342,17 @@
   }
   function onState(s) {
     const t = T; if (!t) return;
+    if (t.all) {
+      // Über alle: ein Agent hat fertig gearbeitet oder wartet jetzt, kurz Bescheid geben
+      const now = statusMap(s.agents), before = t.statuses || {};
+      const changed = (s.agents || []).filter(a => before[a.id] === "working" && a.status !== "working");
+      t.statuses = now;
+      if (changed.length) {
+        for (const a of changed) log("sys", I18N.t(a.status === "blocked" ? "{agent} wartet auf eine Freigabe." : "{agent} ist fertig.", { agent: a.project + (a.title && a.title !== a.project ? " · " + a.title : "") }), "info");
+        t.pendingDone = true; maybeDone();
+      }
+      return;
+    }
     const a = (s.agents || []).find(x => x.id === t.agent);
     if (!a) return;
     if (t.status === "working" && a.status !== "working") { t.pendingDone = true; log("sys", I18N.t(a.status === "blocked" ? "Der Agent wartet auf eine Freigabe." : "Der Agent ist fertig."), "info"); maybeDone(); }
@@ -353,5 +394,5 @@
   });
   document.addEventListener("keydown", e => { if (e.key === "Escape" && T) close(); });
 
-  window.HerdrTalk = { open, close, onState, sample, _test: { wav, takeSentences, makeVad, isEcho } };
+  window.HerdrTalk = { open, openAll: agents => open({ all: true, agents }), close, onState, sample, _test: { wav, takeSentences, makeVad, isEcho } };
 })();

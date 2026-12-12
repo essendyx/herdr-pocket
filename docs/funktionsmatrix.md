@@ -17,6 +17,7 @@ Zeichen: ✓ geht, ◐ teilweise, ✗ geht nicht, n/a ergibt keinen Sinn.
 | `!`-Befehle senden und im Chat sehen | ✓ | ✗ | ✗ | Chatverlauf |
 | Vorlesen | ✓ | ✓ | ✓ | Chatverlauf |
 | Live-Gespräch | ✓ | ✓ | ✓ | über die Hintergrund-KI: `claude -p`, `codex exec` oder eigene API (gestreamt) |
+| Gespräch über alle Agents | ✓ | ✓ | ✓ | Kopfhörer oben in der Liste, Gesprächs-KI wie beim Live-Gespräch; Zusammenfassung seit „Gelesen“ nur aus Claude-Verläufen, letzte Schritte aller Agents aus ihrem Chatverlauf |
 | Modell und Effort beim Start wählen | ✓ | ✓ | ✗ | Claude: feste Liste; Codex: Liste aus `~/.codex/models_cache.json` (pflegt Codex selbst), Vorgabe aus `~/.codex/config.toml`, Start mit `codex -m … -c model_reasoning_effort=…` |
 | Modell und Effort im laufenden Agent wechseln | ✓ | ✓ | ✗ | beenden und Sitzung mit den neuen Werten fortsetzen (`claude --resume … --model … --effort …`, `codex resume … -m … -c model_reasoning_effort=…`); gilt nur für diesen Agent, die Vorgabe bleibt |
 | Modus wechseln | ✓ | ◐ | ✗ | Claude: vier Modi per Shift+Tab, erkannt an der Fußzeile; Codex: Standard und Plan per Shift+Tab, erkannt an „Plan mode“ rechts in der Fußzeile. Codex nimmt im Plan-Modus einen eigenen Effort (`plan_mode_reasoning_effort`, Vorgabe medium) |

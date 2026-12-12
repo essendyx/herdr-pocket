@@ -212,3 +212,45 @@ test("Gespräch: Auftrag nach fremdem Verlauf erscheint als Vorschlag, erst der 
     await w.happyDOM.abort(); w.close();
   } finally { fake.talkConfirm = ""; }
 });
+
+test("Gespräch über alle Agents: Knopf oben in der Liste, Vorschläge mit Ziel, erst der Tipp schickt ab", async () => {
+  fake.talkAll = [
+    { t: "propose", v: { kind: "task", agent: "w1:p2", label: "A2", name: "idlegame · Prio 1", text: "Tests laufen lassen" } },
+    { t: "propose", v: { kind: "answer", agent: "w1:p1", label: "A1", name: "smarthome · Firmware-Update", hash: "abcdef0123456789", option: 1, optionText: "Yes" } },
+    { t: "error", v: "Kein laufender Agent zugeordnet: {text}", vars: { text: "A9: x" } },
+  ];
+  try {
+    const w = await boot(win => {
+      win.AudioContext = class { sampleRate = 48000; state = "running"; destination = {}; resume() { return Promise.resolve(); } close() { return Promise.resolve(); }
+        createMediaStreamSource() { return { connect() {} }; }
+        createScriptProcessor() { return { connect() {}, onaudioprocess: null }; }
+        createGain() { return { gain: { value: 1 }, connect() {} }; } };
+      Object.defineProperty(win.navigator, "mediaDevices", { value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) }, configurable: true });
+      win.Audio = class { src = ""; onplaying: any; onended: any; onerror: any; setAttribute() {} play() { return Promise.resolve(); } pause() {} };
+      win.URL.createObjectURL = () => "blob:x"; win.URL.revokeObjectURL = () => {};
+    });
+    const d = w.document;
+    const btn = d.querySelector("[data-talkall]") as any;
+    expect(btn.hidden).toBe(false);
+    calls.length = 0;
+    btn.click();
+    for (let i = 0; i < 40 && d.querySelectorAll(".tline.confirm").length < 2; i++) await new Promise(r => setTimeout(r, 20));
+    expect(d.querySelector(".talk #talkTitle")!.textContent).toBe("Alle Agents");
+    expect(calls.find(c => c.p === "/api/talkall")!.body).toEqual({ event: "start" });
+    const [task, ans] = [...d.querySelectorAll(".tline.confirm")] as any[];
+    expect(task.textContent).toContain("Auftrag an idlegame · Prio 1: Tests laufen lassen");
+    expect(ans.textContent).toContain("Antwort an smarthome · Firmware-Update: 1) Yes");
+    expect(d.querySelector(".tline.err")!.textContent).toContain("Kein laufender Agent zugeordnet: A9: x");
+    // Noch nichts an einen Agent
+    expect(calls.some(c => c.p.endsWith("/forward") || c.p.endsWith("/answer") || c.p.endsWith("/prompt"))).toBe(false);
+    task.querySelector("button.primary").click();
+    ans.querySelector("button.primary").click();
+    await new Promise(r => setTimeout(r, 60));
+    expect(calls.find(c => c.p === "/api/talkall/forward")!.body).toEqual({ agent: "w1:p2", text: "Tests laufen lassen" });
+    expect(calls.find(c => c.p === "/api/agents/w1:p1/answer")!.body).toEqual({ hash: "abcdef0123456789", option: 1 });
+    expect(d.querySelector(".tlog")!.textContent).toContain("In der Warteschlange von idlegame · Prio 1: Tests laufen lassen");
+    expect(d.querySelectorAll(".tline.confirm").length).toBe(0);
+    (d.querySelector(".talk [data-talk-close]") as any).click();
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.talkAll = undefined; }
+});
