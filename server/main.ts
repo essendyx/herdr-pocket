@@ -31,6 +31,7 @@ import { loadConfig, ConfigError } from "./config.ts";
 import { imagePath, imageName } from "./images.ts";
 import { MAX_UPLOAD, saveUpload, uploadPath } from "./uploads.ts";
 import { cleanOld, usage as storageUsage } from "./cleanup.ts";
+import { cleanCaches, cleaning, diskUsage, listCaches, type Deps as CacheDeps } from "./caches.ts";
 import { JobStore, JobError, sendTelegram, runMessage, optimizePrompt, askText, type Spawn } from "./jobs.ts";
 import { buildBundle, ChatReportError, dateiListe, einreichen, nochmalEinreichen, OPTIMIZE_REPORT_SYSTEM, optimizeInput, parseOptimized, Pending, readErrors, readShots, cleanView, saveLocal, severityOf, type AgentMeta, type Bundle, type EinreichenDeps } from "./chatreport.ts";
 import { matchRoute } from "./route.ts";
@@ -547,6 +548,7 @@ actions.catalogs = modelCatalogs;
 
 // Aufräumen: angehängte Dateien und Bilder nach einer Frist (Vorgabe 30 Tage, 0 = nie), stündlich geprüft
 const cleanupDays = () => { const d = Number(readJson<{ days?: number }>("storage.json", {}).days); return Number.isFinite(d) ? d : 30; };
+const cacheDeps = (): CacheDeps => ({ home: homedir(), env: TOOL_ENV, platform: process.platform, which: whichTool });
 const runCleanup = () => { try { const n = cleanOld(UPLOAD_DIR, IMG_DIR, cleanupDays()); if (n) console.log("Aufgeräumt: " + n + " alte Anhänge"); } catch (e) { console.error("Aufräumen:", e); } };
 setTimeout(runCleanup, 60_000); setInterval(runCleanup, 3600_000);
 
@@ -1908,6 +1910,13 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (![0, 7, 14, 30, 90].includes(d)) return fail(400, "Ungültige Frist");
     writeJson("storage.json", { days: d }); runCleanup();
     return json({ days: d, ...storageUsage(UPLOAD_DIR, IMG_DIR) });
+  }
+  if (req.method === "GET" && p === "/api/settings/caches") return json({ disk: diskUsage(cacheDeps()), busy: cleaning(), caches: await listCaches(cacheDeps()) });
+  if (req.method === "POST" && p === "/api/settings/caches/clean") {
+    if (cleaning()) return fail(409, "Aufräumen läuft schon");
+    const r = await cleanCaches(cacheDeps());
+    console.log("Caches geleert: " + (r.cleaned.join(", ") || "keine") + ", frei geworden " + Math.round(r.freed / 1e6) + " MB" + (r.failed.length ? ", Fehler: " + r.failed.map(f => f.id + " (" + f.error + ")").join(", ") : ""));
+    return json({ ...r, disk: diskUsage(cacheDeps()), busy: false, caches: await listCaches(cacheDeps()) });
   }
   // ---------- Teilen ----------
   if (req.method === "GET" && (r = m(/^\/api\/share\/([\w-]+)$/))) {

@@ -189,6 +189,27 @@ test("Einstellungen: Stimme, Telegram und Anhänge", async () => {
   await w.happyDOM.abort(); w.close();
 });
 
+test("Einstellungen: Speicherplatz zeigt freien Platz und Caches, ein Klick leert sie", async () => {
+  const w = await boot();
+  const d = w.document;
+  (d.querySelector('.tabbar [data-tab="settings"]') as any).click();
+  const g = () => d.getElementById("diskGroup")!;
+  for (let i = 0; i < 50 && !g().textContent!.includes("npm"); i++) await new Promise(r => setTimeout(r, 20));
+  expect(g().textContent).toContain("4,0 GB von 123,0 GB frei");
+  expect(g().querySelector(".lamp.warn")).not.toBeNull();
+  expect(g().textContent).toContain("~/.npm/_cacache");
+  const btn = g().querySelector("[data-caches-clean]") as any;
+  expect(btn.textContent).toBe("Caches leeren (8,0 GB)");
+  calls.length = 0;
+  btn.click();
+  for (let i = 0; i < 50 && !g().textContent!.includes("12,0 GB"); i++) await new Promise(r => setTimeout(r, 20));
+  expect(calls.filter(c => c.p === "/api/settings/caches/clean").map(c => c.m)).toEqual(["POST"]);
+  expect(g().textContent).toContain("12,0 GB von 123,0 GB frei");
+  expect(g().querySelector(".lamp.ok")).not.toBeNull();
+  expect((g().querySelector("[data-caches-clean]") as any).disabled).toBe(false);
+  await w.happyDOM.abort(); w.close();
+});
+
 test("Nicht eingerichtete Bausteine sind ausgeblendet: Agents, Telegram, Browser, Suche, Mail", async () => {
   const st = STATE as any, was = st.features, wb = st.browser;
   st.features = { kinds: ["claude", "opencode"], localModel: "Qwen 3.5 9B", telegram: false, mail: false, search: false, gh: false };
