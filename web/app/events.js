@@ -14,7 +14,7 @@
     reviewSave, reviewSend, runBtnHTML, runSearch, saveFeat, saveReviews, secClick, send, sendKey, setCfg, setSearch,
     setTab, setUpd, showImage, shown, showName, sleepAgent, sleepers, sleepSetHTML, snipClick, speak, speakTexts,
     stale, startNew, state, stopAgent, stopSpeak, store, syncAppIcon, syncClear, T, tipOpen, toast, toggleBZoom,
-    toggleKbd, unqueue, uploading, usageSheet, usd, wake, wtAlone } = H;
+    toggleKbd, unqueue, uploading, usageSheet, usd, wake, wtAlone, showUndo } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const refreshState = (...a) => H.refreshState(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
@@ -130,14 +130,22 @@
     if (t.id === "undoBtn") { $("#undo").hidden = true; if (H.undoFn) H.undoFn(); H.undoFn = null; return; }
     if (t.dataset.pinAgent || t.dataset.pinSession) {
       e.stopPropagation();
-      const a = t.dataset.pinAgent ? byId(t.dataset.pinAgent) : (H.S.sleeping || []).find(x => x.sessionId === t.dataset.pinSession);
+      const agent = t.dataset.pinAgent, sid = t.dataset.pinSession;
+      const find = () => agent ? byId(agent) : (H.S.sleeping || []).find(x => x.sessionId === sid);
+      const a = find();
       if (!a) return;
-      const on = !a.pinned; a.pinned = on; renderList();
-      const path = t.dataset.pinAgent ? "/api/agents/" + enc(t.dataset.pinAgent) + "/pin" : "/api/sessions/" + enc(t.dataset.pinSession) + "/pin";
-      const pk = t.dataset.pinAgent ? "a" + t.dataset.pinAgent : "s" + t.dataset.pinSession;
-      H.pinPending[pk] = on;
-      API.put(path, { pinned: on }).then(() => { delete H.pinPending[pk]; refreshState(); })
-        .catch(err => { delete H.pinPending[pk]; const b = t.dataset.pinAgent ? byId(t.dataset.pinAgent) : (H.S.sleeping || []).find(x => x.sessionId === t.dataset.pinSession); if (b) b.pinned = !on; renderList(); toast(err.message); });
+      const setPin = on => {
+        const b = find(); if (b) b.pinned = on; renderList();
+        const path = agent ? "/api/agents/" + enc(agent) + "/pin" : "/api/sessions/" + enc(sid) + "/pin";
+        const pk = agent ? "a" + agent : "s" + sid;
+        H.pinPending[pk] = on;
+        API.put(path, { pinned: on }).then(() => { delete H.pinPending[pk]; refreshState(); })
+          .catch(err => { delete H.pinPending[pk]; const c = find(); if (c) c.pinned = !on; renderList(); toast(err.message); });
+      };
+      const on = !a.pinned;
+      setPin(on);
+      // Lösen passiert am Handy leicht aus Versehen (die Nadel sitzt neben der Fläche zum Öffnen): kurz rückgängig machbar
+      if (!on) showUndo(T("„{name}“ nicht mehr angeheftet", { name: a.project }), () => setPin(true));
       return;
     }
     if (t.dataset.wake) { wake(t.dataset.wake, t.closest(".card") || t); return; }
