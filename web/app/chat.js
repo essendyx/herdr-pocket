@@ -250,7 +250,13 @@
         (d.input ? '<div class="hint">Antwort unten ins Eingabefeld schreiben und senden.</div>' : d.freeText ? '<div class="hint">' + (d.multi ? "Mehrere antippen, dann absenden. Eigene Antwort unten ins Eingabefeld schreiben und senden, sie wird mit angehakt." : "Oder eigene Antwort unten ins Eingabefeld schreiben und senden.") + '</div>' : "") + '</div>';
     }
     return '<div class="perm"><div class="q">' + (d.question ? '<span data-noi18n>' + esc(d.question) + '</span>' : "Freigabe nötig") + (d.title ? '<small data-noi18n>' + esc(d.title) + '</small>' : "") + '</div>' + (d.detail ? '<code>' + esc(d.detail) + '</code>' : "") + autoBlockHTML(d) +
-      '<div class="opts">' + d.options.map((o, i) => { const desc = (d.descs || [])[i] || ""; return '<button type="button" data-opt="' + (i + 1) + '" data-hash="' + esc(d.hash) + '"><kbd>' + (i + 1) + '</kbd><span class="ot" data-noi18n>' + esc(o) + (desc ? '<small>' + esc(desc) + '</small>' : "") + '</span></button>'; }).join("") + '</div></div>';
+      '<div class="opts">' + d.options.map((o, i) => {
+        const desc = (d.descs || [])[i] || "";
+        // Option, die eine Freigabe-Regel anlegt: hervorheben und sagen, wie lange sie gilt
+        const al = d.always && d.always.n === i + 1 ? d.always : null;
+        const tag = al ? '<em class="always">' + esc(T(al.scope === "persist" ? "Immer erlauben: fragt hierfür nicht mehr" : "Gilt nur für diese Sitzung")) + '</em>' : "";
+        return '<button type="button"' + (al ? ' class="always"' : "") + ' data-opt="' + (i + 1) + '" data-hash="' + esc(d.hash) + '"><kbd>' + (i + 1) + '</kbd><span class="ot" data-noi18n>' + esc(o) + (desc ? '<small>' + esc(desc) + '</small>' : "") + tag + '</span></button>';
+      }).join("") + '</div></div>';
   }
   function fmtDur(s) {
     s = Math.max(0, Math.floor(s));

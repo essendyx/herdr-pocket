@@ -21,8 +21,10 @@ export class Activity {
 }
 
 // Protokoll der Antworten auf Fragen und Freigaben (wer hat wann was erlaubt)
-export function answerLabel(option: unknown, text?: string): string {
+// always: Option des Dialogs, die eine Freigabe-Regel anlegt (permrules.ts); deren Wahl steht als eigene Antwort drin
+export function answerLabel(option: unknown, text?: string, always?: { n: number; scope: "persist" | "session" } | null): string {
   if (typeof text === "string") return "Antwort geschrieben";
+  if (always && Number(option) === always.n) return always.scope === "persist" ? "Immer erlaubt" : "Für die Sitzung erlaubt";
   if (option === "esc") return "Abgelehnt";
   if (option === "submit") return "Antwort abgeschickt";
   return "Option " + Number(option) + " gewählt";
