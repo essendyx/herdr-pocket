@@ -10,15 +10,17 @@ import { spawnGroup, killGroup } from "./proc.ts";
 const MAX_CTX = 40_000;
 const clip = (s: string, n: number) => s.length > n ? s.slice(0, n) + " …" : s;
 
-// Der Verlauf des Agents in knapper Form: was du wolltest, was er geschrieben und getan hat
-export function feedDigest(feed: FeedItem[], max = MAX_CTX): string {
+// Der Verlauf des Agents in knapper Form: was du wolltest, was er geschrieben und getan hat.
+// full: Nachrichten (fast) ungekürzt, für den Optimierer, der den ganzen Chat sehen soll
+export function feedDigest(feed: FeedItem[], max = MAX_CTX, full = false): string {
   const lines: string[] = [];
+  const [u, t, c] = full ? [20_000, 20_000, 40_000] : [1500, 2500, 6000];
   for (const x of feed) {
-    if (x.t === "user") lines.push("NUTZER: " + clip(x.v, 1500));
-    else if (x.t === "text") lines.push("AGENT: " + clip(x.v, 2500));
+    if (x.t === "user") lines.push("NUTZER: " + clip(x.v, u));
+    else if (x.t === "text") lines.push("AGENT: " + clip(x.v, t));
     else if (x.t === "tool") lines.push("  (Werkzeug " + x.k + (x.a ? ": " + clip(x.a, 100) : "") + (x.s === "err" ? ", Fehler" : "") + ")");
     else if (x.t === "diff") lines.push("  (geändert " + x.f + " +" + x.add + " -" + x.del + ")");
-    else if (x.t === "compact") lines.push("ZUSAMMENFASSUNG FRÜHERER ARBEIT: " + clip(x.v, 6000));
+    else if (x.t === "compact") lines.push("ZUSAMMENFASSUNG FRÜHERER ARBEIT: " + clip(x.v, c));
   }
   let out = "", n = 0;
   for (let i = lines.length - 1; i >= 0; i--) {

@@ -157,7 +157,7 @@
     H.optBusy = key; renderMain();
     try {
       const op = optPick();
-      const r = await API.post("/api/optimize", { prompt: before, engine: op.engine, model: op.model, cwd: a.cwd });
+      const r = await API.post("/api/optimize", { prompt: before, engine: op.engine, model: op.model, cwd: a.cwd, agent: key });
       const el = $("#msg");
       if (state.agent === key && el && el.value === before) { el.value = r.prompt; autoGrow(el); }
       else if (state.agent === key && el) { toast("Text wurde inzwischen geändert, Vorschlag verworfen"); return; }

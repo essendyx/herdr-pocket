@@ -49,7 +49,7 @@ test("Eingabefeld optimieren: Opus vorausgewählt, Modell gemerkt, Text ersetzt,
   calls.length = 0;
   (d.querySelector("[data-optimize]") as any).click();
   await new Promise(r => setTimeout(r, 60));
-  expect(calls.find(c => c.p === "/api/optimize")!.body).toEqual({ prompt: "mach login [Bild 1]", engine: "claude", model: "haiku", cwd: "/home/alex/src/idlegame" });
+  expect(calls.find(c => c.p === "/api/optimize")!.body).toEqual({ prompt: "mach login [Bild 1]", engine: "claude", model: "haiku", cwd: "/home/alex/src/idlegame", agent: "w1:p2" });
   expect((d.getElementById("msg") as any).value).toBe("Klarer: mach login [Bild 1]");
   expect(d.querySelector("[data-optmodel] option[selected]")!.getAttribute("value")).toBe("claude|haiku");
   expect(JSON.parse(w.localStorage.getItem("herdr:opt")!)).toEqual({ engine: "claude", model: "haiku" });

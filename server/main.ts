@@ -1664,7 +1664,10 @@ async function route(req: Request, url: URL): Promise<Response> {
   if (req.method === "POST" && p === "/api/optimize") {
     try { const b = await body(); const e = aiEngine(b.engine); if (!PROVIDERS.includes(e as Provider)) return fail(400, e);
       const mo = aiModel(b.model, true, e); if (typeof mo === "string") return fail(400, mo);
-      return json({ prompt: await optimizePrompt(jobSpawn, { prompt: b.prompt, cwd: b.cwd }, mo.model || "opus", "agent", aiAsk(e as Provider)) }); }
+      // Mit Agent: dessen ganzer Chatverlauf als Kontext, damit der Optimierer weiß, worum es gerade geht
+      const a = b.agent ? agentOf(String(b.agent)) : null;
+      const feed = a ? (await session(a).catch(() => null))?.feed ?? [] : [];
+      return json({ prompt: await optimizePrompt(jobSpawn, { prompt: b.prompt, cwd: a?.cwd || b.cwd, feed }, mo.model || "opus", "agent", aiAsk(e as Provider)) }); }
     catch (e: any) { if (e instanceof JobError) return fail(e.status, e.message); return fail(502, e?.message || String(e)); }
   }
   if (req.method === "POST" && p === "/api/jobs/optimize") {
