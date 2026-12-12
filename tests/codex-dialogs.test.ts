@@ -7,7 +7,7 @@ import type { Snapshot } from "../server/model.ts";
 
 const F = (n: string) => Bun.file(import.meta.dir + "/fixtures/dialogs/" + n + ".txt").text();
 const snap = (): Snapshot => ({ ok: true, spaces: [], shells: [], agents: [{ id: "w1:p1", kind: "codex", ws: "w1", tab: "w1:t1", project: "x", cwd: "/x", title: "t", status: "blocked", sessionId: null, since: 0 }] });
-async function keysFor(name: string, run: (a: Actions, hash: string) => Promise<void>) {
+async function keysFor(name: string, run: (a: Actions, hash: string) => Promise<unknown>) {
   const text = await F(name);
   const calls: any[] = [];
   const fn = async (m: string, p: any) => { calls.push({ m, p }); return m === "pane.read" ? { read: { text } } : {}; };
