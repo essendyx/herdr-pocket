@@ -102,7 +102,7 @@
     if (t.dataset.tsOpen) { openHit(t.dataset.tsOpen); return; }
     if (t.dataset.sideview) { state.sideView = t.dataset.sideview; renderSide(); if (state.sideView === "costs") loadCosts(); return; }
     if (t.hasAttribute("data-open-costs")) { closeSheet(); openCosts(); return; }
-    if (t.dataset.actview) { state.actView = t.dataset.actview; renderMain(); if (state.actView === "costs") loadCosts(); return; }
+    if (t.dataset.actview) { state.actView = t.dataset.actview; renderMain(); if (state.actView === "costs") loadCosts(); if (state.actView === "projects") H.loadOverview(); return; }
     if (t.dataset.cdays) { H.costDays = Number(t.dataset.cdays); H.costSel = null; store.set("costDays", H.costDays); renderMain(); loadCosts(); return; }
     if (t.dataset.cday) {
       H.costSel = t.dataset.cday;
