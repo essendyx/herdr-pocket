@@ -35,7 +35,8 @@
     if (!hash || hash !== a.dialog.hash || !seen || Date.now() - seen.at < SETTLE_MS) { toast("Neuer Dialog, bitte erst lesen"); return; }
     try {
       await API.post("/api/agents/" + enc(id) + "/answer", { hash, option });
-      const msg = option === "esc" ? "Abgelehnt" : option === "submit" ? "Abgesendet" : a.dialog.multi ? "" : a.dialog.kind === "question" ? "Gesendet" : "Erlaubt";
+      const al = a.dialog.always;
+      const msg = option === "esc" ? "Abgelehnt" : option === "submit" ? "Abgesendet" : a.dialog.multi ? "" : a.dialog.kind === "question" ? "Gesendet" : al && al.n === option ? (al.scope === "persist" ? "Immer erlaubt" : "Für die Sitzung erlaubt") : "Erlaubt";
       if (msg) toast(msg);
     } catch (e) {
       toast(e.status === 409 ? "Frage hat sich geändert, Ansicht aktualisiert" : e.message);

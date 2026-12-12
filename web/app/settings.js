@@ -78,6 +78,7 @@
         sblock("Hintergrund-KI", sgroup("aiGroup", aiSetHTML())) +
         sblock("Statusabfrage", sgroup("statusGroup", statusSetHTML())) +
         sblock("Vertrauen", sgroup("trustGroup", trustSetHTML())) +
+        (feat().kinds.some(k => k === "claude" || k === "codex" || k === "opencode") ? sblock("Freigabe-Regeln", '<div class="group"><div class="row"><div class="lbl">Immer erlaubt<small>Regeln, mit denen die Agents Routinebefehle ohne Nachfrage ausführen. Ansehen, löschen, von Hand ergänzen.</small></div><button type="button" class="btn" data-permrules>Verwalten</button></div></div>') : "") +
         sblock("Arbeitsspeicher", sgroup("sleepGroup", sleepSetHTML())),
       voice:
         sblock("Spracheingabe", sgroup("voiceGroup", voiceSetHTML())) +
