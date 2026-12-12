@@ -981,6 +981,30 @@ input, textarea, select { font-size: 16px !important; }
 .jedit .jcwd { margin-top: 6px; }
 .jedit textarea { resize: vertical; min-height: 96px; }
 .jedit .jopt { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+
+/* Backlog (app/backlog.js) */
+.blnav { position: relative; }
+.blnav .badge { top: 0; left: auto; right: -2px; }
+.blnav .badge, .rail [data-tab="backlog"] .badge { background: var(--accent); }
+.bllist { display: grid; gap: 12px; }
+.blcard { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; display: grid; gap: 8px; }
+.blcard.started { border-color: var(--accent); }
+.blcard.done { opacity: 0.65; padding-block: 8px; }
+.blcard.done .bltext { text-decoration: line-through; max-height: 3.2em; overflow: hidden; }
+.blcard.dragging { box-shadow: 0 6px 20px rgb(0 0 0 / 0.25); position: relative; z-index: 1; }
+.bltop { display: flex; gap: 10px; align-items: flex-start; }
+.bltext { flex: 1; min-width: 0; font-size: 14.5px; white-space: pre-wrap; overflow-wrap: anywhere; cursor: pointer; max-height: 12em; overflow: hidden; }
+.blgrip { flex: none; width: 28px; height: 28px; margin: -4px 0 0 -6px; color: var(--muted); font-size: 18px; cursor: grab; touch-action: none; user-select: none; }
+.blcheck { flex: none; width: 24px; height: 24px; border: 2px solid var(--line); border-radius: 7px; background: var(--surface); }
+.blcheck[aria-checked="true"] { background: var(--accent); border-color: var(--accent); }
+.blcheck[aria-checked="true"]::after { content: "✓"; color: var(--accent-fg); font-weight: 700; font-size: 14px; }
+.blstarted { justify-self: start; font-size: 13px; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 4px 10px; }
+.blcard .btnrow .btn[data-bl-up], .blcard .btnrow .btn[data-bl-down] { min-width: 40px; }
+.bldone summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 6px 0; }
+.bldone .bllist { margin-top: 8px; }
+.bledit textarea { resize: vertical; min-height: 120px; }
+.blvoice { margin-top: 8px; }
+.blvoice .btn.rec { border-color: var(--blocked); color: var(--blocked); }
 .jedit .jopt select { width: auto; flex: 0 1 auto; min-width: 0; padding: 8px 10px; }
 .jedit .jopt .btn { flex: 1 1 auto; }
 .jrun { border-top: 1px solid var(--line); padding-block: 10px; }

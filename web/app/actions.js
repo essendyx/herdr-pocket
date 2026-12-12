@@ -338,6 +338,8 @@
     if (wt) body.worktree = wt;
     if (kind !== "claude" && kind !== "shell") { const mo = (draft.eng[kind] || {}).mode, p = pickOf(kind, draft.eng[kind]); draft.eng[kind] = Object.assign(p, mo ? { mode: mo } : {}); Object.assign(body, { mode: kind === "opencode" ? mo : undefined, model: p.model, effort: p.effort }); }
     store.set("newDraft", draft);
+    // Aus dem Backlog geöffnet (backlog.js): Eintrag nach dem Start mit dem Agent verknüpfen
+    const fromBacklog = kind === "shell" ? "" : ($("#sheetHost .sheet") || { dataset: {} }).dataset.backlog || "";
     closeSheet(); toast("Starte …");
     try {
       const r = await API.post("/api/agents", body);
@@ -347,6 +349,7 @@
       toast(r.worktree ? T(kind === "shell" ? "Shell geöffnet in {ordner}" : "Agent gestartet in {ordner}", { ordner: r.worktree }) : kind === "shell" ? "Shell geöffnet" : "Agent gestartet");
       if (kind === "shell") setTimeout(() => openShell(r.pane), 1500);
       else openWhenListed(r.pane);
+      if (fromBacklog && r.pane && window.HerdrBacklog) window.HerdrBacklog.started(fromBacklog, r.pane);
     } catch (e) { toast(e.message); }
   }
   // Neuer Agent: erst öffnen, wenn er im Stand auftaucht. Das dauert je nach Agent einige Sekunden, ein fester

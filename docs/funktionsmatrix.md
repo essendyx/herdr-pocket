@@ -32,6 +32,7 @@ Zeichen: ✓ geht, ◐ teilweise, ✗ geht nicht, n/a ergibt keinen Sinn.
 | Zusammenfassung (Briefing) | ◐ | ◐ | ◐ | Zählung nur aus Claude-Verläufen, Text über die Hintergrund-KI |
 | Aufträge (geplante Läufe) | ✓ | ✓ | ✗ | `claude -p` oder `codex exec` (schreibt nur im Ordner, darf ins Netz); eine reine API hat keine Werkzeuge |
 | Nachricht verbessern (Optimierer) | ✓ | ✓ | ✓ | über die Hintergrund-KI |
+| Backlog: Idee als Agent starten, Folgeaufgaben ablegen | ✓ | ✓ | ✓ | Start über den Dialog Neuer Agent mit der gespeicherten Agent-Art; Agents legen Aufgaben mit `add_backlog_item` des MCP-Servers `herdr` ab |
 | Browser für die Agents (MCP) | ✓ | ✓ | ✓ | `claude mcp add`, `[mcp_servers.browser]` in `~/.codex/config.toml`, `mcp.browser` in `opencode.json` |
 | Zweitmeinung (Prüfer) | ✓ | ✓ | ✓ | headless und nur lesend: `claude -p` nur mit Read, Grep, Glob; `codex exec --sandbox read-only`; opencode mit Agent `plan` und `OPENCODE_PERMISSION` (Schreiben, Shell, Netz verboten); Antigravity `--mode plan --sandbox` |
 | E-Mail aus Aufträgen | ✓ | ✓ | ✓ | die App schickt per SMTP, egal welche KI den Auftrag ausführt |

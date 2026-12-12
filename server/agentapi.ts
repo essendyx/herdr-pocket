@@ -1,4 +1,4 @@
-// Schnittstelle für die Agents selbst (MCP-Server bin/herdr-mcp.ts): Push an den Nutzer schicken, Agents auflisten.
+// Schnittstelle für die Agents selbst (MCP-Server bin/herdr-mcp.ts): Push an den Nutzer schicken, Agents auflisten, Backlog füllen.
 // Nur von diesem Rechner (Loopback, ohne Cloudflare-Kopfzeilen) und mit dem Token aus agent-token (0600, nur der Nutzer liest ihn).
 import { readFileSync, writeFileSync, chmodSync, renameSync } from "fs";
 import { join } from "path";

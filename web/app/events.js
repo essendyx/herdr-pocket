@@ -38,6 +38,7 @@
     if (t.hasAttribute("data-talk")) { const a = byId(state.agent); if (a && window.HerdrTalk) window.HerdrTalk.open(a); return; }
     if (t.hasAttribute("data-talkall")) { if (window.HerdrTalk) window.HerdrTalk.openAll(H.S.agents); return; }
     if (t.dataset.shareTo) { shareTo(t.dataset.shareTo); return; }
+    if (t.hasAttribute("data-share-backlog")) { shareToBacklog(); return; }
     if (window.HerdrJobs && window.HerdrJobs.click(t)) return;
     if (window.HerdrFiles && window.HerdrFiles.click(t)) return;
     if (H.chatReportClick && H.chatReportClick(t)) return;
@@ -582,7 +583,16 @@
     const list = H.S.agents;
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Teilen"><div class="grab"></div><h2>An welchen Agent?</h2><div class="hint" data-noi18n>' + esc(T("{was} landet im Eingabefeld, du kannst vor dem Senden noch etwas dazuschreiben.", { was: what })) + '</div>' +
       '<div class="sharelist">' + (list.length ? list.map(a => '<button type="button" class="sharepick" data-share-to="' + esc(a.id) + '"><span class="dot ' + esc(shown(a)) + '"></span><b data-noi18n>' + esc(a.project) + '</b><small data-noi18n>' + esc(a.title || "") + '</small></button>').join("") : '<div class="hint">Gerade läuft kein Claude-Agent. Starte erst einen, dann noch einmal teilen.</div>') + '</div>' +
-      '<div class="btnrow"><button type="button" class="btn" data-close-btn>Abbrechen</button></div></div></div>';
+      '<div class="btnrow">' + (window.HerdrBacklog ? '<button type="button" class="btn" data-share-backlog style="flex:1">Im Backlog ablegen</button>' : "") + '<button type="button" class="btn" data-close-btn>Abbrechen</button></div></div></div>';
+  }
+  // Titel, Text und Adresse ohne Doppelungen (Android schickt die Adresse oft auch im Text)
+  const sharedParts = sh => [sh.title && !(sh.text || "").includes(sh.title) ? sh.title : "", sh.text, sh.url && !(sh.text || "").includes(sh.url) ? sh.url : ""].filter(Boolean);
+  // Statt an einen Agent als neue Idee in den Backlog; Anhänge als Pfade auf dem Server (Aufräumen löscht sie nach der eingestellten Frist)
+  function shareToBacklog() {
+    const sh = shared; if (!sh) return;
+    shared = null;
+    const text = [sharedParts(sh).join("\n"), sh.files.map(f => "- " + f.path).join("\n")].filter(Boolean).join("\n\n");
+    window.HerdrBacklog.openNew({ tab: true, text });
   }
   function shareTo(id) {
     const sh = shared; if (!sh || !byId(id)) return;
@@ -591,7 +601,7 @@
     let n = Math.max(0, ...Object.keys(m).map(Number));
     const toks = sh.files.map(f => { m[++n] = f.path; return (f.img ? "[Bild " : "[Datei ") + n + "]"; });
     store.set("imgs", imgs);
-    const parts = [sh.title && !(sh.text || "").includes(sh.title) ? sh.title : "", sh.text, sh.url && !(sh.text || "").includes(sh.url) ? sh.url : ""].filter(Boolean);
+    const parts = sharedParts(sh);
     const add = [parts.join("\n"), toks.join(" ")].filter(Boolean).join(" ");
     H.drafts[id] = ((H.drafts[id] || "").replace(/\s*$/, H.drafts[id] ? " " : "") + add + " ");
     store.set("drafts", H.drafts);

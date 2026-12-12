@@ -142,10 +142,10 @@ test("Zähler am App-Symbol: Anzahl wartender Agents bei jedem Zustand, null rä
   await w.happyDOM.abort(); w.close();
 });
 
-test("App-Kurzbefehle: Manifest nennt Wartende Agents und Neuer Agent mit Icon", async () => {
+test("App-Kurzbefehle: Manifest nennt Wartende Agents, Neuer Agent und Neue Idee mit Icon", async () => {
   const m = JSON.parse(await Bun.file(join(WEB, "manifest.webmanifest")).text());
-  expect(m.shortcuts.map((x: any) => x.url)).toEqual(["/#waiting", "/#new"]);
-  expect(m.shortcuts.map((x: any) => x.name)).toEqual(["Waiting agents", "New agent"]);
+  expect(m.shortcuts.map((x: any) => x.url)).toEqual(["/#waiting", "/#new", "/#idea"]);
+  expect(m.shortcuts.map((x: any) => x.name)).toEqual(["Waiting agents", "New agent", "New idea"]);
   for (const x of m.shortcuts) expect(x.icons[0].src).toBe("/icon-192.png");
 });
 

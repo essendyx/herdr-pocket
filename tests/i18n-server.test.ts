@@ -4,7 +4,7 @@ import { join } from "path";
 
 // Jede feste deutsche Fehlermeldung des Servers (fail(…), Fehlerklassen) braucht eine englische Fassung in web/lang-en.js.
 // Ausgenommen: Antworten der Agent-Schnittstelle, die lesen Agents, nicht Menschen in der Oberfläche.
-const AGENT_API = new Set(["message fehlt", "on fehlt", "Zu viele Mitteilungen, bitte später"]);
+const AGENT_API = new Set(["message fehlt", "on fehlt", "Zu viele Mitteilungen, bitte später", "text fehlt", "Zu viele Einträge, bitte später"]);
 
 test("Server-Fehlermeldungen haben eine englische Fassung", () => {
   const root = join(import.meta.dir, "..");

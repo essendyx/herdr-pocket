@@ -56,12 +56,14 @@ test("Import prüft die Form: jobs.json muss eine Liste sein, settings.json ein 
   const mk = (files: Record<string, string>) => ({ format: "herdr-export", version: 1, created: "", files });
   await expect(readExport(mk({ "jobs.json": "{}" }))).rejects.toThrow("jobs.json");
   await expect(readExport(mk({ "pins.json": "null" }))).rejects.toThrow("pins.json");
+  await expect(readExport(mk({ "backlog.json": "{}" }))).rejects.toThrow("backlog.json");
   await expect(readExport(mk({ "settings.json": "[]" }))).rejects.toThrow("settings.json");
   expect((await readExport(mk({ "jobs.json": "[]", "settings.json": "{}" }))).files).toEqual({ "jobs.json": "[]", "settings.json": "{}" });
 });
 
-test("Export enthält auch Vorlagen und stummgeschaltete Agents", async () => {
+test("Export enthält auch Vorlagen, stummgeschaltete Agents und den Backlog", async () => {
   const { PLAIN } = await import("../server/backup.ts");
   expect(PLAIN).toContain("snippets.json");
   expect(PLAIN).toContain("mutes.json");
+  expect(PLAIN).toContain("backlog.json");
 });
