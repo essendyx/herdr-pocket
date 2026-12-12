@@ -1,7 +1,7 @@
 // Web-Oberfläche: Chat: Verlauf, Eingabefeld, Senden, Dialoge, Tipps, Anhänge, Vorlagen. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
 import { join } from "path";
-import { blocks, boot, calls, DIALOG, ev2, fake, FakeWS, key, lastQuery, STATE, tick, TIP, useWebServer } from "./helpers/web.ts";
+import { blocks, boot, calls, DIALOG, ev2, fake, FakeWS, key, lastQuery, STATE, tick, TIP, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -540,7 +540,8 @@ test("Offenes Terminal-Menü: Pfeile, Enter und Esc der Tastatur gehen ans Menü
     ta.value = "";
     calls.length = 0;
     for (const k of ["ArrowDown", "ArrowUp", "ArrowRight", "ArrowLeft", "Enter", "Escape"]) expect(key(w, ta, k).defaultPrevented).toBe(true);
-    await new Promise(r => setTimeout(r, 50));
+    // Die Tasten gehen asynchron raus: warten, bis alle sechs angekommen sind (feste Wartezeit ist unter Last zu kurz)
+    await until(() => calls.filter(c => c.p === "/api/panes/w1:p2/keys").length >= 6 || null);
     expect(calls.filter(c => c.p === "/api/panes/w1:p2/keys").map(c => c.body.keys)).toEqual([["down"], ["up"], ["right"], ["left"], ["enter"], ["esc"]]);
     expect(calls.some(c => c.p.endsWith("/prompt"))).toBe(false);
     expect(ta.value).toBe("");
