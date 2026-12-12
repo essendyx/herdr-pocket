@@ -519,7 +519,12 @@ svg { display: block; }
   /* Aktivität: unter 1320 px nur auf Wunsch, als Fläche über dem Inhalt */
   .app[data-act="open"] #p-side { display: flex; position: fixed; top: 0; right: 0; bottom: 0; width: min(340px, 90vw); z-index: 40; background: var(--bg); border-left: 1px solid var(--line); box-shadow: var(--shadow); }
   .app[data-act="closed"] #p-side { display: none; }
+  /* Zugeklappte Aktivität: schmale Lasche am rechten Rand zum Wiederöffnen */
+  .app[data-act="closed"] .act-reopen { display: grid; place-items: center; position: fixed; z-index: 30; right: 0; top: 50%; transform: translateY(-50%); width: 18px; height: 56px; padding: 0; border: 1px solid var(--line); border-right: 0; border-radius: 10px 0 0 10px; background: var(--surface); color: var(--muted); box-shadow: var(--shadow); cursor: pointer; }
+  .app[data-act="closed"] .act-reopen:hover { width: 24px; background: var(--surface-2); color: var(--fg); }
+  .act-reopen svg { width: 14px; height: 14px; }
 }
+.act-reopen { display: none; }
 @media (min-width: 1320px) {
   /* Breit genug: Aktivität als eigene Spalte */
   .app[data-act="open"] #p-side { position: static; width: auto; box-shadow: none; z-index: auto; }
