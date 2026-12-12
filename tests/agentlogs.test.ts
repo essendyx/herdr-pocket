@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, mkdirSync, writeFileSync, appendFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { parseCodex, codexPath, readCodexFile, codexParseCount, readOpencode, opencodeMtime, diffItem, searchCodex, searchOpencode, agentSessionExists, guessCodexSession, resumedCodexSession, codexSessionFits, parseCodexLimits, codexFreshScreen } from "../server/agentlogs.ts";
+import { parseCodex, codexPath, readCodexFile, codexParseCount, readOpencode, opencodeMtime, diffItem, searchCodex, searchOpencode, agentSessionExists, opencodeStale, guessCodexSession, resumedCodexSession, codexSessionFits, parseCodexLimits, codexFreshScreen } from "../server/agentlogs.ts";
 
 const L = (o: any) => JSON.stringify(o);
 const ev = (item: any, ts = "2026-12-03T10:00:00.000Z") => L({ timestamp: ts, type: "event_msg", payload: { type: "item_completed", item } });
@@ -305,4 +305,17 @@ test("Codex frisch gestartet: Begrüßung ohne Nachrichten ist ein leerer Chat, 
   expect(codexFreshScreen(head + box)).toBe(true);
   expect(codexFreshScreen(head + "› Wie spät ist es?\n\n• Es ist 21 Uhr.\n" + box)).toBe(false);
   expect(codexFreshScreen("› Wie spät ist es?\n• Es ist 21 Uhr.\n" + box)).toBe(false);   // ohne Begrüßung (weggescrollt)
+});
+
+test("opencode nach /clear: Startbildschirm (Titel OpenCode) macht eine betitelte Sitzung veraltet", () => {
+  const p = join(mkdtempSync(join(tmpdir(), "oc-")), "opencode.db");
+  const d = new Database(p);
+  d.run("create table session (id text primary key, directory text, title text)");
+  d.run("insert into session values ('ses_alt', '/w/p', 'Windows PC prüfen'), ('ses_neu', '/w/p', 'New session - 2026-12-12T08:00:00.000Z')");
+  d.close();
+  expect(opencodeStale("ses_alt", "OpenCode", p)).toBe(true);
+  expect(opencodeStale("ses_alt", "OC | Windows PC prüfen", p)).toBe(false);
+  // frische Sitzung ohne eigenen Titel zeigt auch "OpenCode", bleibt aber gültig
+  expect(opencodeStale("ses_neu", "OpenCode", p)).toBe(false);
+  expect(opencodeStale("ses_unbekannt", "OpenCode", p)).toBe(false);
 });
