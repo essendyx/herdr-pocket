@@ -590,7 +590,7 @@ export class Actions {
     if (!o.cwd) throw new ActionError(400, "Projektordner fehlt");
     const kind = o.agent || "claude";
     if (!o.shell && !AGENT_KINDS.has(kind)) throw new ActionError(400, "Unbekannter Agent");
-    if (!o.shell && kind === "claude" && (!MODELS.has(o.model!) || !EFFORTS.has(o.effort!) || !MODES.includes(o.mode!))) throw new ActionError(400, "Ungültige Einstellungen");
+    if (!o.shell && kind === "claude" && (!MODELS.has(o.model!) || !EFFORTS.has(o.effort!) || !MODES.includes(o.mode as Mode))) throw new ActionError(400, "Ungültige Einstellungen");
     const extra = !o.shell && kind !== "claude" ? this.engineCfg(kind, o, true) : [];
     return this.wrap((async () => {
       let ws = o.ws;
