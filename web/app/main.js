@@ -156,7 +156,11 @@
     const m = $("#p-main");
     const was = m.dataset.pane; m.dataset.pane = state.tab;
     if (state.tab === "browser") return;
-    if (state.tab === "activity") { m.innerHTML = activityPane(); return; }
+    if (state.tab === "activity") {
+      // Neu zeichnen ohne Sprung nach oben (die Projekt-Übersicht ist lang und folgt dem Stand der Agents)
+      const v = state.actView || "tl", y = was === "activity" && m.dataset.act === v && m.querySelector(".scroll") ? m.querySelector(".scroll").scrollTop : 0;
+      m.dataset.act = v; m.innerHTML = activityPane(); if (y) m.querySelector(".scroll").scrollTop = y; return;
+    }
     if (state.tab === "settings") {
       // Nur beim Öffnen bauen. Neue Chat-Nachrichten oder Zustände (laufend, solange ein Agent arbeitet) rufen
       // renderMain auch auf; ein Neuaufbau ließe die Seite nach oben springen und Eingaben in Feldern verschwinden.
@@ -280,9 +284,10 @@
   }
   function activityPane() {
     const v = state.actView || "tl";
-    return '<div class="topbar gutter"><div class="brand"><b style="font-size:20px">Aktivität</b><span>' + (v === "costs" ? "Kosten" : "zuletzt") + '</span></div>' + (v === "costs" ? "" : '<a class="actexp" href="/api/activity/export" download title="Aktivität als JSONL herunterladen">Exportieren</a>') + '</div>' +
-      '<div class="gutter actseg"><div class="segw"><button type="button" data-actview="tl" aria-pressed="' + (v !== "costs") + '">Zeitleiste</button><button type="button" data-actview="costs" aria-pressed="' + (v === "costs") + '">Kosten</button></div></div>' +
-      '<div class="scroll gutter">' + (v === "costs" ? costsHTML() : '<div class="tl">' + tlHTML() + '</div>') + '</div>';
+    const pv = v === "projects";
+    return '<div class="topbar gutter"><div class="brand"><b style="font-size:20px">Aktivität</b><span>' + (v === "costs" ? "Kosten" : pv ? "Projekte" : "zuletzt") + '</span></div>' + (v === "costs" || pv ? "" : '<a class="actexp" href="/api/activity/export" download title="Aktivität als JSONL herunterladen">Exportieren</a>') + '</div>' +
+      '<div class="gutter actseg"><div class="segw"><button type="button" data-actview="tl" aria-pressed="' + (v !== "costs" && !pv) + '">Zeitleiste</button><button type="button" data-actview="costs" aria-pressed="' + (v === "costs") + '">Kosten</button><button type="button" data-actview="projects" aria-pressed="' + pv + '">Projekte</button></div></div>' +
+      '<div class="scroll gutter">' + (v === "costs" ? costsHTML() : pv ? H.overviewHTML() : '<div class="tl">' + tlHTML() + '</div>') + '</div>';
   }
 
   // Kosten über die Zeit zu API-Listenpreisen: Balken je Tag (antippen zeigt den Tag), Projekte, teuerste Sitzungen, Modelle

@@ -1,0 +1,118 @@
+// herdr App, Teil overview.js. Projekt-Übersicht unter Aktivität: alle Git-Projekte im Projektordner mit Branch, Änderungen,
+// Ahead/Behind, letztem Commit, laufenden Agents, offenen PRs mit CI und ihren Worktrees samt Aufräumen der verwaisten.
+// Grunddaten kommen sofort (/api/overview), die PRs von GitHub danach (/api/overview/prs).
+// Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
+(function () {
+  const H = window.HerdrApp;
+  const { API, esc, IOS_APP, state, T, PL, webUrl } = H;
+  // Aus späteren Teilen, aufgelöst erst beim Aufruf
+  const ago = (...a) => H.ago(...a);
+  const confirmSheet = (...a) => H.confirmSheet(...a);
+  const renderMain = (...a) => H.renderMain(...a);
+  const toast = (...a) => H.toast(...a);
+  H.share({ loadOverview, overviewHTML });
+
+  let data = null, prs = null, err = "", loading = false, cleaning = false;
+  const shown = () => state.tab === "activity" && state.actView === "projects";
+  const paint = () => { if (shown()) renderMain(); };
+
+  async function loadOverview(fresh) {
+    if (loading) return;
+    loading = true; err = "";
+    try { data = await API.get("/api/overview"); } catch (e) { err = e.message || "Übersicht ging nicht"; }
+    loading = false; paint();
+    // PRs danach: brauchen Netz, kommen getrennt
+    try { prs = await API.get("/api/overview/prs" + (fresh ? "?fresh=1" : "")); } catch (e) { prs = { gh: true, error: e.message, projects: {} }; }
+    paint();
+  }
+
+  const home = p => String(p || "").replace(/^\/home\/[^/]+/, "~");
+  const base = p => String(p || "").split("/").pop();
+  const CI = { ok: '<span class="cic ok" aria-label="Erfolgreich">✓</span>', fail: '<span class="cic bad" aria-label="Fehlgeschlagen">✕</span>', run: '<span class="cic run" aria-label="Läuft"></span>', none: "" };
+  const link = (u, inner) => webUrl(u) ? '<a href="' + (IOS_APP ? "x-safari-" : "") + esc(webUrl(u)) + '" target="_blank" rel="noopener noreferrer">' + inner + '</a>' : inner;
+  const orphans = () => data ? data.projects.flatMap(p => p.worktrees.filter(w => w.orphan).map(w => ({ project: p.name, dir: w.dir }))) : [];
+
+  function agentsHTML(ids) {
+    const list = ids.map(id => H.byId(id)).filter(Boolean);
+    if (!list.length) return "";
+    return '<div class="ovagents">' + list.map(a => '<button type="button" class="ovagent" data-ov-agent="' + esc(a.id) + '"><span class="dot ' + esc(a.status || "idle") + '"></span><span data-noi18n>' + esc(a.title || a.project) + '</span></button>').join("") + '</div>';
+  }
+  function prsHTML(p) {
+    if (!prs) return '<div class="ovline muted">PRs werden geladen …</div>';
+    if (!prs.gh) return "";
+    const r = prs.projects && prs.projects[p.name];
+    if (!r) return prs.error ? '<div class="ovline warn" data-noi18n>' + esc(prs.error) + '</div>' : "";
+    if (r.none) return "";
+    if (r.error) return '<div class="ovline warn"><span>GitHub: </span><span data-noi18n>' + esc(r.error) + '</span></div>';
+    if (!r.prs.length) return '<div class="ovline muted">Keine offenen PRs</div>';
+    return '<div class="ovprs">' + r.prs.map(x => '<div class="ovpr">' + CI[x.ci] + link(x.url, '<b data-noi18n>#' + x.number + '</b> <span data-noi18n>' + esc(x.title) + '</span>') + (x.draft ? ' <span class="ovtag">Entwurf</span>' : "") + '</div>').join("") + '</div>';
+  }
+  function wtHTML(p, w) {
+    const tags = [];
+    if (w.missing) tags.push('<span class="ovtag warn">Ordner fehlt</span>');
+    else {
+      tags.push(w.dirty === null ? '<span class="ovtag warn">unbekannt</span>' : w.dirty ? '<span class="ovtag warn">' + esc(PL(w.dirty, "{n} Datei geändert", "{n} Dateien geändert")) + '</span>' : '<span class="ovtag ok">sauber</span>');
+      tags.push(w.pushed ? '<span class="ovtag ok">gepusht</span>' : w.upstream ? '<span class="ovtag warn">' + esc(T("{n} ungepusht", { n: w.ahead })) + '</span>' : '<span class="ovtag">ohne Upstream</span>');
+      if (w.merged !== null) tags.push(w.merged ? '<span class="ovtag ok">gemergt</span>' : '<span class="ovtag">nicht gemergt</span>');
+    }
+    if (w.agents.length) tags.push('<span class="ovtag run">Agent läuft</span>');
+    if (w.app) tags.push('<span class="ovtag">von der App</span>');
+    const why = !w.orphan && w.why && !w.agents.length && w.why !== "Geänderte Dateien" && w.why !== "Nicht gepusht" ? '<div class="ovline muted">' + esc(w.why) + '</div>' : "";
+    return '<div class="ovwt' + (w.orphan ? " orphan" : "") + '"><div class="ovwthead"><span class="ovbr" data-noi18n>' + esc(w.branch || T("(losgelöst)")) + '</span><span class="ovdir" data-noi18n>' + esc(home(w.dir)) + '</span></div>' +
+      '<div class="ovtags">' + tags.join("") + (w.orphan ? '<button type="button" class="btn small" data-ov-clean="' + esc(p.name) + '" data-ov-dir="' + esc(w.dir) + '"' + (cleaning ? " disabled" : "") + '>Aufräumen</button>' : "") + '</div>' +
+      why + agentsHTML(w.agents) + '</div>';
+  }
+  function projHTML(p) {
+    const meta = [];
+    if (p.dirty) meta.push(PL(p.dirty, "{n} Datei geändert", "{n} Dateien geändert"));
+    if (p.upstream) { if (p.ahead) meta.push("↑" + p.ahead); if (p.behind) meta.push("↓" + p.behind); }
+    else if (p.branch) meta.push(T("ohne Upstream"));
+    if (p.last) meta.push(T("letzter Commit {wann}", { wann: ago(p.last) }));
+    const wts = p.worktrees.filter(w => !w.main);
+    return '<section class="ovproj"><div class="ovhead"><div class="ovname"><b data-noi18n>' + esc(p.name) + '</b>' + (p.branch ? '<span class="ovbr" data-noi18n>' + esc(p.branch) + '</span>' : "") + '</div>' +
+      '<button type="button" class="btn small" data-ov-new="' + esc(p.name) + '">Neuer Agent hier</button></div>' +
+      (p.error ? '<div class="ovline warn" data-noi18n>' + esc(p.error) + '</div>' : "") +
+      (meta.length ? '<div class="ovline muted" data-noi18n>' + esc(meta.join(" · ")) + '</div>' : "") +
+      agentsHTML(p.agents) + prsHTML(p) +
+      (wts.length ? '<div class="ovwts"><div class="ovsub">' + esc(PL(wts.length, "{n} Worktree", "{n} Worktrees")) + '</div>' + wts.map(w => wtHTML(p, w)).join("") + '</div>' : "") +
+      '</section>';
+  }
+  function overviewHTML() {
+    if (!data && !err) { if (!loading) loadOverview(); return '<div class="empty">Projekte werden geladen …</div>'; }
+    if (!data) return '<div class="empty" data-noi18n>' + esc(err) + '</div>';
+    const n = orphans().length;
+    const head = '<div class="ovtop"><span class="muted" data-noi18n>' + esc(home(data.root)) + '</span><span class="ovgap"></span>' +
+      (n ? '<button type="button" class="btn small" data-ov-clean-all' + (cleaning ? " disabled" : "") + '>' + esc(T("Alle verwaisten aufräumen ({n})", { n })) + '</button>' : "") +
+      '<button type="button" class="btn small" data-ov-reload' + (loading ? " disabled" : "") + '>Neu laden</button></div>';
+    if (!data.projects.length) return head + '<div class="empty">Keine Git-Projekte im Projektordner.</div>';
+    return head + data.projects.map(projHTML).join("");
+  }
+
+  async function clean(items) {
+    if (cleaning) return;
+    cleaning = true; paint();
+    try {
+      const r = await API.post("/api/overview/cleanup", { items });
+      const ok = r.results.filter(x => x.ok).length, bad = r.results.filter(x => !x.ok);
+      if (bad.length) toast(T("{ok} aufgeräumt, {n} nicht: {grund}", { ok, n: bad.length, grund: bad.map(x => base(x.dir) + " (" + I18N.tr(x.error || "") + ")").join(", ") }));
+      else toast(PL(ok, "{n} Worktree aufgeräumt", "{n} Worktrees aufgeräumt"));
+    } catch (e) { toast(e.message); }
+    cleaning = false;
+    await loadOverview();
+  }
+
+  document.addEventListener("click", e => {
+    const t = e.target.closest && e.target.closest("[data-ov-agent], [data-ov-new], [data-ov-clean], [data-ov-clean-all], [data-ov-reload]");
+    if (!t) return;
+    e.stopPropagation();
+    if (t.dataset.ovAgent) { H.openAgent(t.dataset.ovAgent); return; }
+    if (t.dataset.ovNew) { H.openSheet(t.dataset.ovNew); return; }
+    if (t.hasAttribute("data-ov-reload")) { loadOverview(true); return; }
+    const items = t.hasAttribute("data-ov-clean-all") ? orphans() : [{ project: t.dataset.ovClean, dir: t.dataset.ovDir }];
+    if (!items.length) return;
+    const names = items.map(x => base(x.dir)).join(", ");
+    confirmSheet(items.length > 1 ? T("{n} verwaiste Worktrees aufräumen?", { n: items.length }) : "Worktree aufräumen?",
+      T("Entfernt: {liste}. Vorher prüft die App noch einmal, dass nichts geändert oder ungepusht ist; sonst bleibt der Worktree. Den Branch löscht sie nur, wenn er schon im Hauptzweig steckt.", { liste: names }), [
+        { l: "Aufräumen", kind: "primary", act: () => clean(items) }, { l: "Abbrechen" }]);
+  }, true);
+})();

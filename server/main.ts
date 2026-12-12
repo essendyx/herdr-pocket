@@ -44,6 +44,7 @@ import { agentApiRoutes } from "./routes/agentapi.ts";
 import { pushRoutes } from "./routes/push.ts";
 import { talkAllRoutes } from "./routes/talkall.ts";
 import type { OvAgent } from "./talkall.ts";
+import { overviewRoutes } from "./routes/overview.ts";
 import { IntegError, telegramOf, telegramView, saveTelegram, telegramToken, telegramGroups, saveTelegramGroup, removeTelegramGroup, telegramChatTitle, TG_CHAT_RE, ttsOf, ttsView, saveTts, talkModel, talkEngine, speech } from "./integ.ts";
 import { Talk, startClaude, systemPrompt, feedSince, routeTasks, newsNote, untrusted } from "./talk.ts";
 import { loadSmtp, saveSmtp, smtpPass, sendMail, MailError } from "./mail.ts";
@@ -1036,15 +1037,17 @@ async function wtForget(e: WtEntry) {
   const err = await forgetWorktree(exec, e.main, e.dir);
   if (err) console.error("Worktree aufräumen: " + e.dir + ":", err);
 }
-function wtUsed(): Set<string> {
+// Belegte Ordner (aufgelöst): Agents, Shells, Schläfer und offene Rückgängig-Token
+function busyPaths(): string[] {
   const s = poller.snapshot, now = Date.now();
-  return usedDirs([
+  return [
     ...s.agents.flatMap(a => [a.home || a.cwd, a.cwd]),
     ...s.shells.map(x => x.cwd),
     ...sleeping.map(x => x.cwd),
     ...[...undo.values()].filter(u => u.exp >= now).map(u => String(u.info?.cwd || "")),
-  ].map(canon), wts);
+  ].filter(Boolean).map(canon);
 }
+function wtUsed(): Set<string> { return usedDirs(busyPaths(), wts); }
 let tidying = false;
 async function tidyWorktrees() {
   // Ohne aktuellen Stand von herdr sähe jeder Worktree frei aus
@@ -1179,6 +1182,12 @@ const zm = new SecondOpinions({ exec, stateDir: STATE_DIR, lang: L, gh: () => !!
 const zmApi = zweitmeinungRoutes({ zm, agentOf, homeOf, dirOf: async a => (await agentWorkDir(a).catch(() => undefined)) || homeOf(a)!,
   avail: () => (FEATURES.kinds || []).filter(k => ZM_KINDS.includes(k) && !!whichTool(k)) });
 const filesApi = fileRoutes({ agentOf, exec, activity });
+// Projekt-Übersicht (overview.ts): Agents je Projekt und Worktree, Aufräumen nur, wenn herdr einen aktuellen Stand hat
+const overviewApi = overviewRoutes({ exec, root: () => PROJECTS_ROOT, roots: () => [ROOT_RAW, projectsReal()], canon, gh: () => !!FEATURES.gh,
+  agents: () => poller.snapshot.agents.map(a => ({ id: a.id, path: canon(a.home || a.cwd) })),
+  app: dir => wts.some(e => !e.removedAt && e.dir === dir),
+  busy: () => poller.snapshot.ok ? busyPaths() : null,
+  removed: dir => { const e = wts.find(x => x.dir === dir && !x.removedAt); if (e) { e.removedAt = Date.now(); e.blocked = null; saveWts(); } scheduleState(); } });
 const previewApi = previewRoutes({ previewOrigin: PREVIEW_ORIGIN, origin: ORIGIN, gate: PV_GATE });
 // Gespräch über alle Agents: Stand jedes Agents (wartende mit ihrer offenen Frage) und die Zusammenfassung seit "Gelesen"
 async function talkAllAgents(): Promise<OvAgent[]> {
@@ -2082,6 +2091,7 @@ async function route(req: Request, url: URL): Promise<Response> {
   }
   { const res = await gitApi(req, url); if (res) return res; }
   { const res = await zmApi(req, url); if (res) return res; }
+  { const res = await overviewApi(req, url); if (res) return res; }
   { const res = await filesApi(req, url); if (res) return res; }
   { const res = await previewApi(req, url); if (res) return res; }
   // Zusammenfassung über alle Agents

@@ -131,6 +131,10 @@ function startServer() {
       if (u.pathname.endsWith("/image")) { calls.push({ m: req.method, p: decodeURIComponent(u.pathname), body: null }); return J({ path: "/home/alex/Bilder/herdr-app-x.png" }); }
       if (u.pathname === "/api/transcribe") return J({ text: "Hallo aus Groq" });
       if (u.pathname === "/api/activity") return J({ entries: fake.ACT });
+      // Projekt-Übersicht: Grunddaten, PRs (je Projekt auch Fehler), Aufräumen
+      if (u.pathname === "/api/overview") return J(fake.OVERVIEW || { root: "/home/alex/src", projects: [] });
+      if (u.pathname === "/api/overview/prs") return J(fake.OV_PRS || { gh: false, projects: {} });
+      if (u.pathname === "/api/overview/cleanup") return J({ results: (body?.items || []).map((x: any) => ({ ...x, ok: !String(x.dir).includes("nein"), ...(String(x.dir).includes("nein") ? { error: "1 Datei geändert" } : {}) })) });
       if (u.pathname === "/api/settings/voice" && req.method === "GET") return J(VOICE);
       if (u.pathname === "/api/settings/voice" && req.method === "PUT") return J({ ...VOICE, baseUrl: body.baseUrl, model: body.model, language: body.language, keyHint: body.key ? "sk-n…9999" : VOICE.keyHint, keySource: body.key ? "app" : VOICE.keySource });
       if (u.pathname === "/api/settings/voice/test") return J({ ok: true, ms: 231 });
