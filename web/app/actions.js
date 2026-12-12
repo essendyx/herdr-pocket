@@ -276,7 +276,7 @@
     toast("Starte " + (KIND_NAME[kind] || "Agent") + " …");
     const body = { agent: kind };
     if (kind === "claude") Object.assign(body, { mode: draft.mode, model: draft.model, effort: draft.effort });
-    if (kind !== "claude") { await loadModels(); const p = pickOf(kind, draft.eng[kind]); Object.assign(body, { model: p.model, effort: p.effort }); }
+    if (kind !== "claude") { await loadModels(); const p = pickOf(kind, draft.eng[kind]); Object.assign(body, { model: p.model, effort: p.effort, mode: kind === "opencode" ? (draft.eng[kind] || {}).mode : undefined }); }
     try {
       await API.post("/api/shells/" + enc(id) + "/agent", body);
       state.shell = null;
@@ -290,7 +290,7 @@
     if (!isClaude(a) && k === "mode") {
       try {
         await API.post("/api/agents/" + enc(id) + "/config", { mode: v });
-        toast("Modus: " + (v === "plan" ? "Plan" : "Standard"));
+        toast(T("Modus: {name}", { name: H.engModeName(a.kind, v) }));
       } catch (e) { toast(e.message); }
       return;
     }
@@ -308,8 +308,9 @@
       toast(k === "mode" ? "Modus: " + MODE[v].l : k === "model" ? "Modell: " + MODELS.find(m => m.v === v).n : "Effort: " + EFF[v]);
     } catch (e) { toast(e.message); }
   }
-  // Unterhaltung umbenennen ("/rename <name>"), Claude, Codex und Antigravity. Vorbelegt mit dem Titel ohne Codex-Zusatz " | Ordner".
-  function canRename(a) { return a.kind === "claude" || a.kind === "codex" || a.kind === "agy"; }
+  // Unterhaltung umbenennen ("/rename"), Claude, Codex, Antigravity und opencode (dort erst mit Sitzung).
+  // Vorbelegt mit dem Titel ohne Codex-Zusatz " | Ordner" bzw. opencodes Vorsatz "OC | ".
+  function canRename(a) { return a.kind === "claude" || a.kind === "codex" || a.kind === "agy" || (a.kind === "opencode" && !!a.sessionId); }
   function renameAgent(a) {
     confirmSheet("Umbenennen", "Der Name steht danach in der Liste und im Fenstertitel. Geht nur, wenn der Agent nicht arbeitet.", [
       { l: "Umbenennen", kind: "primary", act: async v => {
@@ -317,7 +318,7 @@
         try { await API.post("/api/agents/" + enc(a.id) + "/rename", { name }); toast("Umbenannt: " + name); } catch (e) { toast(e.message); }
       } },
       { l: "Abbrechen" }], { input: { label: "Neuer Name" } });
-    const i = $("#sheetIn"); if (i) { i.maxLength = 80; i.value = String(a.title || "").split(" | ")[0]; i.select(); }
+    const i = $("#sheetIn"); if (i) { i.maxLength = 80; i.value = a.kind === "opencode" ? String(a.title || "").replace(/^OC \| /, "") : String(a.title || "").split(" | ")[0]; i.select(); }
   }
   async function startNew() {
     const kind = document.querySelector('#kindChips [aria-pressed="true"]').dataset.kind;
@@ -335,7 +336,7 @@
     const body = { agent: kind === "shell" ? undefined : kind, project: np || (mate ? projName(mate.home || mate.cwd) : $("#np").value), newProject: np || undefined, mode: draft.mode, model: draft.model, effort: draft.effort, prompt: kind === "shell" ? "" : $("#nt").value, shell: kind === "shell", name: kind === "claude" || kind === "codex" ? $("#nn").value.trim() || undefined : undefined };
     // Modell und Effort gehören zum gewählten Agent: bei Claude die Claude-Wahl samt Modus, sonst die der Engine
     if (wt) body.worktree = wt;
-    if (kind !== "claude" && kind !== "shell") { const p = pickOf(kind, draft.eng[kind]); draft.eng[kind] = p; Object.assign(body, { mode: undefined, model: p.model, effort: p.effort }); }
+    if (kind !== "claude" && kind !== "shell") { const mo = (draft.eng[kind] || {}).mode, p = pickOf(kind, draft.eng[kind]); draft.eng[kind] = Object.assign(p, mo ? { mode: mo } : {}); Object.assign(body, { mode: kind === "opencode" ? mo : undefined, model: p.model, effort: p.effort }); }
     store.set("newDraft", draft);
     closeSheet(); toast("Starte …");
     try {

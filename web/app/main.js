@@ -3,7 +3,7 @@
 (function () {
   const H = window.HerdrApp;
   const { $, ago, API, app, autoRead, BACK, byId, catOf, changesHTML, CHEV, chunks, CLEARX, EFF, engModelName, esc,
-    CODEX_MODES, feedParts, fill, hasAi, hasChat, home, IOS_APP, isClaude, isDesk, KIND_LONG, loadModels, MODE, modelName, morph,
+    feedParts, fill, hasAi, hasChat, home, IOS_APP, isClaude, isDesk, KIND_LONG, loadModels, MODE, modelName, morph,
     optSelect, PL, previewBtns, RANK, readKey, SEND, shellById, shown, SPEAK, SPEAK_SVG, state, store, T, TERM_SVG,
     toast } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
@@ -217,7 +217,7 @@
     const keepFeed = of && of._feedKey === a.id ? of : null;
     keepComposer(() => { const kept = patchMain(m, headHTML + segHTML +
         (!isClaude(a) ? '<div class="cfgrow gutter"><span class="cfg kind-' + esc(a.kind) + '">' + esc(KIND_LONG[a.kind] || a.kind) + '</span>' + previewBtns(a) + H.ciChip(a) +
-          (a.kind === "codex" ? '<button type="button" class="cfg mode-' + (a.mode === "plan" ? "plan" : "default") + '" data-cfg="mode"><span class="k">Modus</span>' + esc((CODEX_MODES.find(x => x.v === a.mode) || CODEX_MODES[0]).s) + CHEV + '</button>' : "") +
+          (a.kind === "codex" || a.kind === "opencode" ? '<button type="button" class="cfg mode-' + (a.mode === "plan" ? "plan" : "default") + '" data-cfg="mode"><span class="k">Modus</span>' + esc(H.engModeName(a.kind, a.mode)) + CHEV + '</button>' : "") +
           (canCfg(a) ? (H.MC ? "" : (loadModels(), "")) + '<button type="button" class="cfg" data-cfg="model"><span class="k">Modell</span><span data-noi18n>' + esc(engModelName(a.kind, a.model)) + '</span>' + CHEV + '</button>' +
             ((catOf(a.kind) && (catOf(a.kind).models.find(x => x.id === a.model) || {}).efforts || []).length || (a.effort && a.kind === "codex") ? '<button type="button" class="cfg" data-cfg="effort"><span class="k">Effort</span>' + esc(EFF[a.effort] || a.effort || "?") + CHEV + '</button>' : "") : "") + '</div>' : '<div class="cfgrow gutter">' + previewBtns(a) + H.ciChip(a) +
           '<button type="button" class="cfg ctx' + (a.ctx >= 80 ? " hot" : "") + '" data-ctx title="Kontext-Füllstand">' + ringSVG(Number(a.ctx) || 0) + (Number(a.ctx) || 0) + ' %</button>' +

@@ -1,0 +1,40 @@
+
+  ┃                                                                                                 Mock Titel
+  ┃  Sag hallo
+  ┃                                                                                                 Context
+                                                                                                    13 tokens
+     Hallo vom Mock.                                                                                0% used
+                                                                                                    $0.00 spent
+     ▣  Build · Mock Eins · 4.7s
+                                                                                                    LSP
+                                                                                                    LSPs are disabled
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃
+  ┃                                                                                                 /home/alex/src/
+  ┃  Build · Mock Eins Mock                                                                         demo:main
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   /home/alex/src/demo                    13  ctrl+p commands    • OpenCode 1.19.5
+

@@ -193,7 +193,7 @@ test("Auftrag mit Codex oder opencode: Agent wählbar, Modelle und Effort aus de
   (d.querySelector("[data-jsave]") as any).click();
   await new Promise(r => setTimeout(r, 40));
   expect(calls.find(c => c.m === "POST" && c.p === "/api/jobs")!.body).toMatchObject({ name: "Codex-Lauf", engine: "codex", model: "", effort: "high" });
-  // opencode: Modelle des Anbieters, kein Effort
+  // opencode: Modelle des Anbieters; Effort (Variante) nur bei Modellen mit Varianten, Standard vorgewählt
   (d.querySelector("[data-job-new]") as any).click();
   await new Promise(r => setTimeout(r, 80));
   (d.getElementById("jName") as any).value = "Lokal";
@@ -201,10 +201,11 @@ test("Auftrag mit Codex oder opencode: Agent wählbar, Modelle und Effort aus de
   (d.querySelector('[data-jengine="opencode"]') as any).click();
   expect(d.querySelector('[data-pick="job"][data-k="effort"]')).toBeNull();
   (d.querySelector('[data-pick="job"][data-eng="opencode"][data-val="ollama/llama"]') as any).click();
+  expect([...d.querySelectorAll('[data-pick="job"][data-k="effort"]')].map((b: any) => b.dataset.val)).toEqual(["default", "high"]);
   calls.length = 0;
   (d.querySelector("[data-jsave]") as any).click();
   await new Promise(r => setTimeout(r, 40));
-  expect(calls.find(c => c.m === "POST" && c.p === "/api/jobs")!.body).toMatchObject({ engine: "opencode", model: "ollama/llama", effort: "" });
+  expect(calls.find(c => c.m === "POST" && c.p === "/api/jobs")!.body).toMatchObject({ engine: "opencode", model: "ollama/llama", effort: "default" });
   await w.happyDOM.abort(); w.close();
 });
 

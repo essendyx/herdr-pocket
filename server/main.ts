@@ -21,6 +21,7 @@ import { readSession, transcriptPath, type SessionInfo } from "./transcript.ts";
 import { agyPath, searchAgy, refreshAgyModels, agyAccount } from "./agy.ts";
 import { readAgentLog, codexPath, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, opencodeStale, codexUsage, codexHome, codexFreshScreen, codexProcs } from "./agentlogs.ts";
 import { codexModels } from "./codexmodels.ts";
+import { ocFooter, ocEffort, refreshOcCache } from "./opencode.ts";
 import { catalogs, catalogOf, pick, CLAUDE_MODELS, defaultForArea, withGlobalModel, type ModelArea, type ModelDefaults } from "./models.ts";
 import { nextTip, answerTip } from "./agenttips.ts";
 import { describeDrop, matchSent, pruneDismissed } from "./dropped.ts";
@@ -207,8 +208,7 @@ async function chatReportData(a: Agent) {
   const git = async (args: string[]) => { const r = await exec(["git", "-C", dir, ...args], { timeoutMs: 5000 }); return r.code === 0 ? r.out.trim() : ""; };
   const [branch, commit, dirty] = await Promise.all([git(["rev-parse", "--abbrev-ref", "HEAD"]), git(["rev-parse", "--short", "HEAD"]), git(["status", "--porcelain"])]);
   const meta: AgentMeta = { id: a.id, kind: a.kind, project: a.project, title: plainTitle(a.title), status: a.status, cwd: a.cwd, home: a.home, workDir: i?.workDir,
-    sessionId: a.sessionId, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? null, effort: cfgOf(a.sessionId, i, "effort") ?? i?.effort ?? null,
-    mode: a.kind === "codex" ? await codexModeOf(a.id) : i?.mode ?? null, ctx: i?.ctx ?? 0, branch: branch || undefined, commit: commit || undefined, dirty: !!dirty };
+    sessionId: a.sessionId, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? null, ...(await liveCfg(a, i)), ctx: i?.ctx ?? 0, branch: branch || undefined, commit: commit || undefined, dirty: !!dirty };
   const feed = i?.feed ?? [];
   let raw: { name: string; text: string } | undefined;
   try {
@@ -540,6 +540,14 @@ const refreshAgy = async (force = false) => {
   if (await refreshAgyModels(STATE_DIR, cmd => exec(cmd, { cwd: "/tmp", timeoutMs: 60_000 }))) scheduleState();
 };
 setTimeout(() => void refreshAgy(), 25_000); setInterval(() => void refreshAgy(), 3600_000);
+// opencode: Modelle samt Varianten ("opencode models --verbose") und Modi ("opencode agent list"), beim Start und alle 6 Stunden
+let ocModelsAt = 0;
+const refreshOc = async (force = false) => {
+  if (!(FEATURES.kinds || []).includes("opencode") || !whichTool("opencode") || (!force && Date.now() - ocModelsAt < 6 * 3600_000)) return;
+  ocModelsAt = Date.now();
+  if (await refreshOcCache(STATE_DIR, cmd => exec(cmd, { cwd: "/tmp", timeoutMs: 60_000 }))) scheduleState();
+};
+setTimeout(() => void refreshOc(), 30_000); setInterval(() => void refreshOc(), 3600_000);
 const areaDefault = (area: ModelArea, opts: { engine?: string; engines?: string[] } = {}) => defaultForArea(modelCatalogs(), settings.modelDefaults, area, opts);
 // Modell und Effort beim Start eines Agents (neuer Agent und "hier starten"): Ausdrückliches, sonst Vorgabe "Agenten"/"Allgemein"
 // dieser KI, für Claude zuletzt Opus mit hohem Effort
@@ -620,7 +628,7 @@ jobs.runner = (j, prompt, timeoutMs) => {
   const r = cat ? pick(withGlobalModel(cat, areaDefault("job", { engine: cat.engine })), { model: j.model || undefined, effort: j.effort || undefined }, false) : { model: j.model || undefined, effort: j.effort || undefined };
   const mo = typeof r === "string" ? {} : r;
   if (j.engine === "codex") return runCodexJob(sp, prompt, j.cwd, timeoutMs, mo);
-  if (j.engine === "opencode") return runOpencodeJob(sp, prompt, j.cwd, timeoutMs, mo.model);
+  if (j.engine === "opencode") return runOpencodeJob(sp, prompt, j.cwd, timeoutMs, mo.model, mo.effort);
   if (j.engine === "agy") return runAgyJob(sp, prompt, j.cwd, timeoutMs, mo);
   return Promise.resolve(null);
 };
@@ -779,6 +787,23 @@ async function codexModeOf(id: string): Promise<string | null> {
   codexModeCache.set(id, { at: Date.now(), mode });
   return mode;
 }
+// opencode: Modus und Effort (Variante) stehen in der Eingabezeile, ebenso 5 s zwischengespeichert
+const ocFootCache = new Map<string, { at: number; f: { mode: string; effort: string } | null }>();
+async function ocFootOf(id: string): Promise<{ mode: string; effort: string } | null> {
+  const c = ocFootCache.get(id);
+  if (c && Date.now() - c.at < 5_000) return c.f;
+  const raw = ocFooter(await readVisible(id));
+  const f = raw ? { mode: raw.mode, effort: ocEffort(raw.variant) } : c?.f ?? null;
+  ocFootCache.set(id, { at: Date.now(), f });
+  return f;
+}
+// Modus und Effort eines laufenden Agents: Codex und opencode vom Bildschirm, sonst aus dem Verlauf
+async function liveCfg(a: Agent, i: SessionInfo | null, welcome?: { effort?: string | null } | null): Promise<{ mode: string | null; effort: string | null }> {
+  const effort = cfgOf(a.sessionId, i, "effort") ?? i?.effort ?? welcome?.effort ?? null;
+  if (a.kind === "codex") return { mode: await codexModeOf(a.id), effort };
+  if (a.kind === "opencode") { const f = await ocFootOf(a.id); return { mode: f?.mode ?? i?.mode ?? null, effort: f?.effort ?? effort }; }
+  return { mode: i?.mode ?? null, effort };
+}
 // Fenstertitel "Claude Code" sagt nichts, dann lieber den Projektnamen zeigen
 const plainTitle = (t: string) => /^[^\p{L}]*claude( code)?[^\p{L}]*$/iu.test(t) ? "" : t;
 async function stateJson() {
@@ -795,9 +820,9 @@ async function stateJson() {
     // Token-Verbrauch der Sitzung samt Subagents; liest nur, was seit dem letzten Mal dazugekommen ist
     const tp = a.kind === "claude" && a.sessionId && mtimeOf(a) ? transcriptPath(a.cwd, a.sessionId) : "";
     const welcome = !i && a.kind === "claude" ? await welcomeOf(a.id) : null;
-    const cmode = a.kind === "codex" ? await codexModeOf(a.id) : null;
+    const live = await liveCfg(a, i, welcome);
     const usage = tp ? await sessionUsage(tp, tp.replace(/\.jsonl$/, "") + "/subagents").catch(() => null) : null;
-    return { ...a, title: plainTitle(a.title), welcome, usage, pinned: isPinned(pins, a), pinOrder: pinIndex(pins, a), muted: isPinned(mutes, a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: cfgOf(a.sessionId, i, "effort") ?? i?.effort ?? welcome?.effort ?? null, mode: a.kind === "codex" ? cmode : i?.mode ?? null, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
+    return { ...a, title: plainTitle(a.title), welcome, usage, pinned: isPinned(pins, a), pinOrder: pinIndex(pins, a), muted: isPinned(mutes, a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
   }));
   // Schläfer im Worktree wie laufende Agents dem Hauptprojekt zuordnen; blockierte Worktrees zeigt die App mit Grund
   const sleepers = sleeping.map(x => { const e = ownerOf(wts, canon(x.cwd)); return { ...x, pinned: pins.includes(x.sessionId), pinOrder: pins.indexOf(x.sessionId), ...(e ? { proj: e.main, project: basename(e.main), branch: e.branch } : {}) }; });
@@ -1349,6 +1374,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     await actions.setConfig(a.id, { mode: b.mode, model: b.model, effort: b.effort });
     if (a.sessionId && (b.model || b.effort)) cfgSet.set(a.sessionId, { model: b.model || null, effort: b.effort || null, at: Date.now() });
     if (b.mode) codexModeCache.delete(a.id);
+    ocFootCache.delete(a.id);
     sessions.delete(a.id); scheduleState(); return json({ ok: true });
   }
   if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/rename$/))) {
@@ -1950,6 +1976,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     } catch (e: any) { return fail(400, e.message || "Ging nicht"); }
     FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool);
     if (Array.isArray(b.kinds) && b.kinds.includes("agy")) void refreshAgy(true);
+    if (Array.isArray(b.kinds) && b.kinds.includes("opencode")) void refreshOc(true);
     scheduleState();
     return json(featureView());
   }

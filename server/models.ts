@@ -4,16 +4,19 @@
 //   claude:   feste Liste (Aliase von Claude Code), Effort low bis max
 //   codex:    Liste aus ~/.codex/models_cache.json (pflegt Codex selbst), Effort je Modell
 //   agy:      Antigravity, Liste des Google-Kontos ("agy models", im Zustandsordner gemerkt), Effort je Modell
-//   opencode: Modelle der Anbieter aus ~/.config/opencode/opencode.json ("anbieter/modell"), kein Effort
+//   opencode: Liste aus "opencode models" (im Zustandsordner gemerkt, siehe opencode.ts) plus die Anbieter aus
+//             ~/.config/opencode/opencode.json ("anbieter/modell"); Effort sind opencodes Varianten, dazu die Modi (Agents)
 //   openai:   eigene API (Hintergrund-KI), das eine eingestellte Modell
 import { readFileSync } from "fs";
 import { join } from "path";
 import { codexModels, codexDir } from "./codexmodels.ts";
 import { agyModels } from "./agy.ts";
+import { ocCache, type OcMode } from "./opencode.ts";
 
 export type Engine = "claude" | "codex" | "agy" | "opencode" | "openai";
 export type ModelOpt = { id: string; name: string; desc: string; efforts: string[]; effort: string | null };
-export type Catalog = { engine: Engine; name: string; models: ModelOpt[]; model: string | null; hint: string };
+// modes: nur opencode (primäre Agents wie build und plan, per Tab im Programm)
+export type Catalog = { engine: Engine; name: string; models: ModelOpt[]; model: string | null; hint: string; modes?: OcMode[] };
 export type Pick = { model?: string; effort?: string };
 export type GlobalModel = { engine: Engine; model: string; effort?: string };
 export type ModelArea = "agent" | "optimize" | "job" | "talk";
@@ -76,19 +79,23 @@ export function agyCatalog(stateDir: string): Catalog {
   return { engine: "agy", name: ENGINE_NAME.agy, models, model: models[0]?.id ?? null, hint: "" };
 }
 
-export function opencodeCatalog(home: string, label = ""): Catalog {
+export function opencodeCatalog(home: string, label = "", stateDir = ""): Catalog {
   let j: any = null;
   try { j = JSON.parse(readFileSync(join(home, ".config/opencode/opencode.json"), "utf8")); } catch {}
-  const models: ModelOpt[] = [];
+  const cache = stateDir ? ocCache(stateDir) : { models: [], modes: [] };
+  const provName = (pid: string) => String(j?.provider?.[pid]?.name || pid);
+  // Varianten (opencodes Effort): "default" ist opencodes Standard ohne Variante
+  const opt = (id: string, name: string, variants: string[]): ModelOpt => ({ id, name, desc: provName(id.split("/")[0]), efforts: variants.length ? ["default", ...variants] : [], effort: variants.length ? "default" : null });
+  const models: ModelOpt[] = cache.models.filter(m => SAFE_MODEL.test(m.id)).map(m => opt(m.id, m.name, m.variants));
   for (const [pid, p] of Object.entries<any>(j?.provider || {})) {
     for (const [mid, m] of Object.entries<any>(p?.models || {})) {
       const id = pid + "/" + mid;
-      if (SAFE_MODEL.test(id)) models.push({ id, name: String(m?.name || mid), desc: String(p?.name || pid), efforts: [], effort: null });
+      if (SAFE_MODEL.test(id) && !models.some(x => x.id === id)) models.push(opt(id, String(m?.name || mid), Object.keys(m?.variants || {}).filter(v => SAFE_EFFORT.test(v) && v !== "default")));
     }
   }
   const def = typeof j?.model === "string" && SAFE_MODEL.test(j.model) ? j.model : null;
   if (def && !models.some(m => m.id === def)) models.unshift({ id: def, name: label || def.split("/").pop()!, desc: def.split("/")[0], efforts: [], effort: null });
-  return { engine: "opencode", name: ENGINE_NAME.opencode, models, model: def ?? models[0]?.id ?? null, hint: models.length ? "" : "In ~/.config/opencode/opencode.json ist kein Modell eingetragen. Bis dahin gilt die Vorgabe von opencode." };
+  return { engine: "opencode", name: ENGINE_NAME.opencode, models, model: def ?? models[0]?.id ?? null, modes: cache.modes.length ? cache.modes : undefined, hint: models.length ? "" : "In ~/.config/opencode/opencode.json ist kein Modell eingetragen. Bis dahin gilt die Vorgabe von opencode." };
 }
 
 export function openaiCatalog(model: string): Catalog {
@@ -104,7 +111,7 @@ export function catalogs(c: CatalogCtx): Catalog[] {
   if (c.kinds.includes("claude")) out.push(claudeCatalog());
   if (c.kinds.includes("codex")) out.push(codexCatalog(c.codexDir));
   if (c.kinds.includes("agy")) out.push(agyCatalog(c.stateDir || ""));
-  if (c.kinds.includes("opencode")) out.push(opencodeCatalog(c.home, c.localModel));
+  if (c.kinds.includes("opencode")) out.push(opencodeCatalog(c.home, c.localModel, c.stateDir));
   if (c.apiModel) out.push(openaiCatalog(c.apiModel));
   return out;
 }
@@ -134,6 +141,7 @@ export function engineArgs(engine: string, p: Pick): string[] {
   const effort = p.effort && SAFE_EFFORT.test(p.effort) ? p.effort : undefined;
   if (engine === "claude") return [...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : [])];
   if (engine === "codex") return [...(model ? ["-m", model] : []), ...(effort ? ["-c", `model_reasoning_effort="${effort}"`] : [])];
+  // opencode kennt beim Start im Terminal keine Variante: die stellt die App danach mit Strg+T ein (actions.ts)
   if (engine === "opencode") return model ? ["-m", model] : [];
   if (engine === "agy") return [...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : [])];
   return [];

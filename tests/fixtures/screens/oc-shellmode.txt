@@ -1,0 +1,40 @@
+
+  ┃                                                                                                 Neuer Name
+  ┃  Sag hallo
+  ┃                                                                                                 Context
+                                                                                                    13 tokens
+     Hallo vom Mock.                                                                                0% used
+                                                                                                    $0.00 spent
+     ▣  Build · Mock Eins · 4.7s
+                                                                                                    LSP
+  ┃                                                                                                 LSPs are disabled
+  ┃  $ echo hallo-welt && ls
+  ┃
+  ┃  hallo-welt
+  ┃
+
+  ┃
+  ┃  $ ls /gibtsnicht
+  ┃
+  ┃  ls: cannot access '/gibtsnicht': No such file or directory
+  ┃
+
+     ▣  Build · Mock Eins
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃  ls
+  ┃                                                                                                 /home/alex/src/
+  ┃  Shell                                                                                          demo:main
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   /home/alex/src/demo                    esc exit shell mode    • OpenCode 1.19.5
+

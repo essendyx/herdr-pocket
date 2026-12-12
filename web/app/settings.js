@@ -2,7 +2,7 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, aiProv, API, app, byId, catOf, CODEX_MODES, EFFORTS, engPick, engSelect, esc, feat, isClaude, keepFocus, loadModels,
+  const { $, aiProv, API, app, byId, catOf, EFFORTS, engPick, engSelect, esc, feat, isClaude, keepFocus, loadModels,
     mdText, MODE, modelDefaultsHTML, modelKey, MODELS, MODES, pickFields, PL, safeSvg, sleepers, state, T, toast,
     webUrl } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
@@ -1154,19 +1154,19 @@
     await loadModels();
     const busy = a.status === "working" || a.status === "blocked";
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Agent einstellen"><div class="grab"></div><h2>' + esc(a.project) + '</h2><div class="hint">' + esc(a.title) + '</div>' +
-      (a.kind === "codex" ? codexModeField(a.mode) : "") +
+      engModeField(a.kind, a.mode) +
       (a.sessionId ? pickFields("cfg", a.kind, { model: a.model, effort: a.effort }) : "") +
-      '<div class="hint">' + (busy ? "Der Agent arbeitet gerade. Änderungen gehen erst, wenn er fertig ist." : a.sessionId ? "Modell und Effort starten die Sitzung kurz neu, der Verlauf bleibt. Gilt nur für diesen Agent." : "Modell und Effort gehen erst, wenn die Sitzung eine Nachricht hat.") + '</div>' +
+      '<div class="hint">' + (busy ? "Der Agent arbeitet gerade. Änderungen gehen erst, wenn er fertig ist." : !a.sessionId ? "Modell und Effort gehen erst, wenn die Sitzung eine Nachricht hat." : a.kind === "opencode" ? "Modus und Effort gelten sofort, opencode merkt sich den Effort je Modell. Ein anderes Modell startet die Sitzung kurz neu, der Verlauf bleibt." : "Modell und Effort starten die Sitzung kurz neu, der Verlauf bleibt. Gilt nur für diesen Agent.") + '</div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-close-btn style="flex:1">Fertig</button></div></div></div>';
     cfgOnly(a, only);
   }
-  // Codex: Standard oder Plan, wie Shift+Tab im Agent
-  function codexModeField(mode) {
-    const m = CODEX_MODES.find(x => x.v === mode) || CODEX_MODES[0];
-    return '<div class="field" role="group" aria-labelledby="cf-cxo"><label id="cf-cxo">Modus</label><div class="segw">' + CODEX_MODES.map(x => '<button type="button" data-set="mode" data-val="' + x.v + '" aria-pressed="' + (m.v === x.v) + '">' + esc(x.s) + '</button>').join("") + '</div><div class="hint">' + esc(m.d) + '</div></div>';
+  // Codex: Standard oder Plan (Shift+Tab im Agent); opencode: seine primären Agents wie Build und Plan (Tab)
+  function engModeField(kind, mode) {
+    const list = H.engModes(kind);
+    return H.modeField(list, mode, x => '<button type="button" data-set="mode" data-val="' + esc(x.v) + '" aria-pressed="' + ((list.find(y => y.v === mode) || list[0]).v === x.v) + '">' + esc(x.s) + '</button>', "cf-cx");
   }
-  // Modell wählbar: Claude immer, die anderen mit Sitzung (der Wechsel setzt sie fort). Codex immer, wegen des Modus.
-  const canCfg = a => isClaude(a) || a.kind === "codex" || ((a.kind === "agy" || a.kind === "opencode") && !!a.sessionId);
+  // Modell wählbar: Claude immer, die anderen mit Sitzung (der Wechsel setzt sie fort). Codex und opencode immer, wegen des Modus.
+  const canCfg = a => isClaude(a) || a.kind === "codex" || a.kind === "opencode" || (a.kind === "agy" && !!a.sessionId);
   function openCfg(id, only) {
     H.cfgAgent = id || state.agent;
     const a = byId(H.cfgAgent); if (!a) return;

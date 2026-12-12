@@ -135,7 +135,7 @@ test("Shell: Agent hier starten fragt nach der Art, Codex geht an /agent; nur ei
   await w.happyDOM.abort(); w.close();
 });
 
-test("Laufender opencode-Agent: Modell im Kopf mit Namen aus dem Katalog, Wechsel schickt das Modell", async () => {
+test("Laufender opencode-Agent: Modell und Modus im Kopf, Wechsel schickt das Modell bzw. den Modus", async () => {
   const st = STATE as any, ag = st.agents[1], was = { ...ag };
   Object.assign(ag, { kind: "opencode", model: "litellm/qwen", effort: null, status: "idle", mode: null, sessionId: ag.sessionId || "ses_1" });
   try {
@@ -145,13 +145,22 @@ test("Laufender opencode-Agent: Modell im Kopf mit Namen aus dem Katalog, Wechse
     const head = [...d.querySelectorAll(".cfgrow .cfg")].map((b: any) => b.textContent).join("|");
     expect(head).toContain("Qwen lokal");
     expect(head).not.toContain("Effort");
-    (d.querySelector(".cfgrow [data-cfg]") as any).click();
+    // Modus: opencodes Agents aus dem Katalog, ein Tipp schaltet im Agent um
+    expect(head).toContain("Build");
+    (d.querySelector('.cfgrow [data-cfg="mode"]') as any).click();
+    await new Promise(r => setTimeout(r, 100));
+    expect([...d.querySelectorAll('#sheetHost [data-set="mode"]')].map((b: any) => b.textContent)).toEqual(["Build", "Plan", "Review"]);
+    calls.length = 0;
+    (d.querySelector('#sheetHost [data-set="mode"][data-val="plan"]') as any).click();
+    await new Promise(r => setTimeout(r, 100));
+    expect(calls.find(c => c.m === "POST" && c.p === "/api/agents/w1:p2/config")!.body).toEqual({ mode: "plan" });
+    (d.querySelector('.cfgrow [data-cfg="model"]') as any).click();
     await new Promise(r => setTimeout(r, 100));
     expect([...d.querySelectorAll('#sheetHost [data-pick="cfg"][data-k="model"]')].map((b: any) => b.dataset.val)).toEqual(["litellm/qwen", "ollama/llama"]);
     calls.length = 0;
     (d.querySelector('#sheetHost [data-pick="cfg"][data-val="ollama/llama"]') as any).click();
     await new Promise(r => setTimeout(r, 100));
-    expect(calls.find(c => c.m === "POST" && c.p === "/api/agents/w1:p2/config")!.body).toEqual({ model: "ollama/llama" });
+    expect(calls.find(c => c.m === "POST" && c.p === "/api/agents/w1:p2/config")!.body).toEqual({ model: "ollama/llama", effort: "default" });
     await w.happyDOM.abort(); w.close();
   } finally { for (const k of Object.keys(ag)) delete ag[k]; Object.assign(ag, was); }
 });
@@ -475,6 +484,31 @@ test("Neuer Agent mit Name: Feld bei Claude und Codex, nicht bei opencode und Sh
     (d.querySelector("[data-start]") as any).click();
     await tick(100);
     expect(calls.find(c => c.m === "POST" && c.p === "/api/agents")!.body).toMatchObject({ agent: "codex", name: "Login bauen" });
+    await w.happyDOM.abort(); w.close();
+  } finally { st.features = was; }
+});
+
+test("Neuer Agent mit opencode: Modus (opencodes Agents) und Effort (Variante) wählbar, gehen als mode und effort mit", async () => {
+  const st = STATE as any, was = st.features;
+  st.features = { kinds: ["opencode"], localModel: "", telegram: false, mail: false, search: false, gh: false };
+  try {
+    const w = await boot(); const d = w.document;
+    (d.querySelector("[data-new]") as any).click();
+    await tick(150);
+    const P = '#engCfg [data-pick="new"][data-eng="opencode"]';
+    expect([...d.querySelectorAll(P + '[data-k="mode"]')].map((b: any) => b.textContent)).toEqual(["Build", "Plan", "Review"]);
+    expect(d.querySelector(P + '[data-k="mode"][aria-pressed="true"]')!.getAttribute("data-val")).toBe("build");
+    (d.querySelector(P + '[data-k="mode"][data-val="plan"]') as any).click();
+    expect(d.getElementById("engCfg")!.textContent).toContain("Liest und plant, ändert nichts");
+    // Modell mit Varianten: Effort-Stufen mit Standard; der Modus bleibt bei der Modellwahl
+    (d.querySelector(P + '[data-k="model"][data-val="ollama/llama"]') as any).click();
+    expect([...d.querySelectorAll(P + '[data-k="effort"]')].map((b: any) => b.dataset.val)).toEqual(["default", "high"]);
+    (d.querySelector(P + '[data-k="effort"][data-val="high"]') as any).click();
+    expect(d.querySelector(P + '[data-k="mode"][aria-pressed="true"]')!.getAttribute("data-val")).toBe("plan");
+    calls.length = 0;
+    (d.querySelector("[data-start]") as any).click();
+    await tick(100);
+    expect(calls.find(c => c.m === "POST" && c.p === "/api/agents")!.body).toMatchObject({ agent: "opencode", model: "ollama/llama", effort: "high", mode: "plan" });
     await w.happyDOM.abort(); w.close();
   } finally { st.features = was; }
 });
