@@ -89,6 +89,21 @@ test("Angeheftete Agents stehen oben in eigenem Abschnitt", async () => {
   await w.happyDOM.abort(); w.close();
 });
 
+test("Angeheftete bleiben in der Reihenfolge des Anheftens, auch wenn sich die Aktivität ändert", async () => {
+  const w = await boot();
+  const d = w.document;
+  const push = (t1: number, t2: number) => FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map((a: any) =>
+    a.id === "w1:p1" ? { ...a, pinned: true, pinOrder: 1, status: "working", since: t1, lastActive: t1 } : { ...a, pinned: true, pinOrder: 0, status: "working", since: t2, lastActive: t2 }) } });
+  const order = () => [...d.querySelectorAll('#listBody [data-k="l-pin"] .card')].map(c => c.getAttribute("data-card"));
+  push(Date.now(), Date.now() - 60_000);
+  await tick();
+  expect(order()).toEqual(["w1:p2", "w1:p1"]);
+  push(Date.now() - 60_000, Date.now());
+  await tick();
+  expect(order()).toEqual(["w1:p2", "w1:p1"]);
+  await w.happyDOM.abort(); w.close();
+});
+
 test("Agent-Menü: Anheften schickt pinned true an den Server", async () => {
   const w = await boot();
   const d = w.document;

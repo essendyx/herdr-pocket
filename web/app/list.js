@@ -210,7 +210,10 @@
     } else {
       // Statusfilter zeigt nur laufende Agents, ohne Filter stehen die schlafenden mit in der Liste
       const all = H.S.agents.filter(a => textMatch(a) && (!state.filter || shown(a) === state.filter)).concat(state.filter ? [] : sleepers().filter(textMatch));
-      const pinned = all.filter(a => a.pinned).sort((x, y) => recency(y) - recency(x));
+      // Angeheftete stehen fest in der Reihenfolge des Anheftens, nicht nach Aktivität (sonst springen sie, wenn alle arbeiten).
+      // Frisch angeheftete ohne Stelle vom Server (noch unterwegs) kommen ans Ende.
+      const po = a => a.pinOrder >= 0 ? a.pinOrder : Infinity;
+      const pinned = all.filter(a => a.pinned).sort((x, y) => po(x) - po(y) || String(x.id).localeCompare(String(y.id)));
       const list = all.filter(a => !a.pinned);
       const grp = store.get("group", "status");
       h += briefHTML();

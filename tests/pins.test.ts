@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { pinKey, setPin, isPinned, followSessions } from "../server/pins.ts";
+import { pinKey, setPin, isPinned, pinIndex, followSessions } from "../server/pins.ts";
 
 test("pinKey nimmt die Sitzung, sonst die Pane", () => {
   expect(pinKey({ id: "w1:p1", sessionId: "s1" })).toBe("s1");
@@ -46,4 +46,12 @@ test("Ohne Sitzung (kurz nach /clear) bleibt der letzte Stand gemerkt", () => {
   expect(r.seen["w1:p1"]).toEqual({ sid: "s1", cwd: "/p" });
   r = followSessions(r.list, r.seen, [{ id: "w1:p1", sessionId: "s2", cwd: "/p" }]);
   expect(r.list).toEqual(["s2"]);
+});
+
+test("pinIndex: Stelle in der Reihenfolge des Anheftens, Sitzung vor Pane, -1 ohne Pin", () => {
+  const list = ["s2", "w1:p3", "s1"];
+  expect(pinIndex(list, { id: "w1:p1", sessionId: "s1" })).toBe(2);
+  expect(pinIndex(list, { id: "w1:p3", sessionId: null })).toBe(1);
+  expect(pinIndex(list, { id: "w1:p3", sessionId: "s9" })).toBe(1);
+  expect(pinIndex(list, { id: "w1:p9", sessionId: "s9" })).toBe(-1);
 });
