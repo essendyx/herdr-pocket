@@ -36,6 +36,7 @@
     if (t.dataset.preview) { e.stopPropagation(); openPreview(Number(t.dataset.preview)); return; }
     if (t.hasAttribute("data-status")) { if (H.statusOpen) H.statusOpen(state.agent); return; }
     if (t.hasAttribute("data-talk")) { const a = byId(state.agent); if (a && window.HerdrTalk) window.HerdrTalk.open(a); return; }
+    if (t.hasAttribute("data-talkall")) { if (window.HerdrTalk) window.HerdrTalk.openAll(H.S.agents); return; }
     if (t.dataset.shareTo) { shareTo(t.dataset.shareTo); return; }
     if (window.HerdrJobs && window.HerdrJobs.click(t)) return;
     if (window.HerdrFiles && window.HerdrFiles.click(t)) return;

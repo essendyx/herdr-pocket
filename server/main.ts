@@ -42,6 +42,8 @@ import { setupRoutes } from "./routes/setup.ts";
 import { webRoutes } from "./routes/web.ts";
 import { agentApiRoutes } from "./routes/agentapi.ts";
 import { pushRoutes } from "./routes/push.ts";
+import { talkAllRoutes } from "./routes/talkall.ts";
+import type { OvAgent } from "./talkall.ts";
 import { IntegError, telegramOf, telegramView, saveTelegram, telegramToken, telegramGroups, saveTelegramGroup, removeTelegramGroup, telegramChatTitle, TG_CHAT_RE, ttsOf, ttsView, saveTts, talkModel, talkEngine, speech } from "./integ.ts";
 import { Talk, startClaude, systemPrompt, feedSince, routeTasks, newsNote, untrusted } from "./talk.ts";
 import { loadSmtp, saveSmtp, smtpPass, sendMail, MailError } from "./mail.ts";
@@ -1160,6 +1162,34 @@ const gitApi = gitRoutes({ agentOf, exec, activity, features: () => FEATURES, wo
 }, pushed: async a => pushedBranches((await session(a))?.feed ?? []) });
 const filesApi = fileRoutes({ agentOf, exec, activity });
 const previewApi = previewRoutes({ previewOrigin: PREVIEW_ORIGIN, origin: ORIGIN, gate: PV_GATE });
+// Gespräch über alle Agents: Stand jedes Agents (wartende mit ihrer offenen Frage) und die Zusammenfassung seit "Gelesen"
+async function talkAllAgents(): Promise<OvAgent[]> {
+  const live = await Promise.all(poller.snapshot.agents.map(async (a): Promise<OvAgent> => {
+    const i = await session(a);
+    const hidden = a.status !== "blocked" && lookForQuestion(a, !!i?.openTool);
+    const dialog = a.status === "blocked" || hidden ? await actions.dialog(a.id).catch(() => null) : null;
+    const status = dialog ? "blocked" : a.status;
+    return { id: a.id, kind: a.kind, project: a.project, title: plainTitle(a.title) || a.project, status, since: a.since, lastActive: i?.last || mtimeOf(a) || 0, queued: queue.list(a.id).length,
+      dialog: dialog ? { hash: dialog.hash, kind: dialog.kind, title: dialog.title, question: dialog.question, options: dialog.options, freeText: dialog.freeText, multi: dialog.multi } : null, feed: i?.feed || [] };
+  }));
+  return [...live, ...sleeping.map(x => ({ id: "sleep:" + x.sessionId, kind: x.kind || "claude", project: x.project, title: x.title, status: "sleep", since: x.sleptAt, lastActive: x.lastActive || 0, queued: 0, dialog: null, feed: [] }))];
+}
+const talkAllApi = talkAllRoutes({
+  agents: talkAllAgents,
+  brief: briefItems,
+  start: system => {
+    const te = aiEngine(talkEngine(STATE_DIR) || undefined, "talk"), tEng = PROVIDERS.includes(te as Provider) ? te as Provider : aiProvider()!;
+    const mo = aiModel(talkModel(STATE_DIR, tEng), false, tEng, "talk");
+    return { talk: new Talk(talkStarter(aiCtx(tEng)!, startClaude("/tmp", TOOL_ENV)), typeof mo === "string" ? "" : mo.model || "", system, 0), engine: tEng };
+  },
+  // Arbeitet der Agent oder wartet er auf eine Antwort, in die Warteschlange (nie in einen offenen Dialog tippen)
+  forward: async (id, task) => {
+    const cur = agentOf(id); if (!cur) throw new Error("Agent nicht gefunden");
+    if (cur.status === "working" || cur.status === "blocked" || maybeBlocked.has(id)) { queue.push(id, task, undefined, homeOf(cur)); scheduleState(); return true; }
+    await actions.sendPrompt(id, task);
+    return false;
+  },
+});
 const setupApi = setupRoutes({ stateDir: STATE_DIR, setupView, browserView, power, accounts, accountChanged: toolAccountChanged });
 async function route(req: Request, url: URL): Promise<Response> {
   const p = url.pathname;
@@ -1433,7 +1463,7 @@ async function route(req: Request, url: URL): Promise<Response> {
   }
   // ---------- Gespräch ----------
   // Diese Funktionen brauchen einen KI-Anbieter (Aufträge: einen Agent mit Werkzeugen); ohne klar ablehnen statt mit einem Prozessfehler
-  if (req.method === "POST" && (/^\/api\/talk\//.test(p) || /^\/api\/agents\/[^/]+\/status$/.test(p) || ["/api/optimize", "/api/jobs/optimize", "/api/brief/summarize"].includes(p)) && !aiProvider())
+  if (req.method === "POST" && (/^\/api\/talk(all)?\//.test(p) || p === "/api/talkall" || /^\/api\/agents\/[^/]+\/status$/.test(p) || ["/api/optimize", "/api/jobs/optimize", "/api/brief/summarize"].includes(p)) && !aiProvider())
     return fail(409, "Kein KI-Anbieter eingerichtet: unter Einstellungen, Hintergrund-KI Claude, Codex, Antigravity, opencode oder eine eigene API wählen");
   if (req.method === "POST" && (p === "/api/jobs" || /^\/api\/jobs\/[^/]+\/run$/.test(p)) && !canRunJobs(FEATURES.kinds || []))
     return fail(409, "Aufträge brauchen Claude Code, Codex, Antigravity oder opencode");
@@ -1493,6 +1523,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     try { return json({ ok: true, queued: await talkForward(a.id, task) }); }
     catch (err: any) { return fail(500, "Auftrag nicht übergeben: " + (err?.message || err)); }
   }
+  { const res = await talkAllApi(req, url); if (res) return res; }
   if (req.method === "DELETE" && (r = m(/^\/api\/talk\/([^/]+)$/))) {
     talks.get(r[1])?.close(); talks.delete(r[1]); return json({ ok: true });
   }
@@ -1516,7 +1547,7 @@ async function route(req: Request, url: URL): Promise<Response> {
       if (b.talkEngine && !catalogOf(modelCatalogs(), String(b.talkEngine))) return fail(400, "Diese KI ist hier nicht eingerichtet");
       saveTts(STATE_DIR, b);
     } catch (e) { if (e instanceof IntegError) return fail(400, e.message); throw e; }
-    for (const t of talks.values()) t.close(); talks.clear();
+    for (const t of talks.values()) t.close(); talks.clear(); talkAllApi.close();
     return json(ttsView(STATE_DIR));
   }
   // ---------- Telegram ----------
@@ -1878,7 +1909,7 @@ async function route(req: Request, url: URL): Promise<Response> {
   // Hintergrund-KI: Anbieter, Adresse und Modell der eigenen API; der Schlüssel wird nie zurückgegeben
   if (req.method === "GET" && p === "/api/settings/ai") return json(aiView());
   if (req.method === "PUT" && p === "/api/settings/ai") {
-    try { aiSettings = saveAi(STATE_DIR, await body()); talks.forEach(t => t.close()); talks.clear(); scheduleState(); return json(aiView()); }
+    try { aiSettings = saveAi(STATE_DIR, await body()); talks.forEach(t => t.close()); talks.clear(); talkAllApi.close(); scheduleState(); return json(aiView()); }
     catch (e) { if (e instanceof AiError) return fail(e.status, e.message); throw e; }
   }
   if (req.method === "POST" && p === "/api/settings/ai/test") {

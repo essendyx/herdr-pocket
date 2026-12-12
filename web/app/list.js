@@ -149,6 +149,8 @@
     const countsHTML = ["blocked", "working", "done", "idle"].map(s =>
       '<button type="button" class="count" data-filter="' + s + '" aria-pressed="' + (state.filter === s) + '"><span class="dot ' + s + '"></span><span class="n">' + c[s] + '</span>' + SHORT[s] + '</button>').join("");
     keepFocus($("#counts"), () => { if ($("#counts").innerHTML !== countsHTML) $("#counts").innerHTML = countsHTML; });
+    // Gespräch über alle Agents: braucht die Hintergrund-KI und mindestens einen Agent
+    const tall = $("[data-talkall]"); if (tall) tall.hidden = !(H.hasAi() && H.S.agents.length);
     // Abo-Verbrauch wie im Entwurf: 5 Stunden und Woche, mit Zeitpunkt des Zurücksetzens
     const U = H.S.usage, qw = (label, w) => {
       if (!w) return "";

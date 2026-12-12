@@ -141,6 +141,8 @@ function startServer() {
       if (u.pathname.startsWith("/api/worktrees/") && req.method === "DELETE") return !body || body.force !== true ? Response.json({ error: "Löschen verwirft Änderungen, bitte bestätigen" }, { status: 400 }) : u.pathname.endsWith("/smarthome-busy") ? Response.json({ error: "Der Worktree ist noch belegt" }, { status: 409 }) : J({ ok: true });
       if (u.pathname.startsWith("/api/share/")) return J(SHARE);
       if (u.pathname.startsWith("/api/talk/") && u.pathname.endsWith("/forward")) return J({ ok: true, queued: false });
+      if (u.pathname === "/api/talkall/forward") return J({ ok: true, queued: true });
+      if (u.pathname === "/api/talkall") return new Response(JSON.stringify({ t: "delta", v: "Hallo! Smarthome wartet auf dich. " }) + "\n" + JSON.stringify({ t: "done", text: "Hallo! Smarthome wartet auf dich.", tasks: [] }) + "\n" + (fake.talkAll || []).map((x: any) => JSON.stringify(x) + "\n").join(""), { headers: { "content-type": "application/x-ndjson" } });
       if (u.pathname.startsWith("/api/talk/")) return new Response(JSON.stringify({ t: "delta", v: "Hallo! Der Agent baut gerade den Login. " }) + "\n" + JSON.stringify({ t: "done", text: "Hallo! Der Agent baut gerade den Login.", tasks: fake.talkConfirm ? [fake.talkConfirm] : [] }) + "\n" + (fake.talkConfirm ? JSON.stringify({ t: "confirm", v: fake.talkConfirm }) + "\n" : ""), { headers: { "content-type": "application/x-ndjson" } });
       if (u.pathname === "/api/tts") return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "audio/mpeg" } });
       if (u.pathname === "/api/settings/browser") return J(BSTAT);
