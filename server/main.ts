@@ -5,6 +5,7 @@ import { usageView, limitAlerts, sendAt, usageFor, keepHigher } from "./usage.ts
 import { cleanSnippets } from "./snippets.ts";
 import { diagnose, render as renderCheck } from "./doctor.ts";
 import { ensureAgentToken, agentAuthOk, NotifyLimit } from "./agentapi.ts";
+import { ensureStreamdeckToken, streamdeckAuthOk, streamdeckAllowed } from "./streamdeck.ts";
 import { parseTip, tipInfo, tipStoreFile } from "./tip.ts";
 import { createProject, ProjectError } from "./projects.ts";
 import { AppIcons, IconError, iconLetter, ICON_SIZES, type IconSize } from "./appicon.ts";
@@ -2188,6 +2189,25 @@ async function route(req: Request, url: URL): Promise<Response> {
   for (const h of extraRoutes) { const res = await h(req, url); if (res) return res; }
   return fail(404, "Nicht gefunden");
 }
+
+// Stream Deck: freigegebenen Weg auf die normale API abbilden, nachdem der Token geprüft ist.
+async function streamdeckRoute(req: Request, url: URL): Promise<Response> {
+  const path = "/api/" + url.pathname.slice("/api/streamdeck/".length);
+  if (!streamdeckAllowed(req.method, path)) return fail(404, "Nicht gefunden");
+  const inner = new URL(req.url);
+  inner.pathname = path;
+  const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
+  const headers = new Headers(req.headers);
+  headers.delete("content-length");
+  const innerReq = new Request(inner.toString(), { method: req.method, headers, body, ...(body ? { duplex: "half" } : {}) } as RequestInit);
+  try {
+    return await route(innerReq, inner);
+  } catch (e: any) {
+    if (e instanceof ActionError || e instanceof GitError || e instanceof WorktreeError) return fail(e.status, e.message);
+    console.error(e);
+    return fail(500, "Interner Fehler");
+  }
+}
 export const extraRoutes: ((req: Request, url: URL) => Promise<Response | null>)[] = [];
 
 const serveStatic = webRoutes({ webDir: WEB, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, appName, appIcons });
@@ -2209,6 +2229,11 @@ export const server = Bun.serve({
     if (url.pathname.startsWith("/api/agent/")) {
       if (!hostOk(req, ALLOWED_HOSTS) || !agentAuthOk(req, AGENT_TOKEN, srv.requestIP(req)?.address, [HOST])) return fail(401, "Nicht angemeldet");
       return agentRoute(req, url);
+    }
+    // Schnittstelle für das Stream Deck: eigener Token, nur vom selben Rechner, nur die freigegebenen Wege
+    if (url.pathname.startsWith("/api/streamdeck/")) {
+      if (!hostOk(req, ALLOWED_HOSTS) || !streamdeckAuthOk(req, STREAMDECK_TOKEN, srv.requestIP(req)?.address, [HOST])) return fail(401, "Nicht angemeldet");
+      return streamdeckRoute(req, url);
     }
     // Eigener Vorschau-Host: nur Dev-Server, nie Seiten oder API der App
     if (PREVIEW_HOST && (req.headers.get("host") || "").toLowerCase() === PREVIEW_HOST) {
@@ -2334,6 +2359,7 @@ function usageAlerts() {
 
 // Agents schicken dem Nutzer selbst eine Mitteilung oder fragen, was die anderen Agents tun
 const AGENT_TOKEN = ensureAgentToken(STATE_DIR);
+const STREAMDECK_TOKEN = ensureStreamdeckToken(STATE_DIR);
 const agentNotifyLimit = new NotifyLimit(10, 60_000);
 let agentRoute: (req: Request, url: URL) => Promise<Response>;
 
