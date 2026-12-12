@@ -40,7 +40,7 @@
     { id: "agents", t: "Agents und KI", d: "Modelle, Hintergrund-KI, Speicher", ic: SI('<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 7V4M9 12h.01M15 12h.01M9.5 15.5h5"/>') },
     { id: "voice", t: "Spracheingabe und Stimme", d: "Diktieren, Gespräch und Vorlesen", ic: SI('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>') },
     { id: "features", t: "Funktionen", d: "Agent-Arten, Werkzeuge und Browser", ic: SI('<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>') },
-    { id: "data", t: "Daten und Sicherheit", d: "Anmeldung, Sicherung und Anhänge", ic: SI('<path d="M12 3 5 6v5c0 4.5 3 8.3 7 9.5 4-1.2 7-5 7-9.5V6z"/><path d="m9 12 2 2 4-4"/>') },
+    { id: "data", t: "Daten und Sicherheit", d: "Anmeldung, Sicherung, Anhänge und Speicherplatz", ic: SI('<path d="M12 3 5 6v5c0 4.5 3 8.3 7 9.5 4-1.2 7-5 7-9.5V6z"/><path d="m9 12 2 2 4-4"/>') },
     { id: "system", t: "System", d: "Zustand, Updates und PR-Tests", ic: SI('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>') },
     { id: "help", t: "Hilfe und Feedback", d: "Fehler melden, Ideen vorschlagen", ic: SI('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/>') },
   ];
@@ -88,7 +88,8 @@
       data:
         sblock("Anmeldung", sgroup("secGroup", secSetHTML()), ' id="secWrap"' + (integ.sec ? "" : " hidden")) +
         sblock("Sichern und umziehen", sgroup("bkGroup", bkSetHTML())) +
-        sblock("Anhänge", sgroup("storeGroup", storeSetHTML())),
+        sblock("Anhänge", sgroup("storeGroup", storeSetHTML())) +
+        sblock("Speicherplatz", sgroup("diskGroup", diskSetHTML())),
       system:
         sblock("Systemzustand", sgroup("doctorGroup", doctorSetHTML())) +
         sblock("Update", sgroup("updGroup", updSetHTML())) +
@@ -311,7 +312,7 @@
       '<div class="chips">' + SLEEP_OPTS.map(([h, l]) => '<button type="button" data-sleep-hours="' + h + '" aria-pressed="' + ((H.settings.sleepHours ?? 12) === h) + '">' + l + '</button>').join("") + '</div></div>';
   }
   // Einstellungen der Spracheingabe und der Browser-Integration: vom Server geladen, Gruppen werden einzeln neu gezeichnet
-  const integ = { acct: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
+  const integ = { acct: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
   // Funktionen an- und abschalten, wie im Installationsassistenten. Was nicht installiert ist, bleibt grau mit Hinweis.
   function featSetHTML() {
     const v = integ.feat;
@@ -711,6 +712,31 @@
     return '<div class="row col"><div class="lbl">Angehängte Dateien und Bilder löschen nach<small>' + esc(T("Belegt: {dateien} Dateien ({dgr}), {bilder} Bilder ({bgr}). Geprüft wird stündlich.", { dateien: Number(v.uploads.count) || 0, dgr: mb(v.uploads.bytes), bilder: Number(v.images.count) || 0, bgr: mb(v.images.bytes) })) + '</small></div>' +
       '<div class="chips">' + [[7, "7 Tagen"], [14, "14 Tagen"], [30, "30 Tagen"], [90, "90 Tagen"], [0, "Nie"]].map(([d, l]) => '<button type="button" data-store-days="' + d + '" aria-pressed="' + (v.days === d) + '">' + l + '</button>').join("") + '</div></div>';
   }
+  // Speicherplatz: freier Platz und die Paket-Caches (npm, bun, uv, pip, pnpm), mit einem Knopf zum Leeren. Ohne KI.
+  function diskSetHTML() {
+    const v = integ.disk;
+    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    if (v.error) return '<div class="row"><div class="lbl">Ging nicht<small data-noi18n>' + esc(T(v.error)) + '</small></div></div>';
+    const d = v.disk, low = d && d.free < 10e9;
+    const head = d ? '<div class="row dcheck"><span class="lamp ' + (d.free < 2e9 ? "error" : low ? "warn" : "ok") + '" role="img" aria-label="' + (low ? "Warnung" : "In Ordnung") + '"></span><div class="lbl">' + esc(T("{frei} von {gesamt} frei", { frei: mb(d.free), gesamt: mb(d.total) })) + '</div></div>' : "";
+    const sum = v.caches.reduce((n, c) => n + (c.bytes || 0), 0);
+    const list = v.caches.length ? v.caches.map(c => '<div class="row"><div class="lbl">' + esc(c.label) + '<small data-noi18n>' + esc(c.path) + '</small></div><span>' + mb(c.bytes || 0) + '</span></div>').join("")
+      : '<div class="row"><div class="lbl">Keine Paket-Caches gefunden</div></div>';
+    const busy = v.busy || v.cleaning;
+    return head + list +
+      '<div class="row col"><div class="lbl">Paket-Caches leeren<small>Löscht die Caches von npm, bun, uv und pip und dünnt den pnpm-Store aus. Sie füllen sich beim nächsten Installieren von selbst wieder. Projekte, Docker und heruntergeladene Browser bleiben. Installiert ein Agent gerade Pakete, kann das dabei scheitern.</small></div>' +
+      '<div class="btnrow"><button type="button" class="btn primary" data-caches-clean' + (busy || !v.caches.length ? " disabled" : "") + '>' + (busy ? "Räume auf …" : esc(T("Caches leeren ({gr})", { gr: mb(sum) }))) + '</button></div></div>';
+  }
+  function loadDisk() { API.get("/api/settings/caches").then(v => { integ.disk = v; paintInteg(); }).catch(e => { integ.disk = { error: e.message || "Fehler" }; paintInteg(); }); }
+  function cleanCaches() {
+    if (!integ.disk || integ.disk.cleaning) return;
+    integ.disk.cleaning = true; paintInteg("diskGroup");
+    API.post("/api/settings/caches/clean").then(r => {
+      integ.disk = r; paintInteg("diskGroup");
+      toast(r.failed && r.failed.length ? T("{gr} frei geworden, nicht geleert: {liste}", { gr: mb(r.freed), liste: r.failed.map(f => f.id).join(", ") }) : T("{gr} frei geworden", { gr: mb(r.freed) }));
+      if (integ.doctor) loadDoctor();
+    }, e => { integ.disk.cleaning = false; paintInteg("diskGroup"); toast(e.message); });
+  }
   const VPRESET = { groq: ["https://api.groq.com/openai/v1", "whisper-large-v3-turbo"], openai: ["https://api.openai.com/v1", "whisper-1"] };
   // Passwortfelder: Chrome ignoriert autocomplete="off" und füllt gespeicherte Passwörter ein, new-password verhindert das
   const field = (id, label, value, extra) => '<div class="field"><label for="' + id + '">' + label + '</label><input id="' + id + '" value="' + esc(value || "") + '" autocomplete="' + (/type="password"/.test(extra || "") ? "new-password" : "off") + '" autocapitalize="off" spellcheck="false"' + (extra || "") + '></div>';
@@ -966,6 +992,7 @@
     paintGroup("ttsGroup", ttsSetHTML, f("ttsGroup"));
     paintGroup("tgGroup", tgSetHTML, f("tgGroup"));
     paintGroup("storeGroup", storeSetHTML, f("storeGroup"));
+    paintGroup("diskGroup", diskSetHTML, f("diskGroup"));
     paintGroup("statusGroup", statusSetHTML, f("statusGroup"));
     paintGroup("featGroup", featSetHTML, f("featGroup"));
   }
@@ -977,6 +1004,7 @@
     API.get("/api/settings/tts").then(v => { integ.tts = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/telegram").then(v => { integ.tg = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/storage").then(v => { integ.store = v; paintInteg(); }).catch(e => toast(e.message));
+    loadDisk();
     API.get("/api/settings/status-prompt").then(v => { integ.status = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/features").then(v => { integ.feat = v; paintInteg(); if (bBusy(v.browserJob)) browserPoll(); }).catch(e => toast(e.message));
     API.get("/api/settings/ai").then(v => { integ.ai = v; paintInteg(); }).catch(e => toast(e.message));
@@ -1051,6 +1079,7 @@
       API.put("/api/settings/status-prompt", { prompt }).then(v => { integ.status = v; paintInteg("statusGroup"); toast("Gespeichert"); }, e => toast(e.message));
       return true;
     }
+    if (t.hasAttribute("data-caches-clean")) { cleanCaches(); return true; }
     if (t.dataset.storeDays !== undefined) { API.put("/api/settings/storage", { days: Number(t.dataset.storeDays) }).then(v => { integ.store = v; paintInteg(); toast("Gespeichert"); }, e => toast(e.message)); return true; }
     if (t.hasAttribute("data-vpreset")) { const p = VPRESET[t.dataset.vpreset]; $("#vBase").value = p[0]; $("#vModel").value = p[1]; return true; }
     if (t.hasAttribute("data-vsave")) { saveVoiceSet().catch(e => toast(e.message)); return true; }

@@ -27,7 +27,7 @@ export function diagnose(f: DoctorInput): Check[] {
   if (!f.tools.rg) out.push({ id: "tool:rg", level: "warn", text: "rg fehlt, die Suche funktioniert nicht" });
   if (f.diskFreeBytes !== null) {
     const free = f.diskFreeBytes / GB;
-    out.push(free < 2 ? { id: "disk", level: "error", text: "Nur noch {n} GB frei", vars: { n: Math.floor(free * 10) / 10 }, hint: "Speicher aufräumen (Einstellungen, Speicher) oder alte Docker-Images löschen" }
+    out.push(free < 2 ? { id: "disk", level: "error", text: "Nur noch {n} GB frei", vars: { n: Math.floor(free * 10) / 10 }, hint: "Caches leeren (Einstellungen, Daten und Sicherheit, Speicherplatz) oder alte Docker-Images löschen" }
       : free < 10 ? { id: "disk", level: "warn", text: "Noch {n} GB frei", vars: { n: Math.round(free) }, hint: "Bald aufräumen, Chrome und Updates brauchen mehrere GB" }
       : { id: "disk", level: "ok", text: "{n} GB frei", vars: { n: Math.round(free) } });
   }

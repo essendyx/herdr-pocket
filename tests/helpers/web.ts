@@ -140,6 +140,8 @@ function startServer() {
       if (u.pathname === "/api/settings/telegram/groups" && req.method === "POST") return J({ chat: "-1", groups: [...TG_GROUPS, { id: body.id, title: "Neue Gruppe" }], keyHint: "1234…abcd" });
       if (u.pathname.startsWith("/api/settings/telegram/groups/")) return J({ chat: "-1", groups: TG_GROUPS.slice(0, 1), keyHint: "1234…abcd" });
       if (u.pathname === "/api/settings/telegram/test") return J({ ok: true });
+      if (u.pathname === "/api/settings/caches") return J({ disk: { free: 4_000_000_000, total: 123_000_000_000 }, busy: false, caches: [{ id: "npm", label: "npm", path: "~/.npm/_cacache", bytes: 5_500_000_000 }, { id: "uv", label: "uv", path: "~/.cache/uv", bytes: 2_500_000_000 }] });
+      if (u.pathname === "/api/settings/caches/clean") return J({ freed: 8_000_000_000, cleaned: ["npm", "uv"], failed: [], disk: { free: 12_000_000_000, total: 123_000_000_000 }, busy: false, caches: [{ id: "npm", label: "npm", path: "~/.npm/_cacache", bytes: 0 }, { id: "uv", label: "uv", path: "~/.cache/uv", bytes: 0 }] });
       if (u.pathname === "/api/settings/storage") return J({ days: body && body.days !== undefined ? body.days : 30, uploads: { count: 3, bytes: 4_500_000 }, images: { count: 12, bytes: 21_000_000 } });
       if (u.pathname === "/api/optimize") return J({ prompt: "Klarer: " + body.prompt });
       if (u.pathname === "/api/jobs/optimize") return J({ prompt: "Besser: " + body.prompt });
