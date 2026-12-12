@@ -264,13 +264,7 @@
     if (t.dataset.opt) { answer(state.agent, t.dataset.opt === "submit" ? "submit" : Number(t.dataset.opt), t.dataset.hash); return; }
     if (t.hasAttribute("data-plan")) { state.planOpen = !state.planOpen; renderMain(); return; }
     if (t.hasAttribute("data-usage")) { const a = byId(state.agent); if (a && a.usage) usageSheet(a.usage); return; }
-    if (t.hasAttribute("data-ctx")) {
-      const a = byId(state.agent); if (!a) return;
-      if (a.ctx >= 80) confirmSheet("Kontext fast voll", I18N.t("Noch {n} % frei. /compact fasst den bisherigen Verlauf zusammen und macht Platz.", { n: 100 - a.ctx }), [
-        { l: "/compact senden", kind: "primary", act: () => sendKey("/compact") }, { l: "Später" }]);
-      else toast("Kontext: " + a.ctx + " % belegt");
-      return;
-    }
+    if (H.ctxClick(t)) return;
     if (t.dataset.comment) { commentOn(t.dataset.comment); return; }
     if (t.dataset.qnow != null) { act(() => API.post("/api/agents/" + enc(state.agent) + "/queue/" + enc(t.dataset.qnow) + "/send"), "Sofort gesendet"); return; }
     if (t.dataset.qdel != null) { unqueue(state.agent, t.dataset.qdel); return; }

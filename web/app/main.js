@@ -27,10 +27,6 @@
     get costSel() { return costSel; }, set costSel(v) { costSel = v; }, costsHTML,
     get feedStick() { return feedStick; }, set feedStick(v) { feedStick = v; }, focusSel, keepFocus, loadCosts,
     openCosts, renderMain, scrollTerm, syncClear, tlHTML });
-  function ringSVG(p) {
-    const r = 7, c = 2 * Math.PI * r;
-    return '<svg viewBox="0 0 18 18"><circle cx="9" cy="9" r="' + r + '" fill="none" stroke="var(--surface-2)" stroke-width="3"/><circle cx="9" cy="9" r="' + r + '" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-dasharray="' + (c * p / 100).toFixed(1) + ' ' + c.toFixed(1) + '" transform="rotate(-90 9 9)"/></svg>';
-  }
   function planHTML(a) {
     const p = a.plan || [];
     if (!p.length && !a.subs) return "";
@@ -215,11 +211,11 @@
     const of = parts && m.querySelector("#feedScroll > .feed");
     const keepFeed = of && of._feedKey === a.id ? of : null;
     keepComposer(() => { const kept = patchMain(m, headHTML + segHTML +
-        (!isClaude(a) ? '<div class="cfgrow gutter"><span class="cfg kind-' + esc(a.kind) + '">' + esc(KIND_LONG[a.kind] || a.kind) + '</span>' + previewBtns(a) + H.ciChip(a) +
+        (!isClaude(a) ? '<div class="cfgrow gutter"><span class="cfg kind-' + esc(a.kind) + '">' + esc(KIND_LONG[a.kind] || a.kind) + '</span>' + previewBtns(a) + H.ciChip(a) + H.ctxChip(a) +
           (a.kind === "codex" ? '<button type="button" class="cfg mode-' + (a.mode === "plan" ? "plan" : "default") + '" data-cfg="mode"><span class="k">Modus</span>' + esc((CODEX_MODES.find(x => x.v === a.mode) || CODEX_MODES[0]).s) + CHEV + '</button>' : "") +
           (canCfg(a) ? (H.MC ? "" : (loadModels(), "")) + '<button type="button" class="cfg" data-cfg="model"><span class="k">Modell</span><span data-noi18n>' + esc(engModelName(a.kind, a.model)) + '</span>' + CHEV + '</button>' +
             ((catOf(a.kind) && (catOf(a.kind).models.find(x => x.id === a.model) || {}).efforts || []).length || (a.effort && a.kind === "codex") ? '<button type="button" class="cfg" data-cfg="effort"><span class="k">Effort</span>' + esc(EFF[a.effort] || a.effort || "?") + CHEV + '</button>' : "") : "") + '</div>' : '<div class="cfgrow gutter">' + previewBtns(a) + H.ciChip(a) +
-          '<button type="button" class="cfg ctx' + (a.ctx >= 80 ? " hot" : "") + '" data-ctx title="Kontext-Füllstand">' + ringSVG(Number(a.ctx) || 0) + (Number(a.ctx) || 0) + ' %</button>' +
+          H.ctxChip(a) +
           (a.usage && a.usage.msgs ? '<button type="button" class="cfg" data-usage title="Token-Verbrauch und Kosten zu API-Preisen"><span class="k">API</span>' + usd(a.usage.cost) + '</button>' : "") +
           '<button type="button" class="cfg mode-' + esc(a.mode === "acceptEdits" ? "edits" : a.mode) + '" data-cfg="mode"><span class="k">Modus</span>' + esc(mode.s) + CHEV + '</button>' +
           '<button type="button" class="cfg" data-cfg="model"><span class="k">Modell</span>' + esc(modelName(a.model)) + CHEV + '</button>' +

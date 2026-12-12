@@ -12,12 +12,13 @@ import { snippet, type SessionHits } from "./search.ts";
 import type { Usage, Window } from "./usage.ts";
 import { runCmd } from "./proc.ts";
 import { readAgy, agyMtime, agySessionExists } from "./agy.ts";
+import { ctxPercent, opencodeWindow } from "./ctxwin.ts";
 
 const MAX_DIFF_LINES = 300;
 const MAX_FEED = 600;
 
 function blank(): SessionInfo {
-  return { last: 0, pending: [], feed: [], plan: [], subs: 0, ctx: 0, model: null, effort: null, cfgAt: 0, mode: null, changes: [], browserAt: 0, openTool: null, dropped: null, workDir: "" };
+  return { last: 0, pending: [], feed: [], plan: [], subs: 0, ctx: 0, ctxTok: 0, ctxWin: 0, model: null, effort: null, cfgAt: 0, mode: null, changes: [], browserAt: 0, openTool: null, dropped: null, workDir: "" };
 }
 const oneLine = (s: unknown, n = 120) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 
@@ -107,7 +108,14 @@ function parseCodexLines(lines: any[], cwd = ""): SessionInfo {
     if (o.type === "turn_context" && p.model) info.model = p.model;
     if (o.type === "turn_context" && typeof p.effort === "string") info.effort = p.effort;
     if (o.type === "event_msg" && p.type === "thread_settings_applied" && p.thread_settings?.model) info.model = p.thread_settings.model;
-    if (o.type === "event_msg" && p.type === "token_count" && p.info?.last_token_usage) info.ctx = Number(p.info.last_token_usage.input_tokens) || info.ctx;
+    // Kontext: was die letzte Anfrage im Fenster belegte (Eingabe samt Cache und Antwort), Fenstergröße meldet Codex mit
+    if (o.type === "event_msg" && p.type === "token_count" && p.info) {
+      const u = p.info.last_token_usage, tok = u ? Number(u.total_tokens) || (Number(u.input_tokens) || 0) + (Number(u.output_tokens) || 0) : 0;
+      if (tok > 0) info.ctxTok = tok;
+      if (Number(p.info.model_context_window) > 0) info.ctxWin = Number(p.info.model_context_window);
+    }
+    // Nach einer Kompaktierung ist der alte Stand hinfällig, das nächste token_count bringt den neuen
+    if ((o.type === "event_msg" && p.type === "context_compacted") || o.type === "compacted") info.ctxTok = 0;
     if (items && o.type === "event_msg" && p.type === "item_completed") {
       const it = p.item || {}, ty = String(it.type || "");
       if (ty === "UserMessage") { const t = codexText(it.content).trim(); if (t && !systemish(t)) feed.push({ t: "user", v: t, ...stamp(at) }); }
@@ -164,6 +172,7 @@ function parseCodexLines(lines: any[], cwd = ""): SessionInfo {
     }
   }
   info.feed = feed.slice(-MAX_FEED);
+  info.ctx = ctxPercent(info.ctxTok, info.ctxWin);
   return info;
 }
 
@@ -271,7 +280,8 @@ export function readOpencode(sessionId: string, cwd = "", path?: string): Sessio
           if (md.role === "user") { const t = String(p.text || "").trim(); if (t) feed.push({ t: "user", v: t, ...stamp(mAt) }); }
           else { const sa = splitAnswers(String(p.text || "")); if (sa.v.trim() || sa.opts) feed.push({ t: "text", ...sa, ...stamp(mAt) }); }
         } else if (p.type === "step-finish" && p.tokens) {
-          info.ctx = (Number(p.tokens.input) || 0) + (Number(p.tokens.cache?.read) || 0);
+          const tk = p.tokens, tok = (Number(tk.input) || 0) + (Number(tk.output) || 0) + (Number(tk.cache?.read) || 0) + (Number(tk.cache?.write) || 0);
+          if (tok > 0) info.ctxTok = tok;
         } else if (p.type === "tool") {
           const st = p.state || {}, inp = st.input || {};
           const fp = inp.filePath || inp.path || "";
@@ -293,6 +303,8 @@ export function readOpencode(sessionId: string, cwd = "", path?: string): Sessio
       if (todos.length) info.plan = planOf(todos.map(t => ({ text: t.content, status: t.status })));
     } catch {}
     info.feed = feed.slice(-MAX_FEED);
+    info.ctxWin = opencodeWindow(info.model);
+    info.ctx = ctxPercent(info.ctxTok, info.ctxWin);
     return info;
   } catch { return null; }
 }

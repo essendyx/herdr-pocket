@@ -432,8 +432,11 @@ svg { display: block; }
 .undo button { color: var(--bg); font-weight: 700; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--bg) 18%, transparent); }
 /* Ideen aus Ovis: Kontext, Plan, Arbeitsblöcke, Warteschlange, Änderungen, Kontingent */
 .cfg.ctx svg { width: 16px; height: 16px; color: var(--accent); }
-.cfg.ctx.hot svg { color: var(--blocked); }
-.cfg.ctx.hot { border-color: color-mix(in srgb, var(--blocked) 55%, var(--line)); }
+.cfg.ctx.warn svg { color: var(--blocked); }
+.cfg.ctx.warn { border-color: color-mix(in srgb, var(--blocked) 55%, var(--line)); }
+.cfg.ctx.hot svg { color: #d14343; }
+.cfg.ctx.hot { border-color: color-mix(in srgb, #d14343 60%, var(--line)); color: #d14343; }
+.cfg.ctxcompact { color: #fff; background: #d14343; border-color: #d14343; font-weight: 600; }
 .planbar { display: grid; gap: 6px; padding-block: 8px; border-bottom: 1px solid var(--line); background: var(--bg); }
 .planbar > button { display: flex; align-items: center; gap: 10px; width: 100%; text-align: left; font-size: 13.5px; min-width: 0; }
 .planbar .lbl { font-weight: 600; flex: none; }

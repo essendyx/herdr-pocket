@@ -30,6 +30,8 @@ herdr-pocket is a small [Bun](https://bun.sh) server that talks to the herdr soc
 - Messages you send while Claude is busy show up right away as "waiting" and move into the chat once Claude picks them up
 - Token usage per session (input, cache, output, subagents) and what it would cost at API list prices
 - Auto-compaction shows up as a slim divider, the summary is collapsible
+- Context gauge in the agent header (Claude Code, Codex, opencode): a ring with the share of the context window in use, tokens and window size on tap. Yellow from 80 %, red from 90 % with a "Compact" button that puts `/compact` into the message field (add instructions, then send). It drops again after a compaction. Window size: Claude 200k, or 1M for `[1m]` models; Codex reports it in its log; opencode from `limit.context` in `opencode.json` or its model catalog. Hidden where it is unknown (Antigravity)
+- "Start over from here" (Claude Code): long-press (or right-click) one of your messages to go back to before it, either the conversation only or the conversation plus the files Claude changed since then. The app drives Claude's `/rewind` menu and checks every step on screen; if anything is ambiguous it stops and shows the menu as a card instead. The message lands in the message field to edit and resend
 - Markdown tables, code blocks with copy buttons, one-tap "send" for `! command` lines, tap inline code to copy
 - Slash command autocomplete: built-in commands, your own commands and skills, project commands and all enabled plugins
 - Voice messages: record in the app, transcribed by Groq Whisper on the server, the text lands in the message field to check before sending (optional, needs a Groq API key)

@@ -25,7 +25,7 @@ export const agyDir = (home = homedir()) => join(home, ".gemini", "antigravity-c
 const oneLine = (s: unknown, n = 120) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
 function readJson(p: string): any { try { return JSON.parse(readFileSync(p, "utf8")); } catch { return null; } }
 function blank(): SessionInfo {
-  return { last: 0, pending: [], feed: [], plan: [], subs: 0, ctx: 0, model: null, effort: null, cfgAt: 0, mode: null, changes: [], browserAt: 0, openTool: null, dropped: null, workDir: "" };
+  return { last: 0, pending: [], feed: [], plan: [], subs: 0, ctx: 0, ctxTok: 0, ctxWin: 0, model: null, effort: null, cfgAt: 0, mode: null, changes: [], browserAt: 0, openTool: null, dropped: null, workDir: "" };
 }
 
 // ---------- Verlauf lesen ----------
@@ -100,7 +100,8 @@ export function parseAgy(text: string, cwd = ""): SessionInfo {
     }
     if (s.type === "PLANNER_RESPONSE") {
       if (typeof s.model === "string" && s.model) info.model = s.model;
-      if (Number(s.input_tokens)) info.ctx = Number(s.input_tokens) + (Number(s.cache_read_tokens) || 0);
+      // Fenstergröße nennt der Verlauf nicht: nur die Token merken, ohne Fenster zeigt die App keinen Füllstand
+      if (Number(s.input_tokens)) info.ctxTok = Number(s.input_tokens) + (Number(s.cache_read_tokens) || 0);
       const txt = typeof s.content === "string" ? s.content : "";
       if (txt.trim()) { const sa = splitAnswers(txt); if (sa.v.trim() || sa.opts) feed.push({ t: "text", ...sa, ...stamp(at) }); }
       for (const c of Array.isArray(s.tool_calls) ? s.tool_calls : []) {
