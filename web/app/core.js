@@ -128,6 +128,8 @@
   ];
   const EFFORTS = [["low", "niedrig"], ["medium", "mittel"], ["high", "hoch"], ["xhigh", "sehr hoch"], ["max", "max"]];
   const EFF = Object.fromEntries(EFFORTS);
+  // opencode: "default" ist seine Standard-Variante ohne eigenen Effort
+  EFF.default = "Standard";
   const ST = { blocked: "Wartet auf dich", working: "Arbeitet", done: "Fertig", idle: "Bereit" };
   const SHORT = { blocked: "wartet", working: "arbeitet", done: "fertig", idle: "bereit" };
   const RANK = { blocked: 0, working: 1, done: 2, idle: 3 };

@@ -47,6 +47,15 @@
     out.effort = m.efforts.length ? (m.efforts.includes(out.effort) ? out.effort : m.effort || m.efforts[0]) : undefined;
     return out;
   }
+  // Modi je Agent außer Claude: Codex Standard und Plan, opencode seine primären Agents (Liste vom Server, Tab im Programm)
+  const OC_MODE_DESC = { build: "Arbeitet mit allen Werkzeugen", plan: "Liest und plant, ändert nichts" };
+  function engModes(e) {
+    if (e === "codex") return H.CODEX_MODES;
+    if (e !== "opencode") return [];
+    const c = catOf("opencode"), list = (c && c.modes) || [{ id: "build", name: "Build" }, { id: "plan", name: "Plan" }];
+    return list.map(m => ({ v: m.id, s: m.name, d: OC_MODE_DESC[m.id] || "" }));
+  }
+  const engModeName = (e, v) => { const m = engModes(e).find(x => x.v === v); return m ? m.s : v ? v[0].toUpperCase() + v.slice(1) : engModes(e).length ? engModes(e)[0].s : "?"; };
   const engModelName = (e, id) => { const m = catOf(e) && catOf(e).models.find(x => x.id === id); return m ? m.name : e === "claude" ? modelName(id) : id || "Vorgabe"; };
   // Modell (Liste) und Effort (Stufen) für jede KI gleich dargestellt. ctx: wer den Tipp bekommt (new, cfg, job, here)
   function pickFields(ctx, e, sel) {
@@ -59,7 +68,14 @@
     const btn = (k, v, on, inner) => '<button type="button" data-pick="' + ctx + '" data-eng="' + esc(e) + '" data-k="' + k + '" data-val="' + esc(v) + '" aria-pressed="' + on + '">' + inner + '</button>';
     const gid = "pk-" + ctx;
     return '<div class="field" role="group" aria-labelledby="' + gid + 'm"><label id="' + gid + 'm">Modell</label><div class="radios">' + ((ctx === "job" || ctx === "new") ? btn("model", "", !sel?.model, '<span class="r"></span><span><b>Standardmodell</b></span>') : "") + c.models.map(x => btn("model", x.id, !!sel?.model && x.id === p.model || ctx === "cfg" && x.id === p.model, '<span class="r"></span><span><b data-noi18n>' + esc(x.name) + '</b>' + (x.id === c.model && c.models.length > 1 ? ' <small class="muted">Vorgabe</small>' : "") + (x.desc ? '<small' + (e === "claude" ? "" : " data-noi18n") + '>' + esc(x.desc) + '</small>' : "") + '</span>')).join("") + '</div></div>' +
+      (ctx === "new" && e === "opencode" ? modeField(engModes(e), sel && sel.mode, x => btn("mode", x.v, x.v === ((sel && sel.mode) || engModes(e)[0].v), esc(x.s)), gid) : "") +
       (m.efforts.length ? '<div class="field" role="group" aria-labelledby="' + gid + 'e"><label id="' + gid + 'e">Effort</label><div class="segw">' + m.efforts.map(x => btn("effort", x, x === p.effort, esc(EFF[x] || x))).join("") + '</div><div class="hint">Mehr Effort heißt gründlicher, aber langsamer und teurer.</div></div>' : "");
+  }
+  // Feld Modus (Knöpfe nebeneinander) mit der Beschreibung des gewählten
+  function modeField(list, cur, btn, gid) {
+    if (!list.length) return "";
+    const m = list.find(x => x.v === cur) || list[0];
+    return '<div class="field" role="group" aria-labelledby="' + gid + 'o"><label id="' + gid + 'o">Modus</label><div class="segw">' + list.map(btn).join("") + '</div>' + (m.d ? '<div class="hint">' + esc(m.d) + '</div>' : "") + '</div>';
   }
   // KI und Modell für einen Aufruf (Verbessern, Gespräch): jede eingerichtete KI mit jedem ihrer Modelle wählbar.
   // Gültige Wahl {engine, model}; Unbekanntes wird zur Hintergrund-KI mit ihrer Vorgabe.
@@ -87,5 +103,5 @@
   }
   const optSelect = (id, busy) => engSelect("data-optmodel", id, optPick(), busy, "KI und Modell zum Verbessern");
   // Für die anderen Teile: Konstanten
-  Object.assign(H, { catOf, engModelName, engSelect, mcHooks, optSelect, splitPick });
+  Object.assign(H, { catOf, modeField, engModeName, engModes, engModelName, engSelect, mcHooks, optSelect, splitPick });
 })();

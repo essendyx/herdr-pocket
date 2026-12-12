@@ -220,8 +220,10 @@
     if (t.dataset.pick === "new") {
       // Anderes Modell: bisheriger Effort bleibt, wenn das neue Modell ihn kennt, sonst dessen Vorgabe
       // "Standardmodell" gewählt: Modell bleibt leer, ein Effort-Tipp setzt nur den Effort
-      const e = t.dataset.eng, cur = draft.eng[e] || {};
-      draft.eng[e] = t.dataset.k === "model" && !t.dataset.val ? {} : t.dataset.k === "effort" && !cur.model ? { effort: t.dataset.val } : normPick(e, Object.assign(normPick(e, cur), { [t.dataset.k]: t.dataset.val }));
+      // Modus (opencode) bleibt bei jeder Modellwahl erhalten
+      const e = t.dataset.eng, cur = draft.eng[e] || {}, mo = t.dataset.k === "mode" ? t.dataset.val : cur.mode;
+      draft.eng[e] = t.dataset.k === "mode" ? Object.assign({}, cur) : t.dataset.k === "model" && !t.dataset.val ? {} : t.dataset.k === "effort" && !cur.model ? { effort: t.dataset.val } : normPick(e, Object.assign(normPick(e, cur), { [t.dataset.k]: t.dataset.val }));
+      if (mo) draft.eng[e].mode = mo;
       $("#engCfg").innerHTML = pickFields("new", e, draft.eng[e]); return;
     }
     if (t.dataset.pick === "cfg") {

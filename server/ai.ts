@@ -91,9 +91,11 @@ async function viaCodex(spawn: Spawn, prompt: string, cwd: string, timeoutMs: nu
   } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 
-// opencode: "opencode run --format json", Text der letzten Runde und Kosten aus den Ereignissen
-export function opencodeRunArgs(prompt: string, model?: string): string[] {
-  return ["opencode", "run", "--format", "json", ...engineArgs("opencode", { model }), "--", prompt];
+// opencode: "opencode run --format json", Text der letzten Runde und Kosten aus den Ereignissen.
+// Effort als Variante (--variant, gibt es nur bei "run"); "default" heißt ohne Variante.
+export function opencodeRunArgs(prompt: string, model?: string, effort?: string): string[] {
+  const variant = effort && effort !== "default" && /^[a-z]{2,12}$/.test(effort) ? ["--variant", effort] : [];
+  return ["opencode", "run", "--format", "json", ...engineArgs("opencode", { model }), ...variant, "--", prompt];
 }
 export function parseOpencodeRun(out: string): { text: string; cost: number } {
   let parts: string[] = [], cost = 0;
@@ -105,8 +107,8 @@ export function parseOpencodeRun(out: string): { text: string; cost: number } {
   }
   return { text: parts.join("\n").trim(), cost };
 }
-async function viaOpencode(spawn: Spawn, prompt: string, cwd: string, timeoutMs: number, model?: string): Promise<{ code: number; text: string; cost: number; err: string }> {
-  const r = await spawn(opencodeRunArgs(prompt, model), cwd, timeoutMs);
+async function viaOpencode(spawn: Spawn, prompt: string, cwd: string, timeoutMs: number, model?: string, effort?: string): Promise<{ code: number; text: string; cost: number; err: string }> {
+  const r = await spawn(opencodeRunArgs(prompt, model, effort), cwd, timeoutMs);
   const res = parseOpencodeRun(r.out);
   return { code: r.code, text: res.text, cost: res.cost, err: r.err };
 }
@@ -154,7 +156,7 @@ export async function complete(c: Ctx, a: Ask): Promise<string> {
     return r.text;
   }
   if (c.provider === "opencode") {
-    const r = await viaOpencode(c.spawn, a.system + "\n\n" + a.user, a.cwd || "/tmp", timeoutMs, a.model);
+    const r = await viaOpencode(c.spawn, a.system + "\n\n" + a.user, a.cwd || "/tmp", timeoutMs, a.model, a.effort);
     if (!r.text) throw new AiError(502, r.err.trim().split("\n").slice(-3).join(" ").slice(0, 300) || "opencode hat nicht geantwortet");
     return r.text;
   }
@@ -270,7 +272,7 @@ export async function runAgyJob(spawn: Spawn, prompt: string, cwd: string, timeo
   return { code: r.code, text: r.text, cost: 0, ok: r.code === 0 && !!r.text, err: r.err };
 }
 // opencode-Auftrag: läuft im Ordner des Auftrags mit dem gewählten Modell
-export async function runOpencodeJob(spawn: Spawn, prompt: string, cwd: string, timeoutMs: number, model?: string): Promise<JobOut> {
-  const r = await viaOpencode(spawn, prompt, cwd, timeoutMs, model);
+export async function runOpencodeJob(spawn: Spawn, prompt: string, cwd: string, timeoutMs: number, model?: string, effort?: string): Promise<JobOut> {
+  const r = await viaOpencode(spawn, prompt, cwd, timeoutMs, model, effort);
   return { code: r.code, text: r.text, cost: r.cost, ok: r.code === 0 && !!r.text, err: r.err };
 }

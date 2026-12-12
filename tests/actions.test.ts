@@ -536,7 +536,7 @@ test("setConfig bei opencode: Modell aus dem Katalog, Sitzung mit --session und 
   const a = new Actions(fn as any, () => ocSnap("idle"), 0);
   a.catalogs = ocCat;
   expect((await a.setConfig("w1:p1", { model: "opus" }).catch(e => e)).status).toBe(400);
-  expect((await a.setConfig("w1:p1", { mode: "plan" }).catch(e => e)).status).toBe(400);
+  expect((await a.setConfig("w1:p1", { mode: "auto" }).catch(e => e)).status).toBe(400);
   await a.setConfig("w1:p1", { model: "ollama/llama" });
   expect(calls.find(c => c.m === "agent.start")!.p).toMatchObject({ kind: "opencode", args: ["--session", "sid-1", "-m", "ollama/llama"] });
 });
@@ -745,7 +745,7 @@ test("setConfig bei Codex: ohne erkennbare Fußzeile keine Tasten", async () => 
   expect(calls.some(c => c.m === "pane.send_keys")).toBe(false);
 });
 
-test("rename schickt /rename mit bereinigtem Namen, nur bei Claude und Codex und nicht beim Arbeiten", async () => {
+test("rename schickt /rename mit bereinigtem Namen, nur bei Agents mit /rename und nicht beim Arbeiten", async () => {
   expect(cleanName("  Neuer\n Name\u0007 ")).toBe("Neuer Name");
   expect(cleanName("x".repeat(100)).length).toBe(80);
   const c = fake(() => idle);
@@ -757,8 +757,8 @@ test("rename schickt /rename mit bereinigtem Namen, nur bei Claude und Codex und
   const a = new Actions(k.fn as any, () => snap("idle"), 0);
   expect((await a.rename("w1:p1", " \n ").catch(e => e)).status).toBe(400);
   expect((await new Actions(k.fn as any, () => snap("working"), 0).rename("w1:p1", "x").catch(e => e)).status).toBe(409);
-  const oc: Snapshot = { ...snap("idle"), agents: snap("idle").agents.map(x => ({ ...x, kind: "opencode" })) };
-  expect((await new Actions(k.fn as any, () => oc, 0).rename("w1:p1", "x").catch(e => e)).status).toBe(400);
+  const sh: Snapshot = { ...snap("idle"), agents: snap("idle").agents.map(x => ({ ...x, kind: "bash" })) };
+  expect((await new Actions(k.fn as any, () => sh, 0).rename("w1:p1", "x").catch(e => e)).status).toBe(400);
 });
 
 test("startAgent mit Name: erst /rename, dann die erste Nachricht; bei opencode kein Name", async () => {

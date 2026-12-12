@@ -9,6 +9,7 @@ import { catalogOf, engineArgs, pick, ENGINE_NAME, CLAUDE_MODELS, CLAUDE_EFFORTS
 import { codexPath } from "./agentlogs.ts";
 import { claudeDraft, ownerPrompt } from "./accountswitch.ts";
 import { pendingQuestionFile, codexQuestionDialog } from "./codexask.ts";
+import { ocFooter, ocEffort, OC_MODES, type OcMode } from "./opencode.ts";
 
 type CallFn = (method: string, params: object, opts?: object) => Promise<any>;
 export type KillFn = (pane: string, signal: "SIGTERM" | "SIGKILL", kind?: string) => number;
@@ -95,10 +96,20 @@ export class Actions {
 
   // Modell und Effort für Codex, Antigravity und opencode aus dem Katalog. strict: Unbekanntes ist ein Fehler (400), Lücken füllt die Vorgabe.
   // Sonst (Fortsetzen, Neustart) bleibt nur, was gültig ist; Fehlendes übernimmt der Agent aus seiner Sitzung.
-  private engineCfg(kind: string, want: { model?: string | null; effort?: string | null }, strict: boolean): string[] {
+  private engineCfg(kind: string, want: { model?: string | null; effort?: string | null; mode?: string | null }, strict: boolean): string[] {
     // Codex ohne Sandbox (Einstellung "Codex mit vollem Zugriff"): gilt für neue und fortgesetzte Sitzungen
     const full = kind === "codex" && this.codexFullAccess() ? ["--sandbox", "danger-full-access"] : [];
-    return [...full, ...this.modelCfg(kind, want, strict)];
+    return [...full, ...this.modelCfg(kind, want, strict), ...(kind === "opencode" ? this.ocAgentArgs(want.mode, strict) : [])];
+  }
+  // opencode: Modi sind seine primären Agents (build, plan, eigene), beim Start mit --agent
+  private ocModes(): OcMode[] { return catalogOf(this.catalogs(), "opencode")?.modes ?? OC_MODES; }
+  private ocMode(mode: string | null | undefined): OcMode | undefined { const m = String(mode || "").toLowerCase(); return m ? this.ocModes().find(x => x.id.toLowerCase() === m) : undefined; }
+  private ocAgentArgs(mode: string | null | undefined, strict: boolean): string[] {
+    if (!mode) return [];
+    const m = this.ocMode(mode);
+    if (m) return ["--agent", m.id];
+    if (strict) throw new ActionError(400, "Unbekannter Modus für opencode");
+    return [];
   }
   private modelCfg(kind: string, want: { model?: string | null; effort?: string | null }, strict: boolean): string[] {
     const cat = catalogOf(this.catalogs(), kind) ?? { engine: kind as Engine, name: ENGINE_NAME[kind as Engine] || kind, models: [], model: null, hint: "" };
@@ -397,6 +408,7 @@ export class Actions {
   // "opencode --session <sitzung> -m anbieter/modell").
   // /model im Agent würde die Vorgabe für alle künftigen Sitzungen ändern.
   private setEngineConfig(a: { id: string; cwd: string; sessionId?: string | null; status: string }, kind: string, cfg: { mode?: string; model?: string; effort?: string }) {
+    if (kind === "opencode") return this.setOpencodeConfig(a, cfg);
     if (cfg.mode && kind === "codex") return this.setCodexMode(a, cfg.mode);
     if (cfg.mode) throw new ActionError(400, "Einen Modus gibt es bei " + (ENGINE_NAME[kind as Engine] || kind) + " nicht");
     if (!cfg.model && !cfg.effort) throw new ActionError(400, "Modell oder Effort fehlt");
@@ -406,6 +418,88 @@ export class Actions {
     return this.wrap((async () => {
       await this.exitAgent(a.id);
       await this.startIn(a.id, a.cwd, [...Actions.resumeArgs(kind, a.sessionId!), ...args], kind);
+    })());
+  }
+
+  // opencode: Modus per Tab und Effort (Variante) per Strg+T gelten sofort, ohne Neustart. Erkannt an der Eingabezeile.
+  // Ein anderes Modell heißt beenden und die Sitzung mit -m fortsetzen (Modus bleibt über --agent), dann die Variante.
+  // Die Variante merkt sich opencode selbst je Modell für alle Sitzungen, wie bei Strg+T im Programm.
+  private setOpencodeConfig(a: { id: string; cwd: string; sessionId?: string | null; status: string }, cfg: { mode?: string; model?: string; effort?: string }) {
+    if (a.status === "working" || a.status === "blocked") throw new ActionError(409, "Geht nur, wenn der Agent nicht arbeitet");
+    if (cfg.mode) {
+      const m = this.ocMode(cfg.mode);
+      if (!m) throw new ActionError(400, "Unbekannter Modus für opencode");
+      return this.wrap(this.ocCycle(a.id, "mode", m.id.toLowerCase(), this.ocModes().length));
+    }
+    if (!cfg.model && !cfg.effort) throw new ActionError(400, "Modell oder Effort fehlt");
+    const cat = catalogOf(this.catalogs(), "opencode") ?? { engine: "opencode" as Engine, name: "opencode", models: [], model: null, hint: "" };
+    const r = pick(cat, { model: cfg.model || undefined, effort: cfg.effort || undefined }, true);
+    if (typeof r === "string") throw new ActionError(400, r);
+    const m = cat.models.find(x => x.id === r.model);
+    return this.wrap((async () => {
+      const f = ocFooter(await this.screen(a.id));
+      // Läuft schon dieses Modell (Anzeige "<Name> <Anbieter>"), reicht die Variante
+      const same = !cfg.model || !!(f && m && (f.model === m.name || f.model.startsWith(m.name + " ")));
+      if (!same) {
+        if (!a.sessionId) throw new ActionError(409, "Sitzung unbekannt");
+        const mode = f ? this.ocMode(f.mode)?.id : undefined;
+        await this.exitAgent(a.id);
+        await this.startIn(a.id, a.cwd, [...Actions.resumeArgs("opencode", a.sessionId), ...engineArgs("opencode", r), ...(mode ? ["--agent", mode] : [])], "opencode");
+        if (!cfg.effort) return;
+        await this.ocReady(a.id);
+      }
+      if (r.effort && m?.efforts.length) await this.ocCycle(a.id, "variant", r.effort, m.efforts.length);
+    })());
+  }
+  // Warten, bis opencode seine Eingabezeile zeigt (nach dem Start), höchstens 20 s
+  private async ocReady(pane: string) {
+    for (let i = 0; i < 40; i++) {
+      if (ocFooter(await this.screen(pane).catch(() => ""))) return true;
+      await this.sleep(this.waitMs ? 500 : 0);
+    }
+    return false;
+  }
+  // Tab (Modus) bzw. Strg+T (Variante) drücken, bis die Eingabezeile den Wunsch zeigt; je Druck bis zu 2 s aufs Neuzeichnen warten
+  private async ocCycle(pane: string, what: "mode" | "variant", want: string, max: number) {
+    const key = what === "mode" ? "tab" : "ctrl+t";
+    const val = (f: { mode: string; variant: string | null }) => what === "mode" ? f.mode : ocEffort(f.variant);
+    let f = ocFooter(await this.screen(pane));
+    for (let i = 0; ; i++) {
+      if (!f) throw new ActionError(409, "Eingabezeile von opencode nicht zu sehen. Ist ein Dialog offen?");
+      if (val(f) === want) return;
+      if (i >= max) throw new ActionError(409, what === "mode" ? "Diesen Modus bietet opencode hier nicht an" : "Diesen Effort bietet opencode für das Modell nicht an");
+      const before = val(f);
+      await this.callFn("pane.send_keys", { pane_id: pane, keys: [key] });
+      for (let k = 0; k < 10; k++) {
+        await this.sleep(this.waitMs ? 200 : 0);
+        f = ocFooter(await this.screen(pane));
+        if (!f || val(f) !== before) break;
+      }
+      if (f && val(f) === before) throw new ActionError(409, "opencode hat nicht umgeschaltet. Arbeitet er noch? Dann nach der Antwort erneut versuchen.");
+    }
+  }
+  // opencode: "/rename" öffnet einen Dialog mit dem bisherigen Titel. Erst prüfen, dass das Befehlsmenü den Befehl anbietet
+  // (sonst ginge "/rename" als Nachricht raus), dann Feld leeren (Strg+U), Namen tippen, Enter.
+  private ocRename(a: { id: string; sessionId: string | null }, name: string) {
+    if (!a.sessionId) throw new ActionError(409, "Umbenennen geht bei opencode erst, wenn die Unterhaltung eine Nachricht hat");
+    return this.wrap((async () => {
+      if (!ocFooter(await this.screen(a.id))) throw new ActionError(409, "Eingabezeile von opencode nicht zu sehen. Ist ein Dialog offen?");
+      await this.callFn("pane.send_input", { pane_id: a.id, text: "/rename", keys: [] });
+      let menu = false;
+      for (let i = 0; i < 10 && !menu; i++) { await this.sleep(this.waitMs ? 200 : 0); menu = /\/rename\s+Rename session/.test(await this.screen(a.id)); }
+      if (!menu) {
+        await this.callFn("pane.send_keys", { pane_id: a.id, keys: Array(7).fill("backspace") });
+        throw new ActionError(409, "opencode bietet /rename gerade nicht an. Steht schon Text im Eingabefeld?");
+      }
+      await this.callFn("pane.send_keys", { pane_id: a.id, keys: ["enter"] });
+      let dlg = false;
+      for (let i = 0; i < 10 && !dlg; i++) { await this.sleep(this.waitMs ? 200 : 0); dlg = /Rename Session/.test(await this.screen(a.id)); }
+      if (!dlg) throw new ActionError(409, "Der Dialog zum Umbenennen ist nicht aufgegangen");
+      await this.callFn("pane.send_keys", { pane_id: a.id, keys: ["ctrl+u"] });
+      await this.sleep(this.waitMs ? 200 : 0);
+      await this.callFn("pane.send_input", { pane_id: a.id, text: name, keys: [] });
+      await this.sleep(this.waitMs ? 300 : 0);
+      await this.callFn("pane.send_keys", { pane_id: a.id, keys: ["enter"] });
     })());
   }
 
@@ -429,13 +523,14 @@ export class Actions {
     })());
   }
 
-  // Unterhaltung umbenennen: Claude, Codex und Antigravity kennen "/rename <name>"
+  // Unterhaltung umbenennen: Claude, Codex und Antigravity kennen "/rename <name>", opencode "/rename" mit Dialog
   async rename(pane: string, name: unknown) {
     const a = this.agent(pane);
-    if (a.kind !== "claude" && a.kind !== "codex" && a.kind !== "agy") throw new ActionError(400, "Umbenennen geht nur bei Claude, Codex und Antigravity");
+    if (a.kind !== "claude" && a.kind !== "codex" && a.kind !== "agy" && a.kind !== "opencode") throw new ActionError(400, "Umbenennen geht bei diesem Agent nicht");
     if (a.status === "working" || a.status === "blocked") throw new ActionError(409, "Geht nur, wenn der Agent nicht arbeitet");
     const n = cleanName(name);
     if (!n) throw new ActionError(400, "Name fehlt");
+    if (a.kind === "opencode") return this.ocRename(a, n);
     return this.sendPrompt(pane, "/rename " + n);
   }
 
@@ -491,7 +586,7 @@ export class Actions {
 
   // agent: claude (Standard), codex (ChatGPT-Abo), agy (Antigravity, Google-Konto) oder opencode (lokale KI über LiteLLM). Modus nur bei claude,
   // Modell und Effort bei claude und codex (bei codex frei aus der Liste von Codex, hier nur das Format geprüft).
-  async startAgent(o: { ws?: string; newSpace?: string; cwd: string; mode?: Mode; model?: string; effort?: string; prompt?: string; shell?: boolean; agent?: string; name?: string }): Promise<string> {
+  async startAgent(o: { ws?: string; newSpace?: string; cwd: string; mode?: Mode | string; model?: string; effort?: string; prompt?: string; shell?: boolean; agent?: string; name?: string }): Promise<string> {
     if (!o.cwd) throw new ActionError(400, "Projektordner fehlt");
     const kind = o.agent || "claude";
     if (!o.shell && !AGENT_KINDS.has(kind)) throw new ActionError(400, "Unbekannter Agent");
@@ -520,7 +615,14 @@ export class Actions {
       const pane = panes.panes.find((p: any) => p.tab_id === tabId)?.pane_id;
       if (!pane) throw new ActionError(500, "Neues Fenster nicht gefunden");
       if (o.shell) return pane;
-      await this.startIn(pane, o.cwd, kind === "claude" ? this.args(o) : extra, kind);
+      await this.startIn(pane, o.cwd, kind === "claude" ? this.args(o as Cfg) : extra, kind);
+      // opencode: Effort (Variante) gibt es beim Start nicht als Argument, also danach per Strg+T. Gelingt das nicht
+      // (z. B. Dialog beim Start), läuft opencode mit seiner gemerkten Variante weiter.
+      if (kind === "opencode" && o.effort) {
+        const cat = catalogOf(this.catalogs(), "opencode"), r = cat ? pick(cat, { model: o.model, effort: o.effort }, false) : null;
+        const m = r && typeof r !== "string" ? cat!.models.find(x => x.id === r.model) : undefined;
+        if (m?.efforts.includes(o.effort) && await this.ocReady(pane)) await this.ocCycle(pane, "variant", o.effort, m.efforts.length).catch(() => {});
+      }
       // Name (optional, Claude und Codex): als "/rename <name>" vor der ersten Nachricht, sobald der Agent bereit ist
       const name = kind === "claude" || kind === "codex" ? cleanName(o.name) : "";
       const first = [name ? "/rename " + name : "", o.prompt?.trim() ? o.prompt : ""].filter(Boolean);

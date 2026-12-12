@@ -93,7 +93,7 @@ export function splitAnswers(text: string): { v: string; opts?: Answer[] } {
 }
 
 // "!"-Befehle aus dem Terminal: <bash-input> und danach <bash-stdout>/<bash-stderr> (HTML-maskiert)
-const MAX_BASH_LINES = 200;
+export const MAX_BASH_LINES = 200;
 const unesc = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
 const tagText = (s: string, tag: string) => { const m = new RegExp("<" + tag + ">([\\s\\S]*?)</" + tag + ">").exec(s); return m ? unesc(m[1]).replace(/\s+$/, "") : ""; };
 const isInternal = (s: string) => /^\s*<(system-reminder|command-|local-command|task-notification|bash-)/.test(s);

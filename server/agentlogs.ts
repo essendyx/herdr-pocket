@@ -7,7 +7,7 @@ import { Database } from "bun:sqlite";
 import { homedir } from "os";
 import { join } from "path";
 import { statSync, readdirSync, readFileSync, openSync, readSync, closeSync } from "fs";
-import { splitAnswers, stamp, readTail, slimLine, MAX_READ, type FeedItem, type PlanStep, type SessionInfo } from "./transcript.ts";
+import { splitAnswers, stamp, readTail, slimLine, MAX_READ, MAX_BASH_LINES, type FeedItem, type PlanStep, type SessionInfo } from "./transcript.ts";
 import { snippet, type SessionHits } from "./search.ts";
 import type { Usage, Window } from "./usage.ts";
 import { runCmd } from "./proc.ts";
@@ -20,6 +20,29 @@ function blank(): SessionInfo {
   return { last: 0, pending: [], feed: [], plan: [], subs: 0, ctx: 0, model: null, effort: null, cfgAt: 0, mode: null, changes: [], browserAt: 0, openTool: null, dropped: null, workDir: "" };
 }
 const oneLine = (s: unknown, n = 120) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, n);
+// "!"-Befehl des Nutzers als eigener Eintrag wie bei Claude Code: Befehl, Ausgabe (nur die letzten Zeilen), Fehlerausgabe
+function bashItem(cmd: string, at: number, out?: string, err?: string): FeedItem {
+  const b: Extract<FeedItem, { t: "bash" }> = { t: "bash", cmd: cmd.trim(), at };
+  if (out !== undefined) {
+    const lines = out.replace(/\n$/, "").split("\n");
+    b.out = lines.slice(-MAX_BASH_LINES).join("\n");
+    if (lines.length > MAX_BASH_LINES) b.more = lines.length - MAX_BASH_LINES;
+  }
+  if (err) b.err = err.replace(/\n$/, "").split("\n").slice(-MAX_BASH_LINES).join("\n");
+  return b;
+}
+// Codex hält einen "!"-Befehl als Nutzernachricht fest:
+// <user_shell_command><command>ls</command><result>Exit code: 0\nDuration: …\nOutput:\n…</result></user_shell_command>
+export function codexShell(text: string, at: number): FeedItem | null {
+  const m = /^\s*<user_shell_command>\s*<command>\n?([\s\S]*?)\n?<\/command>\s*(?:<result>\n?([\s\S]*?)\n?<\/result>)?\s*<\/user_shell_command>\s*$/.exec(text);
+  if (!m) return null;
+  const res = m[2] ?? "";
+  const code = /^Exit code: (-?\d+)/m.exec(res);
+  const out = /(?:^|\n)Output:\n?([\s\S]*)$/.exec(res);
+  const failed = !!code && code[1] !== "0";
+  const body = out ? out[1] : m[2] === undefined ? undefined : "";
+  return bashItem(m[1], at, failed ? "" : body, failed ? (body || "Exit code: " + code![1]) : undefined);
+}
 
 // Unified-Diff-Text in Feed-Zeilen: Kopfzeilen (Index, ===, ---, +++) weg, ab dem ersten @@
 export function diffItem(file: string, unified: string): FeedItem | null {
@@ -89,6 +112,17 @@ let parsed = 0;
 export const codexParseCount = () => parsed;
 const parseLine = (l: string) => { parsed++; try { return JSON.parse(l); } catch { return null; } };
 
+// Derselbe Befehl kann zweimal ankommen (als Befehls-Eintrag und als Nutzernachricht mit dem Ergebnis): zusammenlegen
+function pushShell(feed: FeedItem[], b: FeedItem) {
+  const prev = feed[feed.length - 1] as any, nb = b as any;
+  if (prev?.t === "bash" && prev.cmd === nb.cmd && Math.abs((prev.at || 0) - (nb.at || 0)) < 600_000) {
+    if (prev.out === undefined || (!prev.out && nb.out)) { prev.out = nb.out; prev.more = nb.more; }
+    if (!prev.err && nb.err) prev.err = nb.err;
+    return;
+  }
+  feed.push(b);
+}
+
 export function parseCodex(text: string, cwd = ""): SessionInfo {
   return parseCodexLines(text.split("\n").filter(Boolean).map(parseLine).filter(Boolean), cwd);
 }
@@ -110,7 +144,7 @@ function parseCodexLines(lines: any[], cwd = ""): SessionInfo {
     if (o.type === "event_msg" && p.type === "token_count" && p.info?.last_token_usage) info.ctx = Number(p.info.last_token_usage.input_tokens) || info.ctx;
     if (items && o.type === "event_msg" && p.type === "item_completed") {
       const it = p.item || {}, ty = String(it.type || "");
-      if (ty === "UserMessage") { const t = codexText(it.content).trim(); if (t && !systemish(t)) feed.push({ t: "user", v: t, ...stamp(at) }); }
+      if (ty === "UserMessage") { const t = codexText(it.content).trim(); const sh = t ? codexShell(t, at) : null; if (sh) pushShell(feed, sh); else if (t && !systemish(t)) feed.push({ t: "user", v: t, ...stamp(at) }); }
       else if (ty === "AgentMessage") { const sa = splitAnswers(codexText(it.content)); if (sa.v.trim() || sa.opts) feed.push({ t: "text", ...sa, ...stamp(at) }); }
       else if (ty === "FileChange") {
         for (const [f, ch] of Object.entries<any>(it.changes || {})) {
@@ -119,6 +153,12 @@ function parseCodexLines(lines: any[], cwd = ""): SessionInfo {
           const d = ch?.unified_diff ? diffItem(f, ch.unified_diff) : ch?.content ? diffItem(f, "@@ -0,0 +1 @@\n" + String(ch.content).replace(/\n$/, "").split("\n").map((l: string) => "+" + l).join("\n")) : null;
           if (d && it.status !== "failed") { feed.push(d); info.changes.push(d); }
         }
+      } else if (/command/i.test(ty) && /user_?shell/i.test(String(it.source || ""))) {
+        // "!"-Befehl des Nutzers (Quelle userShell): als Befehl im Chat, nicht als Werkzeug des Agents
+        const cmd = Array.isArray(it.command) ? it.command.join(" ") : String(it.command ?? "");
+        const out = it.aggregated_output ?? it.aggregatedOutput ?? it.output;
+        const code = it.exit_code ?? it.exitCode;
+        pushShell(feed, bashItem(cmd, at, code ? "" : typeof out === "string" ? out : undefined, code && typeof out === "string" ? out || "Exit code: " + code : undefined));
       } else if (/command/i.test(ty)) {
         const cmd = Array.isArray(it.command) ? it.command.join(" ") : it.command;
         const bad = (it.exit_code ?? it.exitCode ?? 0) !== 0 || /fail|declin/i.test(String(it.status || ""));
@@ -142,7 +182,9 @@ function parseCodexLines(lines: any[], cwd = ""): SessionInfo {
     if (!items && p.type === "message" && (p.role === "user" || p.role === "assistant")) {
       const t = codexText(p.content).trim();
       if (!t || (p.role === "user" && systemish(t))) continue;
-      if (p.role === "user") feed.push({ t: "user", v: t, ...stamp(at) });
+      const sh = p.role === "user" ? codexShell(t, at) : null;
+      if (sh) pushShell(feed, sh);
+      else if (p.role === "user") feed.push({ t: "user", v: t, ...stamp(at) });
       else { const sa = splitAnswers(t); if (sa.v.trim() || sa.opts) feed.push({ t: "text", ...sa, ...stamp(at) }); }
       continue;
     }
@@ -222,6 +264,8 @@ function db(path = opencodeDb()): Database | null {
   ocDb = null;
   try { ocDb = new Database(path, { readonly: true }); ocPath = path; ocIno = ino; return ocDb; } catch { return null; }
 }
+// Text der Nutzernachricht, die opencode zu einem "!"-Befehl anlegt (session/prompt, shellImpl)
+const OC_SHELL = "The following tool was executed by the user";
 const J = (s: string) => { try { return JSON.parse(s); } catch { return {}; } };
 const TOOL_NAME: Record<string, string> = { bash: "Bash", read: "Read", edit: "Edit", write: "Write", patch: "Edit", multiedit: "Edit", glob: "Glob", grep: "Grep", list: "List", webfetch: "WebFetch", websearch: "WebSearch", todowrite: "TodoWrite", task: "Task" };
 
@@ -260,13 +304,26 @@ export function readOpencode(sessionId: string, cwd = "", path?: string): Sessio
     const parts = d.query("select message_id, data from part where session_id = ? order by message_id, id").all(sessionId) as any[];
     const byMsg = new Map<string, any[]>();
     for (const p of parts) { const a = byMsg.get(p.message_id) || []; a.push(J(p.data)); byMsg.set(p.message_id, a); }
+    // "!"-Befehle: eine Nutzernachricht nur mit dem Hinweis OC_SHELL, darauf eine Antwort mit dem Werkzeug bash
+    const shellMsgs = new Set<string>();
     for (const m of msgs) {
       const md = J(m.data);
       const mAt = Number(md.time?.created || m.time_created) || 0;
       info.last = Math.max(info.last, Number(md.time?.completed || md.time?.created || m.time_created) || 0);
       // Wie im Modellkatalog (models.ts) und bei "opencode -m": anbieter/modell
       if (md.role === "assistant" && md.modelID) info.model = md.providerID ? md.providerID + "/" + md.modelID : md.modelID;
-      for (const p of byMsg.get(m.id) || []) {
+      if (md.role === "assistant" && typeof md.agent === "string") info.mode = md.agent;
+      const ps = byMsg.get(m.id) || [];
+      if (md.role === "user" && ps.length && ps.every(p => p.type === "text" && p.synthetic && p.text === OC_SHELL)) { shellMsgs.add(m.id); continue; }
+      if (md.role === "assistant" && shellMsgs.has(md.parentID)) {
+        for (const p of ps) {
+          if (p.type !== "tool" || p.tool !== "bash") continue;
+          const st = p.state || {}, out = typeof st.output === "string" ? st.output : typeof st.metadata?.output === "string" ? st.metadata.output : undefined;
+          feed.push(bashItem(String(st.input?.command ?? ""), Number(st.time?.start) || mAt, st.status === "running" || st.status === "pending" ? undefined : st.status === "error" ? "" : out ?? "", st.status === "error" ? String(st.error || out || "Fehler") : undefined));
+        }
+        continue;
+      }
+      for (const p of ps) {
         if (p.type === "text" && !p.synthetic && !p.ignored) {
           if (md.role === "user") { const t = String(p.text || "").trim(); if (t) feed.push({ t: "user", v: t, ...stamp(mAt) }); }
           else { const sa = splitAnswers(String(p.text || "")); if (sa.v.trim() || sa.opts) feed.push({ t: "text", ...sa, ...stamp(mAt) }); }
@@ -288,6 +345,14 @@ export function readOpencode(sessionId: string, cwd = "", path?: string): Sessio
         }
       }
     }
+    // Neuere opencode-Versionen führen Agent (Modus), Modell und Variante (Effort) an der Sitzung
+    try {
+      const r = d.query("select agent, model from session where id = ?").get(sessionId) as any;
+      const sm = r?.model ? J(r.model) : null;
+      if (typeof r?.agent === "string" && r.agent) info.mode = r.agent;
+      if (sm?.id && sm?.providerID) info.model = sm.providerID + "/" + sm.id;
+      if (sm?.id) info.effort = typeof sm.variant === "string" && sm.variant ? sm.variant : "default";
+    } catch {}
     try {
       const todos = d.query("select content, status from todo where session_id = ? order by position").all(sessionId) as any[];
       if (todos.length) info.plan = planOf(todos.map(t => ({ text: t.content, status: t.status })));
