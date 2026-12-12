@@ -44,6 +44,8 @@ import { agentApiRoutes } from "./routes/agentapi.ts";
 import { pushRoutes } from "./routes/push.ts";
 import { talkAllRoutes } from "./routes/talkall.ts";
 import type { OvAgent } from "./talkall.ts";
+import { permRuleRoutes } from "./routes/permrules.ts";
+import { alwaysOption } from "./permrules.ts";
 import { IntegError, telegramOf, telegramView, saveTelegram, telegramToken, telegramGroups, saveTelegramGroup, removeTelegramGroup, telegramChatTitle, TG_CHAT_RE, ttsOf, ttsView, saveTts, talkModel, talkEngine, speech } from "./integ.ts";
 import { Talk, startClaude, systemPrompt, feedSince, routeTasks, newsNote, untrusted } from "./talk.ts";
 import { loadSmtp, saveSmtp, smtpPass, sendMail, MailError } from "./mail.ts";
@@ -57,7 +59,7 @@ import { pickSleepers, addSleeper, dropAwake, RESUME_KINDS, SLEEP_HOURS, DEFAULT
 import { prepareClaude } from "./claudeprep.ts";
 import { claudePaneSession, classicTuiSettings } from "./claudesessions.ts";
 import { claudeIdent, codexIdent, trackSince, staleAgents, sessionOwner, type Since, type Stale } from "./accountswitch.ts";
-import { parseAuth, parsePanel, parseSpinner, parseWelcome, codexWaitPanel, type Welcome } from "./prompt.ts";
+import { parseAuth, parsePanel, parseSpinner, parseWelcome, codexWaitPanel, type Welcome, type Dialog } from "./prompt.ts";
 import { UnknownScreens, agentVersion, codexVersion } from "./unknownscreen.ts";
 import { runSelftest, selftestMessage, screenSaver, type SelftestResult } from "./codexselftest.ts";
 import { listCommands, type Cmd } from "./commands.ts";
@@ -1208,6 +1210,19 @@ const talkAllApi = talkAllRoutes({
     return false;
   },
 });
+// Freigabe-Regeln: Projekte der laufenden Agents und Projekte im Projektordner, die schon eigene Regeln haben
+function ruleProjects(): string[] {
+  const out = new Set<string>();
+  for (const a of poller.snapshot.agents) for (const d of [a.proj, homeOf(a), a.cwd]) if (d) out.add(d);
+  try {
+    for (const e of readdirSync(PROJECTS_ROOT, { withFileTypes: true })) {
+      const d = join(PROJECTS_ROOT, e.name);
+      if (e.isDirectory() && !e.name.startsWith(".") && (existsSync(join(d, ".claude", "settings.local.json")) || existsSync(join(d, "opencode.json")))) out.add(d);
+    }
+  } catch {}
+  return [...out];
+}
+const permRuleApi = permRuleRoutes({ kinds: () => FEATURES.kinds || [], projects: ruleProjects });
 const setupApi = setupRoutes({ stateDir: STATE_DIR, setupView, browserView, power, accounts, accountChanged: toolAccountChanged });
 async function route(req: Request, url: URL): Promise<Response> {
   const p = url.pathname;
@@ -1335,10 +1350,9 @@ async function route(req: Request, url: URL): Promise<Response> {
   if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/answer$/))) {
     const b = await body();
     const who = agentOf(r[1]);
-    const log = () => { if (who) activity.add({ s: "answer", pane: who.id, project: who.project, w: LABEL.answer, d: answerLabel(b.option, typeof b.text === "string" ? b.text : undefined) }); };
+    const log = (d?: Dialog) => { if (who) activity.add({ s: "answer", pane: who.id, project: who.project, w: LABEL.answer, d: answerLabel(b.option, typeof b.text === "string" ? b.text : undefined, d ? alwaysOption(d) : null) }); };
     if (typeof b.text === "string") { await actions.answerText(r[1], String(b.hash || ""), b.text); log(); setTimeout(scheduleState, 500); setTimeout(scheduleState, 1500); return json({ ok: true }); }
-    await actions.answer(r[1], String(b.hash || ""), b.option === "esc" || b.option === "submit" ? b.option : Number(b.option));
-    log();
+    log(await actions.answer(r[1], String(b.hash || ""), b.option === "esc" || b.option === "submit" ? b.option : Number(b.option)));
     setTimeout(scheduleState, 500); setTimeout(scheduleState, 1500);
     return json({ ok: true });
   }
@@ -1870,6 +1884,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     }
   }
   { const res = await setupApi(req, url); if (res) return res; }
+  { const res = await permRuleApi(req, url); if (res) return res; }
   // Funktionen an- und abschalten (wie install.sh): features.json, dazu Antwortknöpfe und Abo-Anzeige in Claudes Einstellungen
   if (req.method === "GET" && p === "/api/settings/features") return json(featureView());
   // E-Mail per SMTP: Server, Absender, Benutzer; das Passwort wird nie zurückgegeben

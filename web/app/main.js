@@ -234,7 +234,7 @@
           : '<pre class="term" id="term">' + esc(H.screens[a.id] || "Lade …") + '</pre>') +
         '<div class="composer gutter">' +
           '<div class="keys">' +
-            (a.status === "blocked" && a.dialog && a.dialog.kind !== "trust" ? a.dialog.options.map((o, i) => i + 1 === a.dialog.freeText ? "" : '<button type="button" data-opt="' + (i + 1) + '" data-hash="' + esc(a.dialog.hash) + '" data-noi18n>' + (i + 1) + ' ' + esc(o.split(/[ ,]/)[0]) + '</button>').join("") + (a.dialog.multi ? '<button type="button" data-opt="submit" data-hash="' + esc(a.dialog.hash) + '">✓ Absenden</button>' : "") : "") +
+            (a.status === "blocked" && a.dialog && a.dialog.kind !== "trust" ? a.dialog.options.map((o, i) => i + 1 === a.dialog.freeText ? "" : '<button type="button" data-opt="' + (i + 1) + '" data-hash="' + esc(a.dialog.hash) + '" data-noi18n>' + (i + 1) + ' ' + esc(a.dialog.always && a.dialog.always.n === i + 1 ? T(a.dialog.always.scope === "persist" ? "Immer" : "Sitzung") : o.split(/[ ,]/)[0]) + '</button>').join("") + (a.dialog.multi ? '<button type="button" data-opt="submit" data-hash="' + esc(a.dialog.hash) + '">✓ Absenden</button>' : "") : "") +
             '<button type="button" data-snippets title="Gespeicherte Vorlagen einfügen">Vorlagen</button>' +
             (!hasAi() ? "" : '<button type="button" class="opt" data-optimize' + (H.optBusy === a.id ? " disabled" : "") + ' title="Nachricht von der KI verbessern lassen">' + (H.optBusy === a.id ? "Verbessere …" : "✨ Optimieren") + '</button>') +
             optSelect("", H.optBusy === a.id) +

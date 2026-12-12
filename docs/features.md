@@ -19,6 +19,8 @@ herdr-pocket is a small [Bun](https://bun.sh) server that talks to the herdr soc
 
 ## Approvals and questions
 - Allow or deny Claude Code permission prompts straight from the list
+- "Always allow" as its own button on the permission card (list and chat), using the agent's own choice ("Yes, and don't ask again for ...", "Allow always"); options that only last for the session are labelled as such, and the activity log records "always allowed" as its own answer
+- Permission rules in Settings (Agents and AI): view the saved rules, delete them one by one or add one by hand (Claude: `permissions.allow` in `~/.claude/settings.json` and `<project>/.claude/settings.local.json`; Codex: `~/.codex/rules/default.rules`; opencode: view only). Files are written atomically, other fields are kept, invalid JSON is never overwritten
 - Multiple-choice questions (`AskUserQuestion`) as buttons, free-text answers, multi-part questions with progress ("question 2 of 3") and the review/submit page; long questions are shown in full even when the terminal wraps them
 - "Trust this folder?" on the first start in a new folder, as a card with yes and no
 - MCP sign-in (`/mcp`): a clean, tappable sign-in link instead of a wrapped terminal URL, and a field to paste the redirect address back

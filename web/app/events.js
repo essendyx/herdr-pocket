@@ -31,7 +31,7 @@
     if (c && !e.target.closest("button, a")) { const h = c.querySelector(".cardhit"); if (h) h.click(); }
   });
   document.addEventListener("click", e => {
-    const t = e.target.closest("[data-cfgfor], [data-pin-agent], [data-pin-session], [data-forget], button, [data-approve], [data-deny], [data-close], [data-open-browser], [data-preview]");
+    const t = e.target.closest("[data-cfgfor], [data-pin-agent], [data-pin-session], [data-forget], button, [data-approve], [data-always], [data-deny], [data-close], [data-open-browser], [data-preview]");
     if (!t) return;
     if (t.dataset.preview) { e.stopPropagation(); openPreview(Number(t.dataset.preview)); return; }
     if (t.hasAttribute("data-status")) { if (H.statusOpen) H.statusOpen(state.agent); return; }
@@ -44,6 +44,7 @@
     if (H.zmClick && H.zmClick(t)) return;
     if (H.statusClick && H.statusClick(t)) return;
     if (H.watchClick && H.watchClick(t)) return;
+    if (H.permRulesClick && H.permRulesClick(t)) return;
     if (t.hasAttribute("data-pv-close")) { closePreview(); return; }
     if (t.hasAttribute("data-pv-reload")) { if ($(".pview .pvbody")) previewLogin(); else { const f = $(".pview iframe"); if (f) f.src = f.src; } return; }
     if (t.hasAttribute("data-pv-signin")) { previewSignin(); return; }
@@ -117,6 +118,7 @@
     if (t.hasAttribute("data-browser-zoom")) { toggleBZoom(); return; }
     if (t.hasAttribute("data-browser-reload")) { $("#browserFrame").innerHTML = ""; renderBrowser(); return; }
     if (t.dataset.approve) { e.stopPropagation(); answer(t.dataset.approve, 1, t.dataset.hash); return; }
+    if (t.dataset.always) { e.stopPropagation(); answer(t.dataset.always, Number(t.dataset.n), t.dataset.hash); return; }
     if (t.dataset.deny) { e.stopPropagation(); answer(t.dataset.deny, "esc", t.dataset.hash); return; }
     if (t.dataset.cfgfor) { e.stopPropagation(); openCfg(t.dataset.cfgfor); return; }
     if (t.id === "banner") { t.classList.remove("show"); if (t.dataset.pane) openAgent(t.dataset.pane); return; }

@@ -9,6 +9,7 @@ import { catalogOf, engineArgs, pick, ENGINE_NAME, CLAUDE_MODELS, CLAUDE_EFFORTS
 import { codexPath } from "./agentlogs.ts";
 import { claudeDraft, ownerPrompt } from "./accountswitch.ts";
 import { pendingQuestionFile, codexQuestionDialog } from "./codexask.ts";
+import { alwaysOption, type Always } from "./permrules.ts";
 
 type CallFn = (method: string, params: object, opts?: object) => Promise<any>;
 export type KillFn = (pane: string, signal: "SIGTERM" | "SIGKILL", kind?: string) => number;
@@ -144,9 +145,10 @@ export class Actions {
     });
   }
 
-  async dialog(pane: string): Promise<(Dialog & { deny: number }) | null> {
+  // always: Option, die eine Freigabe-Regel anlegt ("immer erlauben"), sonst null
+  async dialog(pane: string): Promise<(Dialog & { deny: number; always: Always | null }) | null> {
     const d = await this.current(pane);
-    return d ? { ...d, deny: denyOption(d) } : null;
+    return d ? { ...d, deny: denyOption(d), always: alwaysOption(d) } : null;
   }
   // Offener Dialog wie ihn die App zeigt; answer/answerText prüfen gegen genau diesen (gleicher Hash)
   private async current(pane: string): Promise<Dialog | null> {
@@ -240,42 +242,46 @@ export class Actions {
     return Array(Math.abs(diff)).fill(diff > 0 ? "down" : "up");
   }
 
-  // Freigabe-Schutz: nur antworten, wenn noch derselbe Dialog offen ist
-  async answer(pane: string, hash: string, option: number | "esc" | "submit") {
+  // Freigabe-Schutz: nur antworten, wenn noch derselbe Dialog offen ist. Gibt den beantworteten Dialog zurück.
+  async answer(pane: string, hash: string, option: number | "esc" | "submit"): Promise<Dialog> {
     return this.wrap((async () => {
       const d = await this.current(pane);
       if (!d || d.hash !== hash) throw new ActionError(409, "Dialog hat sich geändert");
-      await this.unscroll(pane, d);
-      if (option === "esc") { await this.callFn("pane.send_keys", { pane_id: pane, keys: ["esc"] }); return; }
-      if (option === "submit") {
-        // Mehrfachauswahl: mit Pfeiltasten auf "Submit" (steht ohne Nummer hinter Option submitAt), dann Enter
-        if (!d.multi || !d.submitAt) throw new ActionError(400, "Hier gibt es nichts abzusenden");
-        await this.callFn("pane.send_keys", { pane_id: pane, keys: [...this.moveTo(d, d.cursor ?? 1, 0), "enter"] });
-        return;
-      }
-      if (!Number.isInteger(option) || option < 1 || option > d.options.length) throw new ActionError(400, "Option gibt es nicht");
-      if (d.nav === "row") {
-        // opencode: Knöpfe nebeneinander, rechts läuft im Kreis; vom markierten Knopf aus zählen
-        const n = d.options.length, steps = ((option - (d.cursor || 1)) % n + n) % n;
-        await this.callFn("pane.send_keys", { pane_id: pane, keys: [...Array(steps).fill("right"), "enter"] });
-        if (d.options[option - 1] === "Allow always") await this.confirmAlways(pane, d.hash);
-        return;
-      }
-      if (d.input) {
-        // Codex-Textfeld: die einzige Knopf-Option ist "Leer lassen", also nur Enter
-        if (option !== 2 || d.options.length < 2) throw new ActionError(400, "Antwort bitte ins Eingabefeld schreiben");
-        await this.callFn("pane.send_keys", { pane_id: pane, keys: ["enter"] });
-        return;
-      }
-      if (d.kind === "trust" || d.nav === "list") {
-        // Keine Nummern (Claude-Vertrauen) bzw. Codex: vom Cursor mit Pfeiltasten zur Option, dann bestätigen
-        const diff = option - (d.cursor || 1);
-        const moves = Array(Math.abs(diff)).fill(diff > 0 ? "down" : "up");
-        await this.callFn("pane.send_keys", { pane_id: pane, keys: [...moves, "enter"] });
-        return;
-      }
-      await this.callFn("pane.send_keys", { pane_id: pane, keys: [String(option)] });
+      await this.answerNow(pane, d, option);
+      return d;
     })());
+  }
+  private async answerNow(pane: string, d: Dialog, option: number | "esc" | "submit") {
+    await this.unscroll(pane, d);
+    if (option === "esc") { await this.callFn("pane.send_keys", { pane_id: pane, keys: ["esc"] }); return; }
+    if (option === "submit") {
+      // Mehrfachauswahl: mit Pfeiltasten auf "Submit" (steht ohne Nummer hinter Option submitAt), dann Enter
+      if (!d.multi || !d.submitAt) throw new ActionError(400, "Hier gibt es nichts abzusenden");
+      await this.callFn("pane.send_keys", { pane_id: pane, keys: [...this.moveTo(d, d.cursor ?? 1, 0), "enter"] });
+      return;
+    }
+    if (!Number.isInteger(option) || option < 1 || option > d.options.length) throw new ActionError(400, "Option gibt es nicht");
+    if (d.nav === "row") {
+      // opencode: Knöpfe nebeneinander, rechts läuft im Kreis; vom markierten Knopf aus zählen
+      const n = d.options.length, steps = ((option - (d.cursor || 1)) % n + n) % n;
+      await this.callFn("pane.send_keys", { pane_id: pane, keys: [...Array(steps).fill("right"), "enter"] });
+      if (d.options[option - 1] === "Allow always") await this.confirmAlways(pane, d.hash);
+      return;
+    }
+    if (d.input) {
+      // Codex-Textfeld: die einzige Knopf-Option ist "Leer lassen", also nur Enter
+      if (option !== 2 || d.options.length < 2) throw new ActionError(400, "Antwort bitte ins Eingabefeld schreiben");
+      await this.callFn("pane.send_keys", { pane_id: pane, keys: ["enter"] });
+      return;
+    }
+    if (d.kind === "trust" || d.nav === "list") {
+      // Keine Nummern (Claude-Vertrauen) bzw. Codex: vom Cursor mit Pfeiltasten zur Option, dann bestätigen
+      const diff = option - (d.cursor || 1);
+      const moves = Array(Math.abs(diff)).fill(diff > 0 ? "down" : "up");
+      await this.callFn("pane.send_keys", { pane_id: pane, keys: [...moves, "enter"] });
+      return;
+    }
+    await this.callFn("pane.send_keys", { pane_id: pane, keys: [String(option)] });
   }
 
   // opencode fragt nach "Allow always" noch einmal nach ("Always allow", Confirm/Cancel). Die Wahl in der App war eindeutig,
