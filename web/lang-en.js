@@ -1606,7 +1606,6 @@ window.I18N_EN = {
 "Der Hauptordner bleibt": "The main folder stays",
 "Gesperrt (git worktree lock)": "Locked (git worktree lock)",
 "Agent läuft darin": "An agent is running in it",
-"Aufräumen läuft schon": "Cleanup is already running",
 "Nichts zum Aufräumen gewählt": "Nothing selected to clean up",
 "Außerhalb des Projektordners": "Outside the projects folder",
 "Geänderte Dateien": "Changed files",
