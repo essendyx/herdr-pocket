@@ -3,6 +3,7 @@ import { homedir } from "os";
 import { join } from "path";
 import { browserTool, describeBrowser } from "./browser.ts";
 import { lruSet } from "./bounded.ts";
+import { ctxPercent, claudeWindow, isLongModel } from "./ctxwin.ts";
 
 export type FeedItem =
   | { t: "user"; v: string; at?: number }
@@ -15,7 +16,7 @@ export type Answer = { label: string; text: string };
 // Zeit einer Nachricht für den Chat (ms seit 1970); ohne lesbare Zeit kein Feld
 export const stamp = (ts: unknown): { at?: number } => { const at = typeof ts === "number" ? ts : Date.parse(String(ts || "")); return at > 0 ? { at } : {}; };
 export type PlanStep = [string, "done" | "run" | "todo"];
-export type SessionInfo = { last: number; pending: string[]; feed: FeedItem[]; plan: PlanStep[]; subs: number; ctx: number; model: string | null; effort: string | null; cfgAt: number; mode: string | null; changes: FeedItem[]; browserAt: number; openTool: string | null; dropped: { id: string; at: number; reason: string } | null; workDir: string };
+export type SessionInfo = { last: number; pending: string[]; feed: FeedItem[]; plan: PlanStep[]; subs: number; ctx: number; ctxTok: number; ctxWin: number; model: string | null; effort: string | null; cfgAt: number; mode: string | null; changes: FeedItem[]; browserAt: number; openTool: string | null; dropped: { id: string; at: number; reason: string } | null; workDir: string };
 
 const MAX_DIFF_LINES = 300;
 
@@ -107,7 +108,9 @@ export function parseTranscript(text: string): SessionInfo {
   const editTool = new Map<string, string>();
   let plan: PlanStep[] = [];
   const tasks = new Map<string, { title: string; status: string }>();
-  let ctx = 0, model: string | null = null, effort: string | null = null, mode: string | null = null;
+  // Kontext: Token der letzten Antwort (nach einer Kompaktierung der neue Stand), Fenstergröße siehe ctxwin.ts
+  let ctxTok = 0, maxSeen = 0, longCtx = false;
+  let model: string | null = null, effort: string | null = null, mode: string | null = null;
   // Zeitpunkt der letzten Angabe zu Modell/Effort im Verlauf (Antwort oder /model, /effort)
   let cfgAt = 0;
   const openAgents = new Set<string>();
@@ -121,11 +124,17 @@ export function parseTranscript(text: string): SessionInfo {
   let dropped: SessionInfo["dropped"] = null;
   // Ordner, in dem der Agent zuletzt gearbeitet hat (Claude schreibt ihn in jede Zeile, z. B. nach dem Wechsel in einen Worktree)
   let workDir = "";
+  // Zurückspulen (/rewind, Esc beim ersten Schritt): Der Verlauf ist ein Baum, eine neue Nachricht hängt dann an einer
+  // früheren Zeile (parentUuid). Je Zeile die Länge des Feeds danach, um den verworfenen Zweig wieder abzuschneiden.
+  const feedAt = new Map<string, number>();
+  let prevUuid: string | null = null;
 
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     let o: any;
     try { o = JSON.parse(line); } catch { continue; }
+    if (prevUuid) { feedAt.set(prevUuid, feed.length); prevUuid = null; }
+    if (o && typeof o.uuid === "string" && !o.isSidechain) prevUuid = o.uuid;
     if (o && (o.type === "assistant" || o.type === "user") && typeof o.cwd === "string" && o.cwd.startsWith("/")) workDir = o.cwd;
     // Letzte echte Nachricht. Beim Fortsetzen nach einem Neustart schreibt Claude nur System- und Metazeilen, die zählen nicht.
     if (o && o.timestamp && (o.type === "assistant" || (o.type === "user" && !o.isMeta && !o.isCompactSummary && !isInternal(userText(o.message?.content) || "")))) {
@@ -165,7 +174,8 @@ export function parseTranscript(text: string): SessionInfo {
       continue;
     }
     if (o.type === "permission-mode") { mode = o.permissionMode ?? mode; continue; }
-    if (o.type === "system" && o.subtype === "compact_boundary") { compactTrigger = String(o.compactMetadata?.trigger || ""); continue; }
+    if (o.type === "system" && o.subtype === "compact_boundary") { compactTrigger = String(o.compactMetadata?.trigger || ""); ctxTok = Number(o.compactMetadata?.postTokens) || 0; continue; }
+    if (att && att.type === "model" && att.identity) { longCtx = isLongModel(att.identity.modelId) || isLongModel(att.identity.marketingName); continue; }
     if (o.type === "user" && o.isCompactSummary) {
       const c = o.message?.content;
       const raw = typeof c === "string" ? c : Array.isArray(c) ? c.map((x: any) => (x && x.type === "text" ? x.text : "")).join("\n") : "";
@@ -177,7 +187,7 @@ export function parseTranscript(text: string): SessionInfo {
     // /model und /effort im Terminal: gilt sofort, nicht erst ab der nächsten Antwort
     if (o.type === "user" && !o.isSidechain && typeof o.message?.content === "string" && o.message.content.startsWith("<local-command-stdout>")) {
       const mm = /Set model to `([^`]+)`/.exec(o.message.content), em = /Set effort level to (\w+)/.exec(o.message.content);
-      if (mm) { model = modelIdOf(mm[1]); cfgAt = Date.parse(o.timestamp) || cfgAt; }
+      if (mm) { model = modelIdOf(mm[1]); longCtx = isLongModel(mm[1]); cfgAt = Date.parse(o.timestamp) || cfgAt; }
       if (em) { effort = em[1]; cfgAt = Date.parse(o.timestamp) || cfgAt; }
     }
     if (o.type === "assistant" && o.message && typeof o.message === "object") {
@@ -187,9 +197,8 @@ export function parseTranscript(text: string): SessionInfo {
       if (o.message.model) cfgAt = Date.parse(o.timestamp) || cfgAt;
       const u = o.message.usage;
       if (u && typeof u === "object") {
-        const used = (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
-        const win = used > 200000 ? 1000000 : 200000;
-        ctx = Math.min(100, Math.round((used / win) * 100));
+        const used = (Number(u.input_tokens) || 0) + (Number(u.cache_read_input_tokens) || 0) + (Number(u.cache_creation_input_tokens) || 0);
+        if (used > 0) { ctxTok = used; maxSeen = Math.max(maxSeen, used); }
       }
       const content = Array.isArray(o.message.content) ? o.message.content : [];
       for (const c of content) {
@@ -237,6 +246,7 @@ export function parseTranscript(text: string): SessionInfo {
             };
             feed.splice(i + 1, 0, diff);
             for (const [k, v] of toolIndex) if (v > i) toolIndex.set(k, v + 1);
+            for (const [k, v] of feedAt) if (v > i) feedAt.set(k, v + 1);
           }
         }
         continue;
@@ -265,7 +275,16 @@ export function parseTranscript(text: string): SessionInfo {
         }
         continue;
       }
-      if (t && t.trim() && !isInternal(t)) { feed.push({ t: "user", v: t, ...stamp(o.timestamp) }); dropped = null; }
+      if (t && t.trim() && !isInternal(t)) {
+        // Hängt die Nachricht an einer früheren Zeile und läge dazwischen eine eigene Nachricht, wurde zurückgespult:
+        // den alten Zweig nicht mehr zeigen. Sonst (Zwischenzeilen ohne eigene Nachricht) bleibt alles stehen.
+        const cut = typeof o.parentUuid === "string" ? feedAt.get(o.parentUuid) : undefined;
+        if (cut !== undefined && cut < feed.length && feed.slice(cut).some(x => x.t === "user")) {
+          feed.length = cut;
+          for (const [k, v] of toolIndex) if (v >= cut) toolIndex.delete(k);
+        }
+        feed.push({ t: "user", v: t, ...stamp(o.timestamp) }); dropped = null;
+      }
     }
   }
 
@@ -276,7 +295,8 @@ export function parseTranscript(text: string): SessionInfo {
   // Letztes Werkzeug noch ohne Ergebnis (z. B. eine offene Frage): herdr erkennt hochgescrollte Fragen nicht als "wartet"
   const lastTool = [...feed].reverse().find(x => x.t === "tool") as Extract<FeedItem, { t: "tool" }> | undefined;
   const openTool = lastTool && lastTool.s === "run" ? lastTool.k : null;
-  return { last, pending, feed, plan, subs: openAgents.size, ctx, model, effort, cfgAt, mode, changes: feed.filter(x => x.t === "diff"), browserAt, openTool, dropped, workDir };
+  const ctxWin = claudeWindow(longCtx || isLongModel(model), maxSeen);
+  return { last, pending, feed, plan, subs: openAgents.size, ctx: ctxPercent(ctxTok, ctxWin), ctxTok, ctxWin, model, effort, cfgAt, mode, changes: feed.filter(x => x.t === "diff"), browserAt, openTool, dropped, workDir };
 }
 
 // Große Verläufe nur ab dem Ende lesen (ab einer Zeilengrenze), damit der Server nicht blockiert

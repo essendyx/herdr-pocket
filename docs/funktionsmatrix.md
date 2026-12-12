@@ -24,6 +24,8 @@ Zeichen: ✓ geht, ◐ teilweise, ✗ geht nicht, n/a ergibt keinen Sinn.
 | Umbenennen | ✓ | ✓ | ✗ | `/rename <name>`, im Agent-Menü oder gleich beim Start (Feld „Name“ im Dialog Neuer Agent, geht vor der ersten Nachricht raus); beide setzen den Namen als Fenstertitel (Codex: „Name \| Ordner“) |
 | Neu starten, Schlafen legen, Aufwecken | ✓ | ✓ | ✓ | `claude --resume`, `codex resume`, `opencode --session`; Codex braucht die Sitzung vom herdr-Hook (Hook-Vertrauen); Claude und Codex behalten Modell und Effort |
 | Slash-Befehle vervollständigen | ✓ | ✓ | ✓ | Claude: eingebaut plus `~/.claude`, Projekt, Plugins; Codex und opencode: feste, im Programm geprüfte Liste |
+| Kontext-Füllstand | ✓ | ✓ | ◐ | Token der letzten Anfrage durch die Fenstergröße. Claude: Nutzung der letzten Antwort, 200k bzw. 1M bei `[1m]`-Modellen, nach `compact_boundary` der neue Stand; Codex: `token_count` mit `model_context_window`; opencode: `step-finish`, Fenster nur, wenn `limit.context` in `opencode.json` oder im Modellkatalog steht; Antigravity: keine Fenstergröße, ausgeblendet |
+| Ab hier neu (Zurückspulen) | ✓ | ✗ | ✗ | Claude: Menü `/rewind` (geöffnet mit Esc Esc), jeder Schritt am Bildschirm geprüft, wahlweise mit Code (Prüfpunkte von Claude). `--resume-session-at` gilt nur mit `-p`. Codex (Esc Esc, Backtrack) und opencode (`/undo`) noch nicht angebunden, der Eintrag fehlt dort |
 | Kosten, Token, Abo-Anzeige | ✓ | ✗ | ✗ | bewusst nur Claude: Codex läuft übers ChatGPT-Abo, opencode oft mit lokaler KI, Listenpreise wären irreführend |
 | Suche in allen Verläufen | ✓ | ✓ | ✓ | Claude und Codex per ripgrep, opencode per SQLite; Fortsetzen aus der Suche je Agent |
 | Zusammenfassung (Briefing) | ◐ | ◐ | ◐ | Zählung nur aus Claude-Verläufen, Text über die Hintergrund-KI |
@@ -54,6 +56,7 @@ Zeichen: ✓ geht, ◐ teilweise, ✗ geht nicht, n/a ergibt keinen Sinn.
 | Hintergrund-KI, Aufträge | ✓ | `agy --print=… --output-format json` (Hintergrund-KI im Modus `plan`, Aufträge mit `--dangerously-skip-permissions`) |
 | Browser-MCP, MCP `herdr` | ✓ | `mcpServers` in `~/.gemini/config/mcp_config.json` |
 | Antwortknöpfe | ✓ | `~/.gemini/GEMINI.md` |
+| Kontext-Füllstand, Ab hier neu | ✗ | Verlauf nennt keine Fenstergröße; `/rewind` gibt es, ist aber nicht angebunden |
 | Anmeldung | ✓ | Einrichtungsassistent: Google OAuth im Pseudo-Terminal, Code einfügen; die App klickt die erste Einrichtung durch und lehnt dabei die Weitergabe der Interaktionsdaten ab |
 
 Welche Modelle es gibt, hängt am Abo des Google-Kontos (ein AI-Pro-Probeabo bekam am 2026-12-08 nur Gemini 4 Hydrogen).

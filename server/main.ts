@@ -82,6 +82,7 @@ import { keepOnly } from "./bounded.ts";
 import { isLongRequest, IDLE_TIMEOUT } from "./longreq.ts";
 import { CostIndex } from "./costs.ts";
 import { readTail } from "./transcript.ts";
+import { claudeRewind, nthFromEnd, rewoundFeed, REWIND_KINDS, type Rewound } from "./rewind.ts";
 import { clearRename } from "./clearname.ts";
 import { readFile } from "fs/promises";
 import type { Agent, Status } from "./model.ts";
@@ -793,7 +794,7 @@ async function stateJson() {
     const welcome = !i && a.kind === "claude" ? await welcomeOf(a.id) : null;
     const cmode = a.kind === "codex" ? await codexModeOf(a.id) : null;
     const usage = tp ? await sessionUsage(tp, tp.replace(/\.jsonl$/, "") + "/subagents").catch(() => null) : null;
-    return { ...a, title: plainTitle(a.title), welcome, usage, pinned: isPinned(pins, a), pinOrder: pinIndex(pins, a), muted: isPinned(mutes, a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: cfgOf(a.sessionId, i, "effort") ?? i?.effort ?? welcome?.effort ?? null, mode: a.kind === "codex" ? cmode : i?.mode ?? null, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
+    return { ...a, title: plainTitle(a.title), welcome, usage, pinned: isPinned(pins, a), pinOrder: pinIndex(pins, a), muted: isPinned(mutes, a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: cfgOf(a.sessionId, i, "effort") ?? i?.effort ?? welcome?.effort ?? null, mode: a.kind === "codex" ? cmode : i?.mode ?? null, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
   }));
   // Schläfer im Worktree wie laufende Agents dem Hauptprojekt zuordnen; blockierte Worktrees zeigt die App mit Grund
   const sleepers = sleeping.map(x => { const e = ownerOf(wts, canon(x.cwd)); return { ...x, pinned: pins.includes(x.sessionId), pinOrder: pins.indexOf(x.sessionId), ...(e ? { proj: e.main, project: basename(e.main), branch: e.branch } : {}) }; });
@@ -975,6 +976,9 @@ poller.addEventListener("snapshot", () => {
 
 // Schlafen legen: Claude beenden, Fenster schließen, Sitzung merken. Aufwecken startet "claude --resume" in einem neuen Tab.
 const viewed = new Map<string, number>(); // Chat zuletzt in der App geöffnet (Feed abgerufen)
+// Zurückgespult (rewind.ts): bis zur nächsten Nachricht die zurückgenommenen Einträge ausblenden; je Pane nur ein Lauf
+const rewound = new Map<string, Rewound>();
+const rewinding = new Set<string>();
 const waking = new Set<string>();
 function saveSleeping(next: Sleeper[]) {
   if (next.length === sleeping.length && next.every((x, i) => x === sleeping[i])) return;
@@ -1225,7 +1229,9 @@ async function route(req: Request, url: URL): Promise<Response> {
     // Melden geht immer: die Karte erscheint nur, wenn die App die Ansicht nicht besser darstellen kann
     if (panel) panel = { ...panel, ...(a.status === "blocked" || hidden ? { unknown: true } : {}), ver: await agentVersion(a.kind || "claude").catch(() => "") };
     const ownTip = (a.kind === "codex" || a.kind === "agy" || a.kind === "opencode") && FEATURES.agentTips && i && a.status !== "working" && a.status !== "blocked" ? nextTip(APP_ROOT, STATE_DIR, a.kind) : null;
-    return json({ feed: i?.feed.slice(-300) ?? [], screen, dialog, runsent: runSentOf(a), tip: ownTip || (tipInfoNow && tipScreen ? { ...tipInfoNow, options: tipScreen.options } : null), auth,
+    const rw = i ? rewoundFeed(i.feed, rewound.get(a.id), a.sessionId, i.last) : null;
+    if (!rw) rewound.delete(a.id);
+    return json({ feed: (rw ?? i?.feed ?? []).slice(-300), screen, dialog, runsent: runSentOf(a), tip: ownTip || (tipInfoNow && tipScreen ? { ...tipInfoNow, options: tipScreen.options } : null), auth,
       panel,
       // Statuszeile beim Arbeiten (Dauer, Tokens), damit man sieht, dass wirklich noch etwas passiert
       spinner: a.status === "working" ? parseSpinner(visible) : null,
@@ -1285,6 +1291,34 @@ async function route(req: Request, url: URL): Promise<Response> {
     await actions.sendPrompt(a.id, text);
     if (b.runline) { markRunSent(a, text); broadcast({ type: "feed", pane: a.id }); }
     return json({ ok: true });
+  }
+  // Ab hier neu: bis vor eine eigene Nachricht zurückspulen (back: 1 = letzte eigene Nachricht), code: auch den Code
+  if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/rewind$/))) {
+    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
+    if (!REWIND_KINDS.has(a.kind)) return fail(400, "Zurückspulen geht hier nur bei Claude Code");
+    if (a.status === "working" || a.status === "blocked") return fail(409, "Der Agent ist gerade beschäftigt. Erst warten, dann zurückspulen.");
+    const b = await body();
+    const text = String(b.text ?? ""), back = Number(b.back);
+    const i = await session(a);
+    const users = (i?.feed ?? []).map((x, k) => ({ x, k })).filter(u => u.x.t === "user");
+    const idx = users.length - back;
+    if (!i || !Number.isInteger(back) || back < 1 || idx < 0 || (users[idx].x as any).v !== text) return fail(409, "Der Verlauf hat sich geändert, bitte neu laden");
+    if (rewinding.has(a.id)) return fail(409, "Zurückspulen läuft schon");
+    const blocked = await actions.blocker(a.id).catch(() => null);
+    if (blocked) return fail(409, blocked);
+    rewinding.add(a.id);
+    try {
+      const res = await claudeRewind({
+        open: n => n ? actions.sendPrompt(a.id, "/rewind", true) : actions.sendKeys(a.id, ["esc", "esc"]),
+        read: async ansi => (await call("pane.read", { pane_id: a.id, source: "visible", ...(ansi ? { format: "ansi" } : {}) }))?.read?.text ?? "",
+        keys: async k => { await actions.sendKeys(a.id, k); },
+        sleep: ms => Bun.sleep(ms),
+      }, { text, nth: nthFromEnd(users.map(u => String((u.x as any).v)), idx) }, !!b.code);
+      broadcast({ type: "feed", pane: a.id }); scheduleState();
+      if (!res.ok) return fail(409, res.reason);
+      if (a.sessionId) rewound.set(a.id, { sid: a.sessionId, last: i.last, cut: users[idx].k, text });
+      return json({ ok: true, cleared: res.cleared, text: res.cleared ? text : null });
+    } finally { rewinding.delete(a.id); }
   }
   if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/dropped$/))) {
     const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
