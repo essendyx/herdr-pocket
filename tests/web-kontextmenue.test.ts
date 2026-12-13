@@ -75,22 +75,24 @@ test("Eigene Nachricht und Befehl: kopieren und wieder ins Eingabefeld", async (
   } finally { fake.quickFeed = null; }
 });
 
-test("Karte in der Liste: Rechtsklick bietet die Aktionen des Agents, Anheften geht an den Server", async () => {
+test("Karte in der Liste: Rechtsklick bietet die Aktionen des Agents, Stummschalten geht an den Server", async () => {
   const box = { v: "" };
   const w = await boot(withClipboard(box)); const d = w.document;
   const card = d.querySelector('.card[data-card="w1:p2"]') as any;
   rightClick(w, card.querySelector(".title"));
   const l = labels(d);
   expect(l[0]).toBe("Öffnen");
-  for (const x of ["Stoppen", "Anheften", "Mitteilungen aus", "Ordner kopieren", "Sitzungs-ID kopieren", "Agent beenden"]) expect(l).toContain(x);
+  for (const x of ["Stoppen", "Mitteilungen aus", "Ordner kopieren", "Sitzungs-ID kopieren", "Agent beenden"]) expect(l).toContain(x);
   // Arbeitet gerade: schlafen legen und neue Anfrage gibt es nicht
   expect(l).not.toContain("Schlafen legen");
   expect(l).not.toContain("Neue Anfrage (Verlauf leeren)");
+  // Angeheftete Agents gibt es nicht mehr
+  expect(l).not.toContain("Anheften");
   expect(pick(d, "Agent beenden").className).toBe("danger");
   calls.length = 0;
-  pick(d, "Anheften").click();
-  await until(() => calls.find(c => c.p === "/api/agents/w1:p2/pin"));
-  expect(calls.find(c => c.p === "/api/agents/w1:p2/pin")!.body).toEqual({ pinned: true });
+  pick(d, "Mitteilungen aus").click();
+  await until(() => calls.find(c => c.p === "/api/agents/w1:p2/mute"));
+  expect(calls.find(c => c.p === "/api/agents/w1:p2/mute")!.body).toEqual({ muted: true });
   rightClick(w, card);
   pick(d, "Ordner kopieren").click();
   await sleep(20);
@@ -151,7 +153,7 @@ test("Handy: langer Druck auf eine Karte öffnet das Menü als Sheet und löst k
   await sleep(620);
   const sheet = d.querySelector("#sheetHost .sheet") as any;
   expect(sheet.querySelector("h2").textContent).toBe("Agent");
-  expect(sheet.textContent).toContain("Anheften");
+  expect(sheet.textContent).toContain("Mitteilungen aus");
   expect(d.querySelector("#ctxHost .ctxmenu")).toBeNull();
   hit.dispatchEvent(pe("pointerup"));
   hit.click();

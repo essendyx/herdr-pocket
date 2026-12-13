@@ -656,7 +656,7 @@ input, textarea, select { font-size: 16px !important; }
 
 /* Projektname auf der Karte */
 .card .proj { grid-column: 1 / 4; font-size: 12.5px; font-weight: 700; color: var(--accent); letter-spacing: 0.01em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 1px; }
-/* Agent-Liste als Einzeiler (app/list.js): Punkt, Projekt, Titel, Marken, Nadel, Zeit. Kein Rahmen je Zeile, der offene
+/* Agent-Liste als Einzeiler (app/list.js): Punkt, Projekt, Titel, Marken, Zeit. Kein Rahmen je Zeile, der offene
    Agent ist hinterlegt. Eine zweite Zeile gibt es nur mit festem Grund (offener Agent, Freigabe, Hänger), nie durch
    Überfahren: was erst dann erscheint (.hov), hat seinen Platz schon vorher und wird nur sichtbar. Die Zeile ändert
    beim Überfahren also weder Höhe noch Breite. */
@@ -672,8 +672,7 @@ input, textarea, select { font-size: 16px !important; }
 .card.arow.noproj .title { grid-column: 2 / 4; font-weight: 500; color: var(--fg); }
 .card.arow .time { gap: 4px; padding: 0; font-size: 11.5px; }
 .card.arow .time .ago { min-width: 5.4em; text-align: right; }
-.card.arow .pintg { margin: 0; padding: 3px; }
-.card.arow .pintg svg, .card.arow .rowx svg, .card.arow .mutemark svg { width: 13px; height: 13px; }
+.card.arow .rowx svg, .card.arow .mutemark svg { width: 13px; height: 13px; }
 .card.arow .mutemark { margin: 0; }
 .card.arow .rowx { display: inline-flex; padding: 3px; border-radius: 6px; color: var(--muted); cursor: pointer; }
 .card.arow .rowx:hover { color: var(--blocked); }
@@ -683,7 +682,7 @@ input, textarea, select { font-size: 16px !important; }
 .card.arow .rownew { position: absolute; right: 0; top: 50%; transform: translateY(-50%); padding: 1px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font-size: 11.5px; font-weight: 600; color: var(--fg); cursor: pointer; }
 .card.arow .rownew:hover { border-color: var(--accent); color: var(--accent); }
 @media (hover: hover) { .card.arow:hover .hasnew .ago, .card.arow .hasnew:has(.rownew:focus-visible) .ago { visibility: hidden; } }
-/* Ohne Maus gibt es kein Überfahren: Anheften und Entfernen stehen dort im Menü (langer Druck) */
+/* Ohne Maus gibt es kein Überfahren: Neue Anfrage und Entfernen stehen dort im Menü (langer Druck) */
 @media (hover: none) { .card.arow .hov { display: none; } }
 .card.arow .bmark { margin: 0; padding: 1px 6px; gap: 3px; font-size: 11px; pointer-events: auto; cursor: pointer; }
 .card.arow .bmark svg { width: 12px; height: 12px; }
@@ -702,11 +701,6 @@ input, textarea, select { font-size: 16px !important; }
 .card.arow.sleeping .proj, .card.arow.sleeping .title, .card.arow.old .proj, .card.arow.old .title { opacity: 0.62; }
 .card.arow.old .proj { font-weight: 500; }
 @media (pointer: coarse) { .card.arow { min-height: 44px; } }
-/* Filter "Angeheftet" neben den Statuszahlen */
-.count.pinf { gap: 5px; padding-inline: 9px; }
-.count.pinf svg { width: 13px; height: 13px; }
-.count.pinf[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
-.count.pinf[aria-pressed="true"] svg { fill: currentColor; }
 
 /* Tabellen im Chat: eigener Kasten, breite Tabellen seitlich wischbar, die Seite bleibt stehen */
 .msg-text .tablewrap { overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; margin: 6px 0; border: 1px solid var(--line); border-radius: 10px; white-space: normal; max-width: 100%; }
@@ -715,7 +709,6 @@ input, textarea, select { font-size: 16px !important; }
 .msg-text th { background: var(--surface); font-weight: 600; white-space: nowrap; }
 .msg-text tbody tr:last-child td { border-bottom: 0; }
 .msg-text tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--surface) 45%, transparent); }
-/* Angeheftet */
 .msg-text th:first-child, .msg-text td:first-child { min-width: 7.5em; }
 
 /* Am Rechner: Chat nutzt die Breite, Text nicht mehr auf 65 Zeichen begrenzt */
@@ -855,7 +848,6 @@ input, textarea, select { font-size: 16px !important; }
 .card.sleeping.waking { opacity: 0.6; pointer-events: none; }
 .card .forget:hover { color: var(--blocked); border-color: var(--blocked); }
 
-/* Nadel zum Anheften auf jeder Karte */
 .card .time { display: inline-flex; align-items: center; gap: 2px; }
 .snlist { display: grid; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .snrow { display: flex; align-items: center; gap: 4px; padding-right: 6px; min-width: 0; }
@@ -881,11 +873,6 @@ input, textarea, select { font-size: 16px !important; }
 .lamp.error { background: #d14343; }
 .mutemark { display: inline-flex; color: var(--muted); margin-right: 4px; vertical-align: middle; }
 .mutemark svg { width: 13px; height: 13px; }
-.pintg { display: inline-flex; padding: 5px; margin: -5px 0 -5px -5px; border: 0; background: none; border-radius: 6px; color: var(--muted); cursor: pointer; }
-.pintg svg { width: 14px; height: 14px; }
-.pintg:hover { opacity: 1; color: var(--fg); }
-.pintg[aria-pressed="true"] { opacity: 1; color: var(--accent); }
-.pintg[aria-pressed="true"] svg { fill: currentColor; }
 
 /* Git im Tab Änderungen */
 .gitcard { display: grid; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; min-width: 0; }

@@ -13,8 +13,6 @@
   H.share({ onState, refreshState });
   // Live-Daten
   function refreshState() { API.get("/api/state").then(onState).catch(() => {}); }
-  // Anheften läuft noch beim Server: ein älterer Stand dazwischen soll den Knopf nicht kurz zurückschalten
-  const pinPending = {};
   // Zähler am App-Symbol: so viele Agents warten auf dich (nur wo der Browser das kann)
   function appBadge() {
     const n = H.S.agents.filter(a => a.status === "blocked").length;
@@ -25,10 +23,6 @@
   }
   function onState(next) {
     const prev = H.S;
-    for (const k in pinPending) {
-      const a = k[0] === "a" ? (next.agents || []).find(x => x.id === k.slice(1)) : (next.sleeping || []).find(x => x.sessionId === k.slice(1));
-      if (a) a.pinned = pinPending[k];
-    }
     H.S = next; H.loaded = true;
     pruneReviews(next);
     appBadge();
@@ -227,7 +221,7 @@
   if (isDesk()) app.dataset.mview = "main";
   markTabs(); renderAll(); pollScreen();
   // Für die anderen Teile: Konstanten
-  Object.assign(H, { aiName, aiPlan, pinPending });
+  Object.assign(H, { aiName, aiPlan });
 })();
 // iOS schiebt die Seite beim Öffnen der Tastatur nach oben und lässt sie dort stehen: immer zurück auf 0
 (() => {

@@ -1,23 +1,17 @@
-// Angeheftete Agents: Schlüssel ist die Claude-Sitzung (bleibt über Neustarts gleich), sonst die Pane.
-type Pinnable = { id: string; sessionId: string | null };
+// Merklisten je Agent (stummgeschaltet, gesehen): Schlüssel ist die Sitzung (bleibt über Neustarts gleich), sonst die Pane.
+type Keyed = { id: string; sessionId: string | null };
 const MAX = 200;
 
-export const pinKey = (a: Pinnable): string => a.sessionId || a.id;
+export const agentKey = (a: Keyed): string => a.sessionId || a.id;
 
-export function setPin(list: string[], key: string, on: boolean): string[] {
+export function setListed(list: string[], key: string, on: boolean): string[] {
   const rest = list.filter(k => k !== key);
   return on ? rest.concat(key).slice(-MAX) : rest;
 }
 
-export const isPinned = (list: string[], a: Pinnable): boolean => list.includes(a.sessionId || "") || list.includes(a.id);
+export const isListed = (list: string[], a: Keyed): boolean => list.includes(a.sessionId || "") || list.includes(a.id);
 
-// Stelle in der Pin-Liste (Reihenfolge des Anheftens), damit die Liste angeheftete Agents fest sortiert; -1 = nicht angeheftet.
-export function pinIndex(list: string[], a: Pinnable): number {
-  const i = a.sessionId ? list.indexOf(a.sessionId) : -1;
-  return i >= 0 ? i : list.indexOf(a.id);
-}
-
-// Neue Claude-Sitzung in derselben Pane (z. B. nach /clear): ein Pin auf die alte Sitzung wandert mit.
+// Neue Sitzung in derselben Pane (z. B. nach /clear): ein Eintrag für die alte Sitzung wandert mit.
 // "seen" merkt je Pane die letzte Sitzung und den Ordner; nur gleicher Ordner und alte Sitzung läuft nirgends mehr.
 export type PaneSessions = Record<string, { sid: string; cwd: string }>;
 type Running = { id: string; sessionId: string | null; cwd: string };

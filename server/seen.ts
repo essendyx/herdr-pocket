@@ -1,6 +1,6 @@
 // "Gesehen" für fertige Agents, auf dem Server gespeichert, damit es auf allen Geräten gilt.
 // Marke ist die letzte Aktivität im Verlauf: übersteht Neustarts, neue Arbeit macht den Agent wieder ungesehen.
-import { pinKey } from "./pins.ts";
+import { agentKey } from "./agentlist.ts";
 
 type Seeable = { id: string; sessionId: string | null; status: string; since: number; lastActive?: number | null };
 const MAX = 200;
@@ -8,7 +8,7 @@ const MAX = 200;
 export const seenMark = (a: Seeable): number => a.lastActive || a.since;
 
 export function markSeen(map: Record<string, number>, a: Seeable): Record<string, number> {
-  const key = pinKey(a), rest = { ...map };
+  const key = agentKey(a), rest = { ...map };
   delete rest[key];
   rest[key] = seenMark(a);
   const keys = Object.keys(rest);

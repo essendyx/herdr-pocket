@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { pickSleepers, addSleeper, dropAwake, SLEEP_HOURS, type Candidate, type Sleeper } from "../server/sleep.ts";
 
 const H = 3_600_000, NOW = 1_800_000_000_000;
-const cand = (o: Partial<Candidate> = {}): Candidate => ({ id: "w1:p1", kind: "claude", status: "done", sessionId: "s1", pinned: false, queue: 0, lastActive: NOW - 13 * H, since: NOW - 13 * H, ...o });
+const cand = (o: Partial<Candidate> = {}): Candidate => ({ id: "w1:p1", kind: "claude", status: "done", sessionId: "s1", queue: 0, lastActive: NOW - 13 * H, since: NOW - 13 * H, ...o });
 const sl = (o: Partial<Sleeper> = {}): Sleeper => ({ sessionId: "s1", cwd: "/x", project: "x", title: "T", ws: "w1", model: null, effort: null, mode: null, sleptAt: NOW, lastActive: NOW - H, auto: true, ...o });
 
 test("nach der eingestellten Zeit ohne Nachricht wird ein fertiger Claude-Agent schlafen gelegt", () => {
@@ -11,8 +11,8 @@ test("nach der eingestellten Zeit ohne Nachricht wird ein fertiger Claude-Agent 
   expect(pickSleepers([cand({ lastActive: NOW - 11 * H })], 12, NOW)).toEqual([]);
 });
 
-test("nie schlafen legen: arbeitend, wartend, angeheftet, mit Warteschlange, ohne Sitzung, Agent ohne Fortsetzen, ausgeschaltet", () => {
-  for (const o of [{ status: "working" }, { status: "blocked" }, { pinned: true }, { queue: 1 }, { sessionId: null }, { kind: "pi" }] as Partial<Candidate>[])
+test("nie schlafen legen: arbeitend, wartend, mit Warteschlange, ohne Sitzung, Agent ohne Fortsetzen, ausgeschaltet", () => {
+  for (const o of [{ status: "working" }, { status: "blocked" }, { queue: 1 }, { sessionId: null }, { kind: "pi" }] as Partial<Candidate>[])
     expect(pickSleepers([cand(o)], 12, NOW)).toEqual([]);
   expect(pickSleepers([cand()], 0, NOW)).toEqual([]);
 });
