@@ -156,6 +156,7 @@
       if (!on) showUndo(T("„{name}“ nicht mehr angeheftet", { name: a.project }), () => setPin(true));
       return;
     }
+    if (t.dataset.newchat) { e.stopPropagation(); H.newChat(byId(t.dataset.newchat)); return; }
     if (t.dataset.wake) { wake(t.dataset.wake, t.closest(".card") || t); return; }
     if (t.dataset.forget) {
       e.stopPropagation();

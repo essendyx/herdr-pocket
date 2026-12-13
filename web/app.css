@@ -679,6 +679,10 @@ input, textarea, select { font-size: 16px !important; }
 .card.arow .rowx:hover { color: var(--blocked); }
 .card.arow .hov { opacity: 0; }
 .card.arow:hover .hov, .card.arow .hov:focus-visible { opacity: 1; }
+/* Neue Anfrage: liegt beim Überfahren über der Zeit, im selben Platz, die Zeit blendet dafür aus */
+.card.arow .rownew { position: absolute; right: 0; top: 50%; transform: translateY(-50%); padding: 1px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font-size: 11.5px; font-weight: 600; color: var(--fg); cursor: pointer; }
+.card.arow .rownew:hover { border-color: var(--accent); color: var(--accent); }
+@media (hover: hover) { .card.arow:hover .hasnew .ago, .card.arow .hasnew:has(.rownew:focus-visible) .ago { visibility: hidden; } }
 /* Ohne Maus gibt es kein Überfahren: Anheften und Entfernen stehen dort im Menü (langer Druck) */
 @media (hover: none) { .card.arow .hov { display: none; } }
 .card.arow .bmark { margin: 0; padding: 1px 6px; gap: 3px; font-size: 11px; pointer-events: auto; cursor: pointer; }

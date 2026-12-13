@@ -127,14 +127,16 @@
       '<button type="button" class="cardhit" data-agent="' + esc(a.id) + '"' + (cur ? ' aria-current="true"' : "") + ' title="' + esc(where) + '" data-noi18n aria-labelledby="' + labelIds(cid, inGroup) + '"></button>' +
       '<span class="dot ' + esc(st) + '"></span>' + projHTML(a, cid, inGroup) +
       '<span class="title" id="' + cid + 't">' + (a.tip ? '<span class="tipmark" title="' + esc(I18N.t("Offener Tipp")) + '">✦</span> ' : "") + esc(titleOf(a, inGroup)) + '</span>' +
-      '<span class="time">' + (a.muted ? '<span class="mutemark" role="img" title="Mitteilungen aus" aria-label="Mitteilungen aus">' + MUTE_SVG + '</span>' : "") +
+      '<span class="time' + (H.canNewChat(a) ? " hasnew" : "") + '">' + (a.muted ? '<span class="mutemark" role="img" title="Mitteilungen aus" aria-label="Mitteilungen aus">' + MUTE_SVG + '</span>' : "") +
       // In der Ansicht eines Projekts unterscheidet der Branch die Agents (Worktrees), dort steht er in der Zeile
       (inGroup && a.branch && !cur ? '<code class="br" data-noi18n>' + esc(a.branch) + '</code>' : "") +
       (mixedKinds && !cur && !isClaude(a) ? cfgHTML(a) : "") +
       (usesBrowser(a) && H.S.browser ? '<button type="button" class="bmark" data-open-browser title="Browser live ansehen" aria-label="Browser live ansehen">' + GLOBE_SVG + '</button>' : "") +
       (a.prNew > 0 ? '<span class="bmark prcmark" data-noi18n title="' + esc(PL(a.prNew, "{n} neuer PR-Kommentar", "{n} neue PR-Kommentare")) + '">PR ' + Number(a.prNew) + '</span>' : "") +
       previewsOf(a).slice(0, 1).map(p => '<button type="button" class="bmark pmark" data-preview="' + Number(p.port) + '" title="Dev-Server ansehen">:' + Number(p.port) + '</button>').join("") +
-      pinHTML(a) + '<span class="ago" id="' + cid + 's">' + esc(ago(st === "working" ? a.since : a.lastActive || a.since, st)) + '</span></span>' +
+      pinHTML(a) + '<span class="ago" id="' + cid + 's">' + esc(ago(st === "working" ? a.since : a.lastActive || a.since, st)) + '</span>' +
+      // Neue Anfrage (Verlauf leeren): beim Überfahren anstelle der Zeit, im selben Platz. Nur wenn der Agent nichts tut.
+      (H.canNewChat(a) ? '<button type="button" class="rownew hov" data-newchat="' + esc(a.id) + '" title="Verlauf leeren und neue Anfrage stellen">Neu</button>' : "") + '</span>' +
       (cur ? '<span class="meta">' + (a.branch ? '<code data-noi18n>' + esc(a.branch) + '</code> · ' : "") + cfgHTML(a) + '</span>' : "") +
       (H.watchCard ? H.watchCard(a) : "") + ask + '</div>';
   }

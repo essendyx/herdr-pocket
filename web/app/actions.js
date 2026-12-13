@@ -11,9 +11,9 @@
   const onState = (...a) => H.onState(...a);
   const refreshState = (...a) => H.refreshState(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
-  H.share({ renameAi, agentHereAsk, answer, canRename, closeProject, closeShell, commentOn, copyText, dictate, endAgent,
+  H.share({ renameAi, agentHereAsk, answer, canNewChat, canRename, closeProject, closeShell, commentOn, copyText, dictate, endAgent,
     get handoffCmd() { return handoffCmd; }, set handoffCmd(v) { handoffCmd = v; }, handoffSheet,
-    get laterFired() { return laterFired; }, set laterFired(v) { laterFired = v; }, laterPick, markVoice, noteDialogs,
+    get laterFired() { return laterFired; }, set laterFired(v) { laterFired = v; }, laterPick, markVoice, newChat, noteDialogs,
     optimizeMsg, get rec() { return rec; }, set rec(v) { rec = v; }, renameAgent, restartAgent, oldAcctHTML, oldAcctAsk, send, sendKey, setCfg, sleepAgent,
     startNew, stopAgent, unqueue, get voice() { return voice; }, set voice(v) { voice = v; },
     get voiceBusy() { return voiceBusy; }, set voiceBusy(v) { voiceBusy = v; }, whenShort });
@@ -168,6 +168,18 @@
       H.optUndo = { key, text: before };
     } catch (e) { toast(e.message); }
     finally { H.optBusy = null; renderMain(); }
+  }
+  // Neue Anfrage: Verlauf leeren und im selben Fenster neu anfangen. Der Server schickt den Befehl der jeweiligen
+  // Agent-Art (/clear oder /new). Vorher fragen: der Verlauf ist danach aus dem Chat verschwunden.
+  function canNewChat(a) { return !!a && !a.sleeping && a.status !== "working" && a.status !== "blocked"; }
+  function newChat(a) {
+    if (!canNewChat(a)) return;
+    confirmSheet("Neue Anfrage?", T("Der Verlauf von „{name}“ wird geleert, {agent} fängt im selben Ordner neu an. Die bisherige Unterhaltung bleibt gespeichert und lässt sich später fortsetzen.", { name: a.title || a.project, agent: H.kindName(a) }), [
+      { l: "Verlauf leeren", kind: "danger", act: () => act(() => API.post("/api/agents/" + enc(a.id) + "/newchat")).then(() => {
+        H.openAgent(a.id); refreshState();
+        setTimeout(() => { loadFeed(a.id); const m = $("#msg"); if (m && state.agent === a.id) m.focus(); }, 700);
+      }).catch(() => {}) },
+      { l: "Abbrechen" }]);
   }
   async function sendKey(label) {
     const id = state.shell || state.agent; if (!id) return;

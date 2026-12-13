@@ -434,3 +434,39 @@ test("Listenkarten: keine Knöpfe im Knopf, Nadel und Freigabe sind echte Knöpf
   expect(d.activeElement === pin).toBe(true);
   await w.happyDOM.abort(); w.close();
 });
+
+test("Neue Anfrage: Knopf nur bei untätigen Agents, fragt erst nach, schickt dann newchat und öffnet den Chat", async () => {
+  const w = await boot();
+  const d = w.document;
+  // Der eine wartet auf eine Freigabe, der andere arbeitet: kein Knopf
+  expect(d.querySelector("#listBody [data-newchat]")).toBeNull();
+  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map((a: any) => a.id === "w1:p2" ? { ...a, status: "idle" } : a), sleeping: [SLEEPER] } });
+  await tick();
+  // Nur der untätige, nicht der wartende und nicht der schlafende
+  const btns = [...d.querySelectorAll("#listBody [data-newchat]")] as any[];
+  expect(btns.map(b => b.getAttribute("data-newchat"))).toEqual(["w1:p2"]);
+  // Liegt beim Überfahren über der Zeit, hat also keinen eigenen Platz in der Zeile
+  expect(btns[0].classList.contains("hov")).toBe(true);
+  expect(btns[0].parentElement.classList.contains("hasnew")).toBe(true);
+  const sheetBtn = (l: string) => [...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === l) as any;
+  // Abbrechen: nichts geht raus, der Chat bleibt zu
+  calls.length = 0;
+  btns[0].click();
+  await tick();
+  expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Neue Anfrage?");
+  expect(d.querySelector("#sheetHost .hint")!.textContent).toContain("„Prio 1“");
+  expect(d.querySelector("#sheetHost .hint")!.textContent).toContain("Claude fängt im selben Ordner neu an");
+  sheetBtn("Abbrechen").click();
+  await tick(50);
+  expect(calls.some(c => c.p.endsWith("/newchat"))).toBe(false);
+  expect(w.location.hash).not.toBe("#agent-w1-p2");
+  // Bestätigt: der Server bekommt den Auftrag, der Chat geht auf
+  (d.querySelector('#listBody [data-newchat="w1:p2"]') as any).click();
+  await tick();
+  expect(sheetBtn("Verlauf leeren").className).toContain("danger");
+  sheetBtn("Verlauf leeren").click();
+  await tick(150);
+  expect(calls.filter(c => c.p === "/api/agents/w1:p2/newchat").map(c => c.m)).toEqual(["POST"]);
+  expect(d.querySelector("#p-main .dhead")!.textContent).toContain("Prio 1");
+  await w.happyDOM.abort(); w.close();
+});

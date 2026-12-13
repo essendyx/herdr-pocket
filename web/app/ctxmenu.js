@@ -255,6 +255,7 @@
     return [
       open ? { l: "Öffnen", act: () => H.openAgent(a.id) } : null,
       busy ? { l: "Stoppen", act: () => H.stopAgent(a.id) } : null,
+      H.canNewChat(a) ? { l: "Neue Anfrage (Verlauf leeren)", act: () => H.newChat(a) } : null,
       { l: a.pinned ? "Nicht mehr anheften" : "Anheften", act: () => put("pin", { pinned: !a.pinned }, a.pinned ? "Gelöst" : "Angeheftet") },
       { l: a.muted ? "Mitteilungen an" : "Mitteilungen aus", act: () => put("mute", { muted: !a.muted }, a.muted ? "Mitteilungen wieder an" : "Keine Mitteilungen mehr von diesem Agent") },
       H.canRename(a) ? { l: "Umbenennen", act: () => H.renameAgent(a) } : null,
