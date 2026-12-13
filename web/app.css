@@ -378,6 +378,13 @@ svg { display: block; }
 .crumb svg { width: 18px; height: 18px; }
 .space-h { font-size: 22px; font-weight: 700; margin: 2px 0 0; letter-spacing: -0.01em; }
 .space-sub { color: var(--muted); font-size: 13px; }
+.space-hrow { display: flex; align-items: center; gap: 6px; }
+.favbtn[aria-pressed="true"] { color: #d99a00; }
+.favbtn[aria-pressed="true"] svg { fill: currentColor; }
+.favmark { display: inline-flex; vertical-align: -2px; margin-right: 5px; color: #d99a00; }
+.favmark svg { width: 15px; height: 15px; fill: currentColor; }
+.projrow { display: flex; align-items: center; gap: 6px; }
+.projrow select { flex: 1; min-width: 0; }
 
 /* Modus, Modell, Effort */
 .cfgrow { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-block: 8px; border-bottom: 1px solid var(--line); background: var(--bg); }

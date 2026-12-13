@@ -7,7 +7,7 @@ import { diagnose, render as renderCheck } from "./doctor.ts";
 import { ensureAgentToken, agentAuthOk, NotifyLimit } from "./agentapi.ts";
 import { ensureStreamdeckToken, streamdeckAuthOk, streamdeckAllowed } from "./streamdeck.ts";
 import { parseTip, tipInfo, tipStoreFile } from "./tip.ts";
-import { createProject, ProjectError } from "./projects.ts";
+import { createProject, ProjectError, setFavorite, cleanFavorites } from "./projects.ts";
 import { AppIcons, IconError, iconLetter, ICON_SIZES, type IconSize } from "./appicon.ts";
 import { statSync, statfsSync, mkdirSync, readFileSync, readdirSync, existsSync, realpathSync } from "fs";
 import { homedir } from "os";
@@ -71,6 +71,7 @@ import { UnknownScreens, agentVersion, codexVersion } from "./unknownscreen.ts";
 import { runSelftest, selftestMessage, screenSaver, type SelftestResult } from "./codexselftest.ts";
 import { listCommands, type Cmd } from "./commands.ts";
 import { loadTabsConfig, parseTabsConfig, sweepTabs, TabSweeper, TabsConfigError } from "./browsertabs.ts";
+import { loadOptPrompts, saveOptPrompts, optPromptsView, OptPromptError } from "./optprompts.ts";
 import { loadStatusPrompt, saveStatusPrompt, agentModelPick, statusUserPrompt, StatusError, DEFAULT_STATUS_PROMPT } from "./statuscheck.ts";
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName } from "./store.ts";
 import { call, DEFAULT_SOCKET } from "./herdr.ts";
@@ -686,6 +687,8 @@ const appIcons = new AppIcons(STATE_DIR);
 setAppLang(L());
 if (!SLEEP_HOURS.includes(settings.sleepHours)) settings.sleepHours = DEFAULT_SLEEP_HOURS;
 let pins: string[] = readJson("pins.json", []);
+// Lieblingsprojekte (Ordnernamen im Projektordner), siehe projects.ts
+let favorites: string[] = cleanFavorites(readJson("project-favorites.json", []));
 // Stummgeschaltete Agents (Schlüssel wie beim Anheften): melden per Push nur noch Freigaben
 let mutes: string[] = readJson("mutes.json", []);
 // Gesendete "!"-Zeilen aus Codeblöcken: Sitzung|Zeile -> Zeitpunkt, damit jedes Gerät "Gesendet" anzeigt
@@ -838,7 +841,9 @@ async function stateJson() {
   // Schläfer im Worktree wie laufende Agents dem Hauptprojekt zuordnen; blockierte Worktrees zeigt die App mit Grund
   const sleepers = sleeping.map(x => { const e = ownerOf(wts, canon(x.cwd)); return { ...x, pinned: pins.includes(x.sessionId), pinOrder: pins.indexOf(x.sessionId), ...(e ? { proj: e.main, project: basename(e.main), branch: e.branch } : {}) }; });
   const worktrees = wts.filter(e => e.blocked && !e.removedAt).map(e => ({ name: e.name, main: e.main, branch: e.branch, blocked: e.blocked! }));
-  return { ...s, agents, sleeping: sleepers, worktrees, browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: claudeUsage(), usageCodex: codexUsageNow(),
+  // Lieblingsprojekte als volle Pfade wie projDir in der App, nur vorhandene Ordner
+  const favs = favorites.map(n => join(PROJECTS_ROOT, n)).filter(d => { try { return statSync(d).isDirectory(); } catch { return false; } });
+  return { ...s, agents, sleeping: sleepers, worktrees, favorites: favs, projectsRoot: PROJECTS_ROOT, browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: claudeUsage(), usageCodex: codexUsageNow(),
     staleAccounts: staleNow().map(a => ({ id: a.id, kind: a.kind, project: a.project, title: plainTitle(a.title) || a.project, status: a.status, pending: accountRestarts.has(a.id) || accountRunning.has(a.id) })) };
 }
 
@@ -1739,19 +1744,25 @@ async function route(req: Request, url: URL): Promise<Response> {
     try { const prompt = saveStatusPrompt(STATE_DIR, (await body()).prompt); return json({ prompt, standard: DEFAULT_STATUS_PROMPT, isDefault: prompt === DEFAULT_STATUS_PROMPT }); }
     catch (e) { if (e instanceof StatusError) return fail(e.status, e.message); throw e; }
   }
+  // Prompts für „Verbessern“ (Nachricht an einen Agent, Aufgabe eines Auftrags), siehe optprompts.ts
+  if (req.method === "GET" && p === "/api/settings/optimize-prompts") return json(optPromptsView(STATE_DIR));
+  if (req.method === "PUT" && p === "/api/settings/optimize-prompts") {
+    try { saveOptPrompts(STATE_DIR, await body()); return json(optPromptsView(STATE_DIR)); }
+    catch (e) { if (e instanceof OptPromptError) return fail(e.status, e.message); throw e; }
+  }
   if (req.method === "POST" && p === "/api/optimize") {
     try { const b = await body(); const e = aiEngine(b.engine); if (!PROVIDERS.includes(e as Provider)) return fail(400, e);
       const mo = aiModel(b.model, true, e); if (typeof mo === "string") return fail(400, mo);
       // Mit Agent: dessen ganzer Chatverlauf als Kontext, damit der Optimierer weiß, worum es gerade geht
       const a = b.agent ? agentOf(String(b.agent)) : null;
       const feed = a ? (await session(a).catch(() => null))?.feed ?? [] : [];
-      return json({ prompt: await optimizePrompt(jobSpawn, { prompt: b.prompt, cwd: a?.cwd || b.cwd, feed }, mo.model || "opus", "agent", aiAsk(e as Provider)) }); }
+      return json({ prompt: await optimizePrompt(jobSpawn, { prompt: b.prompt, cwd: a?.cwd || b.cwd, feed }, mo.model || "opus", "agent", aiAsk(e as Provider), loadOptPrompts(STATE_DIR).agent) }); }
     catch (e: any) { if (e instanceof JobError) return fail(e.status, e.message); return fail(502, e?.message || String(e)); }
   }
   if (req.method === "POST" && p === "/api/jobs/optimize") {
     try { const b = await body(); const e = aiEngine(b.optEngine); if (!PROVIDERS.includes(e as Provider)) return fail(400, e);
       const mo = aiModel(b.optModel, true, e); if (typeof mo === "string") return fail(400, mo);
-      return json({ prompt: await optimizePrompt(jobSpawn, b, mo.model || "opus", "job", aiAsk(e as Provider)) }); }
+      return json({ prompt: await optimizePrompt(jobSpawn, b, mo.model || "opus", "job", aiAsk(e as Provider), loadOptPrompts(STATE_DIR).job) }); }
     catch (e: any) { if (e instanceof JobError) return fail(e.status, e.message); return fail(502, e?.message || String(e)); }
   }
   if ((r = m(/^\/api\/jobs\/([\w-]+)(\/run|\/runs)?$/))) {
@@ -2152,6 +2163,14 @@ async function route(req: Request, url: URL): Promise<Response> {
     // Projekte mit Git (.git als Ordner oder als Datei bei Worktrees und Submodulen): nur dort geht ein eigener Worktree
     const repos = dirs.filter(d => existsSync(join(root, d, ".git")));
     return json({ root, shown: root.startsWith(homedir() + "/") ? "~" + root.slice(homedir().length) : root, projects: dirs, repos });
+  }
+  // Projekt als Favorit markieren oder entfernen, gilt für alle Geräte
+  if (req.method === "PUT" && p === "/api/projects/favorite") {
+    const b = await body();
+    try { favorites = setFavorite(favorites, b.project, !!b.on); }
+    catch (e) { if (e instanceof ProjectError) return fail(e.status, e.message); throw e; }
+    writeJson("project-favorites.json", favorites); scheduleState();
+    return json({ favorites });
   }
   // Im Container: herdr samt Agent-Werkzeugen neu starten (über ctl, nur wenn kein Agent arbeitet)
   if (req.method === "POST" && p === "/api/agents/restart-all") {

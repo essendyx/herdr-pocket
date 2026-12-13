@@ -14,3 +14,15 @@ export function createProject(root: string, raw: string): string {
   mkdirSync(dir, { mode: 0o755 });
   return name;
 }
+
+// Lieblingsprojekte: Namen von Ordnern im Projektordner, stehen beim Start eines Agents und in der Projektliste oben
+const FAV_MAX = 200;
+export const validFavorite = (n: unknown): n is string => typeof n === "string" && n.length <= 255 && /^[^/\\\u0000]+$/.test(n) && !n.startsWith(".");
+export function setFavorite(list: string[], raw: unknown, on: boolean): string[] {
+  const name = typeof raw === "string" ? raw.trim() : raw;
+  if (!validFavorite(name)) throw new ProjectError(400, "Projekt ungültig");
+  const rest = list.filter(n => n !== name);
+  return on ? rest.concat(name).slice(-FAV_MAX) : rest;
+}
+// Gelesene Liste bereinigen: nur gültige Namen, keine doppelten
+export const cleanFavorites = (v: unknown): string[] => Array.isArray(v) ? [...new Set(v.filter(validFavorite))].slice(-FAV_MAX) : [];

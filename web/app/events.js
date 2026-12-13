@@ -241,6 +241,8 @@
       if (a && (a.status === "working" || a.status === "blocked")) { toast("Der Agent arbeitet gerade"); return; }
       closeSheet(); setCfg(H.cfgAgent, k, v); return;
     }
+    if (t.hasAttribute("data-fav")) { H.toggleFav(t.dataset.fav, t.getAttribute("aria-pressed") !== "true"); return; }
+    if (t.hasAttribute("data-fav-np")) { H.favNp(); return; }
     if (t.dataset.project) { state.project = t.dataset.project; state.q = ""; $("#q").value = ""; $("#listScroll").scrollTop = 0; renderList(); return; }
     if (t.hasAttribute("data-projects-back")) { state.project = null; renderList(); return; }
     if (t.hasAttribute("data-clear")) { const ids = H.S.agents.filter(a => a.status === "done").map(a => a.id); H.S.agents.forEach(a => { if (a.status === "done") H.seenDone[a.id] = a.since; }); store.set("seenDone", H.seenDone); postSeen(ids); toast("Als gesehen markiert"); renderAll(); return; }
