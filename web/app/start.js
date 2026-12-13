@@ -2,8 +2,8 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, ago, aiProv, API, app, appVoice, areaPick, autoSpeak, banner, byId, catOf, closeSheet, commentOn,
-    confirmSheet, copyText, engModelName, esc, feat, feeds, focusSel, gits, goBack, hasJobs, integ, isDesk, KIND_CHIP,
+  const { $, ago, aiProv, API, app, appVoice, areaPick, autoSpeak, banner, briefSetHTML, byId, catOf, closeSheet, commentOn,
+    confirmSheet, copyText, engModelName, esc, feat, feeds, focusSel, gits, goBack, hasJobs, integ, isDesk, isListTab, KIND_CHIP,
     loadActivity, loadBrief, loadChanges, loadFeed, loadGit, loadModels, loadPr, loadShare, loadUpd, markTabs, mdText,
     modelDefaultsHTML, normPick, noteDialogs, openAgent, openBrowser, openModal, openSheet, optPick, optSelect,
     pickFields, pickOf, pollScreen, prAlive, pruneReviews, renderAll, renderBrowser, renderConn, renderList,
@@ -74,7 +74,10 @@
     if (wsSeen) { if (state.agent) loadFeed(state.agent); loadActivity(); if (window.HerdrBacklog) window.HerdrBacklog.load(); }
     wsSeen = true;
   });
-  API.get("/api/settings").then(s => { H.settings = s; showName(s.name); syncAppIcon(); const g = $("#trustGroup"); if (g) g.innerHTML = trustSetHTML(); }).catch(() => {});
+  API.get("/api/settings").then(s => { H.settings = s; showName(s.name); syncAppIcon(); const g = $("#trustGroup"); if (g) g.innerHTML = trustSetHTML();
+    // Zusammenfassung abgeschaltet: Schalter nachziehen, eine schon gezeigte Karte wieder herausnehmen
+    const bg = $("#briefGroup"); if (bg) bg.innerHTML = briefSetHTML();
+    if (s.brief === false && isListTab(state.tab)) renderList(); }).catch(() => {});
   loadActivity();
   loadBrief();
   loadShare();
