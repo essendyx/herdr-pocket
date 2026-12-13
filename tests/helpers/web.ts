@@ -52,6 +52,9 @@ function startServer() {
       const J = (d: any) => Response.json(d);
       if (u.pathname.startsWith("/api/setup")) { const r = setupApi(req.method, u.pathname, body); if (r) return J(r); }
       if (u.pathname.startsWith("/api/settings/accounts")) { const r = accountsApi(req.method, u.pathname); if (r) return r; }
+      // Zustand der Browser-Ansicht: ohne Vorgabe in Ordnung; nach einem Neustart gilt fake.bhealthAfter
+      if (u.pathname === "/api/health/browser" && fake.bhealth) return Response.json(fake.bhealth, { status: fake.bhealth.ok ? 200 : 503 });
+      if (u.pathname === "/api/settings/browser/restart" && fake.bhealthAfter) { fake.bhealth = fake.bhealthAfter; fake.bhealthAfter = null; return J({ ok: true }); }
       if (u.pathname === "/api/browser/power") { const r = browserApi(req.method, body); if (r) return J(r); }
       if (u.pathname.endsWith("/prompt") && body && (body.afterReset || body.at)) { calls.push({ m: req.method, p: decodeURIComponent(u.pathname), body }); return J({ queued: true, at: body.at || Date.now() + 3600_000 }); }
       if (u.pathname.endsWith("/prompt") && body && body.runline) fake.runsentMock[body.text] = Date.now();

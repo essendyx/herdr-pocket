@@ -1,5 +1,5 @@
 import { test, expect, beforeAll, afterAll } from "bun:test";
-import { browserHealth, parseUpstream, subPath, targetUrl, requestHeaders, responseHeaders, proxyHttp, openBridge, browserTool, describeBrowser } from "../server/browser.ts";
+import { browserHealth, streamProbe, parseUpstream, subPath, targetUrl, requestHeaders, responseHeaders, proxyHttp, openBridge, browserTool, describeBrowser } from "../server/browser.ts";
 import { parseTranscript } from "../server/transcript.ts";
 import { loadConfig, ConfigError } from "../server/config.ts";
 
@@ -54,6 +54,11 @@ test("requestHeaders: keine Cookies und keine Access-Header an den Browser", () 
   expect(h.get("host")).toBeNull();
   expect(h.get("accept")).toBe("text/html");
   expect(h.get("origin")).toBe("https://app");
+  // Zur Oberfläche hin nennt die App deren eigene Adresse: Selkies nimmt die immer an, egal wie die App öffentlich heißt
+  const own = requestHeaders(new Headers({ origin: "https://neuer-name.example", accept: "text/html" }), "http://127.0.0.1:7684");
+  expect(own.get("origin")).toBe("http://127.0.0.1:7684");
+  // Ohne Origin (einfacher Seitenabruf) wird keiner erfunden
+  expect(requestHeaders(new Headers({ accept: "text/html" }), "http://127.0.0.1:7684").get("origin")).toBeNull();
 });
 
 test("responseHeaders: Weiterleitung und Cookie-Pfad unter /browser", () => {
@@ -155,7 +160,50 @@ test("Konfiguration: Browser optional, ungültige Adresse verhindert den Start",
   expect(() => loadConfig({ ...base, HERDR_APP_BROWSER_UPSTREAM: "kaputt" }, "/home/x")).toThrow(ConfigError);
 });
 
-test("browserHealth: erreichbar ja, sonst nein", async () => {
-  expect(await browserHealth(UP())).toBe(true);
-  expect(await browserHealth("http://127.0.0.1:1", 500)).toBe(false);
+// Oberfläche wie Selkies: Seite unter /, WebSocket unter /api/websockets nur mit erlaubter Herkunft (403 sonst),
+// ohne Schlüssel 400. Zählt, ob je eine Verbindung zustande kam.
+function selkiesLike(allowOwn: boolean) {
+  const st = { opened: 0, origins: [] as string[] };
+  const s = Bun.serve({
+    port: 0, hostname: "127.0.0.1",
+    fetch(req, srv) {
+      const u = new URL(req.url);
+      if (u.pathname !== "/api/websockets") return new Response("<html></html>", { headers: { "content-type": "text/html" } });
+      const origin = req.headers.get("origin") || "";
+      st.origins.push(origin);
+      if (!(allowOwn && origin === "http://" + req.headers.get("host"))) return new Response("Forbidden origin", { status: 403 });
+      if (!req.headers.get("sec-websocket-key")) return new Response("No WebSocket key", { status: 400 });
+      return srv.upgrade(req) ? undefined as any : new Response("x", { status: 400 });
+    },
+    websocket: { open() { st.opened++; }, message() {} },
+  });
+  return { s, st, url: `http://127.0.0.1:${s.port}` };
+}
+
+test("browserHealth: Seite und Live-Verbindung, ohne selbst als Zuschauer zu zählen", async () => {
+  const good = selkiesLike(true), bad = selkiesLike(false);
+  try {
+    // Nimmt die eigene Herkunft an: alles in Ordnung, und die Prüfung hat keine Verbindung aufgebaut
+    expect(await browserHealth(good.url)).toEqual({ ok: true, page: true, stream: "ok" });
+    expect(good.st.origins).toEqual([good.url]);
+    expect(good.st.opened).toBe(0);
+    expect(await streamProbe(good.url)).toBe(400);
+    // Lehnt die Herkunft ab: die Seite lädt, das Bild bliebe aus. Das meldet die Überwachung als Fehler
+    expect(await browserHealth(bad.url)).toEqual({ ok: false, page: true, stream: "abgelehnt" });
+    expect(await streamProbe(bad.url)).toBe(403);
+    // Andere Oberfläche ohne diesen Pfad: nicht prüfbar, zählt nicht als Fehler
+    expect(await browserHealth(UP())).toEqual({ ok: true, page: true, stream: "unbekannt" });
+    // Gar nicht erreichbar
+    expect(await browserHealth("http://127.0.0.1:1", 500)).toEqual({ ok: false, page: false, stream: "unbekannt" });
+    expect(await streamProbe("http://127.0.0.1:1", 500)).toBe(0);
+    expect(await streamProbe("kaputt", 500)).toBe(0);
+  } finally { good.s.stop(true); bad.s.stop(true); }
+});
+
+test("Schreibende Anfragen gehen mit der Herkunft der Oberfläche weiter, nicht mit der der App", async () => {
+  seen.length = 0;
+  const u = "https://app/browser/api/switch";
+  await proxyHttp(new Request(u, { method: "POST", headers: { origin: "https://neuer-name.example", "content-type": "application/json" }, body: "{}" }), new URL(u), UP());
+  expect(seen[0].path).toBe("/api/switch");
+  expect(seen[0].headers.origin).toBe(UP());
 });

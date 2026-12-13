@@ -5,7 +5,7 @@
   const { $, app, esc, hasJobs, markSeen, renderConn, renderList, renderMain, renderSide, setTab, state, store, toast,
     usesBrowser } = H;
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
-  H.share({ openBrowser, renderAll, renderBrowser, toggleBZoom, toggleKbd });
+  H.share({ openBrowser, renderAll, renderBrowser, repairBrowser, toggleBZoom, toggleKbd });
   // Browser-Ansicht: der Rahmen entsteht beim Öffnen des Tabs und verschwindet beim Verlassen (Stream aus), Kopfzeile bei jedem Zeichnen
   function renderBrowser() {
     const on = state.tab === "browser" && !!H.S.browser;
@@ -14,8 +14,9 @@
     document.querySelectorAll("[data-claude-only]").forEach(b => { b.hidden = !hasJobs(); });
 
     const fr = $("#browserFrame");
-    if (!on) { if (fr.firstChild) fr.innerHTML = ""; return; }
+    if (!on) { if (fr.firstChild) fr.innerHTML = ""; bhealth = null; paintWarn(); return; }
     if (!fr.querySelector("iframe")) {
+      checkBrowser();
       const f = document.createElement("iframe");
       f.src = "/browser/";
       f.title = "Browser";
@@ -33,6 +34,39 @@
       '<button type="button" class="btn kbdbtn" data-browser-kbd aria-pressed="' + kbdOpen() + '" title="Handytastatur auf- und zumachen">' + KBD_SVG + '<span>Tastatur</span></button>' +
       '<button type="button" class="iconbtn" data-browser-reload title="Neu verbinden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>';
   }
+  // Zustand der Ansicht. Antwortet der Browser nicht oder nimmt er die Live-Verbindung nicht an, zeigt die eingebettete
+  // Oberfläche nur endlos "WebSocket disconnected". Dann steht hier, was los ist, mit einem Knopf zur Abhilfe.
+  let bhealth = null, bbusy = false, warnShown = "";
+  function checkBrowser() {
+    return fetch("/api/health/browser", { cache: "no-store" }).then(r => r.json()).then(h => {
+      bhealth = h && typeof h.ok === "boolean" ? h : null; paintWarn(); return bhealth;
+    }).catch(() => null);
+  }
+  function paintWarn() {
+    const el = $("#browserWarn"); if (!el) return;
+    const bad = !!bhealth && !bhealth.ok && state.tab === "browser";
+    const html = !bad ? "" : '<div class="bwarn gutter" role="alert"><span>' +
+      (bhealth.page ? "Der Browser nimmt die Live-Verbindung nicht an, das Bild bleibt deshalb aus." : "Der Browser antwortet nicht.") + '</span>' +
+      '<button type="button" class="btn" data-browser-repair' + (bbusy ? " disabled" : "") + '>' + (bbusy ? "Startet neu …" : "Browser neu starten") + '</button></div>';
+    if (warnShown !== html) { warnShown = html; el.innerHTML = html; }
+    el.hidden = !bad;
+  }
+  // Abhilfe aus der App: Chrome neu starten, kurz warten, neu prüfen und die Ansicht neu verbinden
+  async function repairBrowser() {
+    if (bbusy) return;
+    bbusy = true; paintWarn();
+    try {
+      await H.API.post("/api/settings/browser/restart");
+      let h = null;
+      for (let i = 0; i < 10 && !(h && h.ok); i++) { await new Promise(r => setTimeout(r, REPAIR_WAIT)); h = await checkBrowser(); }
+      if (h && h.ok) { toast("Browser läuft wieder"); const fr = $("#browserFrame"); if (fr) fr.innerHTML = ""; }
+      else toast("Der Neustart hat nicht geholfen. Einstellungen > Browser zeigt den Zustand");
+    } catch (e) { toast(e.message); }
+    bbusy = false; paintWarn(); renderBrowser();
+  }
+  let REPAIR_WAIT = 2000;
+  H.browserTest = { set wait(v) { REPAIR_WAIT = v; } };
+
   // Browser am Handy: feste Desktop-Größe, davon ein Ausschnitt. Wischen verschiebt den Ausschnitt, zwei Finger zoomen
   // nur die Ansicht, ein kurzer Tipp wird als Klick an die passende Stelle weitergereicht. Selkies stellt den Container-Browser
   // auf die Größe des Rahmens ein, die Seiten laufen also in Desktop-Größe statt in Handybreite.

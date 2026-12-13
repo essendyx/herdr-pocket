@@ -2432,8 +2432,8 @@ export const server = Bun.serve({
     if (url.pathname === "/api/health") return json({ ok: true, herdr: poller.snapshot.ok, commit: process.env.HERDR_POCKET_COMMIT || undefined });
     if (url.pathname === "/api/health/browser") {
       if (!BROWSER) return fail(404, "Browser nicht eingerichtet");
-      const up = await browserHealth(BROWSER);
-      return json({ ok: up }, up ? 200 : 503);
+      const h = await browserHealth(BROWSER);
+      return json(h, h.ok ? 200 : 503);
     }
     // Schnittstelle für die Agents (MCP-Server herdr): eigener Token statt Browser-Anmeldung, nur von diesem Rechner
     if (url.pathname.startsWith("/api/agent/")) {
@@ -2479,7 +2479,7 @@ export const server = Bun.serve({
       if ((write || isUpgrade(req)) && !sameOrigin(req)) return fail(403, "Anfrage abgelehnt");
       if (isUpgrade(req)) {
         const protocols = protocolsOf(req);
-        const ok = srv.upgrade(req, { data: { browser: targetUrl(BROWSER, url, true), protocols }, headers: protocols.length ? { "Sec-WebSocket-Protocol": protocols[0] } : undefined });
+        const ok = srv.upgrade(req, { data: { browser: targetUrl(BROWSER, url, true), origin: BROWSER, protocols }, headers: protocols.length ? { "Sec-WebSocket-Protocol": protocols[0] } : undefined });
         return ok ? undefined as any : fail(400, "WebSocket erwartet");
       }
       return proxyHttp(req, url, BROWSER);

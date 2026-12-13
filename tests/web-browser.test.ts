@@ -307,3 +307,47 @@ test("Vorschau auf eigenem Host ohne Access-Anmeldung dort: Hinweis und Anmelden
   await w.happyDOM.abort(); w.close();
   fake.pvPing = true;
 });
+
+
+test("Browser-Tab: nimmt der Browser keine Live-Verbindung an, steht das da, und ein Knopf startet ihn neu", async () => {
+  fake.bhealth = null; fake.bhealthAfter = null;
+  const w = await boot();
+  const d = w.document;
+  w.HerdrApp.browserTest.wait = 5;
+  FakeWS.last!.push({ type: "state", data: withBrowser(true) });
+  await new Promise(r => setTimeout(r, 20));
+  const warn = () => d.getElementById("browserWarn") as any;
+  const open = async () => { (d.querySelector('.tabbar [data-tab="browser"]') as any).click(); await new Promise(r => setTimeout(r, 40)); };
+  // Alles in Ordnung: kein Hinweis
+  await open();
+  expect(calls.some(c => c.p === "/api/health/browser")).toBe(true);
+  expect(warn().hidden).toBe(true);
+  (d.querySelector('.tabbar [data-tab="agents"]') as any).click();
+  await new Promise(r => setTimeout(r, 20));
+  // Seite lädt, Live-Verbindung wird abgelehnt
+  fake.bhealth = { ok: false, page: true, stream: "abgelehnt" };
+  fake.bhealthAfter = { ok: true, page: true, stream: "ok" };
+  await open();
+  expect(warn().hidden).toBe(false);
+  expect(warn().textContent).toContain("nimmt die Live-Verbindung nicht an");
+  const frame = d.querySelector("#browserFrame iframe");
+  calls.length = 0;
+  (warn().querySelector("[data-browser-repair]") as any).click();
+  await new Promise(r => setTimeout(r, 120));
+  expect(calls.filter(c => c.p === "/api/settings/browser/restart").map(c => c.m)).toEqual(["POST"]);
+  // Danach wieder in Ordnung: Hinweis weg, die Ansicht wurde neu verbunden
+  expect(warn().hidden).toBe(true);
+  expect(d.querySelector("#browserFrame iframe")).not.toBeNull();
+  expect(d.querySelector("#browserFrame iframe") === frame).toBe(false);
+  expect(d.getElementById("toast")!.textContent).toContain("Browser läuft wieder");
+  // Verlassen räumt den Hinweis weg, auch wenn der Zustand schlecht ist
+  fake.bhealth = { ok: false, page: false, stream: "unbekannt" };
+  (d.querySelector("[data-browser-reload]") as any).click();
+  await new Promise(r => setTimeout(r, 40));
+  expect(warn().textContent).toContain("Der Browser antwortet nicht");
+  (d.querySelector('.tabbar [data-tab="agents"]') as any).click();
+  await new Promise(r => setTimeout(r, 20));
+  expect(warn().hidden).toBe(true);
+  fake.bhealth = null;
+  await w.happyDOM.abort(); w.close();
+});
