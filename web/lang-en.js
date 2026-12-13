@@ -2399,5 +2399,7 @@ window.I18N_EN = {
 "{gr} frei geworden, nicht geleert: {liste}": "{gr} freed, not cleared: {liste}",
 "Aufräumen läuft schon": "Cleanup is already running",
 "{n} weiterer Agent arbeitet": "{n} more agent working",
-"{n} weitere Agents arbeiten": "{n} more agents working"
+"{n} weitere Agents arbeiten": "{n} more agents working",
+"{n} weiterer Agent wartet": "{n} more agent waiting",
+"{n} weitere Agents warten": "{n} more agents waiting"
 };

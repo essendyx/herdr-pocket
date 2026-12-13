@@ -189,21 +189,27 @@
     // Eingeklappte Seitenleiste: wartende Agents am Agents-Knopf
     const rb = $("#railBadge"); if (rb) { rb.textContent = c.blocked; rb.hidden = !c.blocked; }
     $("#counts").hidden = state.list === "projects";
-    // Am Rechner stehen die arbeitenden Agents fest oben in der Seitenleiste und bleiben beim Scrollen stehen: so sieht
-    // man sie auch, wenn die angeheftete Liste lang ist. Wer am längsten läuft, steht oben (neue kommen unten dazu,
-    // nichts springt). Mehr als sechs: der Rest über den Filter. Mit dem Filter "arbeitet" ist das Feld überflüssig.
+    // Am Rechner stehen wartende und arbeitende Agents fest oben in der Seitenleiste und bleiben beim Scrollen stehen: so
+    // sieht man sie auch, wenn die angeheftete Liste lang ist. Zwei getrennte Felder, oben wer auf dich wartet. Je Feld
+    // steht oben, wer am längsten wartet bzw. läuft (neue kommen unten dazu, nichts springt). Was nicht mehr hineinpasst,
+    // führt über den Filter. Ist der Filter schon gesetzt, steht dasselbe in der Liste und das Feld entfällt.
     const live = $("#liveBar");
     if (live) {
-      const run = H.S.agents.filter(a => shown(a) === "working").sort((x, y) => (x.since || 0) - (y.since || 0) || String(x.id).localeCompare(String(y.id)));
-      const LIVE_MAX = 6, more = run.length - LIVE_MAX;
-      const lh = !run.length || state.filter === "working" ? "" : '<div class="live-box"><div class="live-h"><span class="dot working"></span><span>Arbeitet gerade</span><b class="live-n">' + run.length + '</b></div>' +
-        '<div class="live-list" role="list">' + run.slice(0, LIVE_MAX).map(a => {
-          const t = a.title || a.project;
-          return '<button type="button" class="live-row" role="listitem" data-live="' + esc(a.id) + '"' + (state.agent === a.id && isDesk() ? ' aria-current="true"' : "") + '>' +
-            '<span class="live-t" data-noi18n>' + esc(t) + '</span>' + (a.project && a.project !== t ? '<span class="live-p" data-noi18n>' + esc(a.project) + '</span>' : "") +
-            '<span class="live-s">' + esc(ago(a.since, "working")) + '</span></button>';
-        }).join("") + '</div>' +
-        (more > 0 ? '<button type="button" class="live-more" data-filter="working">' + esc(PL(more, "{n} weiterer Agent arbeitet", "{n} weitere Agents arbeiten")) + '</button>' : "") + '</div>';
+      const liveBox = (st, label, max, one, other) => {
+        const g = H.S.agents.filter(a => shown(a) === st).sort((x, y) => (x.since || 0) - (y.since || 0) || String(x.id).localeCompare(String(y.id)));
+        if (!g.length || state.filter === st) return "";
+        const more = g.length - max;
+        return '<div class="live-box ' + st + '" data-k="live-' + st + '"><div class="live-h"><span class="dot ' + st + '"></span><span>' + label + '</span><b class="live-n">' + g.length + '</b></div>' +
+          '<div class="live-list" role="list">' + g.slice(0, max).map(a => {
+            const t = a.title || a.project;
+            return '<button type="button" class="live-row" role="listitem" data-live="' + esc(a.id) + '"' + (state.agent === a.id && isDesk() ? ' aria-current="true"' : "") + '>' +
+              '<span class="live-t" data-noi18n>' + esc(t) + '</span>' + (a.project && a.project !== t ? '<span class="live-p" data-noi18n>' + esc(a.project) + '</span>' : "") +
+              '<span class="live-s">' + esc(ago(a.since, "working")) + '</span></button>';
+          }).join("") + '</div>' +
+          (more > 0 ? '<button type="button" class="live-more" data-filter="' + st + '">' + esc(PL(more, one, other)) + '</button>' : "") + '</div>';
+      };
+      const lh = liveBox("blocked", "Wartet auf dich", 4, "{n} weiterer Agent wartet", "{n} weitere Agents warten") +
+        liveBox("working", "Arbeitet gerade", 6, "{n} weiterer Agent arbeitet", "{n} weitere Agents arbeiten");
       // Wie die Liste nur Geändertes anpassen: Zeilen bleiben dieselben Elemente
       keepFocus(live, () => morph(live, lh));
       live.hidden = !lh;
