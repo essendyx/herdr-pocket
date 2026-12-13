@@ -256,6 +256,7 @@
       open ? { l: "Öffnen", act: () => H.openAgent(a.id) } : null,
       busy ? { l: "Stoppen", act: () => H.stopAgent(a.id) } : null,
       H.canNewChat(a) ? { l: "Neue Anfrage (Verlauf leeren)", act: () => H.newChat(a) } : null,
+      dir ? { l: "Weiterer Agent im Projekt", act: () => H.openSheet(H.projName(dir)) } : null,
       { l: a.muted ? "Mitteilungen an" : "Mitteilungen aus", act: () => put("mute", { muted: !a.muted }, a.muted ? "Mitteilungen wieder an" : "Keine Mitteilungen mehr von diesem Agent") },
       H.canRename(a) ? { l: "Umbenennen", act: () => H.renameAgent(a) } : null,
       H.canRename(a) ? { l: "Namen mit KI neu setzen", act: () => H.renameAi(a) } : null,

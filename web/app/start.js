@@ -53,6 +53,8 @@
     else if (m.type === "activity") {
       H.activity.unshift(m.entry); renderSide(); if (state.tab === "activity" && state.actView !== "costs") renderMain();
       if (m.entry.s === "done" || m.entry.s === "blocked") { clearTimeout(H.briefT); H.briefT = setTimeout(loadBrief, 3000); }
+      // Fertig und lesbar: kurzer Ton (pling.js, je Gerät abschaltbar)
+      if (m.entry.s === "done" && window.HerdrPling) window.HerdrPling.onDone(byId(m.entry.pane), H.settings);
       if ((m.entry.s === "blocked" || m.entry.s === "done") && document.visibilityState === "visible" && m.entry.pane !== state.agent) {
         banner(T(m.entry.s === "blocked" ? "{projekt} wartet auf dich" : "{projekt} ist fertig", { projekt: m.entry.project }), m.entry.d, m.entry.pane);
       }
