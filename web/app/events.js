@@ -403,6 +403,12 @@
       t.setAttribute("aria-checked", String(on));
       return;
     }
+    if (t.hasAttribute("data-pling-sw") && window.HerdrPling) {
+      const on = !HerdrPling.on(); HerdrPling.set(on); t.setAttribute("aria-checked", String(on));
+      if (on) HerdrPling.play();
+      return;
+    }
+    if (t.hasAttribute("data-pling-test") && window.HerdrPling) { HerdrPling.play(); return; }
     if (t.dataset.sw) {
       const k = t.dataset.sw;
       // detail fehlt bei alten Einstellungen und gilt dann als an
