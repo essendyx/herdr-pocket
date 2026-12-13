@@ -369,3 +369,43 @@ test("Listenkarten: keine Knöpfe im Knopf, Nadel und Freigabe sind echte Knöpf
   expect(d.activeElement === pin).toBe(true);
   await w.happyDOM.abort(); w.close();
 });
+
+test("Arbeitende Agents: festes Feld über der Liste mit Anzahl, Antippen öffnet den Agent, Karte bekommt die Kante", async () => {
+  const w = await boot(); const d = w.document;
+  const live = d.getElementById("liveBar") as any;
+  expect(live.hidden).toBe(false);
+  expect(live.querySelector(".live-n").textContent).toBe("1");
+  const rows = [...live.querySelectorAll(".live-row")] as any[];
+  expect(rows.map(r => r.dataset.live)).toEqual(["w1:p2"]);
+  expect(rows[0].querySelector(".live-t").textContent).toBe("Prio 1");
+  expect(rows[0].querySelector(".live-p").textContent).toBe("idlegame");
+  // Nur die arbeitende Karte ist hervorgehoben
+  expect(d.querySelector('.card[data-card="w1:p2"]')!.classList.contains("is-working")).toBe(true);
+  expect(d.querySelector('.card[data-card="w1:p1"]')!.classList.contains("is-working")).toBe(false);
+  // Mit dem Filter "arbeitet" steht dasselbe schon in der Liste
+  (d.querySelector('#counts [data-filter="working"]') as any).click();
+  await tick(40);
+  expect(live.hidden).toBe(true);
+  (d.querySelector('#counts [data-filter="working"]') as any).click();
+  await tick(40);
+  expect(live.hidden).toBe(false);
+  // Mehr als sechs: der Rest über den Filter
+  const many = Array.from({ length: 8 }, (_, i) => ({ ...STATE.agents[1], id: "w1:x" + i, title: "Lauf " + i, since: 1000 + i }));
+  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: [STATE.agents[0], ...many] } });
+  await tick(60);
+  expect(live.querySelectorAll(".live-row").length).toBe(6);
+  expect(live.querySelector(".live-n").textContent).toBe("8");
+  expect(live.querySelector(".live-more").textContent).toBe("2 weitere Agents arbeiten");
+  // Wer am längsten läuft, steht oben
+  expect(live.querySelector(".live-row .live-t").textContent).toBe("Lauf 0");
+  FakeWS.last!.push({ type: "state", data: STATE });
+  await tick(60);
+  (live.querySelector(".live-row") as any).click();
+  await tick(100);
+  expect(d.getElementById("msg")).not.toBeNull();
+  // Niemand arbeitet: kein leeres Feld
+  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: [STATE.agents[0]] } });
+  await tick(60);
+  expect(live.hidden).toBe(true);
+  await w.happyDOM.abort(); w.close();
+});

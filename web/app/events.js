@@ -157,6 +157,8 @@
       return;
     }
     if (t.dataset.wake) { wake(t.dataset.wake, t.closest(".card") || t); return; }
+    // Zeile im Feld "Arbeitet gerade" über der Liste (list.js)
+    if (t.dataset.live) { openAgent(t.dataset.live); return; }
     if (t.dataset.forget) {
       e.stopPropagation();
       const x = sleepers().find(y => y.sessionId === t.dataset.forget); if (!x) return;

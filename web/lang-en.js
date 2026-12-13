@@ -2397,5 +2397,7 @@ window.I18N_EN = {
 "Caches leeren ({gr})": "Clear caches ({gr})",
 "{gr} frei geworden": "{gr} freed",
 "{gr} frei geworden, nicht geleert: {liste}": "{gr} freed, not cleared: {liste}",
-"Aufräumen läuft schon": "Cleanup is already running"
+"Aufräumen läuft schon": "Cleanup is already running",
+"{n} weiterer Agent arbeitet": "{n} more agent working",
+"{n} weitere Agents arbeiten": "{n} more agents working"
 };
