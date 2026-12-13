@@ -1,5 +1,17 @@
 // Englische Fassung der Oberflächentexte (Schlüssel: deutscher Text im Code), siehe i18n.js
 window.I18N_EN = {
+"Prompts fürs Optimieren": "Prompts for optimizing",
+"Nachricht an einen Agent": "Message to an agent",
+"Aufgabe eines Auftrags": "Task of a scheduled job",
+"Der Knopf „Optimieren“ im Chat schickt diesen Prompt mit deiner Nachricht, dem Ordner und dem bisherigen Verlauf an die gewählte KI.": "The “Optimize” button in the chat sends this prompt with your message, the folder and the conversation so far to the selected AI.",
+"Der Knopf „Mit KI verbessern“ bei einem geplanten Auftrag. Die KI bekommt dazu Name, Ordner, Zustellweg und die Aufgabe.": "The “Improve with AI” button on a scheduled job. The AI also gets the name, folder, delivery channel and the task.",
+"Standard wiederhergestellt": "Default restored",
+"Favoriten": "Favorites",
+"Weitere Projekte": "Other projects",
+"Als Favorit merken": "Mark as favorite",
+"Favorit entfernen": "Remove favorite",
+"Als Favorit gemerkt": "Marked as favorite",
+"Favorit entfernt": "Favorite removed",
 "Codex hat nicht umgeschaltet. Arbeitet er noch? Dann nach der Antwort erneut versuchen.": "Codex did not switch. Is it still working? Then try again after the reply.",
 "opencode hat nicht umgeschaltet. Arbeitet er noch? Dann nach der Antwort erneut versuchen.": "opencode did not switch. Is it still working? Then try again after the reply.",
 "App wurde aktualisiert": "App updated",

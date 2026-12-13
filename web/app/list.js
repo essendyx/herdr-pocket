@@ -24,6 +24,21 @@
       if ((e.deltaY < 0 && x <= 0) || (e.deltaY > 0 && x >= max - 1)) return;
       e.preventDefault(); c.scrollLeft = x + e.deltaY;
     }, { passive: false }); }
+  // Lieblingsprojekte: volle Pfade vom Server (S.favorites). Markieren lassen sich nur Ordner direkt im Projektordner,
+  // denn der Server merkt sich den Ordnernamen.
+  const STAR_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="m12 3 2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/></svg>';
+  const favDirs = () => H.S.favorites || [];
+  const isFav = d => favDirs().includes(d);
+  const canFav = d => { const r = String(H.S.projectsRoot || "").replace(/\/+$/, ""); return !!r && d.startsWith(r + "/") && !d.slice(r.length + 1).includes("/"); };
+  const favBtn = (attr, on) => '<button type="button" class="iconbtn favbtn" ' + attr + ' aria-pressed="' + on + '" aria-label="' + (on ? "Favorit entfernen" : "Als Favorit merken") + '">' + STAR_SVG + '</button>';
+  // Sofort umschalten, der Server bestätigt mit dem nächsten Zustand; bei Fehler zurück
+  function toggleFav(dir, on) {
+    const prev = favDirs();
+    const paint = () => { renderList(); if (H.favSync) H.favSync(); };
+    H.S.favorites = prev.filter(d => d !== dir).concat(on ? [dir] : []);
+    paint();
+    API.put("/api/projects/favorite", { project: projName(dir), on }).then(() => toast(on ? "Als Favorit gemerkt" : "Favorit entfernt"), e => { H.S.favorites = prev; paint(); toast(e.message); });
+  }
   const byId = id => H.S.agents.find(a => a.id === id);
   const shellById = id => H.S.shells.find(x => x.id === id);
   // Projekt = fester Ordner des Agents (home, sonst cwd) bzw. der Shell. Spaces gibt es in der App nicht, der Server legt
@@ -186,7 +201,7 @@
       const g = all.filter(textMatch).sort((x, y) => RANK[shown(x)] - RANK[shown(y)]).concat(sleepers().filter(x => projDir(x) === dir && textMatch(x)).sort((x, y) => recency(y) - recency(x)));
       const sh = H.S.shells.filter(x => projDir(x) === dir);
       h += '<div class="crumb"><button type="button" data-projects-back><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m15 18-6-6 6-6"/></svg>Alle Projekte</button></div>' +
-        '<h2 class="space-h" data-noi18n>' + esc(projName(dir)) + '</h2><div class="space-sub"><span data-noi18n>' + esc(home(dir)) + '</span> · ' + esc(countText(all.length, sh.length)) + '</div>';
+        '<div class="space-hrow"><h2 class="space-h" data-noi18n>' + esc(projName(dir)) + '</h2>' + (canFav(dir) ? favBtn('data-fav="' + esc(dir) + '"', isFav(dir)) : "") + '</div><div class="space-sub"><span data-noi18n>' + esc(home(dir)) + '</span> · ' + esc(countText(all.length, sh.length)) + '</div>';
       if (g.length) h += '<div class="section-h"><span>Agents</span></div><div class="list">' + g.map(a => cardHTML(a)).join("") + '</div>';
       if (all.length && !g.length) h += '<div class="empty" data-noi18n>' + esc(T("Kein Agent passt zu „{q}“.", { q: state.q })) + '</div>';
       if (sh.length) h += '<div class="section-h"><span>Shells</span></div><div class="list">' + sh.map(shellHTML).join("") + '</div>';
@@ -196,10 +211,11 @@
       else h += '<div class="space-actions"><button type="button" class="btn ghost danger" data-close-project="' + esc(dir) + '">Projekt beenden</button></div>';
     } else if (state.list === "projects") {
       // Projekte mit übrig gebliebenem Worktree stehen auch ohne Fenster da, sonst käme man nicht an den Hinweis
-      const dirs = [...new Set([...H.S.agents, ...H.S.shells, ...sleepers()].map(projDir).concat((H.S.worktrees || []).map(x => x.main)).filter(Boolean))];
+      // Lieblingsprojekte stehen immer da, auch ohne Fenster, und oben
+      const dirs = [...new Set([...H.S.agents, ...H.S.shells, ...sleepers()].map(projDir).concat((H.S.worktrees || []).map(x => x.main), favDirs()).filter(Boolean))];
       const rank = d => { const g = H.S.agents.filter(a => projDir(a) === d); return g.length ? Math.min(...g.map(a => RANK[shown(a)])) : (H.S.shells.some(x => projDir(x) === d) ? 8 : 9); };
       const ids = dirs.filter(d => !q || d.toLowerCase().includes(q) || H.S.agents.some(a => projDir(a) === d && textMatch(a)));
-      ids.sort((x, y) => rank(x) - rank(y) || projName(x).localeCompare(projName(y), "de"));
+      ids.sort((x, y) => Number(isFav(y)) - Number(isFav(x)) || rank(x) - rank(y) || projName(x).localeCompare(projName(y), "de"));
       h += '<div class="spaces">' + ids.map(d => {
         const g = H.S.agents.filter(a => projDir(a) === d);
         const sh = H.S.shells.filter(x => projDir(x) === d);
@@ -208,7 +224,7 @@
         g.forEach(a => { const s = shown(a); if (s in c2) c2[s]++; });
         const pills = ["blocked", "working", "done"].filter(s => c2[s]).map(s => '<span class="pill ' + s + '">' + c2[s] + " " + SHORT[s] + '</span>').join("");
         const rest = g.length ? '<span class="pill">alle bereit</span>' : (sh.length ? '<span class="pill">nur Shell</span>' : (zz ? '<span class="pill">schläft</span>' : '<span class="pill">leer</span>'));
-        return '<button type="button" class="space' + (c2.blocked ? " has-blocked" : "") + (g.length ? "" : " dim") + '" data-project="' + esc(d) + '"><span class="nm" data-noi18n>' + esc(projName(d)) + '</span><span class="n">' + esc(countText(g.length, sh.length)) + '</span>' +
+        return '<button type="button" class="space' + (c2.blocked ? " has-blocked" : "") + (g.length ? "" : " dim") + '" data-project="' + esc(d) + '"><span class="nm" data-noi18n>' + (isFav(d) ? '<span class="favmark" aria-hidden="true">' + STAR_SVG + '</span>' : "") + esc(projName(d)) + '</span><span class="n">' + esc(countText(g.length, sh.length)) + '</span>' +
           '<span class="pr" data-noi18n>' + esc(home(d)) + '</span>' +
           '<span class="st">' + (pills || rest) + '</span></button>';
       }).join("") + '</div>';
@@ -246,5 +262,5 @@
     keepFocus($("#listBody"), () => morph($("#listBody"), h));
   }
   // Für die anderen Teile: Konstanten
-  Object.assign(H, { byId, projDir, projName, shellById, shown, sleepers, waitMs });
+  Object.assign(H, { byId, favBtn, projDir, projName, shellById, shown, sleepers, toggleFav, waitMs });
 })();

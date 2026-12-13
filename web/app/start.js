@@ -130,7 +130,7 @@
       if (!e.target.value) { const clear = Object.fromEntries(Object.keys(integ.tts.talkModels || {}).map(k => [k, ""])); saveTtsSet({ talkEngine: "", talkModel: "", talkModels: clear }).catch(err => toast(err.message)); return; }
       const p = splitPick(e.target.value); integ.tts.talkEngine = p.engine; integ.tts.talkModels = Object.assign({}, integ.tts.talkModels, { [p.engine]: p.model }); saveTtsSet({ talkEngine: p.engine, talkModels: { [p.engine]: p.model } }).catch(err => toast(err.message)); return;
     }
-    if (e.target.id === "np") wtSync();
+    if (e.target.id === "np") { wtSync(); H.favSync(); }
     if (e.target.id === "wtAgent") { wtWithSync(); return; }
     if (e.target.id === "np") { $("#newProjectBox").classList.toggle("on", e.target.value === "__new__"); if (e.target.value === "__new__") $("#newProjectName").focus(); }
   });

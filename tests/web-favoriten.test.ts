@@ -1,0 +1,109 @@
+// Web-Oberfläche: Lieblingsprojekte (Neuer Agent, Projektliste) und Prompts fürs Optimieren in den Einstellungen.
+// Server-Attrappe und Hilfen in helpers/web.ts
+import { test, expect } from "bun:test";
+import { boot, calls, change, fake, openProject, openSettings, STATE, tick, until, useWebServer } from "./helpers/web.ts";
+
+useWebServer();
+
+const withFavs = async (favs: string[], fn: () => Promise<void>) => {
+  const st = STATE as any, was = { f: st.favorites, r: st.projectsRoot };
+  st.favorites = favs; st.projectsRoot = "/home/alex/src";
+  try { await fn(); } finally { st.favorites = was.f; st.projectsRoot = was.r; }
+};
+
+test("Neuer Agent: Favoriten oben als eigene Gruppe und vorgewählt, Stern schaltet und sortiert neu", async () => {
+  await withFavs(["/home/alex/src/smarthome"], async () => {
+    const w = await boot(); const d = w.document;
+    (d.querySelector("[data-new]") as any).click();
+    await tick(150);
+    const np = d.getElementById("np") as any;
+    const groups = [...np.querySelectorAll("optgroup")].map((g: any) => [g.label, [...g.querySelectorAll("option")].map((o: any) => o.value)]);
+    expect(groups).toEqual([["Favoriten", ["smarthome"]], ["Weitere Projekte", ["idlegame"]]]);
+    expect(np.value).toBe("smarthome");
+    const star = d.querySelector("[data-fav-np]") as any;
+    expect(star.getAttribute("aria-pressed")).toBe("true");
+    // Anderes Projekt: Stern aus, antippen merkt es, Auswahl bleibt auf dem Projekt
+    change(w, np, "idlegame");
+    expect(star.getAttribute("aria-pressed")).toBe("false");
+    calls.length = 0;
+    star.click();
+    await tick(60);
+    expect(calls.find(c => c.p === "/api/projects/favorite")).toEqual({ m: "PUT", p: "/api/projects/favorite", body: { project: "idlegame", on: true } });
+    expect(star.getAttribute("aria-pressed")).toBe("true");
+    expect(np.value).toBe("idlegame");
+    expect([...np.querySelectorAll("optgroup")].map((g: any) => g.label)).toEqual(["Favoriten"]);
+    // Neues Projekt: kein Stern
+    change(w, np, "__new__");
+    expect(star.hidden).toBe(true);
+    await w.happyDOM.abort(); w.close();
+  });
+});
+
+test("Neuer Agent ohne Favoriten: Liste wie bisher, ohne Gruppen", async () => {
+  await withFavs([], async () => {
+    const w = await boot(); const d = w.document;
+    (d.querySelector("[data-new]") as any).click();
+    await tick(150);
+    expect(d.querySelectorAll("#np optgroup").length).toBe(0);
+    expect([...d.querySelectorAll("#np option")].map((o: any) => o.value)).toEqual(["idlegame", "smarthome", "__new__"]);
+    await w.happyDOM.abort(); w.close();
+  });
+});
+
+test("Projektliste: Favoriten oben mit Stern, auch ohne offenes Fenster; Stern in der Projektansicht schaltet", async () => {
+  await withFavs(["/home/alex/src/zeitplan"], async () => {
+    const w = await boot(); const d = w.document;
+    (d.querySelector('#listSeg [data-tab="projects"]') as any).click();
+    await tick(40);
+    const cards = [...d.querySelectorAll("[data-project]")].map((b: any) => b.dataset.project);
+    expect(cards[0]).toBe("/home/alex/src/zeitplan");
+    expect(d.querySelector('[data-project="/home/alex/src/zeitplan"] .favmark')).not.toBeNull();
+    expect(d.querySelector('[data-project="/home/alex/src/smarthome"] .favmark')).toBeNull();
+    (d.querySelector('[data-project="/home/alex/src/smarthome"]') as any).click();
+    await tick(40);
+    const star = await until(() => d.querySelector('[data-fav="/home/alex/src/smarthome"]') as any);
+    expect(star.getAttribute("aria-pressed")).toBe("false");
+    calls.length = 0;
+    star.click();
+    await tick(60);
+    expect(calls.find(c => c.p === "/api/projects/favorite")!.body).toEqual({ project: "smarthome", on: true });
+    expect(d.querySelector('[data-fav="/home/alex/src/smarthome"]')!.getAttribute("aria-pressed")).toBe("true");
+    await w.happyDOM.abort(); w.close();
+  });
+});
+
+test("Projekt außerhalb des Projektordners: kein Stern", async () => {
+  const st = STATE as any, was = st.projectsRoot;
+  st.projectsRoot = "/anderswo";
+  try {
+    const w = await boot();
+    await openProject(w, "/home/alex/src/smarthome");
+    expect(w.document.querySelector("[data-fav]")).toBeNull();
+    await w.happyDOM.abort(); w.close();
+  } finally { st.projectsRoot = was; }
+});
+
+test("Einstellungen: Prompts fürs Optimieren vorausgefüllt, speichern und auf Standard zurück", async () => {
+  fake.OPT = null;
+  const w = await openSettings(); const d = w.document;
+  const ta = await until(() => d.getElementById("opt-agent") as any);
+  expect(ta.value).toBe("Standard Agent");
+  expect((d.getElementById("opt-job") as any).value).toBe("Standard Auftrag");
+  expect(d.querySelector("[data-opt-reset]")).toBeNull();
+  ta.value = "Kurz und knapp";
+  calls.length = 0;
+  (d.querySelector('[data-opt-save="agent"]') as any).click();
+  await tick(80);
+  expect(calls.find(c => c.p === "/api/settings/optimize-prompts" && c.m === "PUT")!.body).toEqual({ agent: "Kurz und knapp" });
+  expect((d.getElementById("opt-agent") as any).value).toBe("Kurz und knapp");
+  const reset = d.querySelector('[data-opt-reset="agent"]') as any;
+  expect(reset).not.toBeNull();
+  expect(d.querySelector('[data-opt-reset="job"]')).toBeNull();
+  calls.length = 0;
+  reset.click();
+  await tick(80);
+  expect(calls.find(c => c.p === "/api/settings/optimize-prompts" && c.m === "PUT")!.body).toEqual({ agent: "" });
+  expect((d.getElementById("opt-agent") as any).value).toBe("Standard Agent");
+  await w.happyDOM.abort(); w.close();
+  fake.OPT = null;
+});

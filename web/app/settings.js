@@ -76,6 +76,7 @@
         sblock("Konten", sgroup("acctGroup", acctSetHTML())) +
         sblock("KI-Standardmodelle", sgroup("modelDefaultsGroup", modelDefaultsHTML())) +
         sblock("Hintergrund-KI", sgroup("aiGroup", aiSetHTML())) +
+        sblock("Prompts fürs Optimieren", sgroup("optGroup", optSetHTML())) +
         sblock("Statusabfrage", sgroup("statusGroup", statusSetHTML())) +
         sblock("Vertrauen", sgroup("trustGroup", trustSetHTML())) +
         (feat().kinds.some(k => k === "claude" || k === "codex" || k === "opencode") ? sblock("Freigabe-Regeln", '<div class="group"><div class="row"><div class="lbl">Immer erlaubt<small>Regeln, mit denen die Agents Routinebefehle ohne Nachfrage ausführen. Ansehen, löschen, von Hand ergänzen.</small></div><button type="button" class="btn" data-permrules>Verwalten</button></div></div>') : "") +
@@ -313,7 +314,7 @@
       '<div class="chips">' + SLEEP_OPTS.map(([h, l]) => '<button type="button" data-sleep-hours="' + h + '" aria-pressed="' + ((H.settings.sleepHours ?? 12) === h) + '">' + l + '</button>').join("") + '</div></div>';
   }
   // Einstellungen der Spracheingabe und der Browser-Integration: vom Server geladen, Gruppen werden einzeln neu gezeichnet
-  const integ = { acct: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
+  const integ = { acct: null, opt: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
   // Funktionen an- und abschalten, wie im Installationsassistenten. Was nicht installiert ist, bleibt grau mit Hinweis.
   function featSetHTML() {
     const v = integ.feat;
@@ -764,6 +765,16 @@
       '<div class="field"><label for="stPrompt">Prompt</label><textarea id="stPrompt" rows="12" spellcheck="false" data-noi18n>' + esc(v.prompt) + '</textarea></div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-stp-save>Speichern</button>' + (v.isDefault ? "" : '<button type="button" class="btn" data-stp-reset>Standard wiederherstellen</button>') + '</div></div>';
   }
+  // Prompts fürs Optimieren: Nachricht an einen Agent und Aufgabe eines Auftrags, vorausgefüllt mit dem Standard
+  function optSetHTML() {
+    const v = integ.opt;
+    if (!v || !v.prompts) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    const one = (k, title, info) => '<div class="row col"><div class="lbl">' + title + '<small>' + info + '</small></div>' +
+      '<div class="field"><label for="opt-' + k + '">Prompt</label><textarea id="opt-' + k + '" rows="12" spellcheck="false" data-noi18n>' + esc(v.prompts[k]) + '</textarea></div>' +
+      '<div class="btnrow"><button type="button" class="btn primary" data-opt-save="' + k + '">Speichern</button>' + (v.isDefault[k] ? "" : '<button type="button" class="btn" data-opt-reset="' + k + '">Standard wiederherstellen</button>') + '</div></div>';
+    return one("agent", "Nachricht an einen Agent", "Der Knopf „Optimieren“ im Chat schickt diesen Prompt mit deiner Nachricht, dem Ordner und dem bisherigen Verlauf an die gewählte KI.") +
+      one("job", "Aufgabe eines Auftrags", "Der Knopf „Mit KI verbessern“ bei einem geplanten Auftrag. Die KI bekommt dazu Name, Ordner, Zustellweg und die Aufgabe.");
+  }
   function browserSetHTML() {
     const b = integ.browser;
     if (!b) return '<div class="row"><div class="lbl">Lade …</div></div>';
@@ -988,6 +999,7 @@
     const f = id => fresh === id;
     paintGroup("mailGroup", mailSetHTML, f("mailGroup"));
     paintGroup("aiGroup", aiSetHTML, f("aiGroup"));
+    paintGroup("optGroup", optSetHTML, f("optGroup"));
     paintGroup("voiceGroup", voiceSetHTML, f("voiceGroup"));
     paintGroup("browserSetGroup", browserSetHTML, f("browserSetGroup"));
     paintGroup("ttsGroup", ttsSetHTML, f("ttsGroup"));
@@ -1009,6 +1021,7 @@
     API.get("/api/settings/status-prompt").then(v => { integ.status = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/features").then(v => { integ.feat = v; paintInteg(); if (bBusy(v.browserJob)) browserPoll(); }).catch(e => toast(e.message));
     API.get("/api/settings/ai").then(v => { integ.ai = v; paintInteg(); }).catch(e => toast(e.message));
+    API.get("/api/settings/optimize-prompts").then(v => { integ.opt = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/mail").then(v => { integ.mail = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/auth/security").then(v => { integ.sec = v; paintSec(); }).catch(() => { integ.sec = null; paintSec(); });
   }
@@ -1073,6 +1086,12 @@
     if (t.dataset.gdel) {
       if (t.dataset.armed !== "1") { t.dataset.armed = "1"; t.textContent = "Wirklich entfernen?"; setTimeout(() => { if (t.isConnected) { t.dataset.armed = ""; t.textContent = "Entfernen"; } }, 4000); return true; }
       API.del("/api/settings/telegram/groups/" + encodeURIComponent(t.dataset.gdel)).then(v => { setTg(v); toast("Entfernt"); }).catch(e => toast(e.message));
+      return true;
+    }
+    if (t.dataset.optSave || t.dataset.optReset) {
+      const k = t.dataset.optSave || t.dataset.optReset;
+      const prompt = t.dataset.optReset ? "" : $("#opt-" + k).value;
+      API.put("/api/settings/optimize-prompts", { [k]: prompt }).then(v => { integ.opt = v; paintInteg("optGroup"); toast(t.dataset.optReset ? "Standard wiederhergestellt" : "Gespeichert"); }, e => toast(e.message));
       return true;
     }
     if (t.hasAttribute("data-stp-save") || t.hasAttribute("data-stp-reset")) {

@@ -70,6 +70,13 @@ function startServer() {
         { engine: "codex", name: "Codex", hint: "", model: CODEX_MODELS.model, models: CODEX_MODELS.models.map(m => ({ id: m.slug, name: m.name, desc: m.desc, efforts: m.efforts, effort: m.effort })) },
         { engine: "opencode", name: "opencode", hint: "", model: "litellm/qwen", models: [{ id: "litellm/qwen", name: "Qwen lokal", desc: "litellm", efforts: [], effort: null }, { id: "ollama/llama", name: "Llama", desc: "ollama", efforts: ["default", "high"], effort: "default" }], modes: [{ id: "build", name: "Build" }, { id: "plan", name: "Plan" }, { id: "review", name: "Review" }] }] });
       if (u.pathname === "/api/projects/close") return J({ closed: 2 });
+      if (u.pathname === "/api/projects/favorite") { const n = "/home/alex/src/" + body.project, st = STATE as any; st.favorites = (st.favorites || []).filter((d: string) => d !== n).concat(body.on ? [n] : []); return J({ ok: true }); }
+      if (u.pathname === "/api/settings/optimize-prompts") {
+        const D = { agent: "Standard Agent", job: "Standard Auftrag" };
+        fake.OPT ||= { ...D };
+        if (req.method === "PUT") for (const k of ["agent", "job"]) if (k in body) fake.OPT[k] = body[k] || D[k as "agent"];
+        return J({ prompts: fake.OPT, standard: D, isDefault: { agent: fake.OPT.agent === D.agent, job: fake.OPT.job === D.job } });
+      }
       if (u.pathname === "/api/agents" && req.method === "POST") return body && body.worktree === "dup" ? Response.json({ error: "Den Ordner idlegame-dup gibt es schon" }, { status: 409 }) : J({ pane: "w1:p9", ...(body && body.worktree ? { worktree: "idlegame-" + body.worktree.replace(/\//g, "-") } : {}) });
       if (u.pathname === "/api/preview/ticket") return J({ url: "http://localhost:" + srv.port + "/__herdr/auth?t=tk&to=%2Fpreview%2F" + body.port + "%2F" });
       // Fehler zu einem Chat: Vorschau und Absenden (Antworten der Reihe nach aus fake.CR_SEND)
