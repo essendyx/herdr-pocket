@@ -1,4 +1,4 @@
-// Web-Oberfläche: Agent-Liste: Karten, Gruppen, Anheften, Schlafende, Verbindung. Server-Attrappe und Hilfen in helpers/web.ts
+// Web-Oberfläche: Agent-Liste: Zeilen, Abschnitte, Anheften, Schlafende, Verbindung. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
 import { boot, calls, fake, FakeWS, SLEEPER, STATE, tick, useWebServer } from "./helpers/web.ts";
 
@@ -47,7 +47,7 @@ test("Abgelaufene Anmeldung: nach zwei WebSocket-Abbrüchen wird geprüft und ne
   await w.happyDOM.abort(); w.close();
 });
 
-test("Karte zeigt den Projektnamen deutlich als eigene Zeile", async () => {
+test("Zeile zeigt den Projektnamen vorn", async () => {
   const w = await boot();
   const d = w.document;
   const proj = [...d.querySelectorAll("#listBody .card .proj")].map(e => e.textContent);
@@ -55,46 +55,88 @@ test("Karte zeigt den Projektnamen deutlich als eigene Zeile", async () => {
   await w.happyDOM.abort(); w.close();
 });
 
-test("Agents nach Projekt gruppieren: Umschalter, Projekt als Überschrift, Wahl bleibt gespeichert", async () => {
+test("Eine Liste statt Gruppen: oben, was dich braucht, darunter alles nach Zeit; kein Umschalter, kein festes Feld", async () => {
   const w = await boot();
   const d = w.document;
-  const btn = d.querySelector('[data-group="project"]') as any;
-  expect(btn).not.toBeNull();
-  btn.click();
-  await new Promise(r => setTimeout(r, 20));
-  const heads = [...d.querySelectorAll("#listBody .proj-h .pname")].map(e => e.textContent);
-  expect(heads.sort()).toEqual(["idlegame", "smarthome"]);
-  expect(d.querySelectorAll("#listBody .card").length).toBe(2);
-  // In der Gruppe steht das Projekt schon oben, nicht noch einmal auf der Karte
-  expect(d.querySelectorAll("#listBody .card .proj").length).toBe(0);
-  expect(w.localStorage.getItem("herdr:group")).toBe('"project"');
-  (d.querySelector('[data-group="status"]') as any).click();
-  await new Promise(r => setTimeout(r, 20));
-  expect(d.querySelectorAll("#listBody .proj-h").length).toBe(0);
-  w.localStorage.removeItem("herdr:group");
+  const ids = (k: string) => [...d.querySelectorAll('#listBody [data-k="' + k + '"] .card')].map(c => c.getAttribute("data-card"));
+  expect(d.querySelector("[data-group]")).toBeNull();
+  expect(d.getElementById("liveBar")).toBeNull();
+  // Der wartende Agent steht oben mit Zahl und Freigabe, der arbeitende darunter
+  expect(d.querySelector('#listBody [data-k="h-need"]')!.textContent).toBe("Braucht dich1");
+  expect(ids("l-need")).toEqual(["w1:p1"]);
+  expect(d.querySelector('#listBody [data-k="l-need"] [data-approve]')).not.toBeNull();
+  expect(d.querySelector('#listBody [data-k="h-recent"]')!.textContent).toBe("Zuletzt");
+  expect(ids("l-recent")).toEqual(["w1:p2"]);
+  // Fertig und noch nicht angesehen braucht dich auch, nach den wartenden; ansehen lässt es nach unten rutschen
+  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map((a: any) => a.id === "w1:p2" ? { ...a, status: "done" } : a) } });
+  await tick();
+  expect(ids("l-need")).toEqual(["w1:p1", "w1:p2"]);
+  expect(d.querySelector('#listBody [data-k="h-need"]')!.textContent).toBe("Braucht dich2Als gesehen markieren");
+  (d.querySelector("#listBody [data-clear]") as any).click();
+  await tick();
+  expect(ids("l-need")).toEqual(["w1:p1"]);
+  expect(ids("l-recent")).toEqual(["w1:p2"]);
+  // Braucht dich niemand, entfallen beide Überschriften
+  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: [{ ...STATE.agents[1], status: "idle" }] } });
+  await tick();
+  expect(d.querySelectorAll("#listBody .section-h").length).toBe(0);
+  expect(ids("l-recent")).toEqual(["w1:p2"]);
   await w.happyDOM.abort(); w.close();
 });
 
-test("Angeheftete Agents stehen oben in eigenem Abschnitt", async () => {
+test("Jeder Agent ist eine Zeile: Projekt und Titel nebeneinander, Ordner und Branch im Tooltip, Details nur beim offenen", async () => {
   const w = await boot();
   const d = w.document;
-  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map(a => a.id === "w1:p2" ? { ...a, pinned: true } : a) } });
-  await new Promise(r => setTimeout(r, 20));
-  const first = d.querySelector("#listBody .section-h")!;
-  expect(first.textContent).toContain("Angeheftet");
-  const cards = [...d.querySelectorAll("#listBody .card")];
-  expect(cards.length).toBe(2);
-  expect(cards[0].getAttribute("data-card")).toBe("w1:p2");
-  expect(cards[0].querySelector('.pintg[aria-pressed="true"]')).not.toBeNull();
+  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map((a: any) => a.id === "w1:p2" ? { ...a, branch: "feature/x", title: "idlegame" } : a) } });
+  await tick();
+  const row = d.querySelector('#listBody [data-card="w1:p2"]')!;
+  expect(row.classList.contains("arow")).toBe(true);
+  expect(row.querySelector(".proj")!.textContent).toBe("idlegame");
+  // Heißt der Agent wie das Projekt, steht der Name nur einmal da
+  expect(row.querySelector(".title")!.textContent).toBe("");
+  expect(d.querySelector('#listBody [data-card="w1:p1"] .title')!.textContent).toBe("Firmware-Update");
+  expect(row.querySelector(".cardhit")!.getAttribute("title")).toBe("~/src/idlegame · feature/x");
+  // Keine zweite Zeile, solange der Agent nicht offen ist
+  expect(row.querySelector(".meta")).toBeNull();
+  expect(row.querySelector(".cfgmini")).toBeNull();
   await w.happyDOM.abort(); w.close();
 });
 
-test("Angeheftete bleiben in der Reihenfolge des Anheftens, auch wenn sich die Aktivität ändert", async () => {
+test("Angeheftete stehen ohne eigenen Block in der Liste und tragen die Nadel; der Filter zeigt nur sie", async () => {
   const w = await boot();
   const d = w.document;
-  const push = (t1: number, t2: number) => FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map((a: any) =>
-    a.id === "w1:p1" ? { ...a, pinned: true, pinOrder: 1, status: "working", since: t1, lastActive: t1 } : { ...a, pinned: true, pinOrder: 0, status: "working", since: t2, lastActive: t2 }) } });
-  const order = () => [...d.querySelectorAll('#listBody [data-k="l-pin"] .card')].map(c => c.getAttribute("data-card"));
+  const cards = () => [...d.querySelectorAll("#listBody .card")].map(c => c.getAttribute("data-card"));
+  // Nichts angeheftet: kein Filter
+  expect(d.querySelector('#counts [data-filter="pinned"]')).toBeNull();
+  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map(a => a.id === "w1:p2" ? { ...a, pinned: true } : a), sleeping: [{ ...SLEEPER, pinned: true }, { ...SLEEPER, sessionId: "s8" }] } });
+  await tick();
+  expect([...d.querySelectorAll("#listBody .section-h")].some(x => x.textContent!.includes("Angeheftet"))).toBe(false);
+  // Der wartende, nicht angeheftete Agent bleibt oben
+  expect(cards()).toEqual(["w1:p1", "w1:p2", "zz:s8", "zz:s9"]);
+  expect(d.querySelector('[data-card="w1:p2"] .pintg[aria-pressed="true"]')).not.toBeNull();
+  // Nicht angeheftet: die Nadel erscheint erst beim Überfahren, ihr Platz ist schon da
+  expect(d.querySelector('[data-card="w1:p2"] .pintg')!.classList.contains("hov")).toBe(false);
+  expect(d.querySelector('[data-card="w1:p1"] .pintg')!.classList.contains("hov")).toBe(true);
+  const f = () => d.querySelector('#counts [data-filter="pinned"]') as any;
+  expect(f().textContent).toBe("2");
+  expect(d.querySelector("#counts button")).toBe(f());
+  f().click();
+  await tick();
+  expect(f().getAttribute("aria-pressed")).toBe("true");
+  expect(cards()).toEqual(["w1:p2", "zz:s9"]);
+  f().click();
+  await tick();
+  expect(cards().length).toBe(4);
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Arbeitende tauschen die Plätze nicht, wenn nur ihre letzte Ausgabe wechselt: es zählt der Beginn der Arbeit", async () => {
+  const w = await boot();
+  const d = w.document;
+  const t0 = Date.now() - 600_000;
+  const push = (l1: number, l2: number) => FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map((a: any) =>
+    a.id === "w1:p1" ? { ...a, status: "working", dialog: null, since: t0, lastActive: l1 } : { ...a, status: "working", since: t0 + 60_000, lastActive: l2 }) } });
+  const order = () => [...d.querySelectorAll('#listBody [data-k="l-recent"] .card')].map(c => c.getAttribute("data-card"));
   push(Date.now(), Date.now() - 60_000);
   await tick();
   expect(order()).toEqual(["w1:p2", "w1:p1"]);
@@ -119,24 +161,19 @@ test("Agent-Menü: Anheften schickt pinned true an den Server", async () => {
   await w.happyDOM.abort(); w.close();
 });
 
-test("Nach Projekt: zuletzt aktives Projekt oben, egal welcher Status", async () => {
-  const [a1, a2] = STATE.agents as any[], o1 = a1.lastActive, o2 = a2.lastActive, s1 = a1.status;
-  a1.status = "idle"; a1.lastActive = Date.now(); a2.lastActive = Date.now() - 3600_000;
+test("Zuletzt: wer zuletzt geantwortet hat, steht oben", async () => {
+  const [a1, a2] = STATE.agents as any[], o1 = a1.lastActive, o2 = a2.lastActive, s1 = a1.status, s2 = a2.status;
+  a1.status = "idle"; a2.status = "idle"; a1.lastActive = Date.now(); a2.lastActive = Date.now() - 3600_000;
+  const order = (d: any) => [...d.querySelectorAll('#listBody [data-k="l-recent"] .card')].map((c: any) => c.getAttribute("data-card"));
   try {
-    let w = await boot(), d = w.document;
-    (d.querySelector('[data-group="project"]') as any).click();
-    await new Promise(r => setTimeout(r, 20));
-    expect([...d.querySelectorAll("#listBody .proj-h .pname")].map(e => e.textContent)).toEqual(["smarthome", "idlegame"]);
-    w.localStorage.removeItem("herdr:group");
+    let w = await boot();
+    expect(order(w.document)).toEqual(["w1:p1", "w1:p2"]);
     await w.happyDOM.abort(); w.close();
     a1.lastActive = Date.now() - 7200_000;
-    w = await boot(); d = w.document;
-    (d.querySelector('[data-group="project"]') as any).click();
-    await new Promise(r => setTimeout(r, 20));
-    expect([...d.querySelectorAll("#listBody .proj-h .pname")].map(e => e.textContent)).toEqual(["idlegame", "smarthome"]);
-    w.localStorage.removeItem("herdr:group");
+    w = await boot();
+    expect(order(w.document)).toEqual(["w1:p2", "w1:p1"]);
     await w.happyDOM.abort(); w.close();
-  } finally { a1.lastActive = o1; a2.lastActive = o2; a1.status = s1; }
+  } finally { a1.lastActive = o1; a2.lastActive = o2; a1.status = s1; a2.status = s2; }
 });
 
 test("Vom Server als gesehen gemeldeter Agent erscheint als 'bereit', ohne lokale Markierung", async () => {
@@ -150,17 +187,14 @@ test("Vom Server als gesehen gemeldeter Agent erscheint als 'bereit', ohne lokal
   } finally { a.status = old; delete a.seen; }
 });
 
-test("Neu gestarteter Agent ohne Nachrichten steht nach Projekt oben (Startzeit zählt)", async () => {
-  const [a1, a2] = STATE.agents as any[], o1 = a1.lastActive, o2 = a2.lastActive, s2 = a2.since;
-  a1.lastActive = Date.now() - 60_000; a2.lastActive = null; a2.since = Date.now();
+test("Neu gestarteter Agent ohne Nachrichten steht oben (Startzeit zählt)", async () => {
+  const [a1, a2] = STATE.agents as any[], o1 = a1.lastActive, o2 = a2.lastActive, s2 = a2.since, t1 = a1.status, t2 = a2.status;
+  a1.status = "idle"; a2.status = "idle"; a1.lastActive = Date.now() - 60_000; a2.lastActive = null; a2.since = Date.now();
   try {
     const w = await boot(), d = w.document;
-    (d.querySelector('[data-group="project"]') as any).click();
-    await new Promise(r => setTimeout(r, 20));
-    expect([...d.querySelectorAll("#listBody .proj-h .pname")].map(e => e.textContent)).toEqual(["idlegame", "smarthome"]);
-    w.localStorage.removeItem("herdr:group");
+    expect([...d.querySelectorAll('#listBody [data-k="l-recent"] .card')].map(c => c.getAttribute("data-card"))).toEqual(["w1:p2", "w1:p1"]);
     await w.happyDOM.abort(); w.close();
-  } finally { a1.lastActive = o1; a2.lastActive = o2; a2.since = s2; }
+  } finally { a1.lastActive = o1; a2.lastActive = o2; a2.since = s2; a1.status = t1; a2.status = t2; }
 });
 
 test("Freigabe mit Countdown: Uhr läuft lokal herunter, in Karte und Liste", async () => {
@@ -181,7 +215,7 @@ test("Freigabe mit Countdown: Uhr läuft lokal herunter, in Karte und Liste", as
   } finally { a.dialog = old; }
 });
 
-test("Schlafende Agents stehen gestrichelt in der normalen Liste, nach letzter Nachricht sortiert; Tippen weckt und öffnet", async () => {
+test("Schlafende Agents stehen ausgegraut in der normalen Liste, nach letzter Nachricht sortiert; Tippen weckt und öffnet", async () => {
   const w = await boot();
   const d = w.document;
   FakeWS.last!.push({ type: "state", data: { ...STATE, sleeping: [SLEEPER, { ...SLEEPER, sessionId: "s8", title: "Ganz neu", lastActive: Date.now() + 1000 }] } });
@@ -195,11 +229,7 @@ test("Schlafende Agents stehen gestrichelt in der normalen Liste, nach letzter N
   const card = cards[iOld];
   expect(card.classList.contains("sleeping")).toBe(true);
   expect(card.textContent).toContain("Schläft");
-  // Nach Projekt gruppiert: auch dort, in der eigenen Projektgruppe
-  (d.querySelector('[data-group="project"]') as any).click();
-  expect([...d.querySelectorAll("#listBody .proj-h .pname")].map(x => x.textContent)).toContain("alt");
-  expect(d.querySelector('#listBody [data-wake="s9"]')).not.toBeNull();
-  (d.querySelector('[data-group="status"]') as any).click();
+  expect(card.querySelector(".proj")!.textContent).toBe("alt");
   // Statusfilter zeigt nur laufende
   (d.querySelector('[data-filter="working"]') as any).click();
   expect(d.querySelector("[data-wake]")).toBeNull();
@@ -221,7 +251,7 @@ test("Nadel auf der Karte heftet an und ab, ohne den Chat zu öffnen; bei Schlaf
   (d.querySelector('[data-pin-agent="w1:p2"] svg') as any).dispatchEvent(new w.MouseEvent("click", { bubbles: true }));
   // Sofort umgeschaltet (der Testserver liefert danach wieder den alten Zustand)
   expect(d.querySelector('[data-pin-agent="w1:p2"]')!.getAttribute("aria-pressed")).toBe("true");
-  expect(d.querySelector("#listBody .section-h")!.textContent).toContain("Angeheftet");
+  expect(d.querySelector('#counts [data-filter="pinned"]')!.textContent).toBe("1");
   await new Promise(r => setTimeout(r, 50));
   expect(calls.find(c => c.p === "/api/agents/w1:p2/pin")).toEqual({ m: "PUT", p: "/api/agents/w1:p2/pin", body: { pinned: true } });
   expect(w.location.hash).not.toBe("#agent-w1-p2");   // Chat nicht geöffnet
@@ -402,53 +432,5 @@ test("Listenkarten: keine Knöpfe im Knopf, Nadel und Freigabe sind echte Knöpf
   expect((d.activeElement as any).getAttribute("data-pin-agent")).toBe("w1:p2");
   // Die Karte hat sich nicht geändert: sie wird nicht neu gebaut, der Knopf bleibt dasselbe Element
   expect(d.activeElement === pin).toBe(true);
-  await w.happyDOM.abort(); w.close();
-});
-
-test("Festes Feld über der Liste: wartende und arbeitende Agents getrennt, Antippen öffnet den Agent, Karte bekommt die Kante", async () => {
-  const w = await boot(); const d = w.document;
-  const live = d.getElementById("liveBar") as any;
-  const box = (st: string) => live.querySelector(".live-box." + st) as any;
-  const ids = (st: string) => ([...box(st).querySelectorAll(".live-row")] as any[]).map(r => r.dataset.live);
-  expect(live.hidden).toBe(false);
-  // Zwei Felder, oben wer auf dich wartet
-  expect(([...live.querySelectorAll(".live-box")] as any[]).map(b => b.className)).toEqual(["live-box blocked", "live-box working"]);
-  expect(box("blocked").querySelector(".live-h").textContent).toBe("Wartet auf dich1");
-  expect(ids("blocked")).toEqual(["w1:p1"]);
-  expect(box("working").querySelector(".live-n").textContent).toBe("1");
-  expect(ids("working")).toEqual(["w1:p2"]);
-  expect(box("working").querySelector(".live-t").textContent).toBe("Prio 1");
-  expect(box("working").querySelector(".live-p").textContent).toBe("idlegame");
-  // Nur die arbeitende Karte trägt die Kante
-  expect(d.querySelector('.card[data-card="w1:p2"]')!.classList.contains("is-working")).toBe(true);
-  expect(d.querySelector('.card[data-card="w1:p1"]')!.classList.contains("is-working")).toBe(false);
-  // Mit gesetztem Filter steht dasselbe schon in der Liste: das Feld dazu entfällt, das andere bleibt
-  (d.querySelector('#counts [data-filter="working"]') as any).click();
-  await tick(40);
-  expect(box("working")).toBeNull();
-  expect(box("blocked")).not.toBeNull();
-  (d.querySelector('#counts [data-filter="working"]') as any).click();
-  await tick(40);
-  expect(box("working")).not.toBeNull();
-  // Mehr als hineinpasst: der Rest über den Filter, wer am längsten läuft oder wartet, steht oben
-  const many = (st: string, n: number) => Array.from({ length: n }, (_, i) => ({ ...STATE.agents[1], id: "w1:" + st + i, title: st + " " + i, status: st, since: 1000 + i, dialog: st === "blocked" ? STATE.agents[0].dialog : null }));
-  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: [...many("working", 8), ...many("blocked", 5)] } });
-  await tick(60);
-  expect(ids("working").length).toBe(6);
-  expect(box("working").querySelector(".live-n").textContent).toBe("8");
-  expect(box("working").querySelector(".live-more").textContent).toBe("2 weitere Agents arbeiten");
-  expect(box("working").querySelector(".live-t").textContent).toBe("working 0");
-  expect(ids("blocked").length).toBe(4);
-  expect(box("blocked").querySelector(".live-more").textContent).toBe("1 weiterer Agent wartet");
-  expect(box("blocked").querySelector(".live-more").dataset.filter).toBe("blocked");
-  FakeWS.last!.push({ type: "state", data: STATE });
-  await tick(60);
-  (box("blocked").querySelector(".live-row") as any).click();
-  await tick(100);
-  expect(d.querySelector("#p-main .dhead")!.textContent).toContain("Firmware-Update");
-  // Niemand wartet oder arbeitet: kein leeres Feld
-  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: [{ ...STATE.agents[1], status: "idle" }] } });
-  await tick(60);
-  expect(live.hidden).toBe(true);
   await w.happyDOM.abort(); w.close();
 });

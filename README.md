@@ -31,7 +31,7 @@ Coding agents stop whenever they need an approval or an answer. Once you leave t
 
 ## Features
 
-- **Overview:** every agent with its state (waiting, working, done), grouped by status or project.
+- **Overview:** every agent on one line with its state (waiting, working, done): what needs you on top, the rest by time.
 - **Unblock:** approve or deny tool calls, answer multiple-choice and free-text questions, and drive any terminal menu (`/model`, `/mcp`, ...) from the chat.
 - **Chat:** full transcript with tool calls, diffs and plans; send prompts, images and voice messages; slash command autocomplete; prompt queue.
 - **Review:** git changes with inline review comments, commit and push, pull requests with CI status, a file browser and editor, dev server preview.

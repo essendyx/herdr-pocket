@@ -101,7 +101,7 @@ test("Liste: unveränderte Karten bleiben dieselben Elemente, nur die geänderte
     let same = 0;
     for (const [id, el] of before) if (card(id) === el) same++;
     expect(same).toBe(39);
-    expect(card("w1:p7").closest(".list").dataset.k).toBe("l-blocked");
+    expect(card("w1:p7").closest(".list").dataset.k).toBe("l-need");
     expect(card("w1:p7").querySelector(".dot")!.className).toBe("dot blocked");
     // Vorher wurde die ganze Liste ersetzt (rund 800 Knoten), jetzt nur der neue Abschnitt mit der Karte
     expect(r.removed).toBeLessThan(80);
@@ -152,12 +152,12 @@ test("Englisch: geänderte Karte wird übersetzt, unveränderte bleiben stehen",
     const d = w.document;
     await tick(50);
     const p1 = d.querySelector('#listBody [data-card="w1:p1"]');
-    expect(d.querySelector('#listBody [data-k="h-working"]')!.textContent).toContain("Working");
+    expect(d.querySelector('#counts [data-filter="working"]')!.textContent).toContain("working");
     FakeWS.last!.push({ type: "state", data: withStatus("w1:p7", "blocked") });
     await tick(50);
     expect(d.querySelector('#listBody [data-card="w1:p1"]') === p1).toBe(true);
-    expect(d.querySelector('#listBody [data-k="h-blocked"]')!.textContent).toContain("Waiting for you");
-    expect(d.querySelector("#listBody")!.textContent).not.toContain("Wartet auf dich");
+    expect(d.querySelector('#listBody [data-k="h-need"]')!.textContent).toContain("Needs you");
+    expect(d.querySelector("#listBody")!.textContent).not.toContain("Braucht dich");
     await w.happyDOM.abort(); w.close();
   } finally { fake.LANG = "de"; fake.quickFeed = null; }
 }, 60_000);

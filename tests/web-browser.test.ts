@@ -240,7 +240,8 @@ test("Vorschau: Knopf an Karte und im Chat, öffnet den Dev-Server im Rahmen, Sc
   FakeWS.last!.push({ type: "state", data: { ...STATE, previews: [{ port: 5173, host: "127.0.0.1", name: "node", cwd: "/home/alex/src/idlegame" }] } });
   await new Promise(r => setTimeout(r, 20));
   const mark = d.querySelector('[data-card="w1:p2"] .pmark') as any;
-  expect(mark.textContent).toBe("Vorschau :5173");
+  expect(mark.textContent).toBe(":5173");
+  expect(mark.getAttribute("title")).toBe("Dev-Server ansehen");
   expect(d.querySelector('[data-card="w1:p1"] .pmark')).toBeNull();
   mark.click();
   expect(d.querySelector(".pview iframe")!.getAttribute("src")).toBe("/preview/5173/");

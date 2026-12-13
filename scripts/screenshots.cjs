@@ -147,9 +147,9 @@ async function shootPhone(p, b, name, scheme) {
 
   let p = await fresh();
   await shootPhone(p, b, "mobile-agents", "dark");
-  await p.click('[data-group="project"]'); await p.waitForTimeout(200);
+  await p.click('.tabbar [data-tab="projects"]'); await p.waitForTimeout(200);
   await shootPhone(p, b, "mobile-projects", "dark");
-  await p.click('[data-group="status"]');
+  await p.click('.tabbar [data-tab="agents"]'); await p.waitForTimeout(200);
   await p.click('[data-agent="w1:p3"]'); await p.waitForTimeout(600);
   // Ab deiner Nachricht mit Bild: Tabelle und Befehl zum Mitlaufen sind dann im Bild
   await p.evaluate(() => { const u = document.querySelector(".feed .msg-user"); if (u) u.scrollIntoView({ block: "start" }); });
@@ -158,20 +158,20 @@ async function shootPhone(p, b, name, scheme) {
   await p.context().close();
 
   p = await fresh();
-  await p.click('.card[data-agent="w1:p2"]'); await p.waitForTimeout(600);
+  await p.click('.cardhit[data-agent="w1:p2"]', { position: { x: 20, y: 10 } }); await p.waitForTimeout(600);
   await shootPhone(p, b, "mobile-question", "dark");
   await p.context().close();
 
   // Slash-Befehle mit Vorschlägen
   p = await fresh();
-  await p.click('.card[data-agent="w1:p4"]'); await p.waitForTimeout(500);
+  await p.click('.cardhit[data-agent="w1:p4"]', { position: { x: 20, y: 10 } }); await p.waitForTimeout(500);
   await p.fill("#msg", "/co"); await p.dispatchEvent("#msg", "input"); await p.waitForTimeout(400);
   await shootPhone(p, b, "mobile-slash", "dark");
   await p.context().close();
 
   // Menü im Terminal (/usage) als Karte im Chat
   p = await fresh();
-  await p.click('.card[data-agent="w2:p1"]'); await p.waitForTimeout(600);
+  await p.click('.cardhit[data-agent="w2:p1"]', { position: { x: 20, y: 10 } }); await p.waitForTimeout(600);
   await p.evaluate(() => { const f = document.querySelector(".feed"); const c = document.querySelector(".panelcard"); if (c) c.scrollIntoView({ block: "end" }); else if (f) f.scrollTop = f.scrollHeight; });
   await p.waitForTimeout(200);
   await shootPhone(p, b, "mobile-menu", "dark");
@@ -179,13 +179,13 @@ async function shootPhone(p, b, name, scheme) {
 
   for (const scheme of ["dark", "light"]) {
     p = await page(b, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: scheme });
-    await p.click('.card[data-agent="w1:p3"]'); await p.waitForTimeout(600);
+    await p.click('.cardhit[data-agent="w1:p3"]', { position: { x: 20, y: 10 } }); await p.waitForTimeout(600);
     await p.screenshot({ path: path.join(OUT, "desktop-" + scheme + ".png") });
     await p.context().close();
   }
   // Verbrauch einer Sitzung: Tipp auf den Kosten-Chip
   p = await fresh();
-  await p.click('.card[data-agent="w1:p3"]'); await p.waitForTimeout(600);
+  await p.click('.cardhit[data-agent="w1:p3"]', { position: { x: 20, y: 10 } }); await p.waitForTimeout(600);
   await p.click("[data-usage]"); await p.waitForTimeout(300);
   await shootPhone(p, b, "mobile-usage", "dark");
   await p.context().close();
