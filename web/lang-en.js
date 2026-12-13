@@ -1,5 +1,12 @@
 // Englische Fassung der Oberflächentexte (Schlüssel: deutscher Text im Code), siehe i18n.js
 window.I18N_EN = {
+"Namen mit KI neu setzen": "Set name again with AI",
+"Die KI sucht einen Namen …": "The AI is finding a name …",
+"Die KI sucht schon einen Namen …": "The AI is already finding a name …",
+"Umbenannt: {name}": "Renamed: {name}",
+"Umbenennen ging nicht": "Renaming failed",
+"Noch kein Verlauf, aus dem sich ein Name ergibt": "No history yet to derive a name from",
+"Die KI hat keinen Namen geliefert": "The AI did not return a name",
 "Shell schließen?": "Close shell?",
 "Was in der Shell läuft, wird beendet.": "Whatever is running in the shell will be stopped.",
 "Eingabe geleert": "Input cleared",

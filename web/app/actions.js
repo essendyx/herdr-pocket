@@ -11,7 +11,7 @@
   const onState = (...a) => H.onState(...a);
   const refreshState = (...a) => H.refreshState(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
-  H.share({ agentHereAsk, answer, canRename, closeProject, closeShell, commentOn, copyText, dictate, endAgent,
+  H.share({ renameAi, agentHereAsk, answer, canRename, closeProject, closeShell, commentOn, copyText, dictate, endAgent,
     get handoffCmd() { return handoffCmd; }, set handoffCmd(v) { handoffCmd = v; }, handoffSheet,
     get laterFired() { return laterFired; }, set laterFired(v) { laterFired = v; }, laterPick, markVoice, noteDialogs,
     optimizeMsg, get rec() { return rec; }, set rec(v) { rec = v; }, renameAgent, restartAgent, oldAcctHTML, oldAcctAsk, send, sendKey, setCfg, sleepAgent,
@@ -313,6 +313,19 @@
   }
   // Unterhaltung umbenennen ("/rename"), Claude, Codex, Antigravity und opencode (dort erst mit Sitzung).
   // Vorbelegt mit dem Titel ohne Codex-Zusatz " | Ordner" bzw. opencodes Vorsatz "OC | ".
+  // Name mit KI: der Server lässt das Modell des Agents aus dem Verlauf einen kurzen Namen bilden und setzt ihn.
+  // Dauert ein paar Sekunden, darum sofort eine Rückmeldung und kein zweiter Aufruf, solange einer läuft.
+  const naming = new Set();
+  async function renameAi(a) {
+    const cur = byId(a.id) || a;
+    if (cur.status === "working" || cur.status === "blocked") { toast("Geht nur, wenn der Agent nicht arbeitet"); return; }
+    if (naming.has(a.id)) { toast("Die KI sucht schon einen Namen …"); return; }
+    naming.add(a.id);
+    toast("Die KI sucht einen Namen …");
+    try { const r = await API.post("/api/agents/" + enc(a.id) + "/rename-ai", {}); toast(T("Umbenannt: {name}", { name: r.name || "" })); setTimeout(refreshState, 1200); }
+    catch (e) { toast(e.message || "Umbenennen ging nicht"); }
+    finally { naming.delete(a.id); }
+  }
   function canRename(a) { return a.kind === "claude" || a.kind === "codex" || a.kind === "agy" || (a.kind === "opencode" && !!a.sessionId); }
   function renameAgent(a) {
     confirmSheet("Umbenennen", "Der Name steht danach in der Liste und im Fenstertitel. Geht nur, wenn der Agent nicht arbeitet.", [
@@ -320,6 +333,8 @@
         const name = String(v || "").trim(); if (!name) { toast("Name fehlt"); return; }
         try { await API.post("/api/agents/" + enc(a.id) + "/rename", { name }); toast("Umbenannt: " + name); } catch (e) { toast(e.message); }
       } },
+      // Ohne Tippen: die KI liest den Verlauf und vergibt den Namen
+      { l: "Namen mit KI neu setzen", act: () => renameAi(a) },
       { l: "Abbrechen" }], { input: { label: "Neuer Name" } });
     const i = $("#sheetIn"); if (i) { i.maxLength = 80; i.value = a.kind === "opencode" ? String(a.title || "").replace(/^OC \| /, "") : String(a.title || "").split(" | ")[0]; i.select(); }
   }

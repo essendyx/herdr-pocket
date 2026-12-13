@@ -73,6 +73,7 @@ import { listCommands, type Cmd } from "./commands.ts";
 import { loadTabsConfig, parseTabsConfig, sweepTabs, TabSweeper, TabsConfigError } from "./browsertabs.ts";
 import { loadOptPrompts, saveOptPrompts, optPromptsView, OptPromptError } from "./optprompts.ts";
 import { loadStatusPrompt, saveStatusPrompt, agentModelPick, statusUserPrompt, StatusError, DEFAULT_STATUS_PROMPT } from "./statuscheck.ts";
+import { hasNameMaterial, parseAiName, renameAiUser, RENAME_AI_SYSTEM } from "./renameai.ts";
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName } from "./store.ts";
 import { call, DEFAULT_SOCKET } from "./herdr.ts";
 import { browserHealth, subPath, proxyHttp, isUpgrade, protocolsOf, targetUrl, openBridge, type Bridge } from "./browser.ts";
@@ -1738,6 +1739,28 @@ async function route(req: Request, url: URL): Promise<Response> {
       const text = await aiComplete(aiCtx(engine as Provider)!, { system: loadStatusPrompt(STATE_DIR), user, model, claudeModel: model, timeoutMs: 240_000 });
       return json({ text, engine, model: model || "", at: Date.now() });
     } catch (e: any) { return fail(e?.status || 502, e?.message || String(e)); }
+  }
+  // Name mit KI neu setzen: die KI liest den Verlauf und vergibt einen kurzen Namen, der dann wie beim Umbenennen von Hand
+  // über /rename an den Agent geht. Gefragt wird das Modell, mit dem der Agent läuft, sonst die Hintergrund-KI.
+  if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/rename-ai$/))) {
+    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
+    if (!["claude", "codex", "agy", "opencode"].includes(a.kind)) return fail(400, "Umbenennen geht bei diesem Agent nicht");
+    // Vor dem Aufruf der KI prüfen, nicht erst danach: /rename geht nur, wenn der Agent nicht arbeitet
+    if (a.status === "working" || a.status === "blocked") return fail(409, "Geht nur, wenn der Agent nicht arbeitet");
+    const i = await session(a), feed = i?.feed || [];
+    if (!hasNameMaterial(feed)) return fail(409, "Noch kein Verlauf, aus dem sich ein Name ergibt");
+    const own = agentModelPick(a.kind, cfgOf(a.sessionId, i, "model") ?? i?.model ?? null, modelCatalogs());
+    const engine = own && PROVIDERS.includes(own.engine as Provider) ? own.engine : aiEngine(undefined);
+    if (!PROVIDERS.includes(engine as Provider)) return fail(409, engine);
+    const model = own && own.engine === engine ? own.model : (() => { const mo = aiModel(undefined, false, engine); return typeof mo === "string" ? undefined : mo.model; })();
+    let name = "";
+    try { name = parseAiName(await aiComplete(aiCtx(engine as Provider)!, { system: RENAME_AI_SYSTEM, user: renameAiUser({ project: a.project, title: plainTitle(a.title) }, feed), model, claudeModel: model, timeoutMs: 120_000 })); }
+    catch (e: any) { return fail(e?.status || 502, e?.message || String(e)); }
+    if (!name) return fail(502, "Die KI hat keinen Namen geliefert");
+    // Der Agent kann inzwischen wieder arbeiten: rename prüft das selbst und meldet es (ActionError)
+    await actions.rename(a.id, name);
+    setTimeout(scheduleState, 800); setTimeout(scheduleState, 2000);
+    return json({ ok: true, name, engine, model: model || "" });
   }
   if (req.method === "GET" && p === "/api/settings/status-prompt") { const prompt = loadStatusPrompt(STATE_DIR); return json({ prompt, standard: DEFAULT_STATUS_PROMPT, isDefault: prompt === DEFAULT_STATUS_PROMPT }); }
   if (req.method === "PUT" && p === "/api/settings/status-prompt") {

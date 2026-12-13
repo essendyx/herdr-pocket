@@ -258,6 +258,7 @@
       { l: a.pinned ? "Nicht mehr anheften" : "Anheften", act: () => put("pin", { pinned: !a.pinned }, a.pinned ? "Gelöst" : "Angeheftet") },
       { l: a.muted ? "Mitteilungen an" : "Mitteilungen aus", act: () => put("mute", { muted: !a.muted }, a.muted ? "Mitteilungen wieder an" : "Keine Mitteilungen mehr von diesem Agent") },
       H.canRename(a) ? { l: "Umbenennen", act: () => H.renameAgent(a) } : null,
+      H.canRename(a) ? { l: "Namen mit KI neu setzen", act: () => H.renameAi(a) } : null,
       H.canCfg(a) ? { l: H.isClaude(a) || a.kind === "codex" ? "Modus, Modell, Effort" : "Modell, Effort", act: () => H.openCfg(a.id) } : null,
       dir ? { l: "Ordner kopieren", sep: true, act: () => copy(dir) } : null,
       a.branch ? { l: "Branch kopieren", act: () => copy(a.branch) } : null,
