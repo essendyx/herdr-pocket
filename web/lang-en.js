@@ -2409,6 +2409,7 @@ window.I18N_EN = {
 "Neue Anfrage?": "New request?",
 "Neue Anfrage (Verlauf leeren)": "New request (clear history)",
 "Verlauf leeren": "Clear history",
+"Nochmal tippen: Verlauf leeren": "Tap again: clear history",
 "Verlauf leeren und neue Anfrage stellen": "Clear history and start a new request",
 "Der Verlauf von „{name}“ wird geleert, {agent} fängt im selben Ordner neu an. Die bisherige Unterhaltung bleibt gespeichert und lässt sich später fortsetzen.": "The history of “{name}” is cleared, {agent} starts over in the same folder. The previous conversation stays saved and can be resumed later.",
 "Der Agent ist gerade beschäftigt. Erst warten, dann neu anfangen.": "The agent is busy right now. Wait, then start over.",

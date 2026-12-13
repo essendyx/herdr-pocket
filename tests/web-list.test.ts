@@ -435,7 +435,7 @@ test("Listenkarten: keine Knöpfe im Knopf, Nadel und Freigabe sind echte Knöpf
   await w.happyDOM.abort(); w.close();
 });
 
-test("Neue Anfrage: Knopf nur bei untätigen Agents, fragt erst nach, schickt dann newchat und öffnet den Chat", async () => {
+test("Neue Anfrage: Knopf nur bei untätigen Agents, erst das zweite Tippen schickt newchat und öffnet den Chat", async () => {
   const w = await boot();
   const d = w.document;
   // Der eine wartet auf eine Freigabe, der andere arbeitet: kein Knopf
@@ -448,25 +448,42 @@ test("Neue Anfrage: Knopf nur bei untätigen Agents, fragt erst nach, schickt da
   // Liegt beim Überfahren über der Zeit, hat also keinen eigenen Platz in der Zeile
   expect(btns[0].classList.contains("hov")).toBe(true);
   expect(btns[0].parentElement.classList.contains("hasnew")).toBe(true);
-  const sheetBtn = (l: string) => [...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === l) as any;
-  // Abbrechen: nichts geht raus, der Chat bleibt zu
+  const btn = () => d.querySelector('#listBody [data-newchat="w1:p2"]') as any;
+  // Erstes Tippen: nur scharf (rot, Hinweis), keine Rückfrage, nichts geht raus, der Chat bleibt zu
   calls.length = 0;
-  btns[0].click();
+  btn().click();
   await tick();
-  expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Neue Anfrage?");
-  expect(d.querySelector("#sheetHost .hint")!.textContent).toContain("„Prio 1“");
-  expect(d.querySelector("#sheetHost .hint")!.textContent).toContain("Claude fängt im selben Ordner neu an");
-  sheetBtn("Abbrechen").click();
-  await tick(50);
+  expect(d.querySelector("#sheetHost h2")).toBeNull();
+  expect(btn().classList.contains("armed")).toBe(true);
+  expect(d.querySelector("#toast")!.textContent).toContain("Nochmal tippen");
   expect(calls.some(c => c.p.endsWith("/newchat"))).toBe(false);
   expect(w.location.hash).not.toBe("#agent-w1-p2");
-  // Bestätigt: der Server bekommt den Auftrag, der Chat geht auf
-  (d.querySelector('#listBody [data-newchat="w1:p2"]') as any).click();
+  // Bleibt scharf, auch wenn die Liste neu gezeichnet wird
+  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map((a: any) => a.id === "w1:p2" ? { ...a, status: "idle", title: "Prio 1 " } : a), sleeping: [SLEEPER] } });
   await tick();
-  expect(sheetBtn("Verlauf leeren").className).toContain("danger");
-  sheetBtn("Verlauf leeren").click();
+  expect(btn().classList.contains("armed")).toBe(true);
+  // Zweites Tippen: der Server bekommt den Auftrag, der Chat geht auf
+  btn().click();
   await tick(150);
+  expect(d.querySelector("#sheetHost h2")).toBeNull();
   expect(calls.filter(c => c.p === "/api/agents/w1:p2/newchat").map(c => c.m)).toEqual(["POST"]);
   expect(d.querySelector("#p-main .dhead")!.textContent).toContain("Prio 1");
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Neue Anfrage: nach kurzer Zeit ist der Knopf nicht mehr scharf, ein späteres Tippen schickt noch nichts", async () => {
+  const w = await boot();
+  const d = w.document;
+  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map((a: any) => a.id === "w1:p2" ? { ...a, status: "idle" } : a) } });
+  await tick();
+  const btn = () => d.querySelector('#listBody [data-newchat="w1:p2"]') as any;
+  calls.length = 0;
+  btn().click();
+  await tick(2700);
+  expect(btn().classList.contains("armed")).toBe(false);
+  btn().click();
+  await tick(150);
+  expect(calls.some(c => c.p.endsWith("/newchat"))).toBe(false);
+  expect(btn().classList.contains("armed")).toBe(true);
   await w.happyDOM.abort(); w.close();
 });
