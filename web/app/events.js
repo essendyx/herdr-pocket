@@ -429,8 +429,8 @@
     if (t.dataset.sw) {
       const k = t.dataset.sw;
       // detail fehlt bei alten Einstellungen und gilt dann als an
-      if (k === "quiet" || k === "autoTrust") H.settings[k] = !H.settings[k]; else if (k === "detail") H.settings.notify.detail = H.settings.notify.detail !== true; else H.settings.notify[k] = !H.settings.notify[k];
-      t.setAttribute("aria-checked", k === "quiet" || k === "autoTrust" ? H.settings[k] : k === "detail" ? H.settings.notify.detail === true : H.settings.notify[k]);
+      if (k === "brief") { H.settings.brief = H.settings.brief !== true; if (H.settings.brief) loadBrief(); } else if (k === "quiet" || k === "autoTrust") H.settings[k] = !H.settings[k]; else if (k === "detail") H.settings.notify.detail = H.settings.notify.detail !== true; else H.settings.notify[k] = !H.settings.notify[k];
+      t.setAttribute("aria-checked", k === "brief" ? H.settings.brief === true : k === "quiet" || k === "autoTrust" ? H.settings[k] : k === "detail" ? H.settings.notify.detail === true : H.settings.notify[k]);
       API.put("/api/settings", H.settings).catch(err => toast(err.message));
       return;
     }

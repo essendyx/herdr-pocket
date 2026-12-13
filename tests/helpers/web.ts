@@ -173,7 +173,7 @@ function startServer() {
       if (u.pathname === "/api/settings/browser") return J(BSTAT);
       if (u.pathname === "/api/settings/browser/mcp") return J({ mcp: { ...BSTAT.mcp, version: body.version, cdp: body.cdp } });
       if (u.pathname === "/api/settings/browser/restart") return J({ ok: true });
-      if (u.pathname === "/api/settings") return J(req.method === "PUT" ? { ...body, name: String(body.name || "").trim() || "herdr" } : { notify: { blocked: true, done: true, working: false }, quiet: true, name: "Werkbank" });
+      if (u.pathname === "/api/settings") return J(req.method === "PUT" ? { ...body, name: String(body.name || "").trim() || "herdr" } : { notify: { blocked: true, done: true, working: false }, quiet: true, name: "Werkbank", ...(fake.BRIEF === undefined ? {} : { brief: fake.BRIEF }) });
       if (u.pathname.endsWith("/dropped")) return J(body && body.send ? { ok: true } : { ok: true, text: "Hallo nochmal" });
       if (u.pathname.endsWith("/feed") && fake.withWelcome) return J({ feed: [], screen: " ▐▛███▛█   Claude Code v2.1.330\n reflect · roher Text", dialog: null, pending: [] });
       if (u.pathname.endsWith("/feed") && fake.withDrop) return J({ feed: [{ t: "user", v: "Vorher" }], screen: null, dialog: null, pending: [],
@@ -354,6 +354,8 @@ export async function until<T>(fn: () => T, ms = 3000): Promise<NonNullable<T>> 
   }
 }
 fake.LANG = "de";
+// Zusammenfassung über der Liste: ohne Angabe fehlt das Feld (wie bei alten Einstellungen), true schaltet sie an
+fake.BRIEF = undefined;
 // Hintergrund-KI für einzelne Tests (null: Antwort wie bisher)
 fake.AI_SET = null;
 fake.noProjects = false;

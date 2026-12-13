@@ -114,12 +114,13 @@
   // Zusammenfassung oben in der Liste: was seit dem letzten "Gelesen" passiert ist, auf Wunsch von Haiku in zwei Sätzen
   let brief = null, briefBusy = false, briefT = 0;
   async function loadBrief() {
+    if (H.settings.brief !== true) return;
     try { brief = await API.get("/api/brief"); } catch (_) { return; }
     if (isListTab(state.tab)) renderList();
   }
   const plain = s => String(s || "").replace(/```[\s\S]*?```/g, " ").replace(/[*#`>|]/g, "").replace(/\s+/g, " ").trim();
   function briefHTML() {
-    if (!brief || !brief.items || !brief.items.length || state.filter || state.q) return "";
+    if (H.settings.brief !== true || !brief || !brief.items || !brief.items.length || state.filter || state.q) return "";
     const it = brief.items, open = store.get("briefOpen", true);
     const sum = f => it.reduce((n, x) => n + f(x), 0);
     const commits = sum(x => x.commits.length), files = sum(x => x.files.length), cost = sum(x => x.cost);

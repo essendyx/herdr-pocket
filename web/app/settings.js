@@ -59,6 +59,7 @@
           '<div class="row col"><div class="lbl">Datumsformat<small>Gilt für dieses Gerät</small></div><div class="chips">' +
           [["", "Automatisch"], ["dmy.", "31.12.2026"], ["dmy/", "31/12/2026"], ["mdy/", "12/31/2026"], ["ymd-", "2026-12-31"]].map(([v, l]) => '<button type="button" data-datefmt="' + v + '" aria-pressed="' + (I18N.datefmt === v) + '">' + l + '</button>').join("") + '</div></div>' +
           '<div class="row"><div class="field" style="flex:1;margin:0"><label for="sName">Name der App</label><input id="sName" maxlength="30" autocomplete="off" value="' + esc(H.settings.name || "herdr") + '"><small>Oben links, im Titel des Tabs und in Push-Nachrichten, auf allen Geräten</small></div><button type="button" class="btn" data-name-save>Speichern</button></div></div>') +
+        sblock("Liste", '<div class="group" id="briefGroup">' + briefSetHTML() + '</div>') +
         sblock("Dieses Gerät", '<div class="group">' +
           '<div class="row"><div class="lbl">Darstellung<small>Hell oder dunkel, gilt für dieses Gerät</small></div><div class="chips">' +
           [["auto", "Automatisch"], ["light", "Hell"], ["dark", "Dunkel"]].map(([v, l]) => '<button type="button" data-theme-set="' + v + '" aria-pressed="' + (THEME.value === v) + '">' + l + '</button>').join("") + '</div></div></div>'),
@@ -306,6 +307,8 @@
     return false;
   }
   // Claude Code fragt in einem neuen Ordner „Diesem Ordner vertrauen?“; auf Wunsch beantwortet der Server das selbst
+  // Für alle Geräte, ohne Angabe aus
+  const briefSetHTML = () => sw("brief", "Zusammenfassung über der Liste", "Zeigt oben in der Liste, was seit dem letzten „Gelesen“ passiert ist. Gilt auf allen Geräten.", H.settings.brief === true);
   const trustSetHTML = () => sw("autoTrust", "Ordner-Vertrauen selbst bestätigen", "Beantwortet die Frage von Claude Code „Diesem Ordner vertrauen?“ automatisch. Aus ist sicherer: die Frage schützt vor Hooks und MCP-Servern aus fremden Repos.", !!H.settings.autoTrust);
   const SLEEP_OPTS = [[0, "Nie"], [2, "2 Std"], [6, "6 Std"], [12, "12 Std"], [24, "1 Tag"], [48, "2 Tage"]];
   function sleepSetHTML() {
@@ -1229,5 +1232,5 @@
     cfgOnly(a, only);
   }
   // Für die anderen Teile: Konstanten
-  Object.assign(H, { AI_NAME, applyUpd, canCfg, integ, KIND_CHIP, trustSetHTML });
+  Object.assign(H, { AI_NAME, applyUpd, briefSetHTML, canCfg, integ, KIND_CHIP, trustSetHTML });
 })();
