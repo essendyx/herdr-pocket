@@ -67,6 +67,11 @@ function scan(base: string, prefix: string): Cmd[] {
   return out;
 }
 
+// Neue Unterhaltung im selben Fenster: jede Agent-Art hat dafür ihren eigenen Befehl (alle stehen in den Listen oben).
+// Die alte Unterhaltung bleibt gespeichert und lässt sich fortsetzen (/resume, bei opencode /sessions).
+const NEW_CHAT: Record<string, string> = { claude: "/clear", codex: "/new", agy: "/clear", opencode: "/new" };
+export const newChatCmd = (kind: string): string | null => NEW_CHAT[kind] ?? null;
+
 export function listCommands(home: string, cwd: string, kind = "claude"): Cmd[] {
   if (kind === "codex") return CODEX;
   if (kind === "opencode") return OPENCODE;

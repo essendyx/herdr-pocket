@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
-import { listCommands } from "../server/commands.ts";
+import { listCommands, newChatCmd } from "../server/commands.ts";
 
 function setup() {
   const home = mkdtempSync(join(tmpdir(), "cmds-"));
@@ -51,4 +51,17 @@ test("Codex und opencode bekommen eigene Befehle, keine Claude-Befehle", () => {
   expect(cx).toContain("review"); expect(cx).not.toContain("rewind");
   const oc = listCommands("/nirgends", "", "opencode").map(c => c.name);
   expect(oc).toContain("undo"); expect(oc).not.toContain("cost");
+});
+
+test("Neue Unterhaltung: jede Agent-Art hat ihren Befehl, und er steht in ihrer Befehlsliste", () => {
+  expect(newChatCmd("claude")).toBe("/clear");
+  expect(newChatCmd("codex")).toBe("/new");
+  expect(newChatCmd("agy")).toBe("/clear");
+  expect(newChatCmd("opencode")).toBe("/new");
+  for (const kind of ["claude", "codex", "agy", "opencode"]) {
+    const names = listCommands("/nirgends", "", kind).map(c => "/" + c.name);
+    expect(names).toContain(newChatCmd(kind)!);
+  }
+  // Unbekannte Art: kein Befehl, der Server lehnt ab statt zu raten
+  expect(newChatCmd("irgendwas")).toBeNull();
 });

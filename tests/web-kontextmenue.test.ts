@@ -83,8 +83,9 @@ test("Karte in der Liste: Rechtsklick bietet die Aktionen des Agents, Anheften g
   const l = labels(d);
   expect(l[0]).toBe("Öffnen");
   for (const x of ["Stoppen", "Anheften", "Mitteilungen aus", "Ordner kopieren", "Sitzungs-ID kopieren", "Agent beenden"]) expect(l).toContain(x);
-  // Arbeitet gerade: schlafen legen gibt es nicht
+  // Arbeitet gerade: schlafen legen und neue Anfrage gibt es nicht
   expect(l).not.toContain("Schlafen legen");
+  expect(l).not.toContain("Neue Anfrage (Verlauf leeren)");
   expect(pick(d, "Agent beenden").className).toBe("danger");
   calls.length = 0;
   pick(d, "Anheften").click();
@@ -227,5 +228,26 @@ test("Namen mit KI neu setzen: Eintrag im Kontextmenü und im Umbenennen-Dialog,
   ([...d.querySelectorAll("#sheetHost button")] as any[]).find(b => b.textContent === "Namen mit KI neu setzen").click();
   await until(() => calls.find(c => c.p === "/api/agents/w1:p2/rename-ai"));
   expect(d.querySelector("#sheetHost .sheet")).toBeNull();
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Karte in der Liste: untätiger Agent bietet im Menü die neue Anfrage, mit Rückfrage vor dem Senden", async () => {
+  const w = await boot(); const d = w.document;
+  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map((a: any) => a.id === "w1:p2" ? { ...a, kind: "codex", status: "idle" } : a) } });
+  await until(() => d.querySelector('.card[data-card="w1:p2"] [data-newchat]'));
+  rightClick(w, d.querySelector('.card[data-card="w1:p2"]'));
+  expect(labels(d)).toContain("Neue Anfrage (Verlauf leeren)");
+  calls.length = 0;
+  pick(d, "Neue Anfrage (Verlauf leeren)").click();
+  await until(() => d.querySelector("#sheetHost h2"));
+  expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Neue Anfrage?");
+  // Nennt den Agent, der hier läuft, nicht fest Claude
+  expect(d.querySelector("#sheetHost .hint")!.textContent).toContain("Codex fängt im selben Ordner neu an");
+  expect(calls.some(c => c.p.endsWith("/newchat"))).toBe(false);
+  ([...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Verlauf leeren") as any).click();
+  await until(() => calls.find(c => c.p === "/api/agents/w1:p2/newchat"));
+  // Der wartende Agent bietet es nicht
+  rightClick(w, d.querySelector('.card[data-card="w1:p1"]'));
+  expect(labels(d)).not.toContain("Neue Anfrage (Verlauf leeren)");
   await w.happyDOM.abort(); w.close();
 });

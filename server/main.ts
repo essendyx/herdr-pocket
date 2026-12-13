@@ -69,7 +69,7 @@ import { claudeIdent, codexIdent, trackSince, staleAgents, sessionOwner, type Si
 import { parseAuth, parsePanel, parseSpinner, parseWelcome, codexWaitPanel, type Welcome, type Dialog } from "./prompt.ts";
 import { UnknownScreens, agentVersion, codexVersion } from "./unknownscreen.ts";
 import { runSelftest, selftestMessage, screenSaver, type SelftestResult } from "./codexselftest.ts";
-import { listCommands, type Cmd } from "./commands.ts";
+import { listCommands, newChatCmd, type Cmd } from "./commands.ts";
 import { loadTabsConfig, parseTabsConfig, sweepTabs, TabSweeper, TabsConfigError } from "./browsertabs.ts";
 import { loadOptPrompts, saveOptPrompts, optPromptsView, OptPromptError } from "./optprompts.ts";
 import { loadStatusPrompt, saveStatusPrompt, agentModelPick, statusUserPrompt, StatusError, DEFAULT_STATUS_PROMPT } from "./statuscheck.ts";
@@ -1391,6 +1391,16 @@ async function route(req: Request, url: URL): Promise<Response> {
     await actions.sendPrompt(a.id, text);
     if (b.runline) { markRunSent(a, text); broadcast({ type: "feed", pane: a.id }); }
     return json({ ok: true });
+  }
+  // Neue Anfrage: Verlauf leeren und im selben Fenster neu anfangen, mit dem Befehl der jeweiligen Agent-Art.
+  // Nur wenn der Agent nichts tut: mitten in der Arbeit oder vor einer Freigabe ginge der Befehl als Nachricht unter.
+  if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/newchat$/))) {
+    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
+    const cmd = newChatCmd(a.kind); if (!cmd) return fail(400, "Bei diesem Agent kennt die App keinen Befehl für eine neue Unterhaltung");
+    if (a.status === "working" || a.status === "blocked") return fail(409, "Der Agent ist gerade beschäftigt. Erst warten, dann neu anfangen.");
+    await actions.sendPrompt(a.id, cmd);
+    broadcast({ type: "feed", pane: a.id }); scheduleState();
+    return json({ ok: true, cmd });
   }
   // Ab hier neu: bis vor eine eigene Nachricht zurückspulen (back: 1 = letzte eigene Nachricht), code: auch den Code
   if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/rewind$/))) {
