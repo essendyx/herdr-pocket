@@ -16,6 +16,7 @@
   const whenShort = (...a) => H.whenShort(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ autoBlockHTML, changesHTML, delImgToken, diffBody, feedParts, fmtDur, showImage });
+  const COPY_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></svg>';
   // Bildpfade in eigenen Nachrichten wie in der Konsole als [Bild N] zeigen
   const IMG_PATH = /(?:Bild:\s*)?(\/[^\s"'<>]+\.(?:png|jpe?g|gif|webp|heic|heif))\b/gi;
   // Angehängte Dateien liegen in <uploads>/<Zeitstempel>/<Name>: als Dateiname zeigen, Antippen lädt sie herunter
@@ -73,8 +74,10 @@
     if (d.toDateString() !== now.toDateString()) { o.day = "2-digit"; o.month = "2-digit"; if (d.getFullYear() !== now.getFullYear()) o.year = "numeric"; }
     return '<time class="msgtime" datetime="' + d.toISOString() + '" data-noi18n>' + esc(I18N.dt(d, o)) + '</time>';
   }
+  // Text eigener Nachrichten zum Kopieren und Wiederverwenden (ctxmenu.js), wie quoteTexts bei den Antworten
+  function userKey(v) { const k = hashStr(String(v)); delete H.userTexts[k]; H.userTexts[k] = String(v); cap(H.userTexts, 600); return k; }
   function itemHTML(x, speakable) {
-    if (x.t === "user") return '<div class="msg-user">' + imgHTML(x.v) + msgTime(x.at) + '</div>';
+    if (x.t === "user") return '<div class="msg-user" data-uk="' + userKey(x.v) + '">' + imgHTML(x.v) + msgTime(x.at) + '</div>';
     if (x.t === "bash") {
       const tm = x.at ? new Date(x.at).toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) : "";
       const out = [x.out || "", x.err || ""].filter(Boolean).join("\n"), n = out ? out.split("\n").length : 0;
@@ -87,7 +90,8 @@
     if (x.t === "text") {
       // Zitieren an jeder Antwort, Vorlesen an der letzten einer Runde
       const k = hashStr(x.v); delete H.quoteTexts[k]; H.quoteTexts[k] = x.v; cap(H.quoteTexts, 600);
-      let btns = '<button type="button" class="speakbtn quotebtn" data-quote="' + k + '" title="Zitieren und antworten (markierter Teil oder ganze Antwort)" aria-label="Zitieren" data-i18n>' + H.QUOTE_SVG + '</button>';
+      let btns = '<button type="button" class="speakbtn quotebtn" data-copymsg="' + k + '" title="Antwort kopieren" aria-label="Antwort kopieren" data-i18n>' + COPY_SVG + '</button>' +
+        '<button type="button" class="speakbtn quotebtn" data-quote="' + k + '" title="Zitieren und antworten (markierter Teil oder ganze Antwort)" aria-label="Zitieren" data-i18n>' + H.QUOTE_SVG + '</button>';
       if (speakable && H.SPEAK) {
         delete H.speakTexts[k]; H.speakTexts[k] = x.v; cap(H.speakTexts, 600);
         btns = '<button type="button" class="speakbtn' + (H.speaking === k ? " on" : "") + '" data-speak="' + k + '" title="' + (H.speaking === k ? "Vorlesen stoppen" : "Vorlesen") + '" aria-label="Vorlesen" data-i18n>' + H.SPEAK_SVG + '</button>' + btns;
@@ -331,7 +335,7 @@
       else { const q = quickQuestion(lastIt.v); if (q) h.push(quickHTML(yesNo(q))); }
     }
     // Während der Arbeit geschickt: Claude Code hat sie eingereiht und nimmt sie nach dem laufenden Schritt auf
-    (F.pending || []).forEach(v => { h.push('<div class="msg-user pending">' + imgHTML(v) + '<small data-i18n>' + esc(T("wartet, {agent} liest sie nach dem laufenden Schritt", { agent: kindName(a) })) + '</small></div>'); });
+    (F.pending || []).forEach(v => { h.push('<div class="msg-user pending" data-uk="' + userKey(v) + '">' + imgHTML(v) + '<small data-i18n>' + esc(T("wartet, {agent} liest sie nach dem laufenden Schritt", { agent: kindName(a) })) + '</small></div>'); });
     if (a.status === "blocked" && a.dialog) h.push(dialogHTML(a.dialog, a));
     if (F.auth) h.push(authHTML(F.auth));
     if (F.panel) h.push(panelHTML(F.panel));

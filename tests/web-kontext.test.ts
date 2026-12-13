@@ -4,6 +4,8 @@ import { boot, calls, fake, FakeWS, STATE, until, useWebServer } from "./helpers
 
 useWebServer();
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+const menuText = (d: any) => (d.querySelector("#ctxHost .ctxmenu") || { textContent: "" }).textContent as string;
+const menuItem = (d: any, label: string) => [...d.querySelectorAll("#ctxHost [data-cm]")].find((x: any) => x.textContent === label) as any;
 const withAgent = (id: string, patch: any) => ({ ...STATE, agents: STATE.agents.map(a => a.id === id ? { ...a, ...patch } : a) });
 
 test("Kontext: Ring nur mit Fenstergröße, ab 80 % gelb, ab 90 % rot mit Knopf, der /compact ins Eingabefeld legt", async () => {
@@ -64,6 +66,9 @@ test("Ab hier neu: langer Druck auf eigene Nachricht, Bestätigung, Nachricht la
     expect(msgs.length).toBe(2);
     msgs[0].dispatchEvent(new w.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     await sleep(30);
+    // Rechtsklick öffnet das Kontextmenü, "Ab hier neu" ist ein Eintrag darin
+    menuItem(d, "Ab hier neu").click();
+    await sleep(30);
     const sheet = d.querySelector("#sheetHost")!;
     expect(sheet.textContent).toContain("Ab hier neu");
     expect(sheet.textContent).toContain("Dateien bleiben");
@@ -89,16 +94,18 @@ test("Ab hier neu: nicht bei anderen Agents und nicht vor einer Kompaktierung", 
     const msgs = d.querySelectorAll("#feedScroll .msg-user");
     msgs[0].dispatchEvent(new w.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     await sleep(30);
-    expect(d.querySelector("#sheetHost")!.textContent).not.toContain("Ab hier neu");
+    // Kopieren geht bei jeder eigenen Nachricht, zurückspulen nur nach der Kompaktierung
+    expect(menuText(d)).toContain("Nachricht kopieren");
+    expect(menuText(d)).not.toContain("Ab hier neu");
     msgs[1].dispatchEvent(new w.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     await sleep(30);
-    expect(d.querySelector("#sheetHost")!.textContent).toContain("Ab hier neu");
-    d.querySelector("#sheetHost")!.innerHTML = "";
+    expect(menuText(d)).toContain("Ab hier neu");
     FakeWS.last!.push({ type: "state", data: withAgent("w1:p2", { status: "idle", kind: "opencode" }) });
     await sleep(60);
     d.querySelectorAll("#feedScroll .msg-user")[1].dispatchEvent(new w.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
     await sleep(30);
-    expect(d.querySelector("#sheetHost")!.textContent).not.toContain("Ab hier neu");
+    expect(menuText(d)).toContain("Nachricht kopieren");
+    expect(menuText(d)).not.toContain("Ab hier neu");
     await w.happyDOM.abort(); w.close();
   } finally { fake.quickFeed = null; }
 });

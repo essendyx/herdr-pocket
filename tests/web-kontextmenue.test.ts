@@ -1,0 +1,201 @@
+// Web-Oberfläche: eigenes Kontextmenü (Rechtsklick am Rechner, langer Druck am Handy) und Kopieren-Knopf an Antworten
+import { test, expect } from "bun:test";
+import { boot, calls, fake, key, STATE, until, useWebServer } from "./helpers/web.ts";
+
+useWebServer();
+const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+const items = (d: any) => [...d.querySelectorAll("#ctxHost [data-cm]")] as any[];
+const labels = (d: any) => items(d).map(b => b.textContent);
+const pick = (d: any, label: string) => items(d).find(b => b.textContent === label);
+const rightClick = (w: any, el: any, o: any = {}) => {
+  const ev = new w.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 100, clientY: 100, ...o });
+  el.dispatchEvent(ev);
+  return ev;
+};
+const withClipboard = (box: { v: string }) => (win: any) => {
+  Object.defineProperty(win.navigator, "clipboard", { configurable: true, value: { writeText: async (v: string) => { box.v = v; } } });
+};
+const FEED = [{ t: "user", v: "Bau das Menü" }, { t: "text", v: "Erledigt, **fertig**.\n\n```\nbun test\n```" }, { t: "bash", cmd: "git status", out: "sauber", at: 1 }];
+
+test("Antwort: Kopieren-Knopf und Rechtsklick kopieren den Text der Antwort, Code einzeln", async () => {
+  fake.quickFeed = FEED;
+  const box = { v: "" };
+  try {
+    const w = await boot(withClipboard(box)); const d = w.document;
+    (d.querySelector('[data-agent="w1:p2"]') as any).click();
+    await until(() => d.querySelector("#feedScroll .msg-text[data-qk]"));
+    const msg = d.querySelector("#feedScroll .msg-text[data-qk]") as any;
+    // Sichtbarer Knopf an der Antwort
+    (msg.querySelector("[data-copymsg]") as any).click();
+    await sleep(20);
+    expect(box.v).toBe(FEED[1].v);
+    expect(d.getElementById("toast")!.textContent).toBe("Antwort kopiert");
+    // Rechtsklick auf die Antwort
+    box.v = "";
+    const ev = rightClick(w, msg.querySelector("strong"));
+    expect(ev.defaultPrevented).toBe(true);
+    expect(labels(d)).toEqual(["Antwort kopieren", "Zitieren und antworten"]);
+    pick(d, "Antwort kopieren").click();
+    await sleep(20);
+    expect(box.v).toBe(FEED[1].v);
+    expect(d.querySelector("#ctxHost .ctxmenu")).toBeNull();
+    // Im Codeblock zuerst der Code, darunter die Antwort
+    rightClick(w, msg.querySelector(".codewrap code"));
+    expect(labels(d).slice(0, 2)).toEqual(["Code kopieren", "Antwort kopieren"]);
+    expect(d.querySelectorAll("#ctxHost .ctxsep").length).toBe(1);
+    pick(d, "Code kopieren").click();
+    await sleep(20);
+    expect(box.v).toBe("bun test");
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.quickFeed = null; }
+});
+
+test("Eigene Nachricht und Befehl: kopieren und wieder ins Eingabefeld", async () => {
+  fake.quickFeed = FEED;
+  const box = { v: "" };
+  try {
+    const w = await boot(withClipboard(box)); const d = w.document;
+    (d.querySelector('[data-agent="w1:p2"]') as any).click();
+    await until(() => d.querySelector("#feedScroll .msg-user"));
+    const mine = d.querySelector("#feedScroll .msg-user") as any;
+    rightClick(w, mine);
+    expect(labels(d).slice(0, 2)).toEqual(["Nachricht kopieren", "Wieder ins Eingabefeld"]);
+    pick(d, "Nachricht kopieren").click();
+    await sleep(20);
+    expect(box.v).toBe("Bau das Menü");
+    rightClick(w, mine);
+    pick(d, "Wieder ins Eingabefeld").click();
+    expect((d.getElementById("msg") as any).value).toBe("Bau das Menü");
+    rightClick(w, d.querySelector("#feedScroll .msg-bash .bash-cmd"));
+    expect(labels(d)).toEqual(["Befehl kopieren", "Ausgabe kopieren", "Befehl ins Eingabefeld"]);
+    pick(d, "Ausgabe kopieren").click();
+    await sleep(20);
+    expect(box.v).toBe("sauber");
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.quickFeed = null; }
+});
+
+test("Karte in der Liste: Rechtsklick bietet die Aktionen des Agents, Anheften geht an den Server", async () => {
+  const box = { v: "" };
+  const w = await boot(withClipboard(box)); const d = w.document;
+  const card = d.querySelector('.card[data-card="w1:p2"]') as any;
+  rightClick(w, card.querySelector(".title"));
+  const l = labels(d);
+  expect(l[0]).toBe("Öffnen");
+  for (const x of ["Stoppen", "Anheften", "Mitteilungen aus", "Ordner kopieren", "Sitzungs-ID kopieren", "Agent beenden"]) expect(l).toContain(x);
+  // Arbeitet gerade: schlafen legen gibt es nicht
+  expect(l).not.toContain("Schlafen legen");
+  expect(pick(d, "Agent beenden").className).toBe("danger");
+  calls.length = 0;
+  pick(d, "Anheften").click();
+  await until(() => calls.find(c => c.p === "/api/agents/w1:p2/pin"));
+  expect(calls.find(c => c.p === "/api/agents/w1:p2/pin")!.body).toEqual({ pinned: true });
+  rightClick(w, card);
+  pick(d, "Ordner kopieren").click();
+  await sleep(20);
+  expect(box.v).toBe("/home/alex/src/idlegame");
+  // Projekt und Shell (Shells stehen im Projekt)
+  (d.querySelector('#listSeg [data-tab="projects"]') as any).click();
+  const space = await until(() => d.querySelector('.space[data-project="/home/alex/src/ideen"]')) as any;
+  rightClick(w, space);
+  expect(labels(d)).toContain("Ordner kopieren");
+  pick(d, "Öffnen").click();
+  const shell = await until(() => d.querySelector(".shell"));
+  rightClick(w, shell);
+  expect(labels(d)).toEqual(["Öffnen", "Agent hier starten", "Ordner kopieren", "Shell schließen"]);
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Bedienung: Pfeiltasten und Escape, Klick daneben schließt, Eingabefelder behalten das Menü des Browsers", async () => {
+  const w = await boot(); const d = w.document;
+  const card = d.querySelector('.card[data-card="w1:p2"]') as any;
+  rightClick(w, card);
+  const menu = d.querySelector("#ctxHost .ctxmenu") as any;
+  expect(menu.getAttribute("role")).toBe("menu");
+  key(w, menu, "ArrowDown");
+  expect(d.activeElement).toBe(items(d)[0]);
+  key(w, d.activeElement, "ArrowUp");
+  expect(d.activeElement).toBe(items(d)[items(d).length - 1]);
+  key(w, d.activeElement, "Escape");
+  expect(d.querySelector("#ctxHost .ctxmenu")).toBeNull();
+  // Klick daneben
+  rightClick(w, card);
+  expect(d.querySelector("#ctxHost .ctxmenu")).not.toBeNull();
+  d.body.dispatchEvent(new w.Event("pointerdown", { bubbles: true }));
+  expect(d.querySelector("#ctxHost .ctxmenu")).toBeNull();
+  // Suchfeld: Einfügen und Rechtschreibung kommen vom Browser
+  const ev = rightClick(w, d.querySelector(".search input"));
+  expect(ev.defaultPrevented).toBe(false);
+  expect(d.querySelector("#ctxHost .ctxmenu")).toBeNull();
+  // Umschalt+Rechtsklick lässt das Menü des Browsers durch
+  expect(rightClick(w, card, { shiftKey: true, button: 2 }).defaultPrevented).toBe(false);
+  // Freie Fläche: das Allgemeine
+  rightClick(w, d.getElementById("listScroll"));
+  expect(labels(d)).toEqual(["Neuer Agent", "Einstellungen", "Neu laden"]);
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Handy: langer Druck auf eine Karte öffnet das Menü als Sheet und löst keinen Klick aus, Wischen bricht ab", async () => {
+  const w = await boot(); const d = w.document;
+  const hit = d.querySelector('.card[data-card="w1:p2"] .cardhit') as any;
+  const pe = (type: string, o: any = {}) => new (w as any).PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "touch", pointerId: 1, clientX: 50, clientY: 50, ...o });
+  // Wischen: kein Menü
+  hit.dispatchEvent(pe("pointerdown"));
+  hit.dispatchEvent(pe("pointermove", { clientY: 90 }));
+  await sleep(620);
+  expect(d.querySelector("#sheetHost .sheet")).toBeNull();
+  hit.dispatchEvent(pe("pointerup"));
+  // Halten: Sheet mit denselben Aktionen
+  hit.dispatchEvent(pe("pointerdown"));
+  await sleep(620);
+  const sheet = d.querySelector("#sheetHost .sheet") as any;
+  expect(sheet.querySelector("h2").textContent).toBe("Agent");
+  expect(sheet.textContent).toContain("Anheften");
+  expect(d.querySelector("#ctxHost .ctxmenu")).toBeNull();
+  hit.dispatchEvent(pe("pointerup"));
+  hit.click();
+  await sleep(30);
+  // Der Klick nach dem Loslassen öffnet den Agent nicht und schließt das Sheet nicht
+  expect(d.querySelector("#sheetHost .sheet")).not.toBeNull();
+  expect(d.getElementById("msg")).toBeNull();
+  // Antworten bleiben markierbar: dort kein Menü per langem Druck
+  d.querySelector("#sheetHost")!.innerHTML = "";
+  await sleep(450);
+  hit.click();
+  await until(() => d.querySelector("#feedScroll"));
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Eingabefeld leeren mit Rückgängig, Knopf „Zum Neuesten“ zunächst verborgen", async () => {
+  const w = await boot(); const d = w.document;
+  (d.querySelector('[data-agent="w1:p2"]') as any).click();
+  await until(() => d.getElementById("msg"));
+  const ta = d.getElementById("msg") as any;
+  expect((d.querySelector("[data-tobottom]") as any).hidden).toBe(true);
+  ta.value = "Langer Entwurf";
+  ta.dispatchEvent(new w.Event("input", { bubbles: true }));
+  await sleep(20);
+  (d.querySelector("[data-clear-msg]") as any).click();
+  expect(ta.value).toBe("");
+  expect((d.getElementById("undo") as any).hidden).toBe(false);
+  expect(d.getElementById("undoText")!.textContent).toBe("Eingabe geleert");
+  (d.getElementById("undoBtn") as any).click();
+  await sleep(20);
+  expect((d.getElementById("msg") as any).value).toBe("Langer Entwurf");
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Shell schließen fragt erst nach", async () => {
+  const w = await boot(); const d = w.document;
+  (d.querySelector('#listSeg [data-tab="projects"]') as any).click();
+  ((await until(() => d.querySelector('.space[data-project="/home/alex/src/ideen"]'))) as any).click();
+  const btn = (await until(() => d.querySelector("[data-close-shell]"))) as any;
+  calls.length = 0;
+  btn.click();
+  await sleep(30);
+  expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Shell schließen?");
+  expect(calls.some(c => c.m === "DELETE")).toBe(false);
+  ([...d.querySelectorAll("#sheetHost button")] as any[]).find(b => b.textContent === "Shell schließen").click();
+  await until(() => calls.find(c => c.m === "DELETE" && c.p === "/api/panes/w1:p5"));
+  await w.happyDOM.abort(); w.close();
+});
