@@ -780,6 +780,10 @@ input, textarea, select { font-size: 16px !important; }
 .app[data-tab="browser"] #p-list, .app[data-tab="browser"] #p-main, .app[data-tab="browser"] #p-side, .app[data-tab="browser"] .fab { display: none; }
 .bhead { display: flex; align-items: center; gap: 10px; padding-block: 8px; border-bottom: 1px solid var(--line); background: var(--bg); min-width: 0; }
 .bhead .brand { flex: none; }
+/* Hinweis im Tab Browser: Ansicht antwortet nicht oder nimmt keine Live-Verbindung an */
+.bwarn { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding-block: 8px; background: var(--blocked-soft); color: var(--fg); font-size: 13.5px; border-bottom: 1px solid var(--line); }
+.bwarn span { flex: 1; min-width: 12em; }
+.bwarn .btn { flex: none; padding: 6px 12px; }
 .bwhos { display: flex; align-items: center; gap: 6px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .bwho { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; white-space: nowrap; min-width: 0; border-radius: 6px; padding: 4px 10px; background: var(--working-soft); color: var(--fg); }
 .bwho .dot { margin: 0; flex: none; }

@@ -2406,5 +2406,10 @@ window.I18N_EN = {
 "Der Verlauf von „{name}“ wird geleert, {agent} fängt im selben Ordner neu an. Die bisherige Unterhaltung bleibt gespeichert und lässt sich später fortsetzen.": "The history of “{name}” is cleared, {agent} starts over in the same folder. The previous conversation stays saved and can be resumed later.",
 "Der Agent ist gerade beschäftigt. Erst warten, dann neu anfangen.": "The agent is busy right now. Wait, then start over.",
 "Bei diesem Agent kennt die App keinen Befehl für eine neue Unterhaltung": "The app knows no command for a new conversation with this agent",
-"Zuletzt": "Recent"
+"Zuletzt": "Recent",
+"Der Browser nimmt die Live-Verbindung nicht an, das Bild bleibt deshalb aus.": "The browser does not accept the live connection, so the picture stays off.",
+"Der Browser antwortet nicht.": "The browser does not respond.",
+"Browser neu starten": "Restart browser",
+"Browser läuft wieder": "Browser is running again",
+"Der Neustart hat nicht geholfen. Einstellungen > Browser zeigt den Zustand": "The restart did not help. Settings > Browser shows the state"
 };
