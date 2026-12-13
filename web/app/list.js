@@ -1,9 +1,9 @@
-// herdr App, Teil list.js. Agent-Liste: Karten, Shells, schlafende Agents, Projekte, Verbindungshinweis.
+// herdr App, Teil list.js. Agent-Liste: Zeilen der Agents, Shells, schlafende Agents, Projekte, Verbindungshinweis.
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
   const { $, API, countText, EFF, esc, GLOBE_SVG, home, isClaude, isDesk, KIND_NAME, MODE, modelName, morph, MUTE_SVG,
-    PIN_SVG, PL, RANK, SHORT, ST, state, store, T, TERM_SVG, usesBrowser } = H;
+    PIN_SVG, PL, RANK, SHORT, state, T, TERM_SVG, usesBrowser } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const autoBlockHTML = (...a) => H.autoBlockHTML(...a);
   const briefHTML = (...a) => H.briefHTML(...a);
@@ -69,27 +69,38 @@
     catch (e) { toast(e.message || "Fehler"); throw e; }
   }
 
-  // Karten und Listen
-  // Nadel zum An- und Abheften, direkt auf der Karte
+  // Agent-Zeilen
+  // Je Agent eine Zeile: Punkt, Projekt, Titel, Marken, Nadel, Zeit. Eine zweite Zeile gibt es nur mit festem Grund (der
+  // offene Agent zeigt Branch und Modell, dazu Freigaben und Hänger), nie durch Überfahren mit der Maus: was erst beim
+  // Überfahren erscheint (Klasse hov), hat seinen Platz schon vorher. Die Zeile ändert also nie Höhe oder Breite.
+  // Nadel zum An- und Abheften. Angeheftet steht sie immer da, sonst erst beim Überfahren (am Handy: langer Druck, Menü).
   function pinHTML(a) {
-    return '<button type="button" class="pintg" ' + (a.sleeping ? 'data-pin-session="' + esc(a.sessionId) + '"' : 'data-pin-agent="' + esc(a.id) + '"') +
+    return '<button type="button" class="pintg' + (a.pinned ? "" : " hov") + '" ' + (a.sleeping ? 'data-pin-session="' + esc(a.sessionId) + '"' : 'data-pin-agent="' + esc(a.id) + '"') +
       ' aria-pressed="' + !!a.pinned + '" title="' + (a.pinned ? "Nicht mehr anheften" : "Anheften") + '" aria-label="' + (a.pinned ? "Nicht mehr anheften" : "Anheften") + '">' + PIN_SVG + '</button>';
   }
-  // Karten: ein div mit einem Knopf über die ganze Fläche (öffnen bzw. aufwecken) und daneben eigenen Knöpfen
-  // (Nadel, Erlauben, Ablehnen ...), statt Knöpfen im Knopf. Beschriftet über Titel und Zeile darunter.
+  const X_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+  // Zeile: ein div mit einem Knopf über die ganze Fläche (öffnen bzw. aufwecken) und daneben eigenen Knöpfen
+  // (Nadel, Erlauben, Ablehnen ...), statt Knöpfen im Knopf. Beschriftet über Projekt, Titel und Zeit.
   const cardId = id => "c" + hashStr(String(id));
-  // Schlafender Agent: gestrichelt und ausgegraut, Tippen weckt ihn auf und öffnet den Chat
+  // Vorn das Projekt, dahinter der Titel. Heißt der Agent wie das Projekt, steht es nur einmal da. In der Ansicht eines
+  // Projekts (inGroup) entfällt das Projekt, der Titel steht vorn.
+  const titleOf = (a, inGroup) => inGroup ? a.title || a.project : a.title && a.title !== a.project ? a.title : "";
+  const projHTML = (a, cid, inGroup) => inGroup ? "" : '<span class="proj" id="' + cid + 'p" data-noi18n>' + esc(a.project) + '</span>';
+  const labelIds = (cid, inGroup) => (inGroup ? "" : cid + "p ") + cid + "t " + cid + "s";
+  // Modell, Modus und Effort bzw. die Art des Agents
+  const cfgHTML = a => isClaude(a) ? '<span class="cfgmini" title="Modell, Modus und Effort">' + esc(modelName(a.model).split(" ")[0]) + ' · ' + esc((MODE[a.mode] || MODE.default).s.split(" ")[0]) + ' · ' + esc(EFF[a.effort] || a.effort || "?") + '</span>'
+    : '<span class="cfgmini kind-' + esc(a.kind) + '">' + esc(KIND_NAME[a.kind] || a.kind) + '</span>';
+  // Laufen Agents verschiedener Art, trägt jede Zeile ohne Claude ihre Art (gesetzt in renderList)
+  let mixedKinds = false;
+  // Schlafender Agent: ausgegraut mit hohlem Punkt, Tippen weckt ihn auf und öffnet den Chat
   function sleepCardHTML(a, inGroup) {
-    const cfg = [a.model ? modelName(a.model).split(" ")[0] : "", a.effort ? EFF[a.effort] || a.effort : ""].filter(Boolean).join(" · ");
-    const cid = cardId(a.id);
-    return '<div class="card sleeping" data-card="' + esc(a.id) + '">' +
-      '<button type="button" class="cardhit" data-wake="' + esc(a.sessionId) + '" title="Schläft, tippen zum Aufwecken" aria-labelledby="' + cid + 't ' + cid + 'm"></button>' +
-      (inGroup ? "" : '<span class="proj" data-noi18n>' + esc(a.project) + '</span>') +
-      '<span class="dot sleep"></span>' +
-      '<span class="title" id="' + cid + 't">' + esc(a.title || a.project) + '</span>' +
-      '<span class="time">' + pinHTML(a) + esc(ago(a.lastActive || a.sleptAt)) + '</span>' +
-      '<span class="meta" id="' + cid + 'm"><b class="zz">Schläft</b> · <span data-noi18n>' + esc(a.project) + (cfg ? " · " + esc(cfg) : "") + '</span></span>' +
-      '<button type="button" class="cfgmini forget" data-forget="' + esc(a.sessionId) + '" title="Aus der Liste entfernen">Entfernen</button></div>';
+    const cid = cardId(a.id), t = titleOf(a, inGroup);
+    return '<div class="card arow sleeping' + (inGroup ? " noproj" : "") + '" data-card="' + esc(a.id) + '">' +
+      '<button type="button" class="cardhit" data-wake="' + esc(a.sessionId) + '" title="Schläft, tippen zum Aufwecken" aria-labelledby="' + labelIds(cid, inGroup) + '"></button>' +
+      '<span class="dot sleep"></span>' + projHTML(a, cid, inGroup) +
+      '<span class="title" id="' + cid + 't"><b class="zz" data-i18n>Schläft</b>' + (t ? ' · ' + esc(t) : "") + '</span>' +
+      '<span class="time"><button type="button" class="rowx hov forget" data-forget="' + esc(a.sessionId) + '" title="Aus der Liste entfernen" aria-label="Aus der Liste entfernen">' + X_SVG + '</button>' +
+      pinHTML(a) + '<span class="ago" id="' + cid + 's">' + esc(ago(a.lastActive || a.sleptAt)) + '</span></span></div>';
   }
   function cardHTML(a, inGroup) {
     if (a.sleeping) return sleepCardHTML(a, inGroup);
@@ -108,18 +119,23 @@
         (al ? '<button type="button" class="btn" data-always="' + esc(a.id) + '" data-n="' + Number(al.n) + '"' + hh + ' title="' + esc(a.dialog.options[al.n - 1] || "") + '">' + esc(I18N.t(al.scope === "persist" ? "Immer erlauben" : "Für die Sitzung erlauben")) + '</button>' : "") +
         '<button type="button" class="btn" data-deny="' + esc(a.id) + '"' + hh + '>' + esc(I18N.t("Ablehnen")) + '</button></div></div>';
     }
-    return '<div class="card' + (a.status === "blocked" ? " is-blocked" : "") + (st === "working" ? " is-working" : "") + (cur ? " cur" : "") + '" data-card="' + esc(a.id) + '">' +
-      '<button type="button" class="cardhit" data-agent="' + esc(a.id) + '"' + (cur ? ' aria-current="true"' : "") + ' aria-labelledby="' + cid + 't ' + cid + 's"></button>' +
-      (inGroup ? "" : '<span class="proj" data-noi18n>' + esc(a.project) + '</span>') +
-      '<span class="dot ' + esc(st) + '"></span>' +
-      '<span class="title" id="' + cid + 't">' + (a.tip ? '<span class="tipmark" title="' + esc(I18N.t("Offener Tipp")) + '">✦</span> ' : "") + esc(a.title || a.project) + '</span>' +
-      '<span class="time">' + (a.muted ? '<span class="mutemark" role="img" title="Mitteilungen aus" aria-label="Mitteilungen aus">' + MUTE_SVG + '</span>' : "") + pinHTML(a) + '<span id="' + cid + 's">' + esc(ago(st === "working" ? a.since : a.lastActive || a.since, st)) + '</span></span>' +
-      '<span class="meta" data-noi18n>' + esc(home(projDir(a))) + (a.branch ? ' · <code>' + esc(a.branch) + '</code>' : "") + '</span>' +
-      (isClaude(a) ? '<span class="cfgmini" title="Modell, Modus und Effort">' + esc(modelName(a.model).split(" ")[0]) + ' · ' + esc((MODE[a.mode] || MODE.default).s.split(" ")[0]) + ' · ' + esc(EFF[a.effort] || a.effort || "?") + '</span>'
-        : '<span class="cfgmini kind-' + esc(a.kind) + '">' + esc(KIND_NAME[a.kind] || a.kind) + '</span>') +
-      (usesBrowser(a) && H.S.browser ? '<button type="button" class="bmark" data-open-browser title="Browser live ansehen">' + GLOBE_SVG + 'Browser</button>' : "") +
-      (a.prNew > 0 ? '<span class="bmark prcmark" title="' + esc(T("Neue Kommentare zum Pull Request")) + '">' + esc(PL(a.prNew, "{n} neuer PR-Kommentar", "{n} neue PR-Kommentare")) + '</span>' : "") +
-      previewsOf(a).slice(0, 1).map(p => '<button type="button" class="bmark pmark" data-preview="' + Number(p.port) + '" title="Dev-Server ansehen">Vorschau :' + Number(p.port) + '</button>').join("") +
+    // Lange nichts mehr passiert: die Zeile tritt zurück
+    const old = st === "idle" && Date.now() - recency(a) > 86400000;
+    // Ordner und Branch stehen nur beim offenen Agent in der Zeile, bei allen anderen im Tooltip
+    const where = home(projDir(a)) + (a.branch ? " · " + a.branch : "");
+    return '<div class="card arow' + (a.status === "blocked" ? " is-blocked" : "") + (cur ? " cur" : "") + (old ? " old" : "") + (inGroup ? " noproj" : "") + '" data-card="' + esc(a.id) + '">' +
+      '<button type="button" class="cardhit" data-agent="' + esc(a.id) + '"' + (cur ? ' aria-current="true"' : "") + ' title="' + esc(where) + '" data-noi18n aria-labelledby="' + labelIds(cid, inGroup) + '"></button>' +
+      '<span class="dot ' + esc(st) + '"></span>' + projHTML(a, cid, inGroup) +
+      '<span class="title" id="' + cid + 't">' + (a.tip ? '<span class="tipmark" title="' + esc(I18N.t("Offener Tipp")) + '">✦</span> ' : "") + esc(titleOf(a, inGroup)) + '</span>' +
+      '<span class="time">' + (a.muted ? '<span class="mutemark" role="img" title="Mitteilungen aus" aria-label="Mitteilungen aus">' + MUTE_SVG + '</span>' : "") +
+      // In der Ansicht eines Projekts unterscheidet der Branch die Agents (Worktrees), dort steht er in der Zeile
+      (inGroup && a.branch && !cur ? '<code class="br" data-noi18n>' + esc(a.branch) + '</code>' : "") +
+      (mixedKinds && !cur && !isClaude(a) ? cfgHTML(a) : "") +
+      (usesBrowser(a) && H.S.browser ? '<button type="button" class="bmark" data-open-browser title="Browser live ansehen" aria-label="Browser live ansehen">' + GLOBE_SVG + '</button>' : "") +
+      (a.prNew > 0 ? '<span class="bmark prcmark" data-noi18n title="' + esc(PL(a.prNew, "{n} neuer PR-Kommentar", "{n} neue PR-Kommentare")) + '">PR ' + Number(a.prNew) + '</span>' : "") +
+      previewsOf(a).slice(0, 1).map(p => '<button type="button" class="bmark pmark" data-preview="' + Number(p.port) + '" title="Dev-Server ansehen">:' + Number(p.port) + '</button>').join("") +
+      pinHTML(a) + '<span class="ago" id="' + cid + 's">' + esc(ago(st === "working" ? a.since : a.lastActive || a.since, st)) + '</span></span>' +
+      (cur ? '<span class="meta">' + (a.branch ? '<code data-noi18n>' + esc(a.branch) + '</code> · ' : "") + cfgHTML(a) + '</span>' : "") +
       (H.watchCard ? H.watchCard(a) : "") + ask + '</div>';
   }
 
@@ -141,7 +157,7 @@
       '<span class="wtwhy" data-noi18n>' + esc(wtReason(x.blocked)) + '</span></span></div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-wt-start="' + esc(x.name) + '">Agent darin starten</button><button type="button" class="btn danger" data-wt-del="' + esc(x.name) + '">Trotzdem löschen</button></div></div>';
   }
-  // Schlafende Agents (beendet, um RAM zu sparen) stehen als Karten zwischen den anderen, sortiert nach letzter Nachricht
+  // Schlafende Agents (beendet, um RAM zu sparen) stehen als Zeilen zwischen den anderen, sortiert nach letzter Nachricht
   const sleepers = () => (H.S.sleeping || []).map(x => ({ ...x, id: "zz:" + x.sessionId, sleeping: true, kind: x.kind || "claude", status: "idle", since: x.sleptAt }));
   const waitMs = ms => new Promise(r => setTimeout(r, ms));
   async function wake(sid, card) {
@@ -165,8 +181,13 @@
   function renderList() {
     const c = { blocked: 0, working: 0, done: 0, idle: 0 };
     H.S.agents.forEach(a => c[shown(a)]++);
-    const countsHTML = ["blocked", "working", "done", "idle"].map(s =>
-      '<button type="button" class="count" data-filter="' + s + '" aria-pressed="' + (state.filter === s) + '"><span class="dot ' + s + '"></span><span class="n">' + c[s] + '</span>' + SHORT[s] + '</button>').join("");
+    // Angeheftet ist ein Filter wie die Statuszahlen, kein eigener Block über der Liste. Er steht vorn, damit er in der
+    // schmalen Leiste nicht aus dem Bild rutscht.
+    const pinN = H.S.agents.filter(a => a.pinned).length + (H.S.sleeping || []).filter(x => x.pinned).length;
+    const countsHTML = (pinN || state.filter === "pinned" ? '<button type="button" class="count pinf" data-filter="pinned" aria-pressed="' + (state.filter === "pinned") + '" title="Nur Angeheftete zeigen" aria-label="Nur Angeheftete zeigen">' + PIN_SVG + '<span class="n">' + pinN + '</span></button>' : "") +
+      ["blocked", "working", "done", "idle"].map(s =>
+        '<button type="button" class="count" data-filter="' + s + '" aria-pressed="' + (state.filter === s) + '"><span class="dot ' + s + '"></span><span class="n">' + c[s] + '</span>' + SHORT[s] + '</button>').join("");
+    mixedKinds = new Set(H.S.agents.map(a => a.kind)).size > 1;
     keepFocus($("#counts"), () => { if ($("#counts").innerHTML !== countsHTML) $("#counts").innerHTML = countsHTML; });
     // Gespräch über alle Agents: braucht die Hintergrund-KI und mindestens einen Agent
     const tall = $("[data-talkall]"); if (tall) tall.hidden = !(H.hasAi() && H.S.agents.length);
@@ -189,31 +210,6 @@
     // Eingeklappte Seitenleiste: wartende Agents am Agents-Knopf
     const rb = $("#railBadge"); if (rb) { rb.textContent = c.blocked; rb.hidden = !c.blocked; }
     $("#counts").hidden = state.list === "projects";
-    // Am Rechner stehen wartende und arbeitende Agents fest oben in der Seitenleiste und bleiben beim Scrollen stehen: so
-    // sieht man sie auch, wenn die angeheftete Liste lang ist. Zwei getrennte Felder, oben wer auf dich wartet. Je Feld
-    // steht oben, wer am längsten wartet bzw. läuft (neue kommen unten dazu, nichts springt). Was nicht mehr hineinpasst,
-    // führt über den Filter. Ist der Filter schon gesetzt, steht dasselbe in der Liste und das Feld entfällt.
-    const live = $("#liveBar");
-    if (live) {
-      const liveBox = (st, label, max, one, other) => {
-        const g = H.S.agents.filter(a => shown(a) === st).sort((x, y) => (x.since || 0) - (y.since || 0) || String(x.id).localeCompare(String(y.id)));
-        if (!g.length || state.filter === st) return "";
-        const more = g.length - max;
-        return '<div class="live-box ' + st + '" data-k="live-' + st + '"><div class="live-h"><span class="dot ' + st + '"></span><span>' + label + '</span><b class="live-n">' + g.length + '</b></div>' +
-          '<div class="live-list" role="list">' + g.slice(0, max).map(a => {
-            const t = a.title || a.project;
-            return '<button type="button" class="live-row" role="listitem" data-live="' + esc(a.id) + '"' + (state.agent === a.id && isDesk() ? ' aria-current="true"' : "") + '>' +
-              '<span class="live-t" data-noi18n>' + esc(t) + '</span>' + (a.project && a.project !== t ? '<span class="live-p" data-noi18n>' + esc(a.project) + '</span>' : "") +
-              '<span class="live-s">' + esc(ago(a.since, "working")) + '</span></button>';
-          }).join("") + '</div>' +
-          (more > 0 ? '<button type="button" class="live-more" data-filter="' + st + '">' + esc(PL(more, one, other)) + '</button>' : "") + '</div>';
-      };
-      const lh = liveBox("blocked", "Wartet auf dich", 4, "{n} weiterer Agent wartet", "{n} weitere Agents warten") +
-        liveBox("working", "Arbeitet gerade", 6, "{n} weiterer Agent arbeitet", "{n} weitere Agents arbeiten");
-      // Wie die Liste nur Geändertes anpassen: Zeilen bleiben dieselben Elemente
-      keepFocus(live, () => morph(live, lh));
-      live.hidden = !lh;
-    }
     $("#q").placeholder = state.list === "projects" ? "Projekt suchen" : "Projekt oder Thema suchen";
 
     const q = state.q.toLowerCase();
@@ -227,7 +223,7 @@
       const sh = H.S.shells.filter(x => projDir(x) === dir);
       h += '<div class="crumb"><button type="button" data-projects-back><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m15 18-6-6 6-6"/></svg>Alle Projekte</button></div>' +
         '<div class="space-hrow"><h2 class="space-h" data-noi18n>' + esc(projName(dir)) + '</h2>' + (canFav(dir) ? favBtn('data-fav="' + esc(dir) + '"', isFav(dir)) : "") + '</div><div class="space-sub"><span data-noi18n>' + esc(home(dir)) + '</span> · ' + esc(countText(all.length, sh.length)) + '</div>';
-      if (g.length) h += '<div class="section-h"><span>Agents</span></div><div class="list">' + g.map(a => cardHTML(a)).join("") + '</div>';
+      if (g.length) h += '<div class="section-h"><span>Agents</span></div><div class="list rows">' + g.map(a => cardHTML(a, true)).join("") + '</div>';
       if (all.length && !g.length) h += '<div class="empty" data-noi18n>' + esc(T("Kein Agent passt zu „{q}“.", { q: state.q })) + '</div>';
       if (sh.length) h += '<div class="section-h"><span>Shells</span></div><div class="list">' + sh.map(shellHTML).join("") + '</div>';
       const wl = (H.S.worktrees || []).filter(x => x.main === dir);
@@ -255,31 +251,25 @@
       }).join("") + '</div>';
       if (!ids.length) h = '<div class="empty" data-noi18n>' + esc(q ? T("Kein Projekt passt zu „{q}“.", { q: state.q }) : T("Keine Projekte.")) + '</div>';
     } else {
-      // Statusfilter zeigt nur laufende Agents, ohne Filter stehen die schlafenden mit in der Liste
-      const all = H.S.agents.filter(a => textMatch(a) && (!state.filter || shown(a) === state.filter)).concat(state.filter ? [] : sleepers().filter(textMatch));
-      // Angeheftete stehen fest in der Reihenfolge des Anheftens, nicht nach Aktivität (sonst springen sie, wenn alle arbeiten).
-      // Frisch angeheftete ohne Stelle vom Server (noch unterwegs) kommen ans Ende.
-      const po = a => a.pinOrder >= 0 ? a.pinOrder : Infinity;
-      const pinned = all.filter(a => a.pinned).sort((x, y) => po(x) - po(y) || String(x.id).localeCompare(String(y.id)));
-      const list = all.filter(a => !a.pinned);
-      const grp = store.get("group", "status");
+      // Eine Liste statt Gruppen: oben, was dich braucht (wartet auf Freigabe, fertig und noch nicht angesehen), darunter
+      // alles nach Zeit, Neuestes oben. Angeheftete stehen mittendrin und tragen die Nadel; der Filter "Angeheftet" zeigt
+      // nur sie. Ein Statusfilter zeigt nur laufende Agents, sonst stehen die schlafenden mit in der Liste.
+      const pf = state.filter === "pinned";
+      const all = H.S.agents.filter(a => textMatch(a) && (pf ? a.pinned : !state.filter || shown(a) === state.filter))
+        .concat(pf || !state.filter ? sleepers().filter(a => textMatch(a) && (!pf || a.pinned)) : []);
+      const needs = a => !a.sleeping && (shown(a) === "blocked" || shown(a) === "done");
+      const byId2 = (x, y) => String(x.id).localeCompare(String(y.id));
+      // Wartende zuerst, wer am längsten wartet oben (neue kommen darunter, nichts springt), dann die fertigen
+      const need = all.filter(needs).sort((x, y) => RANK[shown(x)] - RANK[shown(y)] ||
+        (shown(x) === "blocked" ? (x.since || 0) - (y.since || 0) : recency(y) - recency(x)) || byId2(x, y));
+      // Arbeitende zählen ab dem Beginn der Arbeit (da hast du zuletzt geschrieben), nicht ab ihrer letzten Ausgabe:
+      // sonst tauschen mehrere arbeitende Agents laufend die Plätze.
+      const stamp = a => shown(a) === "working" ? a.since || recency(a) : recency(a);
+      const rest = all.filter(a => !needs(a)).sort((x, y) => stamp(y) - stamp(x) || byId2(x, y));
       h += briefHTML();
-      h += '<div class="groupby" role="group" aria-label="Gruppieren"><button type="button" data-group="status" aria-pressed="' + (grp !== "project") + '">Nach Status</button><button type="button" data-group="project" aria-pressed="' + (grp === "project") + '">Nach Projekt</button></div>';
-      if (pinned.length) h += '<div class="section-h" data-k="h-pin"><span>Angeheftet</span></div><div class="list" data-k="l-pin">' + pinned.map(a => cardHTML(a)).join("") + '</div>';
-      if (grp === "project") {
-        // Zuletzt aktives Projekt oben, in der Gruppe der zuletzt aktive Agent oben
-        const by = new Map();
-        list.forEach(a => { if (!by.has(a.project)) by.set(a.project, []); by.get(a.project).push(a); });
-        const recent = g => Math.max(0, ...g.map(recency));
-        [...by.entries()].sort((x, y) => recent(y[1]) - recent(x[1]) || x[0].localeCompare(y[0], "de")).forEach(([p, g]) => {
-          g.sort((x, y) => recency(y) - recency(x));
-          h += '<div class="proj-h" data-k="h-p-' + esc(p) + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span class="pname" data-noi18n>' + esc(p) + '</span><span class="pn">' + g.length + '</span></div><div class="list" data-k="l-p-' + esc(p) + '">' + g.map(a => cardHTML(a, true)).join("") + '</div>';
-        });
-      } else ["blocked", "working", "done", "idle"].forEach(s => {
-        const g = list.filter(a => shown(a) === s).sort((x, y) => recency(y) - recency(x));
-        if (!g.length) return;
-        h += '<div class="section-h" data-k="h-' + s + '"><span>' + ST[s] + '</span>' + (s === "done" ? '<button type="button" data-clear>Als gesehen markieren</button>' : "") + '</div><div class="list" data-k="l-' + s + '">' + g.map(a => cardHTML(a)).join("") + '</div>';
-      });
+      if (need.length) h += '<div class="section-h" data-k="h-need"><span class="sec-t"><span>Braucht dich</span><b>' + need.length + '</b></span>' +
+        (need.some(a => shown(a) === "done") ? '<button type="button" data-clear>Als gesehen markieren</button>' : "") + '</div><div class="list rows" data-k="l-need">' + need.map(a => cardHTML(a)).join("") + '</div>';
+      if (rest.length) h += (need.length ? '<div class="section-h" data-k="h-recent"><span>Zuletzt</span></div>' : "") + '<div class="list rows" data-k="l-recent">' + rest.map(a => cardHTML(a)).join("") + '</div>';
       if (!all.length) h += '<div class="empty">' + (q || state.filter ? 'Kein Agent passt.' : "Gerade läuft kein Agent. Starte einen mit dem Plus.") + '</div>';
       h += tsearchHTML();
     }

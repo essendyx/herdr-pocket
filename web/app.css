@@ -117,30 +117,6 @@ svg { display: block; }
 .card .time button, .card .ask button, .card .ask code { pointer-events: auto; }
 .card[aria-current="true"], .card.cur { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .card.is-blocked { background: var(--blocked-soft); border-color: color-mix(in srgb, var(--blocked) 45%, var(--line)); }
-/* Arbeitende Agents: farbige Kante an der Karte. Am Rechner stehen wartende und arbeitende zusätzlich fest oben in der Seitenleiste
-   (#liveBar, app/list.js). Das Feld bleibt beim Scrollen stehen und deckt die Liste dahinter ab. */
-.card.is-working { border-color: color-mix(in srgb, var(--working) 42%, var(--line)); box-shadow: inset 3px 0 0 var(--working); }
-.card.is-working.cur, .card.is-working[aria-current="true"] { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--working), inset 0 0 0 1px var(--accent); }
-.livebar { display: none; }
-@media (min-width: 960px) {
-  .livebar:not([hidden]) { display: block; position: sticky; top: 0; z-index: 6; margin: 10px -16px 0; padding: 8px 16px; background: var(--bg); border-bottom: 1px solid var(--line); }
-  /* Je Zustand ein Feld in seiner Farbe: arbeitet blau, wartet auf dich gelb */
-  .live-box { --lc: var(--working); --ls: var(--working-soft); border: 1px solid color-mix(in srgb, var(--lc) 38%, var(--line)); border-left: 3px solid var(--lc); border-radius: 8px; background: var(--surface); overflow: hidden; }
-  .live-box.blocked { --lc: var(--blocked); --ls: var(--blocked-soft); }
-  .live-box + .live-box { margin-top: 8px; }
-  .live-h { display: flex; align-items: center; gap: 10px; padding: 7px 10px 7px 12px; font-size: 11px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; color: var(--lc); background: color-mix(in srgb, var(--ls) 55%, var(--surface)); }
-  .live-h .dot { margin: 0; width: 8px; height: 8px; flex: none; }
-  .live-n { margin-left: auto; min-width: 20px; padding: 1px 6px; border-radius: 4px; text-align: center; font-size: 11.5px; letter-spacing: 0; font-variant-numeric: tabular-nums; color: var(--lc); background: var(--surface); border: 1px solid color-mix(in srgb, var(--lc) 38%, var(--line)); }
-  .live-row { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 6px 10px 6px 12px; text-align: left; border-top: 1px solid var(--line); font-size: 13.5px; line-height: 1.3; }
-  .live-row:hover { background: var(--surface-2); }
-  .live-row[aria-current="true"] { background: var(--accent-soft); }
-  .live-row:focus-visible, .live-more:focus-visible { outline-offset: -2px; }
-  .live-t { flex: 0 1 auto; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .live-p { flex: 1 1 0; min-width: 0; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .live-s { flex: none; margin-left: auto; font-size: 12px; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
-  .live-more { display: block; width: 100%; padding: 6px 10px 6px 12px; text-align: left; border-top: 1px solid var(--line); font-size: 12.5px; font-weight: 500; color: var(--lc); }
-  .live-more:hover { background: var(--surface-2); }
-}
 .card .title { font-weight: 600; min-width: 0; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .card .meta { grid-column: 2 / 3; color: var(--muted); font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card .cfgmini { grid-column: 3 / 4; justify-self: end; font-size: 11.5px; color: var(--muted); white-space: nowrap; align-self: center; border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; background: var(--bg); }
@@ -678,17 +654,55 @@ input, textarea, select { font-size: 16px !important; }
 .feed, .msg-text, .codeblock { -webkit-user-select: text; user-select: text; }
 .msg-text code, .tipcard code { cursor: copy; }
 
-/* Projektname auf der Karte: eigene, deutliche Zeile über dem Thema */
+/* Projektname auf der Karte */
 .card .proj { grid-column: 1 / 4; font-size: 12.5px; font-weight: 700; color: var(--accent); letter-spacing: 0.01em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 1px; }
-/* Umschalter Status oder Projekt */
-.groupby { display: flex; gap: 0; margin-top: 12px; border: 1px solid var(--line); border-radius: 8px; padding: 2px; width: max-content; background: var(--surface); }
-.groupby button { font-size: 13px; padding: 4px 12px; border-radius: 6px; color: var(--muted); }
-.groupby button[aria-pressed="true"] { background: var(--bg); color: var(--fg); font-weight: 600; box-shadow: 0 0 0 1px var(--line); }
-/* Projekt als Gruppenüberschrift */
-.proj-h { display: flex; align-items: center; gap: 8px; padding-block: 6px 7px; font-size: 15px; font-weight: 700; color: var(--fg); min-width: 0; }
-.proj-h svg { width: 17px; height: 17px; flex: none; color: var(--accent); }
-.proj-h .pname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.proj-h .pn { flex: none; font-size: 12px; font-weight: 600; color: var(--muted); background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 0 7px; }
+/* Agent-Liste als Einzeiler (app/list.js): Punkt, Projekt, Titel, Marken, Nadel, Zeit. Kein Rahmen je Zeile, der offene
+   Agent ist hinterlegt. Eine zweite Zeile gibt es nur mit festem Grund (offener Agent, Freigabe, Hänger), nie durch
+   Überfahren: was erst dann erscheint (.hov), hat seinen Platz schon vorher und wird nur sichtbar. Die Zeile ändert
+   beim Überfahren also weder Höhe noch Breite. */
+.list.rows { gap: 1px; margin-top: 10px; padding-bottom: 6px; }
+.section-h + .list.rows { margin-top: 0; }
+.section-h .sec-t { display: inline-flex; align-items: baseline; gap: 8px; }
+.section-h .sec-t b { font-weight: 600; letter-spacing: 0; font-variant-numeric: tabular-nums; color: var(--fg); }
+.card.arow { grid-template-columns: 10px minmax(0, max-content) minmax(0, 1fr) auto; gap: 0 8px; align-items: center; min-height: 34px; padding: 4px 8px; background: none; border: 0; border-radius: 6px; }
+.card.arow:hover { background: var(--surface); }
+.card.arow .dot { margin: 0; }
+.card.arow .proj { grid-column: auto; margin: 0; max-width: 12em; font-size: 13.5px; font-weight: 600; letter-spacing: 0; color: var(--fg); }
+.card.arow .title { display: block; font-size: 13px; font-weight: 400; line-height: 1.4; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
+.card.arow.noproj .title { grid-column: 2 / 4; font-weight: 500; color: var(--fg); }
+.card.arow .time { gap: 4px; padding: 0; font-size: 11.5px; }
+.card.arow .time .ago { min-width: 5.4em; text-align: right; }
+.card.arow .pintg { margin: 0; padding: 3px; }
+.card.arow .pintg svg, .card.arow .rowx svg, .card.arow .mutemark svg { width: 13px; height: 13px; }
+.card.arow .mutemark { margin: 0; }
+.card.arow .rowx { display: inline-flex; padding: 3px; border-radius: 6px; color: var(--muted); cursor: pointer; }
+.card.arow .rowx:hover { color: var(--blocked); }
+.card.arow .hov { opacity: 0; }
+.card.arow:hover .hov, .card.arow .hov:focus-visible { opacity: 1; }
+/* Ohne Maus gibt es kein Überfahren: Anheften und Entfernen stehen dort im Menü (langer Druck) */
+@media (hover: none) { .card.arow .hov { display: none; } }
+.card.arow .bmark { margin: 0; padding: 1px 6px; gap: 3px; font-size: 11px; pointer-events: auto; cursor: pointer; }
+.card.arow .bmark svg { width: 12px; height: 12px; }
+.card.arow .cfgmini { padding: 0 5px; font-size: 10.5px; }
+.card.arow .br { max-width: 9em; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); font-size: 11px; }
+.card.arow .meta { grid-column: 2 / -1; padding-bottom: 2px; font-size: 11.5px; }
+.card.arow .meta code { font-size: 11px; }
+.card.arow .meta .cfgmini { padding: 0; border: 0; background: none; font-size: inherit; }
+.card.arow .stallmark { grid-column: 2 / -1; margin: 2px 0; }
+.card.arow .ask { grid-column: 1 / -1; margin: 4px 0 2px; gap: 6px; }
+/* Zwei Zeilen Befehl; der Abstand oben und unten ist ein Rand in Flächenfarbe, damit keine dritte Zeile hervorschaut */
+.card.arow .ask code { padding: 0 8px; border: solid var(--surface); border-width: 4px 0; box-shadow: 0 0 0 1px var(--line); -webkit-line-clamp: 2; }
+.card.arow .ask .btn { padding: 5px 10px; font-size: 13px; }
+.card.arow.is-blocked { background: var(--blocked-soft); }
+.card.arow.cur, .card.arow[aria-current="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.card.arow.sleeping .proj, .card.arow.sleeping .title, .card.arow.old .proj, .card.arow.old .title { opacity: 0.62; }
+.card.arow.old .proj { font-weight: 500; }
+@media (pointer: coarse) { .card.arow { min-height: 44px; } }
+/* Filter "Angeheftet" neben den Statuszahlen */
+.count.pinf { gap: 5px; padding-inline: 9px; }
+.count.pinf svg { width: 13px; height: 13px; }
+.count.pinf[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); }
+.count.pinf[aria-pressed="true"] svg { fill: currentColor; }
 
 /* Tabellen im Chat: eigener Kasten, breite Tabellen seitlich wischbar, die Seite bleibt stehen */
 .msg-text .tablewrap { overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; margin: 6px 0; border: 1px solid var(--line); border-radius: 10px; white-space: normal; max-width: 100%; }

@@ -157,8 +157,6 @@
       return;
     }
     if (t.dataset.wake) { wake(t.dataset.wake, t.closest(".card") || t); return; }
-    // Zeile im Feld "Arbeitet gerade" über der Liste (list.js)
-    if (t.dataset.live) { openAgent(t.dataset.live); return; }
     if (t.dataset.forget) {
       e.stopPropagation();
       const x = sleepers().find(y => y.sessionId === t.dataset.forget); if (!x) return;
@@ -298,7 +296,6 @@
     // iOS öffnet die Tastatur nur direkt nach einem Tippen: Feld jetzt fokussieren, dann bleibt es nach der Fotoauswahl aktiv
     if (t.hasAttribute("data-photo")) { const ta = $("#msg"); if (ta) ta.focus(); $("#photoInput").click(); return; }
     if (t.dataset.img) { showImage(t.dataset.img); return; }
-    if (t.dataset.group) { store.set("group", t.dataset.group); renderList(); return; }
     if (t.dataset.slash) { pickSlash(t.dataset.slash); return; }
     if (t.dataset.pkey) { const id = state.agent; if (id) API.post("/api/panes/" + enc(id) + "/keys", { keys: [t.dataset.pkey] }).then(() => { setTimeout(() => loadFeed(id), 400); setTimeout(() => loadFeed(id), 1200); }, e => toast(e.message)); return; }
     if (t.hasAttribute("data-authcancel")) { const id = state.agent; if (id) API.post("/api/panes/" + enc(id) + "/keys", { keys: ["esc"] }).then(() => { toast("Anmeldung abgebrochen"); setTimeout(() => loadFeed(id), 800); }, e => toast(e.message)); return; }

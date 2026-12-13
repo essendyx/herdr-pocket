@@ -51,7 +51,8 @@ test("PR-Kommentare: Karte im Chat, Auswahl an den Agent geben, Erledigt, Hinwei
   try {
     const w = await boot();
     const d = w.document;
-    expect(d.querySelector('[data-card="w1:p2"] .prcmark')!.textContent).toBe("2 neue PR-Kommentare");
+    expect(d.querySelector('[data-card="w1:p2"] .prcmark')!.textContent).toBe("PR 2");
+    expect(d.querySelector('[data-card="w1:p2"] .prcmark')!.getAttribute("title")).toBe("2 neue PR-Kommentare");
     (d.querySelector('[data-agent="w1:p2"]') as any).click();
     const card = await until(() => d.querySelector(".feed .prccard"));
     expect(card.textContent).toContain("2 neue Kommentare zum PR");
