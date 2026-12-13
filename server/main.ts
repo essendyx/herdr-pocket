@@ -60,7 +60,7 @@ import { loadAi, saveAi, aiKey, pickProvider, PROVIDERS, type Provider, canRunJo
 import { transcribe, MAX_AUDIO, TranscribeError } from "./transcribe.ts";
 import { voiceProvider, voiceView, saveVoice, VoiceError } from "./voice.ts";
 import { browserStatus, setMcp, restartBrowser, toolPath, BrowserCtlError, type Run } from "./browserctl.ts";
-import { pinKey, setPin, isPinned, pinIndex, followSessions, type PaneSessions } from "./pins.ts";
+import { agentKey, setListed, isListed, followSessions, type PaneSessions } from "./agentlist.ts";
 import { markSeen, isSeen } from "./seen.ts";
 import { pickSleepers, addSleeper, dropAwake, RESUME_KINDS, SLEEP_HOURS, DEFAULT_SLEEP_HOURS, type Sleeper } from "./sleep.ts";
 import { prepareClaude } from "./claudeprep.ts";
@@ -687,10 +687,9 @@ const appName = () => settings.name || "herdr";
 const appIcons = new AppIcons(STATE_DIR);
 setAppLang(L());
 if (!SLEEP_HOURS.includes(settings.sleepHours)) settings.sleepHours = DEFAULT_SLEEP_HOURS;
-let pins: string[] = readJson("pins.json", []);
 // Lieblingsprojekte (Ordnernamen im Projektordner), siehe projects.ts
 let favorites: string[] = cleanFavorites(readJson("project-favorites.json", []));
-// Stummgeschaltete Agents (Schlüssel wie beim Anheften): melden per Push nur noch Freigaben
+// Stummgeschaltete Agents (Schlüssel siehe agentlist.ts): melden per Push nur noch Freigaben
 let mutes: string[] = readJson("mutes.json", []);
 // Gesendete "!"-Zeilen aus Codeblöcken: Sitzung|Zeile -> Zeitpunkt, damit jedes Gerät "Gesendet" anzeigt
 const RUNSENT_MAX = 500;
@@ -837,10 +836,10 @@ async function stateJson() {
     const welcome = !i && a.kind === "claude" ? await welcomeOf(a.id) : null;
     const live = await liveCfg(a, i, welcome);
     const usage = tp ? await sessionUsage(tp, tp.replace(/\.jsonl$/, "") + "/subagents").catch(() => null) : null;
-    return { ...a, title: plainTitle(a.title), welcome, usage, pinned: isPinned(pins, a), pinOrder: pinIndex(pins, a), muted: isPinned(mutes, a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
+    return { ...a, title: plainTitle(a.title), welcome, usage, muted: isListed(mutes, a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
   }));
   // Schläfer im Worktree wie laufende Agents dem Hauptprojekt zuordnen; blockierte Worktrees zeigt die App mit Grund
-  const sleepers = sleeping.map(x => { const e = ownerOf(wts, canon(x.cwd)); return { ...x, pinned: pins.includes(x.sessionId), pinOrder: pins.indexOf(x.sessionId), ...(e ? { proj: e.main, project: basename(e.main), branch: e.branch } : {}) }; });
+  const sleepers = sleeping.map(x => { const e = ownerOf(wts, canon(x.cwd)); return { ...x, ...(e ? { proj: e.main, project: basename(e.main), branch: e.branch } : {}) }; });
   const worktrees = wts.filter(e => e.blocked && !e.removedAt).map(e => ({ name: e.name, main: e.main, branch: e.branch, blocked: e.blocked! }));
   // Lieblingsprojekte als volle Pfade wie projDir in der App, nur vorhandene Ordner
   const favs = favorites.map(n => join(PROJECTS_ROOT, n)).filter(d => { try { return statSync(d).isDirectory(); } catch { return false; } });
@@ -1040,15 +1039,12 @@ async function putToSleep(a: Agent, auto: boolean) {
 }
 // Laufen Sitzungen wieder (aufgeweckt oder im Terminal fortgesetzt), raus aus der Liste
 poller.addEventListener("snapshot", () => saveSleeping(dropAwake(sleeping, poller.snapshot.agents.map(a => a.sessionId))));
-// Neue Sitzung in derselben Pane (/clear): Pin wandert mit (siehe pins.ts)
+// Neue Sitzung in derselben Pane (/clear): Stummschalten wandert mit (siehe agentlist.ts)
 let paneSessions: PaneSessions = readJson("pane-sessions.json", {});
 poller.addEventListener("snapshot", () => {
-  const r = followSessions(pins, paneSessions, poller.snapshot.agents);
-  if (r.list !== pins) { pins = r.list; writeJson("pins.json", pins); scheduleState(); }
-  // Stummschalten wandert genauso mit (gleiche alte Zuordnung, deshalb mit paneSessions vor dem Speichern)
   const rm = followSessions(mutes, paneSessions, poller.snapshot.agents);
   if (rm.list !== mutes) { mutes = rm.list; writeJson("mutes.json", mutes); }
-  if (JSON.stringify(r.seen) !== JSON.stringify(paneSessions)) { paneSessions = r.seen; writeJson("pane-sessions.json", paneSessions); }
+  if (JSON.stringify(rm.seen) !== JSON.stringify(paneSessions)) { paneSessions = rm.seen; writeJson("pane-sessions.json", paneSessions); }
 });
 let sweeping = false;
 async function sweepIdle() {
@@ -1056,7 +1052,7 @@ async function sweepIdle() {
   sweeping = true;
   try {
     const now = Date.now();
-    const cands = await Promise.all(poller.snapshot.agents.map(async a => ({ ...a, pinned: isPinned(pins, a), queue: queue.list(a.id).length,
+    const cands = await Promise.all(poller.snapshot.agents.map(async a => ({ ...a, queue: queue.list(a.id).length,
       // In der App gerade angesehen zählt wie eine Nachricht
       lastActive: Math.max((await session(a))?.last || mtimeOf(a) || 0, viewed.get(a.id) || 0) || null })));
     for (const a of pickSleepers(cands, settings.sleepHours, now)) {
@@ -1218,7 +1214,7 @@ const zm = new SecondOpinions({ exec, stateDir: STATE_DIR, lang: L, gh: () => !!
   modelOf: kind => { const cat = catalogOf(modelCatalogs(), kind); const r = cat ? pick(withGlobalModel(cat, areaDefault("job", { engine: cat.engine })), {}, false) : {}; return typeof r === "string" ? {} : r; },
   // Fertig und der Chat ist auf keinem Gerät offen: Push (nicht für stumme Agents, nicht in der Ruhezeit)
   onDone: j => {
-    const a = agentOf(j.pane); if (!a || zm.watched(j.pane) || isPinned(mutes, a)) return;
+    const a = agentOf(j.pane); if (!a || zm.watched(j.pane) || isListed(mutes, a)) return;
     const h = new Date().getHours(); if (settings.quiet && (h >= 22 || h < 7)) return;
     const body = j.state === "error" ? tr("Fehlgeschlagen", L()) + ": " + tr(j.error || "", L()) : tr(j.items.length === 1 ? "{n} Hinweis von {agent}" : "{n} Hinweise von {agent}", L()).replace("{n}", String(j.items.length)).replace("{agent}", reviewerName(j.reviewer));
     pushHub.notifyAll({ title: tr("Zweitmeinung fertig", L()) + ": " + a.project, body: body.slice(0, 180), pane: a.id }).catch(e => console.error("Push:", e));
@@ -2348,28 +2344,13 @@ async function route(req: Request, url: URL): Promise<Response> {
     for (const s of ICON_SIZES) png[s] = typeof b["png" + s] === "string" && b["png" + s].length < 500_000 ? new Uint8Array(Buffer.from(b["png" + s], "base64")) : new Uint8Array(0);
     try { return json({ letter, v: appIcons.save(letter, png) }); } catch (e) { if (e instanceof IconError) return fail(e.status, e.message); throw e; }
   }
-  if (req.method === "PUT" && (r = m(/^\/api\/agents\/([^/]+)\/pin$/))) {
-    const a = poller.snapshot.agents.find(x => x.id === r![1]);
-    if (!a) return fail(404, "Agent nicht gefunden");
-    const b = await body();
-    pins = setPin(pins, pinKey(a), !!b.pinned);
-    writeJson("pins.json", pins); scheduleState();
-    return json({ pinned: !!b.pinned });
-  }
   if (req.method === "PUT" && (r = m(/^\/api\/agents\/([^/]+)\/mute$/))) {
     const a = poller.snapshot.agents.find(x => x.id === r![1]);
     if (!a) return fail(404, "Agent nicht gefunden");
     const b = await body();
-    mutes = setPin(mutes, pinKey(a), !!b.muted);
+    mutes = setListed(mutes, agentKey(a), !!b.muted);
     writeJson("mutes.json", mutes); scheduleState();
     return json({ muted: !!b.muted });
-  }
-  // Anheften über die Claude-Sitzung, auch für schlafende Agents (die haben keine Pane)
-  if (req.method === "PUT" && (r = m(/^\/api\/sessions\/([\w-]+)\/pin$/))) {
-    const b = await body();
-    pins = setPin(pins, r[1], !!b.pinned);
-    writeJson("pins.json", pins); scheduleState();
-    return json({ pinned: !!b.pinned });
   }
   // Fertige Agents als gesehen markieren (Chat geöffnet oder "Als gesehen markieren"), gilt für alle Geräte
   if (req.method === "POST" && p === "/api/seen") {
@@ -2643,7 +2624,7 @@ const pushAsk = async (prompt: string): Promise<string> => {
   return r.code === 0 ? r.out : "";
 };
 hooks.onStatus.push((a, _from, to, s) => {
-  if (!shouldNotify(to, s, new Date(), isPinned(mutes, a))) return;
+  if (!shouldNotify(to, s, new Date(), isListed(mutes, a))) return;
   const waiting = waitingCount(poller.snapshot.agents, a.id, to);
   const pushPayload = (...x: Parameters<typeof basePayload>) => ({ ...basePayload(...x), waiting });
   if (to === "done" && settings.notify.detail === true) {
@@ -2676,7 +2657,7 @@ waechter = new Waechter({
   dialogOpen: async a => maybeBlocked.has(a.id) || !!(await actions.dialog(a.id).catch(() => null)),
   keys: (id, k) => actions.sendKeys(id, k), prompt: (id, t) => actions.sendPrompt(id, t),
   notify: p => pushHub.notifyAll(p).catch(e => console.error("Push:", e)),
-  settings: () => settings, muted: a => isPinned(mutes, a), lang: L,
+  settings: () => settings, muted: a => isListed(mutes, a), lang: L,
   changed: pane => { scheduleState(); if (pane) broadcast({ type: "feed", pane }); },
   log: (a, w) => broadcast({ type: "activity", entry: activity.add({ s: "end", pane: a.id, project: a.project, w, d: a.title }) }),
 });

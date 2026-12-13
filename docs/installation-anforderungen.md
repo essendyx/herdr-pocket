@@ -47,7 +47,7 @@ Jeder Baustein ist entweder **Pflicht** oder **wählbar**. Bei wählbaren Bauste
 ## 3. App (Pflicht)
 
 - Im Image unter `/opt/herdr-pocket` (Bun 1.4), läuft als Container `app`. Ein Update tauscht nur diesen Container (Agents laufen weiter).
-- Zustand in `~/.config/herdr-app` (Rechte 700, Dateien 600), anders: `HERDR_APP_STATE`. Die App legt alles selbst an: VAPID-Schlüssel, Einstellungen, Pins, Warteschlange, Aufträge, Telegram, Stimme.
+- Zustand in `~/.config/herdr-app` (Rechte 700, Dateien 600), anders: `HERDR_APP_STATE`. Die App legt alles selbst an: VAPID-Schlüssel, Einstellungen, Warteschlange, Aufträge, Telegram, Stimme.
 - Bilderordner: `HERDR_APP_IMAGE_DIR` (Standard `$HERDR_APP_STATE/images`), Anhänge unter `HERDR_APP_UPLOAD_DIR`.
 - Werkzeuge auf dem PATH: `git` (Pflicht).
 

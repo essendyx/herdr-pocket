@@ -10,15 +10,14 @@ const ROOT = path.join(__dirname, ".."), WEB = path.join(ROOT, "web"), OUT = pro
 
 const now = Date.now(), min = 60000, H = 3600000;
 const perm = (h, q, det, opts) => ({ hash: "d" + h, kind: "permission", title: "Bash command", question: q, detail: det, options: opts, descs: opts.map(() => ""), freeText: null });
-const base = { plan: [], subs: 0, queue: [], hasHistory: true, pinned: false, seen: false };
+const base = { plan: [], subs: 0, queue: [], hasHistory: true, seen: false };
 const agents = [
   { ...base, id: "w1:p1", kind: "claude", ws: "w1", tab: "w1:t1", project: "webshop", cwd: "/home/alex/src/webshop", title: "Checkout-Seite überarbeiten", status: "blocked", sessionId: "s1", since: now - 3 * min, lastActive: now - min,
     dialog: perm(1, "Do you want to proceed?", "npm run deploy -- --env staging", ["Yes", "Yes, and don't ask again for npm run deploy", "No"]), ctx: 41, model: "claude-opus-5-5", effort: "high", mode: "default" },
   { ...base, id: "w1:p2", kind: "claude", ws: "w1", tab: "w1:t2", project: "garden-planner", cwd: "/home/alex/src/garden-planner", title: "Datenmodell für Beete", status: "blocked", sessionId: "s2", since: now - 6 * min, lastActive: now - 2 * min,
     dialog: { hash: "q1", kind: "question", title: "Datenbank", tabs: [{ label: "Beete", done: true }, { label: "Datenbank", done: false }, { label: "Fotos", done: false }], step: 1, question: "Beete, Pflanzen und Gießtermine sollen gespeichert werden, später vielleicht auch für mehrere Leute im Haushalt. Welche Datenbank soll die App nutzen?", detail: "", options: ["SQLite", "PostgreSQL", "Type something.", "Chat about this"], descs: ["Eine Datei, kein Server nötig. Reicht für eine Person.", "Eigener Dienst, besser für viele gleichzeitige Nutzer.", "", ""], freeText: 3 },
     ctx: 22, model: "claude-opus-5-5", effort: "medium", mode: "plan" },
-  { ...base, id: "w1:p3", kind: "claude", ws: "w1", tab: "w1:t3", project: "blog", cwd: "/home/alex/src/blog", title: "Bildgrößen im Build optimieren", status: "working", sessionId: "s3", since: now - 4 * min, lastActive: now, pinned: true,
-    dialog: null, ctx: 63, model: "claude-sonnet-5-5", effort: "medium", mode: "acceptEdits", plan: [["Bilder im Build finden", "done"], ["Größen messen", "done"], ["Umwandlung nach WebP", "run"], ["Vorher und nachher vergleichen", "todo"]], subs: 1,
+  { ...base, id: "w1:p3", kind: "claude", ws: "w1", tab: "w1:t3", project: "blog", cwd: "/home/alex/src/blog", title: "Bildgrößen im Build optimieren", status: "working", sessionId: "s3", since: now - 4 * min, lastActive: now, dialog: null, ctx: 63, model: "claude-sonnet-5-5", effort: "medium", mode: "acceptEdits", plan: [["Bilder im Build finden", "done"], ["Größen messen", "done"], ["Umwandlung nach WebP", "run"], ["Vorher und nachher vergleichen", "todo"]], subs: 1,
     usage: { in: 1840, out: 61200, cr: 9412000, cw: 388000, cost: 3.19, msgs: 74, subMsgs: 12, models: [{ model: "claude-sonnet-5-5", in: 1800, out: 58900, cr: 9300000, cw: 371000, cost: 3.18 }, { model: "claude-haiku-5-5", in: 40, out: 2300, cr: 112000, cw: 17000, cost: 0.004 }] } },
   { ...base, id: "w2:p1", kind: "claude", ws: "w2", tab: "w2:t1", project: "homelab", cwd: "/home/alex/src/homelab", title: "Backup-Skript prüfen", status: "done", sessionId: "s4", since: now - 20 * min, lastActive: now - 12 * min,
     dialog: null, ctx: 35, model: "claude-opus-5-5", effort: "high", mode: "auto" },
