@@ -90,6 +90,7 @@ import { searchTranscripts, SearchError } from "./search.ts";
 import { runCmd } from "./proc.ts";
 import { coalesce } from "./coalesce.ts";
 import { keepOnly } from "./bounded.ts";
+import { FeedCache } from "./feedcache.ts";
 import { isLongRequest, IDLE_TIMEOUT } from "./longreq.ts";
 import { CostIndex } from "./costs.ts";
 import { readTail } from "./transcript.ts";
@@ -749,22 +750,23 @@ async function loginRoute(req: Request, url: URL, ok: boolean, ip: string): Prom
   return null;
 }
 
-// Verlaufsdaten je Agent, zwischengespeichert nach Änderungszeit der Datei
-const sessions = new Map<string, { mtime: number; info: SessionInfo | null }>();
+// Verlaufsdaten je Agent, zwischengespeichert nach Sitzung und Änderungszeit der Datei (siehe feedcache.ts)
+const sessionCache = new FeedCache<SessionInfo | null>();
+const sessions = sessionCache.map;
 function mtimeOf(a: Agent): number {
   if (!a.sessionId) return 0;
   if (a.kind === "codex" || a.kind === "agy" || a.kind === "opencode") return agentLogMtime(a.kind, a.sessionId);
   try { return statSync(transcriptPath(a.cwd, a.sessionId)).mtimeMs; } catch { return 0; }
 }
 async function session(a: Agent): Promise<SessionInfo | null> {
-  const m = mtimeOf(a);
-  const c = sessions.get(a.id);
-  if (c && c.mtime === m) return c.info;
+  const m = mtimeOf(a), key = (a.kind || "claude") + "|" + a.cwd + "|" + (a.sessionId || "");
+  const c = sessionCache.get(a.id, key, m);
+  if (c) return c.info;
   let info: SessionInfo | null = null;
   try {
     if (a.sessionId && m) info = a.kind === "codex" || a.kind === "agy" || a.kind === "opencode" ? await readAgentLog(a.kind, a.sessionId, a.cwd) : await readSession(a.cwd, a.sessionId);
   } catch (e) { console.error("Verlauf:", e); }
-  sessions.set(a.id, { mtime: m, info });
+  sessionCache.set(a.id, key, m, info);
   return info;
 }
 
