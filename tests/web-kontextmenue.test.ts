@@ -1,6 +1,6 @@
 // Web-Oberfläche: eigenes Kontextmenü (Rechtsklick am Rechner, langer Druck am Handy) und Kopieren-Knopf an Antworten
 import { test, expect } from "bun:test";
-import { boot, calls, fake, key, STATE, until, useWebServer } from "./helpers/web.ts";
+import { boot, calls, fake, FakeWS, key, STATE, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -197,5 +197,35 @@ test("Shell schließen fragt erst nach", async () => {
   expect(calls.some(c => c.m === "DELETE")).toBe(false);
   ([...d.querySelectorAll("#sheetHost button")] as any[]).find(b => b.textContent === "Shell schließen").click();
   await until(() => calls.find(c => c.m === "DELETE" && c.p === "/api/panes/w1:p5"));
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Namen mit KI neu setzen: Eintrag im Kontextmenü und im Umbenennen-Dialog, nicht solange der Agent arbeitet", async () => {
+  const w = await boot(); const d = w.document;
+  const card = () => d.querySelector('.card[data-card="w1:p2"]') as any;
+  const push = async (patch: any) => { FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map(x => x.id === "w1:p2" ? { ...x, kind: "claude", ...patch } : x) } }); await sleep(60); };
+  // Arbeitet: Hinweis, kein Aufruf
+  await push({});
+  calls.length = 0;
+  rightClick(w, card());
+  pick(d, "Namen mit KI neu setzen").click();
+  await sleep(40);
+  expect(d.getElementById("toast")!.textContent).toBe("Geht nur, wenn der Agent nicht arbeitet");
+  expect(calls.some(c => c.p.endsWith("/rename-ai"))).toBe(false);
+  // Frei: der Server bildet den Namen und setzt ihn
+  await push({ status: "idle" });
+  rightClick(w, card());
+  pick(d, "Namen mit KI neu setzen").click();
+  expect(d.getElementById("toast")!.textContent).toBe("Die KI sucht einen Namen …");
+  await until(() => calls.find(c => c.m === "POST" && c.p === "/api/agents/w1:p2/rename-ai"));
+  await until(() => d.getElementById("toast")!.textContent!.startsWith("Umbenannt"));
+  // Auch im Dialog Umbenennen
+  rightClick(w, card());
+  pick(d, "Umbenennen").click();
+  await sleep(30);
+  calls.length = 0;
+  ([...d.querySelectorAll("#sheetHost button")] as any[]).find(b => b.textContent === "Namen mit KI neu setzen").click();
+  await until(() => calls.find(c => c.p === "/api/agents/w1:p2/rename-ai"));
+  expect(d.querySelector("#sheetHost .sheet")).toBeNull();
   await w.happyDOM.abort(); w.close();
 });
