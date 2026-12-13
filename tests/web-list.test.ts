@@ -370,41 +370,49 @@ test("Listenkarten: keine Knöpfe im Knopf, Nadel und Freigabe sind echte Knöpf
   await w.happyDOM.abort(); w.close();
 });
 
-test("Arbeitende Agents: festes Feld über der Liste mit Anzahl, Antippen öffnet den Agent, Karte bekommt die Kante", async () => {
+test("Festes Feld über der Liste: wartende und arbeitende Agents getrennt, Antippen öffnet den Agent, Karte bekommt die Kante", async () => {
   const w = await boot(); const d = w.document;
   const live = d.getElementById("liveBar") as any;
+  const box = (st: string) => live.querySelector(".live-box." + st) as any;
+  const ids = (st: string) => ([...box(st).querySelectorAll(".live-row")] as any[]).map(r => r.dataset.live);
   expect(live.hidden).toBe(false);
-  expect(live.querySelector(".live-n").textContent).toBe("1");
-  const rows = [...live.querySelectorAll(".live-row")] as any[];
-  expect(rows.map(r => r.dataset.live)).toEqual(["w1:p2"]);
-  expect(rows[0].querySelector(".live-t").textContent).toBe("Prio 1");
-  expect(rows[0].querySelector(".live-p").textContent).toBe("idlegame");
-  // Nur die arbeitende Karte ist hervorgehoben
+  // Zwei Felder, oben wer auf dich wartet
+  expect(([...live.querySelectorAll(".live-box")] as any[]).map(b => b.className)).toEqual(["live-box blocked", "live-box working"]);
+  expect(box("blocked").querySelector(".live-h").textContent).toBe("Wartet auf dich1");
+  expect(ids("blocked")).toEqual(["w1:p1"]);
+  expect(box("working").querySelector(".live-n").textContent).toBe("1");
+  expect(ids("working")).toEqual(["w1:p2"]);
+  expect(box("working").querySelector(".live-t").textContent).toBe("Prio 1");
+  expect(box("working").querySelector(".live-p").textContent).toBe("idlegame");
+  // Nur die arbeitende Karte trägt die Kante
   expect(d.querySelector('.card[data-card="w1:p2"]')!.classList.contains("is-working")).toBe(true);
   expect(d.querySelector('.card[data-card="w1:p1"]')!.classList.contains("is-working")).toBe(false);
-  // Mit dem Filter "arbeitet" steht dasselbe schon in der Liste
+  // Mit gesetztem Filter steht dasselbe schon in der Liste: das Feld dazu entfällt, das andere bleibt
   (d.querySelector('#counts [data-filter="working"]') as any).click();
   await tick(40);
-  expect(live.hidden).toBe(true);
+  expect(box("working")).toBeNull();
+  expect(box("blocked")).not.toBeNull();
   (d.querySelector('#counts [data-filter="working"]') as any).click();
   await tick(40);
-  expect(live.hidden).toBe(false);
-  // Mehr als sechs: der Rest über den Filter
-  const many = Array.from({ length: 8 }, (_, i) => ({ ...STATE.agents[1], id: "w1:x" + i, title: "Lauf " + i, since: 1000 + i }));
-  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: [STATE.agents[0], ...many] } });
+  expect(box("working")).not.toBeNull();
+  // Mehr als hineinpasst: der Rest über den Filter, wer am längsten läuft oder wartet, steht oben
+  const many = (st: string, n: number) => Array.from({ length: n }, (_, i) => ({ ...STATE.agents[1], id: "w1:" + st + i, title: st + " " + i, status: st, since: 1000 + i, dialog: st === "blocked" ? STATE.agents[0].dialog : null }));
+  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: [...many("working", 8), ...many("blocked", 5)] } });
   await tick(60);
-  expect(live.querySelectorAll(".live-row").length).toBe(6);
-  expect(live.querySelector(".live-n").textContent).toBe("8");
-  expect(live.querySelector(".live-more").textContent).toBe("2 weitere Agents arbeiten");
-  // Wer am längsten läuft, steht oben
-  expect(live.querySelector(".live-row .live-t").textContent).toBe("Lauf 0");
+  expect(ids("working").length).toBe(6);
+  expect(box("working").querySelector(".live-n").textContent).toBe("8");
+  expect(box("working").querySelector(".live-more").textContent).toBe("2 weitere Agents arbeiten");
+  expect(box("working").querySelector(".live-t").textContent).toBe("working 0");
+  expect(ids("blocked").length).toBe(4);
+  expect(box("blocked").querySelector(".live-more").textContent).toBe("1 weiterer Agent wartet");
+  expect(box("blocked").querySelector(".live-more").dataset.filter).toBe("blocked");
   FakeWS.last!.push({ type: "state", data: STATE });
   await tick(60);
-  (live.querySelector(".live-row") as any).click();
+  (box("blocked").querySelector(".live-row") as any).click();
   await tick(100);
-  expect(d.getElementById("msg")).not.toBeNull();
-  // Niemand arbeitet: kein leeres Feld
-  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: [STATE.agents[0]] } });
+  expect(d.querySelector("#p-main .dhead")!.textContent).toContain("Firmware-Update");
+  // Niemand wartet oder arbeitet: kein leeres Feld
+  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: [{ ...STATE.agents[1], status: "idle" }] } });
   await tick(60);
   expect(live.hidden).toBe(true);
   await w.happyDOM.abort(); w.close();
