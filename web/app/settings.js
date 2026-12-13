@@ -307,8 +307,8 @@
     return false;
   }
   // Claude Code fragt in einem neuen Ordner „Diesem Ordner vertrauen?“; auf Wunsch beantwortet der Server das selbst
-  // Für alle Geräte: fehlt bei alten Einstellungen und gilt dann als an
-  const briefSetHTML = () => sw("brief", "Zusammenfassung über der Liste", "Zeigt oben in der Liste, was seit dem letzten „Gelesen“ passiert ist. Gilt auf allen Geräten.", H.settings.brief !== false);
+  // Für alle Geräte, ohne Angabe aus
+  const briefSetHTML = () => sw("brief", "Zusammenfassung über der Liste", "Zeigt oben in der Liste, was seit dem letzten „Gelesen“ passiert ist. Gilt auf allen Geräten.", H.settings.brief === true);
   const trustSetHTML = () => sw("autoTrust", "Ordner-Vertrauen selbst bestätigen", "Beantwortet die Frage von Claude Code „Diesem Ordner vertrauen?“ automatisch. Aus ist sicherer: die Frage schützt vor Hooks und MCP-Servern aus fremden Repos.", !!H.settings.autoTrust);
   const SLEEP_OPTS = [[0, "Nie"], [2, "2 Std"], [6, "6 Std"], [12, "12 Std"], [24, "1 Tag"], [48, "2 Tage"]];
   function sleepSetHTML() {

@@ -300,6 +300,7 @@ test("Agent-Menü: Schlafen legen schickt sleep; Einstellungen speichern die Stu
 });
 
 test("Zusammenfassung oben in der Liste: Kennzahlen, Antippen öffnet, Zusammenfassen und Gelesen gehen an den Server", async () => {
+  fake.BRIEF = true;
   const w = await boot();
   const d = w.document;
   await new Promise(r => setTimeout(r, 50));
@@ -323,37 +324,39 @@ test("Zusammenfassung oben in der Liste: Kennzahlen, Antippen öffnet, Zusammenf
   await new Promise(r => setTimeout(r, 60));
   expect(d.querySelector(".feed")).not.toBeNull();
   await w.happyDOM.abort(); w.close();
+  fake.BRIEF = undefined;
 });
 
-test("Zusammenfassung abschalten: Schalter in den Einstellungen blendet die Karte aus, PUT schickt brief", async () => {
+test("Zusammenfassung über der Liste: ohne Angabe aus, der Schalter in den Einstellungen blendet sie ein und wieder aus", async () => {
+  calls.length = 0;
   const w = await boot();
   const d = w.document;
   await new Promise(r => setTimeout(r, 50));
-  expect(d.querySelector(".brief")).not.toBeNull();
+  expect(d.querySelector(".brief")).toBeNull();
+  expect(calls.some(c => c.p === "/api/brief")).toBe(false);
   (d.querySelector('[data-tab="settings"]') as any).click();
   await new Promise(r => setTimeout(r, 50));
   const sw = d.querySelector('[data-sw="brief"]') as any;
-  // fehlt in alten Einstellungen und gilt dann als an
-  expect(sw.getAttribute("aria-checked")).toBe("true");
+  expect(sw.getAttribute("aria-checked")).toBe("false");
   calls.length = 0;
   sw.click();
   await new Promise(r => setTimeout(r, 50));
-  expect(sw.getAttribute("aria-checked")).toBe("false");
-  expect(calls.find(c => c.p === "/api/settings" && c.m === "PUT")?.body.brief).toBe(false);
-  (d.querySelector('[data-tab="agents"]') as any).click();
-  await new Promise(r => setTimeout(r, 50));
-  expect(d.querySelector(".brief")).toBeNull();
-  // wieder an: die Karte wird neu geladen
-  (d.querySelector('[data-tab="settings"]') as any).click();
-  await new Promise(r => setTimeout(r, 50));
-  calls.length = 0;
-  (d.querySelector('[data-sw="brief"]') as any).click();
-  await new Promise(r => setTimeout(r, 50));
+  expect(sw.getAttribute("aria-checked")).toBe("true");
   expect(calls.find(c => c.p === "/api/settings" && c.m === "PUT")?.body.brief).toBe(true);
   expect(calls.some(c => c.p === "/api/brief" && c.m === "GET")).toBe(true);
   (d.querySelector('[data-tab="agents"]') as any).click();
   await new Promise(r => setTimeout(r, 50));
   expect(d.querySelector(".brief")).not.toBeNull();
+  // wieder aus: die Karte verschwindet
+  (d.querySelector('[data-tab="settings"]') as any).click();
+  await new Promise(r => setTimeout(r, 50));
+  calls.length = 0;
+  (d.querySelector('[data-sw="brief"]') as any).click();
+  await new Promise(r => setTimeout(r, 50));
+  expect(calls.find(c => c.p === "/api/settings" && c.m === "PUT")?.body.brief).toBe(false);
+  (d.querySelector('[data-tab="agents"]') as any).click();
+  await new Promise(r => setTimeout(r, 50));
+  expect(d.querySelector(".brief")).toBeNull();
   await w.happyDOM.abort(); w.close();
 });
 
