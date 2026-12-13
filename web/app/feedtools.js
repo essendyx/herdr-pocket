@@ -257,6 +257,8 @@
   // Zitieren: markierten Teil (sonst die Antwort, lang gekürzt) als Markdown-Zitat ins Eingabefeld, dahinter weiterschreiben.
   // Die Markierung wird schon beim Drücken gemerkt, weil das Tippen auf den Knopf sie am Handy aufhebt.
   const quoteTexts = {};
+  // Eigene Nachrichten (chat.js legt sie ab): Kopieren und Wiederverwenden im Kontextmenü
+  const userTexts = {};
   const QUOTE_SVG = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 18v-4.5C4 9.4 6.1 7 9.5 6l.8 1.6C8.3 8.4 7.4 9.7 7.3 11.5H10V18H4Zm10 0v-4.5c0-4.1 2.1-6.5 5.5-7.5l.8 1.6c-2 .8-2.9 2.1-3 3.9H20V18h-6Z"/></svg>';
   let quoteSel = { k: "", text: "", at: 0 };
   function selectionIn(k) {
@@ -303,5 +305,5 @@
   }
   // Für die anderen Teile: Konstanten
   Object.assign(H, { autoRead, cap, chatTitle, hashStr, previewsOf, QUOTE_SVG, quoteTexts, readKey, SPEAK, SPEAK_SVG,
-    speakTexts });
+    speakTexts, userTexts });
 })();

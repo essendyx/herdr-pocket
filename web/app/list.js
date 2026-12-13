@@ -262,5 +262,5 @@
     keepFocus($("#listBody"), () => morph($("#listBody"), h));
   }
   // Für die anderen Teile: Konstanten
-  Object.assign(H, { byId, favBtn, projDir, projName, shellById, shown, sleepers, toggleFav, waitMs });
+  Object.assign(H, { byId, canFav, favBtn, isFav, projDir, projName, shellById, shown, sleepers, toggleFav, waitMs });
 })();

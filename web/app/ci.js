@@ -264,7 +264,10 @@
     draft(id, text);
   }
   // Text ins Eingabefeld des Agents (Chat). Arbeitet er gerade, sagt der Hinweis, dass das Senden in die Warteschlange geht.
+  // Ein angefangener Entwurf bleibt stehen, der neue Text kommt dahinter (nicht doppelt bei zweitem Tippen).
   function draft(id, text) {
+    const old = String(H.drafts[id] || "").replace(/\s+$/, "");
+    if (old.trim()) text = old.includes(text) ? old : old + "\n\n" + text;
     H.drafts[id] = text; store.set("drafts", H.drafts);
     state.view = "chat"; renderMain();
     setTimeout(() => { const ta = $("#msg"); if (ta) { ta.value = text; ta.dispatchEvent(new Event("input", { bubbles: true })); ta.focus(); } }, 50);

@@ -1,5 +1,6 @@
-// herdr App, Teil rewind.js. "Ab hier neu": langer Druck (oder Rechtsklick) auf eine eigene Nachricht im Chat springt
-// zurück bis vor diese Nachricht, auf Wunsch samt Code. Vorher eine Bestätigung, die klar sagt, was zurückgesetzt wird.
+// herdr App, Teil rewind.js. "Ab hier neu": im Kontextmenü einer eigenen Nachricht im Chat (langer Druck oder Rechtsklick,
+// siehe ctxmenu.js) springt Claude zurück bis vor diese Nachricht, auf Wunsch samt Code. Vorher eine Bestätigung, die klar
+// sagt, was zurückgesetzt wird.
 // Danach steht die Nachricht im Eingabefeld zum Bearbeiten. Der Server bedient dafür das Menü /rewind und prüft jeden
 // Schritt (server/rewind.ts); geht etwas nicht eindeutig, bleibt das Menü offen und erscheint als Menü-Karte.
 // Nur bei Agents, die es können (bisher Claude Code); sonst gibt es den Eintrag nicht.
@@ -14,7 +15,7 @@
   const enc = encodeURIComponent;
   const KINDS = ["claude"];
   const canRewind = a => !!a && KINDS.includes(a.kind || "claude");
-  H.share({ canRewind, rewindTarget });
+  H.share({ canRewind, rewindOpen: open, rewindTarget });
 
   // Welche Nachricht: von hinten gezählt (1 = letzte eigene), dazu ihr Text. Nachrichten vor der letzten Kompaktierung
   // kennt Claude im Menü nicht mehr, dort gibt es den Eintrag nicht.
@@ -70,27 +71,4 @@
     ask(a, tg);
     return true;
   }
-
-  // Langer Druck auf eine eigene Nachricht (nicht beim Wischen oder Markieren); am Rechner Rechtsklick
-  let timer = null, sx = 0, sy = 0, fired = false;
-  document.addEventListener("pointerdown", e => {
-    const el = e.target.closest && e.target.closest("#feedScroll .msg-user:not(.pending)");
-    clearTimeout(timer); fired = false;
-    if (!el || e.button > 0 || !canRewind(byId(state.agent))) return;
-    sx = e.clientX; sy = e.clientY;
-    timer = setTimeout(() => { timer = null; const s = window.getSelection && String(window.getSelection() || ""); if (!s && open(el)) fired = true; }, 600);
-  });
-  document.addEventListener("pointermove", e => { if (timer && Math.hypot(e.clientX - sx, e.clientY - sy) > 10) { clearTimeout(timer); timer = null; } }, true);
-  ["pointerup", "pointercancel"].forEach(t => document.addEventListener(t, () => { clearTimeout(timer); timer = null; if (fired) setTimeout(() => { fired = false; }, 400); }, true));
-  // Nach dem langen Druck keinen Klick auf die Nachricht (Bild, Datei) auslösen
-  document.addEventListener("click", e => {
-    if (!fired || !(e.target.closest && e.target.closest("#feedScroll"))) return;
-    fired = false; e.preventDefault(); e.stopPropagation();
-  }, true);
-  document.addEventListener("contextmenu", e => {
-    const el = e.target.closest && e.target.closest("#feedScroll .msg-user:not(.pending)");
-    if (!el) return;
-    if (fired) { e.preventDefault(); return; }
-    if (open(el)) e.preventDefault();
-  });
 })();

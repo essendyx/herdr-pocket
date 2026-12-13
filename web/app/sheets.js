@@ -148,7 +148,7 @@
   function setInert() {
     const tops = modals.map(m => m.el);
     [...document.body.children, ...app.children].forEach(e => {
-      if (e === app || /^(SCRIPT|STYLE)$/.test(e.tagName) || e.id === "toast" || e.id === "undo") return;
+      if (e === app || /^(SCRIPT|STYLE)$/.test(e.tagName) || e.id === "toast" || e.id === "undo" || e.id === "ctxHost") return;
       const on = modals.length > 0 && !tops.some(t => e === t || e.contains(t));
       if (on) e.setAttribute("inert", ""); else e.removeAttribute("inert");
     });

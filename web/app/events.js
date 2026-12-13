@@ -49,7 +49,9 @@
     if (t.hasAttribute("data-pv-close")) { closePreview(); return; }
     if (t.hasAttribute("data-pv-reload")) { if ($(".pview .pvbody")) previewLogin(); else { const f = $(".pview iframe"); if (f) f.src = f.src; } return; }
     if (t.hasAttribute("data-pv-signin")) { previewSignin(); return; }
+    if (t.hasAttribute("data-tobottom")) { H.feedBottom(); return; }
     if (t.dataset.quote) { quoteInto(t.dataset.quote); return; }
+    if (t.dataset.copymsg) { const v = H.quoteTexts[t.dataset.copymsg]; if (v != null) copyText(v, "Antwort kopiert"); return; }
     if (t.dataset.speak) { if (H.speaking === t.dataset.speak) stopSpeak(); else speak(speakTexts[t.dataset.speak] || "", t.dataset.speak); return; }
     if (t.hasAttribute("data-autoread")) {
       const a = byId(state.agent); if (!a) return;
@@ -172,7 +174,12 @@
     if (t.dataset.filter) { state.filter = state.filter === t.dataset.filter ? null : t.dataset.filter; renderList(); return; }
     if (t.dataset.shell) { openShell(t.dataset.shell); return; }
     if (t.dataset.agentHere) { agentHereAsk(t.dataset.agentHere); return; }
-    if (t.dataset.closeShell) { closeShell(t.dataset.closeShell); return; }
+    // Schließen beendet, was in der Shell läuft, und lässt sich nicht zurückholen: erst fragen
+    if (t.dataset.closeShell) {
+      const sid = t.dataset.closeShell;
+      confirmSheet("Shell schließen?", "Was in der Shell läuft, wird beendet.", [{ l: "Shell schließen", kind: "danger", act: () => closeShell(sid) }, { l: "Abbrechen" }]);
+      return;
+    }
     if (t.dataset.oldAcct !== undefined) { H.oldAcctAsk(t.dataset.oldAcct); return; }
     if (t.dataset.closeProject) {
       const dir = t.dataset.closeProject;
@@ -362,9 +369,19 @@
     }
     if (t.hasAttribute("data-clear-msg")) {
       const ta = $("#msg"); if (!ta) return;
-      ta.value = ""; const key = state.shell ? "s:" + state.shell : state.agent;
+      const key = state.shell ? "s:" + state.shell : state.agent, was = ta.value, wasImgs = key ? imgs[key] : null;
+      ta.value = "";
       if (key) { delete H.drafts[key]; store.set("drafts", H.drafts); delete imgs[key]; store.set("imgs", imgs); }
-      autoGrow(ta); ta.focus(); return;
+      autoGrow(ta); ta.focus();
+      // Versehentlich getippt: Text und Anhänge kommen mit Rückgängig zurück, solange dort nichts Neues steht
+      if (key && was.trim()) showUndo(T("Eingabe geleert"), () => {
+        if ((H.drafts[key] || "").trim()) { toast("Im Eingabefeld steht schon etwas Neues"); return; }
+        H.drafts[key] = was; store.set("drafts", H.drafts);
+        if (wasImgs) { imgs[key] = wasImgs; store.set("imgs", imgs); }
+        const t2 = $("#msg");
+        if (t2 && (state.shell ? "s:" + state.shell : state.agent) === key) { t2.value = was; autoGrow(t2); t2.focus(); }
+      });
+      return;
     }
     if (t.hasAttribute("data-mic")) { dictate(t); return; }
     if (t.hasAttribute("data-send")) { if (H.laterFired) { H.laterFired = false; return; } send(); return; }

@@ -26,7 +26,7 @@
     get costs() { return costs; }, set costs(v) { costs = v; },
     get costSel() { return costSel; }, set costSel(v) { costSel = v; }, costsHTML,
     get feedStick() { return feedStick; }, set feedStick(v) { feedStick = v; }, focusSel, keepFocus, loadCosts,
-    openCosts, renderMain, scrollTerm, syncClear, tlHTML });
+    feedBottom, openCosts, renderMain, scrollTerm, syncClear, tlHTML });
   function planHTML(a) {
     const p = a.plan || [];
     if (!p.length && !a.subs) return "";
@@ -73,7 +73,22 @@
     const fs = e.target;
     if (!fs || fs.id !== "feedScroll" || !feedVisible(fs)) return;
     feedStick = fs.scrollHeight - fs.scrollTop - fs.clientHeight < 60; feedTop = fs.scrollTop;
+    syncToBottom();
   }, true);
+  // Knopf "Zum Neuesten" über dem Eingabefeld: sichtbar, sobald man im Chat hochgescrollt hat, mit Punkt, wenn
+  // seitdem Neues dazugekommen ist
+  let seenLen = 0;
+  function syncToBottom() {
+    const b = document.querySelector("[data-tobottom]"); if (!b) return;
+    const fs = $("#feedScroll"), F = H.feeds[state.agent], n = F && F.feed ? F.feed.length : 0;
+    const show = feedVisible(fs) && !feedStick;
+    if (!show) seenLen = n;
+    b.hidden = !show; b.classList.toggle("new", show && n > seenLen);
+  }
+  function feedBottom() {
+    const fs = $("#feedScroll"); if (!fs) return;
+    fs.scrollTop = fs.scrollHeight; feedStick = true; feedTop = fs.scrollTop; syncToBottom();
+  }
   function applyFeedScroll(atBottom, top) {
     const nfs = $("#feedScroll"); if (!nfs) return;
     if (feedVisible(nfs)) { nfs.scrollTop = atBottom ? nfs.scrollHeight : top; feedStick = atBottom; feedTop = nfs.scrollTop; }
@@ -131,6 +146,7 @@
     if (H.voice || H.voiceBusy) markVoice();
     if (nt && key && !kept) { nt.value = H.drafts[key] || ""; autoGrow(nt); if (hadFocus) { nt.focus(); try { nt.setSelectionRange(sel[0], sel[1]); } catch (_) {} } }
     applyFeedScroll(atBottom, top);
+    syncToBottom();
     const nsc = sc && [...m.querySelectorAll(".scroll")].find(x => x.id !== "feedScroll");
     if (nsc && nsc !== sc && nsc.className === sc.className) nsc.scrollTop = scTop;
     if (fsel && !m.contains(document.activeElement)) { const n = m.querySelector(fsel); if (n) try { n.focus({ preventScroll: true }); } catch (_) {} }
@@ -234,6 +250,7 @@
           ? '<div class="scroll gutter">' + changesHTML(a) + '</div>'
           : '<pre class="term" id="term">' + esc(H.screens[a.id] || "Lade …") + '</pre>') +
         '<div class="composer gutter">' +
+          '<button type="button" class="tobottom" data-tobottom hidden title="Zum Neuesten" aria-label="Zum Neuesten"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button>' +
           '<div class="keys">' +
             (a.status === "blocked" && a.dialog && a.dialog.kind !== "trust" ? a.dialog.options.map((o, i) => i + 1 === a.dialog.freeText ? "" : '<button type="button" data-opt="' + (i + 1) + '" data-hash="' + esc(a.dialog.hash) + '" data-noi18n>' + (i + 1) + ' ' + esc(a.dialog.always && a.dialog.always.n === i + 1 ? T(a.dialog.always.scope === "persist" ? "Immer" : "Sitzung") : o.split(/[ ,]/)[0]) + '</button>').join("") + (a.dialog.multi ? '<button type="button" data-opt="submit" data-hash="' + esc(a.dialog.hash) + '">✓ Absenden</button>' : "") : "") +
             '<button type="button" data-snippets title="Gespeicherte Vorlagen einfügen">Vorlagen</button>' +
@@ -258,7 +275,21 @@
     });
     if (state.view === "term") scrollTerm();
   }
-  function scrollTerm() { const t = $("#term"); if (t) t.scrollTop = t.scrollHeight; }
+  // Terminal: ans Ende nur, wenn man dort schon war. Wer zurückgescrollt hat, behält die Stelle, auch über ein
+  // Neuzeichnen. Ein anderes Fenster beginnt wieder am Ende; force nach dem eigenen Absenden.
+  let termStick = true, termTop = 0, termKey = "";
+  document.addEventListener("scroll", e => {
+    const t = e.target;
+    if (!t || t.id !== "term" || !t.clientHeight) return;
+    termStick = t.scrollHeight - t.scrollTop - t.clientHeight < 40; termTop = t.scrollTop;
+  }, true);
+  function scrollTerm(force) {
+    const t = $("#term"); if (!t) return;
+    const k = state.shell ? "s:" + state.shell : state.agent || "";
+    if (k !== termKey) { termKey = k; termStick = true; }
+    if (force || termStick) { t.scrollTop = t.scrollHeight; termStick = true; termTop = t.scrollTop; }
+    else if (Math.abs(t.scrollTop - termTop) > 1) t.scrollTop = termTop;
+  }
 
   function shellPane(x) {
     return '<div class="dhead gutter">' + BACK +

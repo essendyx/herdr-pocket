@@ -142,6 +142,8 @@
       const m = imgs[key];
       if (m) { raw.replace(/\[(?:Bild|Datei) (\d+)\]/g, (_, n) => { delete m[n]; return ""; }); if (!Object.keys(m).length) delete imgs[key]; store.set("imgs", imgs); }
       raw = null;
+      // Nach dem eigenen Senden wieder ans Ende, auch wenn man vorher hochgescrollt hatte
+      if (keyNow() === key) { if (shell) H.scrollTerm(true); else H.feedBottom(); }
       if (H.optUndo && H.optUndo.key === key) { H.optUndo = null; renderMain(); }
     } catch (e) { toast(e.message); }
     finally {
