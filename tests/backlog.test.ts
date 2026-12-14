@@ -4,7 +4,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { Backlog, cleanBacklog, BACKLOG_FILE } from "../server/backlog.ts";
 import { backlogRoutes } from "../server/routes/backlog.ts";
-import { agentApiRoutes } from "../server/routes/agentapi.ts";
+import { agentApiRoutes, callerOf } from "../server/routes/agentapi.ts";
 import { NotifyLimit } from "../server/agentapi.ts";
 
 const dir = () => mkdtempSync(join(tmpdir(), "backlog-"));
@@ -105,4 +105,24 @@ test("Agent-Schnittstelle: add_backlog_item mit Projekt aus dem Ordner und Brems
   expect((await post({ text: "Zwei", project: "../x", cwd: "/anderswo" })).body.project).toBe("");
   expect((await post({ text: "Drei" })).status).toBe(429);
   expect(b.list().length).toBe(2);
+});
+
+test("Agent-Schnittstelle: end_session findet den Agent über sein Fenster oder eindeutig über den Ordner", async () => {
+  const agents = [
+    { id: "w1:p1", project: "app", cwd: "/src/app/sub", home: "/src/app", status: "working" },
+    { id: "w1:p2", project: "app", cwd: "/src/app", home: "/src/app", status: "done" },
+    { id: "w2:p1", project: "api", cwd: "/src/api", home: "/src/api", status: "working" },
+  ];
+  expect(callerOf(agents, "w1:p1", "/src/app")?.id).toBe("w1:p1");
+  expect(callerOf(agents, "w1:p1", "/src/api")).toBeNull();
+  expect(callerOf(agents, "w9:p9", "/src/app")).toBeNull();
+  expect(callerOf(agents, "", "/src/api")?.id).toBe("w2:p1");
+  expect(callerOf(agents, "", "/src/app")).toBeNull();
+  const ended: any[] = [];
+  const route = agentApiRoutes({ poller: { snapshot: { agents } } as any, settings: () => ({}) as any, pushHub: {} as any, activity: {} as any, limit: new NotifyLimit(10, 60_000), end: (pane, summary) => ended.push([pane, summary]) });
+  const post = async (body: unknown) => { const r = await route(...req("POST", "/api/agent/end", body)); return { status: r.status, body: await r.json() }; };
+  expect((await post({ summary: "  ", pane: "w2:p1", cwd: "/src/api" })).status).toBe(400);
+  expect((await post({ summary: "fertig", pane: "w2:p1", cwd: "/src/app" })).status).toBe(404);
+  expect((await post({ summary: "Fertig:\n  PR gemergt", pane: "w2:p1", cwd: "/src/api" })).body).toEqual({ ok: true, project: "api" });
+  expect(ended).toEqual([["w2:p1", "Fertig:\n PR gemergt"]]);
 });

@@ -2879,9 +2879,70 @@ async function autoCloseTick() {
   } finally { autoCloseBusy = false; scheduleState(); }
 }
 setInterval(() => { void autoCloseTick().catch(e => console.error("Aufräumen:", e)); }, 5 * 60_000);
+// Autonome Agents (start_agent mit autonomous), in mcp-autonomous.json. Sie beenden sich mit end_session (herdr-mcp) nach
+// ihrem letzten Schritt; tun sie es nicht, beendet die App sie, sobald ihr PR gemergt ist und sie 15 Minuten ruhig sind.
+type AutoAgent = { pane: string; project: string; at: number };
+let autoAgents: AutoAgent[] = (readJson<AutoAgent[]>("mcp-autonomous.json", []) || []).filter(x => x && typeof x.pane === "string" && Number.isFinite(x.at));
+const saveAuto = (next: AutoAgent[]) => { autoAgents = next; writeJson("mcp-autonomous.json", autoAgents); };
+poller.addEventListener("snapshot", () => {
+  if (!poller.snapshot.ok) return;
+  const ids = new Set(poller.snapshot.agents.map(a => a.id));
+  if (autoAgents.some(x => !ids.has(x.pane) && Date.now() - x.at > 60_000)) saveAuto(autoAgents.filter(x => ids.has(x.pane) || Date.now() - x.at <= 60_000));
+});
+// end_session: nach dem laufenden Schritt beenden (archiviert) und das Fazit aufs Handy
+const endAfterTurn = new Map<string, { summary: string; at: number }>();
+async function finishSelf(pane: string, summary: string) {
+  endAfterTurn.delete(pane);
+  const a = agentOf(pane);
+  if (!a) return;
+  try { await endAgentAs(a, { archive: true, force: false }); }
+  catch (e: any) { console.error("end_session:", a.project, e?.message || e); return; }
+  saveAuto(autoAgents.filter(x => x.pane !== pane));
+  broadcast({ type: "activity", entry: activity.add({ s: "end", pane: a.id, project: a.project, w: LABEL.selfEnd, d: summary }) });
+  void pushHub.notifyAll({ title: a.project + " " + tr("ist fertig", L()), body: summary.slice(0, 300), pane: "" }).catch(e => console.error("Push:", e));
+  scheduleState();
+}
+function requestEnd(pane: string, summary: string) {
+  endAfterTurn.set(pane, { summary, at: Date.now() });
+  const a = agentOf(pane);
+  // Schon ruhig (der Aufruf kam im letzten Schritt und der ist vorbei): gleich, sonst beim nächsten "fertig"
+  if (a && a.status !== "working" && !mcpWaiting(a)) setTimeout(() => { const e = endAfterTurn.get(pane); if (e) void finishSelf(pane, e.summary); }, 5000);
+}
+hooks.onStatus.push((a, _from, to) => {
+  const e = endAfterTurn.get(a.id);
+  if (e && (to === "done" || to === "idle")) setTimeout(() => { const cur = agentOf(a.id), x = endAfterTurn.get(a.id); if (cur && x && cur.status !== "working") void finishSelf(a.id, x.summary); }, 3000);
+});
+// Alle 5 Minuten: übrig gebliebene end_session-Wünsche (älter als 2 Stunden verfallen) und autonome Agents mit gemergtem PR
+let autoBusy = false;
+async function autoTick() {
+  if (autoBusy || !poller.snapshot.ok) return;
+  autoBusy = true;
+  try {
+    const now = Date.now();
+    for (const [pane, e] of [...endAfterTurn]) {
+      const a = agentOf(pane);
+      if (!a || now - e.at > 2 * 3_600_000) endAfterTurn.delete(pane);
+      else if (a.status !== "working" && !mcpWaiting(a)) await finishSelf(pane, e.summary);
+    }
+    for (const x of autoAgents) {
+      const a = agentOf(x.pane);
+      if (!a || endAfterTurn.has(a.id) || a.status === "working" || mcpWaiting(a) || queue.list(a.id).length) continue;
+      if (now - Math.max(a.since, mtimeOf(a) || 0) < 15 * 60_000) continue;
+      const g = await gitInfo(exec, await prDir(a), !!FEATURES.gh).catch(() => null);
+      if (!g?.repo || g.pr?.state !== "MERGED") continue;
+      const s = await mcpDeps.summary(a.id).catch(() => null);
+      await finishSelf(a.id, (s && s.lines.slice(0, 4).join("\n")) || tr("PR gemergt", L()) + ": " + g.pr.url);
+    }
+  } finally { autoBusy = false; }
+}
+setInterval(() => { void autoTick().catch(e => console.error("Autonom:", e)); }, 5 * 60_000);
 const mcpDeps: McpDeps = {
   mode: mcpMode,
   lang: () => L() === "en" ? "en" : "de",
+  autonomous(id) {
+    const a = mcpAgent(id);
+    saveAuto([...autoAgents.filter(x => x.pane !== a.id), { pane: a.id, project: a.project, at: Date.now() }]);
+  },
   agents: () => poller.snapshot.agents.map(a => ({ id: a.id, project: a.project, kind: a.kind || "claude", status: mcpWaiting(a) ? "blocked" : a.status, title: plainTitle(a.title), waiting: mcpWaiting(a), session: a.sessionId || undefined, queued: queue.list(a.id).length, origin: originOf(origins, a) })),
   async chat(id, limit) {
     const a = agentOf(id); if (!a) return [];
@@ -3191,6 +3252,8 @@ const liveStatus = (id: string) => poller.snapshot.agents.find(x => x.id === id)
 // Status wie ihn die App zeigt: offene Frage ohne "wartet" von herdr zählt als wartend (effStatus)
 const shownAgents = () => poller.snapshot.agents.map(x => ({ ...x, status: effStatus(x) }));
 function schedulePush(a: Agent, to: Status) {
+  // Beendet sich gleich selbst (end_session): statt "fertig" kommt die Mitteilung mit seinem Fazit
+  if (to === "done" && endAfterTurn.has(a.id)) { pushDebounce.cancel(a.id); return; }
   pushDebounce.cancel(a.id);
   if (!shouldNotify(to, settings, new Date(), isListed(mutes, a), projectMuted(a))) return;
   pushDebounce.schedule(a.id, to, async () => {
@@ -3226,7 +3289,7 @@ hooks.onStatus.push((a, _from, to) => schedulePush(a, to));
 pushHidden = a => schedulePush(a, "blocked");
 poller.addEventListener("snapshot", () => pushDebounce.forget(new Set(poller.snapshot.agents.map(x => x.id))));
 // Agent-Schnittstelle und Push erst hier: sie brauchen pushHub
-agentRoute = agentApiRoutes({ poller, settings: () => settings, pushHub, activity, limit: agentNotifyLimit, backlog, backlogLimit, projectOf: projectOfDir });
+agentRoute = agentApiRoutes({ poller, settings: () => settings, pushHub, activity, limit: agentNotifyLimit, backlog, backlogLimit, projectOf: projectOfDir, end: requestEnd });
 extraRoutes.push(backlogRoutes({ backlog }));
 extraRoutes.push(pushRoutes({ vapidKey, pushHub, settings: () => settings, lang: L }));
 

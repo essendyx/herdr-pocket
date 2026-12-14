@@ -1,6 +1,6 @@
 // Fernsteuerung per MCP (server/mcp.ts): Werkzeuge je Stufe, Agent-Suche, Schutz beim Beantworten, HTTP-Teil
 import { test, expect } from "bun:test";
-import { handleMcp, mcpHttp, findAgent, toolsFor, WAIT_MAX_JSON, type McpDeps, type McpMode, type McpAgent, type McpDialog, type McpProject } from "../server/mcp.ts";
+import { handleMcp, mcpHttp, findAgent, toolsFor, autoBranch, WAIT_MAX_JSON, type McpDeps, type McpMode, type McpAgent, type McpDialog, type McpProject } from "../server/mcp.ts";
 import { mcpAudience, ConfigError } from "../server/config.ts";
 import { mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -54,6 +54,7 @@ function fakeDeps(mode: McpMode = "full", extra: McpProject[] = []) {
       { id: "w1:p2", project: "blog", kind: "codex", title: "", status: "working", waiting: false, queued: 0, idleSince: Date.now() },
       { id: "w3:p1", project: "shop", kind: "claude", title: "", status: "done", waiting: false, queued: 0, idleSince: Date.now() - 60_000 },
     ],
+    autonomous: id => { calls.push(["autonomous", id]); },
     closeMany: async ids => { calls.push(["closeMany", ids]); return ids.map(id => id === "w2:p2" ? { id, ok: false, error: "started working again" } : { id, ok: true }); },
     stop: async (id, o) => { calls.push(["stop", id, o]); if (id === "w2:p2") throw Object.assign(new Error("Agent hat sich nicht beendet"), { status: 504 }); return { session: id === "w2:p1" ? "sess-1" : null }; },
     start: async o => { calls.push(["start", o]); return { id: "w9:p1", model: o.model || "opus", effort: o.effort || "high", mode: o.mode || "auto" }; },
@@ -814,4 +815,37 @@ test("pr_status: alle Projekte, ein Projekt, PR des Agents; Fehler bei falschen 
   expect(text(await call(d, "pr_status", { project: "blog" }))).toContain("not a git repository");
   expect(text(await call(d, "pr_status", { project: "x", agent: "shop" }))).toContain("either agent or project");
   expect(text(await call(d, "pr_status", { since: "gestern" }))).toContain("Invalid since");
+});
+
+test("start_agent autonomous: Zusatz zum Auftrag, eigener Branch, Markierung; Fehler ohne Auftrag, ohne Git, mit anderem Modus", async () => {
+  const { d, calls } = fakeDeps();
+  const r = JSON.parse(text(await call(d, "start_agent", { project: "api", prompt: "Baue den Export", autonomous: true })));
+  expect(r).toMatchObject({ agent: "w9:p1", autonomous: true, first_message: "sent" });
+  expect(r.branch).toMatch(/^auto\/baue-den-export-[0-9a-z]{1,5}$/);
+  const st = calls.find(c => c[0] === "start")[1];
+  expect(st.branch).toBe(r.branch);
+  expect(st.prompt).toStartWith("Baue den Export\n\n---\nAutonomer Modus");
+  expect(st.prompt).toContain("end_session");
+  expect(st.prompt).toContain("Auto-Merge");
+  expect(calls.find(c => c[0] === "autonomous")).toEqual(["autonomous", "w9:p1"]);
+  // Eigener Branch bleibt, Englisch
+  const en = fakeDeps(); en.d.lang = () => "en";
+  const e = JSON.parse(text(await call(en.d, "start_agent", { project: "api", prompt: "Export", autonomous: true, branch: "feat/export", mode: "auto" })));
+  expect(e.branch).toBe("feat/export");
+  expect(en.calls.find(c => c[0] === "start")[1].prompt).toContain("Autonomous mode: work without asking");
+  // Fehler
+  expect(text(await call(d, "start_agent", { project: "api", autonomous: true }))).toContain("needs prompt");
+  expect(text(await call(d, "start_agent", { project: "leer", prompt: "x", autonomous: true }))).toContain("not a git repository");
+  expect(text(await call(d, "start_agent", { project: "api", prompt: "x", autonomous: true, mode: "plan" }))).toContain("mode auto");
+  expect(text(await call(d, "start_agent", { project: "api", prompt: "x", autonomous: "ja" }))).toContain("must be true or false");
+  expect(calls.filter(c => c[0] === "autonomous").length).toBe(1);
+  // Ohne autonomous kein Zusatz
+  await call(d, "start_agent", { project: "api", prompt: "Nur das" });
+  expect(calls.filter(c => c[0] === "start").at(-1)[1].prompt).toBe("Nur das");
+});
+
+test("autoBranch: Umlaute, Satzzeichen, Länge", () => {
+  expect(autoBranch("Größe der Übersicht ändern!", 1_000_000)).toBe("auto/groesse-der-uebersicht-aendern-lfls");
+  expect(autoBranch("??", 36 ** 5 + 5)).toBe("auto/00005");
+  expect(autoBranch("a".repeat(80), 1).length).toBeLessThanOrEqual(5 + 32 + 1 + 5);
 });

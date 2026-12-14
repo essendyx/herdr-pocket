@@ -2432,6 +2432,8 @@ window.I18N_EN = {
 "Adresse für den Connector: {url}": "Address for the connector: {url}",
 "Per Fernsteuerung (MCP)": "Via remote control (MCP)",
 "Automatisch aufgeräumt": "Cleaned up automatically",
+"Hat sich selbst beendet": "Ended itself",
+"PR gemergt": "Pull request merged",
 "Erledigte Agents automatisch beenden": "End finished agents automatically",
 "Fertige Agents, die so lange ruhig sind, beendet die App und legt sie archiviert in die Liste der beendeten Agents; dort lassen sie sich fortsetzen. Was arbeitet, fragt oder Nachrichten in der Warteschlange hat, bleibt.": "Finished agents that stay quiet this long are ended by the app and kept, archived, in the list of ended agents, where they can be resumed. Agents that work, ask or have queued messages stay.",
 "Nur per Fernsteuerung gestartete": "Only those started via remote control",

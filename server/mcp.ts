@@ -11,6 +11,7 @@ import { parseTerms, SearchArgError, SEARCH_SCOPES, type SearchOpts, type Search
 import type { Summary } from "./mcpsummary.ts";
 import type { AgentDiff, DiffFile } from "./mcpdiff.ts";
 import type { UsageScope } from "./mcpusage.ts";
+import { autonomousSuffix } from "./mcpprompts.ts";
 import { pickCleanup, type CleanCand } from "./mcpcleanup.ts";
 import { prSummary, type RepoStatus } from "./mcpprs.ts";
 import type { Urgent, UrgentMode } from "./urgent.ts";
@@ -86,6 +87,8 @@ export type McpDeps = {
   lang?(): "de" | "en";
   // PR- und Merge-Status über gh (mcpprs.ts): ein Projekt, das Projekt eines Agents (dazu sein Branch) oder alle
   prStatus(o: { project?: string; agent?: string; since: number }): Promise<{ repos: RepoStatus[]; branch?: string | null }>;
+  // Autonom gestartet (start_agent mit autonomous): die App beendet ihn nach end_session oder nach dem Merge seines PRs
+  autonomous(id: string): void;
 };
 
 // Für lange Werkzeuge (wait_for_agent): Abbruch, wenn der Client geht, Fortschritt für Lebenszeichen, Obergrenze der Wartezeit
@@ -245,7 +248,7 @@ const WRITE_TOOLS = [
   },
   {
     name: "start_agent",
-    description: "Start a new coding agent in a project, like \"New agent\" in the app, optionally with a first message. All settings are optional; without them the app's defaults apply (agent_options lists models, effort levels and modes per kind). Returns the id of the new agent once it is ready, usable right away with read_chat and send_message. Before calling, tell the user the project, the kind of agent, model and mode if set, and the first message (or that there is none), and wait for a clear yes.",
+    description: "Start a new coding agent in a project, like \"New agent\" in the app, optionally with a first message. All settings are optional; without them the app's defaults apply (agent_options lists models, effort levels and modes per kind). Returns the id of the new agent once it is ready, usable right away with read_chat and send_message. With autonomous true the agent carries the task through to a merged pull request and ends itself; the user gets a push notification with its summary at the end. Before calling, tell the user the project, the kind of agent, model and mode if set, the first message (or that there is none) and whether it runs autonomously, and wait for a clear yes.",
     inputSchema: {
       type: "object",
       properties: {
@@ -257,6 +260,7 @@ const WRITE_TOOLS = [
         effort: S("Optional reasoning effort (thinking level) of the model, e.g. low, medium, high; allowed values per model in agent_options"),
         mode: S("Optional permission mode, per kind in agent_options. claude: default (asks before changes), acceptEdits (edits files without asking), plan (plans only, changes nothing), auto (app default, decides itself). opencode: its agents such as build or plan. codex and antigravity have none at start."),
         branch: S("Optional: start in a new git worktree on this new branch, next to the project (the project must be a git repository)"),
+        autonomous: { type: "boolean", description: "Autonomous mode (default false): the agent works without asking, opens a pull request with auto-merge, waits for the CI, fixes failures and conflicts itself until it is merged and live, then ends itself. Needs prompt and a git project; without branch it gets its own new worktree branch auto/<name>. Claude runs in mode auto." },
       },
       required: ["project"],
     },
@@ -437,6 +441,12 @@ export function checkStart(ko: McpKindOptions | undefined, kind: string, args: a
     out.branch = branch;
   }
   return out;
+}
+// Branch für einen autonomen Start ohne eigenen: auto/<erste Wörter>-<Zeit>, nur Kleinbuchstaben, Ziffern und Bindestrich
+export function autoBranch(text: string, now: number): string {
+  const ascii = text.toLowerCase().replace(/[äöüß]/g, c => ({ ä: "ae", ö: "oe", ü: "ue", ß: "ss" } as Record<string, string>)[c]).normalize("NFKD").replace(/[^a-z0-9\s-]/g, " ");
+  const words = ascii.split(/[\s-]+/).filter(w => w.length > 1).slice(0, 4).join("-").slice(0, 32).replace(/-+$/, "");
+  return "auto/" + (words ? words + "-" : "") + now.toString(36).slice(-5);
 }
 // Zeitangabe der Suche: Datum, Zeitpunkt oder relativ (24h, 7d, 2w, today, yesterday); ein Datum allein bei until bis Tagesende
 export function parseWhen(v: unknown, end: boolean, now: number, field = end ? "until" : "since"): number | undefined {
@@ -790,13 +800,23 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
       if (!set.includes(kind)) throw new McpToolError(`${pubKind(kind)} is not set up on this server. Kinds set up: ${valid}`);
       const prompt = String(args.prompt ?? "").trim();
       if (prompt.length > 8000) throw new McpToolError("prompt is too long (max 8000 characters)");
+      if (args.autonomous !== undefined && args.autonomous !== null && typeof args.autonomous !== "boolean") throw new McpToolError("autonomous must be true or false");
+      const auto = args.autonomous === true;
+      if (auto) {
+        if (!prompt) throw new McpToolError("autonomous needs prompt: the task the agent should carry through to a merged pull request");
+        if (!p.git) throw new McpToolError(`Project ${p.name} is not a git repository; autonomous mode works with pull requests`);
+        if (kind === "claude" && String(args.mode ?? "").trim() && low(args.mode) !== "auto") throw new McpToolError("autonomous runs Claude in mode auto; leave mode out");
+        if (!String(args.branch ?? "").trim()) args = { ...args, branch: autoBranch(String(args.title || prompt), (d.now || Date.now)()) };
+      }
       const opts = checkStart(d.options().find(o => o.kind === kind), kind, args, p);
       const max = d.maxAgents();
       if (list.length >= max) throw new McpToolError(`Limit reached: ${list.length} agents are running, at most ${max} may run when starting from here (app setting under Remote control). Ask the user to close an agent first.`);
       let r: McpStarted;
-      try { r = await d.start({ project: p.name, kind, prompt: prompt || undefined, ...opts }); }
+      const first = auto ? prompt + autonomousSuffix(d.lang?.() === "en" ? "en" : "de") : prompt;
+      try { r = await d.start({ project: p.name, kind, prompt: first || undefined, ...opts }); }
       catch (e: any) { throw new McpToolError("start_agent failed. " + (e?.status && e?.message ? String(e.message) : "Internal error")); }
       if (prompt) noteSend(r.id, (d.now || Date.now)());
+      if (auto) d.autonomous(r.id);
       d.log("start", { id: r.id, project: p.name, kind, status: "working", title: opts.title || "", waiting: false }, pubKind(kind) + (r.model ? " " + r.model : "") + (prompt ? ": " + clip(prompt, 300) : ""));
       // Name oder erste Nachricht gescheitert: der Agent läuft trotzdem, also ID mit Hinweis statt Fehler
       const warn = r.warnings || [];
@@ -805,8 +825,11 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
       return JSON.stringify({
         agent: r.id, project: p.name, kind: pubKind(kind), model: r.model, effort: r.effort, mode: r.mode, worktree: r.worktree,
         title: opts.title ? (failedName ? "not set" : opts.title) : undefined, first_message: prompt ? (failedFirst ? "failed" : "sent") : "none",
+        autonomous: auto || undefined, branch: auto ? opts.branch : undefined,
         warnings: warn.length ? warn : undefined,
-        note: warn.length ? "The agent is running. Tell the user what failed; send the first message again with send_message if needed." : "The agent is ready. Use this id with read_chat and send_message.",
+        note: warn.length ? "The agent is running. Tell the user what failed; send the first message again with send_message if needed."
+          : auto ? "The agent works autonomously up to a merged pull request and then ends itself; the user gets a push notification with its summary. pr_status and agent_summary show progress meanwhile."
+          : "The agent is ready. Use this id with read_chat and send_message.",
       });
     }
     case "stop_agent": {
