@@ -13,6 +13,13 @@ const OPTIONS = [
   { kind: "codex", name: "Codex", model: "gpt-6.2-sol", mode: null, title: true, modes: [], models: [{ id: "gpt-6.2-sol", name: "GPT-6.2-Sol", efforts: ["low", "medium", "high"], effort: "medium" }] },
   { kind: "agy", name: "Antigravity", model: "gemini-4", mode: null, title: false, modes: [], models: [{ id: "gemini-4", name: "Gemini 4", efforts: ["low", "high"], effort: "high" }] },
 ];
+const DIFF = {
+  repo: true as const, root: "/h/src/shop", branch: "feat/checkout", upstream: "origin/feat/checkout", ahead: 1, behind: 0,
+  changes: [{ path: "src/a.ts", status: "geändert", added: 3, removed: 1 }, { path: "notiz.md", status: "unverfolgt" }, { path: ".env", status: "geändert", added: 1, removed: 0, hidden: true }],
+  base: "origin/main", commits: ["abc123 Checkout"], branchFiles: [{ path: "src/b.ts", added: 10, removed: 2 }],
+  patch: "### src/a.ts\n@@ -1 +1 @@\n-x\n+y", patchOf: "changes" as const, truncated: false, omitted: [],
+  pr: { number: 7, title: "Checkout", url: "https://github.com/a/b/pull/7", state: "OPEN", draft: false, checks: [{ name: "test", state: "ok" as const }, { name: "lint", state: "fail" as const }] },
+};
 function fakeDeps(mode: McpMode = "full") {
   const agents: McpAgent[] = [
     { id: "w1:p1", project: "shop", kind: "claude", status: "blocked", title: "Checkout", waiting: true },
@@ -38,6 +45,9 @@ function fakeDeps(mode: McpMode = "full") {
     createProject: async o => { calls.push(["project", o]); return { name: o.name, path: "~/src/" + o.name, agents: 0, git: o.git || !!o.clone }; },
     search: async o => { calls.push(["search", o]); return { hits: [], notes: [] }; },
     usage: () => [],
+    summary: async id => { calls.push(["summary", id]); return id === "w2:p2" ? { lines: [], source: "extract", cached: false } : { lines: ["Aufgabe: Checkout bauen.", "Erledigt, Tests grün.", "PR: https://github.com/a/b/pull/7"], source: "ai", cached: false, pr_url: "https://github.com/a/b/pull/7", branch: "feat/checkout" }; },
+    diff: async id => { calls.push(["diff", id]); return id === "w1:p2" ? { repo: false } : DIFF; },
+    tokenUsage: async sc => { calls.push(["usage", sc]); return { scope: sc }; },
   };
   return { d, calls, dialogs };
 }
@@ -58,8 +68,10 @@ test("initialize, Benachrichtigung, unbekannte Methode", async () => {
 
 test("Werkzeuge je Stufe: aus keine, lesen ohne Schreibwerkzeuge, voll alle", async () => {
   expect(toolsFor("off")).toEqual([]);
-  expect(toolsFor("read").map(t => t.name)).toEqual(["list_agents", "read_chat", "list_projects", "agent_options", "search", "wait_for_agent", "get_usage", "pending_questions"]);
-  expect(toolsFor("full").map(t => t.name)).toEqual(["list_agents", "read_chat", "list_projects", "agent_options", "search", "wait_for_agent", "get_usage", "pending_questions", "send_message", "answer_question", "start_agent", "create_project"]);
+  const READ = ["list_agents", "read_chat", "list_projects", "agent_summary", "agent_diff", "usage", "agent_options", "search", "wait_for_agent", "get_usage", "pending_questions"];
+  expect(toolsFor("read").map(t => t.name)).toEqual(READ);
+  expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "create_project"]);
+  for (const t of toolsFor("read")) expect(t.annotations).toEqual({ readOnlyHint: true });
   const { d, calls } = fakeDeps("read");
   const l = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/list" });
   expect(l.result.tools.map((t: any) => t.name)).not.toContain("send_message");
@@ -501,4 +513,56 @@ test("get_usage: Claude und Codex mit Fenstern, andere Arten ohne Grenzen, noch 
   d.usage = () => [];
   expect(text(await call(d, "get_usage"))).toContain("No agent kinds");
   expect((await call(fakeDeps("read").d, "get_usage")).result.isError).toBeFalsy();
+});
+
+test("agent_summary: Zeilen als Text, PR-Link, Agent per Projektname, leerer Chat", async () => {
+  const { d, calls } = fakeDeps("read");
+  const r = JSON.parse(text(await call(d, "agent_summary", { agent: "shop" })));
+  expect(r).toEqual({ agent: "w1:p1", project: "shop", status: "blocked", summary: "Aufgabe: Checkout bauen.\nErledigt, Tests grün.\nPR: https://github.com/a/b/pull/7", pr_url: "https://github.com/a/b/pull/7", branch: "feat/checkout", source: "ai" });
+  expect(calls).toEqual([["summary", "w1:p1"]]);
+  expect(text(await call(d, "agent_summary", { agent: "w2:p2" }))).toBe("No messages yet for api.");
+  // Mehrdeutiger Projektname: Fehler mit den IDs
+  const amb = await call(d, "agent_summary", { agent: "api" });
+  expect(amb.result.isError).toBe(true);
+  expect(text(amb)).toContain("w2:p1");
+});
+
+test("agent_diff: Status, Branch gegen Basis, PR mit Checks, versteckte Inhalte, kein Repository", async () => {
+  const { d } = fakeDeps("read");
+  const r = JSON.parse(text(await call(d, "agent_diff", { agent: "w1:p1" })));
+  expect(r).toMatchObject({ agent: "w1:p1", branch: "feat/checkout", upstream: "origin/feat/checkout", ahead: 1, behind: 0, patch_of: "changes" });
+  expect(r.pull_request).toEqual({ number: 7, title: "Checkout", url: "https://github.com/a/b/pull/7", state: "OPEN", checks: { ok: 1, failed: ["lint"], running: 0 } });
+  expect(r.uncommitted).toMatchObject({ files: 3, added: 4, removed: 1 });
+  expect(r.uncommitted.list).toEqual([
+    { path: "src/a.ts", status: "modified", added: 3, removed: 1 }, { path: "notiz.md", status: "untracked" }, { path: ".env", status: "modified", added: 1, removed: 0, content_hidden: true },
+  ]);
+  expect(r.branch_vs_base).toMatchObject({ base: "origin/main", commits: ["abc123 Checkout"], files: 1, added: 10, removed: 2 });
+  expect(r.patch).toContain("+y");
+  expect(text(await call(d, "agent_diff", { agent: "blog" }))).toBe("blog (w1:p2) does not work in a git repository.");
+});
+
+test("usage: Agent oder Projekt, Zeitraum, Vorgabe 7 Tage ohne Agent, Fehler", async () => {
+  const { d, calls } = fakeDeps("read");
+  const before = Date.now();
+  await call(d, "usage", {});
+  const all = calls.pop()[1];
+  expect(all.agent).toBeUndefined();
+  expect(all.since).toBeGreaterThanOrEqual(before - 7 * 864e5);
+  expect(all.since).toBeLessThanOrEqual(Date.now() - 7 * 864e5);
+  await call(d, "usage", { agent: "shop" });
+  expect(calls.pop()[1]).toEqual({ agent: { id: "w1:p1", project: "shop", kind: "claude", session: undefined }, since: undefined, until: undefined });
+  await call(d, "usage", { project: "API", since: "2026-12-01", until: "2026-12-02" });
+  const p = calls.pop()[1];
+  expect(p.project).toBe("api");
+  expect(p.since).toBe(new Date(2026, 11, 1).getTime());
+  expect(p.until).toBe(new Date(2026, 11, 3).getTime() - 1);
+  for (const [args, msg] of [
+    [{ agent: "shop", project: "api" }, "either agent or project"], [{ project: "gibtsnicht" }, "Unknown project"],
+    [{ since: "gestern" }, "Invalid since"], [{ since: "2026-12-05", until: "2026-12-01" }, "since is after until"],
+  ] as [any, string][]) {
+    const r = await call(d, "usage", args);
+    expect(r.result.isError).toBe(true);
+    expect(text(r)).toContain(msg);
+  }
+  expect(calls).toEqual([]);
 });

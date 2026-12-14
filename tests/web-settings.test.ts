@@ -536,7 +536,7 @@ test("Fernsteuerung (MCP): Anleitung mit Rückruf-Adressen, Speichern, Prüfen, 
     await tick(40);
     expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ mode: "full" });
     // Werkzeugliste je Stufe, Obergrenze nur bei Lesen und steuern
-    expect(g().querySelectorAll(".mcptools li").length).toBe(12);
+    expect(g().querySelectorAll(".mcptools li").length).toBe(15);
     expect(g().querySelector(".mcptools li.on code")).not.toBeNull();
     expect([...g().querySelectorAll(".mcptools li.on code")].map((x: any) => x.textContent)).toContain("start_agent");
     expect([...g().querySelectorAll(".mcptools li.on code")].map((x: any) => x.textContent)).toContain("search");
@@ -575,6 +575,7 @@ test("Fernsteuerung (MCP): eingerichtet über den Server zeigt nur Status, Einri
     // Nur lesen: start_agent und send_message aus, list_projects an, keine Obergrenze
     const onNames = [...g().querySelectorAll(".mcptools li.on code")].map((x: any) => x.textContent);
     expect(onNames).toContain("list_projects");
+    for (const t of ["agent_summary", "agent_diff", "usage"]) expect(onNames).toContain(t);
     expect(onNames).not.toContain("start_agent");
     expect(g().querySelector("[data-mcp-max]")).toBeNull();
     (g().querySelector("[data-mcp-edit]") as any).click();

@@ -13,6 +13,9 @@ It is off unless you set it up, and it needs Cloudflare Access. Access acts as t
 | `list_agents` | read | Agents with project, kind, status and whether they wait for you |
 | `read_chat` | read | Latest messages between you and one agent |
 | `list_projects` | read | Projects where an agent can be started (the same list as *New agent* in the app), with path, number of running agents and whether it is a git repository |
+| `agent_summary` | read | The result of one agent in 3 to 5 short lines, good to read aloud: task, what was done, what is open, pull request link (see below) |
+| `agent_diff` | read | What an agent changed in the git folder it works in: branch, ahead/behind, uncommitted files with line counts, commits of its branch against the main branch, the open pull request with checks, and a shortened patch |
+| `usage` | read | Tokens and cost per agent, project or everything in a period (see below) |
 | `agent_options` | read | What `start_agent` accepts per kind: models with effort levels, permission modes, defaults, whether a title works |
 | `search` | read | Searches project names and paths, the chats of all agents (also ended ones) and file contents in the projects folder; ranked results with snippets, filters and pages (see below) |
 | `wait_for_agent` | read | Waits until an agent has finished or asks a question (at most `timeout_seconds`, default 180, up to 300), then returns its latest messages and the open question; after the time limit it returns the current state. Answers as SSE with a sign of life every 10 s, so Cloudflare does not cut the long request; clients without SSE wait at most 90 s |
@@ -26,6 +29,12 @@ It is off unless you set it up, and it needs Cloudflare Access. Access acts as t
 Agents are addressed by id or by project name. `answer_question` needs the hash from `pending_questions` and fails if the question changed in between. Multiple choice questions and questions that need typed text are answered in the app. The tools ask the assistant to read back every message, answer and start (project, kind, first message) and to wait for your yes before it acts.
 
 `start_agent` starts the agent like *New agent* in the app (the same code path): in the project folder or a new worktree, with the default model and effort for agents unless given, Claude in the app's default mode `auto`. Only kinds set up on the server work; an unknown project, kind, model, effort or mode gets an error that lists the valid values. It returns once herdr reports the agent ready for input, so `send_message` works right away. If a step fails, the error names it; a half-started tab is closed again. If the agent is already running and only setting its name or the first message failed, `start_agent` still returns its id, with `warnings` saying what failed. Starting stops at a limit of running agents, chosen in the settings (10, 20 or 30, default 20).
+
+### Summary, diff and usage
+
+- **`agent_summary`** asks a small model (Haiku with Claude, else the background AI set in the app) with only the task and the latest replies, and keeps the result in memory until the chat, the status or the pull request changes; asking again costs nothing. Without background AI, or if the call fails, it returns an excerpt instead: the task, the latest request, the first sentences of the last reply and the pull request link.
+- **`agent_diff`** works in the folder where the agent works (its worktree, like *Git* in the app). It does not fetch, so the main branch is the local state (`origin/HEAD`, else `origin/main`, `origin/master`, `main`, `master`). The patch shows uncommitted changes, or the branch if everything is committed; at most 50 lines per file and 200 lines (8000 characters) in all, the rest is named. Files that look like keys or secrets (`.env`, `*.key`, `id_rsa*`, `*secret*`, ...) are listed without content.
+- **`usage`** counts Claude from the session logs (all sessions with subagents; cost at API list prices, which a subscription does not bill) and Codex from the logs of running agents (tokens only). Antigravity and opencode are not counted. Filters: `agent` (its current session), `project` (worktrees count to their project), `since` and `until` (same formats as in search); default is the whole session for an agent, else the last 7 days.
 
 ### Search
 

@@ -753,7 +753,9 @@
   // Fernsteuerung per MCP (z. B. eigener Connector in Claude): Einrichtung, Prüfung und Stufe. Nur mit Cloudflare Access.
   const MCP_OPTS = [["off", "Aus"], ["read", "Nur lesen"], ["full", "Lesen und steuern"]];
   // Werkzeuge des Endpunkts und ab welcher Stufe es sie gibt (server/mcp.ts)
-  const MCP_TOOLS = [["list_agents", "read", "Laufende Agents mit Status"], ["read_chat", "read", "Letzte Nachrichten eines Agents"], ["list_projects", "read", "Projekte zum Starten, auch ohne Agent"], ["agent_options", "read", "Modelle, Effort und Modi je Agent-Art"], ["search", "read", "Suche in Projekten, Verläufen (auch beendeten) und Dateien"],
+  const MCP_TOOLS = [["list_agents", "read", "Laufende Agents mit Status"], ["read_chat", "read", "Letzte Nachrichten eines Agents"], ["list_projects", "read", "Projekte zum Starten, auch ohne Agent"],
+    ["agent_summary", "read", "Ergebnis eines Agents in wenigen Zeilen, mit PR-Link"], ["agent_diff", "read", "Änderungen im Git-Ordner eines Agents, Branch und PR"], ["usage", "read", "Token und Kosten je Agent, Projekt und Zeitraum"],
+    ["agent_options", "read", "Modelle, Effort und Modi je Agent-Art"], ["search", "read", "Suche in Projekten, Verläufen (auch beendeten) und Dateien"],
     ["wait_for_agent", "read", "Warten, bis ein Agent fertig ist oder fragt"], ["get_usage", "read", "Abo-Verbrauch: 5 Stunden und Woche"], ["pending_questions", "read", "Offene Fragen und Freigaben"], ["send_message", "full", "Nachricht an einen Agent senden"], ["answer_question", "full", "Frage oder Freigabe beantworten"],
     ["start_agent", "full", "Neuen Agent starten, mit Modell, Effort, Modus, Name, Branch"], ["create_project", "full", "Neues Projekt anlegen, leer, mit git init oder als Klon"]];
   const MCP_MAX = [10, 20, 30];
