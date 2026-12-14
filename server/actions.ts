@@ -58,7 +58,7 @@ export class StartError extends ActionError {
     super(status, step + ": " + detail + (pane ? (kept ? ` (der Agent läuft trotzdem, ID ${pane})` : " (angelegter Tab wieder geschlossen)") : ""));
   }
 }
-const START_STEPS = { tab: "Tab anlegen", agent: "Agent im Tab starten", ready: "Warten, bis der Agent bereit ist", first: "Erste Nachricht senden" };
+const START_STEPS = { tab: "Tab anlegen", agent: "Agent im Tab starten", ready: "Warten, bis der Agent bereit ist", name: "Namen setzen", first: "Erste Nachricht senden" };
 // herdr nimmt agent.prompt erst an, wenn der Agent fertig gestartet ist (interactive_ready), vorher dieser Fehler
 const NOT_READY = /not an active named agent/;
 
@@ -638,7 +638,7 @@ export class Actions {
   // Modell und Effort bei claude und codex (bei codex frei aus der Liste von Codex, hier nur das Format geprüft).
   // Neuer Agent in einem Tab. Scheitert ein Schritt, wird der angelegte Tab wieder geschlossen, außer der Agent läuft
   // schon (dann nennt die Meldung seine ID). waitReady: auch ohne erste Nachricht warten, bis der Agent bereit ist.
-  async startAgent(o: { ws?: string; newSpace?: string; cwd: string; mode?: Mode | string; model?: string; effort?: string; prompt?: string; shell?: boolean; agent?: string; name?: string; waitReady?: boolean }): Promise<string> {
+  async startAgent(o: { ws?: string; newSpace?: string; cwd: string; mode?: Mode | string; model?: string; effort?: string; prompt?: string; shell?: boolean; agent?: string; name?: string; waitReady?: boolean; onWarn?: (msg: string) => void }): Promise<string> {
     if (!o.cwd) throw new ActionError(400, "Projektordner fehlt");
     const kind = o.agent || "claude";
     if (!o.shell && !AGENT_KINDS.has(kind)) throw new ActionError(400, "Unbekannter Agent");
@@ -694,11 +694,14 @@ export class Actions {
       const ready = await this.waitReady(pane);
       if (ready === "timeout") { await drop(); throw new StartError(504, START_STEPS.ready, "nach 60 Sekunden noch nicht bereit", pane); }
       for (let i = 0; i < first.length; i++) {
+        const step = name && i === 0 ? START_STEPS.name : START_STEPS.first;
         try { await this.sendPrompt(pane, first[i]); }
         catch (e) {
           // Terminal blockt (z. B. Ordner-Vertrauen): Name und Auftrag gehen der Reihe nach raus, sobald der Agent frei ist
           if (e instanceof ActionError && e.status === 409 && this.onPending) { for (const t of first.slice(i)) this.onPending(pane, t, o.cwd); break; }
-          throw new StartError(e instanceof ActionError ? e.status : 502, START_STEPS.first, herdrMsg(e), pane, true);
+          // Der Agent läuft: mit onWarn (Fernsteuerung) nur ein Hinweis, ein gescheiterter Name hält den Auftrag nicht auf
+          if (o.onWarn) { o.onWarn(step + ": " + herdrMsg(e)); continue; }
+          throw new StartError(e instanceof ActionError ? e.status : 502, step, herdrMsg(e), pane, true);
         }
         // Codex braucht nach /rename einen Moment, sonst landet die Nachricht im Namensdialog
         if (i < first.length - 1) await this.sleep(this.waitMs ? 1000 : 0);
