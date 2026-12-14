@@ -2682,6 +2682,7 @@ const mcpDeps: McpDeps = {
     return l.projects.map(name => ({ name, path: l.shown + "/" + name, agents: count.get(name) || 0, git: l.repos.includes(name) }));
   },
   kinds: () => FEATURES.kinds || ["claude"],
+  usage: () => (FEATURES.kinds || ["claude"]).map(kind => ({ kind, usage: usageFor(kind, USAGE_SRC) })),
   maxAgents: mcpMaxAgents,
   search: o => mcpSearch(o),
   // Wie "Neuer Agent" in der App: Projektordner, Vorgaben für Modell und Effort, bei Claude der Modus der App (auto)

@@ -2,7 +2,7 @@
 // Streamable HTTP, nur JSON-Antworten, kein SSE. Angemeldet wird über Cloudflare Access mit Managed OAuth: Access ist der
 // OAuth-Server, die App prüft nur das Access-JWT einer eigenen Access-App (HERDR_APP_MCP_AUD). Ohne diese Einrichtung gibt es /mcp nicht.
 // Nicht für die Agents auf diesem Rechner: die nutzen bin/herdr-mcp.ts und bekommen nie Werkzeuge zum Freigeben.
-// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, offene Fragen, Suche, auf einen Agent warten), voll (zusätzlich Agent starten, Nachricht senden
+// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, offene Fragen, Suche, auf einen Agent warten, Abo-Verbrauch), voll (zusätzlich Agent starten, Nachricht senden
 // und Fragen beantworten).
 
 import { parseTerms, SearchArgError, SEARCH_SCOPES, type SearchOpts, type SearchResult, type SearchHit, type SearchScope } from "./mcpsearch.ts";
@@ -17,6 +17,9 @@ export type McpProject = { name: string; path: string; agents: number; git?: boo
 export type McpStart = { project: string; kind: string; prompt?: string; title?: string; model?: string; effort?: string; mode?: string; branch?: string };
 export type McpStarted = { id: string; model?: string; effort?: string; mode?: string; worktree?: string; warnings?: string[] };
 export type McpModel = { id: string; name: string; efforts: string[]; effort: string | null };
+// Abo-Verbrauch je Agent-Art wie in der App (server/usage.ts): Prozent und Zeitpunkt des Zurücksetzens in ms
+export type McpUsageWindow = { pct: number; resetsAt: number } | null;
+export type McpUsage = { kind: string; usage: { at: number; five: McpUsageWindow; week: McpUsageWindow } | null };
 // Was start_agent je Agent-Art annimmt: Modelle mit Effort-Stufen, Modi, Vorgaben, ob ein Name geht
 export type McpKindOptions = { kind: string; name: string; models: McpModel[]; model: string | null; modes: { id: string; desc: string }[]; mode: string | null; title: boolean };
 
@@ -47,6 +50,8 @@ export type McpDeps = {
   createProject(o: { name: string; git: boolean; clone?: string }): Promise<McpProject>;
   // Suche über Projekte, Verläufe und Dateien (mcpsearch.ts), alle Treffer nach Rang
   search(o: SearchOpts): Promise<SearchResult>;
+  // Abo-Verbrauch der eingerichteten Agent-Arten
+  usage(): McpUsage[];
   // Uhr und Pause für wait_for_agent, nur in Tests ersetzt
   now?(): number;
   sleep?(ms: number, signal?: AbortSignal): Promise<void>;
@@ -114,6 +119,12 @@ const READ_TOOLS = [
     name: "wait_for_agent",
     description: "Wait until an agent has finished its turn or needs the user (a question or tool approval), then return its latest messages and the pending question, if any. Use it after send_message or start_agent with a first message instead of calling read_chat repeatedly. Returns after timeout_seconds at the latest with the current state; if the agent is still working then, tell the user and call it again if they want to keep waiting.",
     inputSchema: { type: "object", properties: { agent: AGENT, timeout_seconds: { type: "integer", description: "Maximum wait in seconds, 10 to 300, default 180" }, limit: { type: "integer", description: "Number of messages to return, 1 to 30, default 5" } }, required: ["agent"] },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "get_usage",
+    description: "Show how much of the subscription limits the agents have used, per kind of agent: percent used of the 5-hour window and of the weekly limit, and when each resets. Antigravity and opencode do not report limits.",
+    inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true },
   },
   {
@@ -421,6 +432,19 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
     }
     case "wait_for_agent":
       return waitForAgent(d, findAgent(list, args.agent), args, ctx);
+    case "get_usage": {
+      const now = (d.now || Date.now)();
+      const iso = (t: number) => t ? new Date(t).toISOString() : undefined;
+      const w = (x: McpUsageWindow) => x ? { used_percent: x.pct, resets_at: iso(x.resetsAt), resets_in_minutes: x.resetsAt ? Math.max(0, Math.round((x.resetsAt - now) / 60_000)) : undefined } : undefined;
+      const all = d.usage();
+      if (!all.length) return "No agent kinds are set up.";
+      return JSON.stringify(all.map(({ kind, usage: u }) => {
+        const k = pubKind(kind);
+        if (kind !== "claude" && kind !== "codex") return { kind: k, note: `${k} does not report subscription limits` };
+        if (!u || (!u.five && !u.week)) return { kind: k, note: `No usage known yet for ${k}: it is reported once an agent of this kind has worked` + (kind === "claude" ? " and the app setting for the usage display (status line) is on" : "") };
+        return { kind: k, five_hour: w(u.five), weekly: w(u.week), updated_at: iso(u.at) };
+      }));
+    }
     case "pending_questions": {
       const open = (await Promise.all(list.filter(a => a.waiting).map(async a => ({ a, q: await d.dialog(a.id) })))).filter(x => x.q);
       if (!open.length) return "No agent is waiting for an answer.";

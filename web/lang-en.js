@@ -2476,6 +2476,7 @@ window.I18N_EN = {
 "Projekte zum Starten, auch ohne Agent": "Projects to start in, also without an agent",
 "Offene Fragen und Freigaben": "Open questions and approvals",
 "Warten, bis ein Agent fertig ist oder fragt": "Wait until an agent is done or asks",
+"Abo-Verbrauch: 5 Stunden und Woche": "Subscription usage: 5 hours and week",
 "Nachricht an einen Agent senden": "Send a message to an agent",
 "Frage oder Freigabe beantworten": "Answer a question or approval",
 "ab Nur lesen": "from Read only",

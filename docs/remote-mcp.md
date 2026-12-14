@@ -16,6 +16,7 @@ It is off unless you set it up, and it needs Cloudflare Access. Access acts as t
 | `agent_options` | read | What `start_agent` accepts per kind: models with effort levels, permission modes, defaults, whether a title works |
 | `search` | read | Searches project names and paths, the chats of all agents (also ended ones) and file contents in the projects folder; ranked results with snippets, filters and pages (see below) |
 | `wait_for_agent` | read | Waits until an agent has finished or asks a question (at most `timeout_seconds`, default 180, up to 300), then returns its latest messages and the open question; after the time limit it returns the current state. Answers as SSE with a sign of life every 10 s, so Cloudflare does not cut the long request; clients without SSE wait at most 90 s |
+| `get_usage` | read | Subscription usage per kind (Claude, Codex): percent used of the 5-hour window and the weekly limit, with reset time; the same figures as in the app |
 | `pending_questions` | read | Open questions and approvals with their options and a hash |
 | `send_message` | read and control | Sends a message to an agent (queued while it works) |
 | `answer_question` | read and control | Answers a pending question or approval with one of its options |

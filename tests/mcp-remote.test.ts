@@ -37,6 +37,7 @@ function fakeDeps(mode: McpMode = "full") {
     start: async o => { calls.push(["start", o]); return { id: "w9:p1", model: o.model || "opus", effort: o.effort || "high", mode: o.mode || "auto" }; },
     createProject: async o => { calls.push(["project", o]); return { name: o.name, path: "~/src/" + o.name, agents: 0, git: o.git || !!o.clone }; },
     search: async o => { calls.push(["search", o]); return { hits: [], notes: [] }; },
+    usage: () => [],
   };
   return { d, calls, dialogs };
 }
@@ -57,8 +58,8 @@ test("initialize, Benachrichtigung, unbekannte Methode", async () => {
 
 test("Werkzeuge je Stufe: aus keine, lesen ohne Schreibwerkzeuge, voll alle", async () => {
   expect(toolsFor("off")).toEqual([]);
-  expect(toolsFor("read").map(t => t.name)).toEqual(["list_agents", "read_chat", "list_projects", "agent_options", "search", "wait_for_agent", "pending_questions"]);
-  expect(toolsFor("full").map(t => t.name)).toEqual(["list_agents", "read_chat", "list_projects", "agent_options", "search", "wait_for_agent", "pending_questions", "send_message", "answer_question", "start_agent", "create_project"]);
+  expect(toolsFor("read").map(t => t.name)).toEqual(["list_agents", "read_chat", "list_projects", "agent_options", "search", "wait_for_agent", "get_usage", "pending_questions"]);
+  expect(toolsFor("full").map(t => t.name)).toEqual(["list_agents", "read_chat", "list_projects", "agent_options", "search", "wait_for_agent", "get_usage", "pending_questions", "send_message", "answer_question", "start_agent", "create_project"]);
   const { d, calls } = fakeDeps("read");
   const l = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/list" });
   expect(l.result.tools.map((t: any) => t.name)).not.toContain("send_message");
@@ -481,4 +482,23 @@ test("wait_for_agent: Client geht, das Warten endet", async () => {
   const r = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "wait_for_agent", arguments: { agent: "blog" } } }, "x", { signal: ac.signal });
   expect(JSON.parse(text(r)).result).toBe("timeout");
   expect(elapsed()).toBe(6000);
+});
+
+test("get_usage: Claude und Codex mit Fenstern, andere Arten ohne Grenzen, noch kein Stand", async () => {
+  const { d } = fakeDeps();
+  const now = Date.parse("2026-12-14T12:00:00Z");
+  d.now = () => now;
+  d.usage = () => [
+    { kind: "claude", usage: { at: now - 60_000, five: { pct: 42, resetsAt: now + 90 * 60_000 }, week: { pct: 71, resetsAt: now + 3 * 86_400_000 } } },
+    { kind: "codex", usage: null },
+    { kind: "agy", usage: null },
+  ];
+  const r = JSON.parse(text(await call(d, "get_usage")));
+  expect(r[0]).toEqual({ kind: "claude", five_hour: { used_percent: 42, resets_at: "2026-12-14T13:30:00.000Z", resets_in_minutes: 90 },
+    weekly: { used_percent: 71, resets_at: "2026-12-17T12:00:00.000Z", resets_in_minutes: 4320 }, updated_at: "2026-12-14T11:59:00.000Z" });
+  expect(r[1]).toEqual({ kind: "codex", note: expect.stringContaining("No usage known yet") });
+  expect(r[2]).toEqual({ kind: "antigravity", note: "antigravity does not report subscription limits" });
+  d.usage = () => [];
+  expect(text(await call(d, "get_usage"))).toContain("No agent kinds");
+  expect((await call(fakeDeps("read").d, "get_usage")).result.isError).toBeFalsy();
 });
