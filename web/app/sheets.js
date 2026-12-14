@@ -5,33 +5,52 @@
   const { $, API, app, areaPick, byId, cfgFields, closePreview, draft, esc, feat, focusSel, kindChips, kindHint,
     loadModels, mcHooks, pickFields, projDir, projName, renderMain, sleepers, state, T, toast } = H;
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
-  H.share({ banner, confirmSheet, favNp, favSync, get newKind() { return newKind; }, set newKind(v) { newKind = v; }, openModal,
-    openSheet, get projects() { return projects; }, set projects(v) { projects = v; },
+  H.share({ archNp, banner, confirmSheet, favNp, favSync, knownProject, get newKind() { return newKind; }, set newKind(v) { newKind = v; }, openModal,
+    openSheet, get projects() { return projects; }, set projects(v) { projects = v; }, get projList() { return projList; }, setProjects,
     get report() { return report; }, set report(v) { report = v; }, reportStep, showUndo, usageSheet, wtSync,
     wtWithSync });
   // repos: Projekte mit Git (nur dort gibt es Worktrees), projRootAbs: Projektordner als voller Pfad für die Belegt-Prüfung
-  let projects = [], repos = [], projRoot = "~/src", projRootAbs = "", newKind = null, sheetOpts = [];
+  // archivedP: archivierte Hauptprojekte, wtList: Ordner, die zu einem Hauptprojekt gehören ({ name, main, branch, archived }),
+  // showArch: Archiv in der Auswahl zeigen. projList: letzte Antwort von /api/projects samt Zeitpunkt (Projektliste)
+  let projects = [], repos = [], archivedP = [], wtList = [], showArch = false, projList = null, projRoot = "~/src", projRootAbs = "", newKind = null, sheetOpts = [];
   // Ohne Schrägstrich am Ende (HERDR_APP_PROJECTS darf auf "/" enden), sonst passte "root//projekt" zu keinem Agent
-  const setProjects = r => { projects = r.projects || []; repos = r.repos || []; projRoot = r.shown || r.root || projRoot; projRootAbs = (r.root || projRootAbs).replace(/\/+$/, ""); };
+  function setProjects(r) {
+    projects = r.projects || []; repos = r.repos || []; archivedP = r.archived || []; wtList = r.worktrees || [];
+    projRoot = r.shown || r.root || projRoot; projRootAbs = (r.root || projRootAbs).replace(/\/+$/, "");
+    projList = { at: Date.now(), root: projRootAbs, projects, archived: archivedP, worktrees: wtList };
+  }
+  // Jeder Ordner im Projektordner, den der Server kennt: Hauptprojekte, archivierte und Worktrees
+  function knownProject(n) { return projects.includes(n) || archivedP.includes(n) || wtList.some(w => w.name === n); }
+  function isArchived(n) { return archivedP.includes(n) || wtList.some(w => w.name === n && w.archived); }
   // Katalog geladen: offene Wähler neu zeichnen
   mcHooks.push(() => { const b = $("#engCfg"); if (b && newKind && newKind !== "claude" && newKind !== "shell") b.innerHTML = pickFields("new", newKind, draft.eng[newKind]); });
   mcHooks.push(() => { if (state.tab === "agent" || state.agent) renderMain(); });
   // Lieblingsprojekte (Ordnernamen) aus dem Zustand, alphabetisch; stehen in der Auswahl oben als eigene Gruppe
   const favNames = () => (H.S.favorites || []).filter(d => projRootAbs && d.startsWith(projRootAbs + "/")).map(d => d.slice(projRootAbs.length + 1))
     .filter(n => projects.includes(n)).sort((x, y) => x.localeCompare(y, "de"));
+  // Worktrees stehen eingerückt direkt unter ihrem Hauptprojekt; archivierte nur mit "Archiv anzeigen" (oder wenn gewählt)
   function projOptions(opts, sel) {
-    const favs = favNames(), o = p => '<option' + (p === sel ? " selected" : "") + '>' + esc(p) + '</option>';
+    const favs = favNames(), opt = (p, label) => '<option value="' + esc(p) + '"' + (p === sel ? " selected" : "") + '>' + esc(label || p) + '</option>';
+    const wts = m => wtList.filter(w => w.main === m && (showArch || !w.archived || w.name === sel));
+    const o = p => opt(p) + wts(p).map(w => opt(w.name, "\u00a0\u00a0↳ " + w.name + (w.branch ? " · " + w.branch : ""))).join("");
     const rest = opts.filter(p => !favs.includes(p));
+    const arch = archivedP.filter(p => showArch || p === sel);
     return (favs.length ? '<optgroup label="' + esc(T("Favoriten")) + '">' + favs.map(o).join("") + '</optgroup>' + (rest.length ? '<optgroup label="' + esc(T("Weitere Projekte")) + '">' + rest.map(o).join("") + '</optgroup>' : "") : opts.map(o).join("")) +
+      (arch.length ? '<optgroup label="' + esc(T("Archiv")) + '">' + arch.map(o).join("") + '</optgroup>' : "") +
       '<option value="__new__"' + (sel === "__new__" ? " selected" : "") + '>+ Neues Projekt …</option>';
   }
+  // Archiv in der Auswahl ein- oder ausblenden; die Wahl bleibt
+  function archNp() { showArch = !showArch; favSync(); }
   // Stern neben der Projektwahl: zeigt und schaltet den Favoriten des gewählten Projekts; Auswahl neu sortieren, Wahl bleibt
   function favSync() {
     const np = $("#np"), b = document.querySelector("[data-fav-np]");
     if (!np || !b) return;
     const v = np.value, on = favNames().includes(v);
     np.innerHTML = projOptions(sheetOpts, v);
+    np.value = v;
     b.hidden = !projects.includes(v);
+    const ab = document.querySelector("[data-arch-np]"), na = archivedP.length + wtList.filter(w => w.archived && !archivedP.includes(w.main)).length;
+    if (ab) { ab.hidden = !na; ab.textContent = T(showArch ? "Archiv ausblenden" : "Archiv anzeigen ({n})", { n: na }); ab.setAttribute("aria-pressed", String(showArch)); }
     b.setAttribute("aria-pressed", String(on));
     b.setAttribute("aria-label", T(on ? "Favorit entfernen" : "Als Favorit merken"));
   }
@@ -49,10 +68,12 @@
     try { setProjects(await API.get("/api/projects")); } catch (_) {}
     // Projekt vorbelegen: das gerade geöffnete Projekt oder das des offenen Agents
     const here = state.list === "projects" && state.project ? projName(state.project) : (byId(state.agent) ? projName(projDir(byId(state.agent))) : "");
-    const pp = folder || (here && projects.includes(here) ? here : favNames()[0] || projects[0]);
-    const opts = sheetOpts = folder && !projects.includes(folder) ? [folder, ...projects] : projects;
+    const pp = folder || (here && knownProject(here) ? here : favNames()[0] || projects[0]);
+    const opts = sheetOpts = folder && !knownProject(folder) ? [folder, ...projects] : projects;
+    showArch = !!folder && isArchived(folder);
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Neuer Agent"><div class="grab"></div><h2>Neuer Agent</h2>' +
       '<div class="field"><label for="np">Projekt</label><div class="projrow"><select id="np">' + projOptions(opts, pp) + '</select>' + H.favBtn("data-fav-np", false) + '</div>' +
+        '<button type="button" class="linkbtn" data-arch-np hidden aria-pressed="false"></button>' +
         // Noch kein Projekt: "+ Neues Projekt" ist schon gewählt, ohne Wechsel kommt kein change-Ereignis, also Feld gleich zeigen
         '<div class="newspace' + (projects.length ? "" : " on") + '" id="newProjectBox"><input id="newProjectName" placeholder="Name des Projekts, z. B. mein-tool" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="hint" style="margin-top:6px">Legt den Ordner ' + esc(projRoot) + '/&lt;Name&gt; an. Erlaubt: Buchstaben, Ziffern, Punkt, - und _.</div></div></div>' +
       // Eigener Worktree: nur für bestehende Projekte mit Git; Schalter, Feld und "Mit Agent zusammen" setzt wtSync

@@ -242,6 +242,11 @@
     }
     if (t.hasAttribute("data-fav")) { H.toggleFav(t.dataset.fav, t.getAttribute("aria-pressed") !== "true"); return; }
     if (t.hasAttribute("data-fav-np")) { H.favNp(); return; }
+    if (t.hasAttribute("data-arch-np")) { H.archNp(); return; }
+    if (t.dataset.arch) { H.toggleArch(t.dataset.arch, !H.isArch(t.dataset.arch)); return; }
+    if (t.hasAttribute("data-show-arch")) { H.showArch = !H.showArch; renderList(); return; }
+    if (t.hasAttribute("data-show-all")) { H.showAll = !H.showAll; renderList(); return; }
+    if (t.dataset.startIn) { openSheet(t.dataset.startIn); return; }
     if (t.dataset.project) { state.project = t.dataset.project; state.q = ""; $("#q").value = ""; $("#listScroll").scrollTop = 0; renderList(); return; }
     if (t.hasAttribute("data-projects-back")) { state.project = null; renderList(); return; }
     if (t.hasAttribute("data-clear")) { const ids = H.S.agents.filter(a => a.status === "done").map(a => a.id); H.S.agents.forEach(a => { if (a.status === "done") H.seenDone[a.id] = a.since; }); store.set("seenDone", H.seenDone); postSeen(ids); toast("Als gesehen markiert"); renderAll(); return; }

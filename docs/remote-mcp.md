@@ -12,7 +12,7 @@ It is off unless you set it up, and it needs Cloudflare Access. Access acts as t
 |---|---|---|
 | `list_agents` | read | Agents with project, kind, status and whether they wait for you |
 | `read_chat` | read | Latest messages between you and one agent |
-| `list_projects` | read | Projects where an agent can be started (the same list as *New agent* in the app), with path, number of running agents and whether it is a git repository |
+| `list_projects` | read | Projects where an agent can be started (the same list as *New agent* in the app), with path and number of running agents. Git worktrees of a project (also folders full of them, such as `BB-wt`, and `<project>-wt`) are listed under it with their branch. Archived projects are hidden unless `include_archived` is true |
 | `agent_options` | read | What `start_agent` accepts per kind: models with effort levels, permission modes, defaults, whether a title works |
 | `search` | read | Searches project names and paths, the chats of all agents (also ended ones) and file contents in the projects folder; ranked results with snippets, filters and pages (see below) |
 | `pending_questions` | read | Open questions and approvals with their options and a hash |
@@ -20,6 +20,8 @@ It is off unless you set it up, and it needs Cloudflare Access. Access acts as t
 | `answer_question` | read and control | Answers a pending question or approval with one of its options |
 | `start_agent` | read and control | Starts a new agent in a project (`claude`, `codex`, `antigravity` or `opencode`, default `claude`), optionally with model, effort, permission mode, name, a new branch in its own worktree and a first message; returns its id once the agent is ready, for `read_chat` and `send_message` |
 | `create_project` | read and control | Creates a project folder: empty, with `git init`, or cloned from an `https://`, `ssh://` or `git@host:path` URL |
+| `archive_project` | read and control | Archives a project: hidden in `list_projects` and the project menus of the app, still searchable and usable with `start_agent`. Only a mark in the app's state folder; the project folder is not moved, renamed or deleted |
+| `unarchive_project` | read and control | Takes a project out of the archive |
 
 Agents are addressed by id or by project name. `answer_question` needs the hash from `pending_questions` and fails if the question changed in between. Multiple choice questions and questions that need typed text are answered in the app. The tools ask the assistant to read back every message, answer and start (project, kind, first message) and to wait for your yes before it acts.
 

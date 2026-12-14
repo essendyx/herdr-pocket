@@ -8,10 +8,11 @@ import { ensureAgentToken, agentAuthOk, NotifyLimit } from "./agentapi.ts";
 import { ensureStreamdeckToken, streamdeckAuthOk, streamdeckAllowed } from "./streamdeck.ts";
 import { parseTip, tipInfo, tipStoreFile } from "./tip.ts";
 import { createProject, newProject, ProjectError, setFavorite, cleanFavorites } from "./projects.ts";
+import { scanProjects, projectView, cleanNames, setName, cleanAssign, setAssign, validName, validSession, TEMP_PROJECT, type ProjEntry } from "./projectscan.ts";
 import { AppIcons, IconError, iconLetter, ICON_SIZES, type IconSize } from "./appicon.ts";
 import { statSync, statfsSync, mkdirSync, readFileSync, readdirSync, existsSync, realpathSync } from "fs";
 import { homedir } from "os";
-import { join, extname, normalize, basename } from "path";
+import { join, extname, normalize, basename, dirname } from "path";
 import { randomBytes } from "crypto";
 import { Poller } from "./poller.ts";
 import { Actions, ActionError, codexMode } from "./actions.ts";
@@ -30,7 +31,7 @@ import { accessVerifier } from "./auth.ts";
 import { allowedHosts, hostOk, originOk, checkCsrf as csrfOk, clientIp, behindTunnel, shareOk, previewSiteOk } from "./security.ts";
 import { loadConfig, ConfigError, mcpAudience } from "./config.ts";
 import { makeSearcher } from "./mcpsearch.ts";
-import { mcpHttp, MCP_MODES, MCP_CALLBACKS, McpConfigError, normMcpUrl, validAud, checkMcpSetup, MCP_MAX_AGENTS, MCP_MAX_DEFAULT, type McpDeps, type McpMode } from "./mcp.ts";
+import { mcpHttp, MCP_MODES, MCP_CALLBACKS, McpConfigError, normMcpUrl, validAud, checkMcpSetup, MCP_MAX_AGENTS, MCP_MAX_DEFAULT, type McpDeps, type McpMode, type McpProject } from "./mcp.ts";
 import { imagePath, imageName } from "./images.ts";
 import { MAX_UPLOAD, saveUpload, uploadPath } from "./uploads.ts";
 import { cleanOld, usage as storageUsage } from "./cleanup.ts";
@@ -475,8 +476,36 @@ const wtLoaded = readJson<WtEntry[]>("worktrees.json", []);
 const wts: WtEntry[] = prune(Array.isArray(wtLoaded) ? wtLoaded : [], Date.now());
 const saveWts = () => writeJson("worktrees.json", wts);
 const dropWt = (dir: string) => { for (let i = wts.length - 1; i >= 0; i--) if (wts[i].dir === dir) wts.splice(i, 1); };
-// Agents im Worktree gehören zum Hauptprojekt
-poller.projectOf = a => { const e = ownerOf(wts, canon(a.home || a.cwd)); return e ? { main: e.main, branch: e.branch } : null; };
+// Ordnung in der Projektliste (projectscan.ts): Worktrees stehen unter ihrem Hauptprojekt, archivierte Projekte sind
+// ausgeblendet, Chats aus __TEMP__ lassen sich einem Projekt zuordnen. Archiv und Zuordnung stehen nur hier im
+// Zustandsordner, an den Projektordnern ändert die App nichts.
+let archived: string[] = cleanNames(readJson("project-archive.json", []));
+let chatProjects: Record<string, string> = cleanAssign(readJson("chat-projects.json", {}));
+// Ordner im Projektordner samt Worktree-Zuordnung; der Poller fragt jede Sekunde, gelesen wird höchstens alle 20 s
+let scanCache = { at: 0, list: [] as ProjEntry[] };
+function projScan(fresh = false): ProjEntry[] {
+  if (fresh || Date.now() - scanCache.at > 20_000) scanCache = { at: Date.now(), list: scanProjects(PROJECTS_ROOT, p => { try { return realpathSync(p); } catch { return p; } }) };
+  return scanCache.list;
+}
+const isProjectDir = (name: string) => validName(name) && (() => { try { return statSync(join(PROJECTS_ROOT, name)).isDirectory(); } catch { return false; } })();
+// Hauptprojekt (voller Pfad) zu einem Arbeitsordner: Worktree der App, anderer Worktree im Projektordner (auch in einem
+// Sammelordner wie BB-wt/emoji) oder Chat aus __TEMP__, der einem Projekt zugeordnet ist. Sonst null.
+function groupOf(dir: string, session?: string | null): { main: string; branch?: string } | null {
+  const c = canon(normalize(dir));
+  const e = ownerOf(wts, c);
+  if (e) return { main: e.main, branch: e.branch };
+  const root = projectsReal();
+  if (!c.startsWith(root + "/")) return null;
+  const top = c.slice(root.length + 1).split("/")[0];
+  if (top === TEMP_PROJECT) {
+    const p = session ? chatProjects[session] : undefined;
+    return p && isProjectDir(p) ? { main: join(root, p) } : null;
+  }
+  const w = projScan().find(x => x.name === top && x.main);
+  return w ? { main: join(root, w.main!), ...(w.branch ? { branch: w.branch } : {}) } : null;
+}
+// Agents im Worktree gehören zum Hauptprojekt, zugeordnete Chats aus __TEMP__ zu ihrem Projekt
+poller.projectOf = a => groupOf(a.home || a.cwd, a.sessionId);
 const actions = new Actions(undefined as any, () => poller.snapshot);
 let settings: Settings = { ...DEFAULT_SETTINGS, ...readJson<Partial<Settings>>("settings.json", {}) };
 actions.codexFullAccess = () => !CODEX_CONTAINER && !!FEATURES.codexFullAccess;
@@ -868,11 +897,12 @@ async function stateJson() {
     return { ...a, title: plainTitle(a.title), welcome, usage, muted: isListed(mutes, a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
   }));
   // Schläfer im Worktree wie laufende Agents dem Hauptprojekt zuordnen; blockierte Worktrees zeigt die App mit Grund
-  const sleepers = sleeping.map(x => { const e = ownerOf(wts, canon(x.cwd)); return { ...x, ...(e ? { proj: e.main, project: basename(e.main), branch: e.branch } : {}) }; });
+  const sleepers = sleeping.map(x => { const e = groupOf(x.cwd, x.sessionId); return { ...x, ...(e ? { proj: e.main, project: basename(e.main), ...(e.branch ? { branch: e.branch } : {}) } : {}) }; });
   const worktrees = wts.filter(e => e.blocked && !e.removedAt).map(e => ({ name: e.name, main: e.main, branch: e.branch, blocked: e.blocked! }));
   // Lieblingsprojekte als volle Pfade wie projDir in der App, nur vorhandene Ordner
   const favs = favorites.map(n => join(PROJECTS_ROOT, n)).filter(d => { try { return statSync(d).isDirectory(); } catch { return false; } });
-  return { ...s, agents, sleeping: sleepers, worktrees, favorites: favs, projectsRoot: PROJECTS_ROOT, browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: claudeUsage(), usageCodex: codexUsageNow(),
+  const archivedDirs = archived.map(n => join(PROJECTS_ROOT, n)).filter(d => { try { return statSync(d).isDirectory(); } catch { return false; } });
+  return { ...s, agents, sleeping: sleepers, worktrees, favorites: favs, archived: archivedDirs, projectsRoot: PROJECTS_ROOT, browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: claudeUsage(), usageCodex: codexUsageNow(),
     staleAccounts: staleNow().map(a => ({ id: a.id, kind: a.kind, project: a.project, title: plainTitle(a.title) || a.project, status: a.status, pending: accountRestarts.has(a.id) || accountRunning.has(a.id) })) };
 }
 
@@ -1588,6 +1618,8 @@ async function route(req: Request, url: URL): Promise<Response> {
     // Die Worktrees des Projekts gehören dazu (die App zeigt sie unter dem Hauptprojekt)
     let closed = await actions.closeProject(dir);
     for (const d of wts.filter(e => e.main === canon(dir) && !e.removedAt).map(e => e.dir)) closed += await actions.closeProject(d);
+    // Ebenso die anderen Worktrees des Projekts im Projektordner (projectscan.ts)
+    if (dirname(cdir) === projectsReal()) for (const w of projScan().filter(x => x.main === basename(cdir))) closed += await actions.closeProject(join(dirname(dir), w.name));
     return json({ closed });
   }
   // Blockierten App-Worktree trotzdem entfernen: verwirft Änderungen im Ordner, der Branch bleibt
@@ -2257,6 +2289,33 @@ async function route(req: Request, url: URL): Promise<Response> {
     writeJson("project-favorites.json", favorites); scheduleState();
     return json({ favorites });
   }
+  // Projekt archivieren oder zurückholen: nur ein Vermerk in der App, der Ordner bleibt, wie er ist
+  if (req.method === "PUT" && p === "/api/projects/archive") {
+    const b = await body();
+    const name = typeof b.project === "string" ? b.project.trim() : "";
+    if (!validName(name)) return fail(400, "Projekt ungültig");
+    if (b.on && !isProjectDir(name)) return fail(404, "Projektordner fehlt");
+    setArchived(name, !!b.on);
+    return json({ archived });
+  }
+  // Chat aus __TEMP__ einem Projekt zuordnen (project leer: Zuordnung aufheben). Der Agent arbeitet weiter in __TEMP__,
+  // die App führt ihn nur unter dem Projekt.
+  if (req.method === "PUT" && p === "/api/chats/project") {
+    const b = await body();
+    if (!validSession(b.session)) return fail(400, "Chat ungültig");
+    const proj = typeof b.project === "string" && b.project.trim() ? b.project.trim() : null;
+    if (proj) {
+      if (proj === TEMP_PROJECT || !isProjectDir(proj)) return fail(404, "Projektordner fehlt");
+      const temp = projectsReal() + "/" + TEMP_PROJECT;
+      const inTemp = (d: string) => { const c = canon(normalize(d)); return c === temp || c.startsWith(temp + "/"); };
+      const known = poller.snapshot.agents.some(a => a.sessionId === b.session && inTemp(a.home || a.cwd)) || sleeping.some(x => x.sessionId === b.session && inTemp(x.cwd));
+      if (!known) return fail(404, "Dieser Chat liegt nicht in __TEMP__");
+    }
+    chatProjects = setAssign(chatProjects, b.session, proj);
+    writeJson("chat-projects.json", chatProjects);
+    void poller.tick().finally(scheduleState);
+    return json({ ok: true, project: proj });
+  }
   // Im Container: herdr samt Agent-Werkzeugen neu starten (über ctl, nur wenn kein Agent arbeitet)
   if (req.method === "POST" && p === "/api/agents/restart-all") {
     if (!DOCKER) return fail(404, "Nur im Docker-Betrieb");
@@ -2671,13 +2730,30 @@ const mcpDeps: McpDeps = {
     setTimeout(scheduleState, 500); setTimeout(scheduleState, 1500);
   },
   log(what, a, detail) {
-    broadcast({ type: "activity", entry: activity.add({ s: "mcp", pane: a.id, project: a.project, w: LABEL.mcp, d: (what === "send" ? "Nachricht: " : what === "start" ? "Agent gestartet: " : "Antwort: ") + detail }) });
+    broadcast({ type: "activity", entry: activity.add({ s: "mcp", pane: a.id, project: a.project, w: LABEL.mcp, d: (what === "send" ? "Nachricht: " : what === "start" ? "Agent gestartet: " : what === "project" ? "Projekt angelegt: " : what === "archive" ? "Archiv: " : "Antwort: ") + detail }) });
   },
+  // Alle Ordner im Projektordner: Hauptprojekte (auch archivierte) und ihre Worktrees; mcp.ts blendet aus und gruppiert.
+  // Agents zählen in ihrem eigenen Ordner, die in Worktrees der App und zugeordnete Chats aus __TEMP__ beim Hauptprojekt.
   projects() {
-    const l = listProjects();
+    const l = listProjects(), root = projectsReal();
     const count = new Map<string, number>();
-    for (const a of poller.snapshot.agents) { const n = projectOfDir(a.home || a.cwd); if (n) count.set(n, (count.get(n) || 0) + 1); }
-    return l.projects.map(name => ({ name, path: l.shown + "/" + name, agents: count.get(name) || 0, git: l.repos.includes(name) }));
+    for (const a of poller.snapshot.agents) {
+      const c = canon(normalize(a.home || a.cwd)), e = ownerOf(wts, c);
+      if (!c.startsWith(root + "/")) continue;
+      let n = e ? basename(e.main) : c.slice(root.length + 1).split("/")[0];
+      if (n === TEMP_PROJECT && a.proj) n = basename(a.proj);
+      count.set(n, (count.get(n) || 0) + 1);
+    }
+    const one = (name: string, more: Partial<McpProject> = {}): McpProject => ({ name, path: l.shown + "/" + name, agents: count.get(name) || 0, git: l.repos.includes(name), ...more });
+    return [
+      ...l.projects.map(n => one(n)), ...l.archived.map(n => one(n, { archived: true })),
+      ...l.worktrees.map(w => one(w.name, { main: w.main, ...(w.branch ? { branch: w.branch } : {}), ...(w.archived ? { archived: true } : {}) })),
+    ];
+  },
+  async archive(name, on) {
+    mcpWrite();
+    if (on && !isProjectDir(name)) throw new ActionError(404, "Projektordner fehlt");
+    setArchived(name, on);
   },
   kinds: () => FEATURES.kinds || ["claude"],
   maxAgents: mcpMaxAgents,
@@ -2695,7 +2771,7 @@ const mcpDeps: McpDeps = {
   // Wie "Neuer Agent" in der App (startNewAgent): Projektordner oder eigener Worktree, Vorgaben für Modell und Effort,
   // bei Claude der Modus der App (auto). Erst zurück, wenn der Agent bereit ist: dann geht send_message sofort.
   async start(o) {
-    if (!listProjects().projects.includes(o.project)) throw new ActionError(404, "Project folder not found");
+    if (!isProjectDir(o.project)) throw new ActionError(404, "Project folder not found");
     mcpWrite();
     const mode = o.mode || (o.kind === "claude" ? "auto" : undefined);
     let r: Awaited<ReturnType<typeof startNewAgent>>;
@@ -2761,22 +2837,26 @@ async function startNewAgent(b: any, waitReady = false): Promise<{ pane: string;
   }
     return { pane, worktree, model, effort, warnings: warnings.length ? warnings : undefined };
 }
-// Projekte zum Anlegen eines Agents (Dialog "Neuer Agent" und Fernsteuerung per MCP)
+// Projekte zum Anlegen eines Agents (Dialog "Neuer Agent" und Fernsteuerung per MCP). projects: Hauptprojekte ohne die
+// archivierten, archived: die archivierten, worktrees: Ordner, die zu einem Hauptprojekt gehören (Git-Worktree,
+// Sammelordner voller Worktrees, <projekt>-wt). repos: Ordner mit Git (.git als Ordner oder Datei), nur dort geht ein
+// eigener Worktree. Worktrees der App fehlen ganz, die räumt sie selbst auf.
 function listProjects() {
   const root = PROJECTS_ROOT;
   try { mkdirSync(root, { recursive: true }); } catch {}
-  // App-Worktrees nicht als eigene Projekte zeigen, sie gehören zum Hauptprojekt
-  const dirs = readdirSync(root, { withFileTypes: true }).filter(d => d.isDirectory() && !d.name.startsWith(".") && !ownerOf(wts, canon(join(root, d.name)))).map(d => d.name).sort((x, y) => x.localeCompare(y, "de"));
-  // Projekte mit Git (.git als Ordner oder als Datei bei Worktrees und Submodulen): nur dort geht ein eigener Worktree
-  const repos = dirs.filter(d => existsSync(join(root, d, ".git")));
-  return { root, shown: root.startsWith(homedir() + "/") ? "~" + root.slice(homedir().length) : root, projects: dirs, repos };
+  const v = projectView(projScan(true), archived, n => !!ownerOf(wts, canon(join(root, n))));
+  return { root, shown: root.startsWith(homedir() + "/") ? "~" + root.slice(homedir().length) : root, ...v };
+}
+function setArchived(name: string, on: boolean) {
+  archived = setName(archived, name, on);
+  writeJson("project-archive.json", archived); scheduleState();
 }
 // Aufgaben-Backlog (backlog.json): jede Änderung geht an alle offenen Apps, Agents legen höchstens 10 Einträge je Minute ab
 const backlog = new Backlog(STATE_DIR, () => broadcast({ type: "backlog" }));
 const backlogLimit = new NotifyLimit(10, 60_000);
-// Projektordner zu einem Arbeitsordner (Agent im Worktree der App: dessen Hauptprojekt), leer außerhalb des Projektordners
+// Projektordner zu einem Arbeitsordner (Agent in einem Worktree: dessen Hauptprojekt), leer außerhalb des Projektordners
 function projectOfDir(cwd: string): string {
-  const root = projectsReal(), c = canon(normalize(cwd)), e = ownerOf(wts, c), dir = e ? e.main : c;
+  const root = projectsReal(), c = canon(normalize(cwd)), e = groupOf(c), dir = e ? e.main : c;
   return dir.startsWith(root + "/") ? dir.slice(root.length + 1).split("/")[0] : "";
 }
 let agentRoute: (req: Request, url: URL) => Promise<Response>;

@@ -39,6 +39,52 @@
     paint();
     API.put("/api/projects/favorite", { project: projName(dir), on }).then(() => toast(on ? "Als Favorit gemerkt" : "Favorit entfernt"), e => { H.S.favorites = prev; paint(); toast(e.message); });
   }
+  // Archiv: volle Pfade vom Server (S.archived). Nur ein Vermerk in der App, der Ordner bleibt, wie er ist.
+  const archDirs = () => H.S.archived || [];
+  const isArch = d => archDirs().includes(d);
+  function toggleArch(dir, on) {
+    const prev = archDirs();
+    H.S.archived = prev.filter(d => d !== dir).concat(on ? [dir] : []);
+    renderList();
+    API.put("/api/projects/archive", { project: projName(dir), on }).then(() => { toast(on ? "Archiviert, der Ordner bleibt unverändert" : "Aus dem Archiv geholt"); loadProjList(true); },
+      e => { H.S.archived = prev; renderList(); toast(e.message); });
+  }
+  // Alle Ordner im Projektordner (auch ohne Fenster, Worktrees, Archiv) für die Projektliste: beim Anzeigen nachladen,
+  // höchstens alle 30 s (auch nach einem Fehler, sonst fragte jedes Neuzeichnen gleich wieder)
+  let projTry = 0, projLoading = false;
+  function loadProjList(force) {
+    if (projLoading || (!force && Date.now() - projTry < 30000)) return;
+    projLoading = true; projTry = Date.now();
+    API.get("/api/projects").then(r => { if (H.setProjects) H.setProjects(r); }, () => {})
+      .finally(() => { projLoading = false; if (state.list === "projects") renderList(); });
+  }
+  // __TEMP__: Ordner für Wegwerf-Chats. Ein Chat daraus lässt sich einem Projekt zuordnen (nur in der App, er arbeitet
+  // weiter in __TEMP__). Ruhen dort viele alte Chats, weist die Projektliste darauf hin; gelöscht wird nichts.
+  const TEMP = "__TEMP__", TEMP_OLD_DAYS = 7, TEMP_OLD_MIN = 5;
+  const rootDir = () => String(H.S.projectsRoot || "").replace(/\/+$/, "");
+  const tempDir = () => rootDir() + "/" + TEMP;
+  const inTemp = a => { const d = (a && (a.home || a.cwd)) || ""; return !!rootDir() && (d === tempDir() || d.startsWith(tempDir() + "/")); };
+  const tempOld = () => [...H.S.agents, ...sleepers()].filter(a => inTemp(a) && !a.proj && Date.now() - (a.lastActive || a.sleptAt || a.since || 0) > TEMP_OLD_DAYS * 86400000).length;
+  function tempNote() {
+    const n = tempOld();
+    return n >= TEMP_OLD_MIN ? '<div class="tempnote" role="note">' + esc(T("In __TEMP__ ruhen {n} Chats seit über einer Woche. Ordne sie über ihr Menü einem Projekt zu oder beende sie. Gelöscht wird nichts.", { n })) + '</div>' : "";
+  }
+  async function assignSheet(a) {
+    if (!H.projList) { try { H.setProjects(await API.get("/api/projects")); } catch (_) {} }
+    const opts = ((H.projList || {}).projects || []).filter(n => n !== TEMP);
+    if (!opts.length) { toast("Noch kein anderes Projekt"); return; }
+    const sel = a.proj ? projName(a.proj) : "";
+    H.pending = [v => assignChat(a, v), null];
+    $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="' + esc(T("Projekt zuordnen")) + '"><div class="grab"></div><h2>Projekt zuordnen</h2>' +
+      '<div class="hint">Der Chat steht dann in der Liste unter diesem Projekt. Er arbeitet weiter im Ordner __TEMP__, verschoben wird nichts.</div>' +
+      '<div class="field"><label for="sheetIn">Projekt</label><select id="sheetIn">' + opts.map(n => '<option value="' + esc(n) + '"' + (n === sel ? " selected" : "") + ' data-noi18n>' + esc(n) + '</option>').join("") + '</select></div>' +
+      '<div class="stack"><button type="button" class="btn primary" data-act="0">Zuordnen</button><button type="button" class="btn" data-act="1">Abbrechen</button></div></div></div>';
+  }
+  function assignChat(a, project) {
+    if (!a || !a.sessionId) return;
+    return act(() => API.put("/api/chats/project", { session: a.sessionId, project: project || null }), project ? T("Zugeordnet: {p}", { p: project }) : "Zuordnung aufgehoben")
+      .then(() => refreshState()).catch(() => {});
+  }
   const byId = id => H.S.agents.find(a => a.id === id);
   const shellById = id => H.S.shells.find(x => x.id === id);
   // Projekt = fester Ordner des Agents (home, sonst cwd) bzw. der Shell. Spaces gibt es in der App nicht, der Server legt
@@ -154,6 +200,12 @@
       '<span class="wtwhy" data-noi18n>' + esc(wtReason(x.blocked)) + '</span></span></div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-wt-start="' + esc(x.name) + '">Agent darin starten</button><button type="button" class="btn danger" data-wt-del="' + esc(x.name) + '">Trotzdem löschen</button></div></div>';
   }
+  // Worktree eines Projekts (nicht von der App angelegt): Ordner, Branch, Agent darin starten
+  function wtRowHTML(w) {
+    return '<div class="shell wtrow"><div class="shell-main"><span class="sh-ic">' + TERM_SVG + '</span><span class="sh-t"><b data-noi18n>' + esc(w.name) + '</b>' +
+      '<code data-noi18n>' + esc(w.branch || home(rootDir() + "/" + w.name)) + '</code></span>' + (w.archived ? '<span class="pill">' + esc(T("Archiv")) + '</span>' : "") + '</div>' +
+      '<div class="btnrow"><button type="button" class="btn" data-start-in="' + esc(w.name) + '">Agent darin starten</button></div></div>';
+  }
   // Schlafende Agents (beendet, um RAM zu sparen) stehen als Zeilen zwischen den anderen, sortiert nach letzter Nachricht
   const sleepers = () => (H.S.sleeping || []).map(x => ({ ...x, id: "zz:" + x.sessionId, sleeping: true, kind: x.kind || "claude", status: "idle", since: x.sleptAt }));
   const waitMs = ms => new Promise(r => setTimeout(r, ms));
@@ -214,19 +266,29 @@
       const all = H.S.agents.filter(a => projDir(a) === dir);
       const g = all.filter(textMatch).sort((x, y) => RANK[shown(x)] - RANK[shown(y)]).concat(sleepers().filter(x => projDir(x) === dir && textMatch(x)).sort((x, y) => recency(y) - recency(x)));
       const sh = H.S.shells.filter(x => projDir(x) === dir);
+      loadProjList();
       h += '<div class="crumb"><button type="button" data-projects-back><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m15 18-6-6 6-6"/></svg>Alle Projekte</button></div>' +
-        '<div class="space-hrow"><h2 class="space-h" data-noi18n>' + esc(projName(dir)) + '</h2>' + (canFav(dir) ? favBtn('data-fav="' + esc(dir) + '"', isFav(dir)) : "") + '</div><div class="space-sub"><span data-noi18n>' + esc(home(dir)) + '</span> · ' + esc(countText(all.length, sh.length)) + '</div>';
+        '<div class="space-hrow"><h2 class="space-h" data-noi18n>' + esc(projName(dir)) + '</h2>' + (canFav(dir) ? favBtn('data-fav="' + esc(dir) + '"', isFav(dir)) : "") + '</div><div class="space-sub"><span data-noi18n>' + esc(home(dir)) + '</span> · ' + esc(countText(all.length, sh.length)) + (isArch(dir) ? ' · ' + esc(T("archiviert")) : "") + '</div>';
+      if (dir === tempDir()) h += tempNote();
       if (g.length) h += '<div class="section-h"><span>Agents</span></div><div class="list rows">' + g.map(a => cardHTML(a, true)).join("") + '</div>';
       if (all.length && !g.length) h += '<div class="empty" data-noi18n>' + esc(T("Kein Agent passt zu „{q}“.", { q: state.q })) + '</div>';
       if (sh.length) h += '<div class="section-h"><span>Shells</span></div><div class="list">' + sh.map(shellHTML).join("") + '</div>';
       const wl = (H.S.worktrees || []).filter(x => x.main === dir);
       if (wl.length) h += '<div class="section-h"><span>Übrige Worktrees</span></div><div class="list">' + wl.map(wtLeftHTML).join("") + '</div>';
+      // Andere Worktrees des Projekts im Projektordner (Git-Worktrees, Sammelordner, <projekt>-wt): dort lässt sich ein Agent starten
+      const ow = canFav(dir) && H.projList ? H.projList.worktrees.filter(w => w.main === projName(dir)) : [];
+      if (ow.length) h += '<div class="section-h"><span>Worktrees</span></div><div class="list">' + ow.map(wtRowHTML).join("") + '</div>';
       if (!all.length && !sh.length) h += '<div class="emptyspace">' + TERM_SVG + '<b>Hier läuft nichts mehr</b><span>In diesem Projekt ist kein Fenster offen.</span><div class="btnrow"><button type="button" class="btn primary" data-new>Agent starten</button></div></div>';
       else h += '<div class="space-actions"><button type="button" class="btn ghost danger" data-close-project="' + esc(dir) + '">Projekt beenden</button></div>';
+      if (canFav(dir) && projName(dir) !== TEMP) h += '<div class="projtools"><button type="button" class="linkbtn" data-arch="' + esc(dir) + '">' + esc(T(isArch(dir) ? "Aus dem Archiv holen" : "Archivieren")) + '</button></div>';
     } else if (state.list === "projects") {
       // Projekte mit übrig gebliebenem Worktree stehen auch ohne Fenster da, sonst käme man nicht an den Hinweis
       // Lieblingsprojekte stehen immer da, auch ohne Fenster, und oben
-      const dirs = [...new Set([...H.S.agents, ...H.S.shells, ...sleepers()].map(projDir).concat((H.S.worktrees || []).map(x => x.main), favDirs()).filter(Boolean))];
+      // Archivierte nur mit "Archiv anzeigen", außer es läuft dort ein Agent
+      loadProjList();
+      const live = d => H.S.agents.some(a => projDir(a) === d);
+      const dirs0 = [...new Set([...H.S.agents, ...H.S.shells, ...sleepers()].map(projDir).concat((H.S.worktrees || []).map(x => x.main), favDirs()).filter(Boolean))];
+      const dirs = dirs0.filter(d => H.showArch || !isArch(d) || live(d));
       const rank = d => { const g = H.S.agents.filter(a => projDir(a) === d); return g.length ? Math.min(...g.map(a => RANK[shown(a)])) : (H.S.shells.some(x => projDir(x) === d) ? 8 : 9); };
       const ids = dirs.filter(d => !q || d.toLowerCase().includes(q) || H.S.agents.some(a => projDir(a) === d && textMatch(a)));
       ids.sort((x, y) => Number(isFav(y)) - Number(isFav(x)) || rank(x) - rank(y) || projName(x).localeCompare(projName(y), "de"));
@@ -240,9 +302,24 @@
         const rest = g.length ? '<span class="pill">alle bereit</span>' : (sh.length ? '<span class="pill">nur Shell</span>' : (zz ? '<span class="pill">schläft</span>' : '<span class="pill">leer</span>'));
         return '<button type="button" class="space' + (c2.blocked ? " has-blocked" : "") + (g.length ? "" : " dim") + '" data-project="' + esc(d) + '"><span class="nm" data-noi18n>' + (isFav(d) ? '<span class="favmark" aria-hidden="true">' + STAR_SVG + '</span>' : "") + esc(projName(d)) + '</span><span class="n">' + esc(countText(g.length, sh.length)) + '</span>' +
           '<span class="pr" data-noi18n>' + esc(home(d)) + '</span>' +
-          '<span class="st">' + (pills || rest) + '</span></button>';
+          '<span class="st">' + (pills || rest) + (isArch(d) ? '<span class="pill">' + esc(T("Archiv")) + '</span>' : "") + '</span></button>';
       }).join("") + '</div>';
-      if (!ids.length) h = '<div class="empty" data-noi18n>' + esc(q ? T("Kein Projekt passt zu „{q}“.", { q: state.q }) : T("Keine Projekte.")) + '</div>';
+      // Weitere Projekte ohne Fenster (Projektordner laut Server, Worktrees stehen beim Hauptprojekt): auf Wunsch oder bei einer Suche
+      const pl = H.projList, rd = rootDir();
+      const wtN = n => pl.worktrees.filter(w => w.main === n && (H.showArch || !w.archived)).length;
+      const others = pl && rd ? pl.projects.concat(H.showArch ? pl.archived : []).map(n => rd + "/" + n).filter(d => !dirs0.includes(d)) : [];
+      const oShown = H.showAll || q ? others.filter(d => !q || d.toLowerCase().includes(q)) : [];
+      if (oShown.length) h += '<div class="section-h"><span class="sec-t"><span>Weitere Projekte</span><b>' + oShown.length + '</b></span></div><div class="spaces">' + oShown.map(d => {
+        const n = wtN(projName(d));
+        return '<button type="button" class="space dim" data-project="' + esc(d) + '"><span class="nm" data-noi18n>' + esc(projName(d)) + '</span><span class="n">' + (n ? esc(PL(n, "{n} Worktree", "{n} Worktrees")) : "") + '</span>' +
+          '<span class="pr" data-noi18n>' + esc(home(d)) + '</span>' + (isArch(d) ? '<span class="st"><span class="pill">' + esc(T("Archiv")) + '</span></span>' : "") + '</button>';
+      }).join("") + '</div>';
+      if (!ids.length && !oShown.length) h = '<div class="empty" data-noi18n>' + esc(q ? T("Kein Projekt passt zu „{q}“.", { q: state.q }) : T("Keine Projekte.")) + '</div>';
+      h = tempNote() + h;
+      const nOther = pl ? pl.projects.filter(n => !dirs0.includes(rd + "/" + n)).length : 0, nArch = pl ? pl.archived.length : archDirs().length;
+      if ((nOther && !q) || nArch) h += '<div class="projtools">' +
+        (nOther && !q ? '<button type="button" class="linkbtn" data-show-all aria-pressed="' + !!H.showAll + '">' + esc(H.showAll ? T("Nur aktive Projekte") : T("Alle Projekte zeigen ({n})", { n: nOther })) + '</button>' : "") +
+        (nArch ? '<button type="button" class="linkbtn" data-show-arch aria-pressed="' + !!H.showArch + '">' + esc(H.showArch ? T("Archiv ausblenden") : T("Archiv anzeigen ({n})", { n: nArch })) + '</button>' : "") + '</div>';
     } else {
       // Eine Liste statt Gruppen: oben, was dich braucht (wartet auf Freigabe, fertig und noch nicht angesehen), darunter
       // alles nach Zeit, Neuestes oben. Ein Statusfilter zeigt nur laufende Agents, sonst stehen die schlafenden mit
@@ -268,5 +345,5 @@
     keepFocus($("#listBody"), () => morph($("#listBody"), h));
   }
   // Für die anderen Teile: Konstanten
-  Object.assign(H, { byId, canFav, favBtn, isFav, projDir, projName, shellById, shown, sleepers, toggleFav, waitMs });
+  Object.assign(H, { assignChat, assignSheet, byId, canFav, favBtn, inTemp, isArch, isFav, loadProjList, projDir, projName, shellById, shown, sleepers, toggleArch, toggleFav, waitMs });
 })();

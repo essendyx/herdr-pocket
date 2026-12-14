@@ -37,8 +37,9 @@ export class Poller extends EventTarget {
   sessionFallback: ((a: Agent, all: Agent[]) => string | null) | null = null;
   // Gemeldete Sitzung prüfen (Codex: Auftragssitzungen und fremde Ordner verwerfen, dann greift die Ersatzsuche)
   sessionCheck: ((a: Agent) => boolean) | null = null;
-  // Agent in einem App-Worktree dem Hauptprojekt zuordnen (cwd und home bleiben, nur project, proj, branch ändern sich)
-  projectOf: ((a: Agent) => { main: string; branch: string } | null) | null = null;
+  // Agent in einem Worktree (oder als zugeordneter Chat) dem Hauptprojekt zuordnen (cwd und home bleiben, nur project,
+  // proj und, wenn bekannt, branch ändern sich)
+  projectOf: ((a: Agent) => { main: string; branch?: string } | null) | null = null;
 
   constructor(private callFn: CallFn = herdrCall) { super(); }
 
@@ -60,7 +61,7 @@ export class Poller extends EventTarget {
         next = this.withHeld(buildSnapshot(p.panes || [], w.workspaces || [], this.lastOk ?? undefined));
         if (this.sessionCheck) for (const a of next.agents) if (a.sessionId) { try { if (!this.sessionCheck(a)) a.sessionId = null; } catch {} }
         if (this.sessionFallback) for (const a of next.agents) if (!a.sessionId) { try { a.sessionId = this.sessionFallback(a, next.agents); } catch {} }
-        if (this.projectOf) for (const a of next.agents) { try { const o = this.projectOf(a); if (o) { a.proj = o.main; a.project = basename(o.main); a.branch = o.branch; } } catch {} }
+        if (this.projectOf) for (const a of next.agents) { try { const o = this.projectOf(a); if (o) { a.proj = o.main; a.project = basename(o.main); if (o.branch) a.branch = o.branch; } } catch {} }
       } catch {
         next = { ...this.snapshot, ok: false, error: "herdr nicht erreichbar" };
       }

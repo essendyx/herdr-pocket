@@ -385,6 +385,10 @@ svg { display: block; }
 .favmark svg { width: 15px; height: 15px; fill: currentColor; }
 .projrow { display: flex; align-items: center; gap: 6px; }
 .projrow select { flex: 1; min-width: 0; }
+.linkbtn { background: none; border: 0; padding: 6px 2px; font-size: 13px; font-weight: 500; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; justify-self: start; }
+.projtools { display: flex; justify-content: center; flex-wrap: wrap; gap: 4px 18px; padding-block: 4px 16px; }
+.tempnote { margin-top: 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface-2); color: var(--muted); font-size: 13px; }
+.wtrow .shell-main .pill { margin-left: auto; }
 
 /* Modus, Modell, Effort */
 .cfgrow { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-block: 8px; border-bottom: 1px solid var(--line); background: var(--bg); }
