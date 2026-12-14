@@ -2881,6 +2881,7 @@ async function autoCloseTick() {
 setInterval(() => { void autoCloseTick().catch(e => console.error("Aufräumen:", e)); }, 5 * 60_000);
 const mcpDeps: McpDeps = {
   mode: mcpMode,
+  lang: () => L() === "en" ? "en" : "de",
   agents: () => poller.snapshot.agents.map(a => ({ id: a.id, project: a.project, kind: a.kind || "claude", status: mcpWaiting(a) ? "blocked" : a.status, title: plainTitle(a.title), waiting: mcpWaiting(a), session: a.sessionId || undefined, queued: queue.list(a.id).length, origin: originOf(origins, a) })),
   async chat(id, limit) {
     const a = agentOf(id); if (!a) return [];
