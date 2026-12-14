@@ -126,7 +126,7 @@ import { makeExport, readExport, applyImport, BackupError } from "./backup.ts";
 import { githubRepo } from "./update.ts";
 import { markStateFormat, STATE_FORMAT, stateFormat } from "./stateformat.ts";
 import { dropRollbackBackup, makeRollbackBackup, restoreRollbackBackup, rollbackInfo } from "./rollback.ts";
-import { checkReleaseImage, checkReleaseGit, channelFor, installReleaseGit, installReleaseImage, listReleases, probeLatest } from "./release.ts";
+import { checkReleaseImage, checkReleaseGit, channelFor, installReleaseGit, installReleaseImage, probeLatest, releasePage } from "./release.ts";
 import { appState, checkPrUpdate, canTestPrs, listPrs, switchPr, leavePr, guardReady, unitOf, markHealthy, takeRollback, readMarker, worktreeLock, viewState, isHealthy, aliveFromThisBoot, switchGate, HEALTHY_AFTER, PR_CHANGED, FOREIGN_PR, type AppState } from "./prtest.ts";
 import { dockerMode, checkImageUpdate, applyImageUpdate, restartAgents, syncBusy } from "./dockerops.ts";
 import { ctlRequest, ctlAvailable, ctlFailure } from "./ctlclient.ts";
@@ -366,7 +366,7 @@ async function prSwitch(number: number, sha: string, confirmForeign?: number): P
   }
 }
 // Versionsliste (alle Releases mit Änderungen): Repo wie beim Update, zehn Minuten im Speicher
-let relCache: { repo: string; at: number; list: Release[] } | null = null;
+let relCache: { repo: string; at: number; pages: Map<number, { releases: Release[]; more: boolean }> } | null = null;
 async function releaseRepo(): Promise<string> {
   if (DOCKER) return POCKET_REPO;
   const o = await exec(["git", "-C", APP_ROOT, "remote", "get-url", "origin"], { timeoutMs: 10_000 });
@@ -376,10 +376,13 @@ async function releaseRepo(): Promise<string> {
 }
 // Sicherung vor dem letzten Rücksprung; canRestore: diese Version kann ihr Datenformat lesen
 const rollbackView = () => { const m = rollbackInfo(STATE_DIR); return m ? { ...m, canRestore: m.format <= STATE_FORMAT } : null; };
-async function releasesView() {
+// Seitenweise (neueste zuerst), je Seite 10 Minuten zwischengespeichert; die Oberfläche lädt ältere beim Scrollen nach
+async function releasesView(page = 1) {
   const repo = await releaseRepo();
-  if (!relCache || relCache.repo !== repo || Date.now() - relCache.at > 10 * 60_000) relCache = { repo, at: Date.now(), list: await listReleases(fetch, repo) };
-  return { releases: relCache.list, version: update?.version ?? null, backup: rollbackView() };
+  if (!relCache || relCache.repo !== repo || Date.now() - relCache.at > 10 * 60_000) relCache = { repo, at: Date.now(), pages: new Map() };
+  let pg = relCache.pages.get(page);
+  if (!pg) { pg = await releasePage(fetch, repo, page); relCache.pages.set(page, pg); }
+  return { releases: pg.releases, more: pg.more, page, version: update?.version ?? null, backup: rollbackView() };
 }
 async function runUpdateCheck() {
   try { update = await checkNow(); updateErr = ""; } catch (e: any) { updateErr = e.message || "Prüfen ging nicht"; }
@@ -2084,7 +2087,8 @@ async function route(req: Request, url: URL): Promise<Response> {
   }
   // Versionen: alle Releases mit ihren Änderungen, und eine davon installieren (auch zurück auf eine ältere)
   if (req.method === "GET" && p === "/api/releases") {
-    try { return json(await releasesView()); }
+    const page = Math.max(1, Math.min(1000, Math.floor(Number(url.searchParams.get("page"))) || 1));
+    try { return json(await releasesView(page)); }
     catch (e: any) { if (e instanceof UpdateError) return fail(e.status, e.message); return fail(502, e?.message || String(e)); }
   }
   if (req.method === "POST" && p === "/api/update/install") {

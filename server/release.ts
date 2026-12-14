@@ -65,18 +65,32 @@ export async function tagSha(f: typeof fetch, repo: string, tag: string): Promis
 // Alle veröffentlichten Releases, neueste zuerst (ohne Entwürfe und Vorabversionen), für die Versionsliste mit
 // Änderungen und den Rücksprung auf eine ältere Version. Commits stehen nicht drin (sha leer).
 export async function listReleases(f: typeof fetch, repo: string, max = 50): Promise<Release[]> {
-  const list = (await ghJson(f, "/repos/" + repo + "/releases?per_page=" + Math.min(100, max))) as any[];
-  return (Array.isArray(list) ? list : [])
-    .filter(x => x && !x.draft && !x.prerelease && /^v\d+\.\d+\.\d+$/.test(String(x.tag_name || "")))
-    .map(relOf).sort((a, b) => b.at - a.at).slice(0, max);
+  return (await releasePage(f, repo, 1, max)).releases;
 }
 
-// Eine bestimmte Version wählen: nur ein Tag aus der Liste der veröffentlichten Releases, nie ein beliebiger Ref
+// Eine Seite der Versionsliste (Seite 1 = neueste). more: GitHub hat vermutlich weitere, ältere Releases.
+// Die Oberfläche lädt so beim Scrollen nach, statt Hunderte Versionen auf einmal zu holen und zu zeichnen.
+export const REL_PAGE = 30;
+export async function releasePage(f: typeof fetch, repo: string, page = 1, per = REL_PAGE): Promise<{ releases: Release[]; more: boolean }> {
+  const n = Math.max(1, Math.min(100, Math.floor(per) || REL_PAGE)), p = Math.max(1, Math.min(1000, Math.floor(page) || 1));
+  const list = (await ghJson(f, "/repos/" + repo + "/releases?per_page=" + n + (p > 1 ? "&page=" + p : ""))) as any[];
+  const raw = Array.isArray(list) ? list : [];
+  const releases = raw.filter(x => x && !x.draft && !x.prerelease && /^v\d+\.\d+\.\d+$/.test(String(x.tag_name || "")))
+    .map(relOf).sort((a, b) => b.at - a.at);
+  return { releases, more: raw.length >= n };
+}
+
+// Eine bestimmte Version wählen: nur ein Tag aus der Liste der veröffentlichten Releases, nie ein beliebiger Ref.
+// Sucht auch auf späteren Seiten, damit jede nachgeladene ältere Version installierbar bleibt.
 export async function pickRelease(f: typeof fetch, repo: string, tag: string): Promise<Release> {
   if (!/^v\d+\.\d+\.\d+$/.test(tag)) throw new UpdateError(400, "Ungültige Version");
-  const rel = (await listReleases(f, repo, 100)).find(r => r.tag === tag);
-  if (!rel) throw new UpdateError(404, "Diese Version gibt es nicht als Release");
-  return rel;
+  for (let p = 1; p <= 10; p++) {
+    const pg = await releasePage(f, repo, p, 100);
+    const rel = pg.releases.find(r => r.tag === tag);
+    if (rel) return rel;
+    if (!pg.more) break;
+  }
+  throw new UpdateError(404, "Diese Version gibt es nicht als Release");
 }
 
 function base(current: string, repo: string | null, now: number, release: Release | null): UpdateInfo {

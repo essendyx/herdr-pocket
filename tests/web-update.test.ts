@@ -138,7 +138,7 @@ test("Update: Kanal Releases zeigt Version und Notizen, Entwicklung die Commits"
     const g = d.getElementById("updGroup")!;
     expect(g.textContent).toContain("v1.1.0");
     expect(g.textContent).toContain("Projekte");
-    expect(g.querySelector("strong")!.textContent).toBe("Projekte");
+    expect([...g.querySelectorAll("strong")].map((x: any) => x.textContent)).toEqual(["Neu", "Projekte"]);
     expect(g.textContent).toContain("v1.0.0");
     expect(g.textContent).not.toContain("laufen noch");
     expect(g.querySelector(".updlist")).toBeNull();
@@ -377,8 +377,8 @@ test("PR testen: ein schon offener Tab meldet nach dem Neustart in den PR kein a
   } finally { fake.UPD = wu; }
 });
 
-// Alle Versionen: Liste mit Änderungen zum Aufklappen, Rückkehr zu einer älteren Version mit Bestätigung
-test("Versionen: Liste mit Änderungen, ältere Version installieren mit Warnung", async () => {
+// Alle Versionen (Changelog): alle untereinander mit Überschrift, Rückkehr zu einer älteren Version mit Bestätigung
+test("Versionen: alle untereinander mit Nummer, Datum und Änderungen, ältere Version installieren mit Warnung", async () => {
   const was = fake.UPD;
   fake.UPD = { ...fake.UPD, channel: "release", state: "production", available: false, blocker: "Schon auf dem neuesten Stand", behind: 0, version: "v1.1.0" };
   fake.RELS = { version: "v1.1.0", releases: [
@@ -390,12 +390,19 @@ test("Versionen: Liste mit Änderungen, ältere Version installieren mit Warnung
     (d.querySelector("[data-rel-open]") as any).click();
     await new Promise(r => setTimeout(r, 80));
     const items = [...d.querySelectorAll(".relsheet .relitem")] as any[];
-    expect(items.map(x => x.querySelector("summary b").textContent)).toEqual(["v1.2.0", "v1.1.0", "v1.0.0"]);
-    // Installierte Version ist offen und markiert, Änderungen als Markdown
-    expect(items[1].open).toBe(true);
-    expect(items[1].textContent).toContain("Installiert");
+    expect(items.map(x => x.querySelector(".relhead b").textContent)).toEqual(["Version v1.2.0", "Version v1.1.0", "Version v1.0.0"]);
+    expect(items[0].querySelector(".relhead small").textContent).toBe("05.12.2026");
+    // Kein Aufklappen mehr: jede Version zeigt ihre Änderungen; die installierte ist hervorgehoben
+    expect(d.querySelectorAll(".relsheet details").length).toBe(0);
+    expect(items.map(x => x.classList.contains("cur"))).toEqual([false, true, false]);
+    expect(items[1].getAttribute("aria-current")).toBe("true");
+    expect(items[1].querySelector(".relhead").textContent).toContain("Installiert");
+    expect(items[0].querySelector(".relhead").textContent).toContain("Neueste");
+    expect(items[1].querySelector(".relnotes").textContent).toContain("Projekte");
     expect(items[1].querySelector("[data-rel-install]")).toBeNull();
-    expect(items[0].querySelector("strong").textContent).toBe("Kalender");
+    // Überschrift als fett, Listenpunkte als •
+    expect([...items[0].querySelectorAll("strong")].map((x: any) => x.textContent)).toEqual(["Neu", "Kalender"]);
+    expect(items[0].querySelector(".relnotes").textContent).toContain("• Kalender");
     expect(items[2].textContent).toContain("Keine Änderungen beschrieben");
     // Neuere heißt installieren, ältere zurück
     expect(items[0].querySelector("[data-rel-install]").textContent).toBe("v1.2.0 installieren");
@@ -513,10 +520,19 @@ test("Update-Karte: neue Version unten mit Später, Was ist neu, Jetzt aktualisi
     const card = () => d.getElementById("updCard");
     expect(card()!.textContent).toContain("Neue Version verfügbar");
     expect(card()!.textContent).toContain("v1.15.0 ist bereit, installiert ist v1.14.1.");
-    // Was ist neu: Einstellungen, Bereich System mit dem Update
+    // Was ist neu: Changelog an der angebotenen Version, dort auch der Knopf zum Installieren
+    fake.RELS = { version: "v1.14.1", releases: [
+      { tag: "v1.15.0", sha: "", name: "v1.15.0", notes: "Tab CI", url: "", at: 2 },
+      { tag: "v1.14.1", sha: "", name: "v1.14.1", notes: "Alt", url: "", at: 1 }] };
     (card()!.querySelector('[data-updc="details"]') as any).click();
     await tick(120);
-    expect(d.getElementById("updGroup")).not.toBeNull();
+    const target = d.querySelector('.relsheet [data-rel-tag="v1.15.0"]')!;
+    expect(target.classList.contains("jump")).toBe(true);
+    expect(target.querySelector("[data-rel-install]")!.textContent).toBe("v1.15.0 installieren");
+    expect(d.querySelector('.relsheet [data-rel-tag="v1.14.1"]')!.classList.contains("cur")).toBe(true);
+    delete fake.RELS;
+    (d.querySelector("#sheetHost [data-close-btn]") as any)?.click();
+    await tick(20);
     calls.length = 0;
     (card()!.querySelector('[data-updc="apply"]') as any).click();
     await tick(30);
@@ -557,4 +573,110 @@ test("Update-Karte: anderes Gerät hat aktualisiert, diese Seite bietet Neu lade
     expect(d.getElementById("updCard")).toBeNull();
     await w.happyDOM.abort(); w.close();
   } finally { fake.UPD = was; }
+});
+
+const relN = (n: number, from: number) => Array.from({ length: n }, (_, i) => {
+  const minor = from - i;
+  return { tag: "v1." + minor + ".0", sha: "", name: "v1." + minor + ".0", notes: "- Änderung " + minor, url: "", at: Date.parse("2026-12-01T12:00:00Z") + minor * 3600_000 };
+});
+
+test("Versionen: lädt ältere seitenweise nach, ohne Doppelte, Fehler mit Erneut versuchen", async () => {
+  const was = fake.UPD;
+  fake.UPD = { ...fake.UPD, channel: "release", state: "production", available: false, blocker: null, behind: 0, version: "v1.20.0" };
+  const p2 = relN(3, 18);
+  fake.RELS_PAGES = [{ version: "v1.20.0", releases: relN(3, 21), more: true },
+    // Seite 2 beginnt mit einer schon bekannten Version (neues Release zwischen den Abrufen)
+    { version: "v1.20.0", releases: [relN(1, 19)[0], ...p2], more: true },
+    { __fail: true }];
+  fake.relPages = [];
+  try {
+    const w = await openSettings(); const d = w.document;
+    (d.querySelector("[data-rel-open]") as any).click();
+    await tick(80);
+    const tags = () => [...d.querySelectorAll(".relsheet .relitem")].map((x: any) => x.dataset.relTag);
+    expect(tags()).toEqual(["v1.21.0", "v1.20.0", "v1.19.0"]);
+    expect(fake.relPages).toEqual([1]);
+    const more = () => d.querySelector(".relsheet [data-rel-more]") as any;
+    expect(more().textContent).toBe("Ältere Versionen laden");
+    // Schon gezeichnete Einträge bleiben dieselben Elemente (nur angehängt, nicht neu gezeichnet)
+    const first = d.querySelector(".relsheet .relitem");
+    more().click(); await tick(80);
+    expect(tags()).toEqual(["v1.21.0", "v1.20.0", "v1.19.0", "v1.18.0", "v1.17.0", "v1.16.0"]);
+    expect(d.querySelector(".relsheet .relitem")).toBe(first);
+    expect(fake.relPages).toEqual([1, 2]);
+    // Ältere als die installierte heißen zurück, nur die installierte ist hervorgehoben
+    expect(d.querySelector('[data-rel-install="v1.16.0"]')!.textContent).toBe("Zu v1.16.0 zurück");
+    expect([...d.querySelectorAll(".relsheet .relitem.cur")].map((x: any) => x.dataset.relTag)).toEqual(["v1.20.0"]);
+    // Seite 3 schlägt fehl: Hinweis und Erneut versuchen, die Liste bleibt
+    more().click(); await tick(80);
+    expect(d.querySelector(".relsheet .relmore")!.textContent).toContain("Erneut versuchen");
+    expect(tags().length).toBe(6);
+    fake.RELS_PAGES[2] = { version: "v1.20.0", releases: relN(2, 15), more: false };
+    more().click(); await tick(80);
+    expect(tags().slice(-2)).toEqual(["v1.15.0", "v1.14.0"]);
+    // Letzte Seite: kein Knopf mehr
+    expect(more()).toBeNull();
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.UPD = was; delete fake.RELS_PAGES; delete fake.relPages; }
+});
+
+test("Nach dem Update: Karte Aktualisiert auf …, Was ist neu springt zur neuen Version, einmal je Version", async () => {
+  const was = fake.UPD;
+  fake.UPD = { ...fake.UPD, channel: "release", state: "production", available: false, blocker: null, version: "v1.15.0" };
+  // Die installierte Version steht erst auf Seite 2: die Liste lädt sie für den Sprung nach
+  fake.RELS_PAGES = [{ version: "v1.15.0", releases: relN(2, 17), more: true }, { version: "v1.15.0", releases: relN(2, 15), more: false }];
+  fake.relPages = [];
+  try {
+    let w = await boot(x => x.localStorage.setItem("herdr-ver-seen", "v1.14.1")); let d = w.document;
+    await tick(60);
+    const card = () => d.getElementById("updCard");
+    expect(card()!.textContent).toContain("Aktualisiert auf v1.15.0");
+    (card()!.querySelector('[data-updc="news"]') as any).click();
+    await tick(150);
+    expect(fake.relPages).toEqual([1, 2]);
+    const cur = d.querySelector(".relsheet .relitem.cur") as any;
+    expect(cur.dataset.relTag).toBe("v1.15.0");
+    // Neueste oben, die installierte darunter
+    expect([...d.querySelectorAll(".relsheet .relitem")].map((x: any) => x.dataset.relTag)).toEqual(["v1.17.0", "v1.16.0", "v1.15.0", "v1.14.0"]);
+    expect(w.localStorage.getItem("herdr-ver-seen")).toBe("v1.15.0");
+    expect(card()?.classList.contains("show") ?? false).toBe(false);
+    await w.happyDOM.abort(); w.close();
+    // Schon gesehen: keine Karte; erste Seite auf einem Gerät und Rücksprung merken sich still die laufende Version
+    for (const seen of ["v1.15.0", null, "v1.16.0"]) {
+      w = await boot(x => { if (seen) x.localStorage.setItem("herdr-ver-seen", seen); }); d = w.document;
+      await tick(60);
+      expect(d.getElementById("updCard")).toBeNull();
+      expect(w.localStorage.getItem("herdr-ver-seen")).toBe("v1.15.0");
+      await w.happyDOM.abort(); w.close();
+    }
+    // Schließen (×) merkt sich die Version ebenfalls
+    w = await boot(x => x.localStorage.setItem("herdr-ver-seen", "v1.14.1")); d = w.document;
+    await tick(60);
+    (d.getElementById("updCard")!.querySelector('[data-updc="seen"]') as any).click();
+    await tick(10);
+    expect(w.localStorage.getItem("herdr-ver-seen")).toBe("v1.15.0");
+    expect(d.querySelector(".relsheet")).toBeNull();
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.UPD = was; delete fake.RELS_PAGES; delete fake.relPages; }
+});
+
+test("Versionen: GitHubs Standard-Notes aufgeräumt, nur Boilerplate gilt als keine Änderung", async () => {
+  const was = fake.UPD;
+  fake.UPD = { ...fake.UPD, channel: "release", state: "production", available: false, blocker: null, behind: 0, version: "v2.43.0" };
+  fake.RELS = { version: "v2.43.0", releases: [
+    { tag: "v2.43.0", sha: "", name: "v2.43.0", url: "", at: 2, notes: "## What's Changed\r\n* MCP daily_overview: Tagesübersicht by @essendyx in https://github.com/essendyx/herdr-pocket/pull/187\r\n* Abhängigkeit by @dependabot[bot] in https://github.com/essendyx/herdr-pocket/pull/186\r\n\r\n\r\n**Full Changelog**: https://github.com/essendyx/herdr-pocket/compare/v2.42.0...v2.43.0" },
+    { tag: "v2.42.0", sha: "", name: "v2.42.0", url: "", at: 1, notes: "**Full Changelog**: https://github.com/essendyx/herdr-pocket/compare/v2.41.0...v2.42.0" }] };
+  try {
+    const w = await openSettings(); const d = w.document;
+    (d.querySelector("[data-rel-open]") as any).click();
+    await tick(80);
+    const n = [...d.querySelectorAll(".relsheet .relnotes")].map((x: any) => x.textContent);
+    expect(n[0]).toContain("• MCP daily_overview: Tagesübersicht (#187)");
+    expect(n[0]).toContain("• Abhängigkeit (#186)");
+    expect(n[0]).not.toContain("What's Changed");
+    expect(n[0]).not.toContain("Full Changelog");
+    expect(n[0]).not.toContain("@essendyx");
+    expect(n[1]).toBe("Keine Änderungen beschrieben");
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.UPD = was; delete fake.RELS; }
 });
