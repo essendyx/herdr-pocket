@@ -96,7 +96,7 @@ test("Werkzeuge je Stufe: aus keine, lesen ohne Schreibwerkzeuge, voll alle", as
   expect(toolsFor("off")).toEqual([]);
   const READ = ["list_agents", "read_chat", "list_projects", "agent_summary", "agent_diff", "usage", "agent_options", "search", "wait_for_agent", "get_usage", "pr_status", "pending_questions"];
   expect(toolsFor("read").map(t => t.name)).toEqual(READ);
-  expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "stop_agent", "close_finished_agents", "create_project", "archive_project", "unarchive_project"]);
+  expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "stop_agent", "close_finished_agents", "rebase_agent", "create_project", "archive_project", "unarchive_project"]);
   for (const t of toolsFor("read")) expect(t.annotations).toEqual({ readOnlyHint: true });
   const { d, calls } = fakeDeps("read");
   const l = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/list" });
@@ -713,6 +713,28 @@ test("usage: Agent oder Projekt, Zeitraum, Vorgabe 7 Tage ohne Agent, Fehler", a
     expect(text(r)).toContain(msg);
   }
   expect(calls).toEqual([]);
+});
+
+test("rebase_agent: Anweisung mit Hauptbranch, Sprache, Zusatz; Fehler ohne Repo, auf main, bei offener Frage", async () => {
+  const { d, calls } = fakeDeps();
+  const r = JSON.parse(text(await call(d, "rebase_agent", { agent: "w2:p1", note: "Danach PR aktualisieren." })));
+  expect(r).toMatchObject({ agent: "w2:p1", branch: "feat/checkout", onto: "origin/main", delivered: "sent", uncommitted_files: 3 });
+  const sent = calls.find(c => c[0] === "send");
+  expect(sent[1]).toBe("w2:p1");
+  expect(sent[2]).toContain("git rebase origin/main");
+  expect(sent[2]).toContain("--force-with-lease");
+  expect(sent[2]).toEndWith("Danach PR aktualisieren.");
+  expect(calls.find(c => c[0] === "log")).toEqual(["log", "send", "w2:p1", "Rebase auf main"]);
+  // Englisch, eigener Basisbranch
+  const en = fakeDeps(); en.d.lang = () => "en";
+  JSON.parse(text(await call(en.d, "rebase_agent", { agent: "w2:p1", base: "origin/develop" })));
+  expect(en.calls.find(c => c[0] === "send")[2]).toStartWith("Please bring your branch up to date with develop");
+  // Fehler
+  expect(text(await call(d, "rebase_agent", { agent: "blog" }))).toContain("does not work in a git repository");
+  expect(text(await call(d, "rebase_agent", { agent: "shop" }))).toContain("waits for the user");
+  expect(text(await call(d, "rebase_agent", { agent: "w2:p1", base: "feat/checkout" }))).toContain("nothing to rebase");
+  expect(text(await call(d, "rebase_agent", { agent: "w2:p1", base: "-x" }))).toContain("Invalid base");
+  expect((await call(fakeDeps("read").d, "rebase_agent", { agent: "w2:p1" })).result.isError).toBe(true);
 });
 
 test("stop_agent: beendet sauber, archiviert auf Wunsch, lehnt arbeitende und wartende ohne force ab", async () => {

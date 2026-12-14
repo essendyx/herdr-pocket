@@ -14,6 +14,7 @@ import type { UsageScope } from "./mcpusage.ts";
 import { pickCleanup, type CleanCand } from "./mcpcleanup.ts";
 import { prSummary, type RepoStatus } from "./mcpprs.ts";
 import type { Urgent, UrgentMode } from "./urgent.ts";
+import { rebasePrompt } from "./mcpprompts.ts";
 
 export type McpMode = "off" | "read" | "full";
 export const MCP_MODES: McpMode[] = ["off", "read", "full"];
@@ -81,6 +82,8 @@ export type McpDeps = {
   summary(id: string): Promise<Summary & { branch?: string | null }>;
   diff(id: string): Promise<AgentDiff>;
   tokenUsage(s: UsageScope): Promise<any>;
+  // Sprache der App für Texte an die Agents (rebase_agent), Vorgabe de
+  lang?(): "de" | "en";
   // PR- und Merge-Status über gh (mcpprs.ts): ein Projekt, das Projekt eines Agents (dazu sein Branch) oder alle
   prStatus(o: { project?: string; agent?: string; since: number }): Promise<{ repos: RepoStatus[]; branch?: string | null }>;
 };
@@ -290,6 +293,23 @@ const WRITE_TOOLS = [
         only_started_via_mcp: { type: "boolean", description: "Only agents started with start_agent (default false)" },
         min_idle_minutes: { type: "integer", description: "Quiet for at least this long, 0 to 10080, default 5" },
       },
+    },
+    annotations: { destructiveHint: true },
+  },
+  {
+    name: "rebase_agent",
+    description: "Tell an agent to bring its branch up to date with the main branch and to resolve conflicts itself: it fetches, rebases onto origin/<main branch>, resolves conflicts, "
+      + "runs and repairs the tests, pushes with --force-with-lease if the branch was pushed before, and reports which files had conflicts. Sent like send_message in mode queue "
+      + "(waits while the agent works). Only for an agent on its own branch in a git repository, not on the main branch itself; pr_status shows which pull requests have conflicts. "
+      + "Before calling, tell the user which agent gets the instruction and wait for a clear yes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        agent: AGENT,
+        base: S("Branch to rebase onto, without origin/ (default: the repository's main branch, e.g. main)"),
+        note: S("Optional extra instruction appended to the message"),
+      },
+      required: ["agent"],
     },
     annotations: { destructiveHint: true },
   },
@@ -824,6 +844,30 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
         failed: res.filter(r => !r.ok).map(r => ({ agent: r.id, project: pick.close.find(a => a.id === r.id)?.project, error: r.error })),
         kept,
         note: `${ok.length} agent${ok.length === 1 ? "" : "s"} ended and archived; the user can resume them from the app's list of ended agents.`,
+      });
+    }
+    case "rebase_agent": {
+      const a = findAgent(list, args.agent);
+      if (a.waiting) throw new McpToolError(`${a.project} waits for the user (a question or tool approval). Answer it first (pending_questions), then send the rebase.`);
+      const note = String(args.note ?? "").trim();
+      if (note.length > 2000) throw new McpToolError("note is too long (max 2000 characters)");
+      const want = String(args.base ?? "").trim().replace(/^origin\//, "");
+      if (want && (!BRANCH.test(want) || want.startsWith("-") || want.includes(".."))) throw new McpToolError("Invalid base branch name");
+      const g = await d.diff(a.id);
+      if (!g.repo) throw new McpToolError(`${a.project} (${a.id}) does not work in a git repository.`);
+      if (!g.branch) throw new McpToolError(`${a.project} is not on a branch (detached HEAD); ask it directly what to do.`);
+      const base = want || (g.base ? g.base.replace(/^origin\//, "") : "");
+      if (!base) throw new McpToolError(`No main branch found for ${a.project} (no origin/HEAD, origin/main or origin/master). Give base.`);
+      if (g.branch === base) throw new McpToolError(`${a.project} works on ${base} itself; there is nothing to rebase. Start it on its own branch instead.`);
+      const text = rebasePrompt(base, d.lang?.() === "en" ? "en" : "de", note);
+      const r = await d.send(a.id, text);
+      noteSend(a.id, (d.now || Date.now)());
+      d.log("send", a, "Rebase auf " + base);
+      return JSON.stringify({
+        agent: a.id, project: a.project, branch: g.branch, onto: "origin/" + base, delivered: r === "queued" ? "queued" : "sent",
+        uncommitted_files: g.changes.length || undefined,
+        note: (r === "queued" ? "The agent is busy; the instruction is queued and goes out when it is free. " : "Sent. ")
+          + "Use wait_for_agent to hear back, pr_status to see the pull request afterwards.",
       });
     }
     case "create_project": {
