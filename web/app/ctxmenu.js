@@ -248,6 +248,10 @@
   ctxAdd({ sel: ".term, .screenfeed", items: el => [{ l: "Alles kopieren", act: () => copy(el.textContent.replace(/\s+$/, ""), "Terminal kopiert") }] });
 
   // Agent: dieselben Aktionen an der Karte in der Liste und am Kopf des Chats
+  // Chat aus __TEMP__: einem Projekt zuordnen, anders zuordnen oder die Zuordnung aufheben (nur in der App)
+  const tempItems = a => !a || !a.sessionId || !H.inTemp(a) ? [] : a.proj
+    ? [{ l: "Anderem Projekt zuordnen …", act: () => H.assignSheet(a) }, { l: "Zuordnung aufheben", act: () => H.assignChat(a, null) }]
+    : [{ l: "Projekt zuordnen …", act: () => H.assignSheet(a) }];
   function agentItems(a, open) {
     if (!a) return [];
     const dir = H.projDir(a), put = (what, body, ok) => H.act(() => API.put("/api/agents/" + enc(a.id) + "/" + what, body), ok).then(H.refreshState).catch(() => {});
@@ -257,6 +261,7 @@
       busy ? { l: "Stoppen", act: () => H.stopAgent(a.id) } : null,
       H.canNewChat(a) ? { l: "Neue Anfrage (Verlauf leeren)", act: () => H.newChat(a) } : null,
       dir ? { l: "Weiterer Agent im Projekt", act: () => H.openSheet(H.projName(dir)) } : null,
+      ...tempItems(a),
       { l: a.muted ? "Mitteilungen an" : "Mitteilungen aus", act: () => put("mute", { muted: !a.muted }, a.muted ? "Mitteilungen wieder an" : "Keine Mitteilungen mehr von diesem Agent") },
       { l: a.projectMuted ? "Projekt laut" : "Projekt stumm", act: () => H.act(() => API.put("/api/projects/mute", { project: a.project, muted: !a.projectMuted }), a.projectMuted ? "Projekt wieder laut" : "Keine Mitteilungen mehr aus diesem Projekt").then(H.refreshState).catch(() => {}) },
       H.canRename(a) ? { l: "Umbenennen", act: () => H.renameAgent(a) } : null,
@@ -278,6 +283,7 @@
       return [
         wake ? { l: "Aufwecken", act: () => wake.click() } : null,
         z && z.sessionId ? { l: "Sitzungs-ID kopieren", act: () => copy(z.sessionId) } : null,
+        ...tempItems(z),
         rm ? { l: "Aus der Liste entfernen", kind: "danger", act: () => rm.click() } : null,
       ];
     }
@@ -301,6 +307,7 @@
     return [
       { l: "Öffnen", act: () => el.click() },
       H.canFav && H.canFav(dir) ? { l: H.isFav(dir) ? "Favorit entfernen" : "Als Favorit merken", act: () => H.toggleFav(dir, !H.isFav(dir)) } : null,
+      H.canFav && H.canFav(dir) && !dir.endsWith("/__TEMP__") ? { l: H.isArch(dir) ? "Aus dem Archiv holen" : "Archivieren", act: () => H.toggleArch(dir, !H.isArch(dir)) } : null,
       { l: "Ordner kopieren", act: () => copy(dir) },
     ];
   } });

@@ -353,7 +353,7 @@
     const np = $("#np").value === "__new__" ? $("#newProjectName").value.trim() : "";
     if ($("#np").value === "__new__" && !np) { toast("Name für das neue Projekt fehlt"); return; }
     if (np && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(np)) { toast("Projektname: nur Buchstaben, Ziffern, Punkt, - und _"); return; }
-    if (np && H.projects.includes(np)) { toast("Projekt „" + np + "“ gibt es schon"); return; }
+    if (np && (H.knownProject ? H.knownProject(np) : H.projects.includes(np))) { toast("Projekt „" + np + "“ gibt es schon"); return; }
     const withId = !np && !$("#wtWith").hidden ? $("#wtAgent").value : "", mate = withId ? byId(withId) : null;
     if (withId && !mate) { toast("Der gewählte Agent läuft nicht mehr"); return; }
     const wtOn = !np && !mate && $("#np").value !== "__new__" && !$("#wtBox").hidden && !!document.querySelector('[data-wt][aria-checked="true"]');

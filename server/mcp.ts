@@ -19,7 +19,8 @@ export const MCP_MODES: McpMode[] = ["off", "read", "full"];
 export type McpAgent = { id: string; project: string; kind: string; status: string; title: string; waiting: boolean; session?: string; queued?: number };
 export type McpMessage = { role: "user" | "assistant"; text: string; at?: string };
 export type McpDialog = { question: string; options: { n: number; label: string }[]; hash: string; unsupported?: string };
-export type McpProject = { name: string; path: string; agents: number; git?: boolean };
+// main: Ordner ist ein Worktree (oder Sammelordner voller Worktrees) dieses Hauptprojekts; archived: im Archiv der App
+export type McpProject = { name: string; path: string; agents: number; git?: boolean; archived?: boolean; main?: string; branch?: string };
 export type McpStart = { project: string; kind: string; prompt?: string; title?: string; model?: string; effort?: string; mode?: string; branch?: string };
 export type McpStarted = { id: string; model?: string; effort?: string; mode?: string; worktree?: string; warnings?: string[] };
 export type McpModel = { id: string; name: string; efforts: string[]; effort: string | null };
@@ -46,9 +47,12 @@ export type McpDeps = {
   // send_message mit mode force oder cancel: unterbrechen, dann senden bzw. nur abbrechen (urgent.ts)
   urgent(id: string, o: { mode: UrgentMode; text?: string; dropQueued: boolean }): Promise<Urgent>;
   answer(id: string, option: number, hash: string): Promise<void>;
-  log(what: "send" | "force" | "cancel" | "answer" | "start" | "project", agent: McpAgent, detail: string): void;
-  // Projekte wie beim Anlegen eines Agents in der App, eingerichtete Agent-Arten, Obergrenze laufender Agents
+  log(what: "send" | "force" | "cancel" | "answer" | "start" | "project" | "archive", agent: McpAgent, detail: string): void;
+  // Alle Ordner im Projektordner: Hauptprojekte (auch archivierte) und ihre Worktrees (mit main), eingerichtete
+  // Agent-Arten, Obergrenze laufender Agents
   projects(): McpProject[];
+  // Projekt archivieren oder zurückholen: nur ein Vermerk in der App, am Ordner ändert sich nichts
+  archive(name: string, on: boolean): Promise<void>;
   kinds(): string[];
   maxAgents(): number;
   options(): McpKindOptions[];
@@ -94,8 +98,10 @@ const READ_TOOLS = [
   },
   {
     name: "list_projects",
-    description: "List the projects on the user's server where a new agent can be started with start_agent, also those without a running agent: name, path and number of running agents.",
-    inputSchema: { type: "object", properties: {} },
+    description: "List the projects on the user's server where a new agent can be started with start_agent, also those without a running agent: name, path and number of running agents in that folder. "
+      + "Git worktrees of a project (and folders full of them) are listed under it in worktrees, with their branch; start_agent accepts their names too. "
+      + "Projects the user archived are hidden unless include_archived is true; archived_hidden tells how many. Archived projects stay searchable with search.",
+    inputSchema: { type: "object", properties: { include_archived: { type: "boolean", description: "Also list archived projects (marked archived: true), default false" } } },
     annotations: { readOnlyHint: true },
   },
   {
@@ -147,7 +153,7 @@ const READ_TOOLS = [
       properties: {
         query: S("Words to find, e.g. deploy cloudflare or \"remote control\". At least one word with 2 or more characters"),
         scope: { type: "string", enum: SEARCH_SCOPES, description: "What to search, default all. With agent or kind, all means chats; with file_type it means files" },
-        project: S("Only this project (name from list_projects)"),
+        project: S("Only this project (name from list_projects, archived ones too)"),
         agent: S("Only the chat of this running agent: id from list_agents or a unique project name"),
         kind: { type: "string", enum: ["claude", "codex", "antigravity", "opencode"], description: "Only chats of this kind of agent" },
         since: S("Only chat messages or file changes from then on: a date (2026-12-01), a time (2026-12-01T14:00), or 24h, 7d, 2w, today, yesterday"),
@@ -240,6 +246,19 @@ const WRITE_TOOLS = [
       required: ["name"],
     },
     annotations: { destructiveHint: false },
+  },
+  {
+    name: "archive_project",
+    description: "Archive a project: it is then hidden from list_projects and from the project menus in the app, but stays searchable and can still be used with start_agent. "
+      + "Only a mark in the app's own settings; nothing in the project folder is moved, renamed or deleted. Undo with unarchive_project.",
+    inputSchema: { type: "object", properties: { project: S("Project name from list_projects") }, required: ["project"] },
+    annotations: { destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: "unarchive_project",
+    description: "Take a project out of the archive, so list_projects and the app show it again. Archived project names: list_projects with include_archived.",
+    inputSchema: { type: "object", properties: { project: S("Name of the archived project") }, required: ["project"] },
+    annotations: { destructiveHint: false, idempotentHint: true },
   },
 ];
 
@@ -533,7 +552,18 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
     case "list_projects": {
       const ps = d.projects();
       if (!ps.length) return "No projects yet. New projects are created in the app.";
-      return JSON.stringify(ps.map(p => ({ name: p.name, path: p.path, running_agents: p.agents })));
+      const all = args.include_archived === true || args.include_archived === "true";
+      const mains = ps.filter(p => !p.main);
+      const shown = mains.filter(p => all || !p.archived);
+      const out = shown.map(p => {
+        const wt = ps.filter(w => w.main === p.name && (all || !w.archived));
+        return {
+          name: p.name, path: p.path, running_agents: p.agents, archived: p.archived || undefined,
+          worktrees: wt.length ? wt.map(w => ({ name: w.name, path: w.path, branch: w.branch, running_agents: w.agents, archived: w.archived && !p.archived ? true : undefined })) : undefined,
+        };
+      });
+      const hidden = mains.length - shown.length;
+      return JSON.stringify({ projects: out, archived_hidden: hidden || undefined });
     }
     case "agent_options": {
       const want = low(args.kind);
@@ -636,7 +666,8 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
     }
     case "start_agent": {
       const ps = d.projects();
-      const names = () => ps.length ? ps.map(p => p.name).slice(0, 60).join(", ") + (ps.length > 60 ? ", …" : "") : "none";
+      const vis = ps.filter(p => !p.main && !p.archived);
+      const names = () => vis.length ? vis.map(p => p.name).slice(0, 60).join(", ") + (vis.length > 60 ? ", …" : "") : "none";
       const key = String(args.project ?? "").trim();
       if (!key) throw new McpToolError(`project is missing. Projects: ${names()}`);
       const p = ps.find(x => x.name === key) || (() => { const h = ps.filter(x => x.name.toLowerCase() === key.toLowerCase()); return h.length === 1 ? h[0] : undefined; })();
@@ -680,6 +711,22 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
       catch (e: any) { throw new McpToolError("create_project failed. " + (e?.status && e?.message ? String(e.message) : "Internal error")); }
       d.log("project", { id: "", project: r.name, kind: "", status: "", title: "", waiting: false }, r.name + (clone ? " (Klon von " + clip(clone, 200) + ")" : git ? " (git init)" : ""));
       return JSON.stringify({ project: r.name, path: r.path, git: !!r.git, note: "Use this name with start_agent." });
+    }
+    case "archive_project":
+    case "unarchive_project": {
+      const on = name === "archive_project";
+      const ps = d.projects();
+      const key = String(args.project ?? "").trim();
+      if (!key) throw new McpToolError("project is missing");
+      const p = ps.find(x => x.name === key) || (() => { const h = ps.filter(x => x.name.toLowerCase() === key.toLowerCase()); return h.length === 1 ? h[0] : undefined; })();
+      if (!p) throw new McpToolError(`Unknown project ${key}. Call list_projects${on ? "" : " with include_archived"}.`);
+      const viaMain = !on && p.main && p.archived && ps.find(x => x.name === p.main)?.archived;
+      if (viaMain) throw new McpToolError(`${p.name} is a worktree of the archived project ${p.main}. Unarchive ${p.main} instead.`);
+      if (!!p.archived === on) return JSON.stringify({ project: p.name, archived: on, note: on ? "Already archived." : "Was not archived." });
+      try { await d.archive(p.name, on); }
+      catch (e: any) { throw new McpToolError(name + " failed. " + (e?.status && e?.message ? String(e.message) : "Internal error")); }
+      d.log("archive", { id: "", project: p.name, kind: "", status: "", title: "", waiting: false }, p.name + (on ? " archiviert" : " aus dem Archiv geholt"));
+      return JSON.stringify({ project: p.name, archived: on, note: on ? "Hidden from list_projects and the app's project menus; the folder is unchanged. Undo with unarchive_project." : "Shown again in list_projects and the app." });
     }
   }
   throw new McpToolError("Unknown tool " + name);

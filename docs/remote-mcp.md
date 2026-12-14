@@ -17,7 +17,7 @@ Your normal sign-in to the app stays as it is in both cases, and so do the agent
 |---|---|---|
 | `list_agents` | read | Agents with project, kind, status and whether they wait for you |
 | `read_chat` | read | Latest messages between you and one agent |
-| `list_projects` | read | Projects where an agent can be started (the same list as *New agent* in the app), with path, number of running agents and whether it is a git repository |
+| `list_projects` | read | Projects where an agent can be started (the same list as *New agent* in the app), with path, number of running agents and whether it is a git repository. Git worktrees of a project (also folders full of them, such as `BB-wt`, and `<project>-wt`) are listed under it with their branch. Archived projects are hidden unless `include_archived` is true |
 | `agent_summary` | read | The result of one agent in 3 to 5 short lines, good to read aloud: task, what was done, what is open, pull request link (see below) |
 | `agent_diff` | read | What an agent changed in the git folder it works in: branch, ahead/behind, uncommitted files with line counts, commits of its branch against the main branch, the open pull request with checks, and a shortened patch |
 | `usage` | read | Tokens and cost per agent, project or everything in a period (see below) |
@@ -30,6 +30,8 @@ Your normal sign-in to the app stays as it is in both cases, and so do the agent
 | `answer_question` | read and control | Answers a pending question or approval with one of its options |
 | `start_agent` | read and control | Starts a new agent in a project (`claude`, `codex`, `antigravity` or `opencode`, default `claude`), optionally with model, effort, permission mode, name, a new branch in its own worktree and a first message; returns its id once the agent is ready, for `read_chat` and `send_message` |
 | `create_project` | read and control | Creates a project folder: empty, with `git init`, or cloned from an `https://`, `ssh://` or `git@host:path` URL |
+| `archive_project` | read and control | Archives a project: hidden in `list_projects` and the project menus of the app, still searchable and usable with `start_agent`. Only a mark in the app's state folder; the project folder is not moved, renamed or deleted |
+| `unarchive_project` | read and control | Takes a project out of the archive |
 
 Agents are addressed by id or by project name. `answer_question` needs the hash from `pending_questions` and fails if the question changed in between. Multiple choice questions and questions that need typed text are answered in the app. The tools ask the assistant to read back every message, answer and start (project, kind, first message) and to wait for your yes before it acts; for `force` and `cancel` also that the agent will be interrupted. Asking it yourself to stop or interrupt a certain agent counts as that yes.
 

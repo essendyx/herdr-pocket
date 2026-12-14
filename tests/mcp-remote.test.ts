@@ -1,6 +1,6 @@
 // Fernsteuerung per MCP (server/mcp.ts): Werkzeuge je Stufe, Agent-Suche, Schutz beim Beantworten, HTTP-Teil
 import { test, expect } from "bun:test";
-import { handleMcp, mcpHttp, findAgent, toolsFor, WAIT_MAX_JSON, type McpDeps, type McpMode, type McpAgent, type McpDialog } from "../server/mcp.ts";
+import { handleMcp, mcpHttp, findAgent, toolsFor, WAIT_MAX_JSON, type McpDeps, type McpMode, type McpAgent, type McpDialog, type McpProject } from "../server/mcp.ts";
 import { mcpAudience, ConfigError } from "../server/config.ts";
 import { mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -20,7 +20,7 @@ const DIFF = {
   patch: "### src/a.ts\n@@ -1 +1 @@\n-x\n+y", patchOf: "changes" as const, truncated: false, omitted: [],
   pr: { number: 7, title: "Checkout", url: "https://github.com/a/b/pull/7", state: "OPEN", draft: false, checks: [{ name: "test", state: "ok" as const }, { name: "lint", state: "fail" as const }] },
 };
-function fakeDeps(mode: McpMode = "full") {
+function fakeDeps(mode: McpMode = "full", extra: McpProject[] = []) {
   const agents: McpAgent[] = [
     { id: "w1:p1", project: "shop", kind: "claude", status: "blocked", title: "Checkout", waiting: true },
     { id: "w1:p2", project: "blog", kind: "codex", status: "working", title: "", waiting: false },
@@ -43,7 +43,8 @@ function fakeDeps(mode: McpMode = "full") {
     },
     answer: async (id, option, hash) => { calls.push(["answer", id, option, hash]); },
     log: (what, a, detail) => calls.push(["log", what, a.id, detail]),
-    projects: () => [{ name: "api", path: "~/src/api", agents: 2, git: true }, { name: "blog", path: "~/src/blog", agents: 1 }, { name: "leer", path: "~/src/leer", agents: 0 }, { name: "shop", path: "~/src/shop", agents: 1, git: true }],
+    projects: () => [{ name: "api", path: "~/src/api", agents: 2, git: true }, { name: "blog", path: "~/src/blog", agents: 1 }, { name: "leer", path: "~/src/leer", agents: 0 }, { name: "shop", path: "~/src/shop", agents: 1, git: true }, ...extra],
+    archive: async (name, on) => { calls.push(["archive", name, on]); },
     kinds: () => ["claude", "codex", "agy"],
     maxAgents: () => 20,
     options: () => OPTIONS,
@@ -76,7 +77,7 @@ test("Werkzeuge je Stufe: aus keine, lesen ohne Schreibwerkzeuge, voll alle", as
   expect(toolsFor("off")).toEqual([]);
   const READ = ["list_agents", "read_chat", "list_projects", "agent_summary", "agent_diff", "usage", "agent_options", "search", "wait_for_agent", "get_usage", "pending_questions"];
   expect(toolsFor("read").map(t => t.name)).toEqual(READ);
-  expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "create_project"]);
+  expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "create_project", "archive_project", "unarchive_project"]);
   for (const t of toolsFor("read")) expect(t.annotations).toEqual({ readOnlyHint: true });
   const { d, calls } = fakeDeps("read");
   const l = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/list" });
@@ -288,10 +289,61 @@ test("list_projects: alle Projekte samt leeren, mit Pfad und Zahl laufender Agen
   const r = await call(d, "list_projects");
   expect(r.result.isError).toBeUndefined();
   const ps = JSON.parse(text(r));
-  expect(ps).toContainEqual({ name: "leer", path: "~/src/leer", running_agents: 0 });
-  expect(ps).toContainEqual({ name: "api", path: "~/src/api", running_agents: 2 });
+  expect(ps.projects).toContainEqual({ name: "leer", path: "~/src/leer", running_agents: 0 });
+  expect(ps.projects).toContainEqual({ name: "api", path: "~/src/api", running_agents: 2 });
+  expect(ps.archived_hidden).toBeUndefined();
   const none = fakeDeps("read"); none.d.projects = () => [];
   expect(text(await call(none.d, "list_projects"))).toContain("No projects");
+});
+
+const MORE: McpProject[] = [
+  { name: "api-live", path: "~/src/api-live", agents: 1, git: true, main: "api", branch: "live" },
+  { name: "BB-wt", path: "~/src/BB-wt", agents: 0, main: "api" },
+  { name: "alt", path: "~/src/alt", agents: 0, archived: true },
+  { name: "alt-wt", path: "~/src/alt-wt", agents: 0, main: "alt", archived: true },
+];
+
+test("list_projects: Worktrees unter dem Hauptprojekt, archivierte nur auf Wunsch, Zahl der ausgeblendeten", async () => {
+  const { d } = fakeDeps("read", MORE);
+  const ps = JSON.parse(text(await call(d, "list_projects")));
+  expect(ps.projects.map((p: any) => p.name)).toEqual(["api", "blog", "leer", "shop"]);
+  expect(ps.projects[0].worktrees).toEqual([{ name: "api-live", path: "~/src/api-live", branch: "live", running_agents: 1 }, { name: "BB-wt", path: "~/src/BB-wt", running_agents: 0 }]);
+  expect(ps.projects[1].worktrees).toBeUndefined();
+  expect(ps.archived_hidden).toBe(1);
+  const all = JSON.parse(text(await call(d, "list_projects", { include_archived: true })));
+  const alt = all.projects.find((p: any) => p.name === "alt");
+  expect(alt).toEqual({ name: "alt", path: "~/src/alt", running_agents: 0, archived: true, worktrees: [{ name: "alt-wt", path: "~/src/alt-wt", running_agents: 0 }] });
+  expect(all.archived_hidden).toBeUndefined();
+});
+
+test("start_agent und search finden auch Worktrees und archivierte Projekte; die Fehlerliste nennt nur sichtbare", async () => {
+  const { d, calls } = fakeDeps("full", MORE);
+  expect(text(await call(d, "start_agent", { project: "api-live" }))).toContain('"project":"api-live"');
+  expect(text(await call(d, "start_agent", { project: "alt" }))).toContain('"project":"alt"');
+  const bad = text(await call(d, "start_agent", { project: "gibtsnicht" }));
+  expect(bad).toContain("api, blog, leer, shop");
+  expect(bad).not.toContain("alt");
+  await call(d, "search", { query: "login", project: "alt" });
+  expect(calls.find(c => c[0] === "search")[1].project).toBe("alt");
+});
+
+test("archive_project / unarchive_project: nur bei Lesen und steuern, Name geprüft, schon archiviert, Worktree eines archivierten Projekts", async () => {
+  const ro = fakeDeps("read", MORE);
+  expect((await call(ro.d, "archive_project", { project: "leer" })).result.isError).toBe(true);
+  const { d, calls } = fakeDeps("full", MORE);
+  const r = JSON.parse(text(await call(d, "archive_project", { project: "LEER" })));
+  expect(r).toMatchObject({ project: "leer", archived: true });
+  expect(calls).toContainEqual(["archive", "leer", true]);
+  expect(calls.some(c => c[0] === "log" && c[1] === "archive")).toBe(true);
+  calls.length = 0;
+  expect(JSON.parse(text(await call(d, "archive_project", { project: "alt" }))).note).toContain("Already");
+  expect(calls).toEqual([]);
+  expect(text(await call(d, "unarchive_project", { project: "alt-wt" }))).toContain("Unarchive alt instead");
+  expect(JSON.parse(text(await call(d, "unarchive_project", { project: "alt" })))).toMatchObject({ project: "alt", archived: false });
+  expect(calls).toContainEqual(["archive", "alt", false]);
+  const unk = await call(d, "archive_project", { project: "nix" });
+  expect(unk.result.isError).toBe(true);
+  expect(text(unk)).toContain("Unknown project");
 });
 
 test("start_agent: nur bei Lesen und steuern, Projekt und Art geprüft, Obergrenze, ID zurück", async () => {
@@ -354,7 +406,7 @@ test("main.ts: Projekte aus derselben Quelle wie Neuer Agent, Start wie in der A
   expect(src).toContain('if (req.method === "GET" && p === "/api/projects") return json(listProjects());');
   const deps = src.slice(src.indexOf("const mcpDeps: McpDeps"), src.indexOf("// Aufgaben-Backlog"));
   expect(deps).toContain("const l = listProjects();");
-  expect(deps).toContain("if (!listProjects().projects.includes(o.project))");
+  expect(deps).toContain("if (!isProjectDir(o.project))");
   expect(deps).toContain("mcpWrite();");
   // Derselbe Weg wie POST /api/agents, mit Warten auf die Bereitschaft
   expect(src).toContain('if (req.method === "POST" && p === "/api/agents") return json(await startNewAgent(await body()));');
