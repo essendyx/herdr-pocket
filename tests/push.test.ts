@@ -142,3 +142,26 @@ test("HiddenQuestions: Frage ohne 'wartet' von herdr meldet einmal beim Erschein
   h.keepOnly([]);
   expect(h.has("p1")).toBe(false);
 });
+
+test("shownStatus: bloßer Verdacht (offenes Werkzeug, Codex fertig) ist nicht wartend, nur eine gesehene Frage oder herdr 'wartet'", async () => {
+  const { HiddenQuestions, shownStatus } = await import("../server/push.ts");
+  const h = new HiddenQuestions(0, () => 1000);
+  // Fertiger Agent mit offenem Werkzeug im Verlauf, aber ohne Frage auf dem Bildschirm (MCP meldete fälschlich blocked)
+  expect(h.update("p1", false, null)).toBe(false);
+  expect(shownStatus({ id: "p1", status: "done" }, true, h)).toBe("done");
+  expect(shownStatus({ id: "p1", status: "idle" }, true, h)).toBe("idle");
+  // Ohne Verdacht bleibt der Status von herdr
+  expect(shownStatus({ id: "p2", status: "done" }, false, h)).toBe("done");
+  expect(shownStatus({ id: "p2", status: "working" }, false, h)).toBe("working");
+  // herdr meldet "wartet": wartend
+  expect(shownStatus({ id: "p3", status: "blocked" }, false, h)).toBe("blocked");
+  // Frage wirklich auf dem Bildschirm: wartend, obwohl herdr "fertig" meldet
+  expect(h.update("p4", false, "hash")).toBe(true);
+  expect(shownStatus({ id: "p4", status: "done" }, true, h)).toBe("blocked");
+  // Frage beantwortet (kein Hash mehr): wieder fertig
+  h.update("p4", false, null);
+  expect(shownStatus({ id: "p4", status: "done" }, true, h)).toBe("done");
+  // Nicht mehr verdächtig: eine alte Merkung zählt nicht
+  h.update("p5", false, "x");
+  expect(shownStatus({ id: "p5", status: "done" }, false, h)).toBe("done");
+});

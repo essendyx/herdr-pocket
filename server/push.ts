@@ -90,6 +90,13 @@ export class HiddenQuestions {
   }
 }
 
+// Status eines Agents für App, Mitteilungen und MCP. maybe: lookForQuestion meinte, eine Frage könnte offen sein (offenes Werkzeug
+// im Verlauf, Codex fertig). Das allein heißt nicht "wartet": viele fertige Agents haben ein offenes Werkzeug oder Codex als Art.
+// Wartend nur, wenn herdr "wartet" meldet oder die Frage wirklich auf dem Bildschirm steht (HiddenQuestions).
+export function shownStatus<A extends { id: string; status: Status }>(a: A, maybe: boolean, q: HiddenQuestions): Status {
+  return maybe ? q.status(a) : a.status;
+}
+
 export class PushHub {
   private subs: Sub[];
   constructor(private dir = STATE_DIR, private send: Sender = (sub, data) => webpush.sendNotification(sub, data, { TTL: 3600 })) {
