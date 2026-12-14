@@ -94,6 +94,8 @@ import { usageResult, type CodexPart } from "./mcpusage.ts";
 import { autoCloseOf, autoPick, AUTO_CLOSE_HOURS, type CleanCand } from "./mcpcleanup.ts";
 import { prStatus } from "./mcpprs.ts";
 import { listRepos } from "./overview.ts";
+import { autonomousSuffix } from "./mcpprompts.ts";
+import { cleanAfter, dueAfter, prStateOf, prTag, type AfterItem, type PrRef, type PrState } from "./mcpafter.ts";
 import { inboxOrigin, instVersion, schluessel } from "./inbox.ts";
 import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
 import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, proxyPreview, previewBlocked, upstreamOf, type Preview } from "./preview.ts";
@@ -2844,7 +2846,7 @@ const mcpSummaryAsk = (): SumAsk | null => {
   };
 };
 // Vorspann im Aktivitätsprotokoll je Schreibaktion per MCP
-const MCP_LOG: Record<string, string> = { stop: "Agent beendet, ", send: "Nachricht: ", force: "Unterbrochen, dann Nachricht: ", cancel: "Abgebrochen: ", start: "Agent gestartet: ", project: "Projekt angelegt: ", archive: "Archiv: " };
+const MCP_LOG: Record<string, string> = { schedule: "Vorgemerkt: ", unschedule: "Vormerkung verworfen: ", stop: "Agent beendet, ", send: "Nachricht: ", force: "Unterbrochen, dann Nachricht: ", cancel: "Abgebrochen: ", start: "Agent gestartet: ", project: "Projekt angelegt: ", archive: "Archiv: " };
 const mcpAgent = (id: string) => { const a = agentOf(id); if (!a) throw new ActionError(404, "Agent not found"); return a; };
 // Wie "Agent beenden" in der App: /exit, Fenster zu. Mit force zuerst unterbrechen (Esc), sonst nähme Claude /exit
 // erst nach dem laufenden Schritt an. Ob der Agent in der Liste der beendeten bleibt, sagt endMarks dem Poller.
@@ -2936,6 +2938,63 @@ async function autoTick() {
   } finally { autoBusy = false; }
 }
 setInterval(() => { void autoTick().catch(e => console.error("Autonom:", e)); }, 5 * 60_000);
+// Vorgemerkte Starts und Nachrichten bis zum Merge eines PRs (mcpafter.ts), in mcp-after.json
+let mcpAfter: AfterItem[] = cleanAfter(readJson("mcp-after.json", []));
+const saveAfter = (next: AfterItem[]) => { mcpAfter = next; writeJson("mcp-after.json", mcpAfter); };
+async function ghPrState(p: PrRef): Promise<PrState> {
+  if (!FEATURES.gh) return "unknown";
+  const r = await exec(["gh", "pr", "view", String(p.number), "-R", p.repo, "--json", "state,mergedAt"], { timeoutMs: 20_000, env: { GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0" } }).catch(() => null);
+  return r && r.code === 0 ? prStateOf(r.out) : "unknown";
+}
+async function ghRepoOf(dir: string): Promise<string | null> {
+  if (!FEATURES.gh) return null;
+  const r = await exec(["gh", "repo", "view", "--json", "nameWithOwner", "-q", ".nameWithOwner"], { cwd: dir, timeoutMs: 15_000, env: { GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0" } }).catch(() => null);
+  const v = r && r.code === 0 ? r.out.trim() : "";
+  return /^[\w.-]+\/[\w.-]+$/.test(v) ? v : null;
+}
+// Meldung zu einer Vormerkung: Aktivität und Push
+function afterNote(it: AfterItem, pane: string, text: string) {
+  const project = it.start?.project || it.message?.project || "";
+  broadcast({ type: "activity", entry: activity.add({ s: "mcp", pane, project, w: LABEL.mcp, d: text }) });
+  void pushHub.notifyAll({ title: project || appName(), body: text.slice(0, 200), pane }).catch(e => console.error("Push:", e));
+}
+async function runAfter(it: AfterItem) {
+  const tag = prTag(it.pr);
+  if (it.start) {
+    const n = poller.snapshot.agents.length, max = mcpMaxAgents();
+    if (n >= max) throw new Error(tr("schon {n} Agents laufen, höchstens {max}", L()).replace("{n}", String(n)).replace("{max}", String(max)));
+    // Autonom vorgemerkt: die Arbeitsweise kommt erst jetzt dazu, in der Sprache, die die App beim Start hat
+    const { autonomous, notify: _n, ...st } = it.start;
+    const r = await mcpDeps.start({ ...st, prompt: autonomous && st.prompt ? st.prompt + autonomousSuffix(mcpDeps.lang?.() || "de") : st.prompt });
+    if (autonomous) mcpDeps.autonomous(r.id);
+    afterNote(it, r.id, tr("{pr} gemergt: Agent gestartet", L()).replace("{pr}", tag) + (r.warnings?.length ? " (" + r.warnings.join(", ") + ")" : ""));
+    return;
+  }
+  const m = it.message!;
+  const a = agentOf(m.agent);
+  if (!a || (m.session && a.sessionId && a.sessionId !== m.session)) { afterNote(it, "", tr("{pr} gemergt, aber der Agent läuft nicht mehr: Nachricht verworfen", L()).replace("{pr}", tag)); return; }
+  // Wartet der Agent gerade auf eine Antwort, nicht in die Frage tippen: in die Warteschlange, die folgt nach der Antwort
+  if (mcpWaiting(a)) { queue.push(a.id, m.text, undefined, homeOf(a)); scheduleState(); }
+  else await mcpDeps.send(a.id, m.text);
+  afterNote(it, a.id, tr("{pr} gemergt: Nachricht gesendet", L()).replace("{pr}", tag));
+}
+// Jede Minute: Zustand jedes vorgemerkten PRs einmal abfragen, Fälliges zuerst austragen (scheitert es, kein zweiter Versuch)
+let afterBusy = false;
+async function afterTick() {
+  if (afterBusy || !mcpAfter.length || !poller.snapshot.ok) return;
+  afterBusy = true;
+  try {
+    const states = new Map<string, PrState>();
+    for (const it of mcpAfter) { const t = prTag(it.pr); if (!states.has(t)) states.set(t, await ghPrState(it.pr)); }
+    const due = dueAfter(mcpAfter, p => states.get(prTag(p)) || "unknown", Date.now());
+    if (!due.run.length && !due.dropped.length) return;
+    const gone = new Set([...due.run, ...due.dropped.map(x => x.item)].map(x => x.id));
+    saveAfter(mcpAfter.filter(x => !gone.has(x.id)));
+    for (const it of due.run) await runAfter(it).catch(e => afterNote(it, "", tr("{pr} gemergt, Ausführen fehlgeschlagen: ", L()).replace("{pr}", prTag(it.pr)) + String(e?.message || e).slice(0, 150)));
+    for (const { item, why } of due.dropped) afterNote(item, "", (why === "closed" ? tr("{pr} wurde ohne Merge geschlossen: Vormerkung verworfen", L()) : tr("{pr} nach 7 Tagen noch nicht gemergt: Vormerkung verworfen", L())).replace("{pr}", prTag(item.pr)));
+  } finally { afterBusy = false; }
+}
+setInterval(() => { void afterTick().catch(e => console.error("after_pr:", e)); }, 60_000);
 const mcpDeps: McpDeps = {
   mode: mcpMode,
   lang: () => L() === "en" ? "en" : "de",
@@ -3072,6 +3131,23 @@ const mcpDeps: McpDeps = {
     }
     if (o.project) return { repos: await prStatus(exec, [{ project: o.project, dir: join(PROJECTS_ROOT, o.project) }], { since: o.since, details: true }) };
     return { repos: await prStatus(exec, listRepos(PROJECTS_ROOT).map(n => ({ project: n, dir: join(PROJECTS_ROOT, n) })), { since: o.since, details: false }) };
+  },
+  ghRepo: async o => {
+    if (o.agent) { const a = agentOf(o.agent); return a ? ghRepoOf(await prDir(a)) : null; }
+    return o.project && isProjectDir(o.project) ? ghRepoOf(join(PROJECTS_ROOT, o.project)) : null;
+  },
+  prState: ghPrState,
+  schedule(it) {
+    mcpWrite();
+    const x: AfterItem = { ...it, id: "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), created: Date.now() };
+    saveAfter([...mcpAfter, x]);
+    return x;
+  },
+  scheduled: () => mcpAfter,
+  unschedule(id) {
+    const it = mcpAfter.find(x => x.id === id);
+    if (it) { mcpWrite(); saveAfter(mcpAfter.filter(x => x.id !== id)); }
+    return it || null;
   },
   // Wie "Neuer Agent" in der App: Projektordner, Vorgaben für Modell und Effort, bei Claude der Modus der App (auto)
   options: () => modelCatalogs().filter(c => (FEATURES.kinds || ["claude"]).includes(c.engine)).map(c => {

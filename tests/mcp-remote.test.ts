@@ -29,6 +29,7 @@ function fakeDeps(mode: McpMode = "full", extra: McpProject[] = []) {
   ];
   const dialogs: Record<string, McpDialog> = { "w1:p1": { question: "Bash command\nrm -rf dist", options: [{ n: 1, label: "Yes" }, { n: 2, label: "No" }], hash: "h1" } };
   const calls: any[] = [];
+  const sched: any[] = [];
   const d: McpDeps = {
     mode: () => mode,
     agents: () => agents,
@@ -75,6 +76,11 @@ function fakeDeps(mode: McpMode = "full", extra: McpProject[] = []) {
         { project: "kaputt", repo: "a/kaputt", open: [], merged: [], error: "HTTP 404" },
       ] };
     },
+    ghRepo: async o => { calls.push(["repo", o]); return o.project === "leer" ? null : "a/" + (o.project || "agent"); },
+    prState: async p => ({ 1: "open", 2: "merged", 3: "closed" } as Record<number, any>)[p.number] || "unknown",
+    schedule: it => { const x = { ...it, id: "s" + (sched.length + 1), created: 0 }; sched.push(x); calls.push(["schedule", x]); return x; },
+    scheduled: () => sched,
+    unschedule: id => { const i = sched.findIndex(x => x.id === id); return i < 0 ? null : sched.splice(i, 1)[0]; },
   };
   return { d, calls, dialogs };
 }
@@ -95,9 +101,9 @@ test("initialize, Benachrichtigung, unbekannte Methode", async () => {
 
 test("Werkzeuge je Stufe: aus keine, lesen ohne Schreibwerkzeuge, voll alle", async () => {
   expect(toolsFor("off")).toEqual([]);
-  const READ = ["list_agents", "read_chat", "list_projects", "agent_summary", "agent_diff", "usage", "agent_options", "search", "wait_for_agent", "get_usage", "pr_status", "pending_questions"];
+  const READ = ["list_agents", "read_chat", "list_projects", "agent_summary", "agent_diff", "usage", "agent_options", "search", "wait_for_agent", "get_usage", "pr_status", "list_scheduled", "pending_questions"];
   expect(toolsFor("read").map(t => t.name)).toEqual(READ);
-  expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "stop_agent", "close_finished_agents", "rebase_agent", "create_project", "archive_project", "unarchive_project"]);
+  expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "stop_agent", "close_finished_agents", "rebase_agent", "cancel_scheduled", "create_project", "archive_project", "unarchive_project"]);
   for (const t of toolsFor("read")) expect(t.annotations).toEqual({ readOnlyHint: true });
   const { d, calls } = fakeDeps("read");
   const l = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/list" });
@@ -714,6 +720,43 @@ test("usage: Agent oder Projekt, Zeitraum, Vorgabe 7 Tage ohne Agent, Fehler", a
     expect(text(r)).toContain(msg);
   }
   expect(calls).toEqual([]);
+});
+
+test("after_pr: Start und Nachricht vormerken, gemergt sofort, geschlossen oder unlesbar Fehler; auflisten und verwerfen", async () => {
+  const { d, calls } = fakeDeps();
+  const st = JSON.parse(text(await call(d, "start_agent", { project: "api", prompt: "Weiter mit Teil 2", model: "sonnet", after_pr: "#1" })));
+  expect(st).toMatchObject({ scheduled: "s1", waits_for: "a/api#1", action: "start_agent", project: "api", kind: "claude" });
+  expect(calls.find(c => c[0] === "start")).toBeUndefined();
+  expect(calls.find(c => c[0] === "schedule")[1].start).toMatchObject({ project: "api", kind: "claude", prompt: "Weiter mit Teil 2", model: "sonnet" });
+  expect(calls.find(c => c[0] === "log" && c[1] === "schedule")[3]).toContain("starten nach a/api#1");
+  // Nachricht an einen Agent, PR als URL
+  const m = JSON.parse(text(await call(d, "send_message", { agent: "w2:p1", text: "Jetzt rebasen", after_pr: "https://github.com/x/y/pull/1" })));
+  expect(m).toMatchObject({ scheduled: "s2", waits_for: "x/y#1", action: "send_message", agent: "w2:p1" });
+  expect(calls.find(c => c[0] === "send")).toBeUndefined();
+  // Auflisten und verwerfen
+  const l = JSON.parse(text(await call(fakeDeps("read").d, "list_scheduled").then(() => call(d, "list_scheduled"))));
+  expect(l.map((x: any) => [x.id, x.action, x.waits_for])).toEqual([["s1", "start_agent", "a/api#1"], ["s2", "send_message", "x/y#1"]]);
+  expect(JSON.parse(text(await call(d, "cancel_scheduled", { id: "s1" }))).cancelled).toBe("s1");
+  expect(text(await call(d, "cancel_scheduled", { id: "s1" }))).toContain("Nothing scheduled");
+  // Schon gemergt: sofort
+  const now = JSON.parse(text(await call(d, "start_agent", { project: "api", after_pr: "a/api#2" })));
+  expect(now.agent).toBe("w9:p1");
+  expect(now.note).toContain("already merged");
+  expect(text(await call(d, "send_message", { agent: "w2:p1", text: "los", after_pr: "#2" }))).toStartWith("The pull request was already merged. Sent");
+  // Fehler
+  expect(text(await call(d, "start_agent", { project: "api", after_pr: "#3" }))).toContain("closed without merge");
+  expect(text(await call(d, "start_agent", { project: "api", after_pr: "#9" }))).toContain("Could not read");
+  expect(text(await call(d, "start_agent", { project: "leer", after_pr: "#1" }))).toContain("no GitHub remote");
+  expect(text(await call(d, "start_agent", { project: "api", after_pr: "irgendwas" }))).toContain("after_pr: use a pull request URL");
+  expect(text(await call(d, "send_message", { agent: "w2:p1", text: "x", mode: "force", after_pr: "#1" }))).toContain("only with mode queue");
+  expect(text(await call(fakeDeps("read").d, "cancel_scheduled", { id: "s2" }))).toContain("not available");
+  // Autonom vorgemerkt: Auftrag ohne Zusatz, eigener Branch, Merkmal für den späteren Start
+  const au = fakeDeps();
+  JSON.parse(text(await call(au.d, "start_agent", { project: "api", prompt: "Teil 3", autonomous: true, after_pr: "#1" })));
+  const sch = au.calls.find(c => c[0] === "schedule")[1].start;
+  expect(sch).toMatchObject({ prompt: "Teil 3", autonomous: true });
+  expect(sch.branch).toMatch(/^auto\/teil-[0-9a-z]+$/);
+  expect(au.calls.find(c => c[0] === "autonomous")).toBeUndefined();
 });
 
 test("rebase_agent: Anweisung mit Hauptbranch, Sprache, Zusatz; Fehler ohne Repo, auf main, bei offener Frage", async () => {
