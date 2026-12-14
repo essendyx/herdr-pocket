@@ -68,7 +68,7 @@ import { browserStatus, setMcp, restartBrowser, toolPath, BrowserCtlError, type 
 import { agentKey, setListed, isListed, followSessions, type PaneSessions } from "./agentlist.ts";
 import { markSeen, isSeen } from "./seen.ts";
 import { pickSleepers, addSleeper, dropAwake, RESUME_KINDS, SLEEP_HOURS, DEFAULT_SLEEP_HOURS, type Sleeper } from "./sleep.ts";
-import { cleanOrigins, restartOrigins, noteOrigin, originOf, syncOrigins, cleanEnded, cleanLive, recordEnded, forgetEnded, visibleEnded, liveKey, type Ended } from "./history.ts";
+import { cleanOrigins, restartOrigins, noteOrigin, originOf, syncOrigins, cleanEnded, cleanLive, recordEnded, forgetEnded, visibleEnded, liveKey, endedKey, type Ended } from "./history.ts";
 import { prepareClaude } from "./claudeprep.ts";
 import { claudePaneSession, classicTuiSettings } from "./claudesessions.ts";
 import { claudeIdent, codexIdent, trackSince, staleAgents, sessionOwner, type Since, type Stale } from "./accountswitch.ts";
@@ -1140,6 +1140,8 @@ let ended: Ended[] = cleanEnded(readJson("history.json", []));
 // Stand der Liste für die App; je Start der App neu, damit kein alter Stand im Gerät als aktuell gilt
 let endedRev = Date.now();
 let liveAgents = cleanLive(readJson("history-live.json", []));
+// Über stop_agent beendet: archivieren (in der Liste, als archiviert) oder nicht in die Liste; gilt, sobald das Fenster weg ist
+const endMarks = new Map<string, { archive: boolean; at: number }>();
 let liveJson = JSON.stringify(liveAgents), liveKeySaved = liveKey(liveAgents), liveWritten = 0;
 function saveOrigins(next: typeof origins) { if (next !== origins) { origins = next; writeJson("origins.json", origins); } }
 function saveEnded(next: Ended[]) { if (next !== ended) { ended = next; endedRev++; writeJson("history.json", ended); scheduleState(); } }
@@ -1151,8 +1153,14 @@ poller.addEventListener("snapshot", () => {
   saveOrigins(syncOrigins(origins, s.agents, now));
   const ids = new Set(s.agents.map(a => a.id));
   // Letzte Nachricht der Verschwundenen aus ihrem Verlauf, der bleibt nach dem Ende liegen
-  const prev = liveAgents.map(a => ids.has(a.id) ? a : { ...a, lastActive: mtimeOf({ ...a, ws: "", tab: "", status: "idle" }) || a.lastActive || null });
-  saveEnded(recordEnded(ended, prev, s.agents, now));
+  const prev = liveAgents.map(a => ids.has(a.id) ? a : { ...a, lastActive: mtimeOf({ ...a, ws: "", tab: "", status: "idle" }) || a.lastActive || null, ...(endMarks.get(a.id)?.archive ? { archived: true } : {}) });
+  let next = recordEnded(ended, prev, s.agents, now);
+  for (const a of prev) {
+    const mk = ids.has(a.id) ? null : endMarks.get(a.id);
+    if (mk && !mk.archive) next = forgetEnded(next, endedKey(a));
+  }
+  for (const [id, mk] of endMarks) if (!ids.has(id) || now - mk.at > 600_000) endMarks.delete(id);
+  saveEnded(next);
   liveAgents = s.agents.map(a => ({ id: a.id, kind: a.kind || "claude", project: a.project, title: plainTitle(a.title), cwd: a.cwd, ...(a.home ? { home: a.home } : {}),
     sessionId: a.sessionId, since: a.since, ...(originOf(origins, a) ? { origin: originOf(origins, a) } : {}) }));
   // Neue oder verschwundene Agents sofort sichern, nur geänderte Titel höchstens jede Minute
@@ -2828,7 +2836,7 @@ const mcpSummaryAsk = (): SumAsk | null => {
   };
 };
 // Vorspann im Aktivitätsprotokoll je Schreibaktion per MCP
-const MCP_LOG: Record<string, string> = { send: "Nachricht: ", force: "Unterbrochen, dann Nachricht: ", cancel: "Abgebrochen: ", start: "Agent gestartet: ", project: "Projekt angelegt: ", archive: "Archiv: " };
+const MCP_LOG: Record<string, string> = { stop: "Agent beendet, ", send: "Nachricht: ", force: "Unterbrochen, dann Nachricht: ", cancel: "Abgebrochen: ", start: "Agent gestartet: ", project: "Projekt angelegt: ", archive: "Archiv: " };
 const mcpAgent = (id: string) => { const a = agentOf(id); if (!a) throw new ActionError(404, "Agent not found"); return a; };
 const mcpDeps: McpDeps = {
   mode: mcpMode,
@@ -2960,6 +2968,20 @@ const mcpDeps: McpDeps = {
       mode: c.engine === "claude" ? "auto" : null,
     };
   }),
+  // Wie "Agent beenden" in der App: /exit, Fenster zu. Mit force zuerst unterbrechen (Esc), sonst nähme Claude /exit
+  // erst nach dem laufenden Schritt an. Ob der Agent in der Liste der beendeten bleibt, sagt endMarks dem Poller.
+  async stop(id, o) {
+    const a = mcpAgent(id);
+    mcpWrite();
+    endMarks.set(a.id, { archive: o.archive, at: Date.now() });
+    try {
+      if (o.force && await actions.liveStatus(a.id) === "working") await actions.interrupt(a.id);
+      await actions.endAgent(a.id, false);
+    } catch (e) { if (agentOf(a.id)) endMarks.delete(a.id); throw e; }
+    await poller.tick().catch(() => {});
+    scheduleState();
+    return { session: a.sessionId };
+  },
   // Wie "Neuer Agent" in der App (startNewAgent): Projektordner oder eigener Worktree, Vorgaben für Modell und Effort,
   // bei Claude der Modus der App (auto). Erst zurück, wenn der Agent bereit ist: dann geht send_message sofort.
   async start(o) {

@@ -2577,5 +2577,7 @@ window.I18N_EN = {
 "Beendet, lässt sich nicht fortsetzen": "Ended, cannot be resumed",
 "Dieser Agent lässt sich nicht fortsetzen": "This agent cannot be resumed",
 "Kein beendeter Agent passt.": "No ended agent matches.",
+"Archiviert": "Archived",
+"Agent sauber beenden, auf Wunsch archiviert": "End an agent cleanly, archived if wanted",
 "„{titel}“ verschwindet aus der Liste der beendeten Agents. Die Sitzung selbst bleibt erhalten.": "“{titel}” is removed from the list of ended agents. The session itself is kept."
 };

@@ -48,7 +48,7 @@ export type McpDeps = {
   // send_message mit mode force oder cancel: unterbrechen, dann senden bzw. nur abbrechen (urgent.ts)
   urgent(id: string, o: { mode: UrgentMode; text?: string; dropQueued: boolean }): Promise<Urgent>;
   answer(id: string, option: number, hash: string): Promise<void>;
-  log(what: "send" | "force" | "cancel" | "answer" | "start" | "project" | "archive", agent: McpAgent, detail: string): void;
+  log(what: "send" | "force" | "cancel" | "answer" | "start" | "stop" | "project" | "archive", agent: McpAgent, detail: string): void;
   // Alle Ordner im Projektordner: Hauptprojekte (auch archivierte) und ihre Worktrees (mit main), eingerichtete
   // Agent-Arten, Obergrenze laufender Agents
   projects(): McpProject[];
@@ -59,6 +59,8 @@ export type McpDeps = {
   options(): McpKindOptions[];
   // Startet wie "Neuer Agent" in der App und gibt die ID des neuen Agents zurück
   start(o: McpStart): Promise<McpStarted>;
+  // Sauber beenden wie "Agent beenden" in der App (/exit, Fenster zu); archive: in der Liste der beendeten Agents behalten
+  stop(id: string, o: { archive: boolean; force: boolean }): Promise<{ session: string | null }>;
   // Neues Projekt im Projektordner, leer, mit git init oder als Klon
   createProject(o: { name: string; git: boolean; clone?: string }): Promise<McpProject>;
   // Suche über Projekte, Verläufe und Dateien (mcpsearch.ts), alle Treffer nach Rang
@@ -233,6 +235,23 @@ const WRITE_TOOLS = [
       required: ["project"],
     },
     annotations: { destructiveHint: false },
+  },
+  {
+    name: "stop_agent",
+    description: "End an agent cleanly, like \"End agent\" in the app: it gets /exit (an open menu is closed first) and its window closes. Its session stays on disk. "
+      + "archive true keeps it in the app's list of ended agents, marked as archived, so the user finds it there later and can resume it; without archive it is ended and not kept in that list. "
+      + "Refuses while the agent is working or waits for an answer, unless force is true: then its current step is interrupted first and may be left incomplete. "
+      + "Before calling, tell the user which agent will be ended and whether it is archived (and interrupted, with force), then wait for a clear yes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        agent: AGENT,
+        archive: { type: "boolean", description: "Keep the ended agent in the app's list of ended agents, marked archived (default false)" },
+        force: { type: "boolean", description: "Also end it while it is working or waiting for an answer (default false)" },
+      },
+      required: ["agent"],
+    },
+    annotations: { destructiveHint: true },
   },
   {
     name: "create_project",
@@ -697,6 +716,20 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
         title: opts.title ? (failedName ? "not set" : opts.title) : undefined, first_message: prompt ? (failedFirst ? "failed" : "sent") : "none",
         warnings: warn.length ? warn : undefined,
         note: warn.length ? "The agent is running. Tell the user what failed; send the first message again with send_message if needed." : "The agent is ready. Use this id with read_chat and send_message.",
+      });
+    }
+    case "stop_agent": {
+      const a = findAgent(list, args.agent);
+      for (const k of ["archive", "force"]) if (args[k] !== undefined && args[k] !== null && typeof args[k] !== "boolean") throw new McpToolError(`${k} must be true or false`);
+      const archive = args.archive === true, force = args.force === true;
+      if (!force && (a.waiting || a.status === "working")) throw new McpToolError(`${a.project} is ${a.waiting ? "waiting for an answer" : "working"}. Wait (wait_for_agent) or, if the user wants it, end it anyway with force true.`);
+      let r: { session: string | null };
+      try { r = await d.stop(a.id, { archive, force }); }
+      catch (e: any) { throw new McpToolError("stop_agent failed. " + (e?.status && e?.message ? String(e.message) : "Internal error")); }
+      d.log("stop", a, (archive ? "archiviert" : "ohne Archiv") + (force ? ", erzwungen" : "") + (a.title ? ": " + clip(a.title, 200) : ""));
+      return JSON.stringify({
+        agent: a.id, project: a.project, stopped: true, archived: archive, session: r.session || undefined,
+        note: archive ? "Ended and kept in the app's list of ended agents (archived); the user can resume it there." : "Ended. The session stays on disk but is not listed among the app's ended agents.",
       });
     }
     case "create_project": {

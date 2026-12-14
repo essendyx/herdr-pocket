@@ -1,7 +1,7 @@
 import { test, expect } from "bun:test";
 import {
   EMPTY_ORIGINS, restartOrigins, noteOrigin, originOf, syncOrigins, cleanOrigins, recordEnded, pruneEnded, forgetEnded, visibleEnded,
-  cleanEnded, cleanLive, liveKey, KEEP_MS, MAX_ENDED, type LiveAgent, type Ended,
+  cleanEnded, cleanLive, liveKey, endedKey, KEEP_MS, MAX_ENDED, type LiveAgent, type Ended,
 } from "../server/history.ts";
 
 const NOW = 1_800_000_000_000, MIN = 60_000, DAY = 86_400_000;
@@ -100,4 +100,13 @@ test("nach Neustart der App: Fenster mit bekannter Sitzung vergessen, Herkunft b
   // Ein anderer Agent im selben Fenster erbt nichts
   expect(originOf(r, { id: "w1:p1", sessionId: "fremd" })).toBeUndefined();
   expect(originOf(r, { id: "w9:p1", sessionId: "s1" })).toBe("mcp");
+});
+
+test("über stop_agent archiviert: Vermerk bleibt im Eintrag und beim Lesen der Datei", () => {
+  const l = recordEnded([], [live({ archived: true })], [], NOW);
+  expect(l[0].archived).toBe(true);
+  expect(cleanEnded(JSON.parse(JSON.stringify(l)))[0].archived).toBe(true);
+  expect(cleanEnded([{ ...l[0], archived: "ja" }])[0].archived).toBeUndefined();
+  expect(recordEnded([], [live()], [], NOW)[0].archived).toBeUndefined();
+  expect(endedKey(live())).toBe("s:s1");
 });

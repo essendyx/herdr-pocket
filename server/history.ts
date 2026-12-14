@@ -19,10 +19,12 @@ export const EMPTY_ORIGINS: Origins = { panes: {}, sessions: {} };
 export type LiveAgent = {
   id: string; kind: string; project: string; title: string; cwd: string; home?: string;
   sessionId: string | null; since: number; origin?: Origin; lastActive?: number | null;
+  // Über stop_agent mit archive beendet: steht in der App als archiviert
+  archived?: boolean;
 };
 export type Ended = {
   key: string; sessionId: string | null; kind: string; project: string; title: string; cwd: string; home?: string;
-  origin?: Origin; since: number; endedAt: number; lastActive: number | null;
+  origin?: Origin; since: number; endedAt: number; lastActive: number | null; archived?: boolean;
 };
 
 // Herkunft von Sitzungen und ehemalige Agents höchstens so lange und so viele
@@ -91,7 +93,7 @@ export function syncOrigins(o: Origins, agents: { id: string; sessionId: string 
   return changed ? { panes, sessions } : o;
 }
 
-const keyOf = (a: { id: string; sessionId: string | null; since: number }) => a.sessionId ? "s:" + a.sessionId : "p:" + a.id + ":" + a.since;
+export const endedKey = (a: { id: string; sessionId: string | null; since: number }) => a.sessionId ? "s:" + a.sessionId : "p:" + a.id + ":" + a.since;
 
 // Agents, die seit dem letzten Stand verschwunden sind, vorn in die Liste. Dieselbe Sitzung steht nur einmal da (die
 // neueste); höchstens MAX_ENDED Einträge und nichts älter als KEEP_MS.
@@ -100,9 +102,9 @@ export function recordEnded(list: Ended[], prev: LiveAgent[], cur: { id: string;
   const gone = prev.filter(a => !curIds.has(a.id));
   if (!gone.length) return pruneEnded(list, now);
   const fresh: Ended[] = gone.map(a => ({
-    key: keyOf(a), sessionId: a.sessionId, kind: a.kind || "claude", project: a.project, title: a.title || a.project,
+    key: endedKey(a), sessionId: a.sessionId, kind: a.kind || "claude", project: a.project, title: a.title || a.project,
     cwd: a.cwd, ...(a.home && a.home !== a.cwd ? { home: a.home } : {}), ...(a.origin ? { origin: a.origin } : {}),
-    since: a.since, endedAt: now, lastActive: a.lastActive ?? null,
+    since: a.since, endedAt: now, lastActive: a.lastActive ?? null, ...(a.archived ? { archived: true } : {}),
   }));
   const keys = new Set(fresh.map(e => e.key));
   return pruneEnded([...fresh, ...list.filter(e => !keys.has(e.key))], now);
@@ -132,6 +134,7 @@ export function cleanEnded(raw: unknown): Ended[] {
       project: e.project, title: typeof e.title === "string" ? e.title : e.project, cwd: e.cwd,
       ...(typeof e.home === "string" ? { home: e.home } : {}), ...(isOrigin(e.origin) ? { origin: e.origin } : {}),
       since: Number(e.since) || 0, endedAt: e.endedAt, lastActive: Number.isFinite(e.lastActive) ? e.lastActive : null,
+      ...(e.archived === true ? { archived: true } : {}),
     }));
 }
 

@@ -146,13 +146,14 @@
       '<span class="time">' + originHTML(a) + '<button type="button" class="rowx hov forget" data-forget="' + esc(a.sessionId) + '" title="Aus der Liste entfernen" aria-label="Aus der Liste entfernen">' + X_SVG + '</button>' +
       '<span class="ago" id="' + cid + 's">' + esc(ago(a.lastActive || a.sleptAt)) + '</span></span></div>';
   }
-  // Ehemaliger Agent (beendet, Fenster zu, VM neu gestartet): ausgegraut, Tippen setzt die Sitzung nach Rückfrage fort
+  // Ehemaliger Agent (beendet, Fenster zu, VM neu gestartet; über stop_agent archiviert): ausgegraut, Tippen setzt die
+  // Sitzung nach Rückfrage fort
   function endedCardHTML(x, inGroup) {
     const cid = cardId("ended:" + x.key), t = titleOf(x, inGroup), can = canResume(x);
     return '<div class="card arow ended' + (inGroup ? " noproj" : "") + '" data-card="ended:' + esc(x.key) + '">' +
       '<button type="button" class="cardhit" data-ended-open="' + esc(x.key) + '" title="' + (can ? "Beendet, tippen zum Fortsetzen" : "Beendet, lässt sich nicht fortsetzen") + '" aria-labelledby="' + labelIds(cid, inGroup) + '"></button>' +
       '<span class="dot ended"></span>' + projHTML(x, cid, inGroup) +
-      '<span class="title" id="' + cid + 't"><b class="zz" data-i18n>Beendet</b>' + (t ? ' · ' + esc(t) : "") + '</span>' +
+      '<span class="title" id="' + cid + 't"><b class="zz" data-i18n>' + (x.archived ? "Archiviert" : "Beendet") + '</b>' + (t ? ' · ' + esc(t) : "") + '</span>' +
       '<span class="time">' + originHTML(x) + (mixedEnded && !isClaude(x) ? cfgHTML(x) : "") +
       '<button type="button" class="rowx hov forget" data-ended-forget="' + esc(x.key) + '" title="Aus der Liste entfernen" aria-label="Aus der Liste entfernen">' + X_SVG + '</button>' +
       '<span class="ago" id="' + cid + 's">' + esc(ago(x.endedAt)) + '</span></span></div>';

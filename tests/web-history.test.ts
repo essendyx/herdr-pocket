@@ -6,7 +6,7 @@ useWebServer();
 
 const wait = (ms = 60) => new Promise(r => setTimeout(r, ms));
 const ENDED = [
-  { key: "s:s7", sessionId: "s7", kind: "claude", project: "smarthome", title: "Alter Umbau", cwd: "/home/alex/src/smarthome", origin: "mcp", since: Date.now() - 7200_000, endedAt: Date.now() - 3600_000, lastActive: null },
+  { key: "s:s7", sessionId: "s7", kind: "claude", project: "smarthome", title: "Alter Umbau", cwd: "/home/alex/src/smarthome", origin: "mcp", archived: true, since: Date.now() - 7200_000, endedAt: Date.now() - 3600_000, lastActive: null },
   { key: "p:w2:p1:1", sessionId: null, kind: "pi", project: "ideen", title: "ideen", cwd: "/home/alex/src/ideen", since: 1, endedAt: Date.now() - 7200_000, lastActive: null },
 ];
 
@@ -41,6 +41,9 @@ test("Beendete Agents: Abschnitt zugeklappt mit Anzahl, aufgeklappt geladen; Tip
     const rows = [...d.querySelectorAll("#listBody .card.ended")];
     expect(rows.length).toBe(2);
     expect(rows[0].textContent).toContain("Alter Umbau");
+    // Über stop_agent archiviert: so beschriftet, die anderen "Beendet"
+    expect(rows[0].querySelector(".zz")!.textContent).toBe("Archiviert");
+    expect(rows[1].querySelector(".zz")!.textContent).toBe("Beendet");
     expect(rows[0].querySelector(".originmark")).not.toBeNull();
     expect(rows[1].querySelector(".originmark")).toBeNull();
     // Suche filtert auch die beendeten
