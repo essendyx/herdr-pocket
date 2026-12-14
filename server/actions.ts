@@ -2,7 +2,7 @@
 import { basename } from "path";
 import { parseTip } from "./tip.ts";
 import { call as herdrCall, HerdrError, DEFAULT_SOCKET } from "./herdr.ts";
-import { parseDialog, denyOption, parseAuth, parsePanel, markCurrentTab, markOpencodeCursor, isOpencodeAlways, type Dialog } from "./prompt.ts";
+import { parseDialog, denyOption, parseAuth, parsePanel, markCurrentTab, ASK_TABS, markOpencodeCursor, isOpencodeAlways, type Dialog } from "./prompt.ts";
 import type { Snapshot, Agent } from "./model.ts";
 import { readFileSync, readdirSync } from "fs";
 import { catalogOf, engineArgs, pick, ENGINE_NAME, CLAUDE_MODELS, CLAUDE_EFFORTS, type Catalog, type Engine } from "./models.ts";
@@ -150,7 +150,7 @@ export class Actions {
     const text: string = r?.read?.text ?? "";
     this.shown.set(pane, text);
     // Teilfragen (Claude) und Freigabe-Knöpfe (opencode): welcher dran ist, steht nur in den Farben
-    const tabs = /^\s*←.*→\s*$/m.test(text), oc = /Allow once.*Reject|Confirm\s{2,}Cancel/.test(text);
+    const tabs = /^\s*←.*→\s*$/m.test(text) || text.split("\n").some(l => ASK_TABS.test(l)), oc = /Allow once.*Reject|Confirm\s{2,}Cancel/.test(text);
     if (!tabs && !oc) return text;
     const a = await this.callFn("pane.read", { pane_id: pane, source: "visible", format: "ansi" }).catch(() => null);
     if (!a?.read?.text) return text;

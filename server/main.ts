@@ -859,7 +859,7 @@ async function stateJson() {
   const s = poller.snapshot;
   const agents = await Promise.all(s.agents.map(async (a: Agent) => {
     const i = await session(a);
-    const hidden = lookForQuestion(a, !!i?.openTool);
+    const hidden = lookForQuestion(a, !!(i?.openTool || i?.awaitsReply));
     if (hidden) maybeBlocked.add(a.id); else maybeBlocked.delete(a.id);
     const dialog = a.status === "blocked" || hidden ? await actions.dialog(a.id).catch(() => null) : null;
     // Codex mit offener, aber unbekannter Auswahl (Auffangnetz) wartet ebenso auf dich
@@ -1286,7 +1286,7 @@ const previewApi = previewRoutes({ previewOrigin: PREVIEW_ORIGIN, origin: ORIGIN
 async function talkAllAgents(): Promise<OvAgent[]> {
   const live = await Promise.all(poller.snapshot.agents.map(async (a): Promise<OvAgent> => {
     const i = await session(a);
-    const hidden = a.status !== "blocked" && lookForQuestion(a, !!i?.openTool);
+    const hidden = a.status !== "blocked" && lookForQuestion(a, !!(i?.openTool || i?.awaitsReply));
     const dialog = a.status === "blocked" || hidden ? await actions.dialog(a.id).catch(() => null) : null;
     const status = dialog ? "blocked" : a.status;
     return { id: a.id, kind: a.kind, project: a.project, title: plainTitle(a.title) || a.project, status, since: a.since, lastActive: i?.last || mtimeOf(a) || 0, queued: queue.list(a.id).length,
@@ -1339,7 +1339,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     let screen: string | null = null;
     if (!i) screen = (await call("pane.read", { pane_id: a.id, source: "recent", lines: 80 }).catch(() => null))?.read?.text ?? null;
     if (screen && a.kind === "codex" && codexFreshScreen(screen)) screen = null;
-    const hidden = lookForQuestion(a, !!i?.openTool);
+    const hidden = lookForQuestion(a, !!(i?.openTool || i?.awaitsReply));
     if (hidden) maybeBlocked.add(a.id); else maybeBlocked.delete(a.id);
     const dialog = a.status === "blocked" || hidden ? await actions.dialog(a.id).catch(() => null) : null;
     if (hidden && dialog) a = { ...a, status: "blocked" };

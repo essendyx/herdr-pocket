@@ -319,3 +319,67 @@ test("Ohne ▔-Linie und ohne erkanntes Eingabefeld: keine Menü-Karte (sperrt s
   const s = "✻ Worked for 8s\n\n═══════════════ Thema ═══\n> \n═════════════════════════\n  ⏵⏵ auto mode on (shift+tab to cycle)\n";
   expect(parsePanel(s, true)).toBeNull();
 });
+
+// Claude Code 2.1.346: Kopfzeile "Ask · Titel" bzw. Reiter "Ask  A ✔   B   Submit", "Type something else", kleine Fußzeilen
+const withColors = async (n: string) => {
+  const { markCurrentTab } = await import("../server/prompt.ts");
+  return markCurrentTab(await read(n + ".txt"), await read(n + ".ansi"));
+};
+
+test("2.1.346: Teilfragen mit Reiterzeile, Frage hinter Randstrich, Freitext", async () => {
+  const d = parseDialog(await withColors("screen-question-tabs-2.1.346"))!;
+  expect(d.kind).toBe("question");
+  expect(d.title).toBe("Server-URL");
+  expect(d.question).toBe("Unter welcher URL läuft der Anmeldeserver? Dokumentiert ist noch keiner.");
+  expect(d.options).toEqual(["Platzhalter", "auth.example.org", "sso.example.org", "Type something else"]);
+  expect(d.descs[1]).toBe("https://auth.example.org");
+  expect(d.freeText).toBe(4);
+  expect(d.tabs).toEqual([{ label: "Server-URL", done: false }, { label: "Bereich", done: false }, { label: "Domain", done: false }]);
+  expect(d.step).toBe(0);
+});
+
+test("2.1.346: beantworteter Reiter mit ✔, aktueller nur invers", async () => {
+  const d = parseDialog(await withColors("screen-question-tabs2-2.1.346"))!;
+  expect(d.tabs).toEqual([{ label: "Farbe", done: true }, { label: "Tier", done: false }]);
+  expect(d.step).toBe(1);
+  expect(d.title).toBe("Tier");
+  expect(d.question).toBe("Was ist dein Lieblingstier?");
+  expect(d.freeText).toBe(3);
+});
+
+test("2.1.346: Prüfseite mit den Antworten", async () => {
+  const d = parseDialog(await withColors("screen-question-review-2.1.346"))!;
+  expect(d.kind).toBe("question");
+  expect(d.question).toBe("Antworten prüfen und absenden");
+  expect(d.detail).toBe("Farbe:  Blau\nTier:   Hund");
+  expect(d.options).toEqual(["Submit answers", "Cancel"]);
+  // ohne Farben genauso (Optionen verraten die Prüfseite)
+  expect(parseDialog(await read("screen-question-review-2.1.346.txt"))!.question).toBe("Antworten prüfen und absenden");
+});
+
+test("2.1.346: einzelne Frage mit Titel aus 'Ask · …'", async () => {
+  const d = parseDialog(await read("screen-question-single-2.1.346.txt"))!;
+  expect(d.kind).toBe("question");
+  expect(d.title).toBe("Getränk");
+  expect(d.question).toBe("Kaffee oder Tee?");
+  expect(d.options).toEqual(["Kaffee", "Tee", "Type something else"]);
+  expect(d.freeText).toBe(3);
+  expect(d.tabs).toBeUndefined();
+  // Eigener Text wird gerade getippt: Fußzeile "enter to submit", bleibt eine Frage (keine Freigabe)
+  expect(parseDialog(await read("screen-question-free-2.1.346.txt"))!.kind).toBe("question");
+});
+
+test("2.1.346: Mehrfachauswahl ('space to toggle') ist eine Frage, keine Freigabe", async () => {
+  const d = parseDialog(await read("screen-question-multi-2.1.346.txt"))!;
+  expect(d.kind).toBe("question");
+  expect(d.multi).toBe(true);
+  expect(d.options).toEqual(["Apfel", "Birne", "Kirsche", "Type something else"]);
+  expect(d.checked).toEqual([false, false, false, false]);
+  expect(d.submitAt).toBe(4);
+  expect(d.freeText).toBe(4);
+  expect(d.cursor).toBe(1);
+  const s = parseDialog(await read("screen-question-multi3-2.1.346.txt"))!;
+  expect(s.checked).toEqual([false, true, false, false]);
+  expect(s.cursor).toBe(0);
+  expect(s.hash).toBe(d.hash);
+});

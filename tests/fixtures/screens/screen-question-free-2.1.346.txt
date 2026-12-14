@@ -1,0 +1,11 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Getränk
+
+  Kaffee oder Tee?
+    1. Kaffee
+       Kaffee
+    2. Tee
+       Tee
+  ❯ 3. Wasser
+
+  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Vim · esc to cancel

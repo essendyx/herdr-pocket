@@ -308,3 +308,17 @@ test("Runde beendet trotz laufender Hintergrund-Agents: turnDone bis zur nächst
   const side = [...done, L({ type: "assistant", isSidechain: true, timestamp: "2026-12-12T11:51:00Z", message: { content: [{ type: "text", text: "x" }] } })];
   expect(parseTranscript(side.join("\n")).turnDone).toBe(true);
 });
+
+test("awaitsReply: letzte Nachricht ist deine (Claude 2.1.346 schreibt eine offene Frage erst nach der Antwort)", () => {
+  const L = (o: any) => JSON.stringify(o);
+  const use = L({ type: "assistant", timestamp: "2026-12-14T13:56:01Z", message: { content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } }] } });
+  const res = L({ type: "user", timestamp: "2026-12-14T13:56:02Z", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] } });
+  const i = parseTranscript([use, res].join("\n"));
+  expect(i.awaitsReply).toBe(true);
+  expect(i.openTool).toBe(null);
+  const text = L({ type: "assistant", timestamp: "2026-12-14T13:56:05Z", message: { content: [{ type: "text", text: "Fertig." }] } });
+  expect(parseTranscript([use, res, text].join("\n")).awaitsReply).toBe(false);
+  // Zeilen eines Subagents ändern nichts
+  const side = L({ type: "user", isSidechain: true, timestamp: "2026-12-14T13:56:06Z", message: { role: "user", content: "x" } });
+  expect(parseTranscript([use, res, text, side].join("\n")).awaitsReply).toBe(false);
+});

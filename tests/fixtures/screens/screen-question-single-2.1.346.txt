@@ -1,0 +1,11 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Getränk
+
+  Kaffee oder Tee?
+  ❯ 1. Kaffee
+       Kaffee
+    2. Tee
+       Tee
+    3. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel
