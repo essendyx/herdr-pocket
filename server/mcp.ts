@@ -13,7 +13,7 @@ export type McpMessage = { role: "user" | "assistant"; text: string; at?: string
 export type McpDialog = { question: string; options: { n: number; label: string }[]; hash: string; unsupported?: string };
 export type McpProject = { name: string; path: string; agents: number; git?: boolean };
 export type McpStart = { project: string; kind: string; prompt?: string; title?: string; model?: string; effort?: string; mode?: string; branch?: string };
-export type McpStarted = { id: string; model?: string; effort?: string; mode?: string; worktree?: string };
+export type McpStarted = { id: string; model?: string; effort?: string; mode?: string; worktree?: string; warnings?: string[] };
 export type McpModel = { id: string; name: string; efforts: string[]; effort: string | null };
 // Was start_agent je Agent-Art annimmt: Modelle mit Effort-Stufen, Modi, Vorgaben, ob ein Name geht
 export type McpKindOptions = { kind: string; name: string; models: McpModel[]; model: string | null; modes: { id: string; desc: string }[]; mode: string | null; title: boolean };
@@ -290,7 +290,16 @@ async function callTool(d: McpDeps, name: string, args: any): Promise<string> {
       try { r = await d.start({ project: p.name, kind, prompt: prompt || undefined, ...opts }); }
       catch (e: any) { throw new McpToolError("start_agent failed. " + (e?.status && e?.message ? String(e.message) : "Internal error")); }
       d.log("start", { id: r.id, project: p.name, kind, status: "working", title: opts.title || "", waiting: false }, pubKind(kind) + (r.model ? " " + r.model : "") + (prompt ? ": " + clip(prompt, 300) : ""));
-      return JSON.stringify({ agent: r.id, project: p.name, kind: pubKind(kind), model: r.model, effort: r.effort, mode: r.mode, worktree: r.worktree, title: opts.title, first_message: prompt ? "sent" : "none", note: "The agent is ready. Use this id with read_chat and send_message." });
+      // Name oder erste Nachricht gescheitert: der Agent läuft trotzdem, also ID mit Hinweis statt Fehler
+      const warn = r.warnings || [];
+      const failedFirst = warn.some(w => w.startsWith("Erste Nachricht"));
+      const failedName = warn.some(w => w.startsWith("Namen setzen"));
+      return JSON.stringify({
+        agent: r.id, project: p.name, kind: pubKind(kind), model: r.model, effort: r.effort, mode: r.mode, worktree: r.worktree,
+        title: opts.title ? (failedName ? "not set" : opts.title) : undefined, first_message: prompt ? (failedFirst ? "failed" : "sent") : "none",
+        warnings: warn.length ? warn : undefined,
+        note: warn.length ? "The agent is running. Tell the user what failed; send the first message again with send_message if needed." : "The agent is ready. Use this id with read_chat and send_message.",
+      });
     }
     case "create_project": {
       const name = String(args.name ?? "").trim();

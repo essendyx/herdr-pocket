@@ -346,3 +346,16 @@ test("create_project: Name geprüft, keine Kollision, git init oder Klon, nur be
   expect(text(await call(d, "create_project", { name: "z", git_init: true, clone_url: "https://github.com/x/y" }))).toContain("either git_init or clone_url");
   expect(calls.length).toBe(n);
 });
+
+test("start_agent: Name oder erste Nachricht gescheitert, trotzdem die ID mit Hinweis statt Fehler", async () => {
+  const { d } = fakeDeps();
+  d.start = async () => ({ id: "w22:pC", model: "opus", mode: "auto", warnings: ["Namen setzen: herdr: agent w22:pC is not an active named agent"] });
+  const r = await call(d, "start_agent", { project: "leer", title: "Test", prompt: "Los" });
+  expect(r.result.isError).toBeUndefined();
+  const o = JSON.parse(text(r));
+  expect(o).toMatchObject({ agent: "w22:pC", title: "not set", first_message: "sent" });
+  expect(o.warnings[0]).toContain("Namen setzen");
+  expect(o.note).toContain("The agent is running");
+  d.start = async () => ({ id: "w22:pD", warnings: ["Erste Nachricht senden: herdr: weg"] });
+  expect(JSON.parse(text(await call(d, "start_agent", { project: "leer", prompt: "Los" })))).toMatchObject({ agent: "w22:pD", first_message: "failed" });
+});

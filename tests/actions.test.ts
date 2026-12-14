@@ -878,3 +878,24 @@ test("startAgent: erste Nachricht scheitert, der Agent bleibt und die Meldung ne
   expect(e.kept).toBe(true);
   expect(calls.some(c => c.m === "pane.close")).toBe(false);
 });
+
+test("startAgent: Name scheitert, mit onWarn nur ein Hinweis und der Auftrag geht trotzdem raus", async () => {
+  const { HerdrError } = await import("../server/herdr.ts");
+  const mk = () => fake(() => idle, {
+    "tab.create": () => ({ tab: { tab_id: "w1:t9" } }),
+    "pane.list": () => ({ panes: [{ pane_id: "w1:p9", tab_id: "w1:t9", workspace_id: "w1" }] }),
+    "agent.get": () => ({ agent: { agent_status: "idle", interactive_ready: true } }),
+    "agent.prompt": (p: any) => { if (p.text.startsWith("/rename")) throw new HerdrError("invalid_request", "rename kaputt"); return {}; },
+  });
+  const sn = snap("idle"); sn.agents[0].id = "w1:p9";
+  const r = mk(), warn: string[] = [];
+  const pane = await new Actions(r.fn as any, () => sn, 0).startAgent({ ws: "w1", cwd: "/x", mode: "auto", model: "opus", effort: "high", name: "Test", prompt: "Los", onWarn: w => warn.push(w) });
+  expect(pane).toBe("w1:p9");
+  expect(warn).toEqual(["Namen setzen: herdr: rename kaputt"]);
+  expect(r.calls.filter(c => c.m === "agent.prompt").map(c => c.p.text)).toEqual(["/rename Test", "Los"]);
+  // Ohne onWarn (App): Fehler mit Schritt und ID, der Agent bleibt
+  const r2 = mk();
+  const e: any = await new Actions(r2.fn as any, () => sn, 0).startAgent({ ws: "w1", cwd: "/x", mode: "auto", model: "opus", effort: "high", name: "Test", prompt: "Los" }).catch(e => e);
+  expect(e.message).toBe("Namen setzen: herdr: rename kaputt (der Agent läuft trotzdem, ID w1:p9)");
+  expect(r2.calls.some(c => c.m === "pane.close")).toBe(false);
+});

@@ -2698,7 +2698,7 @@ const mcpDeps: McpDeps = {
     // Erst zurück, wenn der Agent in der Liste steht
     for (let i = 0; i < 20 && !poller.snapshot.agents.some(a => a.id === r.pane); i++) { await poller.tick(); if (!poller.snapshot.agents.some(a => a.id === r.pane)) await Bun.sleep(500); }
     scheduleState();
-    return { id: r.pane, model: r.model, effort: r.effort, mode, worktree: r.worktree };
+    return { id: r.pane, model: r.model, effort: r.effort, mode, worktree: r.worktree, warnings: r.warnings };
   },
   async createProject(o) {
     mcpWrite();
@@ -2711,7 +2711,7 @@ const mcpDeps: McpDeps = {
 };
 // Neuer Agent wie im Dialog "Neuer Agent" (auch für die Fernsteuerung per MCP): Projekt, optional neues Projekt oder
 // eigener Worktree, Modell und Effort gegen den Katalog des Agents. waitReady: erst zurück, wenn der Agent bereit ist.
-async function startNewAgent(b: any, waitReady = false): Promise<{ pane: string; worktree?: string; model?: string; effort?: string }> {
+async function startNewAgent(b: any, waitReady = false): Promise<{ pane: string; worktree?: string; model?: string; effort?: string; warnings?: string[] }> {
   if (!b.shell && !(FEATURES.kinds || []).includes(b.agent ? String(b.agent) : "claude")) throw new ActionError(400, "Dieser Agent ist nicht eingerichtet");
   let name = String(b.project || "");
   if (b.newProject) {
@@ -2742,13 +2742,14 @@ async function startNewAgent(b: any, waitReady = false): Promise<{ pane: string;
     else if (model && CLAUDE_MODELS.some(x => x.id === model) && !catalogOf(modelCatalogs(), agent)?.models.some(x => x.id === model)) { model = undefined; effort = undefined; }
   }
   ({ model, effort } = agentPick(agent, model, effort));
+  const warnings: string[] = [];
   let pane;
-  try { pane = await actions.startAgent({ ws: b.ws || undefined, newSpace: b.newSpace || undefined, cwd, mode: b.mode, model, effort, prompt: b.prompt, shell: !!b.shell, agent, name: typeof b.name === "string" ? b.name : undefined, waitReady }); }
+  try { pane = await actions.startAgent({ ws: b.ws || undefined, newSpace: b.newSpace || undefined, cwd, mode: b.mode, model, effort, prompt: b.prompt, shell: !!b.shell, agent, name: typeof b.name === "string" ? b.name : undefined, waitReady, onWarn: waitReady ? (w: string) => warnings.push(w) : undefined }); }
   catch (e) {
     if (wt) { await dropWorktree(exec, repoDir, wt).catch(() => {}); dropWt(wt.dir); saveWts(); }
     throw e;
   }
-    return { pane, worktree, model, effort };
+    return { pane, worktree, model, effort, warnings: warnings.length ? warnings : undefined };
 }
 // Projekte zum Anlegen eines Agents (Dialog "Neuer Agent" und Fernsteuerung per MCP)
 function listProjects() {
