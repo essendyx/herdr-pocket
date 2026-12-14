@@ -219,3 +219,23 @@ test("Meldung: Fehler des Dienstes mit Platzhalter übersetzt, auch auf Englisch
     } finally { fake.LANG = "de"; fake.RP_SEND = []; }
   }
 });
+
+test("Neuer Agent: Projektliste wird bei jedem Öffnen neu geladen, neue Ordner erscheinen ohne Neuladen der Seite", async () => {
+  const w = await boot();
+  const d = w.document;
+  const oeffnen = async () => {
+    (d.querySelector(".fab") as any).click();
+    for (let i = 0; i < 400 && !d.getElementById("np"); i++) await tick(20);
+  };
+  const namen = () => [...d.querySelectorAll("#np option")].map((o: any) => o.value);
+  await oeffnen();
+  expect(namen()).not.toContain("neuesprojekt");
+  keyDown(w, d.activeElement, "Escape");
+  for (let i = 0; i < 100 && d.getElementById("sheetHost")!.innerHTML !== ""; i++) await tick(20);
+  fake.PROJ = { root: "/home/alex/src", shown: "~/src", projects: ["idlegame", "neuesprojekt", "smarthome"], repos: ["idlegame", "smarthome"] };
+  try {
+    await oeffnen();
+    expect(namen()).toContain("neuesprojekt");
+  } finally { fake.PROJ = null; }
+  await w.happyDOM.abort(); w.close();
+}, 15_000);

@@ -31,7 +31,7 @@
     if (c && !e.target.closest("button, a")) { const h = c.querySelector(".cardhit"); if (h) h.click(); }
   });
   document.addEventListener("click", e => {
-    const t = e.target.closest("[data-cfgfor], [data-pin-agent], [data-pin-session], [data-forget], button, [data-approve], [data-always], [data-deny], [data-close], [data-open-browser], [data-preview]");
+    const t = e.target.closest("[data-cfgfor], [data-forget], button, [data-approve], [data-always], [data-deny], [data-close], [data-open-browser], [data-preview]");
     if (!t) return;
     if (t.dataset.preview) { e.stopPropagation(); openPreview(Number(t.dataset.preview)); return; }
     if (t.hasAttribute("data-status")) { if (H.statusOpen) H.statusOpen(state.agent); return; }
@@ -119,6 +119,7 @@
     if (t.hasAttribute("data-open-browser")) { e.stopPropagation(); openBrowser(); return; }
     if (t.hasAttribute("data-browser-kbd")) { toggleKbd(); return; }
     if (t.hasAttribute("data-browser-zoom")) { toggleBZoom(); return; }
+    if (t.hasAttribute("data-browser-repair")) { H.repairBrowser(); return; }
     if (t.hasAttribute("data-browser-reload")) { $("#browserFrame").innerHTML = ""; renderBrowser(); return; }
     if (t.dataset.approve) { e.stopPropagation(); answer(t.dataset.approve, 1, t.dataset.hash); return; }
     if (t.dataset.always) { e.stopPropagation(); answer(t.dataset.always, Number(t.dataset.n), t.dataset.hash); return; }
@@ -136,26 +137,6 @@
       closeSheet(); if (f) f(v); return;
     }
     if (t.id === "undoBtn") { $("#undo").hidden = true; if (H.undoFn) H.undoFn(); H.undoFn = null; return; }
-    if (t.dataset.pinAgent || t.dataset.pinSession) {
-      e.stopPropagation();
-      const agent = t.dataset.pinAgent, sid = t.dataset.pinSession;
-      const find = () => agent ? byId(agent) : (H.S.sleeping || []).find(x => x.sessionId === sid);
-      const a = find();
-      if (!a) return;
-      const setPin = on => {
-        const b = find(); if (b) b.pinned = on; renderList();
-        const path = agent ? "/api/agents/" + enc(agent) + "/pin" : "/api/sessions/" + enc(sid) + "/pin";
-        const pk = agent ? "a" + agent : "s" + sid;
-        H.pinPending[pk] = on;
-        API.put(path, { pinned: on }).then(() => { delete H.pinPending[pk]; refreshState(); })
-          .catch(err => { delete H.pinPending[pk]; const c = find(); if (c) c.pinned = !on; renderList(); toast(err.message); });
-      };
-      const on = !a.pinned;
-      setPin(on);
-      // Lösen passiert am Handy leicht aus Versehen (die Nadel sitzt neben der Fläche zum Öffnen): kurz rückgängig machbar
-      if (!on) showUndo(T("„{name}“ nicht mehr angeheftet", { name: a.project }), () => setPin(true));
-      return;
-    }
     if (t.dataset.newchat) {
       // Verlauf leeren aus der Zeile: wie die Tasten im Chat erst beim zweiten Tippen (H.armed, list.js zeichnet es nach)
       e.stopPropagation();
@@ -211,8 +192,6 @@
       // Kein Abbrechen-Knopf: Tippen daneben, Wischen oder Escape schließt das Menü.
       const ic = d => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
       confirmSheet(a.project, a.title, [
-        { g: "tiles", l: a.pinned ? "Lösen" : "Anheften", t: a.pinned ? "Nicht mehr anheften" : "Anheften", ic: ic('<path d="M12 17v5M9 3h6l-1 6 4 4v2H6v-2l4-4z"/>' + (a.pinned ? '<path d="M3 3l18 18"/>' : "")),
-          act: () => act(() => API.put("/api/agents/" + enc(a.id) + "/pin", { pinned: !a.pinned }), a.pinned ? "Gelöst" : "Angeheftet").then(refreshState).catch(() => {}) },
         // Stumm: keine Push-Nachrichten für diesen Agent, er bleibt sonst wie er ist
         { g: "tiles", l: a.muted ? "Laut" : "Stumm", t: a.muted ? "Mitteilungen an" : "Mitteilungen aus", ic: ic('<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10 21h4"/>' + (a.muted ? '<path d="M3 3l18 18"/>' : "")),
           act: () => act(() => API.put("/api/agents/" + enc(a.id) + "/mute", { muted: !a.muted }), a.muted ? "Mitteilungen wieder an" : "Keine Mitteilungen mehr von diesem Agent").then(refreshState).catch(() => {}) },
@@ -436,6 +415,12 @@
       t.setAttribute("aria-checked", String(on));
       return;
     }
+    if (t.hasAttribute("data-pling-sw") && window.HerdrPling) {
+      const on = !HerdrPling.on(); HerdrPling.set(on); t.setAttribute("aria-checked", String(on));
+      if (on) HerdrPling.play();
+      return;
+    }
+    if (t.hasAttribute("data-pling-test") && window.HerdrPling) { HerdrPling.play(); return; }
     if (t.dataset.sw) {
       const k = t.dataset.sw;
       // detail fehlt bei alten Einstellungen und gilt dann als an

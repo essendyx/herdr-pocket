@@ -45,7 +45,8 @@
   async function openSheet(folder) {
     await loadModels();
     const preferred = areaPick("agent", { engines: feat().kinds })?.engine, initialKind = feat().kinds.includes(preferred) ? preferred : feat().kinds[0];
-    if (!projects.length) { try { setProjects(await API.get("/api/projects")); } catch (_) {} }
+    // Bei jedem Öffnen neu laden: neue Ordner im Projektordner sollen ohne Neuladen der Seite auftauchen. Klappt der Abruf nicht, bleibt die alte Liste
+    try { setProjects(await API.get("/api/projects")); } catch (_) {}
     // Projekt vorbelegen: das gerade geöffnete Projekt oder das des offenen Agents
     const here = state.list === "projects" && state.project ? projName(state.project) : (byId(state.agent) ? projName(projDir(byId(state.agent))) : "");
     const pp = folder || (here && projects.includes(here) ? here : favNames()[0] || projects[0]);

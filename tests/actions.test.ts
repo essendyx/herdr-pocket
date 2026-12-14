@@ -804,3 +804,98 @@ test("Codex mit vollem Zugriff (Einstellung): neue und fortgesetzte Sitzungen mi
   await d.resume({ cwd: "/x", sessionId: "sid-9", kind: "claude", pane: "w1:p3", ws: "w1" });
   expect(c.calls.find(x => x.m === "agent.start")!.p.args).toEqual(["--resume", "sid-9"]);
 });
+
+// Start per App oder Fernsteuerung: herdr meldet den neuen Agent erst nach einigen Sekunden als eingabebereit
+// (agent.get: interactive_ready). Vorher lehnt agent.prompt mit "not an active named agent" ab.
+function startFake(o: { readyAfter?: number; startFails?: boolean; promptFails?: string } = {}) {
+  let gets = 0, ready = false;
+  const { HerdrError } = require("../server/herdr.ts");
+  const r = fake(() => idle, {
+    "tab.create": () => ({ tab: { tab_id: "w1:t9" } }),
+    "pane.list": () => ({ panes: [{ pane_id: "w1:p9", tab_id: "w1:t9", workspace_id: "w1" }] }),
+    "agent.start": () => { if (o.startFails) throw new HerdrError("invalid_request", "kaputt"); return {}; },
+    "agent.get": () => { ready = ++gets > (o.readyAfter ?? 3); return { agent: ready ? { agent_status: "idle", interactive_ready: true } : { agent_status: "unknown" } }; },
+    "agent.prompt": (p: any) => {
+      if (!ready) throw new HerdrError("invalid_request", `agent ${p.target} is not an active named agent`);
+      if (o.promptFails) throw new HerdrError("internal", o.promptFails);
+      return {};
+    },
+  });
+  const sn = snap("idle"); sn.agents[0].id = "w1:p9";
+  return { ...r, a: new Actions(r.fn as any, () => sn, 0), gets: () => gets };
+}
+
+test("startAgent mit Name und Auftrag wartet auf interactive_ready, nicht auf den Status im Snapshot", async () => {
+  const { a, calls, gets } = startFake({ readyAfter: 3 });
+  const pane = await a.startAgent({ ws: "w1", cwd: "/home/alex/src/x", mode: "auto", model: "opus", effort: "high", prompt: "Los", name: "Doku" });
+  expect(pane).toBe("w1:p9");
+  expect(gets()).toBeGreaterThanOrEqual(4);
+  const prompts = calls.filter(c => c.m === "agent.prompt").map(c => c.p.text);
+  expect(prompts).toEqual(["/rename Doku", "Los"]);
+  expect(calls.some(c => c.m === "pane.close")).toBe(false);
+});
+
+test("startAgent ohne Auftrag, aber mit waitReady: kehrt erst zurück, wenn der Agent bereit ist", async () => {
+  const { a, gets } = startFake({ readyAfter: 5 });
+  await a.startAgent({ ws: "w1", cwd: "/x", mode: "auto", model: "opus", effort: "high", waitReady: true });
+  expect(gets()).toBe(6);
+  const plain = startFake({ readyAfter: 5 });
+  await plain.a.startAgent({ ws: "w1", cwd: "/x", mode: "auto", model: "opus", effort: "high" });
+  expect(plain.gets()).toBe(0);
+});
+
+test("sendPrompt: noch nicht bereit, dann warten und einmal wiederholen", async () => {
+  const { a, calls } = startFake({ readyAfter: 2 });
+  await a.sendPrompt("w1:p9", "Zweite Aufgabe");
+  const prompts = calls.filter(c => c.m === "agent.prompt");
+  expect(prompts.length).toBe(2);
+  expect(prompts[1].p.text).toBe("Zweite Aufgabe");
+});
+
+test("startAgent: Start in herdr scheitert, Tab wird geschlossen, Meldung nennt den Schritt", async () => {
+  const { a, calls } = startFake({ startFails: true });
+  const e: any = await a.startAgent({ ws: "w1", cwd: "/x", mode: "auto", model: "opus", effort: "high", prompt: "Los" }).catch(e => e);
+  expect(e.message).toBe("Agent im Tab starten: herdr: kaputt (angelegter Tab wieder geschlossen)");
+  expect(e.step).toBe("Agent im Tab starten");
+  expect(e.kept).toBe(false);
+  expect(calls.find(c => c.m === "pane.close")!.p.pane_id).toBe("w1:p9");
+});
+
+test("startAgent: nie bereit, nach der Wartezeit aufgeräumt", async () => {
+  const { a, calls } = startFake({ readyAfter: 1000 });
+  const e: any = await a.startAgent({ ws: "w1", cwd: "/x", mode: "auto", model: "opus", effort: "high", prompt: "Los" }).catch(e => e);
+  expect(e.status).toBe(504);
+  expect(e.message).toContain("Warten, bis der Agent bereit ist");
+  expect(calls.some(c => c.m === "pane.close")).toBe(true);
+  expect(calls.some(c => c.m === "agent.prompt")).toBe(false);
+});
+
+test("startAgent: erste Nachricht scheitert, der Agent bleibt und die Meldung nennt seine ID", async () => {
+  const { a, calls } = startFake({ readyAfter: 1, promptFails: "socket weg" });
+  const e: any = await a.startAgent({ ws: "w1", cwd: "/x", mode: "auto", model: "opus", effort: "high", prompt: "Los" }).catch(e => e);
+  expect(e.message).toBe("Erste Nachricht senden: herdr: socket weg (der Agent läuft trotzdem, ID w1:p9)");
+  expect(e.pane).toBe("w1:p9");
+  expect(e.kept).toBe(true);
+  expect(calls.some(c => c.m === "pane.close")).toBe(false);
+});
+
+test("startAgent: Name scheitert, mit onWarn nur ein Hinweis und der Auftrag geht trotzdem raus", async () => {
+  const { HerdrError } = await import("../server/herdr.ts");
+  const mk = () => fake(() => idle, {
+    "tab.create": () => ({ tab: { tab_id: "w1:t9" } }),
+    "pane.list": () => ({ panes: [{ pane_id: "w1:p9", tab_id: "w1:t9", workspace_id: "w1" }] }),
+    "agent.get": () => ({ agent: { agent_status: "idle", interactive_ready: true } }),
+    "agent.prompt": (p: any) => { if (p.text.startsWith("/rename")) throw new HerdrError("invalid_request", "rename kaputt"); return {}; },
+  });
+  const sn = snap("idle"); sn.agents[0].id = "w1:p9";
+  const r = mk(), warn: string[] = [];
+  const pane = await new Actions(r.fn as any, () => sn, 0).startAgent({ ws: "w1", cwd: "/x", mode: "auto", model: "opus", effort: "high", name: "Test", prompt: "Los", onWarn: w => warn.push(w) });
+  expect(pane).toBe("w1:p9");
+  expect(warn).toEqual(["Namen setzen: herdr: rename kaputt"]);
+  expect(r.calls.filter(c => c.m === "agent.prompt").map(c => c.p.text)).toEqual(["/rename Test", "Los"]);
+  // Ohne onWarn (App): Fehler mit Schritt und ID, der Agent bleibt
+  const r2 = mk();
+  const e: any = await new Actions(r2.fn as any, () => sn, 0).startAgent({ ws: "w1", cwd: "/x", mode: "auto", model: "opus", effort: "high", name: "Test", prompt: "Los" }).catch(e => e);
+  expect(e.message).toBe("Namen setzen: herdr: rename kaputt (der Agent läuft trotzdem, ID w1:p9)");
+  expect(r2.calls.some(c => c.m === "pane.close")).toBe(false);
+});

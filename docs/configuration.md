@@ -13,8 +13,11 @@ All settings are environment variables. The setup wizard writes them to `~/.conf
 | `CF_ACCESS_TEAM_DOMAIN` | | Cloudflare Access team domain, e.g. `myteam.cloudflareaccess.com` |
 | `CF_ACCESS_AUD` / `CF_ACCESS_AUD_FILE` | | Application AUD tag, directly or from a file |
 | `HERDR_APP_EMAIL` | | Email address allowed in, several separated by commas (e.g. `me@example.com,partner@example.com`) |
+| `HERDR_APP_MCP_AUD` / `HERDR_APP_MCP_AUD_FILE` | | Optional, Cloudflare Access only. AUD tag of a second Access application for remote control over MCP, see [Remote control (MCP)](remote-mcp.md). Can also be entered in the app (Settings, Features, Remote control), which takes precedence. Without any there is no `/mcp` endpoint |
+| `HERDR_APP_MCP_URL` | | Optional. Public address of the MCP endpoint (e.g. `https://herdr-mcp.example.com/mcp`), shown and checked in the settings; can also be entered there |
+| `HERDR_APP_MCP_ORIGINS` | `https://claude.ai,https://claude.com` | Pages whose `Origin` header `/mcp` accepts. Server-side MCP clients send none; any other origin is refused (protection against cross-site requests) |
 | `HERDR_APP_AUTH` | | `local` = the app's own sign-in (password, authenticator app, passkeys; set the password with `bun server/authcli.ts passwort`). `none` = no login (trusted networks only, see [SECURITY.md](../SECURITY.md)) |
-| `HERDR_APP_STATE` | `~/.config/herdr-app` | State: push keys, settings, pins, sleeping agents, queue, usage |
+| `HERDR_APP_STATE` | `~/.config/herdr-app` | State: push keys, settings, sleeping agents, queue, usage |
 | `HERDR_APP_IMAGE_DIR` | `$HERDR_APP_STATE/images` | Where pasted images are stored |
 | `HERDR_APP_PREVIEW_ORIGIN` | | Recommended. Own address for the dev server preview, e.g. `https://preview-herdr.example.com`: a second host name on the same tunnel or proxy, pointing to the same app. Scripts of the previewed page then run outside the app's origin and cannot use the app. The app signs the preview in with a one-time link and its own cookie (12 hours); put the same Cloudflare Access policy in front of it. Pick a subdomain of the app's domain so browsers that block third-party cookies still show the preview inside the app. Without it the preview runs under `/preview/<port>/` of the app. For remote access the installer strongly recommends it and suggests `https://preview-<app host>` |
 | `HERDR_APP_UPLOAD_DIR` | `$HERDR_APP_STATE/uploads` | Where files you send to agents are stored |

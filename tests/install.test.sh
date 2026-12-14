@@ -70,6 +70,14 @@ check "BROWSER_MEM: zu klein" not conf_valid BROWSER_MEM 100
 check "BROWSER_MEM: mit Einheit ungültig" not conf_valid BROWSER_MEM 2g
 check "BROWSER_MEM: riesige Zahl ungültig" not conf_valid BROWSER_MEM 99999999999999999999
 check "compose.yaml: Grenze aus .env, ohne Swap" grep -q 'memswap_limit: ${BROWSER_MEM:-4g}' "$REPO/docker/compose.yaml"
+ORIGIN=https://herdr.example.com
+check "valid_mcp_url: eigener Host mit /mcp" valid_mcp_url https://mcp.example.com/mcp
+check "valid_mcp_url: Host der App" not valid_mcp_url https://herdr.example.com/mcp
+check "valid_mcp_url: ohne /mcp" not valid_mcp_url https://mcp.example.com
+check "valid_mcp_url: nur https" not valid_mcp_url http://mcp.example.com/mcp
+check "MCP: j oder n" conf_valid MCP j
+check "MCP: anderes ungültig" not conf_valid MCP vielleicht
+ORIGIN=
 
 # docker/pocket-setup.sh liest install.conf mit derselben Liste
 check "pocket-setup.sh hat dieselbe Schlüsselliste" grep -qxF "CONF_KEYS=\"$CONF_KEYS\"" "$REPO/docker/pocket-setup.sh"
@@ -293,6 +301,27 @@ sed -i '/^PREVIEW=/d' "$S/install.conf"
 rm -f "$D/cloudflared.token"; write_conf
 inst --yes
 check "ohne eigenen Tunnel: App glaubt cf-connecting-ip nicht" not grep -q 'HERDR_APP_TRUST_CF_IP' "$D/app.env"
+
+# Fernsteuerung per MCP: nur mit Cloudflare Access, eigene Adresse, AUD-Tag aus eigener Datei
+write_conf; sed -i 's/^ACCESS=.*/ACCESS=cloudflare/; s/^LOGIN=.*/LOGIN=access/' "$S/install.conf"
+printf 'ORIGIN=https://herdr.example.com\nHOST=127.0.0.1\nCF_TEAM=team.cloudflareaccess.com\nCF_EMAIL=me@example.com\n' >> "$S/install.conf"
+printf '%064d\n' 0 > "$S/cf-access-aud"
+inst --yes; c=$?
+check "Access ohne MCP: Lauf endet mit 0" test $c = 0
+check "Access ohne MCP: keine Fernsteuerung" not grep -q 'HERDR_APP_MCP' "$D/app.env"
+printf 'MCP=j\nMCP_URL=https://mcp.example.com/mcp\n' >> "$S/install.conf"
+inst --yes; c=$?
+check "MCP: Lauf endet mit 0" test $c = 0
+check "MCP: Adresse an die App" grep -qx 'HERDR_APP_MCP_URL=https://mcp.example.com/mcp' "$D/app.env"
+check "MCP: ohne AUD-Tag keine AUD-Datei" not grep -q 'HERDR_APP_MCP_AUD_FILE' "$D/app.env"
+check "MCP: Hinweis auf den AUD-Tag in der App" out "AUD tag of the second Access application"
+printf '%064d\n' 1 > "$S/mcp-access-aud"
+inst --yes
+check "MCP: AUD-Datei an die App" grep -q 'HERDR_APP_MCP_AUD_FILE=.*mcp-access-aud' "$D/app.env"
+sed -i 's|^MCP_URL=.*|MCP_URL=https://herdr.example.com/mcp|' "$S/install.conf"
+inst --yes; c=$?
+check "MCP-Adresse gleich der App: Abbruch" test $c != 0
+rm -f "$S/mcp-access-aud" "$S/cf-access-aud"; write_conf
 
 # Ungültige Werte mit --yes: klarer Abbruch statt einer App, die in Schleife neu startet
 sed -i 's/^ACCESS=.*/ACCESS=vpn/' "$S/install.conf"; echo "HOST=::1" >> "$S/install.conf"; echo "ORIGIN=herdr.example.com" >> "$S/install.conf"

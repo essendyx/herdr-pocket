@@ -65,6 +65,9 @@
           [["auto", "Automatisch"], ["light", "Hell"], ["dark", "Dunkel"]].map(([v, l]) => '<button type="button" data-theme-set="' + v + '" aria-pressed="' + (THEME.value === v) + '">' + l + '</button>').join("") + '</div></div></div>'),
       notify:
         sblock("Push auf diesem Gerät", '<div class="group" id="pushGroup"><div class="row"><div class="lbl">Push-Nachrichten<small id="pushInfo">Prüfe …</small></div><span id="pushAction"></span></div></div>') +
+        sblock("Ton auf diesem Gerät", '<div class="group"><div class="row"><div class="lbl">Ton, wenn ein Agent fertig ist<small>Kurzes Pling, solange die App offen ist. Nicht bei stummgeschalteten Agents und in der Nachtruhe.</small></div>' +
+          '<button type="button" class="btn small" data-pling-test>Probehören</button>' +
+          '<button type="button" class="switch" role="switch" data-pling-sw aria-checked="' + !!(window.HerdrPling && HerdrPling.on()) + '" aria-label="Ton, wenn ein Agent fertig ist"></button></div></div>') +
         sblock("Benachrichtigen, wenn ein Agent", '<div class="group">' + sw("blocked", "auf eine Freigabe wartet", "Kommt immer, auch nachts", H.settings.notify.blocked) + sw("done", "fertig ist", "", H.settings.notify.done) + sw("working", "anfängt zu arbeiten", "Meist zu viel, darum aus", H.settings.notify.working) +
           sw("detail", "KI-Zusammenfassung bei „fertig“", "Eine Zeile in der Mitteilung: was gemacht wurde oder welche Frage offen ist. Aus: nur Projekt und Status.", H.settings.notify.detail === true) + '</div>') +
         (H.hangSetHTML ? sblock("Hänger-Wächter", sgroup("hangGroup", H.hangSetHTML())) : "") +
@@ -87,6 +90,7 @@
         sblock("Gespräch und Stimme", sgroup("ttsGroup", ttsSetHTML())),
       features:
         sblock("Ein- und ausschalten", sgroup("featGroup", featSetHTML())) +
+        sblock("Fernsteuerung (MCP)", sgroup("mcpGroup", mcpSetHTML())) +
         (H.S.browser ? sblock("Browser (MCP)", sgroup("browserSetGroup", browserSetHTML())) : ""),
       data:
         sblock("Anmeldung", sgroup("secGroup", secSetHTML()), ' id="secWrap"' + (integ.sec ? "" : " hidden")) +
@@ -313,11 +317,11 @@
   const SLEEP_OPTS = [[0, "Nie"], [2, "2 Std"], [6, "6 Std"], [12, "12 Std"], [24, "1 Tag"], [48, "2 Tage"]];
   function sleepSetHTML() {
     const n = sleepers().length;
-    return '<div class="row col"><div class="lbl">Untätige Agents schlafen legen nach<small>Beendet den Agent, wenn so lange keine Nachricht kam (je Agent etwa 300 MB). Angeheftete und arbeitende bleiben. Sie bleiben ausgegraut in der Liste, Tippen weckt sie auf' + (n ? " (gerade " + n + " schlafend)" : "") + '.</small></div>' +
+    return '<div class="row col"><div class="lbl">Untätige Agents schlafen legen nach<small>Beendet den Agent, wenn so lange keine Nachricht kam (je Agent etwa 300 MB). Arbeitende bleiben. Sie bleiben ausgegraut in der Liste, Tippen weckt sie auf' + (n ? " (gerade " + n + " schlafend)" : "") + '.</small></div>' +
       '<div class="chips">' + SLEEP_OPTS.map(([h, l]) => '<button type="button" data-sleep-hours="' + h + '" aria-pressed="' + ((H.settings.sleepHours ?? 12) === h) + '">' + l + '</button>').join("") + '</div></div>';
   }
   // Einstellungen der Spracheingabe und der Browser-Integration: vom Server geladen, Gruppen werden einzeln neu gezeichnet
-  const integ = { acct: null, opt: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
+  const integ = { mcp: null, acct: null, opt: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
   // Funktionen an- und abschalten, wie im Installationsassistenten. Was nicht installiert ist, bleibt grau mit Hinweis.
   function featSetHTML() {
     const v = integ.feat;
@@ -710,6 +714,62 @@
       '<div class="btnrow"><button type="button" class="btn primary" data-gadd' + (v.keyHint ? "" : " disabled") + '>Hinzufügen</button></div>' +
     '</div>';
   }
+  // Fernsteuerung per MCP (z. B. eigener Connector in Claude): Einrichtung, Prüfung und Stufe. Nur mit Cloudflare Access.
+  const MCP_OPTS = [["off", "Aus"], ["read", "Nur lesen"], ["full", "Lesen und steuern"]];
+  // Werkzeuge des Endpunkts und ab welcher Stufe es sie gibt (server/mcp.ts)
+  const MCP_TOOLS = [["list_agents", "read", "Laufende Agents mit Status"], ["read_chat", "read", "Letzte Nachrichten eines Agents"], ["list_projects", "read", "Projekte zum Starten, auch ohne Agent"], ["agent_options", "read", "Modelle, Effort und Modi je Agent-Art"],
+    ["pending_questions", "read", "Offene Fragen und Freigaben"], ["send_message", "full", "Nachricht an einen Agent senden"], ["answer_question", "full", "Frage oder Freigabe beantworten"],
+    ["start_agent", "full", "Neuen Agent starten, mit Modell, Effort, Modus, Name, Branch"], ["create_project", "full", "Neues Projekt anlegen, leer, mit git init oder als Klon"]];
+  const MCP_MAX = [10, 20, 30];
+  let mcpCheck = null, mcpChecking = false;
+  let mcpEdit = false;
+  function mcpSetHTML() {
+    const v = integ.mcp;
+    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    if (!v.available) return '<div class="row"><div class="lbl">Nicht verfügbar<small>Die Fernsteuerung per MCP braucht die Anmeldung über Cloudflare Access. Cloudflare übernimmt dann auch die Anmeldung des Connectors (Managed OAuth).</small></div></div>';
+    const from = f => f === "env" ? " " + T("(aus der Einrichtung des Servers)") : "";
+    const cb = (v.callbacks || []).map(u => '<div class="row"><div class="lbl"><code>' + esc(u) + '</code></div><button type="button" class="btn small" data-copy="' + esc(u) + '">Kopieren</button></div>').join("");
+    const steps = '<div class="row col"><div class="lbl">So richtest du es ein<small>' +
+      esc(T("1. In Cloudflare Zero Trust im Tunnel einen zweiten öffentlichen Hostnamen anlegen, Ziel wie bei der App: http://{ziel}", { ziel: v.target })) + '<br>' +
+      esc(T("2. Für diesen Hostnamen eine Access-App (self-hosted) mit derselben Anmeldung und denselben Adressen wie die App anlegen. Unter Advanced settings Managed OAuth einschalten, Dynamic Client Registration erlauben und diese Redirect-URIs eintragen:")) + '</small></div></div>' + cb +
+      '<div class="row col"><div class="lbl"><small>' +
+      esc(T("3. Adresse und AUD-Tag der neuen Access-App unten eintragen, speichern und prüfen.")) + '<br>' +
+      esc(T("4. In Claude unter Einstellungen, Connectors einen eigenen Connector mit der Adresse anlegen. Client-ID und Secret leer lassen.")) + '</small></div></div>';
+    const form = '<div class="row col">' +
+      field("mcpUrl", "Adresse des Connectors", v.urlFrom === "app" ? v.url : "", ' placeholder="' + esc(v.url || v.suggest || "https://herdr-mcp.example.com/mcp") + '"') +
+      '<small class="hint">' + esc(T("Der zweite öffentliche Hostname aus Schritt 1, /mcp wird ergänzt.")) + '</small>' +
+      field("mcpAud", "AUD-Tag der Access-App", "", ' type="password" placeholder="' + esc(v.audHint ? T("gespeichert: {hint}, leer lassen zum Behalten", { hint: v.audHint }) : T("64 Zeichen")) + '"') +
+      '<small class="hint">' + esc(T("Kennung der zweiten Access-App aus Schritt 2, kein Passwort. In Cloudflare Zero Trust unter Access, Applications die App öffnen, Overview: „Application Audience (AUD) Tag“.")) + '</small>' +
+      '<div class="btnrow"><button type="button" class="btn primary" data-mcp-save>Speichern</button>' +
+      (v.audFrom === "app" || v.urlFrom === "app" ? '<button type="button" class="btn" data-mcp-clear>Einträge löschen</button>' : "") + '</div></div>';
+    const checkBtn = v.url ? '<button type="button" class="btn" data-mcp-check' + (mcpChecking ? " disabled" : "") + '>' + (mcpChecking ? "Prüfe …" : "Prüfen") + '</button>' : "";
+    const result = mcpCheck ? '<div class="row col">' + mcpCheckHTML(mcpCheck) + '</div>' : "";
+    if (!v.configured) {
+      return '<div class="row col"><div class="lbl">Noch nicht eingerichtet<small>Damit kann ein eigener Connector, etwa in Claude im Web oder per Sprache, deine Agents sehen und auf Wunsch steuern. Einmalig in Cloudflare einrichten, dann hier eintragen.</small></div>' +
+        (checkBtn ? '<div class="btnrow">' + checkBtn + '</div>' : "") + '</div>' + result + steps + form;
+    }
+    const status = '<div class="row col"><div class="lbl">Eingerichtet<small>' +
+      esc(T("Adresse für den Connector: {url}", { url: v.url || "?" })) + from(v.urlFrom) + '<br>' +
+      esc(T("AUD-Tag gespeichert ({hint})", { hint: v.audHint })) + from(v.audFrom) + '<br>' +
+      esc(T("In Claude unter Einstellungen, Connectors einen eigenen Connector mit dieser Adresse anlegen, Client-ID und Secret leer lassen.")) + '</small></div>' +
+      '<div class="btnrow">' + (v.url ? '<button type="button" class="btn" data-copy="' + esc(v.url) + '">Adresse kopieren</button>' : "") + checkBtn +
+      '<button type="button" class="btn" data-mcp-edit>' + (mcpEdit ? "Einrichtung ausblenden" : "Einrichtung ändern") + '</button></div></div>';
+    const on = lvl => v.mode === "full" || (v.mode === "read" && lvl === "read");
+    const tools = '<ul class="mcptools">' + MCP_TOOLS.map(([n, lvl, d]) => '<li class="' + (on(lvl) ? "on" : "off") + '"><span>' + (on(lvl) ? "✓" : "·") + '</span><code>' + n + '</code> ' + esc(T(d)) + ' <small>' + esc(lvl === "full" ? T("Lesen und steuern") : T("ab Nur lesen")) + '</small></li>').join("") + '</ul>';
+    const mode = '<div class="row col"><div class="lbl">Zugriff von außen<small>Ein eigener Connector, etwa in Claude im Web oder per Sprache, sieht deine Agents, Projekte, Verläufe und offene Fragen. „Lesen und steuern“ erlaubt zusätzlich Nachrichten senden, Fragen beantworten und neue Agents starten. Vorher fragt der Assistent dich, jede Aktion steht in der Aktivität.</small></div>' +
+      '<div class="chips">' + MCP_OPTS.map(([m, l]) => '<button type="button" data-mcp-mode="' + m + '" aria-pressed="' + (v.mode === m) + '">' + l + '</button>').join("") + '</div>' + tools + '</div>';
+    const max = v.mode === "full" ? '<div class="row col"><div class="lbl">Höchstens laufende Agents beim Start von außen<small>' + esc(T("start_agent startet keinen weiteren Agent, wenn schon so viele laufen. In der App selbst gilt die Grenze nicht.")) + '</small></div>' +
+      '<div class="chips">' + MCP_MAX.map(n => '<button type="button" data-mcp-max="' + n + '" aria-pressed="' + ((v.maxAgents || 20) === n) + '">' + n + '</button>').join("") + '</div></div>' : "";
+    return mode + max + status + result + (mcpEdit ? steps + form : "");
+  }
+  function mcpCheckHTML(c) {
+    const it = (ok, l) => '<li>' + (ok ? "✓ " : "✗ ") + esc(T(l)) + '</li>';
+    return '<ul class="mcpcheck">' + it(c.reach, "Adresse erreichbar") + it(c.oauth, "Access mit Managed OAuth") + it(c.issuer, "Anmeldeserver ist dein Access-Team") + it(c.registration, "Connector darf sich selbst registrieren") + '</ul>' +
+      (c.detail ? '<small class="hint">' + esc(T(c.detail)) + '</small>' : '<small class="hint">' + esc(T("Alles bereit. Jetzt den Connector in Claude anlegen.")) + '</small>');
+  }
+  function mcpSave(body) {
+    return API.put("/api/settings/mcp", body).then(v => { integ.mcp = v; mcpCheck = null; if (body.url !== undefined || body.aud !== undefined) mcpEdit = false; paintInteg("mcpGroup"); toast("Gespeichert"); }, e => toast(e.message));
+  }
   const mb = b => b >= 1e9 ? de(b / 1e9, 1) + " GB" : b >= 1e6 ? de(b / 1e6, 1) + " MB" : Math.round(b / 1e3) + " kB";
   function storeSetHTML() {
     const v = integ.store;
@@ -926,7 +986,7 @@
   const bk = { secrets: false, file: null, name: "", check: null };
   function bkSetHTML() {
     const c = bk.check;
-    return '<div class="row col"><div class="lbl">Exportieren<small>Einstellungen, Aufträge, Backlog, angeheftete Agents und Tipps als Datei. Laufendes (Aktivität, Verläufe) bleibt draußen.</small></div>' +
+    return '<div class="row col"><div class="lbl">Exportieren<small>Einstellungen, Aufträge, Backlog und Tipps als Datei. Laufendes (Aktivität, Verläufe) bleibt draußen.</small></div>' +
       '<div class="row"><div class="lbl">Mit Geheimnissen<small>Schlüssel, Passwörter, Push und Anmeldung, verschlüsselt mit einem eigenen Passwort</small></div><button type="button" class="switch" role="switch" data-bk-sec aria-checked="' + bk.secrets + '" aria-label="Mit Geheimnissen"></button></div>' +
       (bk.secrets ? pwField("bkPw", "Passwort für die Datei (mindestens 10 Zeichen)", "new-password") : "") +
       '<div class="btnrow"><button type="button" class="btn primary" data-bk-export>Exportieren</button></div></div>' +
@@ -1008,6 +1068,7 @@
     paintGroup("ttsGroup", ttsSetHTML, f("ttsGroup"));
     paintGroup("tgGroup", tgSetHTML, f("tgGroup"));
     paintGroup("storeGroup", storeSetHTML, f("storeGroup"));
+    paintGroup("mcpGroup", mcpSetHTML, f("mcpGroup"));
     paintGroup("diskGroup", diskSetHTML, f("diskGroup"));
     paintGroup("statusGroup", statusSetHTML, f("statusGroup"));
     paintGroup("featGroup", featSetHTML, f("featGroup"));
@@ -1020,6 +1081,7 @@
     API.get("/api/settings/tts").then(v => { integ.tts = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/telegram").then(v => { integ.tg = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/storage").then(v => { integ.store = v; paintInteg(); }).catch(e => toast(e.message));
+    API.get("/api/settings/mcp").then(v => { integ.mcp = v; paintInteg(); }).catch(() => {});
     loadDisk();
     API.get("/api/settings/status-prompt").then(v => { integ.status = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/features").then(v => { integ.feat = v; paintInteg(); if (bBusy(v.browserJob)) browserPoll(); }).catch(e => toast(e.message));
@@ -1103,6 +1165,24 @@
       return true;
     }
     if (t.hasAttribute("data-caches-clean")) { cleanCaches(); return true; }
+    if (t.dataset.mcpMode !== undefined) { mcpSave({ mode: t.dataset.mcpMode }); return true; }
+    if (t.dataset.mcpMax !== undefined) { mcpSave({ maxAgents: Number(t.dataset.mcpMax) }); return true; }
+    if (t.hasAttribute("data-mcp-save")) {
+      const body = { url: val("mcpUrl") || (integ.mcp && integ.mcp.urlFrom === "app" ? integ.mcp.url : "") };
+      const aud = val("mcpAud"); if (aud) body.aud = aud;
+      mcpSave(body); return true;
+    }
+    if (t.hasAttribute("data-mcp-clear")) {
+      confirmSheet("Einträge löschen?", "Adresse und AUD-Tag aus der App werden entfernt. Was bei der Einrichtung des Servers gesetzt wurde, gilt dann wieder.", [
+        { l: "Löschen", kind: "danger", act: () => mcpSave({ url: "", aud: "" }) }, { l: "Abbrechen" }]);
+      return true;
+    }
+    if (t.hasAttribute("data-mcp-edit")) { mcpEdit = !mcpEdit; paintInteg("mcpGroup"); return true; }
+    if (t.hasAttribute("data-mcp-check")) {
+      mcpChecking = true; paintInteg("mcpGroup");
+      API.post("/api/settings/mcp/check", {}).then(c => { mcpCheck = c; }, e => toast(e.message)).finally(() => { mcpChecking = false; paintInteg("mcpGroup"); });
+      return true;
+    }
     if (t.dataset.storeDays !== undefined) { API.put("/api/settings/storage", { days: Number(t.dataset.storeDays) }).then(v => { integ.store = v; paintInteg(); toast("Gespeichert"); }, e => toast(e.message)); return true; }
     if (t.hasAttribute("data-vpreset")) { const p = VPRESET[t.dataset.vpreset]; $("#vBase").value = p[0]; $("#vModel").value = p[1]; return true; }
     if (t.hasAttribute("data-vsave")) { saveVoiceSet().catch(e => toast(e.message)); return true; }

@@ -55,7 +55,9 @@ test("Import: nur bekannte Dateien, gültiges JSON, Rechte 0600", async () => {
 test("Import prüft die Form: jobs.json muss eine Liste sein, settings.json ein Objekt", async () => {
   const mk = (files: Record<string, string>) => ({ format: "herdr-export", version: 1, created: "", files });
   await expect(readExport(mk({ "jobs.json": "{}" }))).rejects.toThrow("jobs.json");
-  await expect(readExport(mk({ "pins.json": "null" }))).rejects.toThrow("pins.json");
+  await expect(readExport(mk({ "mutes.json": "null" }))).rejects.toThrow("mutes.json");
+  // Angeheftete Agents gibt es nicht mehr: ein alter Export mit pins.json wird gelesen, die Datei bleibt draußen
+  expect((await readExport(mk({ "pins.json": "[\"s1\"]", "jobs.json": "[]" }))).files).toEqual({ "jobs.json": "[]" });
   await expect(readExport(mk({ "backlog.json": "{}" }))).rejects.toThrow("backlog.json");
   await expect(readExport(mk({ "settings.json": "[]" }))).rejects.toThrow("settings.json");
   expect((await readExport(mk({ "jobs.json": "[]", "settings.json": "{}" }))).files).toEqual({ "jobs.json": "[]", "settings.json": "{}" });

@@ -256,7 +256,7 @@
       open ? { l: "Öffnen", act: () => H.openAgent(a.id) } : null,
       busy ? { l: "Stoppen", act: () => H.stopAgent(a.id) } : null,
       H.canNewChat(a) ? { l: "Neue Anfrage (Verlauf leeren)", act: () => H.newChat(a) } : null,
-      { l: a.pinned ? "Nicht mehr anheften" : "Anheften", act: () => put("pin", { pinned: !a.pinned }, a.pinned ? "Gelöst" : "Angeheftet") },
+      dir ? { l: "Weiterer Agent im Projekt", act: () => H.openSheet(H.projName(dir)) } : null,
       { l: a.muted ? "Mitteilungen an" : "Mitteilungen aus", act: () => put("mute", { muted: !a.muted }, a.muted ? "Mitteilungen wieder an" : "Keine Mitteilungen mehr von diesem Agent") },
       H.canRename(a) ? { l: "Umbenennen", act: () => H.renameAgent(a) } : null,
       H.canRename(a) ? { l: "Namen mit KI neu setzen", act: () => H.renameAi(a) } : null,
@@ -273,10 +273,9 @@
   }
   ctxAdd({ sel: ".card[data-card]", touch: true, title: "Agent", items: el => {
     if (el.classList.contains("sleeping")) {
-      const z = H.sleepers().find(x => x.id === el.dataset.card), wake = el.querySelector("[data-wake]"), pin = el.querySelector(".pintg"), rm = el.querySelector("[data-forget]");
+      const z = H.sleepers().find(x => x.id === el.dataset.card), wake = el.querySelector("[data-wake]"), rm = el.querySelector("[data-forget]");
       return [
         wake ? { l: "Aufwecken", act: () => wake.click() } : null,
-        pin ? { l: z && z.pinned ? "Nicht mehr anheften" : "Anheften", act: () => pin.click() } : null,
         z && z.sessionId ? { l: "Sitzungs-ID kopieren", act: () => copy(z.sessionId) } : null,
         rm ? { l: "Aus der Liste entfernen", kind: "danger", act: () => rm.click() } : null,
       ];

@@ -35,3 +35,13 @@ export function loadConfig(env: Env, home: string, dev = false): Config {
   if (bad) throw new ConfigError(`HERDR_APP_EMAIL: „${bad}“ ist keine E-Mail-Adresse`);
   return { origin, auth: { kind: "cloudflare", issuer, aud, emails }, imageDir, browser };
 }
+
+// Fernsteuerung per MCP (server/mcp.ts): AUD einer eigenen Access-App mit Managed OAuth. Leer = kein /mcp.
+// Gilt nur mit Cloudflare Access; die erlaubten Adressen sind dieselben wie für die App (HERDR_APP_EMAIL).
+export function mcpAudience(env: Env): string {
+  let aud = (env.HERDR_APP_MCP_AUD || "").trim();
+  if (!aud && env.HERDR_APP_MCP_AUD_FILE) {
+    try { aud = readFileSync(env.HERDR_APP_MCP_AUD_FILE, "utf8").trim(); } catch { throw new ConfigError("HERDR_APP_MCP_AUD_FILE lässt sich nicht lesen"); }
+  }
+  return aud;
+}

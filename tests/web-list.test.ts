@@ -1,4 +1,4 @@
-// Web-Oberfläche: Agent-Liste: Zeilen, Abschnitte, Anheften, Schlafende, Verbindung. Server-Attrappe und Hilfen in helpers/web.ts
+// Web-Oberfläche: Agent-Liste: Zeilen, Abschnitte, Schlafende, Verbindung. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
 import { boot, calls, fake, FakeWS, SLEEPER, STATE, tick, useWebServer } from "./helpers/web.ts";
 
@@ -102,34 +102,6 @@ test("Jeder Agent ist eine Zeile: Projekt und Titel nebeneinander, Ordner und Br
   await w.happyDOM.abort(); w.close();
 });
 
-test("Angeheftete stehen ohne eigenen Block in der Liste und tragen die Nadel; der Filter zeigt nur sie", async () => {
-  const w = await boot();
-  const d = w.document;
-  const cards = () => [...d.querySelectorAll("#listBody .card")].map(c => c.getAttribute("data-card"));
-  // Nichts angeheftet: kein Filter
-  expect(d.querySelector('#counts [data-filter="pinned"]')).toBeNull();
-  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map(a => a.id === "w1:p2" ? { ...a, pinned: true } : a), sleeping: [{ ...SLEEPER, pinned: true }, { ...SLEEPER, sessionId: "s8" }] } });
-  await tick();
-  expect([...d.querySelectorAll("#listBody .section-h")].some(x => x.textContent!.includes("Angeheftet"))).toBe(false);
-  // Der wartende, nicht angeheftete Agent bleibt oben
-  expect(cards()).toEqual(["w1:p1", "w1:p2", "zz:s8", "zz:s9"]);
-  expect(d.querySelector('[data-card="w1:p2"] .pintg[aria-pressed="true"]')).not.toBeNull();
-  // Nicht angeheftet: die Nadel erscheint erst beim Überfahren, ihr Platz ist schon da
-  expect(d.querySelector('[data-card="w1:p2"] .pintg')!.classList.contains("hov")).toBe(false);
-  expect(d.querySelector('[data-card="w1:p1"] .pintg')!.classList.contains("hov")).toBe(true);
-  const f = () => d.querySelector('#counts [data-filter="pinned"]') as any;
-  expect(f().textContent).toBe("2");
-  expect(d.querySelector("#counts button")).toBe(f());
-  f().click();
-  await tick();
-  expect(f().getAttribute("aria-pressed")).toBe("true");
-  expect(cards()).toEqual(["w1:p2", "zz:s9"]);
-  f().click();
-  await tick();
-  expect(cards().length).toBe(4);
-  await w.happyDOM.abort(); w.close();
-});
-
 test("Arbeitende tauschen die Plätze nicht, wenn nur ihre letzte Ausgabe wechselt: es zählt der Beginn der Arbeit", async () => {
   const w = await boot();
   const d = w.document;
@@ -146,18 +118,21 @@ test("Arbeitende tauschen die Plätze nicht, wenn nur ihre letzte Ausgabe wechse
   await w.happyDOM.abort(); w.close();
 });
 
-test("Agent-Menü: Anheften schickt pinned true an den Server", async () => {
+test("Angeheftete Agents gibt es nicht mehr: keine Nadel, kein Filter, kein Eintrag im Agent-Menü", async () => {
   const w = await boot();
   const d = w.document;
+  // Auch wenn ein älterer Server das Feld noch mitschickt
+  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map((a: any) => a.id === "w1:p2" ? { ...a, pinned: true } : a), sleeping: [{ ...SLEEPER, pinned: true }] } });
+  await tick();
+  expect(d.querySelector("#listBody [data-pin-agent], #listBody [data-pin-session], #listBody .pintg")).toBeNull();
+  expect(d.querySelector('#counts [data-filter="pinned"]')).toBeNull();
+  expect([...d.querySelectorAll("#counts [data-filter]")].map(x => x.getAttribute("data-filter"))).toEqual(["blocked", "working", "done", "idle"]);
   (d.querySelector('[data-agent="w1:p2"]') as any).click();
-  await new Promise(r => setTimeout(r, 100));
+  await tick(100);
   (d.querySelector("[data-agent-menu]") as any).click();
-  const b = [...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Anheften") as any;
-  expect(b).not.toBeUndefined();
-  calls.length = 0;
-  b.click();
-  await new Promise(r => setTimeout(r, 50));
-  expect(calls.find(c => c.p === "/api/agents/w1:p2/pin")).toEqual({ m: "PUT", p: "/api/agents/w1:p2/pin", body: { pinned: true } });
+  const menu = [...d.querySelectorAll("#sheetHost [data-act]")].map(x => x.textContent);
+  expect(menu.length).toBeGreaterThan(3);
+  for (const l of ["Anheften", "Lösen", "Nicht mehr anheften"]) expect(menu).not.toContain(l);
   await w.happyDOM.abort(); w.close();
 });
 
@@ -239,54 +214,6 @@ test("Schlafende Agents stehen ausgegraut in der normalen Liste, nach letzter Na
   await new Promise(r => setTimeout(r, 100));
   expect(calls.find(c => c.p === "/api/sleeping/s9/wake")?.m).toBe("POST");
   expect(d.querySelector("#app")!.getAttribute("data-mview")).toBe("main");
-  await w.happyDOM.abort(); w.close();
-});
-
-test("Nadel auf der Karte heftet an und ab, ohne den Chat zu öffnen; bei Schlafenden über die Sitzung", async () => {
-  const w = await boot();
-  const d = w.document;
-  FakeWS.last!.push({ type: "state", data: { ...STATE, sleeping: [SLEEPER] } });
-  await new Promise(r => setTimeout(r, 20));
-  calls.length = 0;
-  (d.querySelector('[data-pin-agent="w1:p2"] svg') as any).dispatchEvent(new w.MouseEvent("click", { bubbles: true }));
-  // Sofort umgeschaltet (der Testserver liefert danach wieder den alten Zustand)
-  expect(d.querySelector('[data-pin-agent="w1:p2"]')!.getAttribute("aria-pressed")).toBe("true");
-  expect(d.querySelector('#counts [data-filter="pinned"]')!.textContent).toBe("1");
-  await new Promise(r => setTimeout(r, 50));
-  expect(calls.find(c => c.p === "/api/agents/w1:p2/pin")).toEqual({ m: "PUT", p: "/api/agents/w1:p2/pin", body: { pinned: true } });
-  expect(w.location.hash).not.toBe("#agent-w1-p2");   // Chat nicht geöffnet
-  FakeWS.last!.push({ type: "state", data: { ...STATE, sleeping: [SLEEPER] } });
-  await new Promise(r => setTimeout(r, 20));
-  calls.length = 0;
-  (d.querySelector('[data-pin-session="s9"]') as any).click();
-  await new Promise(r => setTimeout(r, 50));
-  expect(calls.find(c => c.p === "/api/sessions/s9/pin")?.body).toEqual({ pinned: true });
-  expect(calls.some(c => c.p.endsWith("/wake"))).toBe(false);
-  await w.happyDOM.abort(); w.close();
-});
-
-test("Nadel: Lösen zeigt Rückgängig, Rückgängig heftet wieder an; Anheften zeigt nichts", async () => {
-  const w = await boot();
-  const d = w.document;
-  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map((a: any) => a.id === "w1:p2" ? { ...a, pinned: true } : a) } });
-  await new Promise(r => setTimeout(r, 20));
-  calls.length = 0;
-  (d.querySelector('[data-pin-agent="w1:p2"]') as any).click();
-  await new Promise(r => setTimeout(r, 50));
-  expect(calls.find(c => c.p === "/api/agents/w1:p2/pin")?.body).toEqual({ pinned: false });
-  expect((d.getElementById("undo") as any).hidden).toBe(false);
-  expect(d.getElementById("undoText")!.textContent).toContain("nicht mehr angeheftet");
-  calls.length = 0;
-  (d.getElementById("undoBtn") as any).click();
-  await new Promise(r => setTimeout(r, 50));
-  expect(calls.find(c => c.p === "/api/agents/w1:p2/pin")?.body).toEqual({ pinned: true });
-  expect((d.getElementById("undo") as any).hidden).toBe(true);
-  // Anheften braucht kein Rückgängig
-  FakeWS.last!.push({ type: "state", data: STATE });
-  await new Promise(r => setTimeout(r, 20));
-  (d.querySelector('[data-pin-agent="w1:p1"]') as any).click();
-  await new Promise(r => setTimeout(r, 20));
-  expect((d.getElementById("undo") as any).hidden).toBe(true);
   await w.happyDOM.abort(); w.close();
 });
 
@@ -419,19 +346,18 @@ test("Neu verbunden: offener Chat und Zeitleiste werden nachgeladen", async () =
   await w.happyDOM.abort(); w.close();
 });
 
-test("Listenkarten: keine Knöpfe im Knopf, Nadel und Freigabe sind echte Knöpfe, Fokus bleibt beim Neuzeichnen", async () => {
+test("Listenkarten: keine Knöpfe im Knopf, Freigabe ist ein echter Knopf, Fokus bleibt beim Neuzeichnen", async () => {
   const w = await boot();
   const d = w.document;
   expect(d.querySelectorAll("#listBody button button, #listBody button [role=button]").length).toBe(0);
-  expect(d.querySelector("#listBody [data-pin-agent]")!.tagName).toBe("BUTTON");
   expect(d.querySelector("#listBody [data-approve]")!.tagName).toBe("BUTTON");
-  const pin = d.querySelector('#listBody [data-pin-agent="w1:p2"]') as any;
-  pin.focus();
+  const btn = d.querySelector('#listBody [data-card="w1:p1"] [data-approve]') as any;
+  btn.focus();
   FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map(a => ({ ...a, lastActive: Date.now() })) } });
   await tick(30);
-  expect((d.activeElement as any).getAttribute("data-pin-agent")).toBe("w1:p2");
+  expect((d.activeElement as any).hasAttribute("data-approve")).toBe(true);
   // Die Karte hat sich nicht geändert: sie wird nicht neu gebaut, der Knopf bleibt dasselbe Element
-  expect(d.activeElement === pin).toBe(true);
+  expect(d.activeElement === btn).toBe(true);
   await w.happyDOM.abort(); w.close();
 });
 

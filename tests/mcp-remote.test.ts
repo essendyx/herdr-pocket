@@ -1,0 +1,361 @@
+// Fernsteuerung per MCP (server/mcp.ts): Werkzeuge je Stufe, Agent-Suche, Schutz beim Beantworten, HTTP-Teil
+import { test, expect } from "bun:test";
+import { handleMcp, mcpHttp, findAgent, toolsFor, type McpDeps, type McpMode, type McpAgent, type McpDialog } from "../server/mcp.ts";
+import { mcpAudience, ConfigError } from "../server/config.ts";
+import { mkdtempSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+
+const OPTIONS = [
+  { kind: "claude", name: "Claude", model: "opus", mode: "auto", title: true,
+    models: [{ id: "opus", name: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"], effort: "high" }, { id: "sonnet", name: "Sonnet 5.5", efforts: ["low", "medium", "high"], effort: "high" }, { id: "haiku", name: "Haiku 5.5", efforts: [], effort: null }],
+    modes: [{ id: "default", desc: "asks" }, { id: "acceptEdits", desc: "edits" }, { id: "plan", desc: "plans" }, { id: "auto", desc: "auto" }] },
+  { kind: "codex", name: "Codex", model: "gpt-6.2-sol", mode: null, title: true, modes: [], models: [{ id: "gpt-6.2-sol", name: "GPT-6.2-Sol", efforts: ["low", "medium", "high"], effort: "medium" }] },
+  { kind: "agy", name: "Antigravity", model: "gemini-4", mode: null, title: false, modes: [], models: [{ id: "gemini-4", name: "Gemini 4", efforts: ["low", "high"], effort: "high" }] },
+];
+function fakeDeps(mode: McpMode = "full") {
+  const agents: McpAgent[] = [
+    { id: "w1:p1", project: "shop", kind: "claude", status: "blocked", title: "Checkout", waiting: true },
+    { id: "w1:p2", project: "blog", kind: "codex", status: "working", title: "", waiting: false },
+    { id: "w2:p1", project: "api", kind: "claude", status: "done", title: "Auth", waiting: false },
+    { id: "w2:p2", project: "api", kind: "opencode", status: "idle", title: "Docs", waiting: false },
+  ];
+  const dialogs: Record<string, McpDialog> = { "w1:p1": { question: "Bash command\nrm -rf dist", options: [{ n: 1, label: "Yes" }, { n: 2, label: "No" }], hash: "h1" } };
+  const calls: any[] = [];
+  const d: McpDeps = {
+    mode: () => mode,
+    agents: () => agents,
+    chat: async (id, limit) => [{ role: "user" as const, text: "Hallo " + id }, { role: "assistant" as const, text: "x".repeat(3000) }].slice(-limit),
+    dialog: async id => dialogs[id] || null,
+    send: async (id, text) => { calls.push(["send", id, text]); return id === "w1:p2" ? "queued" : "sent"; },
+    answer: async (id, option, hash) => { calls.push(["answer", id, option, hash]); },
+    log: (what, a, detail) => calls.push(["log", what, a.id, detail]),
+    projects: () => [{ name: "api", path: "~/src/api", agents: 2, git: true }, { name: "blog", path: "~/src/blog", agents: 1 }, { name: "leer", path: "~/src/leer", agents: 0 }, { name: "shop", path: "~/src/shop", agents: 1, git: true }],
+    kinds: () => ["claude", "codex", "agy"],
+    maxAgents: () => 20,
+    options: () => OPTIONS,
+    start: async o => { calls.push(["start", o]); return { id: "w9:p1", model: o.model || "opus", effort: o.effort || "high", mode: o.mode || "auto" }; },
+    createProject: async o => { calls.push(["project", o]); return { name: o.name, path: "~/src/" + o.name, agents: 0, git: o.git || !!o.clone }; },
+  };
+  return { d, calls, dialogs };
+}
+const call = (d: McpDeps, name: string, args: any = {}) => handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
+const text = (r: any) => r.result.content[0].text as string;
+
+test("initialize, Benachrichtigung, unbekannte Methode", async () => {
+  const { d } = fakeDeps();
+  const i = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }, "Alfred");
+  expect(i.result.protocolVersion).toBe("2025-06-18");
+  expect(i.result.serverInfo.title).toBe("Alfred");
+  expect(i.result.capabilities.tools).toBeTruthy();
+  const old = await handleMcp(d, { jsonrpc: "2.0", id: 2, method: "initialize", params: { protocolVersion: "1999-01-01" } });
+  expect(old.result.protocolVersion).toBe("2025-06-18");
+  expect(await handleMcp(d, { jsonrpc: "2.0", method: "notifications/initialized" })).toBeNull();
+  expect((await handleMcp(d, { jsonrpc: "2.0", id: 3, method: "server/discover" })).error.code).toBe(-32601);
+});
+
+test("Werkzeuge je Stufe: aus keine, lesen ohne Schreibwerkzeuge, voll alle", async () => {
+  expect(toolsFor("off")).toEqual([]);
+  expect(toolsFor("read").map(t => t.name)).toEqual(["list_agents", "read_chat", "list_projects", "agent_options", "pending_questions"]);
+  expect(toolsFor("full").map(t => t.name)).toEqual(["list_agents", "read_chat", "list_projects", "agent_options", "pending_questions", "send_message", "answer_question", "start_agent", "create_project"]);
+  const { d, calls } = fakeDeps("read");
+  const l = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/list" });
+  expect(l.result.tools.map((t: any) => t.name)).not.toContain("send_message");
+  // Auch ein direkter Aufruf an der Liste vorbei geht nicht durch
+  const r = await call(d, "send_message", { agent: "shop", text: "los" });
+  expect(r.result.isError).toBe(true);
+  expect(calls).toEqual([]);
+  const off = await call(fakeDeps("off").d, "list_agents");
+  expect(off.result.isError).toBe(true);
+  expect(text(off)).toContain("switched off");
+});
+
+test("Agent per ID oder eindeutigem Projektnamen, mehrdeutig mit Hinweis", () => {
+  const { d } = fakeDeps();
+  const list = d.agents();
+  expect(findAgent(list, "w1:p2").project).toBe("blog");
+  expect(findAgent(list, "SHOP").id).toBe("w1:p1");
+  expect(() => findAgent(list, "api")).toThrow(/Several agents.*w2:p1.*w2:p2/);
+  expect(() => findAgent(list, "nix")).toThrow(/No agent/);
+  expect(() => findAgent(list, "")).toThrow(/missing/);
+});
+
+test("list_agents, read_chat (gekürzt), pending_questions mit Hash", async () => {
+  const { d } = fakeDeps();
+  const l = JSON.parse(text(await call(d, "list_agents")));
+  expect(l).toHaveLength(4);
+  expect(l[0]).toMatchObject({ id: "w1:p1", project: "shop", waiting_for_user: true });
+  const c = JSON.parse(text(await call(d, "read_chat", { agent: "blog", limit: 99 })));
+  expect(c.messages).toHaveLength(2);
+  expect(c.messages[1].text.length).toBeLessThan(1600);
+  const p = JSON.parse(text(await call(d, "pending_questions")));
+  expect(p).toEqual([{ agent: "w1:p1", project: "shop", kind: "claude", question: "Bash command\nrm -rf dist", options: [{ n: 1, label: "Yes" }, { n: 2, label: "No" }], hash: "h1" }]);
+});
+
+test("send_message: gesendet oder in der Warteschlange, protokolliert", async () => {
+  const { d, calls } = fakeDeps();
+  expect(text(await call(d, "send_message", { agent: "shop", text: " Bitte testen " }))).toBe("Sent to shop.");
+  expect(text(await call(d, "send_message", { agent: "w1:p2", text: "Und dann" }))).toContain("queued");
+  expect(calls).toEqual([["send", "w1:p1", "Bitte testen"], ["log", "send", "w1:p1", "Bitte testen"], ["send", "w1:p2", "Und dann"], ["log", "send", "w1:p2", "Und dann"]]);
+  expect((await call(d, "send_message", { agent: "shop", text: "  " })).result.isError).toBe(true);
+  expect((await call(d, "send_message", { agent: "shop", text: "x".repeat(8001) })).result.isError).toBe(true);
+});
+
+test("answer_question: nur mit passendem Hash und gültiger Option, sonst nichts", async () => {
+  const { d, calls, dialogs } = fakeDeps();
+  const bad = await call(d, "answer_question", { agent: "shop", option: 1, hash: "alt" });
+  expect(bad.result.isError).toBe(true);
+  expect(text(bad)).toContain("changed");
+  expect((await call(d, "answer_question", { agent: "shop", option: 3, hash: "h1" })).result.isError).toBe(true);
+  expect((await call(d, "answer_question", { agent: "blog", option: 1, hash: "h1" })).result.isError).toBe(true);
+  expect(calls).toEqual([]);
+  expect(text(await call(d, "answer_question", { agent: "shop", option: 2, hash: "h1" }))).toBe("Answered shop: No.");
+  expect(calls).toEqual([["answer", "w1:p1", 2, "h1"], ["log", "answer", "w1:p1", "No"]]);
+  // Mehrfachauswahl und Texteingabe nur in der App
+  dialogs["w1:p1"] = { ...dialogs["w1:p1"], unsupported: "Multiple choice question, please answer it in the app" };
+  const multi = await call(d, "answer_question", { agent: "shop", option: 1, hash: "h1" });
+  expect(text(multi)).toContain("in the app");
+});
+
+test("Fehler der App (ActionError) kommen als Text zurück, interne Fehler nicht im Detail", async () => {
+  const { d } = fakeDeps();
+  d.send = async () => { throw Object.assign(new Error("Too many write actions"), { status: 429 }); };
+  expect(text(await call(d, "send_message", { agent: "shop", text: "x" }))).toBe("Too many write actions");
+  d.send = async () => { throw new Error("geheimer Pfad /home/x"); };
+  const orig = console.error; console.error = () => {};
+  try { expect(text(await call(d, "send_message", { agent: "shop", text: "x" }))).toBe("Internal error"); } finally { console.error = orig; }
+});
+
+test("HTTP: POST einzeln und als Stapel, Benachrichtigung 202, GET 405, Unsinn 400, zu groß 413", async () => {
+  const { d } = fakeDeps();
+  const post = (b: string) => mcpHttp(d, new Request("http://x/mcp", { method: "POST", body: b, headers: { "content-type": "application/json" } }));
+  const one = await post(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "ping" }));
+  expect(one.status).toBe(200);
+  expect(await one.json()).toEqual({ jsonrpc: "2.0", id: 7, result: {} });
+  const batch = await post(JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "ping" }, { jsonrpc: "2.0", method: "notifications/initialized" }]));
+  expect(await batch.json()).toEqual([{ jsonrpc: "2.0", id: 1, result: {} }]);
+  expect((await post(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }))).status).toBe(202);
+  expect((await post("{kaputt")).status).toBe(400);
+  expect((await post("x".repeat(70_000))).status).toBe(413);
+  expect((await mcpHttp(d, new Request("http://x/mcp"))).status).toBe(405);
+  expect((await mcpHttp(d, new Request("http://x/mcp", { method: "DELETE" }))).status).toBe(204);
+});
+
+test("mcpAudience: aus der Umgebung oder Datei, leer ohne Einrichtung", () => {
+  expect(mcpAudience({})).toBe("");
+  expect(mcpAudience({ HERDR_APP_MCP_AUD: " abc " })).toBe("abc");
+  const dir = mkdtempSync(join(tmpdir(), "mcpaud-"));
+  writeFileSync(join(dir, "aud"), "def\n");
+  expect(mcpAudience({ HERDR_APP_MCP_AUD_FILE: join(dir, "aud") })).toBe("def");
+  expect(() => mcpAudience({ HERDR_APP_MCP_AUD_FILE: join(dir, "fehlt") })).toThrow(ConfigError);
+});
+
+test("normMcpUrl: https, /mcp ergänzt, anderer Pfad oder http abgelehnt", async () => {
+  const { normMcpUrl, McpConfigError } = await import("../server/mcp.ts");
+  expect(normMcpUrl("")).toBe("");
+  expect(normMcpUrl("mcp.example.com")).toBe("https://mcp.example.com/mcp");
+  expect(normMcpUrl("https://mcp.example.com/")).toBe("https://mcp.example.com/mcp");
+  expect(normMcpUrl(" https://mcp.example.com/mcp ")).toBe("https://mcp.example.com/mcp");
+  expect(() => normMcpUrl("http://mcp.example.com")).toThrow(McpConfigError);
+  expect(() => normMcpUrl("https://mcp.example.com/api")).toThrow(/mcp/);
+  expect(() => normMcpUrl("https://u:p@mcp.example.com")).toThrow(McpConfigError);
+  expect(() => normMcpUrl("https://mcp.example.com/mcp?x=1")).toThrow(McpConfigError);
+});
+
+test("validAud: genau 64 Hex-Zeichen", async () => {
+  const { validAud } = await import("../server/mcp.ts");
+  expect(validAud("a".repeat(64))).toBe(true);
+  expect(validAud("A".repeat(64))).toBe(false);
+  expect(validAud("a".repeat(63))).toBe(false);
+});
+
+test("checkMcpSetup: alles bereit, Managed OAuth aus, falsches Team, ohne Registrierung, nicht erreichbar", async () => {
+  const { checkMcpSetup } = await import("../server/mcp.ts");
+  const TEAM = "https://team.cloudflareaccess.com";
+  const fake = (o: { status?: number; www?: string; servers?: string[]; reg?: boolean; down?: boolean }) => (async (u: any, init?: any) => {
+    if (o.down) throw new Error("getaddrinfo ENOTFOUND");
+    const url = String(u);
+    if (init?.method === "POST") return new Response("", { status: o.status ?? 401, headers: o.www === "" ? {} : { "www-authenticate": o.www ?? 'Bearer realm="OAuth", resource_metadata="https://mcp.example.com/.well-known/cloudflare-access-protected-resource/mcp"' } });
+    if (url.includes("protected-resource")) return Response.json({ resource: "https://mcp.example.com", authorization_servers: o.servers ?? [TEAM] });
+    if (url.endsWith("/.well-known/oauth-authorization-server")) return Response.json(o.reg === false ? { issuer: TEAM } : { issuer: TEAM, registration_endpoint: TEAM + "/cdn-cgi/access/oauth/registration" });
+    return new Response("", { status: 404 });
+  }) as unknown as typeof fetch;
+  const url = "https://mcp.example.com/mcp";
+  expect(await checkMcpSetup(url, TEAM, fake({}))).toEqual({ reach: true, oauth: true, issuer: true, registration: true, detail: "" });
+  const redirect = await checkMcpSetup(url, TEAM, fake({ status: 302, www: "" }));
+  expect(redirect).toMatchObject({ reach: true, oauth: false });
+  expect(redirect.detail).toContain("Managed OAuth");
+  expect(await checkMcpSetup(url, TEAM, fake({ status: 404, www: "" }))).toMatchObject({ reach: true, oauth: false });
+  expect(await checkMcpSetup(url, TEAM, fake({ servers: ["https://anderes.cloudflareaccess.com"] }))).toMatchObject({ oauth: true, issuer: false, registration: false });
+  const noReg = await checkMcpSetup(url, TEAM, fake({ reg: false }));
+  expect(noReg).toMatchObject({ issuer: true, registration: false });
+  expect(noReg.detail).toContain("Dynamic Client Registration");
+  const down = await checkMcpSetup(url, TEAM, fake({ down: true }));
+  expect(down.reach).toBe(false);
+  expect(down.detail).toContain("Nicht erreichbar");
+});
+
+test("list_projects: alle Projekte samt leeren, mit Pfad und Zahl laufender Agents, schon ab Nur lesen", async () => {
+  const { d } = fakeDeps("read");
+  const r = await call(d, "list_projects");
+  expect(r.result.isError).toBeUndefined();
+  const ps = JSON.parse(text(r));
+  expect(ps).toContainEqual({ name: "leer", path: "~/src/leer", running_agents: 0 });
+  expect(ps).toContainEqual({ name: "api", path: "~/src/api", running_agents: 2 });
+  const none = fakeDeps("read"); none.d.projects = () => [];
+  expect(text(await call(none.d, "list_projects"))).toContain("No projects");
+});
+
+test("start_agent: nur bei Lesen und steuern, Projekt und Art geprüft, Obergrenze, ID zurück", async () => {
+  const ro = fakeDeps("read");
+  expect((await call(ro.d, "start_agent", { project: "leer" })).result.isError).toBe(true);
+  expect(ro.calls).toEqual([]);
+  const { d, calls } = fakeDeps();
+  const unknown = await call(d, "start_agent", { project: "gibtsnicht" });
+  expect(unknown.result.isError).toBe(true);
+  expect(text(unknown)).toContain("Unknown project gibtsnicht");
+  expect(text(unknown)).toContain("api, blog, leer, shop");
+  expect(text(await call(d, "start_agent", {}))).toContain("project is missing");
+  const kind = await call(d, "start_agent", { project: "leer", kind: "gemini" });
+  expect(text(kind)).toBe("Unknown kind gemini. Kinds set up on this server: claude, codex, antigravity");
+  const notSet = await call(d, "start_agent", { project: "leer", kind: "opencode" });
+  expect(text(notSet)).toContain("opencode is not set up");
+  expect(text(notSet)).toContain("claude, codex, antigravity");
+  expect(calls).toEqual([]);
+  // Obergrenze: so viele laufen schon, wie erlaubt sind
+  const full = fakeDeps(); full.d.maxAgents = () => 4;
+  const lim = await call(full.d, "start_agent", { project: "leer" });
+  expect(lim.result.isError).toBe(true);
+  expect(text(lim)).toContain("Limit reached: 4 agents are running, at most 4");
+  expect(full.calls).toEqual([]);
+  // Erfolg: Standard claude, Projektname ohne Groß/klein, antigravity heißt intern agy
+  const ok = JSON.parse(text(await call(d, "start_agent", { project: "LEER", prompt: "  Lies die README  ", title: "Doku" })));
+  expect(ok).toMatchObject({ agent: "w9:p1", project: "leer", kind: "claude", first_message: "sent", model: "opus", mode: "auto" });
+  expect(calls[0]).toEqual(["start", { project: "leer", kind: "claude", prompt: "Lies die README", title: "Doku" }]);
+  expect(calls[1]).toEqual(["log", "start", "w9:p1", "claude opus: Lies die README"]);
+  await call(d, "start_agent", { project: "blog", kind: "antigravity" });
+  expect(calls[2]).toEqual(["start", { project: "blog", kind: "agy", prompt: undefined }]);
+  expect(text(await call(d, "start_agent", { project: "leer", prompt: "x".repeat(8001) }))).toContain("too long");
+});
+
+test("start_agent, dann send_message mit der neuen ID, read_chat zeigt beide Nachrichten", async () => {
+  const { d } = fakeDeps();
+  const list = [...d.agents()];
+  const chats: Record<string, { role: "user" | "assistant"; text: string }[]> = {};
+  d.agents = () => list;
+  d.start = async o => {
+    const id = "w9:p" + (list.length + 1);
+    list.push({ id, project: o.project, kind: o.kind, status: o.prompt ? "working" : "idle", title: o.title || "", waiting: false });
+    chats[id] = o.prompt ? [{ role: "user", text: o.prompt }] : [];
+    return { id };
+  };
+  d.send = async (id, t) => { (chats[id] ||= []).push({ role: "user", text: t }); return "sent"; };
+  d.chat = async (id, limit) => (chats[id] || []).slice(-limit);
+  const started = JSON.parse(text(await call(d, "start_agent", { project: "leer", prompt: "Erste Aufgabe" })));
+  const id = started.agent;
+  expect(JSON.parse(text(await call(d, "list_agents"))).some((a: any) => a.id === id)).toBe(true);
+  const sent = await call(d, "send_message", { agent: id, text: "Zweite Aufgabe" });
+  expect(sent.result.isError).toBeUndefined();
+  expect(text(sent)).toBe("Sent to leer.");
+  const chat = JSON.parse(text(await call(d, "read_chat", { agent: id })));
+  expect(chat.messages.map((m: any) => m.text)).toEqual(["Erste Aufgabe", "Zweite Aufgabe"]);
+});
+
+test("main.ts: Projekte aus derselben Quelle wie Neuer Agent, Start wie in der App, wartet auf den neuen Agent", async () => {
+  const src = await Bun.file(new URL("../server/main.ts", import.meta.url)).text();
+  expect(src).toContain('if (req.method === "GET" && p === "/api/projects") return json(listProjects());');
+  const deps = src.slice(src.indexOf("const mcpDeps: McpDeps"), src.indexOf("// Aufgaben-Backlog"));
+  expect(deps).toContain("const l = listProjects();");
+  expect(deps).toContain("if (!listProjects().projects.includes(o.project))");
+  expect(deps).toContain("mcpWrite();");
+  // Derselbe Weg wie POST /api/agents, mit Warten auf die Bereitschaft
+  expect(src).toContain('if (req.method === "POST" && p === "/api/agents") return json(await startNewAgent(await body()));');
+  expect(deps).toContain("r = await startNewAgent({ agent: o.kind, project: o.project, mode, model: o.model, effort: o.effort, prompt: o.prompt, name: o.title, worktree: o.branch }, true)");
+  expect(deps).toContain('const mode = o.mode || (o.kind === "claude" ? "auto" : undefined);');
+  expect(deps).toContain("poller.snapshot.agents.some(a => a.id === r.pane)");
+  expect(deps).toContain("newProject(PROJECTS_ROOT, o.name, { git: o.git, clone: o.clone }, gitRun)");
+  expect(deps).toContain("kinds: () => FEATURES.kinds");
+  // Obergrenze nur aus der festen Auswahl
+  expect(src).toContain("MCP_MAX_AGENTS.includes(Number(b.maxAgents))");
+});
+
+test("agent_options: Modelle mit Effort, Modi und Vorgaben je Art, Antigravity unter seinem Namen", async () => {
+  const { d } = fakeDeps("read");
+  const all = JSON.parse(text(await call(d, "agent_options")));
+  expect(all.map((o: any) => o.kind)).toEqual(["claude", "codex", "antigravity"]);
+  const c = all[0];
+  expect(c).toMatchObject({ default_model: "opus", default_mode: "auto", title: true });
+  expect(c.models[0]).toEqual({ id: "opus", name: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"], default_effort: "high" });
+  expect(c.modes.map((m: any) => m.id)).toEqual(["default", "acceptEdits", "plan", "auto"]);
+  expect(all[2].modes).toBeUndefined();
+  expect(JSON.parse(text(await call(d, "agent_options", { kind: "antigravity" }))).length).toBe(1);
+  expect(text(await call(d, "agent_options", { kind: "gemini" }))).toBe("Unknown or not set up kind gemini. Kinds set up: claude, codex, antigravity");
+});
+
+test("start_agent: Modell, Effort, Modus, Name und Branch werden geprüft und weitergegeben", async () => {
+  const { d, calls } = fakeDeps();
+  const ok = JSON.parse(text(await call(d, "start_agent", { project: "api", model: "Sonnet", effort: "LOW", mode: "plan", title: "Review", branch: "feature/x", prompt: "Los" })));
+  expect(calls[0]).toEqual(["start", { project: "api", kind: "claude", prompt: "Los", model: "sonnet", effort: "low", mode: "plan", title: "Review", branch: "feature/x" }]);
+  expect(ok).toMatchObject({ model: "sonnet", effort: "low", mode: "plan", title: "Review" });
+  // Name statt ID: "Opus 5.5" und "opus" treffen dasselbe Modell
+  await call(d, "start_agent", { project: "leer", model: "Opus 5.5" });
+  expect(calls.at(-2)![1].model).toBe("opus");
+  // Effort ohne Modell gilt für das Standardmodell
+  await call(d, "start_agent", { project: "leer", effort: "max" });
+  expect(calls.at(-2)![1].effort).toBe("max");
+  const n = calls.length;
+  const bad = async (args: any) => { const r = await call(d, "start_agent", { project: "api", ...args }); expect(r.result.isError).toBe(true); return text(r); };
+  expect(await bad({ model: "gpt-9" })).toBe("Unknown model gpt-9 for claude. Models: opus (Opus 5.5), sonnet (Sonnet 5.5), haiku (Haiku 5.5)");
+  expect(await bad({ model: "sonnet", effort: "max" })).toBe("Effort max is not available for sonnet. Efforts: low, medium, high");
+  expect(await bad({ model: "haiku", effort: "low" })).toBe("Model haiku of claude has no effort levels");
+  expect(await bad({ mode: "yolo" })).toBe("Unknown mode yolo for claude. Modes: default, acceptEdits, plan, auto");
+  expect(await bad({ kind: "codex", mode: "plan" })).toBe("codex has no permission modes at start");
+  expect(await bad({ kind: "antigravity", title: "x" })).toBe("title works only for claude and codex, not for antigravity");
+  expect(await bad({ project: "leer", branch: "feature/x" })).toContain("leer is not a git repository");
+  expect(await bad({ branch: "../../etc" })).toContain("Invalid branch name");
+  expect(await bad({ branch: "-f" })).toContain("Invalid branch name");
+  expect(calls.length).toBe(n);
+});
+
+test("start_agent: Fehler beim Start nennt den Schritt und die ID, wenn der Agent weiterläuft", async () => {
+  const { ActionError, StartError } = await import("../server/actions.ts");
+  const { d, calls } = fakeDeps();
+  d.start = async () => { throw new StartError(502, "Erste Nachricht senden", "herdr: weg", "w9:p4", true); };
+  const r = await call(d, "start_agent", { project: "leer", prompt: "Los" });
+  expect(r.result.isError).toBe(true);
+  expect(text(r)).toBe("start_agent failed. Erste Nachricht senden: herdr: weg (der Agent läuft trotzdem, ID w9:p4)");
+  d.start = async () => { throw new ActionError(504, "x"); };
+  expect(text(await call(d, "start_agent", { project: "leer" }))).toBe("start_agent failed. x");
+  d.start = async () => { throw new Error("geheim"); };
+  expect(text(await call(d, "start_agent", { project: "leer" }))).toBe("start_agent failed. Internal error");
+  expect(calls.filter(c => c[0] === "log")).toEqual([]);
+});
+
+test("create_project: Name geprüft, keine Kollision, git init oder Klon, nur bei Lesen und steuern", async () => {
+  const ro = fakeDeps("read");
+  expect((await call(ro.d, "create_project", { name: "neu" })).result.isError).toBe(true);
+  const { d, calls } = fakeDeps();
+  const ok = JSON.parse(text(await call(d, "create_project", { name: "neu", git_init: true })));
+  expect(ok).toEqual({ project: "neu", path: "~/src/neu", git: true, note: "Use this name with start_agent." });
+  expect(calls[0]).toEqual(["project", { name: "neu", git: true, clone: undefined }]);
+  await call(d, "create_project", { name: "klon", clone_url: "https://github.com/x/y.git" });
+  expect(calls.at(-2)).toEqual(["project", { name: "klon", git: false, clone: "https://github.com/x/y.git" }]);
+  const n = calls.length;
+  for (const name of ["../x", "a/b", ".versteckt", "", "x".repeat(65), "mit leer"]) expect(text(await call(d, "create_project", { name }))).toContain("Invalid name");
+  expect(text(await call(d, "create_project", { name: "API" }))).toBe("Project api already exists. Use it with start_agent or choose another name.");
+  expect(text(await call(d, "create_project", { name: "z", git_init: true, clone_url: "https://github.com/x/y" }))).toContain("either git_init or clone_url");
+  expect(calls.length).toBe(n);
+});
+
+test("start_agent: Name oder erste Nachricht gescheitert, trotzdem die ID mit Hinweis statt Fehler", async () => {
+  const { d } = fakeDeps();
+  d.start = async () => ({ id: "w22:pC", model: "opus", mode: "auto", warnings: ["Namen setzen: herdr: agent w22:pC is not an active named agent"] });
+  const r = await call(d, "start_agent", { project: "leer", title: "Test", prompt: "Los" });
+  expect(r.result.isError).toBeUndefined();
+  const o = JSON.parse(text(r));
+  expect(o).toMatchObject({ agent: "w22:pC", title: "not set", first_message: "sent" });
+  expect(o.warnings[0]).toContain("Namen setzen");
+  expect(o.note).toContain("The agent is running");
+  d.start = async () => ({ id: "w22:pD", warnings: ["Erste Nachricht senden: herdr: weg"] });
+  expect(JSON.parse(text(await call(d, "start_agent", { project: "leer", prompt: "Los" })))).toMatchObject({ agent: "w22:pD", first_message: "failed" });
+});

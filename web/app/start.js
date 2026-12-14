@@ -13,8 +13,6 @@
   H.share({ onState, refreshState });
   // Live-Daten
   function refreshState() { API.get("/api/state").then(onState).catch(() => {}); }
-  // Anheften läuft noch beim Server: ein älterer Stand dazwischen soll den Knopf nicht kurz zurückschalten
-  const pinPending = {};
   // Zähler am App-Symbol: so viele Agents warten auf dich (nur wo der Browser das kann)
   function appBadge() {
     const n = H.S.agents.filter(a => a.status === "blocked").length;
@@ -25,10 +23,6 @@
   }
   function onState(next) {
     const prev = H.S;
-    for (const k in pinPending) {
-      const a = k[0] === "a" ? (next.agents || []).find(x => x.id === k.slice(1)) : (next.sleeping || []).find(x => x.sessionId === k.slice(1));
-      if (a) a.pinned = pinPending[k];
-    }
     H.S = next; H.loaded = true;
     pruneReviews(next);
     appBadge();
@@ -59,6 +53,8 @@
     else if (m.type === "activity") {
       H.activity.unshift(m.entry); renderSide(); if (state.tab === "activity" && state.actView !== "costs") renderMain();
       if (m.entry.s === "done" || m.entry.s === "blocked") { clearTimeout(H.briefT); H.briefT = setTimeout(loadBrief, 3000); }
+      // Fertig und lesbar: kurzer Ton (pling.js, je Gerät abschaltbar)
+      if (m.entry.s === "done" && window.HerdrPling) window.HerdrPling.onDone(byId(m.entry.pane), H.settings);
       if ((m.entry.s === "blocked" || m.entry.s === "done") && document.visibilityState === "visible" && m.entry.pane !== state.agent) {
         banner(T(m.entry.s === "blocked" ? "{projekt} wartet auf dich" : "{projekt} ist fertig", { projekt: m.entry.project }), m.entry.d, m.entry.pane);
       }
@@ -227,7 +223,7 @@
   if (isDesk()) app.dataset.mview = "main";
   markTabs(); renderAll(); pollScreen();
   // Für die anderen Teile: Konstanten
-  Object.assign(H, { aiName, aiPlan, pinPending });
+  Object.assign(H, { aiName, aiPlan });
 })();
 // iOS schiebt die Seite beim Öffnen der Tastatur nach oben und lässt sie dort stehen: immer zurück auf 0
 (() => {

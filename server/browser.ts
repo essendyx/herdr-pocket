@@ -1,5 +1,6 @@
 // Browser-Ansicht: leitet /browser/ an eine Selkies-Weboberfläche weiter (HTTP und WebSocket),
 // damit die App den Browser des Agents ohne zweite Anmeldung und ohne zweite Adresse einbetten kann.
+import { connect } from "net";
 
 export const PREFIX = "/browser";
 
@@ -27,13 +28,18 @@ export function targetUrl(upstream: string, url: URL, ws = false): string {
 // Nur weitergeben, was die Oberfläche braucht. Anmelde-Cookies und Access-Header bleiben in der App.
 const DROP_REQ = new Set(["host", "cookie", "authorization", "connection", "upgrade", "keep-alive", "proxy-connection", "te", "trailer", "transfer-encoding",
   "sec-websocket-key", "sec-websocket-version", "sec-websocket-extensions", "sec-websocket-protocol", "content-length"]);
-export function requestHeaders(h: Headers): Headers {
+// Die Herkunft prüft die App selbst, bevor sie weiterleitet. Zur Oberfläche hin nennt sie deren eigene Adresse:
+// Selkies nimmt schreibende Anfragen und WebSockets nur von erlaubten Herkünften an, die eigene gilt immer.
+// So hängt die Ansicht nicht daran, dass im Container die öffentliche Adresse der App eingetragen ist
+// (SELKIES_ALLOWED_ORIGINS), und übersteht es, wenn die App eine neue Adresse bekommt.
+export function requestHeaders(h: Headers, upstream?: string): Headers {
   const out = new Headers();
   h.forEach((v, k) => {
     const l = k.toLowerCase();
     if (DROP_REQ.has(l) || l.startsWith("cf-") || l.startsWith("x-forwarded-") || l === "x-real-ip") return;
     out.set(k, v);
   });
+  if (upstream && out.has("origin")) out.set("origin", upstream);
   return out;
 }
 
@@ -59,20 +65,55 @@ export async function proxyHttp(req: Request, url: URL, upstream: string): Promi
   const hasBody = req.method !== "GET" && req.method !== "HEAD";
   let res: Response;
   try {
-    res = await fetch(targetUrl(upstream, url), { method: req.method, headers: requestHeaders(req.headers), body: hasBody ? await req.arrayBuffer() : undefined, redirect: "manual" });
+    res = await fetch(targetUrl(upstream, url), { method: req.method, headers: requestHeaders(req.headers, upstream), body: hasBody ? await req.arrayBuffer() : undefined, redirect: "manual" });
   } catch {
     return new Response("Browser nicht erreichbar", { status: 502, headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" } });
   }
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers: responseHeaders(res.headers) });
 }
 
-// Für die Überwachung: antwortet die Oberfläche? (ohne Anmeldung abrufbar, verrät nur ja oder nein)
-export async function browserHealth(upstream: string, timeoutMs = 3000): Promise<boolean> {
+// Nimmt die Oberfläche die Live-Verbindung an? Schickt die Anfrage für einen WebSocket mit der Herkunft, die auch die
+// Brücke nennt, aber ohne Schlüssel: die Herkunft wird geprüft (abgelehnt: 403), eine Verbindung entsteht nie (sonst 400).
+// Ein echter Verbindungsaufbau würde bei Selkies als Zuschauer zählen und die laufende Ansicht stören.
+// Ergebnis: HTTP-Status der Antwort, 0 wenn keine kam.
+export const STREAM_PATH = "/api/websockets";
+export function streamProbe(upstream: string, timeoutMs = 3000, path = STREAM_PATH): Promise<number> {
+  return new Promise(resolve => {
+    let u: URL;
+    try { u = new URL(upstream); } catch { return resolve(0); }
+    if (u.protocol !== "http:") return resolve(0);
+    let buf = "", done = false;
+    const s = connect({ host: u.hostname.replace(/^\[|\]$/g, ""), port: Number(u.port) || 80 });
+    const end = (code: number) => { if (done) return; done = true; try { s.destroy(); } catch {} resolve(code); };
+    s.setTimeout(timeoutMs, () => end(0));
+    s.on("error", () => end(0));
+    s.on("close", () => end(0));
+    s.on("connect", () => s.write("GET " + path + " HTTP/1.1\r\nHost: " + u.host + "\r\nOrigin: " + upstream + "\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n\r\n"));
+    s.on("data", d => {
+      buf += d.toString("latin1");
+      const m = /^HTTP\/1\.[01] (\d{3})/.exec(buf);
+      if (m) end(Number(m[1])); else if (buf.length > 32) end(0);
+    });
+  });
+}
+
+// Für die Überwachung und den Tab Browser (ohne Anmeldung abrufbar, verrät nur den Zustand):
+//   page    die Oberfläche antwortet
+//   stream  "ok" die Live-Verbindung wird angenommen, "abgelehnt" die Oberfläche weist sie ab (Herkunft nicht erlaubt),
+//           "unbekannt" nicht prüfbar (Oberfläche aus oder eine andere als Selkies)
+// Nur "abgelehnt" macht den Zustand rot: die Seite lädt dann zwar, zeigt aber dauerhaft "WebSocket disconnected".
+export type BrowserHealth = { ok: boolean; page: boolean; stream: "ok" | "abgelehnt" | "unbekannt" };
+export async function browserHealth(upstream: string, timeoutMs = 3000): Promise<BrowserHealth> {
+  let page = false;
   try {
     const r = await fetch(upstream + "/", { signal: AbortSignal.timeout(timeoutMs), redirect: "manual" });
     await r.body?.cancel();
-    return r.ok;
-  } catch { return false; }
+    page = r.ok;
+  } catch {}
+  if (!page) return { ok: false, page, stream: "unbekannt" };
+  const code = await streamProbe(upstream, timeoutMs);
+  const stream = code === 403 ? "abgelehnt" : code === 400 || code === 101 || code === 426 ? "ok" : "unbekannt";
+  return { ok: stream !== "abgelehnt", page, stream };
 }
 
 export const isUpgrade = (req: Request) => (req.headers.get("upgrade") || "").toLowerCase() === "websocket";

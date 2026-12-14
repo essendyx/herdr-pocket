@@ -52,6 +52,9 @@ function startServer() {
       const J = (d: any) => Response.json(d);
       if (u.pathname.startsWith("/api/setup")) { const r = setupApi(req.method, u.pathname, body); if (r) return J(r); }
       if (u.pathname.startsWith("/api/settings/accounts")) { const r = accountsApi(req.method, u.pathname); if (r) return r; }
+      // Zustand der Browser-Ansicht: ohne Vorgabe in Ordnung; nach einem Neustart gilt fake.bhealthAfter
+      if (u.pathname === "/api/health/browser" && fake.bhealth) return Response.json(fake.bhealth, { status: fake.bhealth.ok ? 200 : 503 });
+      if (u.pathname === "/api/settings/browser/restart" && fake.bhealthAfter) { fake.bhealth = fake.bhealthAfter; fake.bhealthAfter = null; return J({ ok: true }); }
       if (u.pathname === "/api/browser/power") { const r = browserApi(req.method, body); if (r) return J(r); }
       if (u.pathname.endsWith("/prompt") && body && (body.afterReset || body.at)) { calls.push({ m: req.method, p: decodeURIComponent(u.pathname), body }); return J({ queued: true, at: body.at || Date.now() + 3600_000 }); }
       if (u.pathname.endsWith("/prompt") && body && body.runline) fake.runsentMock[body.text] = Date.now();
@@ -158,6 +161,8 @@ function startServer() {
       if (u.pathname === "/api/settings/telegram/test") return J({ ok: true });
       if (u.pathname === "/api/settings/caches") return J({ disk: { free: 4_000_000_000, total: 123_000_000_000 }, busy: false, caches: [{ id: "npm", label: "npm", path: "~/.npm/_cacache", bytes: 5_500_000_000 }, { id: "uv", label: "uv", path: "~/.cache/uv", bytes: 2_500_000_000 }] });
       if (u.pathname === "/api/settings/caches/clean") return J({ freed: 8_000_000_000, cleaned: ["npm", "uv"], failed: [], disk: { free: 12_000_000_000, total: 123_000_000_000 }, busy: false, caches: [{ id: "npm", label: "npm", path: "~/.npm/_cacache", bytes: 0 }, { id: "uv", label: "uv", path: "~/.cache/uv", bytes: 0 }] });
+      if (u.pathname === "/api/settings/mcp" && fake.MCP) { if (req.method === "PUT") fake.MCP = { ...fake.MCP, ...body, configured: !!(body.aud || fake.MCP.configured), audHint: body.aud ? "…" + body.aud.slice(-6) : fake.MCP.audHint, audFrom: body.aud ? "app" : fake.MCP.audFrom, urlFrom: body.url ? "app" : fake.MCP.urlFrom }; return J(fake.MCP); }
+      if (u.pathname === "/api/settings/mcp/check") return J({ reach: true, oauth: true, issuer: true, registration: false, detail: "Die Selbstregistrierung (Dynamic Client Registration) ist an der Access-App aus" });
       if (u.pathname === "/api/settings/storage") return J({ days: body && body.days !== undefined ? body.days : 30, uploads: { count: 3, bytes: 4_500_000 }, images: { count: 12, bytes: 21_000_000 } });
       if (u.pathname === "/api/optimize") return J({ prompt: "Klarer: " + body.prompt });
       if (u.pathname === "/api/jobs/optimize") return J({ prompt: "Besser: " + body.prompt });

@@ -511,3 +511,75 @@ test("Einstellungen: Schlüssel- und Passwortfelder mit autocomplete=new-passwor
   for (const i of pw) expect(i.id + "=" + i.getAttribute("autocomplete")).toBe(i.id + "=new-password");
   await w.happyDOM.abort(); w.close();
 }, 15_000);
+
+test("Fernsteuerung (MCP): Anleitung mit Rückruf-Adressen, Speichern, Prüfen, Stufe erst nach der Einrichtung", async () => {
+  fake.MCP = { available: true, configured: false, mode: "read", url: "", urlFrom: "", audHint: "", audFrom: "", team: "https://team.cloudflareaccess.com", callbacks: ["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"], target: "127.0.0.1:7683", suggest: "https://mcp-herdr.example.com/mcp" };
+  try {
+    const w = await openSettings();
+    const d = w.document;
+    const g = () => d.getElementById("mcpGroup")!;
+    for (let i = 0; i < 50 && !g().textContent!.includes("Redirect"); i++) await tick(20);
+    expect(g().querySelector('[data-copy="https://claude.ai/api/mcp/auth_callback"]')).not.toBeNull();
+    expect(g().textContent).toContain("127.0.0.1:7683");
+    expect(g().querySelector("[data-mcp-mode]")).toBeNull();
+    (d.getElementById("mcpUrl") as any).value = "https://mcp.example.com/mcp";
+    (d.getElementById("mcpAud") as any).value = "a".repeat(64);
+    (g().querySelector("[data-mcp-save]") as any).click();
+    await tick(60);
+    expect(calls.find(c => c.m === "PUT" && c.p === "/api/settings/mcp")!.body).toEqual({ url: "https://mcp.example.com/mcp", aud: "a".repeat(64) });
+    expect(g().querySelectorAll("[data-mcp-mode]").length).toBe(3);
+    (g().querySelector("[data-mcp-check]") as any).click();
+    await tick(80);
+    expect(g().querySelector(".mcpcheck")!.textContent).toContain("✗");
+    expect(g().textContent).toContain("Dynamic Client Registration");
+    (g().querySelector('[data-mcp-mode="full"]') as any).click();
+    await tick(40);
+    expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ mode: "full" });
+    // Werkzeugliste je Stufe, Obergrenze nur bei Lesen und steuern
+    expect(g().querySelectorAll(".mcptools li").length).toBe(9);
+    expect(g().querySelector(".mcptools li.on code")).not.toBeNull();
+    expect([...g().querySelectorAll(".mcptools li.on code")].map((x: any) => x.textContent)).toContain("start_agent");
+    (g().querySelector('[data-mcp-max="30"]') as any).click();
+    await tick(40);
+    expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ maxAgents: 30 });
+    expect(g().querySelector('[data-mcp-max="30"]')!.getAttribute("aria-pressed")).toBe("true");
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.MCP = null; }
+});
+
+test("Fernsteuerung (MCP): ohne Cloudflare Access nur ein Hinweis", async () => {
+  fake.MCP = { available: false, configured: false, mode: "read" };
+  try {
+    const w = await openSettings();
+    const d = w.document;
+    const g = () => d.getElementById("mcpGroup")!;
+    for (let i = 0; i < 50 && !g().textContent!.includes("Cloudflare"); i++) await tick(20);
+    expect(g().textContent).toContain("Cloudflare Access");
+    expect(d.getElementById("mcpUrl")).toBeNull();
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.MCP = null; }
+});
+
+test("Fernsteuerung (MCP): eingerichtet über den Server zeigt nur Status, Einrichtung erst auf Wunsch", async () => {
+  fake.MCP = { available: true, configured: true, mode: "read", url: "https://mcp.example.com/mcp", urlFrom: "env", audHint: "…abc123", audFrom: "env", team: "https://team.cloudflareaccess.com", callbacks: ["https://claude.ai/api/mcp/auth_callback"], target: "127.0.0.1:7683", suggest: "" };
+  try {
+    const w = await openSettings();
+    const d = w.document;
+    const g = () => d.getElementById("mcpGroup")!;
+    for (let i = 0; i < 50 && !g().textContent!.includes("Eingerichtet"); i++) await tick(20);
+    expect(g().textContent).toContain("https://mcp.example.com/mcp");
+    expect(g().textContent).toContain("aus der Einrichtung des Servers");
+    expect(g().querySelector('[data-copy="https://mcp.example.com/mcp"]')).not.toBeNull();
+    expect(d.getElementById("mcpAud")).toBeNull();
+    // Nur lesen: start_agent und send_message aus, list_projects an, keine Obergrenze
+    const onNames = [...g().querySelectorAll(".mcptools li.on code")].map((x: any) => x.textContent);
+    expect(onNames).toContain("list_projects");
+    expect(onNames).not.toContain("start_agent");
+    expect(g().querySelector("[data-mcp-max]")).toBeNull();
+    (g().querySelector("[data-mcp-edit]") as any).click();
+    await tick(40);
+    expect(d.getElementById("mcpAud")).not.toBeNull();
+    expect(g().textContent).toContain("Application Audience (AUD) Tag");
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.MCP = null; }
+});

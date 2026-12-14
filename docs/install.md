@@ -76,7 +76,6 @@ services:
   browser:
     image: lscr.io/linuxserver/chrome   # pin a version
     environment:
-      - SELKIES_ALLOWED_ORIGINS=https://herdr.example.com
       # Chrome 136+ refuses the DevTools port on its default profile, so point it at the same profile under a second path
       - CHROME_CLI=--remote-debugging-port=9222 --user-data-dir=/config/cdp-profile
     volumes:
@@ -96,6 +95,8 @@ claude mcp add --scope user browser -- npx -y @playwright/mcp@<version> --cdp-en
 ```
 
 Set `HERDR_APP_BROWSER_UPSTREAM=http://127.0.0.1:7684`. The app then proxies the UI under `/browser/` (pages and WebSocket, behind the same login, cookies and access headers are not passed on) and shows it in a **Browser** tab. Agents that used a browser tool (`mcp__browser__*`, older transcripts with Claude in Chrome too) in the last three minutes get a "Browser" mark, their browser steps show up in the chat with a "Live" button. `/api/health/browser` answers 200 or 503 without login, for monitoring.
+
+The UI needs no list of allowed origins (`SELKIES_ALLOWED_ORIGINS`): the app checks the origin of every write and WebSocket itself and then talks to the UI under the UI's own address, which Selkies always accepts. Giving the app a new public address therefore does not break the view. `GET /api/health/browser` (no login needed) is meant for monitoring: it answers 503 when the UI is down and also when it refuses the live connection, a state in which the page still loads but only shows "WebSocket disconnected". The Browser tab shows the same finding with a button that restarts Chrome.
 
 The DevTools port gives full control over that browser and its signed-in sessions. Keep it on localhost.
 
