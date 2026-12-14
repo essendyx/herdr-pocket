@@ -2,8 +2,8 @@
 import { basename } from "path";
 import { parseTip } from "./tip.ts";
 import { call as herdrCall, HerdrError, DEFAULT_SOCKET } from "./herdr.ts";
-import { parseDialog, denyOption, parseAuth, parsePanel, markCurrentTab, ASK_TABS, markOpencodeCursor, isOpencodeAlways, type Dialog } from "./prompt.ts";
-import type { Snapshot, Agent, Status } from "./model.ts";
+import { parseDialog, denyOption, parseAuth, parsePanel, markCurrentTab, ASK_TABS, markOpencodeCursor, isOpencodeAlways, TRUST_YES, type Dialog } from "./prompt.ts";
+import { START_QUEUED, type Snapshot, type Agent, type Status } from "./model.ts";
 import { readFileSync, readdirSync } from "fs";
 import { catalogOf, engineArgs, pick, ENGINE_NAME, CLAUDE_MODELS, CLAUDE_EFFORTS, type Catalog, type Engine } from "./models.ts";
 import { codexPath } from "./agentlogs.ts";
@@ -426,7 +426,7 @@ export class Actions {
   async autoTrust(pane: string): Promise<boolean> {
     const d = await this.current(pane);
     if (!d || d.kind !== "trust") return false;
-    const yes = d.options.findIndex(o => /^(Yes, I trust this folder|Trust and continue)$/.test(o)) + 1;
+    const yes = d.options.findIndex(o => TRUST_YES.test(o)) + 1;
     if (!yes) return false;
     await this.answer(pane, d.hash, yes);
     return true;
@@ -765,7 +765,11 @@ export class Actions {
         try { await this.sendPrompt(pane, first[i]); }
         catch (e) {
           // Terminal blockt (z. B. Ordner-Vertrauen): Name und Auftrag gehen der Reihe nach raus, sobald der Agent frei ist
-          if (e instanceof ActionError && e.status === 409 && this.onPending) { for (const t of first.slice(i)) this.onPending(pane, t, o.cwd); break; }
+          if (e instanceof ActionError && e.status === 409 && this.onPending) {
+            for (const t of first.slice(i)) this.onPending(pane, t, o.cwd);
+            o.onWarn?.(START_QUEUED + " (z. B. Ordner-Vertrauen): " + e.message + " Name und Auftrag warten in der Warteschlange.");
+            break;
+          }
           // Der Agent läuft: mit onWarn (Fernsteuerung) nur ein Hinweis, ein gescheiterter Name hält den Auftrag nicht auf
           if (o.onWarn) { o.onWarn(step + ": " + herdrMsg(e)); continue; }
           throw new StartError(e instanceof ActionError ? e.status : 502, step, herdrMsg(e), pane, true);

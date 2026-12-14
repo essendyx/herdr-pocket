@@ -976,3 +976,23 @@ test("interrupt: Eingabefeld lässt sich nicht leeren: 409 mit dem Text", async 
   expect(e.status).toBe(409);
   expect(e.message).toContain("Drucke");
 });
+
+test("Ordner-Vertrauen automatisch auch bei 'Yes, I trust this folder and its repository'", async () => {
+  const trust = await Bun.file(import.meta.dir + "/fixtures/screens/screen-trust-repo.txt").text();
+  const t = fake(() => trust);
+  expect(await new Actions(t.fn as any, () => snap("blocked")).autoTrust("w1:p1")).toBe(true);
+  expect(t.calls.filter(c => c.m === "pane.send_keys").map(c => c.p.keys)).toEqual([["down", "enter"]]);
+});
+
+test("startAgent: Startdialog blockt, mit onWarn kommt ein Hinweis, dass der Auftrag in der Warteschlange liegt", async () => {
+  const trust = await Bun.file(import.meta.dir + "/fixtures/screens/screen-trust-repo.txt").text();
+  const { fn } = fake(() => trust, { "tab.create": () => ({ tab: { tab_id: "w1:t9" } }), "pane.list": () => ({ panes: [{ pane_id: "w1:p9", tab_id: "w1:t9" }] }) });
+  const sn = snap("blocked"); sn.agents[0].id = "w1:p9"; sn.agents[0].kind = "claude";
+  const a = new Actions(fn as any, () => sn, 0);
+  const pending: string[] = [], warn: string[] = [];
+  a.onPending = (_p, t) => { pending.push(t); };
+  await a.startAgent({ ws: "w1", cwd: "/home/alex/src/neu-wt-r1abc", mode: "auto", model: "opus", effort: "high", prompt: "Los", onWarn: w => warn.push(w) } as any);
+  expect(pending).toEqual(["Los"]);
+  expect(warn).toHaveLength(1);
+  expect(warn[0].startsWith("Startdialog offen")).toBe(true);
+});

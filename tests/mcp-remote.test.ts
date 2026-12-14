@@ -948,3 +948,27 @@ test("autoBranch: Umlaute, Satzzeichen, Länge", () => {
   expect(autoBranch("??", 36 ** 5 + 5)).toBe("auto/00005");
   expect(autoBranch("a".repeat(80), 1).length).toBeLessThanOrEqual(5 + 32 + 1 + 5);
 });
+
+test("start_agent: erster Auftrag hängt an einem Startdialog, first_message queued mit Hinweis auf pending_questions", async () => {
+  const { d } = fakeDeps();
+  d.start = async () => ({ id: "w36:p1", model: "opus", mode: "auto", warnings: ["Startdialog offen (z. B. Ordner-Vertrauen): Claude wartet auf eine Antwort. Name und Auftrag warten in der Warteschlange."] });
+  const o = JSON.parse(text(await call(d, "start_agent", { project: "leer", prompt: "Los" })));
+  expect(o).toMatchObject({ agent: "w36:p1", first_message: "queued" });
+  expect(o.note).toContain("did not get the first message yet");
+  expect(o.note).toContain("pending_questions");
+});
+
+test("pending_questions: wartet laut herdr, aber die Abfrage ist unbekannt: trotzdem genannt, mit Bildschirmende ohne lange Schlüssel", async () => {
+  const { d } = fakeDeps();
+  const list = d.agents();
+  d.agents = () => [...list, { id: "w9:p1", project: "neu", kind: "claude", status: "blocked", title: "", waiting: true }];
+  d.screen = async id => id === "w9:p1" ? "alt\n\n─────\n Update available\n token " + "a".repeat(40) + "\n ❯ Update now\n   Skip\n" : "";
+  const p = JSON.parse(text(await call(d, "pending_questions")));
+  expect(p).toHaveLength(2);
+  expect(p[0].hash).toBe("h1");
+  expect(p[1]).toMatchObject({ agent: "w9:p1", project: "neu", question: null });
+  expect(p[1].screen).toContain("❯ Update now");
+  expect(p[1].screen).not.toContain("a".repeat(40));
+  expect(p[1].screen).not.toContain("─────");
+  expect(p[1].note).toContain("does not recognize");
+});
