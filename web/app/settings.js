@@ -14,7 +14,7 @@
   const refreshState = (...a) => H.refreshState(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ acctSubmit, applySec, bkClick, browserPower, cfgFields, enablePush, integClick, kindChips, kindHint, loadInteg, loadPr,
-    loadUpd, openCfg, openSec, prAlive, rbDrop, rbRestore, relInstall, relOpen, prLeave, prSwitch, refreshPushStatus, saveFeat, saveTtsSet, secClick,
+    loadUpd, openCfg, openSec, prAlive, rbDrop, rbRestore, relInstall, relMore, relOpen, prLeave, prSwitch, refreshPushStatus, saveFeat, saveTtsSet, secClick,
     setSearch, settingsPane, setUpd, sleepSetHTML, get upd() { return upd; }, set upd(v) { upd = v; } });
   // Einstellungen und Push
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
@@ -466,7 +466,7 @@
     else if (rel && u.available && u.release) {
       const r = u.release, date = r.at ? I18N.date(new Date(r.at), { day: "2-digit", month: "2-digit", year: "numeric" }) : "";
       h += '<div class="row col"><div class="lbl" data-noi18n>' + esc(T("Version {v}", { v: r.tag })) + '<small>' + esc(date) + (webUrl(r.url) ? ' · <a href="' + esc(webUrl(r.url)) + '" target="_blank" rel="noopener">' + esc(T("Auf GitHub ansehen")) + '</a>' : "") + '</small></div>' +
-        (r.notes ? '<div class="relnotes msg-text">' + mdText(String(r.notes).slice(0, 6000)) + '</div>' : "") +
+        (relNotes(r.notes) ? '<div class="relnotes msg-text">' + mdText(relNotes(String(r.notes).slice(0, 6000))) + '</div>' : "") +
         (u.blocker ? '<div class="hint">' + esc(u.blocker) + '</div>' : "") +
         '<button type="button" class="btn primary" data-upd-apply' + (u.blocker || u.busy || updApplying ? " disabled" : "") + '>' + (u.busy || updApplying ? "Aktualisiere …" : "Jetzt aktualisieren") + '</button></div>';
     }
@@ -554,16 +554,30 @@
   // Hinweiskarte unten (Handy über der Leiste, Rechner unten rechts), ohne in die Einstellungen zu müssen:
   // 1. neue Version verfügbar: einmal je Version und Gerät, „Später“ merkt sich die Version
   // 2. ein anderes Gerät hat aktualisiert, diese Seite zeigt noch den alten Stand: neu laden
-  let verSeen = null, cardKey = "";
-  const UPD_SKIP = "herdr-upd-skip";
+  // 3. nach einem Update (auch von einem anderen Gerät aus): einmal je Version und Gerät „Aktualisiert auf …“ mit
+  //    „Was ist neu“, das den Changelog an der neuen Version öffnet. Gemerkt wird die zuletzt gesehene Version;
+  //    die erste Seite auf einem Gerät und ein Rücksprung auf eine ältere Version merken sich still die laufende.
+  let verSeen = null, cardKey = "", newsTag = "";
+  const UPD_SKIP = "herdr-upd-skip", VER_SEEN = "herdr-ver-seen";
+  function newsInit(u) {
+    if (u.channel !== "release" || !verNum(verSeen)) return;
+    let seen = ""; try { seen = localStorage.getItem(VER_SEEN) || ""; } catch (_) {}
+    if (verNum(seen) && cmpVer(verSeen, seen) > 0) { newsTag = verSeen; return; }
+    if (seen !== verSeen) newsSeen(verSeen);
+  }
+  function newsSeen(v) { try { localStorage.setItem(VER_SEEN, v); } catch (_) {} }
   function updCard() {
     const u = upd; if (!u) return;
-    if (u.version && verSeen == null) verSeen = u.version;
+    if (u.version && verSeen == null) { verSeen = u.version; newsInit(u); }
     let k = "", html = "";
     if (u.version && verSeen && u.version !== verSeen && !updApplying) {
       k = "reload:" + u.version;
       html = cardHTML("reload", T("App wurde aktualisiert"), T("Version {v} läuft jetzt. Lade neu, um sie zu nutzen.", { v: u.version }),
         '<button type="button" class="btn primary" data-updc="reload">' + esc(T("Neu laden")) + '</button>');
+    } else if (newsTag && !updApplying) {
+      k = "news:" + newsTag;
+      html = cardHTML("news", T("Aktualisiert auf {v}", { v: newsTag }), T("Sieh dir an, was sich geändert hat."),
+        '<button type="button" class="btn primary" data-updc="news">' + esc(T("Was ist neu")) + '</button>');
     } else if (u.channel === "release" && u.available && u.release && !u.blocker && u.state !== "prtest" && u.state !== "unknown" && u.docker !== "dev") {
       const tag = u.release.tag;
       let skip = ""; try { skip = localStorage.getItem(UPD_SKIP) || ""; } catch (_) {}
@@ -590,9 +604,12 @@
   function cardHTML(kind, title, sub, btns) {
     const icon = kind === "reload"
       ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>'
+      : kind === "news"
+      ? '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.2 5.3L20 9l-4.4 3.8L17 18.5 12 15.6 7 18.5l1.4-5.7L4 9l5.8-.7z"/></svg>'
       : '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>';
     return '<div class="updc-ic ' + kind + '" aria-hidden="true">' + icon + '</div><div class="updc-tx"><b>' + esc(title) + '</b><span data-noi18n>' + esc(sub) + '</span></div>' +
       (kind === "avail" ? '<button type="button" class="updc-x" data-updc="later" aria-label="' + esc(T("Später")) + '" title="' + esc(T("Später")) + '">×</button>' : "") +
+      (kind === "news" ? '<button type="button" class="updc-x" data-updc="seen" aria-label="' + esc(T("Schließen")) + '" title="' + esc(T("Schließen")) + '">×</button>' : "") +
       '<div class="updc-btns">' + btns + '</div>';
   }
   function updCardClick(e) {
@@ -600,9 +617,11 @@
     const a = b.dataset.updc;
     if (a === "reload") { location.reload(); return; }
     if (a === "later") { try { localStorage.setItem(UPD_SKIP, upd.release.tag); } catch (_) {} cardKey = "-"; updCard(); return; }
-    if (a === "details") {
-      const t = document.querySelector('.tabbar [data-tab="settings"], [data-tab="settings"]'); if (t) t.click();
-      setTimeout(() => { openSec("system"); const g = $("#updGroup"); if (g) g.scrollIntoView({ block: "start", behavior: "smooth" }); }, 60);
+    // Was ist neu: Changelog öffnen, an der angebotenen (details) bzw. gerade installierten Version (news)
+    if (a === "details") { if (upd && upd.release) relOpen(upd.release.tag); return; }
+    if (a === "news" || a === "seen") {
+      const tag = newsTag; newsSeen(tag); newsTag = ""; cardKey = "-"; updCard();
+      if (a === "news") relOpen(tag);
       return;
     }
     if (a === "apply") { applyUpd(); updCard(); }
@@ -651,36 +670,128 @@
       [{ l: "Fremden Code testen", kind: "danger", match: String(n), act: go }, { l: "Abbrechen" }],
       { input: { label: "PR-Nummer", mode: "numeric" }, mismatch: T("Die PR-Nummer stimmt nicht") });
   }
-  // Fenster Versionen: alle Releases, neueste zuerst, jede mit ihren Änderungen zum Aufklappen und einem Knopf
-  let rels = null;
+  // Fenster Versionen (Changelog): alle Releases untereinander, neueste oben, je Version Überschrift mit Nummer und Datum,
+  // darunter die Änderungen und ein Knopf. Die installierte Version ist hervorgehoben. Der Server liefert Seiten zu 30
+  // Versionen; ältere lädt die Liste nach, wenn ihr Ende in Sichtweite kommt (oder per Knopf), statt alle auf einmal
+  // zu holen und zu zeichnen. relOpen(tag) springt zu einer Version (Was ist neu) und lädt dafür nötige Seiten nach.
+  let rels = null, relJump = "", relIO = null;
+  const REL_SEEK = 10;
+  const verNum = v => { const m = /^v?(\d+)\.(\d+)\.(\d+)$/.exec(String(v || "")); return m ? m.slice(1).map(Number) : null; };
+  function cmpVer(a, b) {
+    const x = verNum(a), y = verNum(b); if (!x || !y) return 0;
+    for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i];
+    return 0;
+  }
+  // Release-Notes für den Changelog: GitHubs Standardtext aufgeräumt. Ohne „What's Changed“ und „Full Changelog“,
+  // Punkte als •, „… by @x in …/pull/187“ wird „… (#187)“, Überschriften fett (mdText kennt keine Überschriften/Listen).
+  function relNotes(s) {
+    const out = [];
+    for (let l of String(s || "").slice(0, 12000).replace(/\r/g, "").split("\n")) {
+      if (/^#{1,6}\s*what'?s changed\s*$/i.test(l.trim()) || /^\*\*full changelog\*\*:/i.test(l.trim())) continue;
+      l = l.replace(/\s+by @[\w-]+(\[bot\])? in https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/(\d+)\s*$/, " (#$2)");
+      const h = /^#{1,6}\s+(.+?)\s*#*$/.exec(l);
+      if (h) l = "**" + h[1] + "**";
+      l = l.replace(/^(\s*)[*-]\s+/, "$1• ");
+      if (!l.trim() && (!out.length || !out[out.length - 1].trim())) continue;
+      out.push(l);
+    }
+    while (out.length && !out[out.length - 1].trim()) out.pop();
+    return out.join("\n");
+  }
   const relCan = () => { const u = upd; return !!(u && u.state === "production" && u.channel === "release" && u.docker !== "dev" && !(u.docker && !u.ctl) && !u.busy && !updApplying); };
+  function relItemHTML(r, i, can) {
+    const cur = rels.version, date = r.at ? I18N.date(new Date(r.at), { day: "2-digit", month: "2-digit", year: "numeric" }) : "";
+    const here = r.tag === cur, older = !!cur && cmpVer(r.tag, cur) < 0, jump = !!relJump && r.tag === relJump && !here;
+    return '<section class="relitem' + (here ? " cur" : "") + (jump ? " jump" : "") + '" data-rel-tag="' + esc(r.tag) + '"' + (here ? ' aria-current="true"' : "") + '>' +
+      '<h3 class="relhead" data-noi18n><b>' + esc(T("Version {v}", { v: r.tag })) + '</b>' + (date ? '<small>' + esc(date) + '</small>' : "") +
+      (here ? '<span class="relcur">' + esc(T("Installiert")) + '</span>' : i === 0 ? '<span class="relnew">' + esc(T("Neueste")) + '</span>' : "") + '</h3>' +
+      '<div class="relnotes msg-text">' + (relNotes(r.notes) ? mdText(relNotes(r.notes)) : esc(T("Keine Änderungen beschrieben"))) + '</div>' +
+      '<div class="btnrow">' + (webUrl(r.url) ? '<a class="btn" href="' + esc(webUrl(r.url)) + '" target="_blank" rel="noopener">' + esc(T("Auf GitHub ansehen")) + '</a>' : "") +
+      (here ? "" : '<button type="button" class="btn' + (older ? "" : " primary") + '" data-rel-install="' + esc(r.tag) + '" data-older="' + (older ? 1 : 0) + '"' + (can ? "" : " disabled") + '>' +
+        esc(older ? T("Zu {v} zurück", { v: r.tag }) : T("{v} installieren", { v: r.tag })) + '</button>') + '</div></section>';
+  }
+  // Ende der Liste: Knopf zum Nachladen (zugleich Beobachtungspunkt fürs automatische Nachladen) oder Fehler
+  function relMoreHTML() {
+    if (!rels || !rels.more) return "";
+    if (rels.moreErr) return '<div class="relmore" data-rel-end><div class="hint" data-noi18n>' + esc(rels.moreErr) + '</div><button type="button" class="btn" data-rel-more>' + esc(T("Erneut versuchen")) + '</button></div>';
+    return '<div class="relmore" data-rel-end><button type="button" class="btn" data-rel-more' + (rels.loading ? " disabled" : "") + '>' + esc(rels.loading ? T("Lade …") : T("Ältere Versionen laden")) + '</button></div>';
+  }
   function relSheetHTML() {
     const head = '<div class="sheet-wrap" data-close><div class="sheet gutter relsheet" role="dialog" aria-label="' + esc(T("Versionen")) + '"><div class="grab"></div><h2>Versionen</h2>';
     const foot = '<div class="btnrow"><button type="button" class="btn" data-close-btn>Schließen</button></div></div></div>';
-    if (!rels) return head + '<div class="hint">Lade …</div>' + foot;
+    if (!rels || (rels.loading && !rels.releases.length)) return head + '<div class="hint">Lade …</div>' + foot;
     if (rels.error) return head + '<div class="hint">' + esc(rels.error) + '</div>' + foot;
-    const list = rels.releases || [], cur = rels.version, ci = list.findIndex(r => r.tag === cur), can = relCan();
+    const list = rels.releases, can = relCan();
     if (!list.length) return head + '<div class="hint">Noch kein Release veröffentlicht</div>' + foot;
     const b = rels.backup, bDate = b ? I18N.dt(new Date(b.at), { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
     const backup = b ? '<div class="relbackup"><div class="lbl" data-noi18n>' + esc(T("Sicherung vor dem Rücksprung")) + '<small>' + esc(T("{d}, von {a} auf {b}", { d: bDate, a: b.from, b: b.to })) + '</small>' +
       (b.canRestore ? "" : '<small>' + esc(T("Zurückspielen geht erst wieder mit {a} oder neuer", { a: b.from })) + '</small>') + '</div>' +
       '<div class="btnrow"><button type="button" class="btn" data-rb-drop>Löschen</button><button type="button" class="btn primary" data-rb-restore' + (b.canRestore && !(upd && upd.busy) && !updApplying ? "" : " disabled") + '>Zurückspielen</button></div></div>' : "";
-    return head + backup + (can ? "" : '<div class="hint">Eine andere Version installieren geht gerade nicht, nur nachlesen.</div>') + '<div class="rellist">' + list.map((r, i) => {
-      const date = r.at ? I18N.date(new Date(r.at), { day: "2-digit", month: "2-digit", year: "numeric" }) : "";
-      const here = r.tag === cur, older = ci >= 0 && i > ci;
-      return '<details class="relitem"' + (here || (ci < 0 && i === 0) ? " open" : "") + '><summary data-noi18n><b>' + esc(r.tag) + '</b><small>' + esc(date) + '</small>' +
-        (here ? '<span class="relcur">' + esc(T("Installiert")) + '</span>' : i === 0 ? '<span class="relnew">' + esc(T("Neueste")) + '</span>' : "") + '</summary>' +
-        '<div class="relnotes msg-text">' + (r.notes ? mdText(String(r.notes).slice(0, 12000)) : esc(T("Keine Änderungen beschrieben"))) + '</div>' +
-        '<div class="btnrow">' + (webUrl(r.url) ? '<a class="btn" href="' + esc(webUrl(r.url)) + '" target="_blank" rel="noopener">' + esc(T("Auf GitHub ansehen")) + '</a>' : "") +
-        (here ? "" : '<button type="button" class="btn' + (older ? "" : " primary") + '" data-rel-install="' + esc(r.tag) + '" data-older="' + (older ? 1 : 0) + '"' + (can ? "" : " disabled") + '>' +
-          esc(older ? T("Zu {v} zurück", { v: r.tag }) : T("{v} installieren", { v: r.tag })) + '</button>') + '</div></details>';
-    }).join("") + '</div>' + foot;
+    return head + backup + (can ? "" : '<div class="hint">Eine andere Version installieren geht gerade nicht, nur nachlesen.</div>') +
+      '<div class="rellist" role="feed" aria-busy="' + !!rels.loading + '">' + list.map((r, i) => relItemHTML(r, i, can)).join("") + relMoreHTML() + '</div>' + foot;
   }
-  function relOpen() {
-    rels = null; H.pending = [];
-    $("#sheetHost").innerHTML = relSheetHTML();
-    API.get("/api/releases").then(v => { rels = v; }).catch(e => { rels = { error: e.message || T("Das ging nicht") }; })
-      .then(() => { if ($(".relsheet")) $("#sheetHost").innerHTML = relSheetHTML(); });
+  // Ganzes Fenster neu zeichnen (Öffnen, Sicherung gelöscht); die Scrollposition der Liste bleibt
+  function relPaint() {
+    const host = $("#sheetHost"); if (!host) return;
+    const old = host.querySelector(".relsheet .rellist"), top = old ? old.scrollTop : 0;
+    host.innerHTML = relSheetHTML();
+    const l = host.querySelector(".relsheet .rellist"); if (l && top) l.scrollTop = top;
+    relObserve();
+  }
+  // Nur das Ende der Liste ersetzen: neue Einträge anhängen, ohne die schon gezeichneten anzufassen
+  function relPaintEnd(fresh, from) {
+    const l = $(".relsheet .rellist"); if (!l) return;
+    const end = l.querySelector("[data-rel-end]"); if (end) end.remove();
+    const can = relCan();
+    l.insertAdjacentHTML("beforeend", fresh.map((r, k) => relItemHTML(r, from + k, can)).join("") + relMoreHTML());
+    l.setAttribute("aria-busy", String(!!rels.loading));
+    relObserve();
+  }
+  function relObserve() {
+    if (relIO) { relIO.disconnect(); relIO = null; }
+    const l = $(".relsheet .rellist"), end = l && l.querySelector("[data-rel-end]");
+    if (!end || !rels || !rels.more || rels.moreErr || typeof IntersectionObserver !== "function") return;
+    relIO = new IntersectionObserver(es => { if (es.some(e => e.isIntersecting)) relMore(); }, { root: l, rootMargin: "600px 0px" });
+    relIO.observe(end);
+  }
+  async function relMore() {
+    if (!rels || !rels.more || rels.loading || rels.error) return;
+    const v = rels; v.loading = true; v.moreErr = ""; relPaintEnd([], v.releases.length);
+    try {
+      const x = await API.get("/api/releases?page=" + (v.page + 1));
+      if (rels !== v) return;
+      const known = new Set(v.releases.map(r => r.tag));
+      const fresh = (x.releases || []).filter(r => !known.has(r.tag));
+      const from = v.releases.length;
+      v.releases = v.releases.concat(fresh); v.page = x.page || v.page + 1; v.loading = false;
+      // Nur Bekannte auf der Seite (neues Release zwischen den Abrufen verschiebt sie): nicht endlos weiterladen
+      v.more = !!x.more && (fresh.length > 0 || !(x.releases || []).length);
+      relPaintEnd(fresh, from);
+    } catch (e) {
+      if (rels !== v) return;
+      v.loading = false; v.moreErr = (e && e.message) || T("Das ging nicht");
+      relPaintEnd([], v.releases.length);
+    }
+  }
+  // Zu einer Version springen: Seiten nachladen, bis sie da ist (höchstens REL_SEEK), dann hinscrollen
+  async function relSeek(tag) {
+    for (let n = 0; n < REL_SEEK && rels && !rels.error && !rels.releases.some(r => r.tag === tag) && rels.more && !rels.moreErr; n++) await relMore();
+    const l = $(".relsheet .rellist"); if (!l || !rels) return;
+    const el = [...l.querySelectorAll("[data-rel-tag]")].find(x => x.dataset.relTag === tag);
+    if (!el) return;
+    l.scrollTop = Math.max(0, el.offsetTop - l.offsetTop - 4);
+    if (el.scrollIntoView) el.scrollIntoView({ block: "start" });
+  }
+  function relOpen(jump) {
+    const v = rels = { releases: [], version: upd && upd.version || null, backup: null, page: 0, more: false, loading: true, moreErr: "" };
+    relJump = verNum(jump) ? String(jump) : "";
+    H.pending = [];
+    relPaint();
+    API.get("/api/releases").then(x => {
+      if (rels !== v) return;
+      Object.assign(v, { releases: x.releases || [], version: x.version || v.version, backup: x.backup || null, page: x.page || 1, more: !!x.more, loading: false });
+    }).catch(e => { if (rels === v) Object.assign(v, { loading: false, error: (e && e.message) || T("Das ging nicht") }); })
+      .then(() => { if (rels !== v || !$(".relsheet")) return; relPaint(); if (relJump) relSeek(relJump); });
   }
   function relInstall(tag, older) {
     const go = () => restartFlow(() => API.post("/api/update/install", { tag }), "Wechsle die Version, das dauert etwas …", "Die App startet mit der anderen Version neu …", "Wechsel ging nicht");
@@ -695,7 +806,7 @@
       { l: "Abbrechen" }]);
   }
   function rbDrop() {
-    API.del("/api/update/rollback-backup").then(() => { if (rels) rels.backup = null; if ($(".relsheet")) $("#sheetHost").innerHTML = relSheetHTML(); toast("Sicherung gelöscht"); }).catch(e => toast(e.message));
+    API.del("/api/update/rollback-backup").then(() => { if (rels) rels.backup = null; if ($(".relsheet")) relPaint(); toast("Sicherung gelöscht"); }).catch(e => toast(e.message));
   }
   function prSwitch(n, sha) {
     const go = cf => restartFlow(() => API.post("/api/prtest/switch", cf ? { number: n, sha, confirmForeign: cf } : { number: n, sha }), "Wechsle, das dauert etwas …", "Die App startet mit der Testversion neu …", "Wechsel ging nicht",

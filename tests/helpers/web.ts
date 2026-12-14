@@ -97,6 +97,8 @@ function startServer() {
       if (u.pathname === "/api/update/install") return J({ ok: true, restarting: true, tag: body && body.tag });
       if (u.pathname === "/api/update/rollback-backup/restore") return J({ ok: true, restarting: true });
       if (u.pathname === "/api/update/rollback-backup") return J({ ok: true });
+      // Versionsliste seitenweise: fake.RELS_PAGES[n - 1] für ?page=n, sonst fake.RELS als einzige Seite
+      if (u.pathname === "/api/releases" && fake.RELS_PAGES) { const n = Number(u.searchParams.get("page")) || 1; (fake.relPages ||= []).push(n); const pg = fake.RELS_PAGES[n - 1]; if (!pg || pg.__fail) return Response.json({ error: "GitHub antwortet nicht" }, { status: 502 }); return J({ page: n, ...pg }); }
       if (u.pathname === "/api/releases") return J(fake.RELS ?? { releases: [], version: null });
       if (u.pathname.startsWith("/api/auth/") || u.pathname.startsWith("/api/backup/")) calls.push({ m: req.method, p: u.pathname, body });
       if (u.pathname === "/api/auth/security") return SEC.local ? J(SEC.state) : Response.json({ error: "Eigene Anmeldung ist nicht eingeschaltet" }, { status: 404 });

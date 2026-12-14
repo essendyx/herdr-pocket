@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdirSync, mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { latestRelease, checkReleaseImage, checkReleaseGit, listReleases, pickRelease, installReleaseGit, installReleaseImage, probeLatest } from "../server/release.ts";
+import { latestRelease, checkReleaseImage, checkReleaseGit, listReleases, releasePage, pickRelease, installReleaseGit, installReleaseImage, probeLatest } from "../server/release.ts";
 import { blocker, applyUpdate } from "../server/update.ts";
 
 const A = "a".repeat(40), B = "b".repeat(40), T = "f".repeat(40);
@@ -145,6 +145,34 @@ test("listReleases: nur veröffentlichte Versionen, neueste zuerst; pickRelease 
   expect((await pickRelease(f, "o/r", "v1.0.0")).tag).toBe("v1.0.0");
   await expect(pickRelease(f, "o/r", "v1.2.0")).rejects.toThrow("gibt es nicht");
   await expect(pickRelease(f, "o/r", "main")).rejects.toThrow("Ungültige Version");
+});
+
+test("releasePage: Seiten mit per_page und page, more solange GitHub eine volle Seite liefert; pickRelease sucht weiter", async () => {
+  const all = Array.from({ length: 130 }, (_, i) => ({ tag_name: "v1." + (130 - i) + ".0", name: "", body: "", html_url: "", published_at: new Date(Date.parse("2026-12-01T00:00:00Z") + (130 - i) * 60_000).toISOString() }));
+  const urls: string[] = [];
+  const f = (async (u: any) => {
+    const s = String(u); urls.push(s);
+    const q = new URL(s).searchParams, n = Number(q.get("per_page")), p = Number(q.get("page") || 1);
+    return j(all.slice((p - 1) * n, p * n));
+  }) as typeof fetch;
+  const p1 = await releasePage(f, "o/r");
+  expect(p1.releases.length).toBe(30);
+  expect(p1.releases[0].tag).toBe("v1.130.0");
+  expect(p1.more).toBe(true);
+  expect(urls[0]).toContain("/repos/o/r/releases?per_page=30");
+  expect(urls[0]).not.toContain("page=1");
+  const p5 = await releasePage(f, "o/r", 5);
+  expect(urls.at(-1)).toContain("per_page=30&page=5");
+  expect(p5.releases.map(r => r.tag)).toEqual(["v1.10.0", "v1.9.0", "v1.8.0", "v1.7.0", "v1.6.0", "v1.5.0", "v1.4.0", "v1.3.0", "v1.2.0", "v1.1.0"]);
+  expect(p5.more).toBe(false);
+  // Unsinnige Seiten landen auf gültigen Werten
+  await releasePage(f, "o/r", -3, 500);
+  expect(urls.at(-1)).toMatch(/per_page=100$/);
+  // Version jenseits der ersten 100: pickRelease findet sie auf Seite 2
+  urls.length = 0;
+  expect((await pickRelease(f, "o/r", "v1.5.0")).tag).toBe("v1.5.0");
+  expect(urls.length).toBe(2);
+  await expect(pickRelease(f, "o/r", "v9.9.9")).rejects.toThrow("gibt es nicht");
 });
 
 test("installReleaseImage: startet das Image der gewählten Version über ctl, nicht ohne Image, nicht dieselbe", async () => {
