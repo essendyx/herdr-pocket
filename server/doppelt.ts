@@ -13,4 +13,6 @@ export class Doppelsperre {
     this.zuletzt.set(k, jetzt);
     return true;
   }
+  // Zustellung gescheitert: ein neuer Versuch derselben Nachricht soll durchgehen
+  vergessen(agent: string, text: string) { this.zuletzt.delete(agent + "\u0000" + text.trim()); }
 }

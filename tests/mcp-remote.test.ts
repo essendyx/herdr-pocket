@@ -35,6 +35,12 @@ function fakeDeps(mode: McpMode = "full") {
     chat: async (id, limit) => [{ role: "user" as const, text: "Hallo " + id }, { role: "assistant" as const, text: "x".repeat(3000) }].slice(-limit),
     dialog: async id => dialogs[id] || null,
     send: async (id, text) => { calls.push(["send", id, text]); return id === "w1:p2" ? "queued" : "sent"; },
+    urgent: async (id, o) => {
+      calls.push(["urgent", id, o]);
+      if (id === "w2:p1") return { result: o.text ? "sent" : "nothing_to_cancel", interrupted: false, dropped: [], queued: 0 };
+      return { result: o.text ? "interrupted_and_sent" : "cancelled", interrupted: true, queued: o.dropQueued ? 0 : 2,
+        dropped: o.dropQueued ? [{ text: "Danach drucken" }, { text: "Später", at: Date.UTC(2026, 11, 14, 18) }] : [] };
+    },
     answer: async (id, option, hash) => { calls.push(["answer", id, option, hash]); },
     log: (what, a, detail) => calls.push(["log", what, a.id, detail]),
     projects: () => [{ name: "api", path: "~/src/api", agents: 2, git: true }, { name: "blog", path: "~/src/blog", agents: 1 }, { name: "leer", path: "~/src/leer", agents: 0 }, { name: "shop", path: "~/src/shop", agents: 1, git: true }],
@@ -113,6 +119,74 @@ test("send_message: gesendet oder in der Warteschlange, protokolliert", async ()
   expect(calls).toEqual([["send", "w1:p1", "Bitte testen"], ["log", "send", "w1:p1", "Bitte testen"], ["send", "w1:p2", "Und dann"], ["log", "send", "w1:p2", "Und dann"]]);
   expect((await call(d, "send_message", { agent: "shop", text: "  " })).result.isError).toBe(true);
   expect((await call(d, "send_message", { agent: "shop", text: "x".repeat(8001) })).result.isError).toBe(true);
+});
+
+test("send_message ohne mode: Verhalten wie bisher, mode queue gleichwertig; drop_queued nur mit force/cancel", async () => {
+  const { d, calls } = fakeDeps();
+  expect(text(await call(d, "send_message", { agent: "w1:p2", text: "Und dann", mode: "queue" }))).toBe("blog is busy, the message is queued and will be sent when it is free.");
+  expect(calls.filter(c => c[0] === "urgent")).toEqual([]);
+  const bad = await call(d, "send_message", { agent: "blog", text: "x", drop_queued: true });
+  expect(bad.result.isError).toBe(true);
+  expect(text(bad)).toContain("force or cancel");
+  expect(text(await call(d, "send_message", { agent: "blog", text: "x", mode: "sofort" }))).toContain("Unknown mode");
+  expect(text(await call(d, "send_message", { agent: "blog", text: "x", mode: "force", drop_queued: "ja" }))).toContain("true or false");
+  expect(text(await call(d, "send_message", { agent: "blog", mode: "force" }))).toBe("text is missing");
+  expect(text(await call(d, "send_message", { agent: "blog" }))).toBe("text is missing");
+  expect(calls.filter(c => c[0] === "urgent" || c[0] === "send")).toEqual([["send", "w1:p2", "Und dann"]]);
+});
+
+test("send_message force: unterbricht und sendet, Eingereihtes bleibt in der Vorgabe; Ergebnis als JSON", async () => {
+  const { d, calls } = fakeDeps();
+  // Uhr weit vor denen der wait_for_agent-Tests: der gemerkte Sendezeitpunkt reicht nicht hinein
+  d.now = () => 0;
+  const r = JSON.parse(text(await call(d, "send_message", { agent: "blog", text: " STOPP, nicht drucken ", mode: "force" })));
+  expect(r).toMatchObject({ agent: "w1:p2", project: "blog", kind: "codex", mode: "force", result: "interrupted_and_sent", interrupted: true, dropped_queued: 0, queued_remaining: 2 });
+  expect(r.note).toContain("interrupted");
+  expect(r.note).toContain("2 queued messages kept; they follow");
+  expect(calls).toContainEqual(["urgent", "w1:p2", { mode: "force", text: "STOPP, nicht drucken", dropQueued: false }]);
+  expect(calls).toContainEqual(["log", "force", "w1:p2", "STOPP, nicht drucken"]);
+  // Agent arbeitet nicht: einfach gesendet
+  const idle = JSON.parse(text(await call(d, "send_message", { agent: "w2:p1", text: "Korrektur", mode: "force" })));
+  expect(idle).toMatchObject({ result: "sent", interrupted: false });
+  expect(idle.note).toContain("nothing was interrupted");
+});
+
+test("send_message cancel: ohne Text, verwirft Eingereihtes in der Vorgabe und nennt die Texte; drop_queued false behält sie", async () => {
+  const { d, calls } = fakeDeps();
+  const r = JSON.parse(text(await call(d, "send_message", { agent: "blog", mode: "cancel" })));
+  expect(r).toMatchObject({ result: "cancelled", interrupted: true, dropped_queued: 2, queued_remaining: 0 });
+  expect(r.dropped_messages).toEqual([{ text: "Danach drucken" }, { text: "Später", scheduled_for: "2026-12-14T18:00:00.000Z" }]);
+  expect(r.note).toContain("2 queued messages were dropped");
+  expect(calls).toContainEqual(["urgent", "w1:p2", { mode: "cancel", text: undefined, dropQueued: true }]);
+  expect(calls).toContainEqual(["log", "cancel", "w1:p2", "(ohne Nachricht)"]);
+  const keep = JSON.parse(text(await call(d, "send_message", { agent: "blog", mode: "cancel", drop_queued: false })));
+  expect(keep).toMatchObject({ result: "cancelled", dropped_queued: 0, queued_remaining: 2 });
+  expect(keep.note).toContain("the next one is delivered now");
+  expect(JSON.parse(text(await call(d, "send_message", { agent: "w2:p1", mode: "cancel" }))).result).toBe("nothing_to_cancel");
+});
+
+test("send_message force/cancel: Agent wartet auf eine Antwort oder existiert nicht: Fehler, nichts unterbrochen", async () => {
+  const { d, calls } = fakeDeps();
+  const w = await call(d, "send_message", { agent: "shop", text: "Halt", mode: "force" });
+  expect(w.result.isError).toBe(true);
+  expect(text(w)).toContain("pending_questions");
+  expect((await call(d, "send_message", { agent: "nix", mode: "cancel" })).result.isError).toBe(true);
+  expect(calls).toEqual([]);
+  // Fehler aus der App (z. B. hört nicht auf) kommen als Text zurück
+  d.urgent = async () => { throw Object.assign(new Error("Esc ist angekommen, aber der Agent arbeitet nach 10 Sekunden noch."), { status: 504 }); };
+  const e = await call(d, "send_message", { agent: "blog", mode: "cancel" });
+  expect(e.result.isError).toBe(true);
+  expect(text(e)).toContain("arbeitet nach 10 Sekunden noch");
+});
+
+test("send_message: Beschreibung erklärt force/cancel und die nötige Zustimmung", () => {
+  const t = toolsFor("full").find(x => x.name === "send_message")! as any;
+  expect(t.inputSchema.required).toEqual(["agent"]);
+  expect(t.inputSchema.properties.mode.enum).toEqual(["queue", "force", "cancel"]);
+  expect(t.inputSchema.properties.drop_queued.type).toBe("boolean");
+  expect(t.description).toContain("emergency stop");
+  expect(t.description).toContain("clear yes");
+  expect(t.description).toContain("never interrupt an agent on your own judgement");
 });
 
 test("answer_question: nur mit passendem Hash und gültiger Option, sonst nichts", async () => {

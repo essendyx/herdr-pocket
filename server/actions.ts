@@ -3,11 +3,11 @@ import { basename } from "path";
 import { parseTip } from "./tip.ts";
 import { call as herdrCall, HerdrError, DEFAULT_SOCKET } from "./herdr.ts";
 import { parseDialog, denyOption, parseAuth, parsePanel, markCurrentTab, ASK_TABS, markOpencodeCursor, isOpencodeAlways, type Dialog } from "./prompt.ts";
-import type { Snapshot, Agent } from "./model.ts";
+import type { Snapshot, Agent, Status } from "./model.ts";
 import { readFileSync, readdirSync } from "fs";
 import { catalogOf, engineArgs, pick, ENGINE_NAME, CLAUDE_MODELS, CLAUDE_EFFORTS, type Catalog, type Engine } from "./models.ts";
 import { codexPath } from "./agentlogs.ts";
-import { claudeDraft, ownerPrompt } from "./accountswitch.ts";
+import { claudeDraft, claudeDraftIsHint, ownerPrompt } from "./accountswitch.ts";
 import { pendingQuestionFile, codexQuestionDialog } from "./codexask.ts";
 import { ocFooter, ocEffort, OC_MODES, type OcMode } from "./opencode.ts";
 import { alwaysOption, type Always } from "./permrules.ts";
@@ -269,6 +269,73 @@ export class Actions {
       if (calm >= 8) return "ready";
     }
     return "timeout";
+  }
+
+  // Status frisch von herdr (agent.get), nicht aus dem Snapshot, der bis zu einer Sekunde alt ist. null: kein Agent mehr.
+  // Ohne Antwort von agent.get (ältere herdr-Versionen, kurzer Aussetzer): der Status im Snapshot.
+  async liveStatus(pane: string): Promise<Status | null> {
+    try {
+      const g = (await this.callFn("agent.get", { target: pane }))?.agent;
+      const st = String(g?.agent_status || "");
+      if (st === "working" || st === "blocked" || st === "done" || st === "idle") return st;
+    } catch (e) {
+      if (e instanceof HerdrError && /not.found/i.test(e.code + " " + e.message)) return null;
+    }
+    return this.snapshot().agents.find(x => x.id === pane)?.status ?? null;
+  }
+
+  // Laufenden Schritt unterbrechen wie Esc im Terminal (Stopp-Knopf der App, send_message mit force/cancel per MCP).
+  // Claude Code, Codex, Antigravity: einmal Esc. opencode: das erste Esc zeigt nur "esc again to interrupt", erst das
+  // zweite bricht ab. Esc nur, solange der Agent laut herdr arbeitet: im Leerlauf öffnet ein zweites Esc bei Claude die
+  // Rückschau, bei Codex das Bearbeiten der letzten Nachricht.
+  // Bricht Claude ab, bevor es geantwortet hat, legt es die Nachricht zurück ins Eingabefeld, und die nächste Nachricht
+  // hinge dahinter (herdr tippt sie nur an). Den Text leert die App mit Strg+C und meldet ihn als cleared.
+  // idle: der Agent arbeitete nicht, nichts gedrückt. Fehler: 404 kein Agent, 409 wartet auf eine Antwort, 504 hört nicht auf.
+  async interrupt(pane: string): Promise<{ result: "interrupted" | "idle"; cleared?: string }> {
+    const a = this.agent(pane);
+    const kind = a.kind || "claude";
+    return this.wrap((async () => {
+      const st = await this.liveStatus(pane);
+      if (st === null) throw new ActionError(404, "Agent nicht gefunden");
+      if (st === "blocked") throw new ActionError(409, "Der Agent wartet auf eine Antwort auf eine Frage oder Freigabe und arbeitet gerade nicht.");
+      if (st !== "working") return { result: "idle" as const };
+      await this.callFn("pane.send_keys", { pane_id: pane, keys: ["esc"] });
+      if (kind === "opencode") {
+        await this.sleep(this.waitMs ? 300 : 0);
+        const again = /esc again to interrupt/i.test(await this.screen(pane).catch(() => "")) || await this.liveStatus(pane) === "working";
+        if (again) await this.callFn("pane.send_keys", { pane_id: pane, keys: ["esc"] });
+      }
+      // herdr meldet das Ende meist nach einer halben Sekunde; höchstens etwa 10 s warten
+      let now: Status | null = "working";
+      for (let i = 0; i < 25 && now === "working"; i++) {
+        await this.sleep(this.waitMs ? 400 : 0);
+        now = await this.liveStatus(pane);
+      }
+      if (now === null) throw new ActionError(404, "Agent nicht gefunden");
+      if (now === "working") throw new ActionError(504, "Esc ist angekommen, aber der Agent arbeitet nach 10 Sekunden noch.");
+      if (kind !== "claude") return { result: "interrupted" as const };
+      // Den zurückgelegten Text zeichnet Claude erst nach dem Statuswechsel sicher hin
+      await this.sleep(this.waitMs ? 300 : 0);
+      const cleared = await this.clearClaudeDraft(pane);
+      return { result: "interrupted" as const, ...(cleared ? { cleared } : {}) };
+    })());
+  }
+  // Echten Text im Eingabefeld von Claude leeren (Strg+C), einen grauen Vorschlag nicht anfassen. Rückgabe: der geleerte Text
+  private async clearClaudeDraft(pane: string): Promise<string> {
+    const real = async () => {
+      const s = await this.screen(pane).catch(() => "");
+      const d = claudeDraft(s);
+      if (!d) return "";
+      const ansi = await this.callFn("pane.read", { pane_id: pane, source: "visible", format: "ansi" }).catch(() => null);
+      return ansi?.read?.text && claudeDraftIsHint(s, ansi.read.text) ? "" : d;
+    };
+    const d = await real();
+    if (!d) return "";
+    // Strg+C bei Text im Feld leert nur das Feld (erst ein zweites auf leerem Feld beendet Claude)
+    await this.callFn("pane.send_keys", { pane_id: pane, keys: ["ctrl+c"] });
+    await this.sleep(this.waitMs ? 400 : 0);
+    if (await real()) throw new ActionError(409, "Unterbrochen, aber das Eingabefeld ließ sich nicht leeren: " + d.slice(0, 200));
+    return d;
   }
 
   async sendKeys(pane: string, keys: string[]) {

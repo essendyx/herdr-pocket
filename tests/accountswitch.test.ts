@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, writeFileSync, appendFileSync, mkdirSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
-import { claudeIdent, codexIdent, trackSince, sessionOwner, staleAgents, ownerPrompt, claudeDraft } from "../server/accountswitch.ts";
+import { claudeIdent, codexIdent, trackSince, sessionOwner, staleAgents, ownerPrompt, claudeDraft, claudeDraftIsHint } from "../server/accountswitch.ts";
 import { Actions } from "../server/actions.ts";
 import type { Snapshot } from "../server/model.ts";
 
@@ -136,4 +136,22 @@ test("restartForAccount: ohne Rückfrage (Sitzung schon beim neuen Konto) einfac
   await new Actions(fn as any, () => snap, 0, () => 1).restartForAccount("w1:p1", {});
   expect(calls).toContain("agent.start");
   expect(calls).not.toContain("pane.send_input");
+});
+
+test("claudeDraftIsHint: grauer Vorschlag ist kein Text im Eingabefeld, echter (auch zurückgelegter) schon", () => {
+  // Zeilen wie herdr sie mit format ansi liefert (aufgenommen mit Claude Code 2.1.346)
+  const line = "─".repeat(30) + "─".repeat(30);
+  const ansi = (input: string) => `\x1b[0m✻ Worked\n\n\x1b[38;2;136;136;136m${line}\x1b[0m\n${input}\n\x1b[38;2;136;136;136m${line}\x1b[0m\n  ⏵⏵ auto mode on\n`;
+  const plain = (text: string) => `✻ Worked\n\n${line}\n❯ ${text}\n${line}\n  ⏵⏵ auto mode on\n`;
+  const hint = "❯ \x1b[0m\x1b[2mSchreibe jetzt das Gedicht über Kühe\x1b[0m";
+  const real = "❯ Erzähle die Geschichte Roms in 100 Absätzen.";
+  expect(claudeDraft(plain("Schreibe jetzt das Gedicht über Kühe"))).toBe("Schreibe jetzt das Gedicht über Kühe");
+  expect(claudeDraftIsHint(plain("Schreibe jetzt das Gedicht über Kühe"), ansi(hint))).toBe(true);
+  expect(claudeDraftIsHint(plain("Erzähle die Geschichte Roms in 100 Absätzen."), ansi(real))).toBe(false);
+  // Echtfarbe mit 2 im Wert (38;2;…) ist kein Dimmen; Zurücksetzen (22) hebt es auf
+  expect(claudeDraftIsHint(plain("x"), ansi("❯ \x1b[38;2;153;153;153mx"))).toBe(false);
+  expect(claudeDraftIsHint(plain("x"), ansi("❯ \x1b[2m\x1b[22mx"))).toBe(false);
+  expect(claudeDraftIsHint(plain("x"), ansi("❯ \x1b[1;2mx"))).toBe(true);
+  // Kein Eingabefeld
+  expect(claudeDraftIsHint("nichts", "nichts")).toBe(false);
 });
