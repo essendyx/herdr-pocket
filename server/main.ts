@@ -68,6 +68,7 @@ import { browserStatus, setMcp, restartBrowser, toolPath, BrowserCtlError, type 
 import { agentKey, setListed, isListed, followSessions, type PaneSessions } from "./agentlist.ts";
 import { markSeen, isSeen } from "./seen.ts";
 import { pickSleepers, addSleeper, dropAwake, RESUME_KINDS, SLEEP_HOURS, DEFAULT_SLEEP_HOURS, type Sleeper } from "./sleep.ts";
+import { cleanOrigins, restartOrigins, noteOrigin, originOf, syncOrigins, cleanEnded, cleanLive, recordEnded, forgetEnded, visibleEnded, liveKey, type Ended } from "./history.ts";
 import { prepareClaude } from "./claudeprep.ts";
 import { claudePaneSession, classicTuiSettings } from "./claudesessions.ts";
 import { claudeIdent, codexIdent, trackSince, staleAgents, sessionOwner, type Since, type Stale } from "./accountswitch.ts";
@@ -920,15 +921,15 @@ async function stateJson() {
     const welcome = !i && a.kind === "claude" ? await welcomeOf(a.id) : null;
     const live = await liveCfg(a, i, welcome);
     const usage = tp ? await sessionUsage(tp, tp.replace(/\.jsonl$/, "") + "/subagents").catch(() => null) : null;
-    return { ...a, title: plainTitle(a.title), welcome, usage, muted: isListed(mutes, a), projectMuted: projectMuted(a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
+    return { ...a, title: plainTitle(a.title), origin: originOf(origins, a), welcome, usage, muted: isListed(mutes, a), projectMuted: projectMuted(a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
   }));
   // Schläfer im Worktree wie laufende Agents dem Hauptprojekt zuordnen; blockierte Worktrees zeigt die App mit Grund
-  const sleepers = sleeping.map(x => { const e = groupOf(x.cwd, x.sessionId); return { ...x, ...(e ? { proj: e.main, project: basename(e.main), ...(e.branch ? { branch: e.branch } : {}) } : {}) }; });
+  const sleepers = sleeping.map(x => { const e = groupOf(x.cwd, x.sessionId); return { ...x, origin: originOf(origins, { id: "", sessionId: x.sessionId }), ...(e ? { proj: e.main, project: basename(e.main), ...(e.branch ? { branch: e.branch } : {}) } : {}) }; });
   const worktrees = wts.filter(e => e.blocked && !e.removedAt).map(e => ({ name: e.name, main: e.main, branch: e.branch, blocked: e.blocked! }));
   // Lieblingsprojekte als volle Pfade wie projDir in der App, nur vorhandene Ordner
   const favs = favorites.map(n => join(PROJECTS_ROOT, n)).filter(d => { try { return statSync(d).isDirectory(); } catch { return false; } });
   const archivedDirs = archived.map(n => join(PROJECTS_ROOT, n)).filter(d => { try { return statSync(d).isDirectory(); } catch { return false; } });
-  return { ...s, agents, sleeping: sleepers, worktrees, favorites: favs, archived: archivedDirs, mutedProjects: projectMutes, projectsRoot: PROJECTS_ROOT, browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: claudeUsage(), usageCodex: codexUsageNow(),
+  return { ...s, agents, sleeping: sleepers, ended: { n: shownEnded().length, rev: endedRev }, worktrees, favorites: favs, archived: archivedDirs, mutedProjects: projectMutes, projectsRoot: PROJECTS_ROOT, browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: claudeUsage(), usageCodex: codexUsageNow(),
     staleAccounts: staleNow().map(a => ({ id: a.id, kind: a.kind, project: a.project, title: plainTitle(a.title) || a.project, status: a.status, pending: accountRestarts.has(a.id) || accountRunning.has(a.id) })) };
 }
 
@@ -1132,6 +1133,32 @@ async function putToSleep(a: Agent, auto: boolean) {
 }
 // Laufen Sitzungen wieder (aufgeweckt oder im Terminal fortgesetzt), raus aus der Liste
 poller.addEventListener("snapshot", () => saveSleeping(dropAwake(sleeping, poller.snapshot.agents.map(a => a.sessionId))));
+// Herkunft (MCP) und ehemalige Agents (server/history.ts). Die zuletzt laufenden Agents liegen auch in einer Datei:
+// so landen auch Agents in der Liste, die während eines Neustarts der App oder der VM verschwunden sind.
+let origins = restartOrigins(cleanOrigins(readJson("origins.json", {})));
+let ended: Ended[] = cleanEnded(readJson("history.json", []));
+// Stand der Liste für die App; je Start der App neu, damit kein alter Stand im Gerät als aktuell gilt
+let endedRev = Date.now();
+let liveAgents = cleanLive(readJson("history-live.json", []));
+let liveJson = JSON.stringify(liveAgents), liveKeySaved = liveKey(liveAgents), liveWritten = 0;
+function saveOrigins(next: typeof origins) { if (next !== origins) { origins = next; writeJson("origins.json", origins); } }
+function saveEnded(next: Ended[]) { if (next !== ended) { ended = next; endedRev++; writeJson("history.json", ended); scheduleState(); } }
+const shownEnded = () => visibleEnded(ended, poller.snapshot.agents.map(a => a.sessionId), sleeping.map(x => x.sessionId));
+poller.addEventListener("snapshot", () => {
+  const s = poller.snapshot;
+  if (!s.ok) return;
+  const now = Date.now();
+  saveOrigins(syncOrigins(origins, s.agents, now));
+  const ids = new Set(s.agents.map(a => a.id));
+  // Letzte Nachricht der Verschwundenen aus ihrem Verlauf, der bleibt nach dem Ende liegen
+  const prev = liveAgents.map(a => ids.has(a.id) ? a : { ...a, lastActive: mtimeOf({ ...a, ws: "", tab: "", status: "idle" }) || a.lastActive || null });
+  saveEnded(recordEnded(ended, prev, s.agents, now));
+  liveAgents = s.agents.map(a => ({ id: a.id, kind: a.kind || "claude", project: a.project, title: plainTitle(a.title), cwd: a.cwd, ...(a.home ? { home: a.home } : {}),
+    sessionId: a.sessionId, since: a.since, ...(originOf(origins, a) ? { origin: originOf(origins, a) } : {}) }));
+  // Neue oder verschwundene Agents sofort sichern, nur geänderte Titel höchstens jede Minute
+  const j = JSON.stringify(liveAgents), k = liveKey(liveAgents);
+  if (j !== liveJson && (k !== liveKeySaved || now - liveWritten > 60_000)) { writeJson("history-live.json", liveAgents); liveJson = j; liveKeySaved = k; liveWritten = now; }
+});
 // Neue Sitzung in derselben Pane (/clear): Stummschalten wandert mit (siehe agentlist.ts)
 let paneSessions: PaneSessions = readJson("pane-sessions.json", {});
 poller.addEventListener("snapshot", () => {
@@ -1632,6 +1659,15 @@ async function route(req: Request, url: URL): Promise<Response> {
       saveSleeping(sleeping.filter(x => x.sessionId !== sid));
       return json({ pane });
     } finally { waking.delete(sid); }
+  }
+  // Ehemalige Agents (server/history.ts): ohne die, die wieder laufen oder schlafen; Worktrees zählen zum Hauptprojekt
+  if (req.method === "GET" && p === "/api/history") {
+    return json({ rev: endedRev, items: shownEnded().map(x => { const e = groupOf(x.home || x.cwd, x.sessionId); return { ...x, ...(e ? { proj: e.main, project: basename(e.main), ...(e.branch ? { branch: e.branch } : {}) } : {}) }; }) });
+  }
+  if (req.method === "DELETE" && (r = m(/^\/api\/history\/([^/]+)$/))) {
+    let key = ""; try { key = decodeURIComponent(r[1]); } catch { return fail(400, "Eintrag ungültig"); }
+    saveEnded(forgetEnded(ended, key));
+    return json({ ok: true });
   }
   if (req.method === "DELETE" && (r = m(/^\/api\/sleeping\/([\w-]+)$/))) {
     saveSleeping(sleeping.filter(x => x.sessionId !== r![1]));
@@ -2796,7 +2832,7 @@ const MCP_LOG: Record<string, string> = { send: "Nachricht: ", force: "Unterbroc
 const mcpAgent = (id: string) => { const a = agentOf(id); if (!a) throw new ActionError(404, "Agent not found"); return a; };
 const mcpDeps: McpDeps = {
   mode: mcpMode,
-  agents: () => poller.snapshot.agents.map(a => ({ id: a.id, project: a.project, kind: a.kind || "claude", status: mcpWaiting(a) ? "blocked" : a.status, title: plainTitle(a.title), waiting: mcpWaiting(a), session: a.sessionId || undefined, queued: queue.list(a.id).length })),
+  agents: () => poller.snapshot.agents.map(a => ({ id: a.id, project: a.project, kind: a.kind || "claude", status: mcpWaiting(a) ? "blocked" : a.status, title: plainTitle(a.title), waiting: mcpWaiting(a), session: a.sessionId || undefined, queued: queue.list(a.id).length, origin: originOf(origins, a) })),
   async chat(id, limit) {
     const a = agentOf(id); if (!a) return [];
     const i = await session(a);
@@ -2937,6 +2973,8 @@ const mcpDeps: McpDeps = {
       if (e instanceof WorktreeError || e instanceof GitError) throw new ActionError(e.status, "Worktree anlegen: " + e.message);
       throw e;
     }
+    // Herkunft merken, bevor herdr das Fenster meldet: die App zeigt den Agent gleich mit Marke MCP
+    saveOrigins(noteOrigin(origins, r.pane, "mcp", Date.now()));
     // Erst zurück, wenn der Agent in der Liste steht
     for (let i = 0; i < 20 && !poller.snapshot.agents.some(a => a.id === r.pane); i++) { await poller.tick(); if (!poller.snapshot.agents.some(a => a.id === r.pane)) await Bun.sleep(500); }
     scheduleState();

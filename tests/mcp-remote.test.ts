@@ -24,7 +24,7 @@ function fakeDeps(mode: McpMode = "full", extra: McpProject[] = []) {
   const agents: McpAgent[] = [
     { id: "w1:p1", project: "shop", kind: "claude", status: "blocked", title: "Checkout", waiting: true },
     { id: "w1:p2", project: "blog", kind: "codex", status: "working", title: "", waiting: false },
-    { id: "w2:p1", project: "api", kind: "claude", status: "done", title: "Auth", waiting: false },
+    { id: "w2:p1", project: "api", kind: "claude", status: "done", title: "Auth", waiting: false, origin: "mcp" },
     { id: "w2:p2", project: "api", kind: "opencode", status: "idle", title: "Docs", waiting: false },
   ];
   const dialogs: Record<string, McpDialog> = { "w1:p1": { question: "Bash command\nrm -rf dist", options: [{ n: 1, label: "Yes" }, { n: 2, label: "No" }], hash: "h1" } };
@@ -106,6 +106,9 @@ test("list_agents, read_chat (gekürzt), pending_questions mit Hash", async () =
   const l = JSON.parse(text(await call(d, "list_agents")));
   expect(l).toHaveLength(4);
   expect(l[0]).toMatchObject({ id: "w1:p1", project: "shop", waiting_for_user: true });
+  // Über start_agent gestartet: started_via, sonst fehlt das Feld
+  expect(l[2].started_via).toBe("mcp");
+  expect("started_via" in l[0]).toBe(false);
   const c = JSON.parse(text(await call(d, "read_chat", { agent: "blog", limit: 99 })));
   expect(c.messages).toHaveLength(2);
   expect(c.messages[1].text.length).toBeLessThan(1600);

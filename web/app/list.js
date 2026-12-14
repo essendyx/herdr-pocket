@@ -16,6 +16,7 @@
   const tsearchHTML = (...a) => H.tsearchHTML(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ act, ago, renderConn, renderList, toast, wake });
+  const openSession = (...a) => H.openSession(...a);
   // Statuszahlen: am Handy seitlich wischen, am PC schiebt das Mausrad die Reihe seitlich (nur wenn sie überläuft)
   { const c = $("#counts");
     if (c) c.addEventListener("wheel", e => {
@@ -131,6 +132,8 @@
   // Modell, Modus und Effort bzw. die Art des Agents
   const cfgHTML = a => isClaude(a) ? '<span class="cfgmini" title="Modell, Modus und Effort">' + esc(modelName(a.model).split(" ")[0]) + ' · ' + esc((MODE[a.mode] || MODE.default).s.split(" ")[0]) + ' · ' + esc(EFF[a.effort] || a.effort || "?") + '</span>'
     : '<span class="cfgmini kind-' + esc(a.kind) + '">' + esc(KIND_NAME[a.kind] || a.kind) + '</span>';
+  // Über die Fernsteuerung (MCP, start_agent) gestartet: kleine Marke in der Zeile, auch schlafend und beendet
+  const originHTML = a => a.origin === "mcp" ? '<span class="originmark" title="Über die Fernsteuerung (MCP) gestartet">MCP</span>' : "";
   // Laufen Agents verschiedener Art, trägt jede Zeile ohne Claude ihre Art (gesetzt in renderList)
   let mixedKinds = false;
   // Schlafender Agent: ausgegraut mit hohlem Punkt, Tippen weckt ihn auf und öffnet den Chat
@@ -140,8 +143,19 @@
       '<button type="button" class="cardhit" data-wake="' + esc(a.sessionId) + '" title="Schläft, tippen zum Aufwecken" aria-labelledby="' + labelIds(cid, inGroup) + '"></button>' +
       '<span class="dot sleep"></span>' + projHTML(a, cid, inGroup) +
       '<span class="title" id="' + cid + 't"><b class="zz" data-i18n>Schläft</b>' + (t ? ' · ' + esc(t) : "") + '</span>' +
-      '<span class="time"><button type="button" class="rowx hov forget" data-forget="' + esc(a.sessionId) + '" title="Aus der Liste entfernen" aria-label="Aus der Liste entfernen">' + X_SVG + '</button>' +
+      '<span class="time">' + originHTML(a) + '<button type="button" class="rowx hov forget" data-forget="' + esc(a.sessionId) + '" title="Aus der Liste entfernen" aria-label="Aus der Liste entfernen">' + X_SVG + '</button>' +
       '<span class="ago" id="' + cid + 's">' + esc(ago(a.lastActive || a.sleptAt)) + '</span></span></div>';
+  }
+  // Ehemaliger Agent (beendet, Fenster zu, VM neu gestartet): ausgegraut, Tippen setzt die Sitzung nach Rückfrage fort
+  function endedCardHTML(x, inGroup) {
+    const cid = cardId("ended:" + x.key), t = titleOf(x, inGroup), can = canResume(x);
+    return '<div class="card arow ended' + (inGroup ? " noproj" : "") + '" data-card="ended:' + esc(x.key) + '">' +
+      '<button type="button" class="cardhit" data-ended-open="' + esc(x.key) + '" title="' + (can ? "Beendet, tippen zum Fortsetzen" : "Beendet, lässt sich nicht fortsetzen") + '" aria-labelledby="' + labelIds(cid, inGroup) + '"></button>' +
+      '<span class="dot ended"></span>' + projHTML(x, cid, inGroup) +
+      '<span class="title" id="' + cid + 't"><b class="zz" data-i18n>Beendet</b>' + (t ? ' · ' + esc(t) : "") + '</span>' +
+      '<span class="time">' + originHTML(x) + (mixedEnded && !isClaude(x) ? cfgHTML(x) : "") +
+      '<button type="button" class="rowx hov forget" data-ended-forget="' + esc(x.key) + '" title="Aus der Liste entfernen" aria-label="Aus der Liste entfernen">' + X_SVG + '</button>' +
+      '<span class="ago" id="' + cid + 's">' + esc(ago(x.endedAt)) + '</span></span></div>';
   }
   function cardHTML(a, inGroup) {
     if (a.sleeping) return sleepCardHTML(a, inGroup);
@@ -175,7 +189,7 @@
       (usesBrowser(a) && H.S.browser ? '<button type="button" class="bmark" data-open-browser title="Browser live ansehen" aria-label="Browser live ansehen">' + GLOBE_SVG + '</button>' : "") +
       (a.prNew > 0 ? '<span class="bmark prcmark" data-noi18n title="' + esc(PL(a.prNew, "{n} neuer PR-Kommentar", "{n} neue PR-Kommentare")) + '">PR ' + Number(a.prNew) + '</span>' : "") +
       previewsOf(a).slice(0, 1).map(p => '<button type="button" class="bmark pmark" data-preview="' + Number(p.port) + '" title="Dev-Server ansehen">:' + Number(p.port) + '</button>').join("") +
-      '<span class="ago" id="' + cid + 's">' + esc(ago(st === "working" ? a.since : a.lastActive || a.since, st)) + '</span>' +
+      originHTML(a) + '<span class="ago" id="' + cid + 's">' + esc(ago(st === "working" ? a.since : a.lastActive || a.since, st)) + '</span>' +
       // Neue Anfrage (Verlauf leeren): beim Überfahren anstelle der Zeit, im selben Platz. Nur wenn der Agent nichts tut.
       (H.canNewChat(a) ? '<button type="button" class="rownew hov' + (H.armed === "newchat:" + a.id ? " armed" : "") + '" data-newchat="' + esc(a.id) + '" title="Verlauf leeren und neue Anfrage stellen">Neu</button>' : "") + '</span>' +
       (cur ? '<span class="meta">' + (a.branch ? '<code data-noi18n>' + esc(a.branch) + '</code> · ' : "") + cfgHTML(a) + '</span>' : "") +
@@ -218,6 +232,50 @@
       for (let i = 0; i < 40 && !byId(r.pane); i++) { if (i % 4 === 3) refreshState(); await waitMs(250); }
       if (byId(r.pane)) openAgent(r.pane); else toast("Aufgeweckt, erscheint gleich in der Liste");
     } catch (e) { toast(e.message || "Aufwecken ging nicht"); if (card) { card.classList.remove("waking"); if (z) z.textContent = "Schläft"; } }
+  }
+
+  // Ehemalige Agents: Liste vom Server (GET /api/history), erst geladen, wenn sie gebraucht wird. Der Zustand nennt nur
+  // Anzahl und Stand (S.ended.rev); weicht der Stand ab, wird neu geladen.
+  const ended = { rev: null, items: [], busy: false, failAt: 0 };
+  let mixedEnded = false;
+  const endedN = () => (H.S.ended && H.S.ended.n) || 0;
+  const canResume = x => !!x.sessionId && H.RESUMABLE(x);
+  function loadEnded() {
+    const want = H.S.ended ? H.S.ended.rev : 0;
+    if (ended.busy || ended.rev === want || Date.now() - ended.failAt < 10_000) return;
+    ended.busy = true;
+    API.get("/api/history").then(r => { Object.assign(ended, { rev: want, items: r.items || [], busy: false }); renderList(); },
+      () => { ended.busy = false; ended.failAt = Date.now(); });
+  }
+  const endedByKey = key => ended.items.find(x => x.key === key);
+  function openEnded(key) {
+    const x = endedByKey(key); if (!x) return;
+    if (!canResume(x)) { toast("Dieser Agent lässt sich nicht fortsetzen"); return; }
+    openSession({ sessionId: x.sessionId, kind: x.kind, project: x.project, cwd: x.cwd });
+  }
+  function forgetEnded(key) {
+    const x = endedByKey(key); if (!x) return;
+    H.confirmSheet("Aus der Liste entfernen?", T("„{titel}“ verschwindet aus der Liste der beendeten Agents. Die Sitzung selbst bleibt erhalten.", { titel: x.title || x.project }), [
+      { l: "Entfernen", kind: "danger", act: () => act(() => API.del("/api/history/" + H.enc(x.key))).then(() => { ended.items = ended.items.filter(y => y.key !== key); renderList(); refreshState(); }).catch(() => {}) }, { l: "Abbrechen" }]);
+  }
+  function toggleEnded() { H.store.set("endedOpen", !H.store.get("endedOpen", false)); renderList(); }
+  // Abschnitt "Beendet" unter der Agent-Liste (aufklappbar) bzw. in der Ansicht eines Projekts (nur dessen Agents)
+  function endedHTML(match, dir) {
+    const n = endedN();
+    if (!n) return "";
+    const open = !!dir || H.store.get("endedOpen", false);
+    if (open) loadEnded();
+    // Was inzwischen wieder läuft oder schläft, steht oben schon (die Liste im Gerät kann älter sein als der Zustand)
+    const busy = new Set(H.S.agents.map(a => a.sessionId).concat((H.S.sleeping || []).map(x => x.sessionId)).filter(Boolean));
+    const items = open ? ended.items.filter(x => !(x.sessionId && busy.has(x.sessionId)) && match(x) && (!dir || projDir(x) === dir)) : [];
+    mixedEnded = new Set(items.map(x => x.kind || "claude")).size > 1;
+    if (dir) return items.length ? '<div class="section-h" data-k="h-ended"><span>Beendet</span></div><div class="list rows" data-k="l-ended">' + items.map(x => endedCardHTML(x, true)).join("") + '</div>' : "";
+    let h = '<div class="section-h endedh" data-k="h-ended"><button type="button" class="sec-t endedtoggle" data-ended-toggle aria-expanded="' + open + '"><span>Beendet</span><b>' + n + '</b>' +
+      '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div>';
+    if (!open) return h;
+    if (ended.rev === null) return h + '<div class="loading">Lade …</div>';
+    if (!items.length) return h + '<div class="empty">Kein beendeter Agent passt.</div>';
+    return h + '<div class="list rows" data-k="l-ended">' + items.map(x => endedCardHTML(x)).join("") + '</div>';
   }
 
   function renderConn() {
@@ -273,6 +331,7 @@
       if (g.length) h += '<div class="section-h"><span>Agents</span></div><div class="list rows">' + g.map(a => cardHTML(a, true)).join("") + '</div>';
       if (all.length && !g.length) h += '<div class="empty" data-noi18n>' + esc(T("Kein Agent passt zu „{q}“.", { q: state.q })) + '</div>';
       if (sh.length) h += '<div class="section-h"><span>Shells</span></div><div class="list">' + sh.map(shellHTML).join("") + '</div>';
+      h += endedHTML(textMatch, dir);
       const wl = (H.S.worktrees || []).filter(x => x.main === dir);
       if (wl.length) h += '<div class="section-h"><span>Übrige Worktrees</span></div><div class="list">' + wl.map(wtLeftHTML).join("") + '</div>';
       // Andere Worktrees des Projekts im Projektordner (Git-Worktrees, Sammelordner, <projekt>-wt): dort lässt sich ein Agent starten
@@ -339,11 +398,12 @@
         (need.some(a => shown(a) === "done") ? '<button type="button" data-clear>Als gesehen markieren</button>' : "") + '</div><div class="list rows" data-k="l-need">' + need.map(a => cardHTML(a)).join("") + '</div>';
       if (rest.length) h += (need.length ? '<div class="section-h" data-k="h-recent"><span>Zuletzt</span></div>' : "") + '<div class="list rows" data-k="l-recent">' + rest.map(a => cardHTML(a)).join("") + '</div>';
       if (!all.length) h += '<div class="empty">' + (q || state.filter ? 'Kein Agent passt.' : "Gerade läuft kein Agent. Starte einen mit dem Plus.") + '</div>';
+      if (!state.filter) h += endedHTML(textMatch);
       h += tsearchHTML();
     }
     // Nur Geändertes neu: unveränderte Karten bleiben dieselben Elemente (Fokus, Bilder, keine Arbeit für i18n)
     keepFocus($("#listBody"), () => morph($("#listBody"), h));
   }
   // Für die anderen Teile: Konstanten
-  Object.assign(H, { assignChat, assignSheet, byId, canFav, favBtn, inTemp, isArch, isFav, loadProjList, projDir, projName, shellById, shown, sleepers, toggleArch, toggleFav, waitMs });
+  Object.assign(H, { assignChat, assignSheet, byId, canFav, endedByKey, favBtn, forgetEnded, inTemp, isArch, isFav, loadProjList, openEnded, projDir, projName, shellById, shown, sleepers, toggleArch, toggleEnded, toggleFav, waitMs });
 })();

@@ -2571,5 +2571,11 @@ window.I18N_EN = {
 "HERDR_APP_MCP_OIDC_ISSUER ist keine Adresse, z. B. https://keycloak.example.com/realms/alfred": "HERDR_APP_MCP_OIDC_ISSUER is not an address, e.g. https://keycloak.example.com/realms/alfred",
 "HERDR_APP_MCP_OIDC_ISSUER muss eine https-Adresse ohne Anmeldedaten, Query und Anker sein": "HERDR_APP_MCP_OIDC_ISSUER must be an https address without credentials, query and fragment",
 "HERDR_APP_MCP_OIDC_AUDIENCE fehlt: die Audience, die der Anmeldeserver in die Tokens schreibt (empfohlen: die Adresse des Endpunkts)": "HERDR_APP_MCP_OIDC_AUDIENCE is missing: the audience the authorization server writes into the tokens (recommended: the endpoint's address)",
-"HERDR_APP_MCP_URL fehlt: die öffentliche Adresse des Endpunkts, z. B. https://alfred-mcp.example.com/mcp": "HERDR_APP_MCP_URL is missing: the public address of the endpoint, e.g. https://alfred-mcp.example.com/mcp"
+"HERDR_APP_MCP_URL fehlt: die öffentliche Adresse des Endpunkts, z. B. https://alfred-mcp.example.com/mcp": "HERDR_APP_MCP_URL is missing: the public address of the endpoint, e.g. https://alfred-mcp.example.com/mcp",
+"Über die Fernsteuerung (MCP) gestartet": "Started via remote control (MCP)",
+"Beendet, tippen zum Fortsetzen": "Ended, tap to resume",
+"Beendet, lässt sich nicht fortsetzen": "Ended, cannot be resumed",
+"Dieser Agent lässt sich nicht fortsetzen": "This agent cannot be resumed",
+"Kein beendeter Agent passt.": "No ended agent matches.",
+"„{titel}“ verschwindet aus der Liste der beendeten Agents. Die Sitzung selbst bleibt erhalten.": "“{titel}” is removed from the list of ended agents. The session itself is kept."
 };

@@ -16,7 +16,8 @@ import type { Urgent, UrgentMode } from "./urgent.ts";
 export type McpMode = "off" | "read" | "full";
 export const MCP_MODES: McpMode[] = ["off", "read", "full"];
 
-export type McpAgent = { id: string; project: string; kind: string; status: string; title: string; waiting: boolean; session?: string; queued?: number };
+// origin "mcp": über die Fernsteuerung gestartet (start_agent), siehe server/history.ts
+export type McpAgent = { id: string; project: string; kind: string; status: string; title: string; waiting: boolean; session?: string; queued?: number; origin?: string };
 export type McpMessage = { role: "user" | "assistant"; text: string; at?: string };
 export type McpDialog = { question: string; options: { n: number; label: string }[]; hash: string; unsupported?: string };
 // main: Ordner ist ein Worktree (oder Sammelordner voller Worktrees) dieses Hauptprojekts; archived: im Archiv der App
@@ -86,7 +87,7 @@ const AGENT = S("Agent id from list_agents, or a unique project name");
 const READ_TOOLS = [
   {
     name: "list_agents",
-    description: "List the coding agents (Claude Code, Codex, Antigravity, opencode) running on the user's server: id, project, kind, status (working, blocked = waits for the user, done, idle) and whether a question or approval is pending.",
+    description: "List the coding agents (Claude Code, Codex, Antigravity, opencode) running on the user's server: id, project, kind, status (working, blocked = waits for the user, done, idle), whether a question or approval is pending and started_via mcp for agents started with start_agent.",
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true },
   },
@@ -541,7 +542,7 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
   switch (name) {
     case "list_agents":
       if (!list.length) return "No agents are running.";
-      return JSON.stringify(list.map(a => ({ id: a.id, project: a.project, kind: pubKind(a.kind), status: a.status, title: a.title || undefined, waiting_for_user: a.waiting || undefined })));
+      return JSON.stringify(list.map(a => ({ id: a.id, project: a.project, kind: pubKind(a.kind), status: a.status, title: a.title || undefined, waiting_for_user: a.waiting || undefined, started_via: a.origin || undefined })));
     case "read_chat": {
       const a = findAgent(list, args.agent);
       const limit = Math.min(30, Math.max(1, Math.floor(Number(args.limit) || 8)));

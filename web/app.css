@@ -859,6 +859,16 @@ input, textarea, select { font-size: 16px !important; }
 .card.sleeping .title, .card.sleeping .proj { opacity: 0.6; }
 .card.sleeping .zz { font-weight: 600; color: var(--fg); opacity: 0.75; }
 .card.sleeping.waking { opacity: 0.6; pointer-events: none; }
+/* Beendete Agents (ehemalige): wie schlafende ausgegraut, Punkt gestrichelt */
+.card.ended { background: transparent; border-style: dashed; }
+.card.ended .title, .card.ended .proj { opacity: 0.55; }
+.card.ended .zz { font-weight: 600; color: var(--muted); }
+.dot.ended { background: transparent; border: 2px solid var(--idle); box-sizing: border-box; opacity: 0.45; }
+.section-h .endedtoggle { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }
+.section-h .endedtoggle svg { width: 14px; height: 14px; transition: transform 0.15s; }
+.section-h .endedtoggle[aria-expanded="true"] svg { transform: rotate(180deg); }
+/* Über die Fernsteuerung (MCP) gestartet */
+.originmark { display: inline-block; flex: none; padding: 0 4px; border: 1px solid currentColor; border-radius: 4px; font-size: 10px; font-weight: 700; line-height: 1.45; letter-spacing: 0.04em; color: var(--accent); white-space: nowrap; }
 .card .forget:hover { color: var(--blocked); border-color: var(--blocked); }
 
 .card .time { display: inline-flex; align-items: center; gap: 2px; }
