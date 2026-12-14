@@ -2,13 +2,15 @@
 // Streamable HTTP, nur JSON-Antworten, kein SSE. Angemeldet wird über Cloudflare Access mit Managed OAuth: Access ist der
 // OAuth-Server, die App prüft nur das Access-JWT einer eigenen Access-App (HERDR_APP_MCP_AUD). Ohne diese Einrichtung gibt es /mcp nicht.
 // Nicht für die Agents auf diesem Rechner: die nutzen bin/herdr-mcp.ts und bekommen nie Werkzeuge zum Freigeben.
-// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, offene Fragen), voll (zusätzlich Agent starten, Nachricht senden
+// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, offene Fragen, Suche), voll (zusätzlich Agent starten, Nachricht senden
 // und Fragen beantworten).
+
+import { parseTerms, SearchArgError, SEARCH_SCOPES, type SearchOpts, type SearchResult, type SearchHit, type SearchScope } from "./mcpsearch.ts";
 
 export type McpMode = "off" | "read" | "full";
 export const MCP_MODES: McpMode[] = ["off", "read", "full"];
 
-export type McpAgent = { id: string; project: string; kind: string; status: string; title: string; waiting: boolean };
+export type McpAgent = { id: string; project: string; kind: string; status: string; title: string; waiting: boolean; session?: string };
 export type McpMessage = { role: "user" | "assistant"; text: string; at?: string };
 export type McpDialog = { question: string; options: { n: number; label: string }[]; hash: string; unsupported?: string };
 export type McpProject = { name: string; path: string; agents: number; git?: boolean };
@@ -43,6 +45,8 @@ export type McpDeps = {
   start(o: McpStart): Promise<McpStarted>;
   // Neues Projekt im Projektordner, leer, mit git init oder als Klon
   createProject(o: { name: string; git: boolean; clone?: string }): Promise<McpProject>;
+  // Suche über Projekte, Verläufe und Dateien (mcpsearch.ts), alle Treffer nach Rang
+  search(o: SearchOpts): Promise<SearchResult>;
 };
 
 export class McpToolError extends Error {}
@@ -73,6 +77,31 @@ const READ_TOOLS = [
     name: "agent_options",
     description: "List what start_agent accepts for each kind of agent set up on the server: models (id, name, effort levels, default effort), the default model, permission modes with their meaning, the default mode and whether a title can be set.",
     inputSchema: { type: "object", properties: { kind: { type: "string", enum: ["claude", "codex", "antigravity", "opencode"], description: "Only this kind (optional)" } } },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "search",
+    description: "Search the user's server directly, without starting an agent: project names and paths, the chat histories of all coding agents (also ended ones) and the contents of files in the projects folder. "
+      + "Returns ranked results (best and most recent first) with snippets, matches marked as **match**. All words must occur in the same chat message or in the same file; put a phrase in double quotes. "
+      + "Matching ignores case and is literal, no regular expressions. Narrow it with scope, project, agent, kind, since, until and file_type; page with offset (next_offset in the result). "
+      + "Chat results name the agent id when that agent is still running (then read_chat shows more). File paths are relative to the projects folder. "
+      + "Read only. Never searched: node_modules, .git, hidden files, binary files, files over 1 MB, lock files and files that look like keys or secrets.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        query: S("Words to find, e.g. deploy cloudflare or \"remote control\". At least one word with 2 or more characters"),
+        scope: { type: "string", enum: SEARCH_SCOPES, description: "What to search, default all. With agent or kind, all means chats; with file_type it means files" },
+        project: S("Only this project (name from list_projects)"),
+        agent: S("Only the chat of this running agent: id from list_agents or a unique project name"),
+        kind: { type: "string", enum: ["claude", "codex", "antigravity", "opencode"], description: "Only chats of this kind of agent" },
+        since: S("Only chat messages or file changes from then on: a date (2026-12-01), a time (2026-12-01T14:00), or 24h, 7d, 2w, today, yesterday"),
+        until: S("Only up to then, same formats; a date alone means the end of that day"),
+        file_type: S("Only files with these extensions, comma separated, e.g. ts or md,txt"),
+        limit: { type: "integer", description: "Results per page, 1 to 50, default 10" },
+        offset: { type: "integer", description: "Skip this many results, from next_offset of the previous page, default 0" },
+      },
+      required: ["query"],
+    },
     annotations: { readOnlyHint: true },
   },
   {
@@ -207,6 +236,75 @@ export function checkStart(ko: McpKindOptions | undefined, kind: string, args: a
   }
   return out;
 }
+// Zeitangabe der Suche: Datum, Zeitpunkt oder relativ (24h, 7d, 2w, today, yesterday); ein Datum allein bei until bis Tagesende
+export function parseWhen(v: unknown, end: boolean, now: number, field = end ? "until" : "since"): number | undefined {
+  const s = low(v);
+  if (!s) return undefined;
+  const day = (offset: number) => { const d = new Date(now); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() + offset); return d.getTime(); };
+  if (s === "today" || s === "yesterday") { const a = day(s === "today" ? 0 : -1); return end ? a + 864e5 - 1 : a; }
+  const rel = /^(\d{1,4})\s*(h|d|w)$/.exec(s);
+  if (rel) return now - Number(rel[1]) * { h: 36e5, d: 864e5, w: 7 * 864e5 }[rel[2] as "h" | "d" | "w"];
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) { const a = Date.parse(s + "T00:00:00"); if (Number.isFinite(a)) return end ? a + 864e5 - 1 : a; }
+  else if (/^\d{4}-\d{2}-\d{2}[t ]\d{2}:\d{2}/.test(s)) { const a = Date.parse(String(v).trim().replace(" ", "T")); if (Number.isFinite(a)) return a; }
+  throw new McpToolError(`Invalid ${field}: use a date like 2026-12-01, a time like 2026-12-01T14:00, or 24h, 7d, 2w, today, yesterday`);
+}
+
+export type SearchPage = { opts: SearchOpts; limit: number; offset: number };
+// Argumente von search prüfen und in Suchoptionen übersetzen; Fehler nennen, was geht
+export function searchArgs(args: any, agents: McpAgent[], projects: McpProject[], now: number): SearchPage {
+  let terms: string[];
+  try { terms = parseTerms(args.query); } catch (e) { throw new McpToolError(e instanceof SearchArgError ? e.message : "Invalid query"); }
+  let scope = (low(args.scope) || "all") as SearchScope;
+  if (!SEARCH_SCOPES.includes(scope)) throw new McpToolError(`Unknown scope ${scope}. Scopes: ${SEARCH_SCOPES.join(", ")}`);
+  const opts: SearchOpts = { terms, scope };
+  const key = String(args.project ?? "").trim();
+  if (key) {
+    const p = projects.find(x => x.name.toLowerCase() === key.toLowerCase());
+    if (!p) throw new McpToolError(`Unknown project ${key}. Call list_projects.`);
+    opts.project = p.name;
+  }
+  const chatOnly: string[] = [];
+  if (String(args.agent ?? "").trim()) {
+    const a = findAgent(agents, args.agent);
+    if (!a.session) throw new McpToolError(`${a.project} (${a.id}) has no chat yet`);
+    opts.session = a.session; opts.kinds = [a.kind]; chatOnly.push("agent");
+  }
+  const kind = low(args.kind);
+  if (kind) {
+    const k = KIND_IN[kind];
+    if (!k) throw new McpToolError(`Unknown kind ${kind}. Kinds: claude, codex, antigravity, opencode`);
+    if (opts.kinds && !opts.kinds.includes(k)) throw new McpToolError(`The agent is not of kind ${kind}`);
+    opts.kinds = [k]; chatOnly.push("kind");
+  }
+  const ft: string = Array.isArray(args.file_type) ? args.file_type.map(String).join(",") : String(args.file_type ?? "");
+  const exts: string[] = [...new Set(ft.split(/[\s,;]+/).map((x: string) => x.trim().replace(/^\*?\./, "").toLowerCase()).filter(Boolean))];
+  if (exts.some(e => !/^[a-z0-9_+-]{1,15}$/.test(e))) throw new McpToolError("Invalid file_type: extensions like ts, md or tsx, comma separated");
+  if (exts.length > 10) throw new McpToolError("file_type: at most 10 extensions");
+  if (exts.length) opts.exts = exts;
+  if (chatOnly.length && exts.length) throw new McpToolError(`${chatOnly.join(" and ")} filter chats, file_type filters files; use one of them`);
+  if (scope === "all") scope = chatOnly.length ? "chats" : exts.length ? "files" : "all";
+  else if (chatOnly.length && scope !== "chats") throw new McpToolError(`${chatOnly.join(" and ")} only work with scope chats`);
+  else if (exts.length && scope !== "files") throw new McpToolError("file_type only works with scope files");
+  opts.scope = scope;
+  const since = parseWhen(args.since, false, now), until = parseWhen(args.until, true, now);
+  if (since !== undefined) opts.since = since;
+  if (until !== undefined) opts.until = until;
+  if (since !== undefined && until !== undefined && since > until) throw new McpToolError("since is after until");
+  const limit = Math.min(50, Math.max(1, Math.floor(Number(args.limit) || 10)));
+  const offset = Math.min(1000, Math.max(0, Math.floor(Number(args.offset) || 0)));
+  return { opts, limit, offset };
+}
+
+const iso = (t?: number) => t ? new Date(t).toISOString() : undefined;
+function hitOut(h: SearchHit) {
+  if (h.type === "project") return { type: "project", project: h.name, path: h.path, running_agents: h.agents };
+  if (h.type === "chat") return {
+    type: "chat", project: h.project, kind: pubKind(h.kind), agent: h.agent, state: h.agent ? "running" : "ended", session: h.session,
+    last_match_at: iso(h.last), matching_messages: h.count, matches: h.matches.map(m => ({ role: m.role, at: iso(m.at), text: m.snippet })),
+  };
+  return { type: "file", project: h.project, file: h.path, modified: iso(h.mtime), size: h.size, matching_lines: h.count, matches: h.matches };
+}
+
 const clip = (s: string, n = MAX_TEXT) => (s.length > n ? s.slice(0, n) + " …" : s);
 
 async function callTool(d: McpDeps, name: string, args: any): Promise<string> {
@@ -240,6 +338,18 @@ async function callTool(d: McpDeps, name: string, args: any): Promise<string> {
         modes: o.modes.length ? o.modes : undefined, default_mode: o.mode ?? undefined, title: o.title,
         branch: "any kind: needs a git project",
       })));
+    }
+    case "search": {
+      const { opts, limit, offset } = searchArgs(args, list, d.projects(), Date.now());
+      const r = await d.search(opts);
+      const total = r.hits.length;
+      const head = { query: opts.terms, scope: opts.scope, total };
+      if (!total) return JSON.stringify({ ...head, results: [], notes: r.notes.length ? r.notes : undefined, hint: "Nothing found. Try fewer or other words, another scope, or fewer filters." });
+      if (offset >= total) return JSON.stringify({ ...head, offset, results: [], hint: `Only ${total} results; use a smaller offset.` });
+      return JSON.stringify({
+        ...head, offset, results: r.hits.slice(offset, offset + limit).map(hitOut),
+        next_offset: offset + limit < total ? offset + limit : undefined, notes: r.notes.length ? r.notes : undefined,
+      });
     }
     case "pending_questions": {
       const open = (await Promise.all(list.filter(a => a.waiting).map(async a => ({ a, q: await d.dialog(a.id) })))).filter(x => x.q);
@@ -333,7 +443,7 @@ export async function handleMcp(d: McpDeps, msg: any, appName = "herdr"): Promis
         protocolVersion: v,
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: "herdr-pocket", title: appName, version: "1" },
-        instructions: `Remote control for ${appName}, the user's coding agents. Read freely. Before start_agent, create_project, send_message or answer_question, always say what you will do and wait for the user's clear yes.`,
+        instructions: `Remote control for ${appName}, the user's coding agents. Read freely; search finds projects, chats (also ended ones) and file contents without starting an agent. Before start_agent, create_project, send_message or answer_question, always say what you will do and wait for the user's clear yes.`,
       });
     }
     case "ping":

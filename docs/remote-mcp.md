@@ -2,7 +2,7 @@
 
 [← README](../README.md)
 
-The app can offer an MCP endpoint, `/mcp`, so that an assistant outside your network can see and steer your agents. A typical use is a custom connector in Claude (web, desktop, mobile apps, voice mode): "Who is waiting for me?", "What did the shop agent answer?", "Tell the blog agent to run the tests", "Start a Codex agent in the shop project".
+The app can offer an MCP endpoint, `/mcp`, so that an assistant outside your network can see and steer your agents. A typical use is a custom connector in Claude (web, desktop, mobile apps, voice mode): "Who is waiting for me?", "What did the shop agent answer?", "Tell the blog agent to run the tests", "Start a Codex agent in the shop project", "Where did we talk about the Cloudflare tunnel?".
 
 It is off unless you set it up, and it needs Cloudflare Access. Access acts as the OAuth server (Managed OAuth); the app only checks the Access token of a second Access application. Your normal sign-in stays as it is.
 
@@ -14,6 +14,7 @@ It is off unless you set it up, and it needs Cloudflare Access. Access acts as t
 | `read_chat` | read | Latest messages between you and one agent |
 | `list_projects` | read | Projects where an agent can be started (the same list as *New agent* in the app), with path, number of running agents and whether it is a git repository |
 | `agent_options` | read | What `start_agent` accepts per kind: models with effort levels, permission modes, defaults, whether a title works |
+| `search` | read | Searches project names and paths, the chats of all agents (also ended ones) and file contents in the projects folder; ranked results with snippets, filters and pages (see below) |
 | `pending_questions` | read | Open questions and approvals with their options and a hash |
 | `send_message` | read and control | Sends a message to an agent (queued while it works) |
 | `answer_question` | read and control | Answers a pending question or approval with one of its options |
@@ -23,6 +24,17 @@ It is off unless you set it up, and it needs Cloudflare Access. Access acts as t
 Agents are addressed by id or by project name. `answer_question` needs the hash from `pending_questions` and fails if the question changed in between. Multiple choice questions and questions that need typed text are answered in the app. The tools ask the assistant to read back every message, answer and start (project, kind, first message) and to wait for your yes before it acts.
 
 `start_agent` starts the agent like *New agent* in the app (the same code path): in the project folder or a new worktree, with the default model and effort for agents unless given, Claude in the app's default mode `auto`. Only kinds set up on the server work; an unknown project, kind, model, effort or mode gets an error that lists the valid values. It returns once herdr reports the agent ready for input, so `send_message` works right away. If a step fails, the error names it; a half-started tab is closed again. If the agent is already running and only setting its name or the first message failed, `start_agent` still returns its id, with `warnings` saying what failed. Starting stops at a limit of running agents, chosen in the settings (10, 20 or 30, default 20).
+
+### Search
+
+`search` answers questions like "where did I discuss X" or "which file sets Y" without starting an agent.
+
+- **Query:** words, or a phrase in double quotes. All words must occur in the same chat message or the same file (in any line); case does not matter, the text is matched literally (no regular expressions).
+- **What it searches** (`scope`, default `all`): `projects` (name and path), `chats` (your messages and the agents' answers in Claude Code, Codex, Antigravity and opencode, running and ended; tool calls and their output are not part of it), `files` (contents of text files in the projects folder).
+- **Filters:** `project`, `agent` (a running agent: only its chat), `kind`, `since` and `until` (a date like `2026-12-01`, a time like `2026-12-01T14:00`, or `24h`, `7d`, `2w`, `today`, `yesterday`; for chats the time of the message, for files the last change), `file_type` (extensions, e.g. `ts,md`). `agent` and `kind` narrow `all` to chats, `file_type` to files.
+- **Ranking:** best first: all words as whole words or as the phrase, more matches, file name or project name matching, recent activity, a running agent. Each result has up to three snippets with the matches marked as `**match**`; for files with line number and the line before and after.
+- **Pages:** `limit` (1 to 50, default 10) and `offset`; the result has `total` and `next_offset`. Results are kept for a minute, so further pages are quick.
+- **Limits and safety:** read only. Only the projects folder (`HERDR_APP_PROJECTS`, default `~/src`); chats only if their working folder lies in it; symbolic links are not followed. Never searched: `node_modules`, `.git`, hidden files and folders (such as `.env`), files ignored by `.gitignore`, binary files, files over 1 MB, lock and minified files, and files that look like keys or secrets (`*.pem`, `*.key`, `id_rsa*`, `*secret*`, `*credential*`, ...). Searches run with ripgrep with a time and size limit; if one is hit, `notes` says so.
 
 Under *Settings > Features > Remote control (MCP)* you choose *Off*, *Read only* (the default) or *Read and control*. Every message, answer and start this way shows up in the activity. Write actions are limited to 30 in 10 minutes.
 
