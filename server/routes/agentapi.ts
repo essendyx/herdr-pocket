@@ -9,7 +9,17 @@ import { json, fail } from "../http.ts";
 
 // backlog: Liste für add_backlog_item, backlogLimit wie limit bei notify_user, projectOf: Projektordner zu einem Arbeitsordner
 export type AgentApiDeps = { poller: Poller; settings: () => Settings; pushHub: PushHub; activity: Activity; limit: NotifyLimit;
-  backlog?: Backlog; backlogLimit?: NotifyLimit; projectOf?: (cwd: string) => string };
+  backlog?: Backlog; backlogLimit?: NotifyLimit; projectOf?: (cwd: string) => string;
+  // end_session: den Agent nach seinem laufenden Schritt beenden (archiviert) und das Fazit melden
+  end?: (pane: string, summary: string) => void };
+
+// Fenster des Agents, der ruft: HERDR_PANE_ID, wenn es zum Ordner passt, sonst der einzige Agent in diesem Ordner
+export function callerOf<A extends { id: string; cwd: string; home?: string }>(agents: A[], pane: string, cwd: string): A | null {
+  const inside = (a: A) => !!cwd && [a.home, a.cwd].some(d => !!d && (cwd === d || cwd.startsWith(d.replace(/\/+$/, "") + "/")));
+  if (pane) { const a = agents.find(x => x.id === pane); return a && inside(a) ? a : null; }
+  const hits = agents.filter(x => x.home === cwd || x.cwd === cwd);
+  return hits.length === 1 ? hits[0] : null;
+}
 
 export function agentApiRoutes(d: AgentApiDeps): (req: Request, url: URL) => Promise<Response> {
   const { poller, pushHub, activity, limit: agentNotifyLimit } = d;
@@ -27,6 +37,15 @@ export function agentApiRoutes(d: AgentApiDeps): (req: Request, url: URL) => Pro
       await pushHub.notifyAll({ title, body: message, pane: a?.id || "" });
       activity.add({ s: "notify", pane: a?.id || "", project: a?.project || "", w: LABEL.notify, d: message });
       return json({ ok: true, devices: pushHub.count() });
+    }
+    if (req.method === "POST" && url.pathname === "/api/agent/end" && d.end) {
+      const b: any = await req.json().catch(() => ({}));
+      const summary = String(b?.summary || "").replace(/[ \t]+/g, " ").trim().slice(0, 600);
+      if (!summary) return fail(400, "summary fehlt");
+      const a = callerOf(poller.snapshot.agents, typeof b?.pane === "string" ? b.pane : "", String(b?.cwd || ""));
+      if (!a) return fail(404, "Agent nicht gefunden");
+      d.end(a.id, summary);
+      return json({ ok: true, project: a.project });
     }
     if (req.method === "POST" && url.pathname === "/api/agent/backlog" && d.backlog) {
       const b: any = await req.json().catch(() => ({}));

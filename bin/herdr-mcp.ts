@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
 // MCP-Server "herdr" für die Agents (stdio, JSON-RPC 2.0 zeilenweise): schickt dem Nutzer eine Push-Mitteilung aufs Handy,
-// zeigt, was die anderen Agents gerade tun, und legt Folgeaufgaben im Backlog der App ab. Spricht mit der App auf diesem Rechner über /api/agent/* mit dem Token aus
+// zeigt, was die anderen Agents gerade tun, legt Folgeaufgaben im Backlog der App ab und beendet auf Wunsch den eigenen
+// Agent (end_session, für den autonomen Start). Das eigene Fenster kennt er aus HERDR_PANE_ID, die herdr jedem Fenster setzt. Spricht mit der App auf diesem Rechner über /api/agent/* mit dem Token aus
 // agent-token im Zustandsordner. Adresse: HERDR_APP_URL (Vorgabe http://127.0.0.1:7683), Zustand: HERDR_APP_STATE.
 import { readFileSync } from "fs";
 import { homedir } from "os";
@@ -37,6 +38,13 @@ export const TOOLS = [
     inputSchema: { type: "object", properties: {} },
   },
   {
+    name: "end_session",
+    description: "End your own session: the herdr app closes this agent once your current turn is over and keeps it in its list of ended agents (archived), where the user can resume it. "
+      + "Only call it when your task or the user tells you to end yourself when done (for example in autonomous mode), after everything is finished, pushed and merged, as your very last action. "
+      + "The summary is sent to the user's phone, so write it for the user: what was done, the pull request link, anything open.",
+    inputSchema: { type: "object", properties: { summary: { type: "string", description: "Short result for the user, 1 to 4 lines (max 600 characters)" } }, required: ["summary"] },
+  },
+  {
     name: "add_backlog_item",
     description: "Put a follow-up task into the user's backlog in the herdr app, for later. Use it for work that is out of scope right now but should not be forgotten (the user can start an agent from it with one tap). Do not use it for the current task, and do not duplicate items. Write the text as a self-contained task description, Markdown allowed.",
     inputSchema: { type: "object", properties: { text: { type: "string", description: "The task, self-contained: what and why, with file names or links where useful" }, project: { type: "string", description: "Optional project folder name; defaults to the project you are working in" } }, required: ["text"] },
@@ -53,6 +61,10 @@ export async function callTool(name: string, args: any): Promise<{ content: { ty
       const r = await api("GET", "/api/agent/agents");
       const lines = (r.agents || []).map((a: any) => `${a.project} (${a.kind}, ${a.status}) in ${a.cwd}`);
       return { content: [{ type: "text", text: lines.length ? lines.join("\n") : "No agents running." }] };
+    }
+    if (name === "end_session") {
+      const r = await api("POST", "/api/agent/end", { summary: String(args?.summary || ""), pane: process.env.HERDR_PANE_ID || undefined, cwd: process.cwd() });
+      return { content: [{ type: "text", text: `The app closes this agent (${r.project || "this project"}) when your current turn is over. Do not start new work; end your turn now with a short final message.` }] };
     }
     if (name === "add_backlog_item") {
       const r = await api("POST", "/api/agent/backlog", { text: String(args?.text || ""), project: args?.project ? String(args.project) : undefined, cwd: process.cwd() });
