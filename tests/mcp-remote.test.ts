@@ -48,6 +48,13 @@ function fakeDeps(mode: McpMode = "full", extra: McpProject[] = []) {
     kinds: () => ["claude", "codex", "agy"],
     maxAgents: () => 20,
     options: () => OPTIONS,
+    cleanupCands: () => [
+      { id: "w2:p1", project: "api", kind: "claude", title: "Auth", status: "done", waiting: false, queued: 0, idleSince: Date.now() - 3_600_000, origin: "mcp" },
+      { id: "w2:p2", project: "api", kind: "opencode", title: "Docs", status: "idle", waiting: false, queued: 0, idleSince: Date.now() - 3_600_000 },
+      { id: "w1:p2", project: "blog", kind: "codex", title: "", status: "working", waiting: false, queued: 0, idleSince: Date.now() },
+      { id: "w3:p1", project: "shop", kind: "claude", title: "", status: "done", waiting: false, queued: 0, idleSince: Date.now() - 60_000 },
+    ],
+    closeMany: async ids => { calls.push(["closeMany", ids]); return ids.map(id => id === "w2:p2" ? { id, ok: false, error: "started working again" } : { id, ok: true }); },
     stop: async (id, o) => { calls.push(["stop", id, o]); if (id === "w2:p2") throw Object.assign(new Error("Agent hat sich nicht beendet"), { status: 504 }); return { session: id === "w2:p1" ? "sess-1" : null }; },
     start: async o => { calls.push(["start", o]); return { id: "w9:p1", model: o.model || "opus", effort: o.effort || "high", mode: o.mode || "auto" }; },
     createProject: async o => { calls.push(["project", o]); return { name: o.name, path: "~/src/" + o.name, agents: 0, git: o.git || !!o.clone }; },
@@ -78,7 +85,7 @@ test("Werkzeuge je Stufe: aus keine, lesen ohne Schreibwerkzeuge, voll alle", as
   expect(toolsFor("off")).toEqual([]);
   const READ = ["list_agents", "read_chat", "list_projects", "agent_summary", "agent_diff", "usage", "agent_options", "search", "wait_for_agent", "get_usage", "pending_questions"];
   expect(toolsFor("read").map(t => t.name)).toEqual(READ);
-  expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "stop_agent", "create_project", "archive_project", "unarchive_project"]);
+  expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "stop_agent", "close_finished_agents", "create_project", "archive_project", "unarchive_project"]);
   for (const t of toolsFor("read")) expect(t.annotations).toEqual({ readOnlyHint: true });
   const { d, calls } = fakeDeps("read");
   const l = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/list" });
@@ -730,4 +737,28 @@ test("stop_agent nur bei Lesen und steuern", async () => {
   const e = await call(d, "stop_agent", { agent: "w2:p1" });
   expect(e.error || e.result.isError).toBeTruthy();
   expect(calls.some(c => c[0] === "stop")).toBe(false);
+});
+
+test("close_finished_agents: Probelauf, Beenden mit Archiv, Filter und Fehler", async () => {
+  const { d, calls } = fakeDeps();
+  const dry = JSON.parse(text(await call(d, "close_finished_agents", { dry_run: true })));
+  expect(dry.would_end.map((x: any) => x.agent)).toEqual(["w2:p1"]);
+  expect(Object.fromEntries(dry.kept.map((x: any) => [x.agent, x.reason]))).toEqual({ "w2:p2": "idle, not finished (include_idle closes it too)", "w1:p2": "is working", "w3:p1": "active 1 min ago" });
+  expect(calls.find(c => c[0] === "closeMany")).toBeUndefined();
+  const r = JSON.parse(text(await call(d, "close_finished_agents", { include_idle: true, min_idle_minutes: 0 })));
+  expect(calls.find(c => c[0] === "closeMany")[1]).toEqual(["w2:p1", "w2:p2", "w3:p1"]);
+  expect(r.ended.map((x: any) => x.agent)).toEqual(["w2:p1", "w3:p1"]);
+  expect(r.failed).toEqual([{ agent: "w2:p2", project: "api", error: "started working again" }]);
+  expect(r.note).toContain("2 agents ended and archived");
+  expect(calls.filter(c => c[0] === "log" && c[1] === "stop").map(c => c[2])).toEqual(["w2:p1", "w3:p1"]);
+  // Filter
+  const m = JSON.parse(text(await call(d, "close_finished_agents", { dry_run: true, only_started_via_mcp: true, include_idle: true })));
+  expect(m.would_end.map((x: any) => x.agent)).toEqual(["w2:p1"]);
+  const p = JSON.parse(text(await call(d, "close_finished_agents", { dry_run: true, project: "SHOP", min_idle_minutes: 0 })));
+  expect(p.would_end.map((x: any) => x.agent)).toEqual(["w3:p1"]);
+  expect(text(await call(d, "close_finished_agents", { project: "gibtsnicht" }))).toContain("No agent works on gibtsnicht");
+  expect(JSON.parse(text(await call(d, "close_finished_agents", { project: "blog" }))).note).toBe("Nothing to clean up.");
+  expect(text(await call(d, "close_finished_agents", { min_idle_minutes: -1 }))).toContain("0 to 10080");
+  expect(text(await call(d, "close_finished_agents", { dry_run: "ja" }))).toContain("must be true or false");
+  expect((await call(fakeDeps("read").d, "close_finished_agents", { dry_run: true })).result.isError).toBe(true);
 });

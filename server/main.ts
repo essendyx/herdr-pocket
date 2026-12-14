@@ -91,6 +91,7 @@ import { GitError, SAFE, hardened, pushedBranches, gitInfo, type Exec } from "./
 import { SummaryCache, type Ask as SumAsk, type SumMsg } from "./mcpsummary.ts";
 import { agentDiff } from "./mcpdiff.ts";
 import { usageResult, type CodexPart } from "./mcpusage.ts";
+import { autoCloseOf, autoPick, AUTO_CLOSE_HOURS, type CleanCand } from "./mcpcleanup.ts";
 import { inboxOrigin, instVersion, schluessel } from "./inbox.ts";
 import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
 import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, proxyPreview, previewBlocked, upstreamOf, type Preview } from "./preview.ts";
@@ -153,7 +154,7 @@ try { MCP_OIDC = oidcConfig(process.env); }
 catch (e) { if (!(e instanceof OidcConfigError)) throw e; MCP_OIDC_ERROR = e.message; console.error("Konfiguration: " + e.message + ". Fernsteuerung über OIDC ist aus."); }
 const verifyMcpOidc = MCP_OIDC ? makeOidcVerifier(MCP_OIDC, discoveryKeys(MCP_OIDC.issuer)) : null;
 if (MCP_OIDC) console.log(`Fernsteuerung (MCP): Anmeldung über ${MCP_OIDC.issuer}, Adresse ${MCP_OIDC.resource}`);
-type McpFile = { mode?: string; aud?: string; url?: string; maxAgents?: number };
+type McpFile = { mode?: string; aud?: string; url?: string; maxAgents?: number; autoClose?: { hours: number; scope: "mcp" | "all" } };
 function mcpSetup() {
   const f = readJson<McpFile>("mcp.json", {});
   const aud = typeof f.aud === "string" && validAud(f.aud) ? f.aud : MCP_ENV_AUD;
@@ -2272,6 +2273,11 @@ async function route(req: Request, url: URL): Promise<Response> {
       if (!MCP_MAX_AGENTS.includes(Number(b.maxAgents))) return fail(400, "Unbekannte Obergrenze");
       next.maxAgents = Number(b.maxAgents);
     }
+    if (b.autoClose !== undefined) {
+      const h = Number(b.autoClose?.hours), sc = b.autoClose?.scope;
+      if (!AUTO_CLOSE_HOURS.includes(h) || (sc !== "mcp" && sc !== "all")) return fail(400, "Unbekannte Einstellung zum Aufräumen");
+      next.autoClose = { hours: h, scope: sc };
+    }
     if (b.url !== undefined) {
       try { next.url = normMcpUrl(b.url); } catch (e: any) { return fail(400, e instanceof McpConfigError ? e.message : "Adresse ungültig, z. B. https://herdr-mcp.example.com"); }
       if (next.url && new URL(next.url).host === new URL(ORIGIN).host) return fail(400, "Die Fernsteuerung braucht eine eigene Adresse, nicht die der App");
@@ -2790,12 +2796,12 @@ function mcpView() {
   const team = CFG.auth.kind === "cloudflare" ? CFG.auth.issuer : "";
   // Eigener OIDC-Anmeldeserver: alles aus der Umgebung, in der App nur Stufe, Obergrenze und Prüfung
   if (MCP_OIDC) return {
-    available: true, configured: true, auth: "oidc", mode: mcpMode(), maxAgents: mcpMaxAgents(), url: MCP_OIDC.resource, urlFrom: "env",
+    available: true, configured: true, auth: "oidc", mode: mcpMode(), maxAgents: mcpMaxAgents(), autoClose: autoCloseOf(readJson<McpFile>("mcp.json", {}).autoClose), url: MCP_OIDC.resource, urlFrom: "env",
     oidc: { issuer: MCP_OIDC.issuer, audience: MCP_OIDC.audience, clients: MCP_OIDC.clients, users: MCP_OIDC.users.length },
   };
   return {
     oidcError: MCP_OIDC_ERROR || undefined,
-    available: CFG.auth.kind === "cloudflare", configured: !!(team && s.aud), mode: mcpMode(), maxAgents: mcpMaxAgents(), url: s.url, urlFrom: s.urlFrom,
+    available: CFG.auth.kind === "cloudflare", configured: !!(team && s.aud), mode: mcpMode(), maxAgents: mcpMaxAgents(), autoClose: autoCloseOf(readJson<McpFile>("mcp.json", {}).autoClose), url: s.url, urlFrom: s.urlFrom,
     audHint: s.aud ? "…" + s.aud.slice(-6) : "", audFrom: s.audFrom, team, callbacks: MCP_CALLBACKS,
     target: HOST + ":" + PORT, suggest: ORIGIN.startsWith("https://") ? "https://mcp-" + new URL(ORIGIN).host + "/mcp" : "",
   };
@@ -2838,6 +2844,39 @@ const mcpSummaryAsk = (): SumAsk | null => {
 // Vorspann im Aktivitätsprotokoll je Schreibaktion per MCP
 const MCP_LOG: Record<string, string> = { stop: "Agent beendet, ", send: "Nachricht: ", force: "Unterbrochen, dann Nachricht: ", cancel: "Abgebrochen: ", start: "Agent gestartet: ", project: "Projekt angelegt: ", archive: "Archiv: " };
 const mcpAgent = (id: string) => { const a = agentOf(id); if (!a) throw new ActionError(404, "Agent not found"); return a; };
+// Wie "Agent beenden" in der App: /exit, Fenster zu. Mit force zuerst unterbrechen (Esc), sonst nähme Claude /exit
+// erst nach dem laufenden Schritt an. Ob der Agent in der Liste der beendeten bleibt, sagt endMarks dem Poller.
+async function endAgentAs(a: Agent, o: { archive: boolean; force: boolean }) {
+  endMarks.set(a.id, { archive: o.archive, at: Date.now() });
+  try {
+    if (o.force && await actions.liveStatus(a.id) === "working") await actions.interrupt(a.id);
+    await actions.endAgent(a.id, false);
+  } catch (e) { if (agentOf(a.id)) endMarks.delete(a.id); throw e; }
+}
+// Kandidaten fürs Aufräumen (mcpcleanup.ts): ruhig seit dem letzten Statuswechsel oder der letzten Nachricht
+const cleanupCands = (): CleanCand[] => poller.snapshot.agents.map(a => ({
+  id: a.id, project: a.project, kind: a.kind || "claude", title: plainTitle(a.title), status: mcpWaiting(a) ? "blocked" : a.status, waiting: mcpWaiting(a),
+  queued: queue.list(a.id).length, idleSince: Math.max(a.since, mtimeOf(a) || 0), origin: originOf(origins, a),
+}));
+// Automatisch aufräumen (Einstellungen, Fernsteuerung): alle 5 Minuten fertige Agents nach der eingestellten Ruhezeit
+// archiviert beenden, unabhängig von der Stufe der Fernsteuerung. Jeder steht in der Aktivität.
+let autoCloseBusy = false;
+async function autoCloseTick() {
+  const ac = autoCloseOf(readJson<McpFile>("mcp.json", {}).autoClose);
+  if (!ac.hours || autoCloseBusy || !poller.snapshot.ok) return;
+  autoCloseBusy = true;
+  try {
+    for (const c of autoPick(cleanupCands(), ac, Date.now())) {
+      const a = agentOf(c.id);
+      if (!a || mcpWaiting(a) || await actions.liveStatus(a.id) === "working") continue;
+      try {
+        await endAgentAs(a, { archive: true, force: false });
+        broadcast({ type: "activity", entry: activity.add({ s: "end", pane: a.id, project: a.project, w: LABEL.autoClose, d: plainTitle(a.title) || a.project }) });
+      } catch (e: any) { console.error("Aufräumen:", a.project, e?.message || e); }
+    }
+  } finally { autoCloseBusy = false; scheduleState(); }
+}
+setInterval(() => { void autoCloseTick().catch(e => console.error("Aufräumen:", e)); }, 5 * 60_000);
 const mcpDeps: McpDeps = {
   mode: mcpMode,
   agents: () => poller.snapshot.agents.map(a => ({ id: a.id, project: a.project, kind: a.kind || "claude", status: mcpWaiting(a) ? "blocked" : a.status, title: plainTitle(a.title), waiting: mcpWaiting(a), session: a.sessionId || undefined, queued: queue.list(a.id).length, origin: originOf(origins, a) })),
@@ -2968,19 +3007,29 @@ const mcpDeps: McpDeps = {
       mode: c.engine === "claude" ? "auto" : null,
     };
   }),
-  // Wie "Agent beenden" in der App: /exit, Fenster zu. Mit force zuerst unterbrechen (Esc), sonst nähme Claude /exit
-  // erst nach dem laufenden Schritt an. Ob der Agent in der Liste der beendeten bleibt, sagt endMarks dem Poller.
   async stop(id, o) {
     const a = mcpAgent(id);
     mcpWrite();
-    endMarks.set(a.id, { archive: o.archive, at: Date.now() });
-    try {
-      if (o.force && await actions.liveStatus(a.id) === "working") await actions.interrupt(a.id);
-      await actions.endAgent(a.id, false);
-    } catch (e) { if (agentOf(a.id)) endMarks.delete(a.id); throw e; }
+    await endAgentAs(a, o);
     await poller.tick().catch(() => {});
     scheduleState();
     return { session: a.sessionId };
+  },
+  cleanupCands,
+  // Aufräumen: eine Schreibaktion für alle; wer seit der Auswahl wieder arbeitet oder fragt, bleibt
+  async closeMany(ids) {
+    mcpWrite();
+    const out: { id: string; ok: boolean; error?: string }[] = [];
+    for (const id of ids) {
+      const a = agentOf(id);
+      if (!a) { out.push({ id, ok: false, error: "Agent not found" }); continue; }
+      if (mcpWaiting(a) || await actions.liveStatus(a.id) === "working") { out.push({ id, ok: false, error: "started working again" }); continue; }
+      try { await endAgentAs(a, { archive: true, force: false }); out.push({ id, ok: true }); }
+      catch (e: any) { out.push({ id, ok: false, error: String(e?.message || e).slice(0, 150) }); }
+    }
+    await poller.tick().catch(() => {});
+    scheduleState();
+    return out;
   },
   // Wie "Neuer Agent" in der App (startNewAgent): Projektordner oder eigener Worktree, Vorgaben für Modell und Effort,
   // bei Claude der Modus der App (auto). Erst zurück, wenn der Agent bereit ist: dann geht send_message sofort.

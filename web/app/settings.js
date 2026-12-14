@@ -780,8 +780,10 @@
     ["agent_summary", "read", "Ergebnis eines Agents in wenigen Zeilen, mit PR-Link"], ["agent_diff", "read", "Änderungen im Git-Ordner eines Agents, Branch und PR"], ["usage", "read", "Token und Kosten je Agent, Projekt und Zeitraum"],
     ["agent_options", "read", "Modelle, Effort und Modi je Agent-Art"], ["search", "read", "Suche in Projekten, Verläufen (auch beendeten) und Dateien"],
     ["wait_for_agent", "read", "Warten, bis ein Agent fertig ist oder fragt"], ["get_usage", "read", "Abo-Verbrauch: 5 Stunden und Woche"], ["pending_questions", "read", "Offene Fragen und Freigaben"], ["send_message", "full", "Nachricht an einen Agent senden, auf Wunsch mit Unterbrechen oder als Notstopp"], ["answer_question", "full", "Frage oder Freigabe beantworten"],
-    ["start_agent", "full", "Neuen Agent starten, mit Modell, Effort, Modus, Name, Branch"], ["stop_agent", "full", "Agent sauber beenden, auf Wunsch archiviert"], ["create_project", "full", "Neues Projekt anlegen, leer, mit git init oder als Klon"]];
+    ["start_agent", "full", "Neuen Agent starten, mit Modell, Effort, Modus, Name, Branch"], ["stop_agent", "full", "Agent sauber beenden, auf Wunsch archiviert"], ["close_finished_agents", "full", "Erledigte Agents auf einmal beenden und archivieren"], ["create_project", "full", "Neues Projekt anlegen, leer, mit git init oder als Klon"],
+    ["archive_project", "full", "Projekt archivieren (nur ausblenden)"], ["unarchive_project", "full", "Projekt aus dem Archiv holen"]];
   const MCP_MAX = [10, 20, 30];
+  const MCP_AUTO = [[0, "Aus"], [1, "1 Std"], [3, "3 Std"], [6, "6 Std"], [12, "12 Std"], [24, "1 Tag"]];
   let mcpCheck = null, mcpChecking = false;
   let mcpEdit = false;
   function mcpSetHTML() {
@@ -833,7 +835,11 @@
       '<div class="chips">' + MCP_OPTS.map(([m, l]) => '<button type="button" data-mcp-mode="' + m + '" aria-pressed="' + (v.mode === m) + '">' + l + '</button>').join("") + '</div>' + tools + '</div>';
     const max = v.mode === "full" ? '<div class="row col"><div class="lbl">Höchstens laufende Agents beim Start von außen<small>' + esc(T("start_agent startet keinen weiteren Agent, wenn schon so viele laufen. In der App selbst gilt die Grenze nicht.")) + '</small></div>' +
       '<div class="chips">' + MCP_MAX.map(n => '<button type="button" data-mcp-max="' + n + '" aria-pressed="' + ((v.maxAgents || 20) === n) + '">' + n + '</button>').join("") + '</div></div>' : "";
-    return mode + max + status + result + (mcpEdit ? steps + form : "");
+    const ac = v.autoClose || { hours: 0, scope: "mcp" };
+    const auto = '<div class="row col"><div class="lbl">' + esc(T("Erledigte Agents automatisch beenden")) + '<small>' + esc(T("Fertige Agents, die so lange ruhig sind, beendet die App und legt sie archiviert in die Liste der beendeten Agents; dort lassen sie sich fortsetzen. Was arbeitet, fragt oder Nachrichten in der Warteschlange hat, bleibt.")) + '</small></div>' +
+      '<div class="chips">' + MCP_AUTO.map(([h, l]) => '<button type="button" data-mcp-auto="' + h + '" aria-pressed="' + (ac.hours === h) + '">' + esc(T(l)) + '</button>').join("") + '</div>' +
+      (ac.hours ? '<div class="chips">' + [["mcp", "Nur per Fernsteuerung gestartete"], ["all", "Alle"]].map(([sc, l]) => '<button type="button" data-mcp-auto-scope="' + sc + '" aria-pressed="' + (ac.scope === sc) + '">' + esc(T(l)) + '</button>').join("") + '</div>' : "") + '</div>';
+    return mode + max + auto + status + result + (mcpEdit ? steps + form : "");
   }
   function mcpCheckHTML(c) {
     const it = (ok, l) => '<li>' + (ok ? "✓ " : "✗ ") + esc(T(l)) + '</li>';
@@ -1243,6 +1249,8 @@
     if (t.hasAttribute("data-caches-clean")) { cleanCaches(); return true; }
     if (t.dataset.mcpMode !== undefined) { mcpSave({ mode: t.dataset.mcpMode }); return true; }
     if (t.dataset.mcpMax !== undefined) { mcpSave({ maxAgents: Number(t.dataset.mcpMax) }); return true; }
+    if (t.dataset.mcpAuto !== undefined) { mcpSave({ autoClose: { hours: Number(t.dataset.mcpAuto), scope: (integ.mcp && integ.mcp.autoClose && integ.mcp.autoClose.scope) || "mcp" } }); return true; }
+    if (t.dataset.mcpAutoScope !== undefined) { mcpSave({ autoClose: { hours: (integ.mcp && integ.mcp.autoClose && integ.mcp.autoClose.hours) || 0, scope: t.dataset.mcpAutoScope } }); return true; }
     if (t.hasAttribute("data-mcp-save")) {
       const body = { url: val("mcpUrl") || (integ.mcp && integ.mcp.urlFrom === "app" ? integ.mcp.url : "") };
       const aud = val("mcpAud"); if (aud) body.aud = aud;
