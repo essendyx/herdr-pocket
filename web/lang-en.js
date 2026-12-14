@@ -2507,6 +2507,7 @@ window.I18N_EN = {
 "Vorgemerkte Starts und Nachrichten bis zum Merge eines PRs": "Agent starts and messages waiting for a pull request to be merged",
 "Vorgemerkten Start oder Nachricht verwerfen": "Drop a scheduled start or message",
 "Push mit kurzem Fazit, wenn ein Agent fertig ist oder wartet": "Push with a short summary when an agent is done or waits",
+"Tagesübersicht: gestartet, erledigt, hängend, Kosten": "Daily overview: started, finished, stuck, cost",
 "Warten, bis ein Agent fertig ist oder fragt": "Wait until an agent is done or asks",
 "Abo-Verbrauch: 5 Stunden und Woche": "Subscription usage: 5 hours and week",
 "Nachricht an einen Agent senden": "Send a message to an agent",

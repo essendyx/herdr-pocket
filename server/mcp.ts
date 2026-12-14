@@ -4,13 +4,14 @@
 // Nicht für die Agents auf diesem Rechner: die nutzen bin/herdr-mcp.ts und bekommen nie Werkzeuge zum Freigeben.
 // Alternativ (nur per Umgebung): ein eigener OAuth-2.1/OIDC-Anmeldeserver wie Keycloak, siehe server/mcpauth.ts. Dann tragen die
 // Tokens Scopes: alfred:read für lesende Werkzeuge, alfred:write für alle übrigen; Werkzeuge ohne passenden Scope gibt es nicht.
-// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, Zusammenfassung, Diff, Token-Verbrauch, offene Fragen, Suche, auf einen Agent warten, Abo-Verbrauch, PR-Status, vorgemerkte Aktionen), voll (zusätzlich Agent starten und beenden, erledigte Agents aufräumen, Nachricht senden, beides auch erst nach dem Merge eines PRs und mit Push samt Fazit, wenn der Agent fertig ist, auch mit Unterbrechen oder als Notstopp,
+// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, Zusammenfassung, Diff, Token-Verbrauch, offene Fragen, Suche, auf einen Agent warten, Abo-Verbrauch, PR-Status, vorgemerkte Aktionen, Tagesübersicht), voll (zusätzlich Agent starten und beenden, erledigte Agents aufräumen, Nachricht senden, beides auch erst nach dem Merge eines PRs und mit Push samt Fazit, wenn der Agent fertig ist, auch mit Unterbrechen oder als Notstopp,
 // und Fragen beantworten).
 
 import { parseTerms, SearchArgError, SEARCH_SCOPES, type SearchOpts, type SearchResult, type SearchHit, type SearchScope } from "./mcpsearch.ts";
 import type { Summary } from "./mcpsummary.ts";
 import type { AgentDiff, DiffFile } from "./mcpdiff.ts";
 import type { UsageScope } from "./mcpusage.ts";
+import { dayOverview, type DayFacts } from "./mcpday.ts";
 import { autonomousSuffix } from "./mcpprompts.ts";
 import { pickCleanup, type CleanCand } from "./mcpcleanup.ts";
 import { prSummary, type RepoStatus } from "./mcpprs.ts";
@@ -84,6 +85,8 @@ export type McpDeps = {
   summary(id: string): Promise<Summary & { branch?: string | null }>;
   diff(id: string): Promise<AgentDiff>;
   tokenUsage(s: UsageScope): Promise<any>;
+  // Tagesübersicht (mcpday.ts): laufende Agents mit Start, Ruhe und Hänger, ehemalige Agents
+  dayFacts(): Promise<DayFacts>;
   // Push mit Fazit, wenn der Agent das nächste Mal fertig ist oder auf den Nutzer wartet (mcpwatch.ts)
   watch(id: string): void;
   // Abhängigkeiten von PRs (mcpafter.ts): GitHub-Repository eines Projekts oder Agents (owner/repo), Zustand eines PRs,
@@ -224,6 +227,14 @@ const READ_TOOLS = [
     name: "list_scheduled",
     description: "List agent starts and messages that wait for a pull request to be merged (start_agent or send_message with after_pr): id, the pull request, how long it waits and what will be done.",
     inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "daily_overview",
+    description: "Overview of one day, good to read aloud: which agents were started (also those ended since), which finished (reported done or ended), which are stuck (wait for the user, or seem to hang: working but nothing changes), "
+      + "which are working right now, and what the day cost (Claude at API list prices, Codex tokens; as in usage). Default today; stuck and working only exist for today. "
+      + "Start times are known from when the app saw an agent first. For details use agent_summary, pending_questions or pr_status.",
+    inputSchema: { type: "object", properties: { date: S("today (default), yesterday, or a date like 2026-12-14") } },
     annotations: { readOnlyHint: true },
   },
   {
@@ -813,6 +824,24 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
       if (!it) throw new McpToolError(`Nothing scheduled with id ${id}. Call list_scheduled.`);
       d.log("unschedule", { id: it.message?.agent || "", project: it.start?.project || it.message?.project || "", kind: it.start?.kind || "", status: "", title: "", waiting: false }, prTag(it.pr) + (it.start ? ": Start" : ": Nachricht"));
       return JSON.stringify({ cancelled: id, was: afterView(it, (d.now || Date.now)()) });
+    }
+    case "daily_overview": {
+      const now = (d.now || Date.now)();
+      const want = low(args.date) || "today";
+      if (want !== "today" && want !== "yesterday" && !/^\d{4}-\d{2}-\d{2}$/.test(want)) throw new McpToolError("Invalid date: use today, yesterday or a date like 2026-12-14");
+      const from = parseWhen(want, false, now, "date")!, to = parseWhen(want, true, now, "date")! + 1;
+      if (from > now) throw new McpToolError("That day has not begun yet");
+      const [facts, cost] = await Promise.all([d.dayFacts(), d.tokenUsage({ since: from, until: Math.min(to - 1, now) })]);
+      const o = dayOverview(facts, from, to, now);
+      const out = (x: any[]) => x.map(e => ({ ...e, kind: pubKind(e.kind) }));
+      const day = new Date(from);
+      return JSON.stringify({
+        date: `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`,
+        counts: o.counts, started: out(o.started), finished: out(o.finished),
+        stuck: now < to ? out(o.stuck) : undefined, working: now < to ? out(o.working) : undefined,
+        cost: { total_usd: cost?.total?.cost_usd ?? 0, total_tokens: cost?.total?.tokens ?? 0, by_project: cost?.claude?.by_project?.slice(0, 8), codex_tokens: cost?.codex?.total_tokens },
+        notes: ["cost is what the Claude work would cost at API list prices; a subscription does not bill it. Agents started before the app noted their start have no started_at."],
+      });
     }
     case "pending_questions": {
       const open = (await Promise.all(list.filter(a => a.waiting).map(async a => ({ a, q: await d.dialog(a.id) })))).filter(x => x.q);

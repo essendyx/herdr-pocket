@@ -64,7 +64,14 @@ function fakeDeps(mode: McpMode = "full", extra: McpProject[] = []) {
     usage: () => [],
     summary: async id => { calls.push(["summary", id]); return id === "w2:p2" ? { lines: [], source: "extract", cached: false } : { lines: ["Aufgabe: Checkout bauen.", "Erledigt, Tests grün.", "PR: https://github.com/a/b/pull/7"], source: "ai", cached: false, pr_url: "https://github.com/a/b/pull/7", branch: "feat/checkout" }; },
     diff: async id => { calls.push(["diff", id]); return id === "w1:p2" ? { repo: false } : DIFF; },
-    tokenUsage: async sc => { calls.push(["usage", sc]); return { scope: sc }; },
+    tokenUsage: async sc => { calls.push(["usage", sc]); return sc.since && !sc.agent && !sc.project ? { total: { cost_usd: 12.34, tokens: 5000 }, claude: { by_project: [{ project: "shop", cost_usd: 10 }] } } : { scope: sc }; },
+    dayFacts: async () => ({
+      running: [
+        { id: "w2:p1", project: "api", kind: "claude", title: "Auth", status: "done", waiting: false, started: Date.now() - 60_000, lastActive: Date.now() - 30_000, stalledSince: null, origin: "mcp" },
+        { id: "w1:p2", project: "blog", kind: "agy", title: "", status: "working", waiting: false, started: null, lastActive: Date.now(), stalledSince: Date.now() - 20 * 60_000 },
+      ],
+      ended: [{ project: "old", kind: "codex", title: "x", started: null, endedAt: Date.now() - 5 * 60_000 }],
+    }),
     prStatus: async o => {
       calls.push(["prs", o]);
       const open = (n: number, branch: string, over: any = {}) => ({ number: n, title: "T" + n, url: "u" + n, branch, base: "main", draft: false, ci: "ok" as const, failed: [], running: 0, mergeable: "yes" as const, merge_state: "CLEAN", auto_merge: "squash", labels: [], updated_at: "", next: "x", ...over });
@@ -102,7 +109,7 @@ test("initialize, Benachrichtigung, unbekannte Methode", async () => {
 
 test("Werkzeuge je Stufe: aus keine, lesen ohne Schreibwerkzeuge, voll alle", async () => {
   expect(toolsFor("off")).toEqual([]);
-  const READ = ["list_agents", "read_chat", "list_projects", "agent_summary", "agent_diff", "usage", "agent_options", "search", "wait_for_agent", "get_usage", "pr_status", "list_scheduled", "pending_questions"];
+  const READ = ["list_agents", "read_chat", "list_projects", "agent_summary", "agent_diff", "usage", "agent_options", "search", "wait_for_agent", "get_usage", "pr_status", "list_scheduled", "daily_overview", "pending_questions"];
   expect(toolsFor("read").map(t => t.name)).toEqual(READ);
   expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "stop_agent", "close_finished_agents", "rebase_agent", "cancel_scheduled", "watch_agent", "create_project", "archive_project", "unarchive_project"]);
   for (const t of toolsFor("read")) expect(t.annotations).toEqual({ readOnlyHint: true });
@@ -721,6 +728,24 @@ test("usage: Agent oder Projekt, Zeitraum, Vorgabe 7 Tage ohne Agent, Fehler", a
     expect(text(r)).toContain(msg);
   }
   expect(calls).toEqual([]);
+});
+
+test("daily_overview: heute mit Kosten, gestern ohne Hänger, falsches Datum", async () => {
+  const { d, calls } = fakeDeps("read");
+  const o = JSON.parse(text(await call(d, "daily_overview")));
+  expect(o.counts).toEqual({ started: 1, finished: 2, stuck: 1, working: 0, running_now: 2 });
+  expect(o.started[0]).toMatchObject({ project: "api", started_via: "mcp" });
+  expect(o.finished.map((x: any) => [x.project, x.kind, x.state])).toEqual([["old", "codex", "ended"], ["api", "claude", "done"]]);
+  expect(o.stuck[0]).toMatchObject({ project: "blog", kind: "antigravity", minutes: 20 });
+  expect(o.cost).toMatchObject({ total_usd: 12.34, total_tokens: 5000, by_project: [{ project: "shop", cost_usd: 10 }] });
+  const u = calls.find(c => c[0] === "usage")[1];
+  const midnight = new Date(); midnight.setHours(0, 0, 0, 0);
+  expect(u.since).toBe(midnight.getTime());
+  const y = JSON.parse(text(await call(d, "daily_overview", { date: "yesterday" })));
+  expect(y.stuck).toBeUndefined();
+  expect(y.working).toBeUndefined();
+  expect(text(await call(d, "daily_overview", { date: "7d" }))).toContain("Invalid date");
+  expect(text(await call(d, "daily_overview", { date: "2999-01-01" }))).toContain("not begun");
 });
 
 test("notify und watch_agent: Push mit Fazit merken, erst nach erfolgreichem Senden", async () => {
