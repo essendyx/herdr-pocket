@@ -48,6 +48,38 @@
   let setSec = (() => { try { return sessionStorage.getItem("herdr-setsec") || null; } catch (_) { return null; } })();
   const sblock = (title, inner, attrs) => '<div class="sblock"' + (attrs || "") + '>' + (title ? '<div class="gh">' + title + '</div>' : "") + inner + '</div>';
   const sgroup = (id, html) => '<div class="group" id="' + id + '">' + html + '</div>';
+  // Ruhezeit in vollen Stunden (Uhrzeit des Servers), Standard 22 bis 7
+  const hourOf = (v, d) => (Number.isInteger(v) && v >= 0 && v <= 23 ? v : d);
+  const hourLabel = h => new Date(2026, 0, 1, h, 0).toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" });
+  function quietHoursHTML() {
+    const sel = (k, cur, label) => '<label class="qh">' + label + ' <select data-quiet-hour="' + k + '" aria-label="' + label + '">' +
+      Array.from({ length: 24 }, (_, h) => '<option value="' + h + '"' + (h === cur ? " selected" : "") + ' data-noi18n>' + esc(hourLabel(h)) + '</option>').join("") + '</select></label>';
+    return '<div class="row"><div class="lbl">Von, bis<small>Uhrzeit des Servers</small></div><div class="chips">' +
+      sel("quietFrom", hourOf(H.settings.quietFrom, 22), "Von") + sel("quietTo", hourOf(H.settings.quietTo, 7), "Bis") + '</div></div>';
+  }
+  // Stumme Projekte: von ihren Agents kommt gar kein Push und kein Ton; stummschalten im Menü eines Agents
+  function mutedProjectsHTML() {
+    const ps = (H.S && H.S.mutedProjects) || [];
+    if (!ps.length) return '<div class="row"><div class="lbl">Keine<small>Stummschalten über das Menü eines Agents: „Projekt stumm“</small></div></div>';
+    return ps.map(p => '<div class="row"><div class="lbl" data-noi18n>' + esc(p) + '</div><button type="button" class="btn small" data-unmute-project="' + esc(p) + '">Wieder laut</button></div>').join("");
+  }
+  // Ruhezeit-Uhrzeiten: Änderung sofort speichern
+  document.addEventListener("change", e => {
+    const t = e.target;
+    if (!t || !t.dataset || !t.dataset.quietHour) return;
+    H.settings[t.dataset.quietHour] = Number(t.value);
+    API.put("/api/settings", H.settings).catch(err => toast(err.message));
+  });
+  document.addEventListener("click", e => {
+    const b = e.target && e.target.closest && e.target.closest("[data-unmute-project]");
+    if (!b) return;
+    const name = b.dataset.unmuteProject;
+    API.put("/api/projects/mute", { project: name, muted: false }).then(r => {
+      if (H.S) H.S.mutedProjects = r.mutedProjects;
+      const g = document.getElementById("muteProjGroup"); if (g) g.innerHTML = mutedProjectsHTML();
+      toast("Projekt wieder laut");
+    }).catch(err => toast(err.message));
+  });
   function settingsPane() {
     const ex = H.S.agents[0] ? H.S.agents[0].project : "Projekt";
     const secs = {
@@ -68,10 +100,14 @@
         sblock("Ton auf diesem Gerät", '<div class="group"><div class="row"><div class="lbl">Ton, wenn ein Agent fertig ist<small>Kurzes Pling, solange die App offen ist. Nicht bei stummgeschalteten Agents und in der Nachtruhe.</small></div>' +
           '<button type="button" class="btn small" data-pling-test>Probehören</button>' +
           '<button type="button" class="switch" role="switch" data-pling-sw aria-checked="' + !!(window.HerdrPling && HerdrPling.on()) + '" aria-label="Ton, wenn ein Agent fertig ist"></button></div></div>') +
-        sblock("Benachrichtigen, wenn ein Agent", '<div class="group">' + sw("blocked", "auf eine Freigabe wartet", "Kommt immer, auch nachts", H.settings.notify.blocked) + sw("done", "fertig ist", "", H.settings.notify.done) + sw("working", "anfängt zu arbeiten", "Meist zu viel, darum aus", H.settings.notify.working) +
+        sblock("Benachrichtigen, wenn ein Agent", '<div class="group">' + sw("blocked", "auf eine Freigabe wartet", "Kommt auch in der Ruhezeit, außer „Auch keine Freigaben“ ist an", H.settings.notify.blocked) +
+          sw("ask", "Agent-Titel und Frage zeigen", "Bei Freigaben: wer fragt und was. Aus: nur „Freigabe nötig“.", H.settings.notify.ask !== false) +
+          sw("buttons", "Antwort-Knöpfe in der Mitteilung", "Nur wenn Befehl und Frage ganz zu sehen sind. Sonst und auf dem iPhone öffnet Antippen den Agent.", H.settings.notify.buttons !== false) + sw("done", "fertig ist", "", H.settings.notify.done) + sw("working", "anfängt zu arbeiten", "Meist zu viel, darum aus", H.settings.notify.working) +
           sw("detail", "KI-Zusammenfassung bei „fertig“", "Eine Zeile in der Mitteilung: was gemacht wurde oder welche Frage offen ist. Aus: nur Projekt und Status.", H.settings.notify.detail === true) + '</div>') +
         (H.hangSetHTML ? sblock("Hänger-Wächter", sgroup("hangGroup", H.hangSetHTML())) : "") +
-        sblock("Ruhe", '<div class="group">' + sw("quiet", "Nachts nur Freigaben, 22:00 bis 7:00", "„Fertig“ und „Arbeitet“ kommen dann nicht", H.settings.quiet) + '</div>') +
+        sblock("Ruhe", '<div class="group">' + sw("quiet", "Ruhezeit", "„Fertig“ und „Arbeitet“ kommen dann nicht, auch kein Ton", H.settings.quiet) + quietHoursHTML() +
+          sw("quietAll", "Auch keine Freigaben", "In der Ruhezeit kommt gar nichts", H.settings.quietAll === true) + '</div>') +
+        sblock("Stumme Projekte", sgroup("muteProjGroup", mutedProjectsHTML())) +
         sblock("So sieht eine Push-Nachricht aus", '<div class="lock"><div class="clock">' + new Date().toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) + '</div><div class="date">' + I18N.date(new Date(), { weekday: "long", day: "numeric", month: "long" }) + '</div>' +
           '<div class="notif"><div class="ic">' + esc((H.settings.name || "h").charAt(0).toLowerCase()) + '</div><div class="a">' + esc(ex) + ' wartet auf dich</div><div class="w">jetzt</div><div class="b">Titel der Sitzung</div></div></div>') +
         (feat().telegram ? sblock("Telegram", sgroup("tgGroup", tgSetHTML())) : "") +

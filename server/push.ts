@@ -5,18 +5,65 @@ import { readJson, writeJson, STATE_DIR, type Settings } from "./store.ts";
 import type { Status } from "./model.ts";
 
 // status: neuer Zustand des Agents; waiting: so viele Agents warten gerade (Zähler am App-Symbol, Service Worker)
-export type Payload = { title: string; body: string; pane: string; status?: Status; waiting?: number };
+// hash/actions: offene Freigabe, die der Service Worker per Knopf direkt beantworten kann (action "opt:<Nummer>")
+export type PushAction = { action: string; title: string };
+export type Payload = { title: string; body: string; pane: string; status?: Status; waiting?: number; hash?: string; actions?: PushAction[] };
 type Sub = { endpoint: string; keys: { p256dh: string; auth: string } };
 type Sender = (sub: Sub, data: string) => Promise<unknown>;
 
-// Ruhezeit 22:00 bis 7:00: dann nur noch Freigaben
-// muted: Agent stummgeschaltet, dann nur noch Freigaben
-export function shouldNotify(to: Status, s: Settings, now: Date, muted = false): boolean {
-  if (to === "blocked") return !!s.notify.blocked;
+// Ruhezeit in vollen Stunden, Ortszeit des Servers; Standard 22:00 bis 7:00, über Mitternacht erlaubt
+export const QUIET_FROM = 22, QUIET_TO = 7;
+const hourOr = (v: unknown, d: number) => (Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 23 ? (v as number) : d);
+export function quietHours(s: Pick<Settings, "quietFrom" | "quietTo">): { from: number; to: number } {
+  return { from: hourOr(s.quietFrom, QUIET_FROM), to: hourOr(s.quietTo, QUIET_TO) };
+}
+// Gleicher Beginn und Ende heißt: keine Ruhezeit
+export function inQuiet(s: Pick<Settings, "quiet" | "quietFrom" | "quietTo">, now: Date): boolean {
+  if (!s.quiet) return false;
+  const { from, to } = quietHours(s), h = now.getHours();
+  if (from === to) return false;
+  return from < to ? h >= from && h < to : h >= from || h < to;
+}
+
+// In der Ruhezeit nur noch Freigaben (mit quietAll auch die nicht)
+// muted: Agent stummgeschaltet, dann nur noch Freigaben; projectMuted: Projekt stummgeschaltet, dann gar nichts
+export function shouldNotify(to: Status, s: Settings, now: Date, muted = false, projectMuted = false): boolean {
+  if (projectMuted) return false;
+  if (to === "blocked") return !!s.notify.blocked && !(s.quietAll && inQuiet(s, now));
   if (muted || (to !== "done" && to !== "working")) return false;
   if (!s.notify[to]) return false;
-  const h = now.getHours();
-  return !(s.quiet && (h >= 22 || h < 7));
+  return !inQuiet(s, now);
+}
+
+// Entprellen: eine Mitteilung geht erst raus, wenn der Zustand eine Weile steht (Freigaben kurz, sonst länger).
+// Jeder Statuswechsel des Agents verwirft die geplante. Derselbe Zustand mit demselben Schlüssel (Freigabe: Hash
+// des Dialogs) kommt innerhalb von repeatMs nicht noch einmal, auch wenn der Agent dazwischen kurz weg war.
+export const PUSH_DELAY: Partial<Record<Status, number>> = { blocked: 2_500, done: 8_000, working: 8_000 };
+export class PushDebounce {
+  private timers = new Map<string, ReturnType<typeof setTimeout>>();
+  private last = new Map<string, { to: Status; key: string; at: number }>();
+  constructor(private delays: Partial<Record<Status, number>> = PUSH_DELAY, private repeatMs = 45_000, private now = () => Date.now()) {}
+  // Statuswechsel: geplante Mitteilung des Agents verwerfen
+  cancel(pane: string) {
+    const t = this.timers.get(pane);
+    if (t) { clearTimeout(t); this.timers.delete(pane); }
+  }
+  pending(pane: string) { return this.timers.has(pane); }
+  // fire liefert den Schlüssel der gesendeten Mitteilung oder null (nichts gesendet, z. B. Zustand schon wieder anders)
+  schedule(pane: string, to: Status, fire: () => Promise<string | null> | string | null) {
+    this.cancel(pane);
+    const t = setTimeout(() => {
+      this.timers.delete(pane);
+      void Promise.resolve().then(fire).then(key => { if (key !== null) this.last.set(pane, { to, key, at: this.now() }); }).catch(e => console.error("Push:", e));
+    }, this.delays[to] ?? 5_000);
+    this.timers.set(pane, t);
+  }
+  // Gerade erst dasselbe gemeldet?
+  recent(pane: string, to: Status, key: string): boolean {
+    const l = this.last.get(pane);
+    return !!l && l.to === to && l.key === key && this.now() - l.at < this.repeatMs;
+  }
+  forget(keep: Set<string>) { for (const k of [...this.last.keys()]) if (!keep.has(k)) this.last.delete(k); }
 }
 
 export class PushHub {
@@ -45,12 +92,42 @@ export class PushHub {
 }
 
 const PUSH_TEXT: Record<string, string> = { blocked: "wartet auf dich", done: "ist fertig", working: "arbeitet" };
-// Projekt und Status, nie Sitzungstitel. Nur bei "fertig" und mit Einstellung notify.detail ein Text: der KI-Einzeiler
+// Titel: Projekt und Status. Freigaben bringen Agent-Titel und Frage über blockedPayload. Nur bei "fertig" und mit Einstellung notify.detail ein Text: der KI-Einzeiler
 // (summary), ohne ihn der Anfang der letzten Antwort (reply). Freigaben bleiben immer bei "Freigabe nötig".
 export function pushPayload(a: { id: string; project: string }, to: Status, lang: Lang = "de", detail = false, reply = "", summary = ""): Payload {
   const p: Payload = { title: `${a.project} ${tr(PUSH_TEXT[to] || to, lang)}`, body: to === "blocked" ? tr("Freigabe nötig", lang) : "", pane: a.id, status: to };
   if (to === "done" && detail && summary) p.body = summary;
   else if (to === "done" && detail && reply) { const t = plainReply(reply); p.body = t.length > 160 ? t.slice(0, 159) + "…" : t; }
+  return p;
+}
+
+// Offene Freigabe oder Frage, wie actions.dialog sie liefert (Ausschnitt)
+export type PushDialog = { hash: string; kind: string; title: string; question: string; detail: string; options: string[]; freeText: number | null; multi?: boolean; input?: boolean };
+const clip = (t: string, n: number) => (t.length > n ? t.slice(0, n - 1).trimEnd() + "…" : t);
+// Antwort-Knöpfe: Browser zeigen meist nur zwei. Bei Freigaben mit mehr Optionen die erste und die letzte (Ja, Nein),
+// bei Fragen mit mehr als zwei Optionen keine (sonst fehlt eine Wahl), ebenso bei Mehrfachauswahl und getippten Antworten.
+export function pushActions(d: PushDialog | null): PushAction[] {
+  if (!d || d.multi || d.input) return [];
+  const opts = d.options.map((label, i) => ({ n: i + 1, label })).filter(o => o.n !== d.freeText && o.label.trim());
+  const pick = opts.length <= 2 ? opts : d.kind === "question" ? [] : [opts[0], opts[opts.length - 1]];
+  return pick.map(o => ({ action: "opt:" + o.n, title: clip(plainReply(o.label), 40) }));
+}
+// Freigabe: Projekt im Titel, im Text Agent-Titel und Frage; ask (Einstellung notify.ask) aus heißt nur "Freigabe nötig".
+// buttons (notify.buttons): Antwort-Knöpfe, aber nur wenn Befehl und Frage ganz in der Mitteilung stehen, sonst könnte
+// das Entscheidende hinter dem "…" stehen und jemand gibt blind frei.
+export const ASK_DETAIL_MAX = 140, ASK_BODY_MAX = 240;
+export function blockedPayload(a: { id: string; project: string; title?: string }, d: PushDialog | null, lang: Lang = "de", ask = true, buttons = true): Payload {
+  const p = pushPayload(a, "blocked", lang);
+  if (!ask) return p;
+  const agent = plainReply(a.title || "");
+  const detail = plainReply(d?.detail || "");
+  const q = d ? [plainReply(d.title || ""), clip(detail, ASK_DETAIL_MAX), plainReply(d.question || "")].filter(Boolean) : [];
+  const text = [agent && agent !== a.project ? agent : "", ...q].filter(Boolean).join("\n");
+  if (!q.length) { if (agent) p.body = clip(agent, 120) + "\n" + tr("Freigabe nötig", lang); return p; }
+  p.body = clip(text, ASK_BODY_MAX);
+  const whole = detail.length <= ASK_DETAIL_MAX && text.length <= ASK_BODY_MAX;
+  const actions = buttons && whole ? pushActions(d) : [];
+  if (d && actions.length) { p.hash = d.hash; p.actions = actions; }
   return p;
 }
 

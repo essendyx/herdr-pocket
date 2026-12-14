@@ -30,10 +30,17 @@
       o.start(t); o.stop(t + 0.4);
     });
   }
+  // Ruhezeit wie beim Push (server/push.ts inQuiet): volle Stunden, Standard 22 bis 7, gleich heißt keine
+  function inQuiet(s, now) {
+    if (!s || !s.quiet) return false;
+    const hr = (v, d) => (Number.isInteger(v) && v >= 0 && v <= 23 ? v : d);
+    const from = hr(s.quietFrom, 22), to = hr(s.quietTo, 7), h = now.getHours();
+    if (from === to) return false;
+    return from < to ? h >= from && h < to : h >= from || h < to;
+  }
   function allowed(agent, settings, now = new Date()) {
-    if (!on() || (agent && agent.muted)) return false;
-    const h = now.getHours();
-    return !(settings && settings.quiet && (h >= 22 || h < 7));
+    if (!on() || (agent && (agent.muted || agent.projectMuted))) return false;
+    return !inQuiet(settings, now);
   }
   // Mehrere Agents gleichzeitig fertig: nur ein Ton
   function onDone(agent, settings) {

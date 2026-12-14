@@ -258,6 +258,7 @@
       H.canNewChat(a) ? { l: "Neue Anfrage (Verlauf leeren)", act: () => H.newChat(a) } : null,
       dir ? { l: "Weiterer Agent im Projekt", act: () => H.openSheet(H.projName(dir)) } : null,
       { l: a.muted ? "Mitteilungen an" : "Mitteilungen aus", act: () => put("mute", { muted: !a.muted }, a.muted ? "Mitteilungen wieder an" : "Keine Mitteilungen mehr von diesem Agent") },
+      { l: a.projectMuted ? "Projekt laut" : "Projekt stumm", act: () => H.act(() => API.put("/api/projects/mute", { project: a.project, muted: !a.projectMuted }), a.projectMuted ? "Projekt wieder laut" : "Keine Mitteilungen mehr aus diesem Projekt").then(H.refreshState).catch(() => {}) },
       H.canRename(a) ? { l: "Umbenennen", act: () => H.renameAgent(a) } : null,
       H.canRename(a) ? { l: "Namen mit KI neu setzen", act: () => H.renameAi(a) } : null,
       H.canCfg(a) ? { l: H.isClaude(a) || a.kind === "codex" ? "Modus, Modell, Effort" : "Modell, Effort", act: () => H.openCfg(a.id) } : null,

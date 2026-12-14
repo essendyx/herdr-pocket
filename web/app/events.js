@@ -195,6 +195,8 @@
         // Stumm: keine Push-Nachrichten für diesen Agent, er bleibt sonst wie er ist
         { g: "tiles", l: a.muted ? "Laut" : "Stumm", t: a.muted ? "Mitteilungen an" : "Mitteilungen aus", ic: ic('<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10 21h4"/>' + (a.muted ? '<path d="M3 3l18 18"/>' : "")),
           act: () => act(() => API.put("/api/agents/" + enc(a.id) + "/mute", { muted: !a.muted }), a.muted ? "Mitteilungen wieder an" : "Keine Mitteilungen mehr von diesem Agent").then(refreshState).catch(() => {}) },
+        // Projekt stumm: gar kein Push aus dem ganzen Projekt, auch keine Freigaben
+        { l: a.projectMuted ? "Projekt laut" : "Projekt stumm", act: () => act(() => API.put("/api/projects/mute", { project: a.project, muted: !a.projectMuted }), a.projectMuted ? "Projekt wieder laut" : "Keine Mitteilungen mehr aus diesem Projekt").then(refreshState).catch(() => {}) },
         ...(canRename(a) ? [{ g: "tiles", l: "Name", t: "Umbenennen", ic: ic('<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>'), act: () => renameAgent(a) }] : []),
         { g: "tiles", l: "Kopieren", t: "Verlauf als Markdown kopieren", ic: ic('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>'),
           act: () => chatMarkdown(a).then(md => copyText(md, "Verlauf als Markdown kopiert")) },
@@ -423,9 +425,10 @@
     if (t.hasAttribute("data-pling-test") && window.HerdrPling) { HerdrPling.play(); return; }
     if (t.dataset.sw) {
       const k = t.dataset.sw;
-      // detail fehlt bei alten Einstellungen und gilt dann als an
-      if (k === "brief") { H.settings.brief = H.settings.brief !== true; if (H.settings.brief) loadBrief(); } else if (k === "quiet" || k === "autoTrust") H.settings[k] = !H.settings[k]; else if (k === "detail") H.settings.notify.detail = H.settings.notify.detail !== true; else H.settings.notify[k] = !H.settings.notify[k];
-      t.setAttribute("aria-checked", k === "brief" ? H.settings.brief === true : k === "quiet" || k === "autoTrust" ? H.settings[k] : k === "detail" ? H.settings.notify.detail === true : H.settings.notify[k]);
+      // detail fehlt bei alten Einstellungen und gilt dann als aus, ask und buttons fehlen und gelten als an
+      const TOP = ["quiet", "autoTrust", "quietAll"], ON = ["ask", "buttons"];
+      if (k === "brief") { H.settings.brief = H.settings.brief !== true; if (H.settings.brief) loadBrief(); } else if (TOP.includes(k)) H.settings[k] = !H.settings[k]; else if (k === "detail") H.settings.notify.detail = H.settings.notify.detail !== true; else if (ON.includes(k)) H.settings.notify[k] = H.settings.notify[k] === false; else H.settings.notify[k] = !H.settings.notify[k];
+      t.setAttribute("aria-checked", k === "brief" ? H.settings.brief === true : TOP.includes(k) ? !!H.settings[k] : k === "detail" ? H.settings.notify.detail === true : ON.includes(k) ? H.settings.notify[k] !== false : H.settings.notify[k]);
       API.put("/api/settings", H.settings).catch(err => toast(err.message));
       return;
     }

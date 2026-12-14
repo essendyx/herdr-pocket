@@ -14,7 +14,7 @@ import type { Agent, Status } from "./model.ts";
 import type { Settings } from "./store.ts";
 import { readJson, writeJson, STATE_DIR } from "./store.ts";
 import { tr, type Lang } from "./i18n.ts";
-import type { Payload } from "./push.ts";
+import { inQuiet, type Payload } from "./push.ts";
 
 // ---------- Hänger ----------
 export const HANG_MINUTES = [0, 5, 10, 15, 30, 60];
@@ -61,8 +61,7 @@ export class HangWatch {
 // Ruhezeit und Stummschalten wie bei "fertig" (push.ts): nachts und bei stummen Agents nichts
 export function quietNow(s: Settings, now: Date, muted: boolean): boolean {
   if (muted) return true;
-  const h = now.getHours();
-  return !!s.quiet && (h >= 22 || h < 7);
+  return inQuiet(s, now);
 }
 
 export function hangPayload(a: { id: string; project: string }, sinceMs: number, lang: Lang): Payload {
