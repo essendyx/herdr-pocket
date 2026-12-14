@@ -18,6 +18,7 @@ import { pickCleanup, type CleanCand } from "./mcpcleanup.ts";
 import { prSummary, type RepoStatus } from "./mcpprs.ts";
 import type { Urgent, UrgentMode } from "./urgent.ts";
 import { rebasePrompt } from "./mcpprompts.ts";
+import { exactModelId, modelAlias, newestPerAlias, MODEL_ID_UNKNOWN } from "./mcpmodel.ts";
 import { parsePrRef, PrRefError, prTag, afterView, AFTER_MAX, type PrRef, type PrState, type AfterItem } from "./mcpafter.ts";
 import { scheduleBody, scheduleOut, runOut, findSchedule, jobErrorText, where, ScheduleArgError, CRON_HELP, MUTABLE, localIso, timeZone, type McpJobs, type McpJobView } from "./mcpjobs.ts";
 import { JobError } from "./jobs.ts";
@@ -32,8 +33,10 @@ export type McpDialog = { question: string; options: { n: number; label: string;
 // main: Ordner ist ein Worktree (oder Sammelordner voller Worktrees) dieses Hauptprojekts; archived: im Archiv der App
 export type McpProject = { name: string; path: string; agents: number; git?: boolean; archived?: boolean; main?: string; branch?: string };
 export type McpStart = { project: string; kind: string; prompt?: string; title?: string; model?: string; effort?: string; mode?: string; branch?: string };
-export type McpStarted = { id: string; model?: string; effort?: string; mode?: string; worktree?: string; warnings?: string[] };
-export type McpModel = { id: string; name: string; efforts: string[]; effort: string | null };
+// modelId: genaue ID, wie die neue Sitzung sie meldet
+export type McpStarted = { id: string; modelId?: string | null; model?: string; effort?: string; mode?: string; worktree?: string; warnings?: string[] };
+// modelId: in Claude Code für dieses Alias fest eingestellte Version
+export type McpModel = { id: string; name: string; efforts: string[]; effort: string | null; modelId?: string };
 // Abo-Verbrauch je Agent-Art wie in der App (server/usage.ts): Prozent und Zeitpunkt des Zurücksetzens in ms
 export type McpUsageWindow = { pct: number; resetsAt: number } | null;
 export type McpUsage = { kind: string; usage: { at: number; five: McpUsageWindow; week: McpUsageWindow } | null };
@@ -68,6 +71,8 @@ export type McpDeps = {
   kinds(): string[];
   maxAgents(): number;
   options(): McpKindOptions[];
+  // Modell (ID, nach einem Wechsel im Menü vorerst das Alias) und Effort eines laufenden Agents, unbekannt = null
+  modelOf(id: string): Promise<{ model: string | null; effort: string | null }>;
   // Startet wie "Neuer Agent" in der App und gibt die ID des neuen Agents zurück
   start(o: McpStart): Promise<McpStarted>;
   // Sauber beenden wie "Agent beenden" in der App (/exit, Fenster zu); archive: in der Liste der beendeten Agents behalten
@@ -137,7 +142,7 @@ const SCHED_PROPS = {
 const READ_TOOLS = [
   {
     name: "list_agents",
-    description: "List the coding agents (Claude Code, Codex, Antigravity, opencode) running on the user's server: id, project, kind, status (working, blocked = waits for the user, done, idle), whether a question or approval is pending and started_via mcp for agents started with start_agent.",
+    description: "List the coding agents (Claude Code, Codex, Antigravity, opencode) running on the user's server: id, project, kind, status (working, blocked = waits for the user, done, idle), whether a question or approval is pending, started_via mcp for agents started with start_agent, and its model: model (the name start_agent accepts, e.g. opus), model_id (exact id or version, e.g. claude-opus-5-5, from the running session) and effort. Values that cannot be determined are null, for model_id with model_id_note.",
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true },
   },
@@ -188,7 +193,7 @@ const READ_TOOLS = [
   },
   {
     name: "agent_options",
-    description: "List what start_agent accepts for each kind of agent set up on the server: models (id, name, effort levels, default effort), the default model, permission modes with their meaning, the default mode and whether a title can be set.",
+    description: "List what start_agent accepts for each kind of agent set up on the server: models (id, name, effort levels, default effort, model_id = exact model id or version behind it), the default model and its default_model_id, permission modes with their meaning, the default mode and whether a title can be set. model_id_source tells where a Claude model_id comes from: config (pinned in Claude Code's settings) or running_session (newest version of that model among the running sessions). Unknown ids are null with model_id_note.",
     inputSchema: { type: "object", properties: { kind: { type: "string", enum: ["claude", "codex", "antigravity", "opencode"], description: "Only this kind (optional)" } } },
     annotations: { readOnlyHint: true },
   },
@@ -308,7 +313,7 @@ const WRITE_TOOLS = [
   },
   {
     name: "start_agent",
-    description: "Start a new coding agent in a project, like \"New agent\" in the app, optionally with a first message. All settings are optional; without them the app's defaults apply (agent_options lists models, effort levels and modes per kind). Returns the id of the new agent once it is ready, usable right away with read_chat and send_message; with after_pr it returns the id of the scheduled start instead (list_scheduled, cancel_scheduled). With autonomous true the agent carries the task through to a merged pull request and ends itself; the user gets a push notification with its summary at the end. Before calling, tell the user the project, the kind of agent, model and mode if set, the first message (or that there is none) and whether it runs autonomously, and wait for a clear yes.",
+    description: "Start a new coding agent in a project, like \"New agent\" in the app, optionally with a first message. All settings are optional; without them the app's defaults apply (agent_options lists models, effort levels and modes per kind). Returns the id of the new agent once it is ready, usable right away with read_chat and send_message, with model, effort and model_id (the exact model id; null with model_id_note if the new session has not reported it yet, then list_agents later); with after_pr it returns the id of the scheduled start instead (list_scheduled, cancel_scheduled). With autonomous true the agent carries the task through to a merged pull request and ends itself; the user gets a push notification with its summary at the end. Before calling, tell the user the project, the kind of agent, model and mode if set, the first message (or that there is none) and whether it runs autonomously, and wait for a clear yes.",
     inputSchema: {
       type: "object",
       properties: {
@@ -852,6 +857,21 @@ async function scheduleTool(d: McpDeps, name: string, args: any): Promise<string
   throw new McpToolError("Unknown tool " + name);
 }
 
+// Modell eines laufenden Agents für die Ausgabe; ein unlesbarer Verlauf lässt die Liste stehen
+async function agentModel(d: McpDeps, a: McpAgent) {
+  const m = await d.modelOf(a.id).catch(() => null);
+  const id = exactModelId(a.kind, m?.model);
+  return { model: modelAlias(a.kind, m?.model), model_id: id, model_id_note: id ? undefined : MODEL_ID_UNKNOWN, effort: m?.effort ?? null };
+}
+
+// agent_options: genaue ID je Modell. Bei Claude aus der Konfiguration, sonst aus laufenden Sitzungen.
+function modelIdFields(kind: string, m: McpModel, seen: Record<string, string>) {
+  if (kind !== "claude") return { model_id: m.id };
+  if (m.modelId) return { model_id: m.modelId, model_id_source: "config" };
+  if (seen[m.id]) return { model_id: seen[m.id], model_id_source: "running_session" };
+  return { model_id: null, model_id_note: "Exact version not known: not pinned in Claude Code's settings and no running session uses this model" };
+}
+
 async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): Promise<string> {
   const mode = d.mode();
   if (!toolsFor(mode).some(t => t.name === name)) throw new McpToolError(mode === "off" ? "MCP access is switched off in the app settings" : `Tool ${name} is not available (app setting: ${mode})`);
@@ -860,7 +880,7 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
   switch (name) {
     case "list_agents":
       if (!list.length) return "No agents are running.";
-      return JSON.stringify(list.map(a => ({ id: a.id, project: a.project, kind: pubKind(a.kind), status: a.status, title: a.title || undefined, waiting_for_user: a.waiting || undefined, started_via: a.origin || undefined, autonomous: a.autonomous || undefined })));
+      return JSON.stringify(await Promise.all(list.map(async a => ({ id: a.id, project: a.project, kind: pubKind(a.kind), status: a.status, title: a.title || undefined, waiting_for_user: a.waiting || undefined, started_via: a.origin || undefined, autonomous: a.autonomous || undefined, ...await agentModel(d, a) }))));
     case "read_chat": {
       const a = findAgent(list, args.agent);
       const limit = Math.min(30, Math.max(1, Math.floor(Number(args.limit) || 8)));
@@ -889,9 +909,12 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
       const all = d.options();
       const sel = want ? all.filter(o => o.kind === (KIND_IN[want] || want)) : all;
       if (want && !sel.length) throw new McpToolError(`Unknown or not set up kind ${want}. Kinds set up: ${listOf(all.map(o => pubKind(o.kind)))}`);
+      const claude = sel.some(o => o.kind === "claude") ? list.filter(a => a.kind === "claude") : [];
+      const seen = newestPerAlias(await Promise.all(claude.map(a => d.modelOf(a.id).then(m => m.model, () => null))));
       return JSON.stringify(sel.map(o => ({
         kind: pubKind(o.kind), name: o.name, default_model: o.model ?? undefined,
-        models: o.models.slice(0, 80).map(m => ({ id: m.id, name: m.name, efforts: m.efforts.length ? m.efforts : undefined, default_effort: m.effort ?? undefined })),
+        default_model_id: o.models.filter(m => m.id === o.model).map(m => modelIdFields(o.kind, m, seen).model_id)[0] ?? null,
+        models: o.models.slice(0, 80).map(m => ({ id: m.id, name: m.name, ...modelIdFields(o.kind, m, seen), efforts: m.efforts.length ? m.efforts : undefined, default_effort: m.effort ?? undefined })),
         modes: o.modes.length ? o.modes : undefined, default_mode: o.mode ?? undefined, title: o.title,
         branch: "any kind: needs a git project",
       })));
@@ -1126,8 +1149,13 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
       // Startdialog (z. B. Ordner-Vertrauen) blockt: Auftrag liegt in der Warteschlange, geht erst nach der Antwort raus
       const queuedFirst = warn.some(w => w.startsWith(START_QUEUED));
       const failedName = warn.some(w => w.startsWith("Namen setzen"));
+      // Genaue ID: was die neue Sitzung meldet, sonst die in Claude Code eingestellte Version bzw. bei den anderen Arten das Modell selbst
+      const pinned = d.options().find(o => o.kind === kind)?.models.find(m => m.id === r.model)?.modelId;
+      const modelId = exactModelId(kind, r.modelId) ?? pinned ?? exactModelId(kind, r.model);
       return JSON.stringify({
-        agent: r.id, project: p.name, kind: pubKind(kind), model: r.model, effort: r.effort, mode: r.mode, worktree: r.worktree,
+        agent: r.id, project: p.name, kind: pubKind(kind), model: r.model ?? null, model_id: modelId,
+        model_id_note: modelId ? undefined : MODEL_ID_UNKNOWN + "; see list_agents after its first reply",
+        effort: r.effort ?? null, mode: r.mode, worktree: r.worktree,
         title: opts.title ? (failedName ? "not set" : opts.title) : undefined, first_message: prompt ? (failedFirst ? "failed" : queuedFirst ? "queued" : "sent") : "none", notify: args.notify ? true : undefined,
         autonomous: auto || undefined, branch: auto ? opts.branch : undefined,
         warnings: warn.length ? warn : undefined,

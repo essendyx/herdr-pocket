@@ -90,6 +90,10 @@ function fakeDeps(mode: McpMode = "full", extra: McpProject[] = []) {
     scheduled: () => sched,
     unschedule: id => { const i = sched.findIndex(x => x.id === id); return i < 0 ? null : sched.splice(i, 1)[0]; },
     watch: id => { calls.push(["watch", id]); },
+    modelOf: async id => ({
+      "w1:p1": { model: "claude-opus-5-5", effort: "high" }, "w1:p2": { model: "gpt-6.2-sol", effort: "medium" },
+      "w2:p1": { model: "sonnet", effort: null },
+    } as Record<string, { model: string | null; effort: string | null }>)[id] || { model: null, effort: null },
   };
   return { d, calls, dialogs };
 }
@@ -463,11 +467,53 @@ test("agent_options: Modelle mit Effort, Modi und Vorgaben je Art, Antigravity u
   expect(all.map((o: any) => o.kind)).toEqual(["claude", "codex", "antigravity"]);
   const c = all[0];
   expect(c).toMatchObject({ default_model: "opus", default_mode: "auto", title: true });
-  expect(c.models[0]).toEqual({ id: "opus", name: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"], default_effort: "high" });
+  expect(c.models[0]).toEqual({ id: "opus", name: "Opus 5.5", model_id: "claude-opus-5-5", model_id_source: "running_session", efforts: ["low", "medium", "high", "xhigh", "max"], default_effort: "high" });
   expect(c.modes.map((m: any) => m.id)).toEqual(["default", "acceptEdits", "plan", "auto"]);
   expect(all[2].modes).toBeUndefined();
   expect(JSON.parse(text(await call(d, "agent_options", { kind: "antigravity" }))).length).toBe(1);
   expect(text(await call(d, "agent_options", { kind: "gemini" }))).toBe("Unknown or not set up kind gemini. Kinds set up: claude, codex, antigravity");
+});
+
+test("list_agents: je Agent model, model_id und effort, unbekannt ist null mit Hinweis", async () => {
+  const { d } = fakeDeps("read");
+  const l = JSON.parse(text(await call(d, "list_agents")));
+  expect(l[0]).toMatchObject({ model: "opus", model_id: "claude-opus-5-5", effort: "high" });
+  expect(l[0].model_id_note).toBeUndefined();
+  expect(l[1]).toMatchObject({ model: "gpt-6.2-sol", model_id: "gpt-6.2-sol", effort: "medium" });
+  // Nur das Alias bekannt (Modell gerade im Menü gewechselt): keine ID raten
+  expect(l[2]).toMatchObject({ model: "sonnet", model_id: null, effort: null });
+  expect(l[2].model_id_note).toContain("not known yet");
+  expect(l[3]).toMatchObject({ model: null, model_id: null, effort: null });
+  // Fehler beim Lesen eines Verlaufs lässt die Liste stehen
+  d.modelOf = async () => { throw new Error("weg"); };
+  expect(JSON.parse(text(await call(d, "list_agents")))[0]).toMatchObject({ id: "w1:p1", model_id: null });
+});
+
+test("agent_options: model_id aus Konfiguration oder laufender Sitzung, sonst null mit Hinweis", async () => {
+  const { d } = fakeDeps("read");
+  d.options = () => OPTIONS.map(o => o.kind === "claude" ? { ...o, models: o.models.map(m => m.id === "sonnet" ? { ...m, modelId: "claude-sonnet-5-5" } : m) } : o);
+  const [c, x] = JSON.parse(text(await call(d, "agent_options")));
+  expect(c.default_model_id).toBe("claude-opus-5-5");
+  expect(c.models[0]).toMatchObject({ id: "opus", model_id: "claude-opus-5-5", model_id_source: "running_session" });
+  expect(c.models[1]).toMatchObject({ id: "sonnet", model_id: "claude-sonnet-5-5", model_id_source: "config" });
+  expect(c.models[2].model_id).toBeNull();
+  expect(c.models[2].model_id_note).toContain("not known");
+  expect(x.models[0]).toMatchObject({ id: "gpt-6.2-sol", model_id: "gpt-6.2-sol" });
+});
+
+test("start_agent: model_id aus der Sitzung, sonst aus der Konfiguration, sonst null mit Hinweis", async () => {
+  const { d } = fakeDeps();
+  const start = async (args: any = {}) => JSON.parse(text(await call(d, "start_agent", { project: "leer", ...args })));
+  d.start = async () => ({ id: "w9:p1", model: "opus", effort: "high", modelId: "claude-opus-5-5" });
+  expect(await start()).toMatchObject({ model: "opus", model_id: "claude-opus-5-5", effort: "high" });
+  d.start = async () => ({ id: "w9:p1", model: "opus", effort: "high" });
+  const none = await start();
+  expect(none.model_id).toBeNull();
+  expect(none.model_id_note).toContain("list_agents");
+  d.options = () => OPTIONS.map(o => ({ ...o, models: o.models.map(m => m.id === "opus" ? { ...m, modelId: "claude-opus-5" } : m) }));
+  expect((await start()).model_id).toBe("claude-opus-5");
+  d.start = async () => ({ id: "w9:p1", model: "gpt-6.2-sol" });
+  expect((await start({ kind: "codex" })).model_id).toBe("gpt-6.2-sol");
 });
 
 test("start_agent: Modell, Effort, Modus, Name und Branch werden geprüft und weitergegeben", async () => {

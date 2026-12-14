@@ -33,6 +33,7 @@ import { allowedHosts, hostOk, originOk, checkCsrf as csrfOk, clientIp, behindTu
 import { loadConfig, ConfigError, mcpAudience } from "./config.ts";
 import { makeSearcher } from "./mcpsearch.ts";
 import { oidcConfig, OidcConfigError, makeOidcVerifier, discoveryKeys, protectedResourceMetadata, METADATA_PATHS, challenge, unauthorized, checkOidcSetup, type OidcConfig } from "./mcpauth.ts";
+import { exactModelId, configuredClaudeIds } from "./mcpmodel.ts";
 import { mcpHttp, MCP_MODES, MCP_CALLBACKS, McpConfigError, normMcpUrl, validAud, checkMcpSetup, MCP_MAX_AGENTS, MCP_MAX_DEFAULT, autoBranch, type McpDeps, type McpMode, type McpProject } from "./mcp.ts";
 import { sendUrgent } from "./urgent.ts";
 import { imagePath, imageName } from "./images.ts";
@@ -3263,11 +3264,20 @@ const mcpDeps: McpDeps = {
     if (it) { mcpWrite(); saveAfter(mcpAfter.filter(x => x.id !== id)); }
     return it || null;
   },
+  // Modell und Effort wie in der App: Wahl aus dem Menü, Verlauf, vor der ersten Nachricht der Startbildschirm
+  async modelOf(id) {
+    const a = mcpAgent(id), i = await session(a);
+    const welcome = !i && a.kind === "claude" ? await welcomeOf(a.id) : null;
+    return { model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: (await liveCfg(a, i, welcome)).effort };
+  },
   // Wie "Neuer Agent" in der App: Projektordner, Vorgaben für Modell und Effort, bei Claude der Modus der App (auto)
   options: () => modelCatalogs().filter(c => (FEATURES.kinds || ["claude"]).includes(c.engine)).map(c => {
     const d = agentPick(c.engine);
+    let own: string | null = null;
+    if (c.engine === "claude") try { own = readFileSync(join(homedir(), ".claude", "settings.json"), "utf8"); } catch {}
+    const pinned: Record<string, string> = c.engine === "claude" ? configuredClaudeIds(TOOL_ENV, own) : {};
     return {
-      kind: c.engine, name: c.name, models: c.models.map(m => ({ id: m.id, name: m.name, efforts: m.efforts, effort: m.effort })),
+      kind: c.engine, name: c.name, models: c.models.map(m => ({ id: m.id, name: m.name, efforts: m.efforts, effort: m.effort, modelId: pinned[m.id] })),
       model: d.model ?? c.model, title: c.engine === "claude" || c.engine === "codex",
       modes: c.engine === "claude" ? MCP_CLAUDE_MODES : c.engine === "opencode" ? (c.modes || []).map(m => ({ id: m.id, desc: m.name })) : [],
       mode: c.engine === "claude" ? "auto" : null,
@@ -3315,7 +3325,7 @@ const mcpDeps: McpDeps = {
     // Erst zurück, wenn der Agent in der Liste steht
     for (let i = 0; i < 20 && !poller.snapshot.agents.some(a => a.id === r.pane); i++) { await poller.tick(); if (!poller.snapshot.agents.some(a => a.id === r.pane)) await Bun.sleep(500); }
     scheduleState();
-    return { id: r.pane, model: r.model, effort: r.effort, mode, worktree: r.worktree, warnings: r.warnings };
+    return { id: r.pane, model: r.model, modelId: await startedModelId(r.pane, o.kind), effort: r.effort, mode, worktree: r.worktree, warnings: r.warnings };
   },
   async createProject(o) {
     mcpWrite();
@@ -3326,6 +3336,19 @@ const mcpDeps: McpDeps = {
     return { name, path: l.shown + "/" + name, agents: 0, git: existsSync(join(PROJECTS_ROOT, name, ".git")) };
   },
 };
+// Genaue Modell-ID eines gerade gestarteten Agents: aus dem Verlauf (mit erster Nachricht schreibt Claude sie sofort),
+// bei Claude sonst vom Startbildschirm. Höchstens ein paar Sekunden, dann ohne.
+async function startedModelId(pane: string, kind: string): Promise<string | null> {
+  for (let n = 0; n < 4; n++) {
+    const a = agentOf(pane);
+    const i = a ? await session(a).catch(() => null) : null;
+    const id = exactModelId(kind, i?.model ?? (kind === "claude" ? parseWelcome(await readVisible(pane))?.modelId : null));
+    if (id || kind !== "claude") return id;
+    await Bun.sleep(700);
+    await poller.tick().catch(() => {});
+  }
+  return null;
+}
 // Neuer Agent wie im Dialog "Neuer Agent" (auch für die Fernsteuerung per MCP): Projekt, optional neues Projekt oder
 // eigener Worktree, Modell und Effort gegen den Katalog des Agents. waitReady: erst zurück, wenn der Agent bereit ist.
 async function startNewAgent(b: any, waitReady = false): Promise<{ pane: string; worktree?: string; model?: string; effort?: string; warnings?: string[]; autonomous?: boolean }> {

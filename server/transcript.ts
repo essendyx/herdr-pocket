@@ -205,7 +205,13 @@ export function parseTranscript(text: string): SessionInfo {
     if (!o.isSidechain && (o.type === "assistant" || (o.type === "user" && !o.isMeta))) { turnDone = false; awaitsReply = o.type === "user"; }
     if (o.type === "permission-mode") { mode = o.permissionMode ?? mode; continue; }
     if (o.type === "system" && o.subtype === "compact_boundary") { compactTrigger = String(o.compactMetadata?.trigger || ""); ctxTok = Number(o.compactMetadata?.postTokens) || 0; continue; }
-    if (att && att.type === "model" && att.identity) { longCtx = isLongModel(att.identity.modelId) || isLongModel(att.identity.marketingName); continue; }
+    if (att && att.type === "model" && att.identity) {
+      longCtx = isLongModel(att.identity.modelId) || isLongModel(att.identity.marketingName);
+      // Schon vor der ersten Antwort die genaue ID (ohne Zusatz wie [1m])
+      const id = String(att.identity.modelId || "").replace(/\[[^\]]*\]$/, "");
+      if (id) { model = id; cfgAt = Date.parse(o.timestamp) || cfgAt; }
+      continue;
+    }
     if (o.type === "user" && o.isCompactSummary) {
       const c = o.message?.content;
       const raw = typeof c === "string" ? c : Array.isArray(c) ? c.map((x: any) => (x && x.type === "text" ? x.text : "")).join("\n") : "";
@@ -222,9 +228,11 @@ export function parseTranscript(text: string): SessionInfo {
     }
     if (o.type === "assistant" && o.message && typeof o.message === "object") {
       if (o.isSidechain) continue;
-      model = o.message.model ?? model;
+      // "<synthetic>": Meldungen von Claude Code selbst, kein Modell
+      const answered = o.message.model !== "<synthetic>" ? o.message.model : null;
+      model = answered ?? model;
       effort = o.effort ?? effort;
-      if (o.message.model) cfgAt = Date.parse(o.timestamp) || cfgAt;
+      if (answered) cfgAt = Date.parse(o.timestamp) || cfgAt;
       const u = o.message.usage;
       if (u && typeof u === "object") {
         const used = (Number(u.input_tokens) || 0) + (Number(u.cache_read_input_tokens) || 0) + (Number(u.cache_creation_input_tokens) || 0);

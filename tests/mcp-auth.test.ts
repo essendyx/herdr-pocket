@@ -149,7 +149,7 @@ function deps(mode: "off" | "read" | "full", scopes?: string[]) {
     answer: async () => {},
     log: () => {},
     projects: () => [{ name: "shop", path: "~/src/shop", agents: 1 }],
-    kinds: () => ["claude"], maxAgents: () => 20, options: () => [],
+    kinds: () => ["claude"], maxAgents: () => 20, options: () => [], modelOf: async () => ({ model: null, effort: null }),
     start: async o => { calls.push(["start", o]); return { id: "w2:p1" }; },
     createProject: async o => { calls.push(["project", o]); return { name: o.name, path: "~/src/" + o.name, agents: 0 }; },
     search: async () => ({ hits: [], notes: [] }),

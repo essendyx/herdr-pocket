@@ -15,13 +15,13 @@ Your normal sign-in to the app stays as it is in both cases, and so do the agent
 
 | Tool | Level | What it does |
 |---|---|---|
-| `list_agents` | read | Agents with project, kind, status, whether they wait for you and `started_via: "mcp"` for agents started with `start_agent` |
+| `list_agents` | read | Agents with project, kind, status, whether they wait for you and `started_via: "mcp"` for agents started with `start_agent`; per agent `model`, `model_id` (exact model, e.g. `claude-opus-5-5`, from the running session) and `effort` |
 | `read_chat` | read | Latest messages between you and one agent |
 | `list_projects` | read | Projects where an agent can be started (the same list as *New agent* in the app), with path, number of running agents and whether it is a git repository. Git worktrees of a project (also folders full of them, such as `BB-wt`, and `<project>-wt`) are listed under it with their branch. Archived projects are hidden unless `include_archived` is true |
 | `agent_summary` | read | The result of one agent in 3 to 5 short lines, good to read aloud: task, what was done, what is open, pull request link (see below) |
 | `agent_diff` | read | What an agent changed in the git folder it works in: branch, ahead/behind, uncommitted files with line counts, commits of its branch against the main branch, the open pull request with checks, and a shortened patch |
 | `usage` | read | Tokens and cost per agent, project or everything in a period (see below) |
-| `agent_options` | read | What `start_agent` accepts per kind: models with effort levels, permission modes, defaults, whether a title works |
+| `agent_options` | read | What `start_agent` accepts per kind: models with effort levels and exact `model_id`, permission modes, defaults, whether a title works |
 | `search` | read | Searches project names and paths, the chats of all agents (also ended ones) and file contents in the projects folder; ranked results with snippets, filters and pages (see below) |
 | `wait_for_agent` | read | Waits until an agent has finished or asks a question (at most `timeout_seconds`, default 180, up to 300), then returns its latest messages and the open question; after the time limit it returns the current state. Answers as SSE with a sign of life every 10 s, so Cloudflare does not cut the long request; clients without SSE wait at most 90 s |
 | `get_usage` | read | Subscription usage per kind (Claude, Codex): percent used of the 5-hour window and the weekly limit, with reset time; the same figures as in the app |
