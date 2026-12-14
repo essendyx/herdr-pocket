@@ -21,6 +21,8 @@
   const settingsPane = (...a) => H.settingsPane(...a);
   const tok = (...a) => H.tok(...a);
   const usd = (...a) => H.usd(...a);
+  // Autonomer Modus im Kopf des Agents: zeigt an oder aus, Tippen schaltet um (nach Rückfrage, actions.js autonomAsk)
+  const autonomChip = a => '<button type="button" class="cfg' + (a.autonomous ? " autonom-on" : "") + '" data-autonom aria-pressed="' + !!a.autonomous + '" title="Autonom: arbeitet ohne Rückfragen bis zum gemergten PR und beendet sich dann selbst"><span class="k">Autonom</span>' + (a.autonomous ? "An" : "Aus") + '</button>';
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ autoGrow, get costDays() { return costDays; }, set costDays(v) { costDays = v; },
     get costs() { return costs; }, set costs(v) { costs = v; },
@@ -233,11 +235,11 @@
     const of = parts && m.querySelector("#feedScroll > .feed");
     const keepFeed = of && of._feedKey === a.id ? of : null;
     keepComposer(() => { const kept = patchMain(m, headHTML + segHTML +
-        (!isClaude(a) ? '<div class="cfgrow gutter"><span class="cfg kind-' + esc(a.kind) + '">' + esc(KIND_LONG[a.kind] || a.kind) + '</span>' + previewBtns(a) + H.ciChip(a) + H.ctxChip(a) +
+        (!isClaude(a) ? '<div class="cfgrow gutter"><span class="cfg kind-' + esc(a.kind) + '">' + esc(KIND_LONG[a.kind] || a.kind) + '</span>' + previewBtns(a) + H.ciChip(a) + H.ctxChip(a) + autonomChip(a) +
           (a.kind === "codex" || a.kind === "opencode" ? '<button type="button" class="cfg mode-' + (a.mode === "plan" ? "plan" : "default") + '" data-cfg="mode"><span class="k">Modus</span>' + esc(H.engModeName(a.kind, a.mode)) + CHEV + '</button>' : "") +
           (canCfg(a) ? (H.MC ? "" : (loadModels(), "")) + '<button type="button" class="cfg" data-cfg="model"><span class="k">Modell</span><span data-noi18n>' + esc(engModelName(a.kind, a.model)) + '</span>' + CHEV + '</button>' +
             ((catOf(a.kind) && (catOf(a.kind).models.find(x => x.id === a.model) || {}).efforts || []).length || (a.effort && a.kind === "codex") ? '<button type="button" class="cfg" data-cfg="effort"><span class="k">Effort</span>' + esc(EFF[a.effort] || a.effort || "?") + CHEV + '</button>' : "") : "") + '</div>' : '<div class="cfgrow gutter">' + previewBtns(a) + H.ciChip(a) +
-          H.ctxChip(a) +
+          H.ctxChip(a) + autonomChip(a) +
           (a.usage && a.usage.msgs ? '<button type="button" class="cfg" data-usage title="Token-Verbrauch und Kosten zu API-Preisen"><span class="k">API</span>' + usd(a.usage.cost) + '</button>' : "") +
           '<button type="button" class="cfg mode-' + esc(a.mode === "acceptEdits" ? "edits" : a.mode) + '" data-cfg="mode"><span class="k">Modus</span>' + esc(mode.s) + CHEV + '</button>' +
           '<button type="button" class="cfg" data-cfg="model"><span class="k">Modell</span>' + esc(modelName(a.model)) + CHEV + '</button>' +

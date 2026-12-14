@@ -33,7 +33,7 @@ import { allowedHosts, hostOk, originOk, checkCsrf as csrfOk, clientIp, behindTu
 import { loadConfig, ConfigError, mcpAudience } from "./config.ts";
 import { makeSearcher } from "./mcpsearch.ts";
 import { oidcConfig, OidcConfigError, makeOidcVerifier, discoveryKeys, protectedResourceMetadata, METADATA_PATHS, challenge, unauthorized, checkOidcSetup, type OidcConfig } from "./mcpauth.ts";
-import { mcpHttp, MCP_MODES, MCP_CALLBACKS, McpConfigError, normMcpUrl, validAud, checkMcpSetup, MCP_MAX_AGENTS, MCP_MAX_DEFAULT, type McpDeps, type McpMode, type McpProject } from "./mcp.ts";
+import { mcpHttp, MCP_MODES, MCP_CALLBACKS, McpConfigError, normMcpUrl, validAud, checkMcpSetup, MCP_MAX_AGENTS, MCP_MAX_DEFAULT, autoBranch, type McpDeps, type McpMode, type McpProject } from "./mcp.ts";
 import { sendUrgent } from "./urgent.ts";
 import { imagePath, imageName } from "./images.ts";
 import { MAX_UPLOAD, saveUpload, uploadPath } from "./uploads.ts";
@@ -95,7 +95,8 @@ import { usageResult, type CodexPart } from "./mcpusage.ts";
 import { autoCloseOf, autoPick, AUTO_CLOSE_HOURS, type CleanCand } from "./mcpcleanup.ts";
 import { prStatus } from "./mcpprs.ts";
 import { listRepos } from "./overview.ts";
-import { autonomousSuffix } from "./mcpprompts.ts";
+import { autonomousSuffix, autonomousOnPrompt, autonomousOffPrompt } from "./mcpprompts.ts";
+import { cleanAuto, isAuto, setAuto, pruneAuto, type AutoAgent } from "./autonomous.ts";
 import { cleanAfter, dueAfter, prStateOf, prTag, type AfterItem, type PrRef, type PrState } from "./mcpafter.ts";
 import { cleanWatches, addWatch, watchOf, watchFires, afterFire, pruneWatches, fazit, type Watch } from "./mcpwatch.ts";
 import { cleanStarts, syncStarts, startOf } from "./mcpday.ts";
@@ -948,7 +949,7 @@ async function stateJson() {
     const welcome = !i && a.kind === "claude" ? await welcomeOf(a.id) : null;
     const live = await liveCfg(a, i, welcome);
     const usage = tp ? await sessionUsage(tp, tp.replace(/\.jsonl$/, "") + "/subagents").catch(() => null) : null;
-    return { ...a, title: plainTitle(a.title), origin: originOf(origins, a), welcome, usage, muted: isListed(mutes, a), projectMuted: projectMuted(a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
+    return { ...a, title: plainTitle(a.title), origin: originOf(origins, a), autonomous: isAuto(autoAgents, a.id) || undefined, welcome, usage, muted: isListed(mutes, a), projectMuted: projectMuted(a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
   }));
   // Schläfer im Worktree wie laufende Agents dem Hauptprojekt zuordnen; blockierte Worktrees zeigt die App mit Grund
   const sleepers = sleeping.map(x => { const e = groupOf(x.cwd, x.sessionId); return { ...x, origin: originOf(origins, { id: "", sessionId: x.sessionId }), ...(e ? { proj: e.main, project: basename(e.main), ...(e.branch ? { branch: e.branch } : {}) } : {}) }; });
@@ -1163,6 +1164,11 @@ poller.addEventListener("snapshot", () => saveSleeping(dropAwake(sleeping, polle
 // Herkunft (MCP) und ehemalige Agents (server/history.ts). Die zuletzt laufenden Agents liegen auch in einer Datei:
 // so landen auch Agents in der Liste, die während eines Neustarts der App oder der VM verschwunden sind.
 let origins = restartOrigins(cleanOrigins(readJson("origins.json", {})));
+// Autonome Agents (Schalter "Autonom" in der App, start_agent mit autonomous, set_autonomous), in mcp-autonomous.json.
+// Sie beenden sich mit end_session (herdr-mcp) nach ihrem letzten Schritt; tun sie es nicht, beendet die App sie, sobald
+// ihr PR gemergt ist und sie 15 Minuten ruhig sind (autoTick).
+let autoAgents: AutoAgent[] = cleanAuto(readJson("mcp-autonomous.json", []));
+const saveAuto = (next: AutoAgent[]) => { if (next !== autoAgents) { autoAgents = next; writeJson("mcp-autonomous.json", autoAgents); } };
 let ended: Ended[] = cleanEnded(readJson("history.json", []));
 // Stand der Liste für die App; je Start der App neu, damit kein alter Stand im Gerät als aktuell gilt
 let endedRev = Date.now();
@@ -1652,6 +1658,13 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (b.mode) codexModeCache.delete(a.id);
     ocFootCache.delete(a.id);
     sessions.delete(a.id); scheduleState(); return json({ ok: true });
+  }
+  // Autonomer Modus an oder aus (Schalter im Kopf des Agents): { on: true | false }
+  if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/autonomous$/))) {
+    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
+    const b = await body();
+    if (typeof b.on !== "boolean") return fail(400, "on fehlt");
+    return json({ ok: true, delivered: await setAutonomous(a, b.on, "app") });
   }
   if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/rename$/))) {
     const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
@@ -2920,16 +2933,34 @@ async function autoCloseTick() {
   } finally { autoCloseBusy = false; scheduleState(); }
 }
 setInterval(() => { void autoCloseTick().catch(e => console.error("Aufräumen:", e)); }, 5 * 60_000);
-// Autonome Agents (start_agent mit autonomous), in mcp-autonomous.json. Sie beenden sich mit end_session (herdr-mcp) nach
-// ihrem letzten Schritt; tun sie es nicht, beendet die App sie, sobald ihr PR gemergt ist und sie 15 Minuten ruhig sind.
-type AutoAgent = { pane: string; project: string; at: number };
-let autoAgents: AutoAgent[] = (readJson<AutoAgent[]>("mcp-autonomous.json", []) || []).filter(x => x && typeof x.pane === "string" && Number.isFinite(x.at));
-const saveAuto = (next: AutoAgent[]) => { autoAgents = next; writeJson("mcp-autonomous.json", autoAgents); };
+// Autonome Agents (autoAgents, oben bei origins): verschwundene Fenster austragen
 poller.addEventListener("snapshot", () => {
-  if (!poller.snapshot.ok) return;
-  const ids = new Set(poller.snapshot.agents.map(a => a.id));
-  if (autoAgents.some(x => !ids.has(x.pane) && Date.now() - x.at > 60_000)) saveAuto(autoAgents.filter(x => ids.has(x.pane) || Date.now() - x.at <= 60_000));
+  if (poller.snapshot.ok) saveAuto(pruneAuto(autoAgents, new Set(poller.snapshot.agents.map(a => a.id)), Date.now()));
 });
+// Autonomen Modus bei einem laufenden Agent ein- oder ausschalten (App und set_autonomous): Register ändern und dem Agent
+// sagen, wie er ab jetzt arbeitet. Wartet er auf eine Antwort oder arbeitet er, kommt die Nachricht in die Warteschlange.
+async function setAutonomous(a: Agent, on: boolean, via: "app" | "mcp"): Promise<"sent" | "queued" | "unchanged"> {
+  if (isAuto(autoAgents, a.id) === on) return "unchanged";
+  if (on) {
+    const g = await gitInfo(exec, await prDir(a), false).catch(() => null);
+    if (!g?.repo) throw new ActionError(409, "Autonom geht nur in einem Git-Repository");
+  }
+  const lang = L() === "en" ? "en" : "de";
+  const text = on ? autonomousOnPrompt(lang) : autonomousOffPrompt(lang);
+  const before = autoAgents;
+  saveAuto(setAuto(autoAgents, a, on, Date.now()));
+  let r: "sent" | "queued" = "sent";
+  if (a.status === "working" || mcpWaiting(a)) { queue.push(a.id, text, undefined, homeOf(a)); r = "queued"; }
+  else {
+    // Nachricht ging nicht raus: Register wie vorher, sonst stimmen Anzeige und Agent nicht überein
+    try { await actions.sendPrompt(a.id, text); }
+    catch (e) { saveAuto(setAuto(autoAgents, a, isAuto(before, a.id), Date.now())); throw e; }
+  }
+  if (!on) endAfterTurn.delete(a.id);
+  broadcast({ type: "activity", entry: activity.add({ s: via === "mcp" ? "mcp" : "autonom", pane: a.id, project: a.project, w: via === "mcp" ? LABEL.mcp : LABEL.autonom, d: tr(on ? "Autonom eingeschaltet" : "Autonom ausgeschaltet", L()) }) });
+  scheduleState();
+  return r;
+}
 // end_session: nach dem laufenden Schritt beenden (archiviert) und das Fazit aufs Handy
 const endAfterTurn = new Map<string, { summary: string; at: number }>();
 async function finishSelf(pane: string, summary: string) {
@@ -3050,7 +3081,12 @@ const mcpDeps: McpDeps = {
   lang: () => L() === "en" ? "en" : "de",
   autonomous(id) {
     const a = mcpAgent(id);
-    saveAuto([...autoAgents.filter(x => x.pane !== a.id), { pane: a.id, project: a.project, at: Date.now() }]);
+    saveAuto(setAuto(autoAgents, a, true, Date.now()));
+  },
+  async setAutonomous(id, on) {
+    const a = agentOf(id); if (!a) throw new ActionError(404, "Agent not found");
+    mcpWrite();
+    return setAutonomous(a, on, "mcp");
   },
   async dayFacts() {
     return {
@@ -3061,7 +3097,7 @@ const mcpDeps: McpDeps = {
       ended: ended.map(e => ({ project: e.project, kind: e.kind, title: e.title, started: startOf(starts, { sessionId: e.sessionId }), endedAt: e.endedAt, origin: e.origin, session: e.sessionId })),
     };
   },
-  agents: () => poller.snapshot.agents.map(a => ({ id: a.id, project: a.project, kind: a.kind || "claude", status: mcpWaiting(a) ? "blocked" : a.status, title: plainTitle(a.title), waiting: mcpWaiting(a), session: a.sessionId || undefined, queued: queue.list(a.id).length, origin: originOf(origins, a) })),
+  agents: () => poller.snapshot.agents.map(a => ({ id: a.id, project: a.project, kind: a.kind || "claude", status: mcpWaiting(a) ? "blocked" : a.status, title: plainTitle(a.title), waiting: mcpWaiting(a), session: a.sessionId || undefined, queued: queue.list(a.id).length, origin: originOf(origins, a), autonomous: isAuto(autoAgents, a.id) || undefined })),
   async chat(id, limit) {
     const a = agentOf(id); if (!a) return [];
     const i = await session(a);
@@ -3292,7 +3328,7 @@ const mcpDeps: McpDeps = {
 };
 // Neuer Agent wie im Dialog "Neuer Agent" (auch für die Fernsteuerung per MCP): Projekt, optional neues Projekt oder
 // eigener Worktree, Modell und Effort gegen den Katalog des Agents. waitReady: erst zurück, wenn der Agent bereit ist.
-async function startNewAgent(b: any, waitReady = false): Promise<{ pane: string; worktree?: string; model?: string; effort?: string; warnings?: string[] }> {
+async function startNewAgent(b: any, waitReady = false): Promise<{ pane: string; worktree?: string; model?: string; effort?: string; warnings?: string[]; autonomous?: boolean }> {
   if (!b.shell && !(FEATURES.kinds || []).includes(b.agent ? String(b.agent) : "claude")) throw new ActionError(400, "Dieser Agent ist nicht eingerichtet");
   let name = String(b.project || "");
   if (b.newProject) {
@@ -3303,6 +3339,15 @@ async function startNewAgent(b: any, waitReady = false): Promise<{ pane: string;
   if (!/^[^/\\]+$/.test(name) || name.startsWith(".")) throw new ActionError(400, "Projekt ungültig");
   let cwd = join(PROJECTS_ROOT, name);
   try { if (!statSync(cwd).isDirectory()) throw 0; } catch { throw new ActionError(404, "Projektordner fehlt"); }
+  // Autonom (Schalter im Startdialog): wie start_agent mit autonomous. Braucht Auftrag und Git, eigener Branch auto/<name>
+  // ohne gewählten Worktree, Zusatz zum ersten Auftrag, danach im Register für das Beenden nach dem Merge.
+  const auto = b.autonomous === true && !b.shell;
+  if (auto) {
+    if (!String(b.prompt || "").trim()) throw new ActionError(400, "Autonom braucht eine erste Nachricht");
+    if (!existsSync(join(cwd, ".git"))) throw new ActionError(400, "Autonom geht nur in einem Git-Repository");
+    if (!(typeof b.worktree === "string" && b.worktree.trim())) b.worktree = autoBranch(String(b.name || b.prompt), Date.now());
+    b.prompt = String(b.prompt).trim() + autonomousSuffix(L() === "en" ? "en" : "de");
+  }
   // Eigener Worktree: neuer Ordner <projekt>-<branch> neben dem Projekt, der Agent startet dort
   let worktree: string | undefined, wt: Awaited<ReturnType<typeof addWorktree>> | undefined;
   const repoDir = cwd;
@@ -3330,7 +3375,8 @@ async function startNewAgent(b: any, waitReady = false): Promise<{ pane: string;
     if (wt) { await dropWorktree(exec, repoDir, wt).catch(() => {}); dropWt(wt.dir); saveWts(); }
     throw e;
   }
-    return { pane, worktree, model, effort, warnings: warnings.length ? warnings : undefined };
+  if (auto) saveAuto(setAuto(autoAgents, { id: pane, project: name }, true, Date.now()));
+  return { pane, worktree, model, effort, warnings: warnings.length ? warnings : undefined, autonomous: auto || undefined };
 }
 // Projekte zum Anlegen eines Agents (Dialog "Neuer Agent" und Fernsteuerung per MCP). projects: Hauptprojekte ohne die
 // archivierten, archived: die archivierten, worktrees: Ordner, die zu einem Hauptprojekt gehören (Git-Worktree,

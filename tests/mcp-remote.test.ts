@@ -56,6 +56,7 @@ function fakeDeps(mode: McpMode = "full", extra: McpProject[] = []) {
       { id: "w3:p1", project: "shop", kind: "claude", title: "", status: "done", waiting: false, queued: 0, idleSince: Date.now() - 60_000 },
     ],
     autonomous: id => { calls.push(["autonomous", id]); },
+    setAutonomous: async (id, on) => { calls.push(["setAutonomous", id, on]); return id === "w1:p2" ? "queued" : id === "w2:p2" && !on ? "unchanged" : "sent"; },
     closeMany: async ids => { calls.push(["closeMany", ids]); return ids.map(id => id === "w2:p2" ? { id, ok: false, error: "started working again" } : { id, ok: true }); },
     stop: async (id, o) => { calls.push(["stop", id, o]); if (id === "w2:p2") throw Object.assign(new Error("Agent hat sich nicht beendet"), { status: 504 }); return { session: id === "w2:p1" ? "sess-1" : null }; },
     start: async o => { calls.push(["start", o]); return { id: "w9:p1", model: o.model || "opus", effort: o.effort || "high", mode: o.mode || "auto" }; },
@@ -111,7 +112,7 @@ test("Werkzeuge je Stufe: aus keine, lesen ohne Schreibwerkzeuge, voll alle", as
   expect(toolsFor("off")).toEqual([]);
   const READ = ["list_agents", "read_chat", "list_projects", "agent_summary", "agent_diff", "usage", "agent_options", "search", "wait_for_agent", "get_usage", "pr_status", "list_scheduled", "daily_overview", "list_schedules", "pending_questions"];
   expect(toolsFor("read").map(t => t.name)).toEqual(READ);
-  expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "stop_agent", "close_finished_agents", "rebase_agent", "cancel_scheduled", "watch_agent", "create_project", "archive_project", "unarchive_project", "create_schedule", "update_schedule", "pause_schedule", "resume_schedule", "delete_schedule", "run_schedule_now"]);
+  expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "stop_agent", "close_finished_agents", "rebase_agent", "cancel_scheduled", "watch_agent", "set_autonomous", "create_project", "archive_project", "unarchive_project", "create_schedule", "update_schedule", "pause_schedule", "resume_schedule", "delete_schedule", "run_schedule_now"]);
   for (const t of toolsFor("read")) expect(t.annotations).toEqual({ readOnlyHint: true });
   const { d, calls } = fakeDeps("read");
   const l = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/list" });
@@ -971,4 +972,37 @@ test("pending_questions: wartet laut herdr, aber die Abfrage ist unbekannt: trot
   expect(p[1].screen).not.toContain("a".repeat(40));
   expect(p[1].screen).not.toContain("─────");
   expect(p[1].note).toContain("does not recognize");
+});
+
+test("set_autonomous: an und aus, Git nötig, list_agents zeigt autonomous, Fehler ohne on", async () => {
+  const { d, calls } = fakeDeps();
+  // Einschalten: Git-Prüfung über agent_diff, Anweisung gesendet
+  const on = JSON.parse(text(await call(d, "set_autonomous", { agent: "shop", on: true })));
+  expect(on).toMatchObject({ agent: "w1:p1", project: "shop", autonomous: true, delivered: "sent" });
+  expect(calls.find(c => c[0] === "diff")).toEqual(["diff", "w1:p1"]);
+  expect(calls.find(c => c[0] === "setAutonomous")).toEqual(["setAutonomous", "w1:p1", true]);
+  expect(calls.find(c => c[0] === "log" && c[1] === "send")).toEqual(["log", "send", "w1:p1", "Autonom an"]);
+  // Arbeitet der Agent: in der Warteschlange
+  const q = JSON.parse(text(await call(d, "set_autonomous", { agent: "blog", on: false })));
+  expect(q).toMatchObject({ autonomous: false, delivered: "queued" });
+  expect(q.note).toContain("queued");
+  // Schon aus: nichts gesendet
+  const u = JSON.parse(text(await call(d, "set_autonomous", { agent: "w2:p2", on: false })));
+  expect(u.delivered).toBe("unchanged");
+  expect(u.note).toContain("already off");
+  // Ohne Git: Fehler, nichts umgeschaltet
+  const n = calls.filter(c => c[0] === "setAutonomous").length;
+  expect(text(await call(d, "set_autonomous", { agent: "blog", on: true }))).toContain("not work in a git repository");
+  expect(calls.filter(c => c[0] === "setAutonomous").length).toBe(n);
+  expect(text(await call(d, "set_autonomous", { agent: "shop" }))).toContain("on must be true or false");
+  expect(text(await call(d, "set_autonomous", { agent: "shop", on: "ja" }))).toContain("on must be true or false");
+  // list_agents nennt autonome Agents
+  (d.agents() as any[])[0].autonomous = true;
+  const l = JSON.parse(text(await call(d, "list_agents")));
+  expect(l[0].autonomous).toBe(true);
+  expect(l[1].autonomous).toBeUndefined();
+  // Nur in der Stufe voll
+  const r = fakeDeps("read");
+  expect(JSON.stringify(await call(r.d, "set_autonomous", { agent: "shop", on: true }))).not.toContain("Sent");
+  expect(r.calls.find(c => c[0] === "setAutonomous")).toBeUndefined();
 });

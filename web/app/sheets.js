@@ -8,7 +8,7 @@
   H.share({ archNp, banner, confirmSheet, favNp, favSync, knownProject, get newKind() { return newKind; }, set newKind(v) { newKind = v; }, openModal,
     openSheet, get projects() { return projects; }, set projects(v) { projects = v; }, get projList() { return projList; }, setProjects,
     get report() { return report; }, set report(v) { report = v; }, reportStep, showUndo, usageSheet, wtSync,
-    wtWithSync });
+    wtWithSync, autoSync });
   // repos: Projekte mit Git (nur dort gibt es Worktrees), projRootAbs: Projektordner als voller Pfad für die Belegt-Prüfung
   // archivedP: archivierte Hauptprojekte, wtList: Ordner, die zu einem Hauptprojekt gehören ({ name, main, branch, archived }),
   // showArch: Archiv in der Auswahl zeigen. projList: letzte Antwort von /api/projects samt Zeitpunkt (Projektliste)
@@ -80,6 +80,9 @@
       '<div class="field" id="wtBox" hidden><div class="wtrow"><span id="wtL">In eigenem Worktree (eigener Branch)</span><button type="button" class="switch" role="switch" data-wt aria-checked="false" aria-labelledby="wtL"></button></div>' +
         '<div class="newspace" id="wtNameBox"><input id="wtBranch" value="' + esc(wtSuggest()) + '" aria-label="Name des Branches" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="hint" style="margin-top:6px">Legt den Ordner &lt;Projekt&gt;-&lt;Branch&gt; im Projektordner als git worktree an und startet den Agent dort. Einen vorhandenen Branch checkt er aus, sonst entsteht er neu vom aktuellen Stand von main auf GitHub.</div></div></div>' +
       '<div class="field" id="wtWith" hidden><label for="wtAgent">Mit Agent zusammen</label><select id="wtAgent"></select></div>' +
+      // Autonom: nur für Projekte mit Git und echte Agents (keine Shell); sichtbar schaltet autoSync
+      '<div class="field" id="autoBox" hidden><div class="wtrow"><span id="autoL">Autonom</span><button type="button" class="switch" role="switch" data-autonom-new aria-checked="false" aria-labelledby="autoL"></button></div>' +
+        '<div class="hint">Arbeitet ohne Rückfragen bis zum gemergten PR (Auto-Merge, CI-Fehler und Konflikte behebt er selbst) und beendet sich dann. Braucht eine erste Nachricht. Ohne eigenen Worktree bekommt er einen eigenen Branch auto/…, Claude läuft im Modus Auto.</div></div>' +
       '<div class="field"><label>Agent</label><div class="chips" id="kindChips">' + kindChips(initialKind) + '</div><div class="hint" id="kindHint">' + esc(kindHint(initialKind)) + '</div></div>' +
       '<div id="draftCfg" style="display:grid;gap:14px"' + (initialKind === "claude" ? "" : " hidden") + '>' + cfgFields(draft, "new-") + '</div>' +
       '<div id="engCfg" style="display:grid;gap:14px"' + (initialKind === "claude" ? " hidden" : "") + '>' + (initialKind === "claude" ? "" : pickFields("new", initialKind, draft.eng[initialKind])) + '</div>' +
@@ -102,10 +105,16 @@
     const git = v !== "__new__" && repos.includes(v), dir = projRootAbs + "/" + v;
     const on = git && occupied(dir);
     box.hidden = !git;
+    autoSync();
     sw.disabled = false; sw.setAttribute("aria-checked", String(on)); $("#wtNameBox").classList.toggle("on", on);
     const list = git ? H.S.agents.filter(a => projDir(a) === dir) : [];
     withBox.hidden = !list.length;
     $("#wtAgent").innerHTML = '<option value="">' + esc(wtAlone(on)) + '</option>' + list.map(a => '<option value="' + esc(a.id) + '" data-noi18n>' + esc((a.title || a.project) + (a.branch ? " (" + a.branch + ")" : "")) + '</option>').join("");
+  }
+  // Schalter "Autonom": nur bei Git-Projekten und nicht für eine Shell
+  function autoSync() {
+    const b = $("#autoBox"), np = $("#np"); if (!b || !np) return;
+    b.hidden = !(np.value !== "__new__" && repos.includes(np.value)) || newKind === "shell";
   }
   // Mit einem Agent zusammen: kein eigener Worktree, also Schalter aus und gesperrt; zurück auf "Eigener Worktree" wie beim Öffnen
   function wtWithSync() {

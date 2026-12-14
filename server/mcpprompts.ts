@@ -1,5 +1,5 @@
 // Texte, die die Fernsteuerung (MCP) an Agents schickt: auf den Hauptbranch rebasen (rebase_agent) und der Zusatz für
-// den autonomen Start (start_agent mit autonomous). Agent-neutral: gilt für Claude Code, Codex, Antigravity und opencode.
+// den autonomen Modus (start_agent mit autonomous, set_autonomous, Schalter in der App). Agent-neutral: gilt für Claude Code, Codex, Antigravity und opencode.
 // Sprache wie die App (de oder en); Regeln des Repositories (AGENTS.md, CLAUDE.md) gehen immer vor.
 import type { Lang } from "./i18n.ts";
 
@@ -14,6 +14,20 @@ export function rebasePrompt(base: string, lang: Lang, extra = ""): string {
     `Uncommittete Änderungen vorher committen (ein WIP-Commit reicht), nie ein einfaches \`git stash\`. Konflikte löst du selbst so, dass beide Seiten funktionieren, ` +
     `danach Tests ausführen und reparieren, was kaputt ging. War der Branch schon gepusht, pushe mit \`git push --force-with-lease\`. ` +
     `Merge nichts selbst. Melde zum Schluss kurz: welche Dateien Konflikte hatten, wie du sie gelöst hast und ob die Tests grün sind.` + add;
+}
+
+// Autonomen Modus bei einem laufenden Agent einschalten (App, set_autonomous): derselbe Zusatz als eigene Nachricht
+export function autonomousOnPrompt(lang: Lang): string {
+  return autonomousSuffix(lang).replace(/^\n\n---\n/, "") + (lang === "en"
+    ? " This applies from now on to your current task; if it is already finished, carry it through to the merge right away."
+    : " Das gilt ab jetzt für deine laufende Aufgabe; ist sie schon fertig, bring sie gleich bis zum Merge.");
+}
+// Autonomen Modus ausschalten: wieder normal arbeiten, nachfragen, nicht selbst beenden
+export function autonomousOffPrompt(lang: Lang): string {
+  if (lang === "en") return "Autonomous mode is off: from now on work normally again. Ask the user when something is unclear or before steps with consequences, " +
+    "do not enable auto-merge and do not merge on your own unless the user asks for it, and do not end yourself (no end_session). Briefly report where you stand.";
+  return "Autonomer Modus aus: arbeite ab jetzt wieder normal. Frag den Nutzer, wenn etwas unklar ist oder bevor du Schritte mit Folgen machst, " +
+    "setze kein Auto-Merge und merge nichts, solange der Nutzer es nicht verlangt, und beende dich nicht selbst (kein end_session). Sag kurz, wo du gerade stehst.";
 }
 
 // Zusatz zum ersten Auftrag bei autonomous: bis gemergt und live, Fehler selbst beheben, danach selbst beenden
