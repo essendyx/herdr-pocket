@@ -83,7 +83,7 @@ import { hasNameMaterial, parseAiName, renameAiUser, RENAME_AI_SYSTEM } from "./
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName } from "./store.ts";
 import { call, DEFAULT_SOCKET } from "./herdr.ts";
 import { browserHealth, subPath, proxyHttp, isUpgrade, protocolsOf, targetUrl, openBridge, type Bridge } from "./browser.ts";
-import { PushHub, PushDebounce, HiddenQuestions, setupVapid, shouldNotify, inQuiet, pushPayload as basePayload, blockedPayload, waitingCount, oneLiner } from "./push.ts";
+import { PushHub, PushDebounce, HiddenQuestions, shownStatus, setupVapid, shouldNotify, inQuiet, pushPayload as basePayload, blockedPayload, waitingCount, oneLiner } from "./push.ts";
 import { addWorktree, dropWorktree, copyIncluded, checkSaved, removeWorktree, forgetWorktree, WorktreeError } from "./worktree.ts";
 import { ownerOf, mainOf, usedDirs, markFree, sweep, prune, costsByMain, type WtEntry } from "./wtstore.ts";
 import { handoffCommand } from "./handoff.ts";
@@ -954,7 +954,7 @@ const dialogWatch = new DialogWatch();
 const maybeBlocked = new Set<string>();
 // Davon die mit sichtbarer Frage: sie warten auf dich, obwohl herdr es nicht meldet (push.ts). Die Mitteilung setzt pushHidden (unten)
 const hiddenQs = new HiddenQuestions(Date.now() + 30_000);
-const effStatus = (a: Agent): Status => (maybeBlocked.has(a.id) ? hiddenQs.status(a) : a.status);
+const effStatus = (a: Agent): Status => shownStatus(a, maybeBlocked.has(a.id), hiddenQs);
 let pushHidden: (a: Agent) => void = () => {};
 let dialogBusy = false;
 const trusted = new Set<string>();
@@ -2825,7 +2825,8 @@ const gitRun = async (argv: string[], cwd: string) => {
   clearTimeout(t);
   return { code, out: out + err };
 };
-const mcpWaiting = (a: Agent) => a.status === "blocked" || maybeBlocked.has(a.id);
+// Wartet auf dich wie in der App: herdr meldet "wartet" oder eine Frage steht wirklich auf dem Bildschirm (nicht schon der bloße Verdacht maybeBlocked)
+const mcpWaiting = (a: Agent) => effStatus(a) === "blocked";
 // Suche für MCP: nur im Projektordner, Verläufe nur mit Arbeitsordner darin (projectOfDir, Worktrees zählen zum Hauptprojekt)
 const mcpSearch = makeSearcher({
   get root() { return projectsReal(); },
