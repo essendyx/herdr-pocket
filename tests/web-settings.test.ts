@@ -551,3 +551,22 @@ test("Fernsteuerung (MCP): ohne Cloudflare Access nur ein Hinweis", async () => 
     await w.happyDOM.abort(); w.close();
   } finally { fake.MCP = null; }
 });
+
+test("Fernsteuerung (MCP): eingerichtet über den Server zeigt nur Status, Einrichtung erst auf Wunsch", async () => {
+  fake.MCP = { available: true, configured: true, mode: "read", url: "https://mcp.example.com/mcp", urlFrom: "env", audHint: "…abc123", audFrom: "env", team: "https://team.cloudflareaccess.com", callbacks: ["https://claude.ai/api/mcp/auth_callback"], target: "127.0.0.1:7683", suggest: "" };
+  try {
+    const w = await openSettings();
+    const d = w.document;
+    const g = () => d.getElementById("mcpGroup")!;
+    for (let i = 0; i < 50 && !g().textContent!.includes("Eingerichtet"); i++) await tick(20);
+    expect(g().textContent).toContain("https://mcp.example.com/mcp");
+    expect(g().textContent).toContain("aus der Einrichtung des Servers");
+    expect(g().querySelector('[data-copy="https://mcp.example.com/mcp"]')).not.toBeNull();
+    expect(d.getElementById("mcpAud")).toBeNull();
+    (g().querySelector("[data-mcp-edit]") as any).click();
+    await tick(40);
+    expect(d.getElementById("mcpAud")).not.toBeNull();
+    expect(g().textContent).toContain("Application Audience (AUD) Tag");
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.MCP = null; }
+});

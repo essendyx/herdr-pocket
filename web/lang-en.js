@@ -2459,5 +2459,16 @@ window.I18N_EN = {
 "Access leitet zur Anmeldeseite um: Managed OAuth ist an der Access-App aus": "Access redirects to the login page: Managed OAuth is off for the Access application",
 "Die Metadaten nennen einen anderen Anmeldeserver als das Access-Team der App": "The metadata name a different sign-in server than the app's Access team",
 "Die Selbstregistrierung (Dynamic Client Registration) ist an der Access-App aus": "Self-registration (Dynamic Client Registration) is off for the Access application",
-"HERDR_APP_MCP_URL ist ungültig, wird ignoriert": "HERDR_APP_MCP_URL is invalid and ignored"
+"HERDR_APP_MCP_URL ist ungültig, wird ignoriert": "HERDR_APP_MCP_URL is invalid and ignored",
+"3. Adresse und AUD-Tag der neuen Access-App unten eintragen, speichern und prüfen.": "3. Enter the address and the AUD tag of the new Access application below, save and check.",
+"Der zweite öffentliche Hostname aus Schritt 1, /mcp wird ergänzt.": "The second public hostname from step 1; /mcp is added.",
+"64 Zeichen": "64 characters",
+"Kennung der zweiten Access-App aus Schritt 2, kein Passwort. In Cloudflare Zero Trust unter Access, Applications die App öffnen, Overview: „Application Audience (AUD) Tag“.": "Identifier of the second Access application from step 2, not a password. In Cloudflare Zero Trust under Access, Applications, open the application, Overview: “Application Audience (AUD) Tag”.",
+"Noch nicht eingerichtet": "Not set up yet",
+"Damit kann ein eigener Connector, etwa in Claude im Web oder per Sprache, deine Agents sehen und auf Wunsch steuern. Einmalig in Cloudflare einrichten, dann hier eintragen.": "With this, a custom connector, for example in Claude on the web or by voice, can see your agents and steer them if you allow it. Set it up once in Cloudflare, then enter it here.",
+"Eingerichtet": "Set up",
+"In Claude unter Einstellungen, Connectors einen eigenen Connector mit dieser Adresse anlegen, Client-ID und Secret leer lassen.": "In Claude under Settings, Connectors, add a custom connector with this address; leave client id and secret empty.",
+"Adresse kopieren": "Copy address",
+"Einrichtung ändern": "Change setup",
+"Einrichtung ausblenden": "Hide setup"
 };
