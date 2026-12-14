@@ -118,3 +118,27 @@ test("Einzeiler-Prompt enthält Auftrag, Antwort und Fragenregel", () => {
   expect(oneLinerPrompt("app", "", "r", "en")).toContain("Ist sie nicht erkennbar, schreibe auf Englisch");
   expect(s).toContain("Ist sie nicht erkennbar, schreibe auf Deutsch");
 });
+
+test("HiddenQuestions: Frage ohne 'wartet' von herdr meldet einmal beim Erscheinen, gilt als wartend", async () => {
+  const { HiddenQuestions } = await import("../server/push.ts");
+  let now = 1000;
+  const h = new HiddenQuestions(2000, () => now);
+  // Kurz nach dem Start: schon offene Frage merken, aber nicht melden
+  expect(h.update("p1", false, "a")).toBe(false);
+  expect(h.status({ id: "p1", status: "done" })).toBe("blocked");
+  now = 5000;
+  expect(h.update("p1", false, "a")).toBe(false);
+  // Neue Frage bei einem anderen Agent: melden; nächste Teilfrage (neuer Hash) nicht noch einmal
+  expect(h.update("p2", false, "x")).toBe(true);
+  expect(h.update("p2", false, "y")).toBe(false);
+  // Beantwortet: wieder "fertig"; die nächste Frage meldet erneut
+  expect(h.update("p2", false, null)).toBe(false);
+  expect(h.status({ id: "p2", status: "done" })).toBe("done");
+  expect(h.update("p2", false, "z")).toBe(true);
+  // Meldet herdr selbst "wartet", übernimmt die normale Mitteilung
+  expect(h.update("p2", true, "z")).toBe(false);
+  expect(h.has("p2")).toBe(false);
+  expect(h.status({ id: "p3", status: "working" })).toBe("working");
+  h.keepOnly([]);
+  expect(h.has("p1")).toBe(false);
+});

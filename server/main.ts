@@ -79,7 +79,7 @@ import { hasNameMaterial, parseAiName, renameAiUser, RENAME_AI_SYSTEM } from "./
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName } from "./store.ts";
 import { call, DEFAULT_SOCKET } from "./herdr.ts";
 import { browserHealth, subPath, proxyHttp, isUpgrade, protocolsOf, targetUrl, openBridge, type Bridge } from "./browser.ts";
-import { PushHub, PushDebounce, setupVapid, shouldNotify, inQuiet, pushPayload as basePayload, blockedPayload, waitingCount, oneLiner } from "./push.ts";
+import { PushHub, PushDebounce, HiddenQuestions, setupVapid, shouldNotify, inQuiet, pushPayload as basePayload, blockedPayload, waitingCount, oneLiner } from "./push.ts";
 import { addWorktree, dropWorktree, copyIncluded, checkSaved, removeWorktree, forgetWorktree, WorktreeError } from "./worktree.ts";
 import { ownerOf, mainOf, usedDirs, markFree, sweep, prune, costsByMain, type WtEntry } from "./wtstore.ts";
 import { handoffCommand } from "./handoff.ts";
@@ -895,6 +895,10 @@ poller.addEventListener("snapshot", scheduleState);
 const dialogWatch = new DialogWatch();
 // Agents, bei denen herdr nicht "wartet" meldet, aber ein Werkzeug offen ist (siehe stateJson)
 const maybeBlocked = new Set<string>();
+// Davon die mit sichtbarer Frage: sie warten auf dich, obwohl herdr es nicht meldet (push.ts). Die Mitteilung setzt pushHidden (unten)
+const hiddenQs = new HiddenQuestions(Date.now() + 30_000);
+const effStatus = (a: Agent): Status => (maybeBlocked.has(a.id) ? hiddenQs.status(a) : a.status);
+let pushHidden: (a: Agent) => void = () => {};
 let dialogBusy = false;
 const trusted = new Set<string>();
 const unknownScreens = new UnknownScreens(join(STATE_DIR, "unknown-screens"), u => {
@@ -935,6 +939,7 @@ setInterval(async () => {
   try {
     const blocked = poller.snapshot.agents.filter(a => a.status === "blocked" || maybeBlocked.has(a.id));
     dialogWatch.keepOnly(blocked.map(a => a.id));
+    hiddenQs.keepOnly(blocked.map(a => a.id));
     let changed = false;
     for (const a of blocked) {
       const d = await actions.dialog(a.id).catch(() => null);
@@ -943,6 +948,8 @@ setInterval(async () => {
         trusted.add(a.id + d.hash);
         if (await actions.autoTrust(a.id).catch(() => false)) { console.log("Ordner-Vertrauen bestätigt:", a.id, d.detail); changed = true; continue; }
       }
+      // Frage, die herdr nicht als "wartet" meldet (Claude Code 2.1.346, Codex nach dem Plan): beim Erscheinen wie eine Freigabe melden
+      if (hiddenQs.update(a.id, a.status === "blocked", d?.hash ?? null)) pushHidden(a);
       // Codex wartet auf etwas Unbekanntes (keine Erkennung): Tasten-Karte im Chat, einmal melden
       let key = d ? d.hash : null;
       if (!d && a.kind === "codex") {
@@ -2902,14 +2909,16 @@ const pushAsk = async (prompt: string): Promise<string> => {
 // Entprellt (push.ts): erst wenn der Zustand ein paar Sekunden steht, und dieselbe Freigabe nicht zweimal kurz hintereinander
 const pushDebounce = new PushDebounce();
 const liveStatus = (id: string) => poller.snapshot.agents.find(x => x.id === id);
-hooks.onStatus.push((a, _from, to, s) => {
+// Status wie ihn die App zeigt: offene Frage ohne "wartet" von herdr zählt als wartend (effStatus)
+const shownAgents = () => poller.snapshot.agents.map(x => ({ ...x, status: effStatus(x) }));
+function schedulePush(a: Agent, to: Status) {
   pushDebounce.cancel(a.id);
-  if (!shouldNotify(to, s, new Date(), isListed(mutes, a), projectMuted(a))) return;
+  if (!shouldNotify(to, settings, new Date(), isListed(mutes, a), projectMuted(a))) return;
   pushDebounce.schedule(a.id, to, async () => {
-    // Inzwischen wieder anders, stummgeschaltet oder Ruhezeit begonnen: nichts senden
+    // Inzwischen wieder anders (auch: "fertig", aber mit offener Frage), stummgeschaltet oder Ruhezeit begonnen: nichts senden
     const cur = liveStatus(a.id);
-    if (!cur || cur.status !== to || !shouldNotify(to, settings, new Date(), isListed(mutes, cur), projectMuted(cur))) return null;
-    const waiting = waitingCount(poller.snapshot.agents, a.id, to);
+    if (!cur || effStatus(cur) !== to || !shouldNotify(to, settings, new Date(), isListed(mutes, cur), projectMuted(cur))) return null;
+    const waiting = waitingCount(shownAgents(), a.id, to);
     if (to === "blocked") {
       // Frage samt Antwort-Knöpfen; ohne erkennbaren Dialog (z. B. unbekannte Codex-Ansicht) nur Projekt und Agent
       const d = await actions.dialog(a.id).catch(() => null);
@@ -2932,7 +2941,10 @@ hooks.onStatus.push((a, _from, to, s) => {
     await pushHub.notifyAll({ ...basePayload(cur, to, L()), waiting });
     return "";
   });
-});
+}
+hooks.onStatus.push((a, _from, to) => schedulePush(a, to));
+// Frage erschienen, herdr meldet aber nicht "wartet": ersetzt die geplante "fertig"-Mitteilung
+pushHidden = a => schedulePush(a, "blocked");
 poller.addEventListener("snapshot", () => pushDebounce.forget(new Set(poller.snapshot.agents.map(x => x.id))));
 // Agent-Schnittstelle und Push erst hier: sie brauchen pushHub
 agentRoute = agentApiRoutes({ poller, settings: () => settings, pushHub, activity, limit: agentNotifyLimit, backlog, backlogLimit, projectOf: projectOfDir });
