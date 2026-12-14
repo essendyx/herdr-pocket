@@ -535,6 +535,14 @@ test("Fernsteuerung (MCP): Anleitung mit Rückruf-Adressen, Speichern, Prüfen, 
     (g().querySelector('[data-mcp-mode="full"]') as any).click();
     await tick(40);
     expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ mode: "full" });
+    // Werkzeugliste je Stufe, Obergrenze nur bei Lesen und steuern
+    expect(g().querySelectorAll(".mcptools li").length).toBe(7);
+    expect(g().querySelector(".mcptools li.on code")).not.toBeNull();
+    expect([...g().querySelectorAll(".mcptools li.on code")].map((x: any) => x.textContent)).toContain("start_agent");
+    (g().querySelector('[data-mcp-max="30"]') as any).click();
+    await tick(40);
+    expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ maxAgents: 30 });
+    expect(g().querySelector('[data-mcp-max="30"]')!.getAttribute("aria-pressed")).toBe("true");
     await w.happyDOM.abort(); w.close();
   } finally { fake.MCP = null; }
 });
@@ -563,6 +571,11 @@ test("Fernsteuerung (MCP): eingerichtet über den Server zeigt nur Status, Einri
     expect(g().textContent).toContain("aus der Einrichtung des Servers");
     expect(g().querySelector('[data-copy="https://mcp.example.com/mcp"]')).not.toBeNull();
     expect(d.getElementById("mcpAud")).toBeNull();
+    // Nur lesen: start_agent und send_message aus, list_projects an, keine Obergrenze
+    const onNames = [...g().querySelectorAll(".mcptools li.on code")].map((x: any) => x.textContent);
+    expect(onNames).toContain("list_projects");
+    expect(onNames).not.toContain("start_agent");
+    expect(g().querySelector("[data-mcp-max]")).toBeNull();
     (g().querySelector("[data-mcp-edit]") as any).click();
     await tick(40);
     expect(d.getElementById("mcpAud")).not.toBeNull();

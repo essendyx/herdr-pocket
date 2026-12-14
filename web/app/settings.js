@@ -716,6 +716,11 @@
   }
   // Fernsteuerung per MCP (z. B. eigener Connector in Claude): Einrichtung, Prüfung und Stufe. Nur mit Cloudflare Access.
   const MCP_OPTS = [["off", "Aus"], ["read", "Nur lesen"], ["full", "Lesen und steuern"]];
+  // Werkzeuge des Endpunkts und ab welcher Stufe es sie gibt (server/mcp.ts)
+  const MCP_TOOLS = [["list_agents", "read", "Laufende Agents mit Status"], ["read_chat", "read", "Letzte Nachrichten eines Agents"], ["list_projects", "read", "Projekte zum Starten, auch ohne Agent"],
+    ["pending_questions", "read", "Offene Fragen und Freigaben"], ["send_message", "full", "Nachricht an einen Agent senden"], ["answer_question", "full", "Frage oder Freigabe beantworten"],
+    ["start_agent", "full", "Neuen Agent in einem Projekt starten"]];
+  const MCP_MAX = [10, 20, 30];
   let mcpCheck = null, mcpChecking = false;
   let mcpEdit = false;
   function mcpSetHTML() {
@@ -749,9 +754,13 @@
       esc(T("In Claude unter Einstellungen, Connectors einen eigenen Connector mit dieser Adresse anlegen, Client-ID und Secret leer lassen.")) + '</small></div>' +
       '<div class="btnrow">' + (v.url ? '<button type="button" class="btn" data-copy="' + esc(v.url) + '">Adresse kopieren</button>' : "") + checkBtn +
       '<button type="button" class="btn" data-mcp-edit>' + (mcpEdit ? "Einrichtung ausblenden" : "Einrichtung ändern") + '</button></div></div>';
-    const mode = '<div class="row col"><div class="lbl">Zugriff von außen<small>Ein eigener Connector, etwa in Claude im Web oder per Sprache, sieht deine Agents, ihre Verläufe und offene Fragen. „Lesen und steuern“ erlaubt zusätzlich Nachrichten senden und Fragen beantworten, jede Aktion steht in der Aktivität.</small></div>' +
-      '<div class="chips">' + MCP_OPTS.map(([m, l]) => '<button type="button" data-mcp-mode="' + m + '" aria-pressed="' + (v.mode === m) + '">' + l + '</button>').join("") + '</div></div>';
-    return mode + status + result + (mcpEdit ? steps + form : "");
+    const on = lvl => v.mode === "full" || (v.mode === "read" && lvl === "read");
+    const tools = '<ul class="mcptools">' + MCP_TOOLS.map(([n, lvl, d]) => '<li class="' + (on(lvl) ? "on" : "off") + '"><span>' + (on(lvl) ? "✓" : "·") + '</span><code>' + n + '</code> ' + esc(T(d)) + ' <small>' + esc(lvl === "full" ? T("Lesen und steuern") : T("ab Nur lesen")) + '</small></li>').join("") + '</ul>';
+    const mode = '<div class="row col"><div class="lbl">Zugriff von außen<small>Ein eigener Connector, etwa in Claude im Web oder per Sprache, sieht deine Agents, Projekte, Verläufe und offene Fragen. „Lesen und steuern“ erlaubt zusätzlich Nachrichten senden, Fragen beantworten und neue Agents starten. Vorher fragt der Assistent dich, jede Aktion steht in der Aktivität.</small></div>' +
+      '<div class="chips">' + MCP_OPTS.map(([m, l]) => '<button type="button" data-mcp-mode="' + m + '" aria-pressed="' + (v.mode === m) + '">' + l + '</button>').join("") + '</div>' + tools + '</div>';
+    const max = v.mode === "full" ? '<div class="row col"><div class="lbl">Höchstens laufende Agents beim Start von außen<small>' + esc(T("start_agent startet keinen weiteren Agent, wenn schon so viele laufen. In der App selbst gilt die Grenze nicht.")) + '</small></div>' +
+      '<div class="chips">' + MCP_MAX.map(n => '<button type="button" data-mcp-max="' + n + '" aria-pressed="' + ((v.maxAgents || 20) === n) + '">' + n + '</button>').join("") + '</div></div>' : "";
+    return mode + max + status + result + (mcpEdit ? steps + form : "");
   }
   function mcpCheckHTML(c) {
     const it = (ok, l) => '<li>' + (ok ? "✓ " : "✗ ") + esc(T(l)) + '</li>';
@@ -759,7 +768,7 @@
       (c.detail ? '<small class="hint">' + esc(T(c.detail)) + '</small>' : '<small class="hint">' + esc(T("Alles bereit. Jetzt den Connector in Claude anlegen.")) + '</small>');
   }
   function mcpSave(body) {
-    return API.put("/api/settings/mcp", body).then(v => { integ.mcp = v; mcpCheck = null; if (body.mode === undefined) mcpEdit = false; paintInteg("mcpGroup"); toast("Gespeichert"); }, e => toast(e.message));
+    return API.put("/api/settings/mcp", body).then(v => { integ.mcp = v; mcpCheck = null; if (body.url !== undefined || body.aud !== undefined) mcpEdit = false; paintInteg("mcpGroup"); toast("Gespeichert"); }, e => toast(e.message));
   }
   const mb = b => b >= 1e9 ? de(b / 1e9, 1) + " GB" : b >= 1e6 ? de(b / 1e6, 1) + " MB" : Math.round(b / 1e3) + " kB";
   function storeSetHTML() {
@@ -1157,6 +1166,7 @@
     }
     if (t.hasAttribute("data-caches-clean")) { cleanCaches(); return true; }
     if (t.dataset.mcpMode !== undefined) { mcpSave({ mode: t.dataset.mcpMode }); return true; }
+    if (t.dataset.mcpMax !== undefined) { mcpSave({ maxAgents: Number(t.dataset.mcpMax) }); return true; }
     if (t.hasAttribute("data-mcp-save")) {
       const body = { url: val("mcpUrl") || (integ.mcp && integ.mcp.urlFrom === "app" ? integ.mcp.url : "") };
       const aud = val("mcpAud"); if (aud) body.aud = aud;

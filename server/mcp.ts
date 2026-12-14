@@ -2,7 +2,8 @@
 // Streamable HTTP, nur JSON-Antworten, kein SSE. Angemeldet wird über Cloudflare Access mit Managed OAuth: Access ist der
 // OAuth-Server, die App prüft nur das Access-JWT einer eigenen Access-App (HERDR_APP_MCP_AUD). Ohne diese Einrichtung gibt es /mcp nicht.
 // Nicht für die Agents auf diesem Rechner: die nutzen bin/herdr-mcp.ts und bekommen nie Werkzeuge zum Freigeben.
-// Stufen (Einstellungen): aus, lesen (Agents, Verlauf, offene Fragen), voll (zusätzlich Nachricht senden und Fragen beantworten).
+// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, offene Fragen), voll (zusätzlich Agent starten, Nachricht senden
+// und Fragen beantworten).
 
 export type McpMode = "off" | "read" | "full";
 export const MCP_MODES: McpMode[] = ["off", "read", "full"];
@@ -10,6 +11,16 @@ export const MCP_MODES: McpMode[] = ["off", "read", "full"];
 export type McpAgent = { id: string; project: string; kind: string; status: string; title: string; waiting: boolean };
 export type McpMessage = { role: "user" | "assistant"; text: string; at?: string };
 export type McpDialog = { question: string; options: { n: number; label: string }[]; hash: string; unsupported?: string };
+export type McpProject = { name: string; path: string; agents: number };
+export type McpStart = { project: string; kind: string; prompt?: string; title?: string };
+
+// Agent-Arten nach außen: Antigravity heißt in der App intern agy
+const KIND_IN: Record<string, string> = { claude: "claude", codex: "codex", antigravity: "agy", agy: "agy", opencode: "opencode" };
+const KIND_OUT: Record<string, string> = { agy: "antigravity" };
+export const pubKind = (k: string) => KIND_OUT[k] || k;
+// Obergrenze laufender Agents für Starts per MCP (Einstellungen), Vorgabe 20
+export const MCP_MAX_AGENTS = [10, 20, 30];
+export const MCP_MAX_DEFAULT = 20;
 
 export type McpDeps = {
   mode(): McpMode;
@@ -18,7 +29,13 @@ export type McpDeps = {
   dialog(id: string): Promise<McpDialog | null>;
   send(id: string, text: string): Promise<"sent" | "queued">;
   answer(id: string, option: number, hash: string): Promise<void>;
-  log(what: "send" | "answer", agent: McpAgent, detail: string): void;
+  log(what: "send" | "answer" | "start", agent: McpAgent, detail: string): void;
+  // Projekte wie beim Anlegen eines Agents in der App, eingerichtete Agent-Arten, Obergrenze laufender Agents
+  projects(): McpProject[];
+  kinds(): string[];
+  maxAgents(): number;
+  // Startet wie "Neuer Agent" in der App und gibt die ID des neuen Agents zurück
+  start(o: McpStart): Promise<string>;
 };
 
 export class McpToolError extends Error {}
@@ -37,6 +54,12 @@ const READ_TOOLS = [
     name: "read_chat",
     description: "Read the latest messages between the user and one agent (newest last). Use it to tell the user what an agent did or answered.",
     inputSchema: { type: "object", properties: { agent: AGENT, limit: { type: "integer", description: "Number of messages, 1 to 30, default 8" } }, required: ["agent"] },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "list_projects",
+    description: "List the projects on the user's server where a new agent can be started with start_agent, also those without a running agent: name, path and number of running agents.",
+    inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true },
   },
   {
@@ -59,6 +82,21 @@ const WRITE_TOOLS = [
     description: "Answer a pending question or tool approval of an agent with one of its options. Call pending_questions first. Before answering, read the question and the chosen option to the user and wait for a clear yes; never answer on your own judgement. Fails if the question changed meanwhile.",
     inputSchema: { type: "object", properties: { agent: AGENT, option: { type: "integer", description: "Option number from pending_questions" }, hash: S("Hash of the question from pending_questions") }, required: ["agent", "option", "hash"] },
     annotations: { destructiveHint: true },
+  },
+  {
+    name: "start_agent",
+    description: "Start a new coding agent in a project, like \"New agent\" in the app, optionally with a first message. Returns the id of the new agent, usable right away with read_chat and send_message. Before calling, tell the user the project, the kind of agent and the first message (or that there is none) and wait for a clear yes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: S("Project name from list_projects"),
+        kind: { type: "string", enum: ["claude", "codex", "antigravity", "opencode"], description: "Kind of agent, default claude. Only kinds set up on the server work." },
+        prompt: S("Optional first message to the agent"),
+        title: S("Optional name of the agent (Claude and Codex)"),
+      },
+      required: ["project"],
+    },
+    annotations: { destructiveHint: false },
   },
 ];
 
@@ -89,7 +127,7 @@ async function callTool(d: McpDeps, name: string, args: any): Promise<string> {
   switch (name) {
     case "list_agents":
       if (!list.length) return "No agents are running.";
-      return JSON.stringify(list.map(a => ({ id: a.id, project: a.project, kind: a.kind, status: a.status, title: a.title || undefined, waiting_for_user: a.waiting || undefined })));
+      return JSON.stringify(list.map(a => ({ id: a.id, project: a.project, kind: pubKind(a.kind), status: a.status, title: a.title || undefined, waiting_for_user: a.waiting || undefined })));
     case "read_chat": {
       const a = findAgent(list, args.agent);
       const limit = Math.min(30, Math.max(1, Math.floor(Number(args.limit) || 8)));
@@ -97,10 +135,15 @@ async function callTool(d: McpDeps, name: string, args: any): Promise<string> {
       if (!msgs.length) return `No messages yet for ${a.project}.`;
       return JSON.stringify({ agent: a.id, project: a.project, status: a.status, messages: msgs.map(m => ({ role: m.role, text: clip(m.text), at: m.at })) });
     }
+    case "list_projects": {
+      const ps = d.projects();
+      if (!ps.length) return "No projects yet. New projects are created in the app.";
+      return JSON.stringify(ps.map(p => ({ name: p.name, path: p.path, running_agents: p.agents })));
+    }
     case "pending_questions": {
       const open = (await Promise.all(list.filter(a => a.waiting).map(async a => ({ a, q: await d.dialog(a.id) })))).filter(x => x.q);
       if (!open.length) return "No agent is waiting for an answer.";
-      return JSON.stringify(open.map(({ a, q }) => ({ agent: a.id, project: a.project, kind: a.kind, question: clip(q!.question), options: q!.options, hash: q!.hash, note: q!.unsupported })));
+      return JSON.stringify(open.map(({ a, q }) => ({ agent: a.id, project: a.project, kind: pubKind(a.kind), question: clip(q!.question), options: q!.options, hash: q!.hash, note: q!.unsupported })));
     }
     case "send_message": {
       const a = findAgent(list, args.agent);
@@ -125,6 +168,28 @@ async function callTool(d: McpDeps, name: string, args: any): Promise<string> {
       d.log("answer", a, opt.label);
       return `Answered ${a.project}: ${opt.label}.`;
     }
+    case "start_agent": {
+      const ps = d.projects();
+      const names = () => ps.length ? ps.map(p => p.name).slice(0, 60).join(", ") + (ps.length > 60 ? ", …" : "") : "none";
+      const key = String(args.project ?? "").trim();
+      if (!key) throw new McpToolError(`project is missing. Projects: ${names()}`);
+      const p = ps.find(x => x.name === key) || (() => { const h = ps.filter(x => x.name.toLowerCase() === key.toLowerCase()); return h.length === 1 ? h[0] : undefined; })();
+      if (!p) throw new McpToolError(`Unknown project ${key}. Projects: ${names()}`);
+      const set = d.kinds(), valid = set.map(pubKind).join(", ");
+      const want = String(args.kind ?? "").trim().toLowerCase() || "claude";
+      const kind = KIND_IN[want];
+      if (!kind) throw new McpToolError(`Unknown kind ${want}. Kinds set up on this server: ${valid}`);
+      if (!set.includes(kind)) throw new McpToolError(`${pubKind(kind)} is not set up on this server. Kinds set up: ${valid}`);
+      const prompt = String(args.prompt ?? "").trim();
+      if (prompt.length > 8000) throw new McpToolError("prompt is too long (max 8000 characters)");
+      const title = String(args.title ?? "").trim();
+      if (title.length > 80) throw new McpToolError("title is too long (max 80 characters)");
+      const max = d.maxAgents();
+      if (list.length >= max) throw new McpToolError(`Limit reached: ${list.length} agents are running, at most ${max} may run when starting from here (app setting under Remote control). Ask the user to close an agent first.`);
+      const id = await d.start({ project: p.name, kind, prompt: prompt || undefined, title: title || undefined });
+      d.log("start", { id, project: p.name, kind, status: "working", title, waiting: false }, pubKind(kind) + (prompt ? ": " + clip(prompt, 300) : ""));
+      return JSON.stringify({ agent: id, project: p.name, kind: pubKind(kind), first_message: prompt ? "sent" : "none", note: "Use this id with read_chat and send_message." });
+    }
   }
   throw new McpToolError("Unknown tool " + name);
 }
@@ -143,7 +208,7 @@ export async function handleMcp(d: McpDeps, msg: any, appName = "herdr"): Promis
         protocolVersion: v,
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: "herdr-pocket", title: appName, version: "1" },
-        instructions: `Remote control for ${appName}, the user's coding agents. Read freely. Before send_message or answer_question, always say what you will do and wait for the user's clear yes.`,
+        instructions: `Remote control for ${appName}, the user's coding agents. Read freely. Before start_agent, send_message or answer_question, always say what you will do and wait for the user's clear yes.`,
       });
     }
     case "ping":
