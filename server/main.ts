@@ -2885,7 +2885,7 @@ const mcpSummaryAsk = (): SumAsk | null => {
   };
 };
 // Vorspann im Aktivitätsprotokoll je Schreibaktion per MCP
-const MCP_LOG: Record<string, string> = { watch: "Push mit Fazit, wenn fertig: ", schedule: "Vorgemerkt: ", unschedule: "Vormerkung verworfen: ", stop: "Agent beendet, ", send: "Nachricht: ", force: "Unterbrochen, dann Nachricht: ", cancel: "Abgebrochen: ", start: "Agent gestartet: ", project: "Projekt angelegt: ", archive: "Archiv: " };
+const MCP_LOG: Record<string, string> = { job: "Auftrag ", watch: "Push mit Fazit, wenn fertig: ", schedule: "Vorgemerkt: ", unschedule: "Vormerkung verworfen: ", stop: "Agent beendet, ", send: "Nachricht: ", force: "Unterbrochen, dann Nachricht: ", cancel: "Abgebrochen: ", start: "Agent gestartet: ", project: "Projekt angelegt: ", archive: "Archiv: " };
 const mcpAgent = (id: string) => { const a = agentOf(id); if (!a) throw new ActionError(404, "Agent not found"); return a; };
 // Wie "Agent beenden" in der App: /exit, Fenster zu. Mit force zuerst unterbrechen (Esc), sonst nähme Claude /exit
 // erst nach dem laufenden Schritt an. Ob der Agent in der Liste der beendeten bleibt, sagt endMarks dem Poller.
@@ -3203,6 +3203,24 @@ const mcpDeps: McpDeps = {
     return x;
   },
   scheduled: () => mcpAfter,
+  // Geplante Aufträge wie unter Aufträge in der App: dieselbe Prüfung (JobStore.upsert mit Modellkatalog) und dieselben
+  // Bedingungen (canRunJobs für Anlegen und Ausführen, siehe POST /api/jobs); Schreiben zählt zur Grenze der Fernsteuerung
+  jobs: {
+    list: () => jobs.view(),
+    runs: id => jobs.runs(id),
+    save(b, id) { mcpWrite(); return jobs.upsert(b, id); },
+    remove(id) { if (!jobs.get(id)) throw new JobError(404, "Auftrag nicht gefunden"); mcpWrite(); jobs.remove(id); },
+    run(id) {
+      if (!jobs.get(id)) throw new JobError(404, "Auftrag nicht gefunden");
+      if (jobs.running.has(id)) throw new JobError(409, "Läuft schon");
+      mcpWrite();
+      jobs.run(id, true).catch(e => console.error("Auftrag:", e));
+    },
+    canRun: () => canRunJobs(FEATURES.kinds || []),
+    engines: jobEngines,
+    root: () => PROJECTS_ROOT,
+    telegram: () => { const g = telegramGroups(STATE_DIR); return { ready: !!telegramToken(STATE_DIR) && g.length > 0, groups: g.map(x => x.id) }; },
+  },
   unschedule(id) {
     const it = mcpAfter.find(x => x.id === id);
     if (it) { mcpWrite(); saveAfter(mcpAfter.filter(x => x.id !== id)); }

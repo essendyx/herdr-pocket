@@ -4,7 +4,7 @@
 // Nicht für die Agents auf diesem Rechner: die nutzen bin/herdr-mcp.ts und bekommen nie Werkzeuge zum Freigeben.
 // Alternativ (nur per Umgebung): ein eigener OAuth-2.1/OIDC-Anmeldeserver wie Keycloak, siehe server/mcpauth.ts. Dann tragen die
 // Tokens Scopes: alfred:read für lesende Werkzeuge, alfred:write für alle übrigen; Werkzeuge ohne passenden Scope gibt es nicht.
-// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, Zusammenfassung, Diff, Token-Verbrauch, offene Fragen, Suche, auf einen Agent warten, Abo-Verbrauch, PR-Status, vorgemerkte Aktionen, Tagesübersicht), voll (zusätzlich Agent starten und beenden, erledigte Agents aufräumen, Nachricht senden, beides auch erst nach dem Merge eines PRs und mit Push samt Fazit, wenn der Agent fertig ist, auch mit Unterbrechen oder als Notstopp,
+// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, Zusammenfassung, Diff, Token-Verbrauch, offene Fragen, Suche, auf einen Agent warten, Abo-Verbrauch, PR-Status, vorgemerkte Aktionen, Tagesübersicht, geplante Aufträge), voll (zusätzlich geplante Aufträge anlegen, ändern, pausieren, löschen und sofort ausführen, Agent starten und beenden, erledigte Agents aufräumen, Nachricht senden, beides auch erst nach dem Merge eines PRs und mit Push samt Fazit, wenn der Agent fertig ist, auch mit Unterbrechen oder als Notstopp,
 // und Fragen beantworten).
 
 import { parseTerms, SearchArgError, SEARCH_SCOPES, type SearchOpts, type SearchResult, type SearchHit, type SearchScope } from "./mcpsearch.ts";
@@ -18,6 +18,8 @@ import { prSummary, type RepoStatus } from "./mcpprs.ts";
 import type { Urgent, UrgentMode } from "./urgent.ts";
 import { rebasePrompt } from "./mcpprompts.ts";
 import { parsePrRef, PrRefError, prTag, afterView, AFTER_MAX, type PrRef, type PrState, type AfterItem } from "./mcpafter.ts";
+import { scheduleBody, scheduleOut, runOut, findSchedule, jobErrorText, where, ScheduleArgError, CRON_HELP, MUTABLE, localIso, timeZone, type McpJobs, type McpJobView } from "./mcpjobs.ts";
+import { JobError } from "./jobs.ts";
 
 export type McpMode = "off" | "read" | "full";
 export const MCP_MODES: McpMode[] = ["off", "read", "full"];
@@ -54,7 +56,7 @@ export type McpDeps = {
   // send_message mit mode force oder cancel: unterbrechen, dann senden bzw. nur abbrechen (urgent.ts)
   urgent(id: string, o: { mode: UrgentMode; text?: string; dropQueued: boolean }): Promise<Urgent>;
   answer(id: string, option: number, hash: string): Promise<void>;
-  log(what: "send" | "force" | "cancel" | "answer" | "start" | "stop" | "project" | "schedule" | "unschedule" | "watch" | "archive", agent: McpAgent, detail: string): void;
+  log(what: "send" | "force" | "cancel" | "answer" | "start" | "stop" | "project" | "schedule" | "unschedule" | "watch" | "archive" | "job", agent: McpAgent, detail: string): void;
   // Alle Ordner im Projektordner: Hauptprojekte (auch archivierte) und ihre Worktrees (mit main), eingerichtete
   // Agent-Arten, Obergrenze laufender Agents
   projects(): McpProject[];
@@ -102,6 +104,8 @@ export type McpDeps = {
   prStatus(o: { project?: string; agent?: string; since: number }): Promise<{ repos: RepoStatus[]; branch?: string | null }>;
   // Autonom gestartet (start_agent mit autonomous): die App beendet ihn nach end_session oder nach dem Merge seines PRs
   autonomous(id: string): void;
+  // Geplante Aufträge der App (mcpjobs.ts, jobs.ts): auflisten, anlegen, ändern, pausieren, löschen, sofort ausführen
+  jobs?: McpJobs;
 };
 
 // Für lange Werkzeuge (wait_for_agent): Abbruch, wenn der Client geht, Fortschritt für Lebenszeichen, Obergrenze der Wartezeit
@@ -111,6 +115,18 @@ export class McpToolError extends Error {}
 
 const S = (description: string) => ({ type: "string", description });
 const AGENT = S("Agent id from list_agents, or a unique project name");
+const SCHED_PROPS = {
+        name: S("Short name of the schedule, at most 80 characters, e.g. Morning mail check"),
+        project: S("Folder the agent runs in: a project name from list_projects (worktrees too) or an absolute folder path on the server"),
+        prompt: S("The task the agent carries out at each run, written like a message to the agent, at most 20000 characters. The agent runs unattended without questions; its final answer is the report that is delivered"),
+        cron: S("When it runs, as cron with " + CRON_HELP),
+        kind: { type: "string", enum: ["claude", "codex", "antigravity", "opencode"], description: "Kind of agent that runs it; only kinds set up on the server. Default for new schedules: the app's default for schedules" },
+        model: S("Model id for this kind (agent_options lists them); empty means the app's default for schedules"),
+        effort: S("Reasoning effort of the model, e.g. low, medium, high (agent_options lists them per model); empty means the default"),
+        telegram: { type: "boolean", description: "Also send the result as a Telegram message (needs Telegram set up in the app)" },
+        telegram_group: S("Optional Telegram chat id of one of the groups set up in the app; empty means the default group"),
+        email: S("Optional e-mail addresses for the result, comma separated; empty sends none"),
+      };
 
 const READ_TOOLS = [
   {
@@ -225,7 +241,7 @@ const READ_TOOLS = [
   },
   {
     name: "list_scheduled",
-    description: "List agent starts and messages that wait for a pull request to be merged (start_agent or send_message with after_pr): id, the pull request, how long it waits and what will be done.",
+    description: "List agent starts and messages that wait for a pull request to be merged (start_agent or send_message with after_pr): id, the pull request, how long it waits and what will be done. Timed schedules (jobs at set times) are listed by list_schedules.",
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true },
   },
@@ -235,6 +251,14 @@ const READ_TOOLS = [
       + "which are working right now, and what the day cost (Claude at API list prices, Codex tokens; as in usage). Default today; stuck and working only exist for today. "
       + "Start times are known from when the app saw an agent first. For details use agent_summary, pending_questions or pr_status.",
     inputSchema: { type: "object", properties: { date: S("today (default), yesterday, or a date like 2026-12-14") } },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "list_schedules",
+    description: "List the timed schedules of the app (Jobs: an agent runs a task unattended at set times, cron in the server's local time): id, name, project or folder, status (active, paused, running), cron and when in words, "
+      + "next run, kind, model and effort, delivery (Telegram, e-mail), the task (shortened) and the last run with its result (ok, failed, nothing_to_report), duration, cost and the start of its report. "
+      + "With id: that one schedule with the full task and its latest runs (runs, default 5, at most 20) including their reports and errors. Not the actions waiting for a pull request (list_scheduled).",
+    inputSchema: { type: "object", properties: { id: S("Optional: only this schedule (id or unique name), with its full task and latest runs"), runs: { type: "integer", description: "With id: number of latest runs, 0 to 20, default 5" } } },
     annotations: { readOnlyHint: true },
   },
   {
@@ -389,6 +413,46 @@ const WRITE_TOOLS = [
     description: "Take a project out of the archive, so list_projects and the app show it again. Archived project names: list_projects with include_archived.",
     inputSchema: { type: "object", properties: { project: S("Name of the archived project") }, required: ["project"] },
     annotations: { destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: "create_schedule",
+    description: "Create a timed schedule, like a new job under Jobs in the app: at the times given by cron an agent runs the task unattended (no questions, all permissions) in the given folder, "
+      + "and its final answer is delivered as a push notification, plus Telegram and e-mail if set. Validated exactly like in the app (folder must exist, valid cron, model and effort from the catalog of that kind). "
+      + "Returns the new schedule with its id and next run. Before calling, tell the user the name, folder, kind, when it runs (in words and the next run) and the task, and wait for a clear yes.",
+    inputSchema: { type: "object", properties: { ...SCHED_PROPS, enabled: { type: "boolean", description: "Active right away (default true); false creates it paused" } }, required: ["name", "project", "prompt", "cron"] },
+    annotations: { destructiveHint: false },
+  },
+  {
+    name: "update_schedule",
+    description: "Change a timed schedule (from list_schedules): only the fields given change, the rest stays. Changing kind without model and effort resets them to the defaults of the new kind. "
+      + "Validated like in the app. Use pause_schedule and resume_schedule to switch it off and on. Before calling, tell the user what changes and wait for a clear yes.",
+    inputSchema: { type: "object", properties: { id: S("Id (or unique name) from list_schedules"), ...SCHED_PROPS }, required: ["id"] },
+    annotations: { destructiveHint: true },
+  },
+  {
+    name: "pause_schedule",
+    description: "Pause a timed schedule: it keeps its settings and history but does not run until resume_schedule. A run in progress is not stopped. Before calling, tell the user which schedule and wait for a clear yes.",
+    inputSchema: { type: "object", properties: { id: S("Id (or unique name) from list_schedules") }, required: ["id"] },
+    annotations: { destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: "resume_schedule",
+    description: "Resume a paused timed schedule; returns its next run. Missed times while it was paused are not made up. Before calling, tell the user which schedule and wait for a clear yes.",
+    inputSchema: { type: "object", properties: { id: S("Id (or unique name) from list_schedules") }, required: ["id"] },
+    annotations: { destructiveHint: false, idempotentHint: true },
+  },
+  {
+    name: "delete_schedule",
+    description: "Delete a timed schedule for good, like Delete in the app; it cannot be undone (pause_schedule keeps it instead). A run in progress finishes. Before calling, tell the user which schedule will be deleted and wait for a clear yes.",
+    inputSchema: { type: "object", properties: { id: S("Id (or unique name) from list_schedules") }, required: ["id"] },
+    annotations: { destructiveHint: true },
+  },
+  {
+    name: "run_schedule_now",
+    description: "Run a timed schedule once right now, like Run now in the app, also when it is paused; its regular times stay. The agent works in the background (up to 30 minutes) and the result is delivered like a scheduled run; "
+      + "list_schedules with the id shows it as last_run when done. Refused while it is already running. Before calling, tell the user which schedule will run and wait for a clear yes.",
+    inputSchema: { type: "object", properties: { id: S("Id (or unique name) from list_schedules") }, required: ["id"] },
+    annotations: { destructiveHint: false },
   },
 ];
 
@@ -683,6 +747,85 @@ async function waitForAgent(d: McpDeps, a: McpAgent, args: any, ctx: McpCtx): Pr
   });
 }
 
+// Geplante Aufträge der App (mcpjobs.ts): gleiche Prüfung wie in der App; ihre Fehler (JobError) gehen übersetzt zurück
+async function scheduleTool(d: McpDeps, name: string, args: any): Promise<string> {
+  const j = d.jobs;
+  if (!j) throw new McpToolError("Schedules are not available on this server");
+  const now = (d.now || Date.now)(), root = j.root();
+  const out = (v: McpJobView, full = false) => scheduleOut(v, { root, now, full });
+  const fresh = (id: string) => j.list().find(x => x.id === id);
+  // Für das Protokoll der App: Projekt (oder Ordner) des Auftrags
+  const who = (s: { cwd: string; name: string }): McpAgent => ({ id: "", project: where(s.cwd, root).project || s.cwd.split("/").pop() || s.name, kind: "", status: "", title: "", waiting: false });
+  const noRun = "Schedules need Claude Code, Codex, Antigravity or opencode on the server";
+  const opts = (partial: boolean) => ({ partial, projects: d.projects(), root, engines: j.engines(), telegram: j.telegram() });
+  const has = (k: string) => args[k] !== undefined && args[k] !== null;
+  try {
+    switch (name) {
+      case "list_schedules": {
+        const all = j.list();
+        if (has("id")) {
+          const v = findSchedule(all, args.id);
+          const n = Math.min(20, Math.max(0, Math.floor(has("runs") ? Number(args.runs) || 0 : 5)));
+          return JSON.stringify({ time_zone: timeZone(), now: localIso(now), schedule: out(v, true), runs: n ? j.runs(v.id).slice(0, n).map(runOut) : undefined });
+        }
+        if (!all.length) return "No timed schedules yet. " + (j.canRun() ? "create_schedule makes one." : noRun + ".");
+        return JSON.stringify({ time_zone: timeZone(), now: localIso(now), schedules: all.map(v => out(v)), note: j.canRun() ? undefined : noRun + "; they do not run now." });
+      }
+      case "create_schedule": {
+        if (!j.canRun()) throw new McpToolError(noRun);
+        const { body, warnings } = scheduleBody(args, opts(false));
+        const s = j.save(body);
+        d.log("job", who(s), "„" + s.name + "“ angelegt (" + s.cron + ")");
+        const v = fresh(s.id);
+        return JSON.stringify({ created: s.id, schedule: v ? out(v, true) : undefined, warnings: warnings.length ? warnings : undefined,
+          note: s.enabled ? "Active: it runs at next_run. run_schedule_now runs it once right away." : "Created paused: resume_schedule activates it." });
+      }
+      case "update_schedule": {
+        const v0 = findSchedule(j.list(), args.id);
+        if (has("enabled")) throw new McpToolError("Use pause_schedule or resume_schedule to switch a schedule off or on");
+        const changed = MUTABLE.filter(has);
+        if (!changed.length) throw new McpToolError("Nothing to change. Fields: " + MUTABLE.join(", "));
+        const { body, warnings } = scheduleBody(args, opts(true));
+        const s = j.save(body, v0.id);
+        d.log("job", who(s), "„" + s.name + "“ geändert: " + changed.join(", "));
+        const v = fresh(s.id);
+        return JSON.stringify({ updated: s.id, changed, schedule: v ? out(v, true) : undefined, warnings: warnings.length ? warnings : undefined });
+      }
+      case "pause_schedule":
+      case "resume_schedule": {
+        const on = name === "resume_schedule";
+        const v0 = findSchedule(j.list(), args.id);
+        if (!!v0.enabled === on) return JSON.stringify({ id: v0.id, name: v0.name, note: on ? "Already active." : "Already paused.", schedule: out(v0) });
+        const s = j.save({ enabled: on }, v0.id);
+        d.log("job", who(s), "„" + s.name + "“ " + (on ? "fortgesetzt" : "pausiert"));
+        const v = fresh(s.id);
+        return JSON.stringify({ id: s.id, name: s.name, status: on ? "active" : "paused", next_run: v?.next ? localIso(v.next) : null,
+          note: on ? "Runs again from next_run on; times missed while paused are not made up." : "Does not run until resume_schedule." + (v0.running ? " The run in progress continues." : "") });
+      }
+      case "delete_schedule": {
+        const v0 = findSchedule(j.list(), args.id);
+        j.remove(v0.id);
+        d.log("job", who(v0), "„" + v0.name + "“ gelöscht");
+        return JSON.stringify({ deleted: v0.id, name: v0.name, was: out(v0, true), note: "Deleted for good, with its run history in the app." + (v0.running ? " The run in progress still finishes and delivers its result." : "") });
+      }
+      case "run_schedule_now": {
+        if (!j.canRun()) throw new McpToolError(noRun);
+        const v0 = findSchedule(j.list(), args.id);
+        if (v0.running) throw new McpToolError(`${v0.name} is already running since ${localIso(v0.running)}. list_schedules with its id shows the result when done.`);
+        j.run(v0.id);
+        d.log("job", who(v0), "„" + v0.name + "“ jetzt ausgeführt");
+        return JSON.stringify({ started: v0.id, name: v0.name, kind: out(v0).kind, paused: !v0.enabled || undefined,
+          note: "Runs in the background now (up to 30 minutes). The result is delivered like a scheduled run (push" + (v0.telegram ? ", Telegram" : "") + (v0.email ? ", e-mail" : "") + "); list_schedules with id " + v0.id + " shows it as last_run when done." });
+      }
+    }
+  } catch (e) {
+    if (e instanceof ScheduleArgError) throw new McpToolError(e.message);
+    if (e instanceof JobError) throw new McpToolError((name === "run_schedule_now" ? "Not started: " : name === "list_schedules" ? "" : "Not saved: ") + jobErrorText(e.message));
+    throw e;
+  }
+  throw new McpToolError("Unknown tool " + name);
+}
+
 async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): Promise<string> {
   const mode = d.mode();
   if (!toolsFor(mode).some(t => t.name === name)) throw new McpToolError(mode === "off" ? "MCP access is switched off in the app settings" : `Tool ${name} is not available (app setting: ${mode})`);
@@ -843,6 +986,14 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
         notes: ["cost is what the Claude work would cost at API list prices; a subscription does not bill it. Agents started before the app noted their start have no started_at."],
       });
     }
+    case "list_schedules":
+    case "create_schedule":
+    case "update_schedule":
+    case "pause_schedule":
+    case "resume_schedule":
+    case "delete_schedule":
+    case "run_schedule_now":
+      return scheduleTool(d, name, args);
     case "pending_questions": {
       const open = (await Promise.all(list.filter(a => a.waiting).map(async a => ({ a, q: await d.dialog(a.id) })))).filter(x => x.q);
       if (!open.length) return "No agent is waiting for an answer.";
@@ -1070,7 +1221,7 @@ export async function handleMcp(d: McpDeps, msg: any, appName = "herdr", ctx: Mc
         protocolVersion: v,
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: "herdr-pocket", title: appName, version: "1" },
-        instructions: `Remote control for ${appName}, the user's coding agents. Read freely; search finds projects, chats (also ended ones) and file contents without starting an agent; agent_summary tells briefly what an agent did, agent_diff what it changed. Before start_agent, create_project, send_message or answer_question, always say what you will do and wait for the user's clear yes.`,
+        instructions: `Remote control for ${appName}, the user's coding agents. Read freely; search finds projects, chats (also ended ones) and file contents without starting an agent; agent_summary tells briefly what an agent did, agent_diff what it changed. list_schedules shows the timed schedules (jobs). Before start_agent, create_project, send_message, answer_question or changing, deleting or running a schedule, always say what you will do and wait for the user's clear yes.`,
       });
     }
     case "ping":
