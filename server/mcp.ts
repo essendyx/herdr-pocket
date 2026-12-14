@@ -4,13 +4,14 @@
 // Nicht für die Agents auf diesem Rechner: die nutzen bin/herdr-mcp.ts und bekommen nie Werkzeuge zum Freigeben.
 // Alternativ (nur per Umgebung): ein eigener OAuth-2.1/OIDC-Anmeldeserver wie Keycloak, siehe server/mcpauth.ts. Dann tragen die
 // Tokens Scopes: alfred:read für lesende Werkzeuge, alfred:write für alle übrigen; Werkzeuge ohne passenden Scope gibt es nicht.
-// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, Zusammenfassung, Diff, Token-Verbrauch, offene Fragen, Suche, auf einen Agent warten, Abo-Verbrauch), voll (zusätzlich Agent starten, Nachricht senden, auch mit Unterbrechen oder als Notstopp,
+// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, Zusammenfassung, Diff, Token-Verbrauch, offene Fragen, Suche, auf einen Agent warten, Abo-Verbrauch), voll (zusätzlich Agent starten und beenden, erledigte Agents aufräumen, Nachricht senden, auch mit Unterbrechen oder als Notstopp,
 // und Fragen beantworten).
 
 import { parseTerms, SearchArgError, SEARCH_SCOPES, type SearchOpts, type SearchResult, type SearchHit, type SearchScope } from "./mcpsearch.ts";
 import type { Summary } from "./mcpsummary.ts";
 import type { AgentDiff, DiffFile } from "./mcpdiff.ts";
 import type { UsageScope } from "./mcpusage.ts";
+import { pickCleanup, type CleanCand } from "./mcpcleanup.ts";
 import type { Urgent, UrgentMode } from "./urgent.ts";
 
 export type McpMode = "off" | "read" | "full";
@@ -61,6 +62,9 @@ export type McpDeps = {
   start(o: McpStart): Promise<McpStarted>;
   // Sauber beenden wie "Agent beenden" in der App (/exit, Fenster zu); archive: in der Liste der beendeten Agents behalten
   stop(id: string, o: { archive: boolean; force: boolean }): Promise<{ session: string | null }>;
+  // Aufräumen (mcpcleanup.ts): Kandidaten mit Ruhezeit und Herkunft, mehrere Agents archiviert beenden (einmal gezählt)
+  cleanupCands(): CleanCand[];
+  closeMany(ids: string[]): Promise<{ id: string; ok: boolean; error?: string }[]>;
   // Neues Projekt im Projektordner, leer, mit git init oder als Klon
   createProject(o: { name: string; git: boolean; clone?: string }): Promise<McpProject>;
   // Suche über Projekte, Verläufe und Dateien (mcpsearch.ts), alle Treffer nach Rang
@@ -250,6 +254,23 @@ const WRITE_TOOLS = [
         force: { type: "boolean", description: "Also end it while it is working or waiting for an answer (default false)" },
       },
       required: ["agent"],
+    },
+    annotations: { destructiveHint: true },
+  },
+  {
+    name: "close_finished_agents",
+    description: "Clean up: end all finished agents at once and archive them, like stop_agent with archive true for each; they stay in the app's list of ended agents, where the user can resume them, and their work on disk is untouched. "
+      + "Finished means: reported done (with include_idle also idle without a task), quiet for min_idle_minutes, no queued messages. Agents that work, wait for the user or have queued messages are never touched. "
+      + "First call it with dry_run true and read the list to the user, then after a clear yes call it again without dry_run. The app can also do this on its own after a set idle time (settings, Remote control).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        dry_run: { type: "boolean", description: "Only list what would be ended and why the others stay (default false)" },
+        project: S("Only agents of this project (as in list_agents)"),
+        include_idle: { type: "boolean", description: "Also end idle agents that have no task (default false)" },
+        only_started_via_mcp: { type: "boolean", description: "Only agents started with start_agent (default false)" },
+        min_idle_minutes: { type: "integer", description: "Quiet for at least this long, 0 to 10080, default 5" },
+      },
     },
     annotations: { destructiveHint: true },
   },
@@ -730,6 +751,29 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
       return JSON.stringify({
         agent: a.id, project: a.project, stopped: true, archived: archive, session: r.session || undefined,
         note: archive ? "Ended and kept in the app's list of ended agents (archived); the user can resume it there." : "Ended. The session stays on disk but is not listed among the app's ended agents.",
+      });
+    }
+    case "close_finished_agents": {
+      for (const k of ["dry_run", "include_idle", "only_started_via_mcp"]) if (args[k] !== undefined && args[k] !== null && typeof args[k] !== "boolean") throw new McpToolError(`${k} must be true or false`);
+      const mi = args.min_idle_minutes === undefined || args.min_idle_minutes === null ? 5 : Math.floor(Number(args.min_idle_minutes));
+      if (!Number.isFinite(mi) || mi < 0 || mi > 10080) throw new McpToolError("min_idle_minutes: 0 to 10080");
+      const project = String(args.project ?? "").trim() || undefined;
+      const pick = pickCleanup(d.cleanupCands(), { now: (d.now || Date.now)(), minIdleMs: mi * 60_000, includeIdle: args.include_idle === true, onlyMcp: args.only_started_via_mcp === true, project });
+      const one = (a: CleanCand) => ({ agent: a.id, project: a.project, kind: pubKind(a.kind), title: a.title && a.title !== a.project ? a.title : undefined, status: a.status });
+      const kept = pick.keep.map(k => ({ ...one(k.a), reason: k.why }));
+      if (project && !pick.close.length && !pick.keep.length) throw new McpToolError(`No agent works on ${project}. Call list_agents.`);
+      if (args.dry_run === true || !pick.close.length) return JSON.stringify({
+        dry_run: args.dry_run === true || undefined, would_end: pick.close.map(one), kept,
+        note: pick.close.length ? `${pick.close.length} agent${pick.close.length === 1 ? "" : "s"} would be ended and archived. Read the list to the user and call again without dry_run after a clear yes.` : "Nothing to clean up.",
+      });
+      const res = await d.closeMany(pick.close.map(a => a.id));
+      const ok = res.filter(r => r.ok).map(r => r.id);
+      for (const a of pick.close.filter(x => ok.includes(x.id))) d.log("stop", a, "archiviert (aufgeräumt)" + (a.title ? ": " + clip(a.title, 200) : ""));
+      return JSON.stringify({
+        ended: pick.close.filter(a => ok.includes(a.id)).map(one),
+        failed: res.filter(r => !r.ok).map(r => ({ agent: r.id, project: pick.close.find(a => a.id === r.id)?.project, error: r.error })),
+        kept,
+        note: `${ok.length} agent${ok.length === 1 ? "" : "s"} ended and archived; the user can resume them from the app's list of ended agents.`,
       });
     }
     case "create_project": {

@@ -1,5 +1,6 @@
 // Web-Oberfläche: Einstellungen. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
+import { toolsFor } from "../server/mcp.ts";
 import { join } from "path";
 import { boot, calls, fake, FakeWS, FEAT, key, openSettings, SEC, STATE, tick, useWebServer, voice, WEB } from "./helpers/web.ts";
 
@@ -585,7 +586,8 @@ test("Fernsteuerung (MCP): Anleitung mit Rückruf-Adressen, Speichern, Prüfen, 
     await tick(40);
     expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ mode: "full" });
     // Werkzeugliste je Stufe, Obergrenze nur bei Lesen und steuern
-    expect(g().querySelectorAll(".mcptools li").length).toBe(16);
+    // Die Oberfläche nennt jedes Werkzeug des Servers
+    expect([...g().querySelectorAll(".mcptools li code")].map((x: any) => x.textContent)).toEqual(toolsFor("full").map(t => t.name));
     expect(g().querySelector(".mcptools li.on code")).not.toBeNull();
     expect([...g().querySelectorAll(".mcptools li.on code")].map((x: any) => x.textContent)).toContain("start_agent");
     expect([...g().querySelectorAll(".mcptools li.on code")].map((x: any) => x.textContent)).toContain("stop_agent");
@@ -594,6 +596,16 @@ test("Fernsteuerung (MCP): Anleitung mit Rückruf-Adressen, Speichern, Prüfen, 
     await tick(40);
     expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ maxAgents: 30 });
     expect(g().querySelector('[data-mcp-max="30"]')!.getAttribute("aria-pressed")).toBe("true");
+    // Automatisch aufräumen: Leerlauf wählen, dann den Umfang
+    expect(g().querySelector('[data-mcp-auto="0"]')!.getAttribute("aria-pressed")).toBe("true");
+    expect(g().querySelector("[data-mcp-auto-scope]")).toBeNull();
+    (g().querySelector('[data-mcp-auto="3"]') as any).click();
+    await tick(40);
+    expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ autoClose: { hours: 3, scope: "mcp" } });
+    expect(g().querySelector('[data-mcp-auto="3"]')!.getAttribute("aria-pressed")).toBe("true");
+    (g().querySelector('[data-mcp-auto-scope="all"]') as any).click();
+    await tick(40);
+    expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ autoClose: { hours: 3, scope: "all" } });
     await w.happyDOM.abort(); w.close();
   } finally { fake.MCP = null; }
 });

@@ -6,7 +6,7 @@ export type Entry = { t: string; s: Status | "end" | "sleep" | "push" | "commit"
 const MAX = 500;
 const FILE = "activity.json";
 
-export const LABEL: Record<string, string> = { blocked: "Wartet auf Freigabe", done: "Fertig", working: "Arbeitet", idle: "Bereit", end: "Beendet", sleep: "Schlafen gelegt", push: "Gepusht", commit: "Commit", discard: "Änderung verworfen", notify: "Mitteilung vom Agent", answer: "Beantwortet", fileSave: "Datei gespeichert", fileNew: "Datei angelegt", mcp: "Per Fernsteuerung (MCP)" };
+export const LABEL: Record<string, string> = { blocked: "Wartet auf Freigabe", done: "Fertig", working: "Arbeitet", idle: "Bereit", end: "Beendet", sleep: "Schlafen gelegt", push: "Gepusht", commit: "Commit", discard: "Änderung verworfen", notify: "Mitteilung vom Agent", answer: "Beantwortet", fileSave: "Datei gespeichert", fileNew: "Datei angelegt", mcp: "Per Fernsteuerung (MCP)", autoClose: "Automatisch aufgeräumt" };
 
 export class Activity {
   private list: Entry[] = readJson<Entry[]>(FILE, []);
