@@ -2,10 +2,13 @@
 // Streamable HTTP, nur JSON-Antworten, kein SSE. Angemeldet wird über Cloudflare Access mit Managed OAuth: Access ist der
 // OAuth-Server, die App prüft nur das Access-JWT einer eigenen Access-App (HERDR_APP_MCP_AUD). Ohne diese Einrichtung gibt es /mcp nicht.
 // Nicht für die Agents auf diesem Rechner: die nutzen bin/herdr-mcp.ts und bekommen nie Werkzeuge zum Freigeben.
-// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, offene Fragen, Suche, auf einen Agent warten, Abo-Verbrauch), voll (zusätzlich Agent starten, Nachricht senden
+// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, Zusammenfassung, Diff, Token-Verbrauch, offene Fragen, Suche, auf einen Agent warten, Abo-Verbrauch), voll (zusätzlich Agent starten, Nachricht senden
 // und Fragen beantworten).
 
 import { parseTerms, SearchArgError, SEARCH_SCOPES, type SearchOpts, type SearchResult, type SearchHit, type SearchScope } from "./mcpsearch.ts";
+import type { Summary } from "./mcpsummary.ts";
+import type { AgentDiff, DiffFile } from "./mcpdiff.ts";
+import type { UsageScope } from "./mcpusage.ts";
 
 export type McpMode = "off" | "read" | "full";
 export const MCP_MODES: McpMode[] = ["off", "read", "full"];
@@ -55,6 +58,10 @@ export type McpDeps = {
   // Uhr und Pause für wait_for_agent, nur in Tests ersetzt
   now?(): number;
   sleep?(ms: number, signal?: AbortSignal): Promise<void>;
+  // Ergebnis eines Agents in wenigen Zeilen (mcpsummary.ts), Diff seines Arbeitsordners (mcpdiff.ts), Verbrauch (mcpusage.ts)
+  summary(id: string): Promise<Summary & { branch?: string | null }>;
+  diff(id: string): Promise<AgentDiff>;
+  tokenUsage(s: UsageScope): Promise<any>;
 };
 
 // Für lange Werkzeuge (wait_for_agent): Abbruch, wenn der Client geht, Fortschritt für Lebenszeichen, Obergrenze der Wartezeit
@@ -82,6 +89,37 @@ const READ_TOOLS = [
     name: "list_projects",
     description: "List the projects on the user's server where a new agent can be started with start_agent, also those without a running agent: name, path and number of running agents.",
     inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "agent_summary",
+    description: "Summarize the result of one agent in 3 to 5 short plain lines, good to read aloud: what the task was, what was done, what is open or what it waits for, and the pull request link if there is one. "
+      + "Cheaper and shorter than read_chat; use read_chat for details. Made by a small model from the task and the latest replies and kept until the chat changes; without AI set up in the app it is an excerpt of the messages.",
+    inputSchema: { type: "object", properties: { agent: AGENT }, required: ["agent"] },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "agent_diff",
+    description: "Show what an agent changed in the git repository it works in (its worktree or project folder): branch, upstream and ahead/behind, git status of uncommitted files with added and removed lines, "
+      + "the commits of its branch compared to the main branch with changed files, the open pull request with its checks, and a shortened patch (uncommitted changes, else the branch). "
+      + "Read only, local state without fetching. Contents of files that look like keys or secrets are never shown.",
+    inputSchema: { type: "object", properties: { agent: AGENT }, required: ["agent"] },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "usage",
+    description: "Token usage and cost of the agents' work, as far as the session logs tell: for one agent (its current session, subagents included), one project (worktrees count to their project) or everything, in a period. "
+      + "Claude: input, output and cache tokens and the cost at API list prices, per model, project and session. Codex: tokens only, from running agents. Antigravity and opencode are not counted. "
+      + "Default period: the whole session for an agent, else the last 7 days. For subscription limits (percent of the 5 hour and weekly window) use get_usage.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        agent: S("Only this agent: id from list_agents or a unique project name"),
+        project: S("Only this project (name from list_projects)"),
+        since: S("From then on: a date (2026-12-01), a time (2026-12-01T14:00), or 24h, 7d, 2w, today, yesterday"),
+        until: S("Up to then, same formats; a date alone means the end of that day"),
+      },
+    },
     annotations: { readOnlyHint: true },
   },
   {
@@ -330,6 +368,26 @@ function hitOut(h: SearchHit) {
 
 const clip = (s: string, n = MAX_TEXT) => (s.length > n ? s.slice(0, n) + " …" : s);
 
+// Antwort von agent_diff: Zahlen knapp, Dateien höchstens 60 je Liste
+const KIND_EN: Record<string, string> = { neu: "added", "geändert": "modified", "gelöscht": "deleted", umbenannt: "renamed", konflikt: "conflict", unverfolgt: "untracked" };
+function filesOut(fs: DiffFile[]) {
+  return fs.slice(0, 60).map(f => ({ path: f.path, status: f.status ? KIND_EN[f.status] || f.status : undefined, added: f.added, removed: f.removed, binary: f.binary || undefined, content_hidden: f.hidden || undefined }));
+}
+export function diffOut(a: McpAgent, r: AgentDiff): string {
+  if (!r.repo) return `${a.project} (${a.id}) does not work in a git repository.`;
+  const sum = (fs: DiffFile[]) => ({ files: fs.length, added: fs.reduce((s, f) => s + (f.added || 0), 0), removed: fs.reduce((s, f) => s + (f.removed || 0), 0) });
+  return JSON.stringify({
+    agent: a.id, project: a.project, folder: r.root, branch: r.branch ?? "(detached)", upstream: r.upstream ?? undefined,
+    ahead: r.upstream ? r.ahead : undefined, behind: r.upstream ? r.behind : undefined,
+    pull_request: r.pr ? { number: r.pr.number, title: r.pr.title, url: r.pr.url, state: r.pr.state, draft: r.pr.draft || undefined,
+      checks: r.pr.checks.length ? { ok: r.pr.checks.filter(c => c.state === "ok").length, failed: r.pr.checks.filter(c => c.state === "fail").map(c => c.name), running: r.pr.checks.filter(c => c.state === "run").length } : undefined } : undefined,
+    uncommitted: r.changes.length ? { ...sum(r.changes), list: filesOut(r.changes), more: r.changes.length > 60 ? r.changes.length - 60 : undefined } : "clean",
+    branch_vs_base: r.base ? { base: r.base, commits: r.commits, ...sum(r.branchFiles), list: filesOut(r.branchFiles), more: r.branchFiles.length > 60 ? r.branchFiles.length - 60 : undefined } : undefined,
+    patch_of: r.patchOf ?? undefined, patch: r.patch || undefined,
+    patch_truncated: r.truncated || undefined, patch_omitted_files: r.omitted.length ? r.omitted.slice(0, 30) : undefined,
+  });
+}
+
 // wait_for_agent: Abfrage alle 2 s; ohne SSE höchstens 90 s, weil Cloudflare eine Antwort nach 100 s ohne Daten abbricht
 export const WAIT_DEFAULT = 180, WAIT_MAX = 300, WAIT_MAX_JSON = 90;
 const WAIT_MIN = 10, POLL_MS = 2000;
@@ -445,6 +503,32 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
         return { kind: k, five_hour: w(u.five), weekly: w(u.week), updated_at: iso(u.at) };
       }));
     }
+    case "agent_summary": {
+      const a = findAgent(list, args.agent);
+      const s = await d.summary(a.id);
+      if (!s.lines.length) return `No messages yet for ${a.project}.`;
+      return JSON.stringify({ agent: a.id, project: a.project, status: a.status, summary: s.lines.join("\n"), pr_url: s.pr_url, branch: s.branch || undefined, source: s.source === "ai" ? "ai" : "excerpt" });
+    }
+    case "agent_diff": {
+      const a = findAgent(list, args.agent);
+      return diffOut(a, await d.diff(a.id));
+    }
+    case "usage": {
+      const agentKey = String(args.agent ?? "").trim(), projKey = String(args.project ?? "").trim();
+      if (agentKey && projKey) throw new McpToolError("Use either agent or project, not both");
+      const now = Date.now();
+      const scope: UsageScope = {};
+      if (agentKey) { const a = findAgent(list, agentKey); scope.agent = { id: a.id, project: a.project, kind: a.kind, session: a.session }; }
+      if (projKey) {
+        const p = d.projects().find(x => x.name.toLowerCase() === projKey.toLowerCase());
+        if (!p) throw new McpToolError(`Unknown project ${projKey}. Call list_projects.`);
+        scope.project = p.name;
+      }
+      scope.since = parseWhen(args.since, false, now) ?? (scope.agent ? undefined : now - 7 * 864e5);
+      scope.until = parseWhen(args.until, true, now);
+      if (scope.since !== undefined && scope.until !== undefined && scope.since > scope.until) throw new McpToolError("since is after until");
+      return JSON.stringify(await d.tokenUsage(scope));
+    }
     case "pending_questions": {
       const open = (await Promise.all(list.filter(a => a.waiting).map(async a => ({ a, q: await d.dialog(a.id) })))).filter(x => x.q);
       if (!open.length) return "No agent is waiting for an answer.";
@@ -539,7 +623,7 @@ export async function handleMcp(d: McpDeps, msg: any, appName = "herdr", ctx: Mc
         protocolVersion: v,
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: "herdr-pocket", title: appName, version: "1" },
-        instructions: `Remote control for ${appName}, the user's coding agents. Read freely; search finds projects, chats (also ended ones) and file contents without starting an agent. Before start_agent, create_project, send_message or answer_question, always say what you will do and wait for the user's clear yes.`,
+        instructions: `Remote control for ${appName}, the user's coding agents. Read freely; search finds projects, chats (also ended ones) and file contents without starting an agent; agent_summary tells briefly what an agent did, agent_diff what it changed. Before start_agent, create_project, send_message or answer_question, always say what you will do and wait for the user's clear yes.`,
       });
     }
     case "ping":

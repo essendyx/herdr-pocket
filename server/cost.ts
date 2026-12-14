@@ -96,3 +96,33 @@ export async function sessionUsage(transcript: string, subagentDir?: string): Pr
   tot.models = [...by.values()];
   return tot;
 }
+
+// Token einer Codex-Sitzung: jedes token_count-Ereignis trägt den laufenden Gesamtstand (total_token_usage).
+// Mit since/until zählt der Unterschied zwischen dem letzten Stand vor dem Zeitraum und dem letzten darin.
+// input_tokens enthält bei Codex die Cache-Treffer (cached_input_tokens); Preise kennt die App für Codex nicht.
+export type CodexTokens = { in: number; out: number; cr: number; reasoning: number; model: string; first: number; last: number; events: number };
+export async function codexTokens(path: string, since?: number, until?: number): Promise<CodexTokens | null> {
+  let text: string;
+  try { text = await Bun.file(path).text(); } catch { return null; }
+  type T = { in: number; cached: number; out: number; reasoning: number };
+  const zero: T = { in: 0, cached: 0, out: 0, reasoning: 0 };
+  let before = zero, end: T | null = null, model = "", first = 0, last = 0, events = 0;
+  for (const l of text.split("\n")) {
+    if (!l.includes('"token_count"') && !l.includes('"turn_context"')) continue;
+    let o: any;
+    try { o = JSON.parse(l); } catch { continue; }
+    const p = o?.payload || {};
+    if (o?.type === "turn_context" && p.model) { model = String(p.model); continue; }
+    const u = o?.type === "event_msg" && p.type === "token_count" ? p.info?.total_token_usage : null;
+    if (!u) continue;
+    const at = Date.parse(o.timestamp || "") || 0;
+    const t: T = { in: n(u.input_tokens), cached: n(u.cached_input_tokens), out: n(u.output_tokens), reasoning: n(u.reasoning_output_tokens) };
+    if (since !== undefined && at && at < since) { before = t; continue; }
+    if (until !== undefined && at > until) continue;
+    end = t; events++;
+    if (at) { first = first || at; last = at; }
+  }
+  if (!end) return { in: 0, out: 0, cr: 0, reasoning: 0, model, first: 0, last: 0, events: 0 };
+  const d = (k: keyof T) => Math.max(0, end![k] - before[k]);
+  return { in: Math.max(0, d("in") - d("cached")), cr: d("cached"), out: d("out"), reasoning: d("reasoning"), model, first, last, events };
+}
