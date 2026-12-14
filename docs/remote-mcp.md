@@ -28,6 +28,7 @@ Your normal sign-in to the app stays as it is in both cases, and so do the agent
 | `pr_status` | read | Pull requests from GitHub for one project, the project of one agent or all projects: open ones with CI state, failed checks, merge conflicts, auto-merge, labels and the next step; ones merged since a time (default 24 h) with the release that contains them; and the latest run of each workflow on the main branch (CI, image, release, deployment), so you can tell what is live. Needs `gh` on the server |
 | `list_scheduled` | read | Agent starts and messages that wait for a pull request to be merged (`after_pr`), with the pull request and how long they wait |
 | `daily_overview` | read | One day at a glance (`date`: today, yesterday or a date): agents started (also those ended since), finished (reported done or ended), stuck (waiting for you, or working without any change, as the hang watchdog sees it), working now, and the cost of the day (Claude at API list prices per project, Codex tokens). Start times come from when the app first saw an agent (`agent-starts.json` in the state folder) |
+| `list_schedules` | read | The timed schedules of the app (*Jobs*): name, project or folder, status (active, paused, running), cron and when in words, next run, kind, model, delivery and the last run with its result, duration, cost and the start of its report. With `id`: one schedule with its full task and its latest runs (see below) |
 | `pending_questions` | read | Open questions and approvals with their options and a hash |
 | `send_message` | read and control | Sends a message to an agent: queued while it works (`mode` `queue`, default), or right away after interrupting its current step (`force`), or as an emergency stop without a new message (`cancel`); see below |
 | `answer_question` | read and control | Answers a pending question or approval with one of its options |
@@ -40,6 +41,11 @@ Your normal sign-in to the app stays as it is in both cases, and so do the agent
 | `create_project` | read and control | Creates a project folder: empty, with `git init`, or cloned from an `https://`, `ssh://` or `git@host:path` URL |
 | `archive_project` | read and control | Archives a project: hidden in `list_projects` and the project menus of the app, still searchable and usable with `start_agent`. Only a mark in the app's state folder; the project folder is not moved, renamed or deleted |
 | `unarchive_project` | read and control | Takes a project out of the archive |
+| `create_schedule` | read and control | Creates a timed schedule like *New job* in the app: name, project (or absolute folder), task, cron, optionally kind, model, effort, Telegram, Telegram group, e-mail and `enabled` |
+| `update_schedule` | read and control | Changes the given fields of a schedule, the rest stays |
+| `pause_schedule`, `resume_schedule` | read and control | Switches a schedule off and on (the switch on the job card in the app); a run in progress continues |
+| `delete_schedule` | read and control | Deletes a schedule for good |
+| `run_schedule_now` | read and control | Runs a schedule once right away, like *Run now* in the app, also when it is paused |
 
 Agents are addressed by id or by project name. `answer_question` needs the hash from `pending_questions` and fails if the question changed in between. Multiple choice questions and questions that need typed text are answered in the app. The tools ask the assistant to read back every message, answer and start (project, kind, first message) and to wait for your yes before it acts; for `force` and `cancel` also that the agent will be interrupted. Asking it yourself to stop or interrupt a certain agent counts as that yes.
 
@@ -56,6 +62,12 @@ The result of `force` and `cancel` is JSON with `result` (`sent`: the agent was 
 **Autonomous start:** `start_agent` with `autonomous: true` (needs `prompt` and a git project) appends instructions to the task: work without asking, commit on its own branch, open a pull request with auto-merge (rules of the repository such as `AGENTS.md` take precedence), wait for the CI, fix failures and conflicts itself until the pull request is merged, check that the workflows after the merge are green, then summarize and end itself with the tool `end_session` of the local MCP server `herdr`. Without `branch` the agent gets its own new worktree branch `auto/<first words>-<time>`; Claude runs in mode `auto`. `end_session` closes the agent once its current turn is over, keeps it archived in the list of ended agents and sends its summary to your phone (instead of the usual *done* notification). If an autonomous agent never calls it, the app ends it itself once its pull request is merged and it has been quiet for 15 minutes. If it needs you, it does not end itself; the usual notification for questions applies.
 
 **Waiting for a pull request:** `start_agent` and `send_message` (mode `queue`) take `after_pr`: a pull request URL, `owner/repo#12`, or `#12` for the repository of the project or agent. If the pull request is still open, nothing happens now: the start or the message is kept in the app's state folder (`mcp-after.json`, at most 30) and the app asks GitHub every minute (`gh pr view`). Once it is merged, the agent is started or the message is sent, and you get a push notification. If it is closed without merge, if the agent has ended in between, or if it waits longer than 7 days, the action is dropped, also with a push notification. A pull request that is already merged runs the action right away; a closed or unreadable one is an error. `list_scheduled` shows what waits, `cancel_scheduled` drops it. Needs `gh` on the server.
+
+### Timed schedules
+
+The `*_schedule*` tools work on the same jobs as *Jobs* in the app (state folder `jobs.json`, runs in `job-runs/`), not on the actions waiting for a pull request (`list_scheduled`). They go through the same code as the app, so the checks are the same: the folder must exist, cron has five fields (minute, hour, day of month, month, weekday) in the server's local time, model and effort must be in the catalog of the chosen kind, e-mail addresses and the Telegram group must be valid. Creating and running need a kind of agent that can run jobs (Claude Code, Codex, Antigravity or opencode), like in the app. Schedules are addressed by id or by a unique name; a project name from `list_projects` becomes the folder in the projects directory, an absolute path is taken as it is.
+
+Times come back in local time with the offset (`2026-12-15T07:00:00+01:00`) and `time_zone`, so "daily at 7" is `0 7 * * *`. The result of a run is `ok`, `failed` or `nothing_to_report` (the agent answered `KEINE_MELDUNG`, nothing was delivered). `run_schedule_now` starts the run in the background and returns at once; the result is delivered like a scheduled run, and `list_schedules` with the id shows it as `last_run`. Every change is listed in the app's activity log and counts towards the limit of write actions; the jobs screen of an open app updates right away. Before creating, changing, pausing, deleting or running, the assistant is asked to tell you what it will do and wait for your yes.
 
 ### Summary, diff and usage
 
@@ -111,8 +123,8 @@ Placeholders used below, replace them with your values:
 
 | Scope | Tools |
 |---|---|
-| `alfred:read` | Every tool of the level *Read only*: `list_agents`, `read_chat`, `list_projects`, `agent_options`, `search`, `pending_questions` and the other reading tools (agent summary, diff, usage, waiting for an agent) |
-| `alfred:write` | Every other tool: `start_agent`, `stop_agent`, `send_message`, `answer_question`, `create_project` and future control tools such as archiving |
+| `alfred:read` | Every tool of the level *Read only*: `list_agents`, `read_chat`, `list_projects`, `agent_options`, `search`, `pending_questions`, `list_schedules` and the other reading tools (agent summary, diff, usage, waiting for an agent) |
+| `alfred:write` | Every other tool: `start_agent`, `stop_agent`, `send_message`, `answer_question`, `create_project`, the schedule tools (`create_schedule`, `update_schedule`, `pause_schedule`, `resume_schedule`, `delete_schedule`, `run_schedule_now`) and future control tools such as archiving |
 
 A tool counts as `alfred:read` only if it is one of the reading tools; anything new is `alfred:write` until it is added there. The level in the app still applies on top: a token with both scopes gets only reading tools while the app is set to *Read only*, and nothing while it is *Off*.
 

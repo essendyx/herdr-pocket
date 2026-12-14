@@ -109,9 +109,9 @@ test("initialize, Benachrichtigung, unbekannte Methode", async () => {
 
 test("Werkzeuge je Stufe: aus keine, lesen ohne Schreibwerkzeuge, voll alle", async () => {
   expect(toolsFor("off")).toEqual([]);
-  const READ = ["list_agents", "read_chat", "list_projects", "agent_summary", "agent_diff", "usage", "agent_options", "search", "wait_for_agent", "get_usage", "pr_status", "list_scheduled", "daily_overview", "pending_questions"];
+  const READ = ["list_agents", "read_chat", "list_projects", "agent_summary", "agent_diff", "usage", "agent_options", "search", "wait_for_agent", "get_usage", "pr_status", "list_scheduled", "daily_overview", "list_schedules", "pending_questions"];
   expect(toolsFor("read").map(t => t.name)).toEqual(READ);
-  expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "stop_agent", "close_finished_agents", "rebase_agent", "cancel_scheduled", "watch_agent", "create_project", "archive_project", "unarchive_project"]);
+  expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "stop_agent", "close_finished_agents", "rebase_agent", "cancel_scheduled", "watch_agent", "create_project", "archive_project", "unarchive_project", "create_schedule", "update_schedule", "pause_schedule", "resume_schedule", "delete_schedule", "run_schedule_now"]);
   for (const t of toolsFor("read")) expect(t.annotations).toEqual({ readOnlyHint: true });
   const { d, calls } = fakeDeps("read");
   const l = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/list" });
