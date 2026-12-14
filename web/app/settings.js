@@ -717,7 +717,7 @@
   // Fernsteuerung per MCP (z. B. eigener Connector in Claude): Einrichtung, Prüfung und Stufe. Nur mit Cloudflare Access.
   const MCP_OPTS = [["off", "Aus"], ["read", "Nur lesen"], ["full", "Lesen und steuern"]];
   // Werkzeuge des Endpunkts und ab welcher Stufe es sie gibt (server/mcp.ts)
-  const MCP_TOOLS = [["list_agents", "read", "Laufende Agents mit Status"], ["read_chat", "read", "Letzte Nachrichten eines Agents"], ["list_projects", "read", "Projekte zum Starten, auch ohne Agent"], ["agent_options", "read", "Modelle, Effort und Modi je Agent-Art"],
+  const MCP_TOOLS = [["list_agents", "read", "Laufende Agents mit Status"], ["read_chat", "read", "Letzte Nachrichten eines Agents"], ["list_projects", "read", "Projekte zum Starten, auch ohne Agent"], ["agent_options", "read", "Modelle, Effort und Modi je Agent-Art"], ["search", "read", "Suche in Projekten, Verläufen (auch beendeten) und Dateien"],
     ["pending_questions", "read", "Offene Fragen und Freigaben"], ["send_message", "full", "Nachricht an einen Agent senden"], ["answer_question", "full", "Frage oder Freigabe beantworten"],
     ["start_agent", "full", "Neuen Agent starten, mit Modell, Effort, Modus, Name, Branch"], ["create_project", "full", "Neues Projekt anlegen, leer, mit git init oder als Klon"]];
   const MCP_MAX = [10, 20, 30];
@@ -756,7 +756,7 @@
       '<button type="button" class="btn" data-mcp-edit>' + (mcpEdit ? "Einrichtung ausblenden" : "Einrichtung ändern") + '</button></div></div>';
     const on = lvl => v.mode === "full" || (v.mode === "read" && lvl === "read");
     const tools = '<ul class="mcptools">' + MCP_TOOLS.map(([n, lvl, d]) => '<li class="' + (on(lvl) ? "on" : "off") + '"><span>' + (on(lvl) ? "✓" : "·") + '</span><code>' + n + '</code> ' + esc(T(d)) + ' <small>' + esc(lvl === "full" ? T("Lesen und steuern") : T("ab Nur lesen")) + '</small></li>').join("") + '</ul>';
-    const mode = '<div class="row col"><div class="lbl">Zugriff von außen<small>Ein eigener Connector, etwa in Claude im Web oder per Sprache, sieht deine Agents, Projekte, Verläufe und offene Fragen. „Lesen und steuern“ erlaubt zusätzlich Nachrichten senden, Fragen beantworten und neue Agents starten. Vorher fragt der Assistent dich, jede Aktion steht in der Aktivität.</small></div>' +
+    const mode = '<div class="row col"><div class="lbl">Zugriff von außen<small>Ein eigener Connector, etwa in Claude im Web oder per Sprache, sieht deine Agents, Projekte, Verläufe und offene Fragen und durchsucht Projekte, Verläufe und Dateien. „Lesen und steuern“ erlaubt zusätzlich Nachrichten senden, Fragen beantworten und neue Agents starten. Vorher fragt der Assistent dich, jede Aktion steht in der Aktivität.</small></div>' +
       '<div class="chips">' + MCP_OPTS.map(([m, l]) => '<button type="button" data-mcp-mode="' + m + '" aria-pressed="' + (v.mode === m) + '">' + l + '</button>').join("") + '</div>' + tools + '</div>';
     const max = v.mode === "full" ? '<div class="row col"><div class="lbl">Höchstens laufende Agents beim Start von außen<small>' + esc(T("start_agent startet keinen weiteren Agent, wenn schon so viele laufen. In der App selbst gilt die Grenze nicht.")) + '</small></div>' +
       '<div class="chips">' + MCP_MAX.map(n => '<button type="button" data-mcp-max="' + n + '" aria-pressed="' + ((v.maxAgents || 20) === n) + '">' + n + '</button>').join("") + '</div></div>' : "";

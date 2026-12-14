@@ -18,8 +18,8 @@ import { Actions, ActionError, codexMode } from "./actions.ts";
 import { PromptQueue } from "./queue.ts";
 import { Activity, LABEL, answerLabel, toJsonl } from "./activity.ts";
 import { readSession, transcriptPath, type SessionInfo } from "./transcript.ts";
-import { agyPath, searchAgy, refreshAgyModels, agyAccount } from "./agy.ts";
-import { readAgentLog, codexPath, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, opencodeStale, codexUsage, codexHome, codexFreshScreen, codexProcs } from "./agentlogs.ts";
+import { agyPath, searchAgy, refreshAgyModels, agyAccount, agyDir } from "./agy.ts";
+import { readAgentLog, codexPath, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, opencodeStale, codexUsage, codexHome, codexFreshScreen, codexProcs, opencodeDb } from "./agentlogs.ts";
 import { codexModels } from "./codexmodels.ts";
 import { ocFooter, ocEffort, refreshOcCache } from "./opencode.ts";
 import { catalogs, catalogOf, pick, CLAUDE_MODELS, defaultForArea, withGlobalModel, type ModelArea, type ModelDefaults } from "./models.ts";
@@ -29,6 +29,7 @@ import { sessionUsage } from "./cost.ts";
 import { accessVerifier } from "./auth.ts";
 import { allowedHosts, hostOk, originOk, checkCsrf as csrfOk, clientIp, behindTunnel, shareOk, previewSiteOk } from "./security.ts";
 import { loadConfig, ConfigError, mcpAudience } from "./config.ts";
+import { makeSearcher } from "./mcpsearch.ts";
 import { mcpHttp, MCP_MODES, MCP_CALLBACKS, McpConfigError, normMcpUrl, validAud, checkMcpSetup, MCP_MAX_AGENTS, MCP_MAX_DEFAULT, type McpDeps, type McpMode } from "./mcp.ts";
 import { imagePath, imageName } from "./images.ts";
 import { MAX_UPLOAD, saveUpload, uploadPath } from "./uploads.ts";
@@ -2628,9 +2629,17 @@ const gitRun = async (argv: string[], cwd: string) => {
   return { code, out: out + err };
 };
 const mcpWaiting = (a: Agent) => a.status === "blocked" || maybeBlocked.has(a.id);
+// Suche für MCP: nur im Projektordner, Verläufe nur mit Arbeitsordner darin (projectOfDir, Worktrees zählen zum Hauptprojekt)
+const mcpSearch = makeSearcher({
+  get root() { return projectsReal(); },
+  projects: () => mcpDeps.projects().map(p => ({ name: p.name, path: p.path, abs: join(PROJECTS_ROOT, p.name), agents: p.agents })),
+  projectOf: cwd => { try { return projectOfDir(cwd); } catch { return ""; } },
+  running: () => poller.snapshot.agents.map(a => ({ id: a.id, session: a.sessionId || undefined })),
+  claudeDir: PROJECTS_DIR, codexDir: codexHome(), agyDir: agyDir(), opencodeDb: opencodeDb(),
+});
 const mcpDeps: McpDeps = {
   mode: mcpMode,
-  agents: () => poller.snapshot.agents.map(a => ({ id: a.id, project: a.project, kind: a.kind || "claude", status: mcpWaiting(a) ? "blocked" : a.status, title: plainTitle(a.title), waiting: mcpWaiting(a) })),
+  agents: () => poller.snapshot.agents.map(a => ({ id: a.id, project: a.project, kind: a.kind || "claude", status: mcpWaiting(a) ? "blocked" : a.status, title: plainTitle(a.title), waiting: mcpWaiting(a), session: a.sessionId || undefined })),
   async chat(id, limit) {
     const a = agentOf(id); if (!a) return [];
     const i = await session(a);
@@ -2672,6 +2681,7 @@ const mcpDeps: McpDeps = {
   },
   kinds: () => FEATURES.kinds || ["claude"],
   maxAgents: mcpMaxAgents,
+  search: o => mcpSearch(o),
   // Wie "Neuer Agent" in der App: Projektordner, Vorgaben für Modell und Effort, bei Claude der Modus der App (auto)
   options: () => modelCatalogs().filter(c => (FEATURES.kinds || ["claude"]).includes(c.engine)).map(c => {
     const d = agentPick(c.engine);
