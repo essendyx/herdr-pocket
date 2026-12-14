@@ -29,7 +29,7 @@ import { sessionUsage } from "./cost.ts";
 import { accessVerifier } from "./auth.ts";
 import { allowedHosts, hostOk, originOk, checkCsrf as csrfOk, clientIp, behindTunnel, shareOk, previewSiteOk } from "./security.ts";
 import { loadConfig, ConfigError, mcpAudience } from "./config.ts";
-import { mcpHttp, MCP_MODES, MCP_CALLBACKS, McpConfigError, normMcpUrl, validAud, checkMcpSetup, type McpDeps, type McpMode } from "./mcp.ts";
+import { mcpHttp, MCP_MODES, MCP_CALLBACKS, McpConfigError, normMcpUrl, validAud, checkMcpSetup, MCP_MAX_AGENTS, MCP_MAX_DEFAULT, type McpDeps, type McpMode } from "./mcp.ts";
 import { imagePath, imageName } from "./images.ts";
 import { MAX_UPLOAD, saveUpload, uploadPath } from "./uploads.ts";
 import { cleanOld, usage as storageUsage } from "./cleanup.ts";
@@ -138,7 +138,7 @@ catch (e) { if (e instanceof ConfigError) { console.error("Konfiguration: " + e.
 if (MCP_ENV_AUD && !validAud(MCP_ENV_AUD)) { console.error("Konfiguration: HERDR_APP_MCP_AUD ist kein AUD-Tag (64 Zeichen 0-9, a-f), wird ignoriert"); MCP_ENV_AUD = ""; }
 let MCP_ENV_URL = "";
 try { MCP_ENV_URL = normMcpUrl(process.env.HERDR_APP_MCP_URL); } catch { console.error("Konfiguration: HERDR_APP_MCP_URL ist ungültig, wird ignoriert"); }
-type McpFile = { mode?: string; aud?: string; url?: string };
+type McpFile = { mode?: string; aud?: string; url?: string; maxAgents?: number };
 function mcpSetup() {
   const f = readJson<McpFile>("mcp.json", {});
   const aud = typeof f.aud === "string" && validAud(f.aud) ? f.aud : MCP_ENV_AUD;
@@ -2144,6 +2144,10 @@ async function route(req: Request, url: URL): Promise<Response> {
       if (!MCP_MODES.includes(b.mode as McpMode)) return fail(400, "Unbekannte Stufe");
       next.mode = b.mode;
     }
+    if (b.maxAgents !== undefined) {
+      if (!MCP_MAX_AGENTS.includes(Number(b.maxAgents))) return fail(400, "Unbekannte Obergrenze");
+      next.maxAgents = Number(b.maxAgents);
+    }
     if (b.url !== undefined) {
       try { next.url = normMcpUrl(b.url); } catch (e: any) { return fail(400, e instanceof McpConfigError ? e.message : "Adresse ungültig, z. B. https://herdr-mcp.example.com"); }
       if (next.url && new URL(next.url).host === new URL(ORIGIN).host) return fail(400, "Die Fernsteuerung braucht eine eigene Adresse, nicht die der App");
@@ -2243,15 +2247,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     return json({ running: true });
   }
   if (req.method === "GET" && p === "/api/models") return json({ engines: modelCatalogs(), ai: aiProvider() });
-  if (req.method === "GET" && p === "/api/projects") {
-    const root = PROJECTS_ROOT;
-    try { mkdirSync(root, { recursive: true }); } catch {}
-    // App-Worktrees nicht als eigene Projekte zeigen, sie gehören zum Hauptprojekt
-    const dirs = readdirSync(root, { withFileTypes: true }).filter(d => d.isDirectory() && !d.name.startsWith(".") && !ownerOf(wts, canon(join(root, d.name)))).map(d => d.name).sort((x, y) => x.localeCompare(y, "de"));
-    // Projekte mit Git (.git als Ordner oder als Datei bei Worktrees und Submodulen): nur dort geht ein eigener Worktree
-    const repos = dirs.filter(d => existsSync(join(root, d, ".git")));
-    return json({ root, shown: root.startsWith(homedir() + "/") ? "~" + root.slice(homedir().length) : root, projects: dirs, repos });
-  }
+  if (req.method === "GET" && p === "/api/projects") return json(listProjects());
   // Projekt als Favorit markieren oder entfernen, gilt für alle Geräte
   if (req.method === "PUT" && p === "/api/projects/favorite") {
     const b = await body();
@@ -2639,6 +2635,10 @@ const AGENT_TOKEN = ensureAgentToken(STATE_DIR);
 const STREAMDECK_TOKEN = ensureStreamdeckToken(STATE_DIR);
 const agentNotifyLimit = new NotifyLimit(10, 60_000);
 // Fernsteuerung per MCP: Stufe aus mcp.json (ohne Angabe: nur lesen), schreibende Werkzeuge höchstens 30 in 10 Minuten
+function mcpMaxAgents(): number {
+  const n = Number(readJson<McpFile>("mcp.json", {}).maxAgents);
+  return MCP_MAX_AGENTS.includes(n) ? n : MCP_MAX_DEFAULT;
+}
 function mcpMode(): McpMode {
   const m = readJson<McpFile>("mcp.json", {}).mode;
   return MCP_MODES.includes(m as McpMode) ? m as McpMode : "read";
@@ -2647,7 +2647,7 @@ function mcpView() {
   const s = mcpSetup();
   const team = CFG.auth.kind === "cloudflare" ? CFG.auth.issuer : "";
   return {
-    available: CFG.auth.kind === "cloudflare", configured: !!(team && s.aud), mode: mcpMode(), url: s.url, urlFrom: s.urlFrom,
+    available: CFG.auth.kind === "cloudflare", configured: !!(team && s.aud), mode: mcpMode(), maxAgents: mcpMaxAgents(), url: s.url, urlFrom: s.urlFrom,
     audHint: s.aud ? "…" + s.aud.slice(-6) : "", audFrom: s.audFrom, team, callbacks: MCP_CALLBACKS,
     target: HOST + ":" + PORT, suggest: ORIGIN.startsWith("https://") ? "https://mcp-" + new URL(ORIGIN).host + "/mcp" : "",
   };
@@ -2689,9 +2689,45 @@ const mcpDeps: McpDeps = {
     setTimeout(scheduleState, 500); setTimeout(scheduleState, 1500);
   },
   log(what, a, detail) {
-    broadcast({ type: "activity", entry: activity.add({ s: "mcp", pane: a.id, project: a.project, w: LABEL.mcp, d: (what === "send" ? "Nachricht: " : "Antwort: ") + detail }) });
+    broadcast({ type: "activity", entry: activity.add({ s: "mcp", pane: a.id, project: a.project, w: LABEL.mcp, d: (what === "send" ? "Nachricht: " : what === "start" ? "Agent gestartet: " : "Antwort: ") + detail }) });
+  },
+  projects() {
+    const l = listProjects();
+    const count = new Map<string, number>();
+    for (const a of poller.snapshot.agents) { const n = projectOfDir(a.home || a.cwd); if (n) count.set(n, (count.get(n) || 0) + 1); }
+    return l.projects.map(name => ({ name, path: l.shown + "/" + name, agents: count.get(name) || 0 }));
+  },
+  kinds: () => FEATURES.kinds || ["claude"],
+  maxAgents: mcpMaxAgents,
+  // Wie "Neuer Agent" in der App: Projektordner, Vorgaben für Modell und Effort, bei Claude der Modus der App (auto)
+  async start(o) {
+    if (!listProjects().projects.includes(o.project)) throw new ActionError(404, "Project folder not found");
+    const cwd = join(PROJECTS_ROOT, o.project);
+    try { if (!statSync(cwd).isDirectory()) throw 0; } catch { throw new ActionError(404, "Project folder not found"); }
+    mcpWrite();
+    const { model, effort } = agentPick(o.kind);
+    let pane: string;
+    try { pane = await actions.startAgent({ cwd, mode: o.kind === "claude" ? "auto" : undefined, model, effort, prompt: o.prompt, agent: o.kind, name: o.title }); }
+    catch (e: any) {
+      if (/too many/i.test(String(e?.message || ""))) throw new ActionError(409, "herdr cannot open another tab right now (too many panes). Close an agent in the app first.");
+      throw e;
+    }
+    // Erst zurück, wenn der Agent in der Liste steht: dann geht send_message mit der ID sofort
+    for (let i = 0; i < 20 && !poller.snapshot.agents.some(a => a.id === pane); i++) { await poller.tick(); if (!poller.snapshot.agents.some(a => a.id === pane)) await Bun.sleep(500); }
+    scheduleState();
+    return pane;
   },
 };
+// Projekte zum Anlegen eines Agents (Dialog "Neuer Agent" und Fernsteuerung per MCP)
+function listProjects() {
+  const root = PROJECTS_ROOT;
+  try { mkdirSync(root, { recursive: true }); } catch {}
+  // App-Worktrees nicht als eigene Projekte zeigen, sie gehören zum Hauptprojekt
+  const dirs = readdirSync(root, { withFileTypes: true }).filter(d => d.isDirectory() && !d.name.startsWith(".") && !ownerOf(wts, canon(join(root, d.name)))).map(d => d.name).sort((x, y) => x.localeCompare(y, "de"));
+  // Projekte mit Git (.git als Ordner oder als Datei bei Worktrees und Submodulen): nur dort geht ein eigener Worktree
+  const repos = dirs.filter(d => existsSync(join(root, d, ".git")));
+  return { root, shown: root.startsWith(homedir() + "/") ? "~" + root.slice(homedir().length) : root, projects: dirs, repos };
+}
 // Aufgaben-Backlog (backlog.json): jede Änderung geht an alle offenen Apps, Agents legen höchstens 10 Einträge je Minute ab
 const backlog = new Backlog(STATE_DIR, () => broadcast({ type: "backlog" }));
 const backlogLimit = new NotifyLimit(10, 60_000);

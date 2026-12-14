@@ -2,7 +2,7 @@
 
 [← README](../README.md)
 
-The app can offer an MCP endpoint, `/mcp`, so that an assistant outside your network can see and steer your agents. A typical use is a custom connector in Claude (web, desktop, mobile apps, voice mode): "Who is waiting for me?", "What did the shop agent answer?", "Tell the blog agent to run the tests".
+The app can offer an MCP endpoint, `/mcp`, so that an assistant outside your network can see and steer your agents. A typical use is a custom connector in Claude (web, desktop, mobile apps, voice mode): "Who is waiting for me?", "What did the shop agent answer?", "Tell the blog agent to run the tests", "Start a Codex agent in the shop project".
 
 It is off unless you set it up, and it needs Cloudflare Access. Access acts as the OAuth server (Managed OAuth); the app only checks the Access token of a second Access application. Your normal sign-in stays as it is.
 
@@ -12,13 +12,17 @@ It is off unless you set it up, and it needs Cloudflare Access. Access acts as t
 |---|---|---|
 | `list_agents` | read | Agents with project, kind, status and whether they wait for you |
 | `read_chat` | read | Latest messages between you and one agent |
+| `list_projects` | read | Projects where an agent can be started (the same list as *New agent* in the app), with path and number of running agents |
 | `pending_questions` | read | Open questions and approvals with their options and a hash |
 | `send_message` | read and control | Sends a message to an agent (queued while it works) |
 | `answer_question` | read and control | Answers a pending question or approval with one of its options |
+| `start_agent` | read and control | Starts a new agent in a project (`claude`, `codex`, `antigravity` or `opencode`, default `claude`), optionally with a first message and a name; returns its id for `read_chat` and `send_message` |
 
-Agents are addressed by id or by project name. `answer_question` needs the hash from `pending_questions` and fails if the question changed in between. Multiple choice questions and questions that need typed text are answered in the app. The tools ask the assistant to read back every message and answer and to wait for your yes before it acts.
+Agents are addressed by id or by project name. `answer_question` needs the hash from `pending_questions` and fails if the question changed in between. Multiple choice questions and questions that need typed text are answered in the app. The tools ask the assistant to read back every message, answer and start (project, kind, first message) and to wait for your yes before it acts.
 
-Under *Settings > Features > Remote control (MCP)* you choose *Off*, *Read only* (the default) or *Read and control*. Every message and answer sent this way shows up in the activity. Write actions are limited to 30 in 10 minutes.
+`start_agent` starts the agent like *New agent* in the app: in the project folder, with the default model and effort for agents, Claude in the app's default mode. Only kinds set up on the server work; an unknown project or kind gets an error that lists the valid values. Starting stops at a limit of running agents, chosen in the settings (10, 20 or 30, default 20).
+
+Under *Settings > Features > Remote control (MCP)* you choose *Off*, *Read only* (the default) or *Read and control*. Every message, answer and start this way shows up in the activity. Write actions are limited to 30 in 10 minutes.
 
 ## Setup with Cloudflare Access
 

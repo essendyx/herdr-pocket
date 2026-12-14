@@ -2421,7 +2421,6 @@ window.I18N_EN = {
 "Nur lesen": "Read only",
 "Lesen und steuern": "Read and control",
 "Zugriff von außen": "Access from outside",
-"Ein eigener Connector, etwa in Claude im Web oder per Sprache, sieht deine Agents, ihre Verläufe und offene Fragen. „Lesen und steuern“ erlaubt zusätzlich Nachrichten senden und Fragen beantworten, jede Aktion steht in der Aktivität.": "A custom connector, for example in Claude on the web or by voice, sees your agents, their chats and open questions. “Read and control” also lets it send messages and answer questions; every action appears in the activity.",
 "Adresse für den Connector: {url}": "Address for the connector: {url}",
 "Per Fernsteuerung (MCP)": "Via remote control (MCP)",
 "HERDR_APP_MCP_AUD_FILE lässt sich nicht lesen": "HERDR_APP_MCP_AUD_FILE cannot be read",
@@ -2470,5 +2469,17 @@ window.I18N_EN = {
 "In Claude unter Einstellungen, Connectors einen eigenen Connector mit dieser Adresse anlegen, Client-ID und Secret leer lassen.": "In Claude under Settings, Connectors, add a custom connector with this address; leave client id and secret empty.",
 "Adresse kopieren": "Copy address",
 "Einrichtung ändern": "Change setup",
-"Einrichtung ausblenden": "Hide setup"
+"Einrichtung ausblenden": "Hide setup",
+"Laufende Agents mit Status": "Running agents with status",
+"Letzte Nachrichten eines Agents": "Latest messages of an agent",
+"Projekte zum Starten, auch ohne Agent": "Projects to start in, also without an agent",
+"Offene Fragen und Freigaben": "Open questions and approvals",
+"Nachricht an einen Agent senden": "Send a message to an agent",
+"Frage oder Freigabe beantworten": "Answer a question or approval",
+"Neuen Agent in einem Projekt starten": "Start a new agent in a project",
+"ab Nur lesen": "from Read only",
+"Ein eigener Connector, etwa in Claude im Web oder per Sprache, sieht deine Agents, Projekte, Verläufe und offene Fragen. „Lesen und steuern“ erlaubt zusätzlich Nachrichten senden, Fragen beantworten und neue Agents starten. Vorher fragt der Assistent dich, jede Aktion steht in der Aktivität.": "A custom connector, for example in Claude on the web or by voice, sees your agents, projects, chats and open questions. “Read and control” also allows sending messages, answering questions and starting new agents. The assistant asks you first, and every action shows up in the activity.",
+"Höchstens laufende Agents beim Start von außen": "Running agents at most when starting remotely",
+"start_agent startet keinen weiteren Agent, wenn schon so viele laufen. In der App selbst gilt die Grenze nicht.": "start_agent does not start another agent when this many are running. The limit does not apply in the app itself.",
+"Unbekannte Obergrenze": "Unknown limit"
 };

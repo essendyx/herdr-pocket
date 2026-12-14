@@ -23,6 +23,10 @@ function fakeDeps(mode: McpMode = "full") {
     send: async (id, text) => { calls.push(["send", id, text]); return id === "w1:p2" ? "queued" : "sent"; },
     answer: async (id, option, hash) => { calls.push(["answer", id, option, hash]); },
     log: (what, a, detail) => calls.push(["log", what, a.id, detail]),
+    projects: () => [{ name: "api", path: "~/src/api", agents: 2 }, { name: "blog", path: "~/src/blog", agents: 1 }, { name: "leer", path: "~/src/leer", agents: 0 }, { name: "shop", path: "~/src/shop", agents: 1 }],
+    kinds: () => ["claude", "codex", "agy"],
+    maxAgents: () => 20,
+    start: async o => { calls.push(["start", o]); return "w9:p1"; },
   };
   return { d, calls, dialogs };
 }
@@ -43,8 +47,8 @@ test("initialize, Benachrichtigung, unbekannte Methode", async () => {
 
 test("Werkzeuge je Stufe: aus keine, lesen ohne Schreibwerkzeuge, voll alle", async () => {
   expect(toolsFor("off")).toEqual([]);
-  expect(toolsFor("read").map(t => t.name)).toEqual(["list_agents", "read_chat", "pending_questions"]);
-  expect(toolsFor("full").map(t => t.name)).toEqual(["list_agents", "read_chat", "pending_questions", "send_message", "answer_question"]);
+  expect(toolsFor("read").map(t => t.name)).toEqual(["list_agents", "read_chat", "list_projects", "pending_questions"]);
+  expect(toolsFor("full").map(t => t.name)).toEqual(["list_agents", "read_chat", "list_projects", "pending_questions", "send_message", "answer_question", "start_agent"]);
   const { d, calls } = fakeDeps("read");
   const l = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/list" });
   expect(l.result.tools.map((t: any) => t.name)).not.toContain("send_message");
@@ -180,4 +184,85 @@ test("checkMcpSetup: alles bereit, Managed OAuth aus, falsches Team, ohne Regist
   const down = await checkMcpSetup(url, TEAM, fake({ down: true }));
   expect(down.reach).toBe(false);
   expect(down.detail).toContain("Nicht erreichbar");
+});
+
+test("list_projects: alle Projekte samt leeren, mit Pfad und Zahl laufender Agents, schon ab Nur lesen", async () => {
+  const { d } = fakeDeps("read");
+  const r = await call(d, "list_projects");
+  expect(r.result.isError).toBeUndefined();
+  const ps = JSON.parse(text(r));
+  expect(ps).toContainEqual({ name: "leer", path: "~/src/leer", running_agents: 0 });
+  expect(ps).toContainEqual({ name: "api", path: "~/src/api", running_agents: 2 });
+  const none = fakeDeps("read"); none.d.projects = () => [];
+  expect(text(await call(none.d, "list_projects"))).toContain("No projects");
+});
+
+test("start_agent: nur bei Lesen und steuern, Projekt und Art geprüft, Obergrenze, ID zurück", async () => {
+  const ro = fakeDeps("read");
+  expect((await call(ro.d, "start_agent", { project: "leer" })).result.isError).toBe(true);
+  expect(ro.calls).toEqual([]);
+  const { d, calls } = fakeDeps();
+  const unknown = await call(d, "start_agent", { project: "gibtsnicht" });
+  expect(unknown.result.isError).toBe(true);
+  expect(text(unknown)).toContain("Unknown project gibtsnicht");
+  expect(text(unknown)).toContain("api, blog, leer, shop");
+  expect(text(await call(d, "start_agent", {}))).toContain("project is missing");
+  const kind = await call(d, "start_agent", { project: "leer", kind: "gemini" });
+  expect(text(kind)).toBe("Unknown kind gemini. Kinds set up on this server: claude, codex, antigravity");
+  const notSet = await call(d, "start_agent", { project: "leer", kind: "opencode" });
+  expect(text(notSet)).toContain("opencode is not set up");
+  expect(text(notSet)).toContain("claude, codex, antigravity");
+  expect(calls).toEqual([]);
+  // Obergrenze: so viele laufen schon, wie erlaubt sind
+  const full = fakeDeps(); full.d.maxAgents = () => 4;
+  const lim = await call(full.d, "start_agent", { project: "leer" });
+  expect(lim.result.isError).toBe(true);
+  expect(text(lim)).toContain("Limit reached: 4 agents are running, at most 4");
+  expect(full.calls).toEqual([]);
+  // Erfolg: Standard claude, Projektname ohne Groß/klein, antigravity heißt intern agy
+  const ok = JSON.parse(text(await call(d, "start_agent", { project: "LEER", prompt: "  Lies die README  ", title: "Doku" })));
+  expect(ok).toMatchObject({ agent: "w9:p1", project: "leer", kind: "claude", first_message: "sent" });
+  expect(calls[0]).toEqual(["start", { project: "leer", kind: "claude", prompt: "Lies die README", title: "Doku" }]);
+  expect(calls[1]).toEqual(["log", "start", "w9:p1", "claude: Lies die README"]);
+  await call(d, "start_agent", { project: "blog", kind: "antigravity" });
+  expect(calls[2]).toEqual(["start", { project: "blog", kind: "agy", prompt: undefined, title: undefined }]);
+  expect(text(await call(d, "start_agent", { project: "leer", prompt: "x".repeat(8001) }))).toContain("too long");
+});
+
+test("start_agent, dann send_message mit der neuen ID, read_chat zeigt beide Nachrichten", async () => {
+  const { d } = fakeDeps();
+  const list = [...d.agents()];
+  const chats: Record<string, { role: "user" | "assistant"; text: string }[]> = {};
+  d.agents = () => list;
+  d.start = async o => {
+    const id = "w9:p" + (list.length + 1);
+    list.push({ id, project: o.project, kind: o.kind, status: o.prompt ? "working" : "idle", title: o.title || "", waiting: false });
+    chats[id] = o.prompt ? [{ role: "user", text: o.prompt }] : [];
+    return id;
+  };
+  d.send = async (id, t) => { (chats[id] ||= []).push({ role: "user", text: t }); return "sent"; };
+  d.chat = async (id, limit) => (chats[id] || []).slice(-limit);
+  const started = JSON.parse(text(await call(d, "start_agent", { project: "leer", prompt: "Erste Aufgabe" })));
+  const id = started.agent;
+  expect(JSON.parse(text(await call(d, "list_agents"))).some((a: any) => a.id === id)).toBe(true);
+  const sent = await call(d, "send_message", { agent: id, text: "Zweite Aufgabe" });
+  expect(sent.result.isError).toBeUndefined();
+  expect(text(sent)).toBe("Sent to leer.");
+  const chat = JSON.parse(text(await call(d, "read_chat", { agent: id })));
+  expect(chat.messages.map((m: any) => m.text)).toEqual(["Erste Aufgabe", "Zweite Aufgabe"]);
+});
+
+test("main.ts: Projekte aus derselben Quelle wie Neuer Agent, Start wie in der App, wartet auf den neuen Agent", async () => {
+  const src = await Bun.file(new URL("../server/main.ts", import.meta.url)).text();
+  expect(src).toContain('if (req.method === "GET" && p === "/api/projects") return json(listProjects());');
+  const deps = src.slice(src.indexOf("const mcpDeps: McpDeps"), src.indexOf("// Aufgaben-Backlog"));
+  expect(deps).toContain("const l = listProjects();");
+  expect(deps).toContain("if (!listProjects().projects.includes(o.project))");
+  expect(deps).toContain("mcpWrite();");
+  expect(deps).toContain("agentPick(o.kind)");
+  expect(deps).toContain('actions.startAgent({ cwd, mode: o.kind === "claude" ? "auto" : undefined');
+  expect(deps).toContain("poller.snapshot.agents.some(a => a.id === pane)");
+  expect(deps).toContain("kinds: () => FEATURES.kinds");
+  // Obergrenze nur aus der festen Auswahl
+  expect(src).toContain("MCP_MAX_AGENTS.includes(Number(b.maxAgents))");
 });
