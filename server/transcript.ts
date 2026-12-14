@@ -1,9 +1,11 @@
 // Liest Claude-Code-Verläufe (JSONL) und baut daraus Feed, Plan, Kontext und Änderungen.
+import { existsSync, readdirSync } from "fs";
 import { homedir } from "os";
 import { join } from "path";
 import { browserTool, describeBrowser } from "./browser.ts";
 import { lruSet } from "./bounded.ts";
 import { ctxPercent, claudeWindow, isLongModel } from "./ctxwin.ts";
+import { liveDir } from "./model.ts";
 
 export type FeedItem =
   | { t: "user"; v: string; at?: number }
@@ -40,8 +42,27 @@ export function patchLines(r: any): string[] | null {
 const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
 const PLAN_TOOLS = new Set(["TodoWrite", "TaskCreate", "TaskUpdate", "TaskList", "TaskGet"]);
 
-export function transcriptPath(cwd: string, sessionId: string): string {
-  return join(homedir(), ".claude/projects", cwd.replace(/[^A-Za-z0-9]/g, "-"), `${sessionId}.jsonl`);
+const projectsRoot = () => join(homedir(), ".claude/projects");
+export function transcriptPath(cwd: string, sessionId: string, root = projectsRoot()): string {
+  return join(root, liveDir(cwd).replace(/[^A-Za-z0-9]/g, "-"), `${sessionId}.jsonl`);
+}
+
+// Verlaufsdatei einer Sitzung finden. Claude legt sie unter dem Ordner ab, in dem es startete; der Ordner, den herdr
+// meldet, kann davon abweichen (Vordergrundprozess in einem anderen Ordner, gelöschter Worktree, Start aus einem
+// Unterordner). Dann zeigte der Chat den rohen Bildschirm statt des Verlaufs. Erst die bekannten Ordner, dann einmal
+// über alle Projektordner suchen (Sitzungs-IDs sind eindeutig); ein Fehlschlag gilt 10 s, damit die Suche nicht jede
+// Sekunde läuft.
+const found = new Map<string, { path: string | null; at: number }>();
+export function findTranscript(sessionId: string, dirs: (string | null | undefined)[], root = projectsRoot(), now = Date.now()): string | null {
+  if (!sessionId || /[/\\]/.test(sessionId)) return null;
+  for (const d of dirs) if (d) { const f = transcriptPath(d, sessionId, root); if (existsSync(f)) return f; }
+  const key = root + "|" + sessionId, c = found.get(key);
+  if (c && (c.path ? existsSync(c.path) : now - c.at < 10_000)) return c.path;
+  let path: string | null = null;
+  try { for (const e of readdirSync(root)) { const f = join(root, e, sessionId + ".jsonl"); if (existsSync(f)) { path = f; break; } } } catch {}
+  if (found.size > 500) found.clear();
+  found.set(key, { path, at: now });
+  return path;
 }
 
 function describe(name: string, input: any): string {
@@ -367,7 +388,10 @@ export async function readSlim(path: string, maxBytes = MAX_READ): Promise<strin
 }
 
 export async function readSession(cwd: string, sessionId: string): Promise<SessionInfo | null> {
-  const p = transcriptPath(cwd, sessionId);
+  const p = findTranscript(sessionId, [cwd]);
+  return p ? readSessionFile(p) : null;
+}
+export async function readSessionFile(p: string): Promise<SessionInfo | null> {
   if (!(await Bun.file(p).exists())) return null;
   try { return parseTranscript(await readSlim(p)); } catch { return null; }
 }
