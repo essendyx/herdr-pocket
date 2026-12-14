@@ -168,7 +168,7 @@
       '<button type="button" class="cardhit" data-agent="' + esc(a.id) + '"' + (cur ? ' aria-current="true"' : "") + ' title="' + esc(where) + '" data-noi18n aria-labelledby="' + labelIds(cid, inGroup) + '"></button>' +
       '<span class="dot ' + esc(st) + '"></span>' + projHTML(a, cid, inGroup) +
       '<span class="title" id="' + cid + 't">' + (a.tip ? '<span class="tipmark" title="' + esc(I18N.t("Offener Tipp")) + '">✦</span> ' : "") + esc(titleOf(a, inGroup)) + '</span>' +
-      '<span class="time' + (H.canNewChat(a) ? " hasnew" : "") + '">' + (a.muted ? '<span class="mutemark" role="img" title="Mitteilungen aus" aria-label="Mitteilungen aus">' + MUTE_SVG + '</span>' : "") +
+      '<span class="time' + (H.canNewChat(a) ? " hasnew" : "") + '">' + (a.muted || a.projectMuted ? '<span class="mutemark" role="img" title="' + (a.projectMuted ? "Projekt stummgeschaltet" : "Mitteilungen aus") + '" aria-label="' + (a.projectMuted ? "Projekt stummgeschaltet" : "Mitteilungen aus") + '">' + MUTE_SVG + '</span>' : "") +
       // In der Ansicht eines Projekts unterscheidet der Branch die Agents (Worktrees), dort steht er in der Zeile
       (inGroup && a.branch && !cur ? '<code class="br" data-noi18n>' + esc(a.branch) + '</code>' : "") +
       (mixedKinds && !cur && !isClaude(a) ? cfgHTML(a) : "") +

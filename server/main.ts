@@ -26,12 +26,13 @@ import { ocFooter, ocEffort, refreshOcCache } from "./opencode.ts";
 import { catalogs, catalogOf, pick, CLAUDE_MODELS, defaultForArea, withGlobalModel, type ModelArea, type ModelDefaults } from "./models.ts";
 import { nextTip, answerTip } from "./agenttips.ts";
 import { describeDrop, matchSent, pruneDismissed } from "./dropped.ts";
-import { sessionUsage } from "./cost.ts";
+import { sessionUsage, codexTokens } from "./cost.ts";
 import { accessVerifier } from "./auth.ts";
 import { allowedHosts, hostOk, originOk, checkCsrf as csrfOk, clientIp, behindTunnel, shareOk, previewSiteOk } from "./security.ts";
 import { loadConfig, ConfigError, mcpAudience } from "./config.ts";
 import { makeSearcher } from "./mcpsearch.ts";
 import { mcpHttp, MCP_MODES, MCP_CALLBACKS, McpConfigError, normMcpUrl, validAud, checkMcpSetup, MCP_MAX_AGENTS, MCP_MAX_DEFAULT, type McpDeps, type McpMode, type McpProject } from "./mcp.ts";
+import { sendUrgent } from "./urgent.ts";
 import { imagePath, imageName } from "./images.ts";
 import { MAX_UPLOAD, saveUpload, uploadPath } from "./uploads.ts";
 import { cleanOld, usage as storageUsage } from "./cleanup.ts";
@@ -80,11 +81,14 @@ import { hasNameMaterial, parseAiName, renameAiUser, RENAME_AI_SYSTEM } from "./
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName } from "./store.ts";
 import { call, DEFAULT_SOCKET } from "./herdr.ts";
 import { browserHealth, subPath, proxyHttp, isUpgrade, protocolsOf, targetUrl, openBridge, type Bridge } from "./browser.ts";
-import { PushHub, setupVapid, shouldNotify, pushPayload as basePayload, waitingCount, oneLiner } from "./push.ts";
+import { PushHub, PushDebounce, HiddenQuestions, setupVapid, shouldNotify, inQuiet, pushPayload as basePayload, blockedPayload, waitingCount, oneLiner } from "./push.ts";
 import { addWorktree, dropWorktree, copyIncluded, checkSaved, removeWorktree, forgetWorktree, WorktreeError } from "./worktree.ts";
 import { ownerOf, mainOf, usedDirs, markFree, sweep, prune, costsByMain, type WtEntry } from "./wtstore.ts";
 import { handoffCommand } from "./handoff.ts";
-import { GitError, SAFE, hardened, pushedBranches, type Exec } from "./git.ts";
+import { GitError, SAFE, hardened, pushedBranches, gitInfo, type Exec } from "./git.ts";
+import { SummaryCache, type Ask as SumAsk, type SumMsg } from "./mcpsummary.ts";
+import { agentDiff } from "./mcpdiff.ts";
+import { usageResult, type CodexPart } from "./mcpusage.ts";
 import { inboxOrigin, instVersion, schluessel } from "./inbox.ts";
 import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
 import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, proxyPreview, previewBlocked, upstreamOf, type Preview } from "./preview.ts";
@@ -733,8 +737,19 @@ const queue = new PromptQueue(join(STATE_DIR, "queue.json"));
 const prc = new PrComments(join(STATE_DIR, "prcomments.json"), exec);
 // Dieselbe Nachricht an denselben Agent kurz hintereinander nur einmal (server/doppelt.ts)
 const doppelt = new Doppelsperre();
-// Agents, an die gerade eine Nachricht aus der Warteschlange geht (Statuswechsel und Wiederholung teilen sich das)
+// Agents, an die gerade eine Nachricht aus der Warteschlange geht (Statuswechsel und Wiederholung teilen sich das).
+// Auch dringendes Senden per MCP (urgent.ts) trägt den Agent hier ein, damit nach seinem Esc nichts aus der Warteschlange dazwischenkommt.
 const delivering = new Set<string>();
+// Warteschlange eines Agents anhalten; eine laufende Zustellung erst abwarten (höchstens etwa 10 s)
+async function holdQueue(id: string): Promise<() => void> {
+  for (let i = 0; delivering.has(id); i++) {
+    if (i >= 50) throw new ActionError(409, "Gerade geht eine eingereihte Nachricht an diesen Agent. Gleich noch einmal versuchen.");
+    await Bun.sleep(200);
+  }
+  delivering.add(id);
+  let done = false;
+  return () => { if (done) return; done = true; delivering.delete(id); scheduleState(); };
+}
 const activity = new Activity();
 let waechter!: Waechter;   // Hänger-Wächter und Budget, unten nach pushHub angelegt
 // Sprache für Push-Nachrichten und Mails: die zuletzt in der App gewählte
@@ -748,6 +763,9 @@ if (!SLEEP_HOURS.includes(settings.sleepHours)) settings.sleepHours = DEFAULT_SL
 let favorites: string[] = cleanFavorites(readJson("project-favorites.json", []));
 // Stummgeschaltete Agents (Schlüssel siehe agentlist.ts): melden per Push nur noch Freigaben
 let mutes: string[] = readJson("mutes.json", []);
+// Stummgeschaltete Projekte (Projektname): von ihren Agents kommt gar kein Push, auch keine Freigabe
+let projectMutes: string[] = readJson("mute-projects.json", []);
+const projectMuted = (a: { project: string }) => projectMutes.includes(a.project);
 // Gesendete "!"-Zeilen aus Codeblöcken: Sitzung|Zeile -> Zeitpunkt, damit jedes Gerät "Gesendet" anzeigt
 const RUNSENT_MAX = 500;
 let runSent: Record<string, number> = readJson("runsent.json", {});
@@ -882,7 +900,7 @@ async function stateJson() {
   const s = poller.snapshot;
   const agents = await Promise.all(s.agents.map(async (a: Agent) => {
     const i = await session(a);
-    const hidden = lookForQuestion(a, !!i?.openTool);
+    const hidden = lookForQuestion(a, !!(i?.openTool || i?.awaitsReply));
     if (hidden) maybeBlocked.add(a.id); else maybeBlocked.delete(a.id);
     const dialog = a.status === "blocked" || hidden ? await actions.dialog(a.id).catch(() => null) : null;
     // Codex mit offener, aber unbekannter Auswahl (Auffangnetz) wartet ebenso auf dich
@@ -894,7 +912,7 @@ async function stateJson() {
     const welcome = !i && a.kind === "claude" ? await welcomeOf(a.id) : null;
     const live = await liveCfg(a, i, welcome);
     const usage = tp ? await sessionUsage(tp, tp.replace(/\.jsonl$/, "") + "/subagents").catch(() => null) : null;
-    return { ...a, title: plainTitle(a.title), welcome, usage, muted: isListed(mutes, a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
+    return { ...a, title: plainTitle(a.title), welcome, usage, muted: isListed(mutes, a), projectMuted: projectMuted(a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
   }));
   // Schläfer im Worktree wie laufende Agents dem Hauptprojekt zuordnen; blockierte Worktrees zeigt die App mit Grund
   const sleepers = sleeping.map(x => { const e = groupOf(x.cwd, x.sessionId); return { ...x, ...(e ? { proj: e.main, project: basename(e.main), ...(e.branch ? { branch: e.branch } : {}) } : {}) }; });
@@ -902,7 +920,7 @@ async function stateJson() {
   // Lieblingsprojekte als volle Pfade wie projDir in der App, nur vorhandene Ordner
   const favs = favorites.map(n => join(PROJECTS_ROOT, n)).filter(d => { try { return statSync(d).isDirectory(); } catch { return false; } });
   const archivedDirs = archived.map(n => join(PROJECTS_ROOT, n)).filter(d => { try { return statSync(d).isDirectory(); } catch { return false; } });
-  return { ...s, agents, sleeping: sleepers, worktrees, favorites: favs, archived: archivedDirs, projectsRoot: PROJECTS_ROOT, browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: claudeUsage(), usageCodex: codexUsageNow(),
+  return { ...s, agents, sleeping: sleepers, worktrees, favorites: favs, archived: archivedDirs, mutedProjects: projectMutes, projectsRoot: PROJECTS_ROOT, browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: claudeUsage(), usageCodex: codexUsageNow(),
     staleAccounts: staleNow().map(a => ({ id: a.id, kind: a.kind, project: a.project, title: plainTitle(a.title) || a.project, status: a.status, pending: accountRestarts.has(a.id) || accountRunning.has(a.id) })) };
 }
 
@@ -919,6 +937,10 @@ poller.addEventListener("snapshot", scheduleState);
 const dialogWatch = new DialogWatch();
 // Agents, bei denen herdr nicht "wartet" meldet, aber ein Werkzeug offen ist (siehe stateJson)
 const maybeBlocked = new Set<string>();
+// Davon die mit sichtbarer Frage: sie warten auf dich, obwohl herdr es nicht meldet (push.ts). Die Mitteilung setzt pushHidden (unten)
+const hiddenQs = new HiddenQuestions(Date.now() + 30_000);
+const effStatus = (a: Agent): Status => (maybeBlocked.has(a.id) ? hiddenQs.status(a) : a.status);
+let pushHidden: (a: Agent) => void = () => {};
 let dialogBusy = false;
 const trusted = new Set<string>();
 const unknownScreens = new UnknownScreens(join(STATE_DIR, "unknown-screens"), u => {
@@ -959,6 +981,7 @@ setInterval(async () => {
   try {
     const blocked = poller.snapshot.agents.filter(a => a.status === "blocked" || maybeBlocked.has(a.id));
     dialogWatch.keepOnly(blocked.map(a => a.id));
+    hiddenQs.keepOnly(blocked.map(a => a.id));
     let changed = false;
     for (const a of blocked) {
       const d = await actions.dialog(a.id).catch(() => null);
@@ -967,6 +990,8 @@ setInterval(async () => {
         trusted.add(a.id + d.hash);
         if (await actions.autoTrust(a.id).catch(() => false)) { console.log("Ordner-Vertrauen bestätigt:", a.id, d.detail); changed = true; continue; }
       }
+      // Frage, die herdr nicht als "wartet" meldet (Claude Code 2.1.346, Codex nach dem Plan): beim Erscheinen wie eine Freigabe melden
+      if (hiddenQs.update(a.id, a.status === "blocked", d?.hash ?? null)) pushHidden(a);
       // Codex wartet auf etwas Unbekanntes (keine Erkennung): Tasten-Karte im Chat, einmal melden
       let key = d ? d.hash : null;
       if (!d && a.kind === "codex") {
@@ -1041,17 +1066,18 @@ function dropStale(a: { id: string; project: string; cwd: string; home?: string 
   }
 }
 
+// Nächste fällige Nachricht aus der Warteschlange zustellen, wenn der Agent fertig ist und nichts anderes gerade zustellt.
+// status: frisch bekannter Status, wenn der Snapshot noch hinterherhinkt (nach einem Abbruch per Esc)
+function deliverQueued(id: string, status?: Status) {
+  if (delivering.has(id)) return;
+  const a = agentOf(id); if (a) dropStale(a);
+  const next = a && queue.onStatus(id, status ?? a.status, Date.now(), homeOf(a));
+  if (!next) return;
+  delivering.add(id);
+  actions.sendPrompt(id, next.text).catch(() => queue.restore(id, next)).finally(() => { delivering.delete(id); scheduleState(); });
+}
 // Zustellung beim Statuswechsel gescheitert und der Agent bleibt fertig: alle 20 s erneut versuchen
-setInterval(() => {
-  for (const id of queue.due(poller.snapshot.agents)) {
-    if (delivering.has(id)) continue;
-    const a = agentOf(id); if (a) dropStale(a);
-    const next = a && queue.onStatus(id, a.status, Date.now(), homeOf(a));
-    if (!next) continue;
-    delivering.add(id);
-    actions.sendPrompt(id, next.text).catch(() => queue.restore(id, next)).finally(() => { delivering.delete(id); scheduleState(); });
-  }
-}, 20_000);
+setInterval(() => { for (const id of queue.due(poller.snapshot.agents)) deliverQueued(id); }, 20_000);
 
 // Fester Name nach /clear (siehe clearname.ts): nach der ersten Antwort einmal "/rename" ohne Namen, dann benennt
 // Claude die Sitzung neu. Erledigte Sitzungen merken, damit nicht jeder Statuswechsel den Verlauf liest.
@@ -1273,8 +1299,8 @@ const zm = new SecondOpinions({ exec, stateDir: STATE_DIR, lang: L, gh: () => !!
   modelOf: kind => { const cat = catalogOf(modelCatalogs(), kind); const r = cat ? pick(withGlobalModel(cat, areaDefault("job", { engine: cat.engine })), {}, false) : {}; return typeof r === "string" ? {} : r; },
   // Fertig und der Chat ist auf keinem Gerät offen: Push (nicht für stumme Agents, nicht in der Ruhezeit)
   onDone: j => {
-    const a = agentOf(j.pane); if (!a || zm.watched(j.pane) || isListed(mutes, a)) return;
-    const h = new Date().getHours(); if (settings.quiet && (h >= 22 || h < 7)) return;
+    const a = agentOf(j.pane); if (!a || zm.watched(j.pane) || isListed(mutes, a) || projectMuted(a)) return;
+    if (inQuiet(settings, new Date())) return;
     const body = j.state === "error" ? tr("Fehlgeschlagen", L()) + ": " + tr(j.error || "", L()) : tr(j.items.length === 1 ? "{n} Hinweis von {agent}" : "{n} Hinweise von {agent}", L()).replace("{n}", String(j.items.length)).replace("{agent}", reviewerName(j.reviewer));
     pushHub.notifyAll({ title: tr("Zweitmeinung fertig", L()) + ": " + a.project, body: body.slice(0, 180), pane: a.id }).catch(e => console.error("Push:", e));
   } });
@@ -1310,7 +1336,7 @@ const previewApi = previewRoutes({ previewOrigin: PREVIEW_ORIGIN, origin: ORIGIN
 async function talkAllAgents(): Promise<OvAgent[]> {
   const live = await Promise.all(poller.snapshot.agents.map(async (a): Promise<OvAgent> => {
     const i = await session(a);
-    const hidden = a.status !== "blocked" && lookForQuestion(a, !!i?.openTool);
+    const hidden = a.status !== "blocked" && lookForQuestion(a, !!(i?.openTool || i?.awaitsReply));
     const dialog = a.status === "blocked" || hidden ? await actions.dialog(a.id).catch(() => null) : null;
     const status = dialog ? "blocked" : a.status;
     return { id: a.id, kind: a.kind, project: a.project, title: plainTitle(a.title) || a.project, status, since: a.since, lastActive: i?.last || mtimeOf(a) || 0, queued: queue.list(a.id).length,
@@ -1363,7 +1389,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     let screen: string | null = null;
     if (!i) screen = (await call("pane.read", { pane_id: a.id, source: "recent", lines: 80 }).catch(() => null))?.read?.text ?? null;
     if (screen && a.kind === "codex" && codexFreshScreen(screen)) screen = null;
-    const hidden = lookForQuestion(a, !!i?.openTool);
+    const hidden = lookForQuestion(a, !!(i?.openTool || i?.awaitsReply));
     if (hidden) maybeBlocked.add(a.id); else maybeBlocked.delete(a.id);
     const dialog = a.status === "blocked" || hidden ? await actions.dialog(a.id).catch(() => null) : null;
     if (hidden && dialog) a = { ...a, status: "blocked" };
@@ -1508,6 +1534,18 @@ async function route(req: Request, url: URL): Promise<Response> {
   if (req.method === "DELETE" && (r = m(/^\/api\/agents\/([^/]+)\/queue\/([\w-]+)$/))) {
     if (!queue.drop(r[1], r[2])) return fail(404, "Eintrag ist schon weg");
     scheduleState(); return json({ ok: true });
+  }
+  // Stopp-Knopf: laufenden Schritt unterbrechen (actions.interrupt, dieselbe Logik wie send_message mit force/cancel per MCP).
+  // Die Warteschlange ruht so lange, sonst tippte sie ihre nächste Nachricht, während die App Claudes Eingabefeld leert;
+  // danach geht sie weiter wie bisher.
+  if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/interrupt$/))) {
+    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
+    const release = await holdQueue(a.id);
+    let res: Awaited<ReturnType<typeof actions.interrupt>>;
+    try { res = await actions.interrupt(a.id); } finally { release(); }
+    if (res.result === "interrupted") deliverQueued(a.id, "done");
+    broadcast({ type: "feed", pane: a.id }); scheduleState();
+    return json({ ok: true, ...res });
   }
   if (req.method === "POST" && (r = m(/^\/api\/panes\/([^/]+)\/keys$/))) { await actions.sendKeys(r[1], (await body()).keys || []); return json({ ok: true }); }
   if (req.method === "POST" && (r = m(/^\/api\/panes\/([^/]+)\/line$/))) { await actions.sendShellLine(r[1], String((await body()).text || "")); return json({ ok: true }); }
@@ -2428,6 +2466,15 @@ async function route(req: Request, url: URL): Promise<Response> {
     writeJson("mutes.json", mutes); scheduleState();
     return json({ muted: !!b.muted });
   }
+  // Projekt stummschalten: kein Push mehr von seinen Agents (auch keine Freigaben), Ton in der App ebenso
+  if (req.method === "PUT" && p === "/api/projects/mute") {
+    const b = await body();
+    const name = typeof b.project === "string" ? b.project.trim() : "";
+    if (!name || name.length > 200) return fail(400, "Projekt fehlt");
+    projectMutes = setListed(projectMutes, name, !!b.muted);
+    writeJson("mute-projects.json", projectMutes); scheduleState();
+    return json({ project: name, muted: !!b.muted, mutedProjects: projectMutes });
+  }
   // Fertige Agents als gesehen markieren (Chat geöffnet oder "Als gesehen markieren"), gilt für alle Geräte
   if (req.method === "POST" && p === "/api/seen") {
     const b = await body();
@@ -2464,7 +2511,9 @@ async function route(req: Request, url: URL): Promise<Response> {
       }
       modelDefaults = next;
     }
-    settings = { notify: { blocked: !!b.notify?.blocked, done: !!b.notify?.done, working: !!b.notify?.working, detail: typeof b.notify?.detail === "boolean" ? b.notify.detail : settings.notify.detail === true }, quiet: !!b.quiet, sleepHours, lang, name: cleanName(b.name, settings.name || "herdr"), autoTrust: typeof b.autoTrust === "boolean" ? b.autoTrust : !!settings.autoTrust, modelDefaults,
+    const hour = (v: unknown, old: number | undefined) => (v != null && Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 23 ? Number(v) : old);
+    settings = { notify: { blocked: !!b.notify?.blocked, done: !!b.notify?.done, working: !!b.notify?.working, detail: typeof b.notify?.detail === "boolean" ? b.notify.detail : settings.notify.detail === true, ask: typeof b.notify?.ask === "boolean" ? b.notify.ask : settings.notify.ask !== false, buttons: typeof b.notify?.buttons === "boolean" ? b.notify.buttons : settings.notify.buttons !== false },
+      quiet: !!b.quiet, quietFrom: hour(b.quietFrom, settings.quietFrom), quietTo: hour(b.quietTo, settings.quietTo), quietAll: typeof b.quietAll === "boolean" ? b.quietAll : settings.quietAll === true, sleepHours, lang, name: cleanName(b.name, settings.name || "herdr"), autoTrust: typeof b.autoTrust === "boolean" ? b.autoTrust : !!settings.autoTrust, modelDefaults,
       hangMin: b.hangMin != null && HANG_MINUTES.includes(Number(b.hangMin)) ? Number(b.hangMin) : hangMinOf(settings), brief: typeof b.brief === "boolean" ? b.brief : settings.brief === true };
     setAppLang(lang);
     writeJson("settings.json", settings);
@@ -2517,6 +2566,8 @@ export const server = Bun.serve({
       if (origin && !MCP_ORIGINS.has(origin)) return fail(403, "Anfrage abgelehnt");
       if (req.method === "POST" && !/^application\/json\b/i.test(req.headers.get("content-type") || "")) return fail(415, "JSON erwartet");
       if (!(await verifyMcp(req))) return fail(401, "Nicht angemeldet");
+      // wait_for_agent hält die Anfrage bis zu 5 Minuten offen (mit Lebenszeichen), also ohne Leerlauf-Grenze
+      srv.timeout(req, 0);
       return mcpHttp(mcpDeps, req, appName());
     }
     // Schnittstelle für die Agents (MCP-Server herdr): eigener Token statt Browser-Anmeldung, nur von diesem Rechner
@@ -2696,9 +2747,24 @@ const mcpSearch = makeSearcher({
   running: () => poller.snapshot.agents.map(a => ({ id: a.id, session: a.sessionId || undefined })),
   claudeDir: PROJECTS_DIR, codexDir: codexHome(), agyDir: agyDir(), opencodeDb: opencodeDb(),
 });
+// agent_summary: Haiku über den eingerichteten Anbieter oder "claude -p"; ohne Hintergrund-KI nur ein Auszug (mcpsummary.ts)
+const mcpSummaries = new SummaryCache();
+const mcpSummaryAsk = (): SumAsk | null => {
+  const ask = aiAsk();
+  if (ask) return (system, user) => ask({ system, user, claudeModel: "haiku", timeoutMs: 45_000 });
+  if (!aiProvider()) return null;
+  return async (_system, user) => {
+    const r = await exec(["claude", "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--", user], { cwd: "/tmp", timeoutMs: 45_000 });
+    if (r.code !== 0) throw new Error("claude -p: " + (r.err || r.out).trim().slice(0, 200));
+    return r.out;
+  };
+};
+// Vorspann im Aktivitätsprotokoll je Schreibaktion per MCP
+const MCP_LOG: Record<string, string> = { send: "Nachricht: ", force: "Unterbrochen, dann Nachricht: ", cancel: "Abgebrochen: ", start: "Agent gestartet: ", project: "Projekt angelegt: ", archive: "Archiv: " };
+const mcpAgent = (id: string) => { const a = agentOf(id); if (!a) throw new ActionError(404, "Agent not found"); return a; };
 const mcpDeps: McpDeps = {
   mode: mcpMode,
-  agents: () => poller.snapshot.agents.map(a => ({ id: a.id, project: a.project, kind: a.kind || "claude", status: mcpWaiting(a) ? "blocked" : a.status, title: plainTitle(a.title), waiting: mcpWaiting(a), session: a.sessionId || undefined })),
+  agents: () => poller.snapshot.agents.map(a => ({ id: a.id, project: a.project, kind: a.kind || "claude", status: mcpWaiting(a) ? "blocked" : a.status, title: plainTitle(a.title), waiting: mcpWaiting(a), session: a.sessionId || undefined, queued: queue.list(a.id).length })),
   async chat(id, limit) {
     const a = agentOf(id); if (!a) return [];
     const i = await session(a);
@@ -2724,13 +2790,29 @@ const mcpDeps: McpDeps = {
     await actions.sendPrompt(a.id, text);
     return "sent";
   },
+  async urgent(id, o) {
+    mcpAgent(id);
+    mcpWrite();
+    const r = await sendUrgent({
+      interrupt: pane => actions.interrupt(pane),
+      send: (pane, text) => actions.sendPrompt(pane, text),
+      settle: async pane => { for (let i = 0; i < 10 && await actions.liveStatus(pane) !== "working"; i++) await Bun.sleep(300); },
+      queue, hold: holdQueue,
+      firstTime: (pane, text) => doppelt.erstmals(pane, text),
+      forget: (pane, text) => doppelt.vergessen(pane, text),
+      // Der Statuswechsel nach dem Esc fiel in die angehaltene Zeit: die nächste Nachricht jetzt zustellen
+      deliverNext: pane => deliverQueued(pane, "done"),
+    }, id, o);
+    broadcast({ type: "feed", pane: id }); scheduleState();
+    return r;
+  },
   async answer(id, option, hash) {
     mcpWrite();
     await actions.answer(id, hash, option);
     setTimeout(scheduleState, 500); setTimeout(scheduleState, 1500);
   },
   log(what, a, detail) {
-    broadcast({ type: "activity", entry: activity.add({ s: "mcp", pane: a.id, project: a.project, w: LABEL.mcp, d: (what === "send" ? "Nachricht: " : what === "start" ? "Agent gestartet: " : what === "project" ? "Projekt angelegt: " : what === "archive" ? "Archiv: " : "Antwort: ") + detail }) });
+    broadcast({ type: "activity", entry: activity.add({ s: "mcp", pane: a.id, project: a.project, w: LABEL.mcp, d: (MCP_LOG[what] ?? "Antwort: ") + detail }) });
   },
   // Alle Ordner im Projektordner: Hauptprojekte (auch archivierte) und ihre Worktrees; mcp.ts blendet aus und gruppiert.
   // Agents zählen in ihrem eigenen Ordner, die in Worktrees der App und zugeordnete Chats aus __TEMP__ beim Hauptprojekt.
@@ -2756,8 +2838,50 @@ const mcpDeps: McpDeps = {
     setArchived(name, on);
   },
   kinds: () => FEATURES.kinds || ["claude"],
+  usage: () => (FEATURES.kinds || ["claude"]).map(kind => ({ kind, usage: usageFor(kind, USAGE_SRC) })),
   maxAgents: mcpMaxAgents,
   search: o => mcpSearch(o),
+  async summary(id) {
+    const a = mcpAgent(id);
+    const i = await session(a);
+    const msgs: SumMsg[] = [];
+    for (const x of i?.feed || []) {
+      if (x.t === "user" || x.t === "text") msgs.push({ role: x.t === "user" ? "user" : "assistant", text: String(x.v || ""), at: x.at ? new Date(x.at).toISOString() : undefined });
+    }
+    const g = await gitInfo(exec, await prDir(a), !!FEATURES.gh).catch(() => null);
+    const branch = g?.repo ? g.status.branch : null, pr = g?.repo && g.pr ? { number: g.pr.number, url: g.pr.url, state: g.pr.state } : null;
+    const s = await mcpSummaries.get({ session: a.sessionId || a.id, project: a.project, title: plainTitle(a.title), kind: a.kind || "claude", status: mcpWaiting(a) ? "blocked" : a.status, msgs, branch, pr, lang: L() === "en" ? "en" : "de" }, mcpSummaryAsk());
+    return { ...s, branch };
+  },
+  // Im Ordner, in dem der Agent arbeitet (sein Worktree), wie Git in der App
+  async diff(id) {
+    const a = mcpAgent(id);
+    try { return await agentDiff(exec, await prDir(a), !!FEATURES.gh); }
+    catch (e) { if (e instanceof GitError) throw new ActionError(e.status, e.message); throw e; }
+  },
+  async tokenUsage(sc) {
+    await costIndex.refresh();
+    const running = poller.snapshot.agents.map(a => ({ id: a.id, project: a.project, kind: a.kind || "claude", session: a.sessionId || undefined }));
+    // Worktrees zählen zum Hauptprojekt; je Arbeitsordner nur einmal nachsehen
+    const seen = new Map<string, string>();
+    const group = (cwd: string, project: string) => {
+      if (!cwd) return project;
+      let p = seen.get(cwd);
+      if (p === undefined) { try { p = projectOfDir(cwd); } catch { p = ""; } seen.set(cwd, p); }
+      return p || project;
+    };
+    const claude = sc.agent && (sc.agent.kind !== "claude" || !sc.agent.session)
+      ? costIndex.usage({ sessions: [] })
+      : costIndex.usage({ since: sc.since, until: sc.until, sessions: sc.agent ? [sc.agent.session!] : undefined, project: sc.project, group });
+    const codexAgents = running.filter(a => a.kind === "codex" && a.session && (sc.agent ? a.id === sc.agent.id : !sc.project || group(homeOf(agentOf(a.id)) || "", a.project).toLowerCase() === sc.project.toLowerCase()));
+    const codex: CodexPart[] = [];
+    for (const a of codexAgents) {
+      const path = codexPath(a.session!);
+      const t = path ? await codexTokens(path, sc.since, sc.until) : null;
+      if (t) codex.push({ agent: a, tokens: t });
+    }
+    return usageResult(sc, claude, codex, running);
+  },
   // Wie "Neuer Agent" in der App: Projektordner, Vorgaben für Modell und Effort, bei Claude der Modus der App (auto)
   options: () => modelCatalogs().filter(c => (FEATURES.kinds || ["claude"]).includes(c.engine)).map(c => {
     const d = agentPick(c.engine);
@@ -2905,24 +3029,46 @@ const pushAsk = async (prompt: string): Promise<string> => {
   const r = await exec(["claude", "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--", prompt], { cwd: "/tmp", timeoutMs: 25_000 });
   return r.code === 0 ? r.out : "";
 };
-hooks.onStatus.push((a, _from, to, s) => {
-  if (!shouldNotify(to, s, new Date(), isListed(mutes, a))) return;
-  const waiting = waitingCount(poller.snapshot.agents, a.id, to);
-  const pushPayload = (...x: Parameters<typeof basePayload>) => ({ ...basePayload(...x), waiting });
-  if (to === "done" && settings.notify.detail === true) {
-    // Fertig: letzte Antwort des Agents als Text, damit man ohne Öffnen sieht, was rausgekommen ist
-    // dazu ein KI-Einzeiler (was gemacht wurde, offene Frage); ohne KI oder bei Fehler der Antwortanfang
-    void session(a).then(async i => {
+// Entprellt (push.ts): erst wenn der Zustand ein paar Sekunden steht, und dieselbe Freigabe nicht zweimal kurz hintereinander
+const pushDebounce = new PushDebounce();
+const liveStatus = (id: string) => poller.snapshot.agents.find(x => x.id === id);
+// Status wie ihn die App zeigt: offene Frage ohne "wartet" von herdr zählt als wartend (effStatus)
+const shownAgents = () => poller.snapshot.agents.map(x => ({ ...x, status: effStatus(x) }));
+function schedulePush(a: Agent, to: Status) {
+  pushDebounce.cancel(a.id);
+  if (!shouldNotify(to, settings, new Date(), isListed(mutes, a), projectMuted(a))) return;
+  pushDebounce.schedule(a.id, to, async () => {
+    // Inzwischen wieder anders (auch: "fertig", aber mit offener Frage), stummgeschaltet oder Ruhezeit begonnen: nichts senden
+    const cur = liveStatus(a.id);
+    if (!cur || effStatus(cur) !== to || !shouldNotify(to, settings, new Date(), isListed(mutes, cur), projectMuted(cur))) return null;
+    const waiting = waitingCount(shownAgents(), a.id, to);
+    if (to === "blocked") {
+      // Frage samt Antwort-Knöpfen; ohne erkennbaren Dialog (z. B. unbekannte Codex-Ansicht) nur Projekt und Agent
+      const d = await actions.dialog(a.id).catch(() => null);
+      const key = d?.hash || "";
+      if (pushDebounce.recent(a.id, to, key)) return null;
+      await pushHub.notifyAll({ ...blockedPayload({ id: cur.id, project: cur.project, title: plainTitle(cur.title) }, d, L(), settings.notify.ask !== false, settings.notify.buttons !== false), waiting });
+      return key;
+    }
+    if (pushDebounce.recent(a.id, to, "")) return null;
+    if (to === "done" && settings.notify.detail === true) {
+      // Fertig: KI-Einzeiler (was gemacht wurde, offene Frage); ohne KI oder bei Fehler der Anfang der letzten Antwort
+      const i = await session(cur);
       const rev = [...(i?.feed || [])].reverse();
       const reply = (rev.find(f => f.t === "text") as { v: string } | undefined)?.v || "";
       const ask = (rev.find(f => f.t === "user") as { v: string } | undefined)?.v || "";
-      const summary = await oneLiner(pushAsk, a.project, ask, reply, L());
-      return pushHub.notifyAll(pushPayload(a, to, L(), true, reply, summary));
-    }).catch(e => console.error("Push:", e));
-    return;
-  }
-  pushHub.notifyAll(pushPayload(a, to, L())).catch(e => console.error("Push:", e));
-});
+      const summary = await oneLiner(pushAsk, cur.project, ask, reply, L());
+      await pushHub.notifyAll({ ...basePayload(cur, to, L(), true, reply, summary), waiting });
+      return "";
+    }
+    await pushHub.notifyAll({ ...basePayload(cur, to, L()), waiting });
+    return "";
+  });
+}
+hooks.onStatus.push((a, _from, to) => schedulePush(a, to));
+// Frage erschienen, herdr meldet aber nicht "wartet": ersetzt die geplante "fertig"-Mitteilung
+pushHidden = a => schedulePush(a, "blocked");
+poller.addEventListener("snapshot", () => pushDebounce.forget(new Set(poller.snapshot.agents.map(x => x.id))));
 // Agent-Schnittstelle und Push erst hier: sie brauchen pushHub
 agentRoute = agentApiRoutes({ poller, settings: () => settings, pushHub, activity, limit: agentNotifyLimit, backlog, backlogLimit, projectOf: projectOfDir });
 extraRoutes.push(backlogRoutes({ backlog }));
@@ -2939,7 +3085,7 @@ waechter = new Waechter({
   dialogOpen: async a => maybeBlocked.has(a.id) || !!(await actions.dialog(a.id).catch(() => null)),
   keys: (id, k) => actions.sendKeys(id, k), prompt: (id, t) => actions.sendPrompt(id, t),
   notify: p => pushHub.notifyAll(p).catch(e => console.error("Push:", e)),
-  settings: () => settings, muted: a => isListed(mutes, a), lang: L,
+  settings: () => settings, muted: a => isListed(mutes, a) || projectMuted(a), lang: L,
   changed: pane => { scheduleState(); if (pane) broadcast({ type: "feed", pane }); },
   log: (a, w) => broadcast({ type: "activity", entry: activity.add({ s: "end", pane: a.id, project: a.project, w, d: a.title }) }),
 });

@@ -1333,10 +1333,9 @@ test("Verlauf als Markdown: ohne Steuerzeichen, Geheimnisse maskiert, Hinweis be
   } finally { fake.quickFeed = null; fake.quickFeedExtra = {}; }
 });
 
-test("Stopp-Knopf: nur solange der Agent arbeitet, nach Rückfrage Esc an den Agent (opencode zweimal)", async () => {
-  const a2 = STATE.agents[1] as any;
+test("Stopp-Knopf: nur solange der Agent arbeitet, nach Rückfrage unterbricht der Server (gleiche Logik wie MCP force/cancel)", async () => {
   try {
-    let w = await boot(); let d = w.document;
+    const w = await boot(); const d = w.document;
     (d.querySelector('[data-agent="w1:p1"]') as any).click();
     await tick(100);
     expect(d.querySelector(".dhead [data-stop]")).toBeNull();
@@ -1349,66 +1348,43 @@ test("Stopp-Knopf: nur solange der Agent arbeitet, nach Rückfrage Esc an den Ag
     await tick(20);
     expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Den Agent unterbrechen?");
     expect(d.querySelector("#sheetHost .hint")!.textContent).toBe("Er hört mitten im Schritt auf.");
-    expect(calls.some(c => c.p.endsWith("/keys"))).toBe(false);
+    expect(calls.some(c => c.p.endsWith("/interrupt"))).toBe(false);
     ([...d.querySelectorAll("#sheetHost button")].find((b: any) => b.textContent === "Unterbrechen") as any).click();
     await tick(60);
-    expect(calls.filter(c => c.p === "/api/panes/w1:p2/keys").map(c => c.body)).toEqual([{ keys: ["esc"] }]);
+    // Esc drückt der Server (actions.interrupt), nicht mehr die Seite
+    expect(calls.filter(c => c.p === "/api/agents/w1:p2/interrupt").map(c => c.m)).toEqual(["POST"]);
+    expect(calls.some(c => c.p.endsWith("/keys"))).toBe(false);
     expect(d.getElementById("toast")!.textContent).toBe("Unterbrochen");
     // Agent hört auf: Knopf weg
     FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map(a => a.id === "w1:p2" ? { ...a, status: "done" } : a) } });
     await tick(30);
     expect(d.querySelector(".dhead [data-stop]")).toBeNull();
     await w.happyDOM.abort(); w.close();
-    // opencode braucht Esc zweimal
-    a2.kind = "opencode";
-    w = await boot(); d = w.document;
-    (d.querySelector('[data-agent="w1:p2"]') as any).click();
-    await tick(100);
-    calls.length = 0;
-    (d.querySelector(".dhead [data-stop]") as any).click();
-    await tick(20);
-    ([...d.querySelectorAll("#sheetHost button")].find((b: any) => b.textContent === "Unterbrechen") as any).click();
-    await tick(600);
-    expect(calls.filter(c => c.p === "/api/panes/w1:p2/keys").map(c => c.body)).toEqual([{ keys: ["esc"] }, { keys: ["esc"] }]);
-    await w.happyDOM.abort(); w.close();
-  } finally { delete a2.kind; }
+  } finally { delete fake.interrupt; }
 });
 
-test("Stopp-Knopf: prüft nach der Rückfrage den Status neu; opencode bekommt den zweiten Esc nur, solange er noch arbeitet", async () => {
-  const a2 = STATE.agents[1] as any;
+test("Stopp-Knopf: Server meldet idle (inzwischen fertig), geleertes Eingabefeld oder Fehler", async () => {
   const confirmStop = async (d: any) => {
     (d.querySelector(".dhead [data-stop]") as any).click();
     await tick(20);
     ([...d.querySelectorAll("#sheetHost button")].find((b: any) => b.textContent === "Unterbrechen") as any).click();
+    await tick(80);
   };
   try {
-    // Während die Rückfrage offen war, ist der Agent fertig geworden
-    let w = await boot(); let d = w.document;
+    const w = await boot(); const d = w.document;
     (d.querySelector('[data-agent="w1:p2"]') as any).click();
     await tick(100);
-    calls.length = 0;
-    (d.querySelector(".dhead [data-stop]") as any).click();
-    await tick(20);
-    a2.status = "done";
-    ([...d.querySelectorAll("#sheetHost button")].find((b: any) => b.textContent === "Unterbrechen") as any).click();
-    await tick(80);
-    expect(calls.some(c => c.p === "/api/state")).toBe(true);
-    expect(calls.filter(c => c.p.endsWith("/keys")).length).toBe(0);
-    expect(d.getElementById("toast")!.textContent).toBe("Der Agent arbeitet nicht mehr");
-    await w.happyDOM.abort(); w.close();
-    // opencode hört schon nach dem ersten Esc auf: kein zweiter
-    a2.status = "working"; a2.kind = "opencode";
-    w = await boot(); d = w.document;
-    (d.querySelector('[data-agent="w1:p2"]') as any).click();
-    await tick(100);
-    calls.length = 0;
+    fake.interrupt = { ok: true, result: "idle" };
     await confirmStop(d);
-    await tick(100);
-    a2.status = "done";
-    await tick(500);
-    expect(calls.filter(c => c.p === "/api/panes/w1:p2/keys").map(c => c.body)).toEqual([{ keys: ["esc"] }]);
+    expect(d.getElementById("toast")!.textContent).toBe("Der Agent arbeitet nicht mehr");
+    fake.interrupt = { ok: true, result: "interrupted", cleared: "Drucke die Rechnung" };
+    await confirmStop(d);
+    expect(d.getElementById("toast")!.textContent).toBe("Unterbrochen, Nachricht aus dem Eingabefeld entfernt");
+    fake.interrupt = { error: "Der Agent wartet auf eine Antwort auf eine Frage oder Freigabe und arbeitet gerade nicht." };
+    await confirmStop(d);
+    expect(d.getElementById("toast")!.textContent).toContain("wartet auf eine Antwort");
     await w.happyDOM.abort(); w.close();
-  } finally { delete a2.kind; a2.status = "working"; }
+  } finally { delete fake.interrupt; }
 });
 
 test("Später senden: langes Drücken am Senden-Knopf, nach dem Limit oder zur Uhrzeit, Warteschlange zeigt die Zeit", async () => {

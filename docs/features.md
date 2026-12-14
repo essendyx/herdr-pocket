@@ -63,8 +63,8 @@ herdr-pocket is a small [Bun](https://bun.sh) server that talks to the herdr soc
 
 ## Everything else
 - Claude subscription usage (5-hour and weekly limits) in the header, via a tiny status line script
-- Web push notifications when an agent waits for you or is done, with quiet hours; allow or deny a permission prompt right from the notification, mute single agents, optional detail (the command waiting for approval, the start of the last answer)
-- Chime when an agent is done, while the app is open: a short two-tone sound made by the browser (no sound file), on by default, switch and preview per device under *Settings > Notifications*. Silent for muted agents and during quiet hours; several agents finishing at once give one chime
+- Web push notifications when an agent waits for you or is done. A waiting agent sends project, agent title and the question; answer buttons (for example Yes and No) answer it right from the notification when the whole command is visible, otherwise a tap opens the agent. Done sends a one-line AI summary or the start of the last answer (optional). Short back-and-forth between states sends nothing (debounced), quiet hours with your own times (optionally silencing approvals too), mute single agents or whole projects
+- Chime when an agent is done, while the app is open: a short two-tone sound made by the browser (no sound file), on by default, switch and preview per device under *Settings > Notifications*. Silent for muted agents and projects and during quiet hours; several agents finishing at once give one chime
 - Alerts when the 5-hour or weekly limit of Claude or Codex passes 80 and 95 percent, and "send later": a message that waits until that agent's limit resets or until a set time
 - Prompt templates (snippets) stored on the server, one tap to insert
 - MCP server `herdr` for the agents themselves (Claude, Codex, Antigravity, opencode): `notify_user` sends you a push, `list_agents` shows what the other agents do, `add_backlog_item` puts a follow-up task into your backlog (at most 10 per minute, like `notify_user`); set up by the installer

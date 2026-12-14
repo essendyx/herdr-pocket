@@ -42,6 +42,8 @@ export function buildSnapshot(panes: any[], workspaces: any[], prev?: Snapshot, 
 
 // Selbst auf dem Bildschirm nach einer offenen Frage sehen, obwohl herdr nicht "wartet" meldet:
 // - hochgescrollte Frage: herdr meldet "fertig", im Verlauf ist das Werkzeug aber noch offen
+// - Claude Code ab 2.1.346: herdr meldet bei einer Frage (AskUserQuestion) "fertig", und im Verlauf fehlt Claudes Antwort
+//   samt Frage noch ganz (letzte Nachricht ist deine). openTool steht dann auch für "Antwort steht aus" (awaitsReply)
 // - Codex ohne Sitzung: beim Start fragt Codex, ob er dem herdr-Hook vertrauen soll ("Hooks need review").
 //   Erst dieser Hook meldet herdr Sitzung und Status, bis dahin steht der Agent auf "bereit".
 // - Codex nach dem Plan ("Implement this plan?") und Menüs wie /permissions: Codex ist fertig, die Auswahl wartet trotzdem

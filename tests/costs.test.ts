@@ -49,6 +49,30 @@ test("report: je Tag, Projekt, Sitzung (mit Subagents) und Modell, Vorzeitraum g
   expect(ix.report(7, NOW + 2 * 86400_000).prevTotal).toBeCloseTo(20, 5);
 });
 
+test("usage: Token und Kosten nach Zeitraum, Sitzung und Projekt, Projektname über group", async () => {
+  const ix = new CostIndex(root);
+  await ix.refresh();
+  const all = ix.usage();
+  expect(all.total).toEqual({ in: 8.75e6, out: 0, cr: 0, cw: 0, cost: expect.closeTo(33.25, 5) as any, msgs: 6 });
+  expect(all.byProject.map(p => p.project)).toEqual(["app", "web"]);
+  const week = ix.usage({ since: NOW - 7 * 864e5, until: NOW });
+  expect(week.total.in).toBe(3.75e6);
+  expect(week.first).toBe(Date.parse(at(2)));
+  expect(week.last).toBe(Date.parse(at(0)));
+  // Eine Sitzung samt Subagent
+  const s1 = ix.usage({ sessions: ["s1"], since: NOW - 7 * 864e5 });
+  expect(s1.total.msgs).toBe(3);
+  expect(s1.bySession).toHaveLength(1);
+  expect(s1.bySession[0].sub).toBeCloseTo(0.25, 5);
+  expect(s1.byModel.map(m => [m.model, m.in])).toEqual([["claude-opus-5-5", 3e6], ["claude-haiku-5-5", 0.5e6]]);
+  expect(ix.usage({ sessions: [] }).total.msgs).toBe(0);
+  // Projekt per Name, Groß/klein egal; group ordnet Arbeitsordner einem anderen Projekt zu (Worktree zum Hauptprojekt)
+  expect(ix.usage({ project: "WEB" }).total.in).toBe(0.25e6);
+  const grouped = ix.usage({ group: cwd => cwd.startsWith("/h/src/web") ? "app" : "" });
+  expect(grouped.byProject.map(p => [p.project, p.msgs])).toEqual([["app", 6]]);
+  expect(ix.usage({ project: "app", group: cwd => cwd.startsWith("/h/src/web") ? "app" : "" }).total.msgs).toBe(6);
+});
+
 test("refresh liest nur Neues; angefangene letzte Zeile zählt erst, wenn sie fertig ist", async () => {
   const ix = new CostIndex(root, 0);
   await ix.refresh();

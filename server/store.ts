@@ -26,7 +26,9 @@ export function writeJson(name: string, value: unknown, dir = STATE_DIR) {
 // sleepHours: untätige Agents nach so vielen Stunden schlafen legen (0 = aus), siehe sleep.ts
 // lang: Sprache der Push-Nachrichten und Mails (die Oberfläche merkt sich die Sprache je Gerät)
 // name: Name der App (oben links, Titel des Tabs, Push), für alle Geräte gleich
-export type Settings = { notify: { blocked: boolean; done: boolean; working: boolean; detail?: boolean }; quiet: boolean; sleepHours: number; lang: "en" | "de"; name: string; autoTrust?: boolean; modelDefaults?: ModelDefaults; hangMin?: number; brief?: boolean };
+// notify.ask: Freigaben mit Agent-Titel und Frage, notify.buttons: dazu Antwort-Knöpfe (beide: fehlt = an). quietFrom/quietTo: Ruhezeit in vollen Stunden
+// (fehlt = 22 bis 7), quietAll: in der Ruhezeit auch keine Freigaben
+export type Settings = { notify: { blocked: boolean; done: boolean; working: boolean; detail?: boolean; ask?: boolean; buttons?: boolean }; quiet: boolean; quietFrom?: number; quietTo?: number; quietAll?: boolean; sleepHours: number; lang: "en" | "de"; name: string; autoTrust?: boolean; modelDefaults?: ModelDefaults; hangMin?: number; brief?: boolean };
 // brief: Zusammenfassung oben in der Liste zeigen; fehlt das Feld, ist sie aus
 // autoTrust: Frage "Diesem Ordner vertrauen?" von Claude Code selbst beantworten. Aus: die Frage schützt vor Hooks und
 // MCP-Servern aus fremden Repos, deshalb erscheint sie standardmäßig als Karte in der App.

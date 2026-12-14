@@ -4,7 +4,7 @@ import { readdirSync, statSync } from "fs";
 import { basename, join } from "path";
 import { messageCost, priceOf } from "./cost.ts";
 
-type Entry = { at: number; cost: number; model: string; project: string; cwd: string; session: string; sub: boolean };
+type Entry = { at: number; cost: number; model: string; project: string; cwd: string; session: string; sub: boolean; in: number; out: number; cr: number; cw: number };
 type FileState = { offset: number; rest: string; session: string; sub: boolean; dir: string };
 
 export const dayKey = (ts: number) => new Date(ts).toLocaleDateString("sv-SE");   // YYYY-MM-DD in lokaler Zeit
@@ -19,6 +19,22 @@ export type CostReport = {
   bySession: { sessionId: string; project: string; cwd: string; cost: number; last: number; sub: number }[];
   byModel: { model: string; cost: number; msgs: number }[];
 };
+
+export type Tokens = { in: number; out: number; cr: number; cw: number; cost: number; msgs: number };
+export type UsageFilter = {
+  since?: number; until?: number;
+  sessions?: string[];                                     // nur diese Sitzungen (samt Subagents)
+  project?: string;                                        // nur dieses Projekt, nach group
+  group?: (cwd: string, project: string) => string;        // Projektname je Arbeitsordner (Worktrees zum Hauptprojekt)
+};
+export type UsageReport = {
+  total: Tokens; first: number; last: number;
+  byModel: (Tokens & { model: string })[];
+  byProject: (Tokens & { project: string })[];
+  bySession: (Tokens & { session: string; project: string; last: number; sub: number })[];
+};
+const noTokens = (): Tokens => ({ in: 0, out: 0, cr: 0, cw: 0, cost: 0, msgs: 0 });
+const addTokens = (a: Tokens, e: Entry) => { a.in += e.in; a.out += e.out; a.cr += e.cr; a.cw += e.cw; a.cost += e.cost; a.msgs++; };
 
 export class CostIndex {
   private files = new Map<string, FileState>();
@@ -67,7 +83,9 @@ export class CostIndex {
       const at = Date.parse(o.timestamp) || 0;
       // Worktrees der Subagents (<projekt>/.claude/worktrees/agent-…) zählen zum Projekt
       const cwd = String(o.cwd || "").replace(/\/\.claude\/worktrees\/[^/]+.*$/, "");
-      this.entries.set(m.id, { at, cost: messageCost(m.model, m.usage) || 0, model: String(m.model), cwd, project: basename(cwd) || st.dir, session: st.session, sub: st.sub });
+      const u = m.usage, t = (x: any) => (typeof x === "number" && isFinite(x) ? x : 0);
+      this.entries.set(m.id, { at, cost: messageCost(m.model, u) || 0, model: String(m.model), cwd, project: basename(cwd) || st.dir, session: st.session, sub: st.sub,
+        in: t(u.input_tokens), out: t(u.output_tokens), cr: t(u.cache_read_input_tokens), cw: t(u.cache_creation_input_tokens) });
     }
   }
 
@@ -83,6 +101,32 @@ export class CostIndex {
       this.at = Date.now();
     })().finally(() => { this.busy = null; });
     return this.busy;
+  }
+
+  // Token und Kosten nach Zeitraum, Sitzungen oder Projekt; für das MCP-Werkzeug usage
+  usage(f: UsageFilter = {}): UsageReport {
+    const sessions = f.sessions ? new Set(f.sessions) : null;
+    const group = f.group || ((_: string, p: string) => p);
+    const want = f.project?.toLowerCase();
+    const total = noTokens(), model = new Map<string, Tokens & { model: string }>(), proj = new Map<string, Tokens & { project: string }>();
+    const sess = new Map<string, Tokens & { session: string; project: string; last: number; sub: number }>();
+    let first = 0, last = 0;
+    for (const e of this.entries.values()) {
+      if (f.since !== undefined && e.at < f.since) continue;
+      if (f.until !== undefined && e.at > f.until) continue;
+      if (sessions && !sessions.has(e.session)) continue;
+      const p = group(e.cwd, e.project) || e.project;
+      if (want && p.toLowerCase() !== want) continue;
+      addTokens(total, e);
+      if (e.at) { first = first ? Math.min(first, e.at) : e.at; last = Math.max(last, e.at); }
+      const mk = e.model.replace(/-\d{8}$/, "");
+      const m = model.get(mk) || { model: mk, ...noTokens() }; addTokens(m, e); model.set(mk, m);
+      const q = proj.get(p) || { project: p, ...noTokens() }; addTokens(q, e); proj.set(p, q);
+      const s = sess.get(e.session) || { session: e.session, project: p, last: 0, sub: 0, ...noTokens() };
+      addTokens(s, e); s.last = Math.max(s.last, e.at); if (e.sub) s.sub += e.cost; sess.set(e.session, s);
+    }
+    const byCost = <T extends { cost: number }>(a: T, b: T) => b.cost - a.cost;
+    return { total, first, last, byModel: [...model.values()].sort(byCost), byProject: [...proj.values()].sort(byCost), bySession: [...sess.values()].sort(byCost) };
   }
 
   report(days: number, now = Date.now()): CostReport {

@@ -1,6 +1,6 @@
 // Fernsteuerung per MCP (server/mcp.ts): Werkzeuge je Stufe, Agent-Suche, Schutz beim Beantworten, HTTP-Teil
 import { test, expect } from "bun:test";
-import { handleMcp, mcpHttp, findAgent, toolsFor, type McpDeps, type McpMode, type McpAgent, type McpDialog, type McpProject } from "../server/mcp.ts";
+import { handleMcp, mcpHttp, findAgent, toolsFor, WAIT_MAX_JSON, type McpDeps, type McpMode, type McpAgent, type McpDialog, type McpProject } from "../server/mcp.ts";
 import { mcpAudience, ConfigError } from "../server/config.ts";
 import { mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -13,6 +13,13 @@ const OPTIONS = [
   { kind: "codex", name: "Codex", model: "gpt-6.2-sol", mode: null, title: true, modes: [], models: [{ id: "gpt-6.2-sol", name: "GPT-6.2-Sol", efforts: ["low", "medium", "high"], effort: "medium" }] },
   { kind: "agy", name: "Antigravity", model: "gemini-4", mode: null, title: false, modes: [], models: [{ id: "gemini-4", name: "Gemini 4", efforts: ["low", "high"], effort: "high" }] },
 ];
+const DIFF = {
+  repo: true as const, root: "/h/src/shop", branch: "feat/checkout", upstream: "origin/feat/checkout", ahead: 1, behind: 0,
+  changes: [{ path: "src/a.ts", status: "geändert", added: 3, removed: 1 }, { path: "notiz.md", status: "unverfolgt" }, { path: ".env", status: "geändert", added: 1, removed: 0, hidden: true }],
+  base: "origin/main", commits: ["abc123 Checkout"], branchFiles: [{ path: "src/b.ts", added: 10, removed: 2 }],
+  patch: "### src/a.ts\n@@ -1 +1 @@\n-x\n+y", patchOf: "changes" as const, truncated: false, omitted: [],
+  pr: { number: 7, title: "Checkout", url: "https://github.com/a/b/pull/7", state: "OPEN", draft: false, checks: [{ name: "test", state: "ok" as const }, { name: "lint", state: "fail" as const }] },
+};
 function fakeDeps(mode: McpMode = "full", extra: McpProject[] = []) {
   const agents: McpAgent[] = [
     { id: "w1:p1", project: "shop", kind: "claude", status: "blocked", title: "Checkout", waiting: true },
@@ -28,6 +35,12 @@ function fakeDeps(mode: McpMode = "full", extra: McpProject[] = []) {
     chat: async (id, limit) => [{ role: "user" as const, text: "Hallo " + id }, { role: "assistant" as const, text: "x".repeat(3000) }].slice(-limit),
     dialog: async id => dialogs[id] || null,
     send: async (id, text) => { calls.push(["send", id, text]); return id === "w1:p2" ? "queued" : "sent"; },
+    urgent: async (id, o) => {
+      calls.push(["urgent", id, o]);
+      if (id === "w2:p1") return { result: o.text ? "sent" : "nothing_to_cancel", interrupted: false, dropped: [], queued: 0 };
+      return { result: o.text ? "interrupted_and_sent" : "cancelled", interrupted: true, queued: o.dropQueued ? 0 : 2,
+        dropped: o.dropQueued ? [{ text: "Danach drucken" }, { text: "Später", at: Date.UTC(2026, 11, 14, 18) }] : [] };
+    },
     answer: async (id, option, hash) => { calls.push(["answer", id, option, hash]); },
     log: (what, a, detail) => calls.push(["log", what, a.id, detail]),
     projects: () => [{ name: "api", path: "~/src/api", agents: 2, git: true }, { name: "blog", path: "~/src/blog", agents: 1 }, { name: "leer", path: "~/src/leer", agents: 0 }, { name: "shop", path: "~/src/shop", agents: 1, git: true }, ...extra],
@@ -38,6 +51,10 @@ function fakeDeps(mode: McpMode = "full", extra: McpProject[] = []) {
     start: async o => { calls.push(["start", o]); return { id: "w9:p1", model: o.model || "opus", effort: o.effort || "high", mode: o.mode || "auto" }; },
     createProject: async o => { calls.push(["project", o]); return { name: o.name, path: "~/src/" + o.name, agents: 0, git: o.git || !!o.clone }; },
     search: async o => { calls.push(["search", o]); return { hits: [], notes: [] }; },
+    usage: () => [],
+    summary: async id => { calls.push(["summary", id]); return id === "w2:p2" ? { lines: [], source: "extract", cached: false } : { lines: ["Aufgabe: Checkout bauen.", "Erledigt, Tests grün.", "PR: https://github.com/a/b/pull/7"], source: "ai", cached: false, pr_url: "https://github.com/a/b/pull/7", branch: "feat/checkout" }; },
+    diff: async id => { calls.push(["diff", id]); return id === "w1:p2" ? { repo: false } : DIFF; },
+    tokenUsage: async sc => { calls.push(["usage", sc]); return { scope: sc }; },
   };
   return { d, calls, dialogs };
 }
@@ -58,8 +75,10 @@ test("initialize, Benachrichtigung, unbekannte Methode", async () => {
 
 test("Werkzeuge je Stufe: aus keine, lesen ohne Schreibwerkzeuge, voll alle", async () => {
   expect(toolsFor("off")).toEqual([]);
-  expect(toolsFor("read").map(t => t.name)).toEqual(["list_agents", "read_chat", "list_projects", "agent_options", "search", "pending_questions"]);
-  expect(toolsFor("full").map(t => t.name)).toEqual(["list_agents", "read_chat", "list_projects", "agent_options", "search", "pending_questions", "send_message", "answer_question", "start_agent", "create_project", "archive_project", "unarchive_project"]);
+  const READ = ["list_agents", "read_chat", "list_projects", "agent_summary", "agent_diff", "usage", "agent_options", "search", "wait_for_agent", "get_usage", "pending_questions"];
+  expect(toolsFor("read").map(t => t.name)).toEqual(READ);
+  expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "create_project", "archive_project", "unarchive_project"]);
+  for (const t of toolsFor("read")) expect(t.annotations).toEqual({ readOnlyHint: true });
   const { d, calls } = fakeDeps("read");
   const l = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/list" });
   expect(l.result.tools.map((t: any) => t.name)).not.toContain("send_message");
@@ -101,6 +120,74 @@ test("send_message: gesendet oder in der Warteschlange, protokolliert", async ()
   expect(calls).toEqual([["send", "w1:p1", "Bitte testen"], ["log", "send", "w1:p1", "Bitte testen"], ["send", "w1:p2", "Und dann"], ["log", "send", "w1:p2", "Und dann"]]);
   expect((await call(d, "send_message", { agent: "shop", text: "  " })).result.isError).toBe(true);
   expect((await call(d, "send_message", { agent: "shop", text: "x".repeat(8001) })).result.isError).toBe(true);
+});
+
+test("send_message ohne mode: Verhalten wie bisher, mode queue gleichwertig; drop_queued nur mit force/cancel", async () => {
+  const { d, calls } = fakeDeps();
+  expect(text(await call(d, "send_message", { agent: "w1:p2", text: "Und dann", mode: "queue" }))).toBe("blog is busy, the message is queued and will be sent when it is free.");
+  expect(calls.filter(c => c[0] === "urgent")).toEqual([]);
+  const bad = await call(d, "send_message", { agent: "blog", text: "x", drop_queued: true });
+  expect(bad.result.isError).toBe(true);
+  expect(text(bad)).toContain("force or cancel");
+  expect(text(await call(d, "send_message", { agent: "blog", text: "x", mode: "sofort" }))).toContain("Unknown mode");
+  expect(text(await call(d, "send_message", { agent: "blog", text: "x", mode: "force", drop_queued: "ja" }))).toContain("true or false");
+  expect(text(await call(d, "send_message", { agent: "blog", mode: "force" }))).toBe("text is missing");
+  expect(text(await call(d, "send_message", { agent: "blog" }))).toBe("text is missing");
+  expect(calls.filter(c => c[0] === "urgent" || c[0] === "send")).toEqual([["send", "w1:p2", "Und dann"]]);
+});
+
+test("send_message force: unterbricht und sendet, Eingereihtes bleibt in der Vorgabe; Ergebnis als JSON", async () => {
+  const { d, calls } = fakeDeps();
+  // Uhr weit vor denen der wait_for_agent-Tests: der gemerkte Sendezeitpunkt reicht nicht hinein
+  d.now = () => 0;
+  const r = JSON.parse(text(await call(d, "send_message", { agent: "blog", text: " STOPP, nicht drucken ", mode: "force" })));
+  expect(r).toMatchObject({ agent: "w1:p2", project: "blog", kind: "codex", mode: "force", result: "interrupted_and_sent", interrupted: true, dropped_queued: 0, queued_remaining: 2 });
+  expect(r.note).toContain("interrupted");
+  expect(r.note).toContain("2 queued messages kept; they follow");
+  expect(calls).toContainEqual(["urgent", "w1:p2", { mode: "force", text: "STOPP, nicht drucken", dropQueued: false }]);
+  expect(calls).toContainEqual(["log", "force", "w1:p2", "STOPP, nicht drucken"]);
+  // Agent arbeitet nicht: einfach gesendet
+  const idle = JSON.parse(text(await call(d, "send_message", { agent: "w2:p1", text: "Korrektur", mode: "force" })));
+  expect(idle).toMatchObject({ result: "sent", interrupted: false });
+  expect(idle.note).toContain("nothing was interrupted");
+});
+
+test("send_message cancel: ohne Text, verwirft Eingereihtes in der Vorgabe und nennt die Texte; drop_queued false behält sie", async () => {
+  const { d, calls } = fakeDeps();
+  const r = JSON.parse(text(await call(d, "send_message", { agent: "blog", mode: "cancel" })));
+  expect(r).toMatchObject({ result: "cancelled", interrupted: true, dropped_queued: 2, queued_remaining: 0 });
+  expect(r.dropped_messages).toEqual([{ text: "Danach drucken" }, { text: "Später", scheduled_for: "2026-12-14T18:00:00.000Z" }]);
+  expect(r.note).toContain("2 queued messages were dropped");
+  expect(calls).toContainEqual(["urgent", "w1:p2", { mode: "cancel", text: undefined, dropQueued: true }]);
+  expect(calls).toContainEqual(["log", "cancel", "w1:p2", "(ohne Nachricht)"]);
+  const keep = JSON.parse(text(await call(d, "send_message", { agent: "blog", mode: "cancel", drop_queued: false })));
+  expect(keep).toMatchObject({ result: "cancelled", dropped_queued: 0, queued_remaining: 2 });
+  expect(keep.note).toContain("the next one is delivered now");
+  expect(JSON.parse(text(await call(d, "send_message", { agent: "w2:p1", mode: "cancel" }))).result).toBe("nothing_to_cancel");
+});
+
+test("send_message force/cancel: Agent wartet auf eine Antwort oder existiert nicht: Fehler, nichts unterbrochen", async () => {
+  const { d, calls } = fakeDeps();
+  const w = await call(d, "send_message", { agent: "shop", text: "Halt", mode: "force" });
+  expect(w.result.isError).toBe(true);
+  expect(text(w)).toContain("pending_questions");
+  expect((await call(d, "send_message", { agent: "nix", mode: "cancel" })).result.isError).toBe(true);
+  expect(calls).toEqual([]);
+  // Fehler aus der App (z. B. hört nicht auf) kommen als Text zurück
+  d.urgent = async () => { throw Object.assign(new Error("Esc ist angekommen, aber der Agent arbeitet nach 10 Sekunden noch."), { status: 504 }); };
+  const e = await call(d, "send_message", { agent: "blog", mode: "cancel" });
+  expect(e.result.isError).toBe(true);
+  expect(text(e)).toContain("arbeitet nach 10 Sekunden noch");
+});
+
+test("send_message: Beschreibung erklärt force/cancel und die nötige Zustimmung", () => {
+  const t = toolsFor("full").find(x => x.name === "send_message")! as any;
+  expect(t.inputSchema.required).toEqual(["agent"]);
+  expect(t.inputSchema.properties.mode.enum).toEqual(["queue", "force", "cancel"]);
+  expect(t.inputSchema.properties.drop_queued.type).toBe("boolean");
+  expect(t.description).toContain("emergency stop");
+  expect(t.description).toContain("clear yes");
+  expect(t.description).toContain("never interrupt an agent on your own judgement");
 });
 
 test("answer_question: nur mit passendem Hash und gültiger Option, sonst nichts", async () => {
@@ -411,4 +498,197 @@ test("start_agent: Name oder erste Nachricht gescheitert, trotzdem die ID mit Hi
   expect(o.note).toContain("The agent is running");
   d.start = async () => ({ id: "w22:pD", warnings: ["Erste Nachricht senden: herdr: weg"] });
   expect(JSON.parse(text(await call(d, "start_agent", { project: "leer", prompt: "Los" })))).toMatchObject({ agent: "w22:pD", first_message: "failed" });
+});
+
+// wait_for_agent mit falscher Uhr: jede Pause rückt die Zeit vor, step() ändert danach den Stand der Agents
+// Jede Uhr startet woanders, damit der gemerkte Zeitpunkt von send_message nicht in den nächsten Test reicht
+let clockBase = 1_000_000;
+function waitDeps(step: (t: number, agents: McpAgent[]) => void = () => {}) {
+  const f = fakeDeps();
+  const base = (clockBase += 10_000_000);
+  let t = base;
+  const agents = f.d.agents();
+  f.d.now = () => t;
+  f.d.sleep = async ms => { t += ms; step(t - base, agents); };
+  f.d.chat = async (id, limit) => [{ role: "user" as const, text: "Mach " + id }, { role: "assistant" as const, text: "y".repeat(5000) }].slice(-limit);
+  return { ...f, agents, elapsed: () => t - base };
+}
+const wait = async (d: McpDeps, args: any) => JSON.parse(text(await call(d, "wait_for_agent", args)));
+
+test("wait_for_agent: ruhiger Agent sofort, letzte Nachricht länger als bei read_chat", async () => {
+  const { d, elapsed } = waitDeps();
+  const r = await wait(d, { agent: "w2:p1", limit: 1 });
+  expect(r).toMatchObject({ agent: "w2:p1", result: "finished", status: "done", waited_seconds: 0 });
+  expect(r.messages).toHaveLength(1);
+  expect(r.messages[0].text.length).toBeGreaterThan(3000);
+  expect(r.messages[0].text.length).toBeLessThan(4100);
+  expect(elapsed()).toBe(0);
+});
+
+test("wait_for_agent: arbeitet, dann fertig, erst nach zwei ruhigen Abfragen", async () => {
+  let flicker = true;
+  const { d, elapsed } = waitDeps((t, ag) => {
+    const b = ag.find(a => a.id === "w1:p2")!;
+    // kurzes Flackern auf idle nach 4 s, wirklich fertig ab 20 s
+    if (t === 4000 && flicker) { b.status = "idle"; flicker = false; }
+    else if (t < 20_000) b.status = "working";
+    else b.status = "done";
+  });
+  const r = await wait(d, { agent: "blog" });
+  expect(r).toMatchObject({ result: "finished", status: "done", kind: "codex" });
+  expect(elapsed()).toBe(22_000);
+  expect(r.messages).toHaveLength(2);
+});
+
+test("wait_for_agent: Frage kommt, mit Optionen und Hash; offene Frage gleich zu Beginn", async () => {
+  const { d } = waitDeps((t, ag) => { if (t >= 6000) { const b = ag.find(a => a.id === "w1:p2")!; b.status = "blocked"; b.waiting = true; } });
+  d.dialog = async id => id === "w1:p2" ? { question: "Edit file?", options: [{ n: 1, label: "Yes" }, { n: 2, label: "No" }], hash: "h9" } : null;
+  const r = await wait(d, { agent: "w1:p2" });
+  expect(r).toMatchObject({ result: "question", status: "blocked", waited_seconds: 6, question: { question: "Edit file?", hash: "h9" } });
+  expect(r.note).toContain("answer_question");
+  const now = await wait(waitDeps().d, { agent: "shop" });
+  expect(now).toMatchObject({ result: "question", waited_seconds: 0, question: { hash: "h1" } });
+});
+
+test("wait_for_agent: Zeitlimit gibt den Stand zurück, Grenzen 10 bis 300 s, ohne SSE höchstens 90 s", async () => {
+  const a = waitDeps();
+  const r = await wait(a.d, { agent: "blog", timeout_seconds: 30 });
+  expect(r).toMatchObject({ result: "timeout", status: "working", waited_seconds: 30 });
+  expect(r.note).toContain("wait_for_agent again");
+  const b = waitDeps();
+  expect((await wait(b.d, { agent: "blog", timeout_seconds: 9999 })).waited_seconds).toBe(300);
+  const c = waitDeps();
+  expect((await wait(c.d, { agent: "blog", timeout_seconds: 1 })).waited_seconds).toBe(10);
+  const e = waitDeps();
+  const post = await mcpHttp(e.d, new Request("http://x/mcp", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "wait_for_agent", arguments: { agent: "blog", timeout_seconds: 300 } } }) }));
+  expect(post.headers.get("content-type")).toContain("application/json");
+  expect(JSON.parse((await post.json()).result.content[0].text).waited_seconds).toBe(WAIT_MAX_JSON);
+});
+
+test("wait_for_agent: nach send_message wartet es, bis der Agent losläuft; Warteschlange zählt als beschäftigt", async () => {
+  const { d, elapsed } = waitDeps((t, ag) => {
+    const b = ag.find(a => a.id === "w2:p1")!;
+    b.status = t >= 6000 && t < 12_000 ? "working" : "done";
+  });
+  await call(d, "send_message", { agent: "w2:p1", text: "Weiter" });
+  const r = await wait(d, { agent: "w2:p1" });
+  expect(r.result).toBe("finished");
+  expect(elapsed()).toBe(14_000);
+  // Startet der Agent nie, ist nach der Schonfrist Schluss
+  const n = waitDeps();
+  await call(n.d, "send_message", { agent: "w2:p2", text: "Hallo" });
+  expect((await wait(n.d, { agent: "w2:p2" })).result).toBe("finished");
+  expect(n.elapsed()).toBe(30_000);
+  const q = waitDeps((t, ag) => { ag.find(a => a.id === "w2:p2")!.queued = t >= 8000 ? 0 : 1; });
+  q.agents.find(a => a.id === "w2:p2")!.queued = 1;
+  expect((await wait(q.d, { agent: "w2:p2" })).result).toBe("finished");
+  expect(q.elapsed()).toBe(8000);
+});
+
+test("wait_for_agent: beendeter Agent, unbekannter Agent", async () => {
+  const { d } = waitDeps((t, ag) => { if (t >= 4000) ag.splice(ag.findIndex(a => a.id === "w1:p2"), 1); });
+  const r = await wait(d, { agent: "blog" });
+  expect(r).toMatchObject({ result: "ended", status: "ended", messages: [] });
+  expect((await call(d, "wait_for_agent", { agent: "nix" })).result.isError).toBe(true);
+});
+
+test("wait_for_agent als SSE: Lebenszeichen als Fortschritt, am Ende das Ergebnis", async () => {
+  const { d } = waitDeps((t, ag) => { ag.find(a => a.id === "w1:p2")!.status = t >= 25_000 ? "done" : "working"; });
+  const res = await mcpHttp(d, new Request("http://x/mcp", { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "wait_for_agent", arguments: { agent: "blog" }, _meta: { progressToken: "p1" } } }) }));
+  expect(res.headers.get("content-type")).toBe("text/event-stream");
+  const body = await res.text();
+  const events = body.split("\n\n").filter(x => x.startsWith("event: message")).map(x => JSON.parse(x.split("data: ")[1]));
+  const prog = events.filter(e => e.method === "notifications/progress");
+  expect(prog.map(e => e.params.progress)).toEqual([10, 20]);
+  expect(prog[0].params).toMatchObject({ progressToken: "p1", total: 180, message: "blog: working" });
+  const last = events.at(-1);
+  expect(last.id).toBe(9);
+  expect(JSON.parse(last.result.content[0].text)).toMatchObject({ result: "finished", status: "done" });
+  // Ohne progressToken nur SSE-Kommentare als Lebenszeichen
+  const p = waitDeps((t, ag) => { ag.find(a => a.id === "w1:p2")!.status = t >= 25_000 ? "done" : "working"; });
+  const plain = await (await mcpHttp(p.d, new Request("http://x/mcp", { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "wait_for_agent", arguments: { agent: "blog" } } }) }))).text();
+  expect(plain.match(/^: waiting$/gm)).toHaveLength(3);
+  expect(plain).not.toContain("notifications/progress");
+});
+
+test("wait_for_agent: Client geht, das Warten endet", async () => {
+  const ac = new AbortController();
+  const { d, elapsed } = waitDeps(t => { if (t >= 6000) ac.abort(); });
+  const r = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "wait_for_agent", arguments: { agent: "blog" } } }, "x", { signal: ac.signal });
+  expect(JSON.parse(text(r)).result).toBe("timeout");
+  expect(elapsed()).toBe(6000);
+});
+
+test("get_usage: Claude und Codex mit Fenstern, andere Arten ohne Grenzen, noch kein Stand", async () => {
+  const { d } = fakeDeps();
+  const now = Date.parse("2026-12-14T12:00:00Z");
+  d.now = () => now;
+  d.usage = () => [
+    { kind: "claude", usage: { at: now - 60_000, five: { pct: 42, resetsAt: now + 90 * 60_000 }, week: { pct: 71, resetsAt: now + 3 * 86_400_000 } } },
+    { kind: "codex", usage: null },
+    { kind: "agy", usage: null },
+  ];
+  const r = JSON.parse(text(await call(d, "get_usage")));
+  expect(r[0]).toEqual({ kind: "claude", five_hour: { used_percent: 42, resets_at: "2026-12-14T13:30:00.000Z", resets_in_minutes: 90 },
+    weekly: { used_percent: 71, resets_at: "2026-12-17T12:00:00.000Z", resets_in_minutes: 4320 }, updated_at: "2026-12-14T11:59:00.000Z" });
+  expect(r[1]).toEqual({ kind: "codex", note: expect.stringContaining("No usage known yet") });
+  expect(r[2]).toEqual({ kind: "antigravity", note: "antigravity does not report subscription limits" });
+  d.usage = () => [];
+  expect(text(await call(d, "get_usage"))).toContain("No agent kinds");
+  expect((await call(fakeDeps("read").d, "get_usage")).result.isError).toBeFalsy();
+});
+
+test("agent_summary: Zeilen als Text, PR-Link, Agent per Projektname, leerer Chat", async () => {
+  const { d, calls } = fakeDeps("read");
+  const r = JSON.parse(text(await call(d, "agent_summary", { agent: "shop" })));
+  expect(r).toEqual({ agent: "w1:p1", project: "shop", status: "blocked", summary: "Aufgabe: Checkout bauen.\nErledigt, Tests grün.\nPR: https://github.com/a/b/pull/7", pr_url: "https://github.com/a/b/pull/7", branch: "feat/checkout", source: "ai" });
+  expect(calls).toEqual([["summary", "w1:p1"]]);
+  expect(text(await call(d, "agent_summary", { agent: "w2:p2" }))).toBe("No messages yet for api.");
+  // Mehrdeutiger Projektname: Fehler mit den IDs
+  const amb = await call(d, "agent_summary", { agent: "api" });
+  expect(amb.result.isError).toBe(true);
+  expect(text(amb)).toContain("w2:p1");
+});
+
+test("agent_diff: Status, Branch gegen Basis, PR mit Checks, versteckte Inhalte, kein Repository", async () => {
+  const { d } = fakeDeps("read");
+  const r = JSON.parse(text(await call(d, "agent_diff", { agent: "w1:p1" })));
+  expect(r).toMatchObject({ agent: "w1:p1", branch: "feat/checkout", upstream: "origin/feat/checkout", ahead: 1, behind: 0, patch_of: "changes" });
+  expect(r.pull_request).toEqual({ number: 7, title: "Checkout", url: "https://github.com/a/b/pull/7", state: "OPEN", checks: { ok: 1, failed: ["lint"], running: 0 } });
+  expect(r.uncommitted).toMatchObject({ files: 3, added: 4, removed: 1 });
+  expect(r.uncommitted.list).toEqual([
+    { path: "src/a.ts", status: "modified", added: 3, removed: 1 }, { path: "notiz.md", status: "untracked" }, { path: ".env", status: "modified", added: 1, removed: 0, content_hidden: true },
+  ]);
+  expect(r.branch_vs_base).toMatchObject({ base: "origin/main", commits: ["abc123 Checkout"], files: 1, added: 10, removed: 2 });
+  expect(r.patch).toContain("+y");
+  expect(text(await call(d, "agent_diff", { agent: "blog" }))).toBe("blog (w1:p2) does not work in a git repository.");
+});
+
+test("usage: Agent oder Projekt, Zeitraum, Vorgabe 7 Tage ohne Agent, Fehler", async () => {
+  const { d, calls } = fakeDeps("read");
+  const before = Date.now();
+  await call(d, "usage", {});
+  const all = calls.pop()[1];
+  expect(all.agent).toBeUndefined();
+  expect(all.since).toBeGreaterThanOrEqual(before - 7 * 864e5);
+  expect(all.since).toBeLessThanOrEqual(Date.now() - 7 * 864e5);
+  await call(d, "usage", { agent: "shop" });
+  expect(calls.pop()[1]).toEqual({ agent: { id: "w1:p1", project: "shop", kind: "claude", session: undefined }, since: undefined, until: undefined });
+  await call(d, "usage", { project: "API", since: "2026-12-01", until: "2026-12-02" });
+  const p = calls.pop()[1];
+  expect(p.project).toBe("api");
+  expect(p.since).toBe(new Date(2026, 11, 1).getTime());
+  expect(p.until).toBe(new Date(2026, 11, 3).getTime() - 1);
+  for (const [args, msg] of [
+    [{ agent: "shop", project: "api" }, "either agent or project"], [{ project: "gibtsnicht" }, "Unknown project"],
+    [{ since: "gestern" }, "Invalid since"], [{ since: "2026-12-05", until: "2026-12-01" }, "since is after until"],
+  ] as [any, string][]) {
+    const r = await call(d, "usage", args);
+    expect(r.result.isError).toBe(true);
+    expect(text(r)).toContain(msg);
+  }
+  expect(calls).toEqual([]);
 });

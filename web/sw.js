@@ -1,4 +1,4 @@
-// Service Worker: zeigt Push-Nachrichten und öffnet beim Antippen den Agent.
+// Service Worker: zeigt Push-Nachrichten, öffnet beim Antippen den Agent und beantwortet Freigaben per Knopf direkt.
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", e => e.waitUntil(self.clients.claim()));
 
@@ -29,13 +29,20 @@ self.addEventListener("fetch", e => {
 self.addEventListener("push", e => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch (_) { d = { title: "herdr", body: e.data ? e.data.text() : "" }; }
+  const max = typeof Notification !== "undefined" && Notification.maxActions ? Notification.maxActions : 2;
+  // Antwort-Knöpfe nur bei offener Freigabe mit Hash; Browser ohne Knöpfe (iOS) öffnen beim Antippen den Agent
+  const actions = d.hash && Array.isArray(d.actions) ? d.actions.slice(0, max) : [];
   const opts = {
     body: d.body || "",
     icon: "/icon-192.png",
     badge: "/icon-192.png",
     tag: d.pane || "herdr",
-    data: { pane: d.pane || "" },
+    // Neue Freigabe im selben Agent: noch einmal melden, nicht still ersetzen
+    renotify: !!(d.pane && d.status === "blocked"),
+    data: { pane: d.pane || "", hash: d.hash || "", actions },
   };
+  // Mit Knöpfen bleibt die Mitteilung stehen, bis man reagiert (wo der Browser das kann)
+  if (actions.length) { opts.actions = actions; opts.requireInteraction = true; }
   e.waitUntil(Promise.all([self.registration.showNotification(d.title || "herdr", opts), setBadge(d)]));
 });
 
@@ -60,8 +67,37 @@ async function openApp(pane) {
   return self.clients.openWindow(url);
 }
 
+// Texte des Workers in der Sprache des Geräts (die App-Einstellung kennt er nicht)
+const swText = () => /^de\b/i.test(self.navigator.language || "")
+  ? { answered: "Beantwortet", failed: "Ging nicht, bitte in der App antworten" }
+  : { answered: "Answered", failed: "Did not work, please answer in the app" };
+
+// Antwort-Knopf: dieselbe Schnittstelle wie die App, der Hash sorgt dafür, dass nur genau diese Frage beantwortet wird.
+// Klappt das nicht (Frage geändert, Anmeldung abgelaufen, offline), öffnet sich der Agent.
+async function answer(pane, hash, option, label) {
+  const t = swText(), icon = "/icon-192.png";
+  try {
+    const res = await fetch("/api/agents/" + encodeURIComponent(pane) + "/answer", {
+      method: "POST", credentials: "same-origin", redirect: "manual",
+      headers: { "Content-Type": "application/json", "X-Herdr-App": "1" },
+      body: JSON.stringify({ hash, option }),
+    });
+    if (res.ok && (res.headers.get("content-type") || "").includes("application/json")) {
+      return self.registration.showNotification(t.answered + (label ? ": " + label : ""), { icon, badge: icon, tag: pane, data: { pane } });
+    }
+  } catch (_) {}
+  await self.registration.showNotification(t.failed, { icon, badge: icon, tag: pane, data: { pane } });
+  return openApp(pane);
+}
+
 self.addEventListener("notificationclick", e => {
   e.notification.close();
   const data = e.notification.data || {};
+  const m = /^opt:(\d+)$/.exec(e.action || "");
+  if (m && data.pane && data.hash) {
+    const a = (data.actions || []).find(x => x.action === e.action);
+    e.waitUntil(answer(data.pane, data.hash, Number(m[1]), a ? a.title : ""));
+    return;
+  }
   e.waitUntil(openApp(data.pane || ""));
 });

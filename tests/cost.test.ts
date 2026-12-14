@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, writeFileSync, appendFileSync, mkdirSync } from "fs";
 import { join } from "path";
 import { tmpdir } from "os";
-import { priceOf, messageCost, sessionUsage } from "../server/cost.ts";
+import { priceOf, messageCost, sessionUsage, codexTokens } from "../server/cost.ts";
 
 const usage = (o: any) => ({ input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, ...o });
 const line = (id: string, model: string, u: any, extra: any = {}) => JSON.stringify({ type: "assistant", message: { id, model, usage: usage(u), content: [] }, ...extra }) + "\n";
@@ -50,4 +50,24 @@ test("Sitzung: jede Antwort zählt einmal, Subagents zählen mit, neue Zeilen we
   s = await sessionUsage(main, join(dir, "s1", "subagents"));
   expect(s.out).toBe(1070);
   expect(s.msgs).toBe(2);
+});
+
+test("codexTokens: letzter Gesamtstand, mit Zeitraum der Unterschied, Cache getrennt", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "herdr-codex-tok-"));
+  const p = join(dir, "rollout-x.jsonl");
+  const tc = (ts: string, inp: number, cached: number, out: number, reasoning = 0) =>
+    JSON.stringify({ timestamp: ts, type: "event_msg", payload: { type: "token_count", info: { total_token_usage: { input_tokens: inp, cached_input_tokens: cached, output_tokens: out, reasoning_output_tokens: reasoning, total_tokens: inp + out } } } }) + "\n";
+  writeFileSync(p, JSON.stringify({ timestamp: "2026-12-14T09:00:00Z", type: "turn_context", payload: { model: "gpt-6.2-sol" } }) + "\n"
+    + tc("2026-12-14T09:01:00Z", 1000, 400, 100)
+    + JSON.stringify({ timestamp: "2026-12-14T09:02:00Z", type: "event_msg", payload: { type: "token_count", info: null } }) + "\n"
+    + tc("2026-12-14T10:00:00Z", 5000, 3000, 600, 200)
+    + "kaputt\n"
+    + tc("2026-12-14T11:00:00Z", 9000, 6000, 900, 300));
+  expect(await codexTokens(p)).toEqual({ in: 3000, cr: 6000, out: 900, reasoning: 300, model: "gpt-6.2-sol", first: Date.parse("2026-12-14T09:01:00Z"), last: Date.parse("2026-12-14T11:00:00Z"), events: 3 });
+  // Ab 9:30: Stand 11:00 minus Stand 9:01
+  expect(await codexTokens(p, Date.parse("2026-12-14T09:30:00Z"))).toMatchObject({ in: 2400, cr: 5600, out: 800, reasoning: 300, events: 2 });
+  // Bis 10:30: Stand 10:00
+  expect(await codexTokens(p, undefined, Date.parse("2026-12-14T10:30:00Z"))).toMatchObject({ in: 2000, cr: 3000, out: 600, events: 2 });
+  expect(await codexTokens(p, Date.parse("2026-12-15T00:00:00Z"))).toMatchObject({ in: 0, out: 0, events: 0 });
+  expect(await codexTokens(join(dir, "fehlt.jsonl"))).toBeNull();
 });

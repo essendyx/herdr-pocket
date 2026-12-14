@@ -149,3 +149,30 @@ export function claudeDraft(screen: string): string | null {
   }
   return null;
 }
+
+// Steht im Eingabefeld nur ein Vorschlag von Claude Code (grau, "Try …" oder die vermutete nächste Bitte) statt echtem Text?
+// Den erkennt nur die ANSI-Ansicht: der Vorschlag ist gedimmt (SGR 2), getippter oder zurückgelegter Text nicht.
+// screen und ansi: derselbe Bildschirm als Text und mit Farben (gleiche Zeilen).
+export function claudeDraftIsHint(screen: string, ansi: string): boolean {
+  const lines = screen.split("\n").map(l => l.replace(/\s+$/, ""));
+  const ansiLines = ansi.split("\n");
+  for (let i = lines.length - 1; i > 0; i--) {
+    if (!/^\s*❯/.test(lines[i]) || !TOP.test(lines[i - 1])) continue;
+    const l = ansiLines[i] ?? "";
+    const k = l.indexOf("❯");
+    if (k < 0) return false;
+    let dim = false;
+    for (const m of l.slice(k + 1).matchAll(/\x1b\[([0-9;?]*)([A-Za-z])|([^\s\x1b])/g)) {
+      if (m[3]) return dim;
+      if (m[2] !== "m") continue;
+      const p = (m[1] || "0").split(";").map(Number);
+      for (let n = 0; n < p.length; n++) {
+        if (p[n] === 38 || p[n] === 48) { n += p[n + 1] === 2 ? 4 : p[n + 1] === 5 ? 2 : 0; continue; }
+        if (p[n] === 0 || p[n] === 22) dim = false;
+        else if (p[n] === 2) dim = true;
+      }
+    }
+    return false;
+  }
+  return false;
+}

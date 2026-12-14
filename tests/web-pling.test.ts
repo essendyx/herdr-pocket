@@ -71,6 +71,17 @@ test("Pling: in der Nachtruhe (22 bis 7 Uhr) still, sonst laut; ohne Nachtruhe i
   await w.happyDOM.abort(); w.close();
 });
 
+test("Pling: eigene Ruhezeit wie beim Push, stummes Projekt bleibt still", async () => {
+  const w = await boot(withAudio({ tones: [] }));
+  const P = (w as any).HerdrPling;
+  const at = (h: number) => new Date(2026, 11, 13, h, 30);
+  expect(P.allowed({}, { quiet: true, quietFrom: 12, quietTo: 14 }, at(13))).toBe(false);
+  expect(P.allowed({}, { quiet: true, quietFrom: 12, quietTo: 14 }, at(23))).toBe(true);
+  expect(P.allowed({}, { quiet: true, quietFrom: 20, quietTo: 6 }, at(21))).toBe(false);
+  expect(P.allowed({ projectMuted: true }, { quiet: false }, at(12))).toBe(false);
+  await w.happyDOM.abort(); w.close();
+});
+
 test("Einstellungen: Ton bei „fertig“ ist an, abschaltbar je Gerät, Probehören spielt ihn", async () => {
   const box = { tones: [] as number[] };
   const w = await openSettings();

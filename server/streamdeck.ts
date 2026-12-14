@@ -41,7 +41,7 @@ const GET_ROUTES = [
 ];
 const POST_ROUTES = [
   /^\/api\/agents$/,
-  /^\/api\/agents\/[^/]+\/(?:prompt|answer|end|restart|rename|tip)$/,
+  /^\/api\/agents\/[^/]+\/(?:prompt|answer|end|restart|rename|tip|interrupt)$/,
   /^\/api\/agents\/[^/]+\/queue\/[\w-]+\/send$/,
   /^\/api\/panes\/[^/]+\/keys$/,
   /^\/api\/brief\/seen$/,
