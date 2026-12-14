@@ -4,7 +4,12 @@
 
 The app can offer an MCP endpoint, `/mcp`, so that an assistant outside your network can see and steer your agents. A typical use is a custom connector in Claude (web, desktop, mobile apps, voice mode): "Who is waiting for me?", "What did the shop agent answer?", "Tell the blog agent to run the tests", "Start a Codex agent in the shop project", "Where did we talk about the Cloudflare tunnel?".
 
-It is off unless you set it up, and it needs Cloudflare Access. Access acts as the OAuth server (Managed OAuth); the app only checks the Access token of a second Access application. Your normal sign-in stays as it is.
+It is off unless you set it up. Sign-in for the endpoint comes from one of two places:
+
+- **Cloudflare Access** (set up in the app): Access acts as the OAuth server (Managed OAuth); the app only checks the Access token of a second Access application. See [Setup with Cloudflare Access](#setup-with-cloudflare-access).
+- **Your own OAuth 2.1 / OpenID Connect server such as Keycloak** (set up in the environment only): the app is the resource server of the [MCP authorization spec](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization), checks the bearer tokens against the server's keys and grants tools by scope. See [Setup with Keycloak (OIDC)](#setup-with-keycloak-oidc).
+
+Your normal sign-in to the app stays as it is in both cases, and so do the agents' own local MCP server and everything else on the machine.
 
 ## Tools
 
@@ -70,9 +75,109 @@ Instead of the settings, `HERDR_APP_MCP_AUD` (or `HERDR_APP_MCP_AUD_FILE`) and `
 
 By hand: `curl -i -X POST -H 'content-type: application/json' https://herdr-mcp.example.com/mcp` answers `401` with a `WWW-Authenticate` header that points to the Access metadata. With Managed OAuth, Access answers API clients this way instead of redirecting to the login page.
 
+## Setup with Keycloak (OIDC)
+
+The app does not run an authorization server. Keycloak (or another OIDC server with JWT access tokens) signs the user in and issues the tokens; the app publishes where to get them, checks every token and maps its scopes to tools. When `HERDR_APP_MCP_OIDC_ISSUER` is set, this takes the place of the Cloudflare Access variant for `/mcp`, whatever sign-in the app itself uses.
+
+Placeholders used below, replace them with your values:
+
+| Placeholder | Meaning | Example |
+|---|---|---|
+| `<DOMAIN>` | Your domain on Cloudflare | `example.com` |
+| `<KEYCLOAK_HOST>` | Public host name of Keycloak | `auth.example.com` |
+| `<KEYCLOAK_URL>` | Public base address of Keycloak | `https://auth.example.com` |
+| `<KEYCLOAK_ORIGIN>` | Where the tunnel reaches Keycloak | `http://192.0.2.10:8080` |
+| `<REALM>` | Keycloak realm | `alfred` |
+| `<MCP_HOST>` | Public host name of the endpoint | `alfred-mcp.example.com` |
+| `<APP_ORIGIN>` | Where the tunnel reaches the app | `http://192.0.2.20:7683` |
+| `<CLIENT_ID>` | Keycloak client for the connector | `claude-alfred` |
+| `<USERNAME>` | Your Keycloak user | `me` |
+
+### Scopes
+
+| Scope | Tools |
+|---|---|
+| `alfred:read` | Every tool of the level *Read only*: `list_agents`, `read_chat`, `list_projects`, `agent_options`, `search`, `pending_questions` and the other reading tools (agent summary, diff, usage, waiting for an agent) |
+| `alfred:write` | Every other tool: `start_agent`, `send_message`, `answer_question`, `create_project` and future control tools such as archiving |
+
+A tool counts as `alfred:read` only if it is one of the reading tools; anything new is `alfred:write` until it is added there. The level in the app still applies on top: a token with both scopes gets only reading tools while the app is set to *Read only*, and nothing while it is *Off*.
+
+`tools/list` shows only the tools the token's scopes and the level allow. Calling a tool the level offers but the token lacks the scope for is refused with `403` and `WWW-Authenticate: Bearer error="insufficient_scope", scope="..."` (step-up as in the MCP spec); nothing is run.
+
+### 1. Keycloak: realm
+
+1. **Host name and proxy.** Keycloak must know its public address, because the `iss` claim of every token is built from it and must match `HERDR_APP_MCP_OIDC_ISSUER` exactly. Behind the Cloudflare tunnel: `KC_HOSTNAME=<KEYCLOAK_URL>`, `KC_PROXY_HEADERS=xforwarded`, `KC_HTTP_ENABLED=true`.
+2. **Realm:** *Create realm*, name `<REALM>`. Using a realm of its own keeps other users and clients out.
+3. *Realm settings > Login:* **User registration off** (otherwise anyone could create an account and use the connector).
+4. *Users > Add user:* `<USERNAME>`, *Email verified* on; under *Credentials* set a password (not temporary). Recommended: required action *Configure OTP*.
+5. *Realm settings > Sessions:* the connector keeps working only as long as its refresh token is valid. With the defaults (SSO Session Idle 30 minutes, Max 10 hours) you sign in again often. Either raise *SSO Session Idle* and *SSO Session Max* (e.g. 14 and 30 days), or add the client scope `offline_access` to the client in step 3 (refresh tokens then follow *Offline Session Idle*, 30 days by default).
+
+### 2. Keycloak: client scopes with audience
+
+Do this twice, for `alfred:read` and `alfred:write`:
+
+1. *Client scopes > Create client scope:* name `alfred:read` (then `alfred:write`), type *None*, protocol *OpenID Connect*, *Include in token scope* **on**, *Display on consent screen* as you like. Save.
+2. Tab *Mappers > Configure a new mapper > Audience:* name `alfred-mcp-audience`, *Included Custom Audience* `https://<MCP_HOST>/mcp` (the value of `HERDR_APP_MCP_OIDC_AUDIENCE`), *Add to access token* **on**, *Add to ID token* off.
+
+The audience mapper puts the endpoint into `aud` of every token that carries one of the scopes. The app refuses tokens without it, so a token Keycloak issued for another application cannot be used here (RFC 8707 audience binding, which Keycloak does not do by itself).
+
+### 3. Keycloak: client for the connector
+
+1. *Clients > Create client:* type *OpenID Connect*, client ID `<CLIENT_ID>`.
+2. *Capability config:* *Client authentication* **on** (confidential client), *Authorization* off, flows: only *Standard flow* (turn off *Direct access grants*).
+3. *Login settings:* *Valid redirect URIs* `https://claude.ai/api/mcp/auth_callback` and `https://claude.com/api/mcp/auth_callback` (for other clients their callback addresses). *Web origins* empty.
+4. Tab *Advanced > Advanced settings:* *Proof Key for Code Exchange Code Challenge Method* `S256`.
+5. Tab *Client scopes > Add client scope:* `alfred:read` and `alfred:write` as **Default** (always in the token). For a read-only connector add only `alfred:read`. Optional: `offline_access` as Default, see step 1.5.
+6. Tab *Credentials:* copy the client secret (for the connector, never into the repo or the app's environment).
+
+Dynamic client registration is not needed: the connector gets the fixed client ID and secret. Keycloak's anonymous registration would need its own *Client registration policies* and is not covered here.
+
+Check: `curl -s <KEYCLOAK_URL>/realms/<REALM>/.well-known/openid-configuration` lists `"issuer": "<KEYCLOAK_URL>/realms/<REALM>"`, a `jwks_uri` and in `scopes_supported` both scopes.
+
+### 4. The app
+
+Set in the environment of the app (systemd unit, `app.env` for Docker), template in [examples/mcp-keycloak.env](../examples/mcp-keycloak.env):
+
+```sh
+HERDR_APP_MCP_URL=https://<MCP_HOST>/mcp
+HERDR_APP_MCP_OIDC_ISSUER=<KEYCLOAK_URL>/realms/<REALM>
+HERDR_APP_MCP_OIDC_AUDIENCE=https://<MCP_HOST>/mcp
+HERDR_APP_MCP_OIDC_CLIENT_ID=<CLIENT_ID>
+# optional: only these users (preferred_username or verified e-mail)
+HERDR_APP_MCP_OIDC_USERS=<USERNAME>
+```
+
+Restart the app. The journal shows `Fernsteuerung (MCP): Anmeldung über <issuer>, Adresse <url>`; a mistake in the variables is reported there and leaves the OIDC endpoint off (never open). Under *Settings > Features > Remote control (MCP)* the app shows the setup, the level, the agent limit and a *Check* button; address and issuer cannot be changed there.
+
+What the app checks on every request: signature against the keys from the realm's `jwks_uri` (found through OIDC discovery, cached, only asymmetric algorithms), `iss`, `exp` (30 s clock skew), `aud` contains the audience, `typ` is `Bearer` (no ID or refresh tokens), `azp` is one of `HERDR_APP_MCP_OIDC_CLIENT_ID` (if set), the user is in `HERDR_APP_MCP_OIDC_USERS` (if set), then the scopes per tool. Tokens are only taken from the `Authorization: Bearer` header, never from the URL.
+
+### 5. Cloudflare tunnel
+
+1. **Endpoint:** public host name `<MCP_HOST>` on your tunnel, service `<APP_ORIGIN>` (the same target as the app itself). **No Access application on this host name**: Access would answer before the app, and the Keycloak token would never reach it. If the Cloudflare Access variant used this host name before, pick a new one or remove that Access application first.
+2. **Keycloak:** public host name `<KEYCLOAK_HOST>`, service `<KEYCLOAK_ORIGIN>`. The connector's browser login and Claude's servers (token endpoint, keys) must reach `/realms/<REALM>/...` and `/resources/...` without Access in front. Protect only the admin console, e.g. with an Access application on the path `<KEYCLOAK_HOST>/admin`.
+3. **Long requests (100 s limit):** Cloudflare ends a proxied request with error 524 when the origin sends no byte for 100 seconds. Most tools answer within seconds. `wait_for_agent` waits up to 300 s, so it answers as SSE (`text/event-stream`) and sends a sign of life every 10 s (an SSE comment, or `notifications/progress` if the client sent a progress token); the connection is never idle for 100 s. Clients that do not accept SSE get plain JSON and wait at most 90 s. For this to work nothing may buffer the response: keep `disableChunkedEncoding` off in the tunnel's origin settings (the default), add no cache rules for `<MCP_HOST>` (the app sends `cache-control: no-store`), and if a reverse proxy such as nginx sits between tunnel and app, turn its buffering off for `/mcp` (`proxy_buffering off;`, the app also sends `X-Accel-Buffering: no`). The app itself lifts its idle timeout for authenticated `/mcp` requests.
+
+Check from outside:
+
+```sh
+curl -s https://<MCP_HOST>/.well-known/oauth-protected-resource/mcp
+# {"resource":"https://<MCP_HOST>/mcp","authorization_servers":["<KEYCLOAK_URL>/realms/<REALM>"],"scopes_supported":["alfred:read","alfred:write"],...}
+curl -si -X POST -H 'content-type: application/json' -d '{"jsonrpc":"2.0","id":1,"method":"ping"}' https://<MCP_HOST>/mcp
+# HTTP 401, WWW-Authenticate: Bearer resource_metadata="https://<MCP_HOST>/.well-known/oauth-protected-resource/mcp", scope="alfred:read alfred:write"
+```
+
+The *Check* button in the app does the same from the server and also reads the realm's discovery.
+
+### 6. Connector
+
+In Claude under *Settings > Connectors*, add a custom connector with `https://<MCP_HOST>/mcp`; under *Advanced settings* enter `<CLIENT_ID>` and the client secret. Claude reads the metadata, opens the Keycloak login once and from then on refreshes the token itself.
+
+If a client cannot find the authorization server: Keycloak serves its metadata under `<KEYCLOAK_URL>/realms/<REALM>/.well-known/openid-configuration` (and `.../oauth-authorization-server`), which current MCP clients try. Clients that only try the RFC 8414 form at the host root (`<KEYCLOAK_URL>/.well-known/oauth-authorization-server/realms/<REALM>`) need a rewrite of that path to the realm's address in front of Keycloak.
+
 ## Security
 
-- The endpoint only exists with Cloudflare Access and its own AUD tag. Tokens of the app's own Access application are not accepted there, and the other way round.
+- The endpoint only exists with Cloudflare Access and its own AUD tag, or with `HERDR_APP_MCP_OIDC_*`. Tokens of the app's own Access application are not accepted there, and the other way round.
+- With Keycloak (OIDC): tokens must be signed by the realm, unexpired, issued for the endpoint (`aud`), access tokens (`typ`), from the allowed client and user; each tool needs its scope. Restrict who can sign in on the Keycloak side as well (own realm, no self-registration, `HERDR_APP_MCP_OIDC_USERS`).
 - The e-mail addresses allowed in are the same as for the app (`HERDR_APP_EMAIL`).
 - Requests with an `Origin` header from other pages are refused (`HERDR_APP_MCP_ORIGINS`), POST bodies must be JSON.
 - The agents on your machine do not get this endpoint. Their own MCP server (`bin/herdr-mcp.ts`) has no tools to answer questions or approvals.

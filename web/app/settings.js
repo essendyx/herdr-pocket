@@ -787,7 +787,8 @@
   function mcpSetHTML() {
     const v = integ.mcp;
     if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
-    if (!v.available) return '<div class="row"><div class="lbl">Nicht verfügbar<small>Die Fernsteuerung per MCP braucht die Anmeldung über Cloudflare Access. Cloudflare übernimmt dann auch die Anmeldung des Connectors (Managed OAuth).</small></div></div>';
+    if (!v.available) return '<div class="row"><div class="lbl">Nicht verfügbar<small>Die Fernsteuerung per MCP braucht die Anmeldung über Cloudflare Access. Cloudflare übernimmt dann auch die Anmeldung des Connectors (Managed OAuth).</small>' +
+      (v.oidcError ? '<small>' + esc(T("Anmeldung über OIDC fehlerhaft eingerichtet: {fehler}", { fehler: v.oidcError })) + '</small>' : "") + '</div></div>';
     const from = f => f === "env" ? " " + T("(aus der Einrichtung des Servers)") : "";
     const cb = (v.callbacks || []).map(u => '<div class="row"><div class="lbl"><code>' + esc(u) + '</code></div><button type="button" class="btn small" data-copy="' + esc(u) + '">Kopieren</button></div>').join("");
     const steps = '<div class="row col"><div class="lbl">So richtest du es ein<small>' +
@@ -809,12 +810,23 @@
       return '<div class="row col"><div class="lbl">Noch nicht eingerichtet<small>Damit kann ein eigener Connector, etwa in Claude im Web oder per Sprache, deine Agents sehen und auf Wunsch steuern. Einmalig in Cloudflare einrichten, dann hier eintragen.</small></div>' +
         (checkBtn ? '<div class="btnrow">' + checkBtn + '</div>' : "") + '</div>' + result + steps + form;
     }
-    const status = '<div class="row col"><div class="lbl">Eingerichtet<small>' +
+    let status = '<div class="row col"><div class="lbl">Eingerichtet<small>' +
       esc(T("Adresse für den Connector: {url}", { url: v.url || "?" })) + from(v.urlFrom) + '<br>' +
       esc(T("AUD-Tag gespeichert ({hint})", { hint: v.audHint })) + from(v.audFrom) + '<br>' +
       esc(T("In Claude unter Einstellungen, Connectors einen eigenen Connector mit dieser Adresse anlegen, Client-ID und Secret leer lassen.")) + '</small></div>' +
       '<div class="btnrow">' + (v.url ? '<button type="button" class="btn" data-copy="' + esc(v.url) + '">Adresse kopieren</button>' : "") + checkBtn +
       '<button type="button" class="btn" data-mcp-edit>' + (mcpEdit ? "Einrichtung ausblenden" : "Einrichtung ändern") + '</button></div></div>';
+    if (v.auth === "oidc") {
+      const o = v.oidc || {};
+      status = '<div class="row col"><div class="lbl">Eingerichtet über OIDC<small>' +
+        esc(T("Adresse für den Connector: {url}", { url: v.url || "?" })) + '<br>' +
+        esc(T("Anmeldeserver: {issuer}", { issuer: o.issuer || "?" })) + '<br>' +
+        esc(T("Audience: {aud}", { aud: (o.audience || []).join(", ") })) + '<br>' +
+        esc((o.clients || []).length ? T("Erlaubte Clients: {ids}", { ids: o.clients.join(", ") }) : T("Jeder Client des Anmeldeservers")) + '<br>' +
+        esc(T("Scopes: alfred:read für lesende, alfred:write für steuernde Werkzeuge. Eingerichtet in der Umgebung des Servers (HERDR_APP_MCP_OIDC_*).")) + '<br>' +
+        esc(T("In Claude unter Einstellungen, Connectors einen eigenen Connector mit dieser Adresse anlegen, unter Erweitert Client-ID und Secret des Clients eintragen.")) + '</small></div>' +
+        '<div class="btnrow">' + (v.url ? '<button type="button" class="btn" data-copy="' + esc(v.url) + '">Adresse kopieren</button>' : "") + checkBtn + '</div></div>';
+    }
     const on = lvl => v.mode === "full" || (v.mode === "read" && lvl === "read");
     const tools = '<ul class="mcptools">' + MCP_TOOLS.map(([n, lvl, d]) => '<li class="' + (on(lvl) ? "on" : "off") + '"><span>' + (on(lvl) ? "✓" : "·") + '</span><code>' + n + '</code> ' + esc(T(d)) + ' <small>' + esc(lvl === "full" ? T("Lesen und steuern") : T("ab Nur lesen")) + '</small></li>').join("") + '</ul>';
     const mode = '<div class="row col"><div class="lbl">Zugriff von außen<small>Ein eigener Connector, etwa in Claude im Web oder per Sprache, sieht deine Agents, Projekte, Verläufe und offene Fragen und durchsucht Projekte, Verläufe und Dateien. „Lesen und steuern“ erlaubt zusätzlich Nachrichten senden, Fragen beantworten und neue Agents starten. Vorher fragt der Assistent dich, jede Aktion steht in der Aktivität.</small></div>' +
@@ -825,6 +837,8 @@
   }
   function mcpCheckHTML(c) {
     const it = (ok, l) => '<li>' + (ok ? "✓ " : "✗ ") + esc(T(l)) + '</li>';
+    if (c.discovery !== undefined) return '<ul class="mcpcheck">' + it(c.reach, "Adresse erreichbar") + it(c.oauth, "Ohne Token 401 mit Verweis auf die Metadaten") + it(c.issuer, "Metadaten nennen den Anmeldeserver") + it(c.discovery, "Anmeldeserver antwortet mit passendem issuer") + it(c.scopes, "Scopes alfred:read und alfred:write bekannt") + '</ul>' +
+      (c.detail ? '<small class="hint">' + esc(T(c.detail)) + '</small>' : '<small class="hint">' + esc(T("Alles bereit. Jetzt den Connector in Claude anlegen.")) + '</small>');
     return '<ul class="mcpcheck">' + it(c.reach, "Adresse erreichbar") + it(c.oauth, "Access mit Managed OAuth") + it(c.issuer, "Anmeldeserver ist dein Access-Team") + it(c.registration, "Connector darf sich selbst registrieren") + '</ul>' +
       (c.detail ? '<small class="hint">' + esc(T(c.detail)) + '</small>' : '<small class="hint">' + esc(T("Alles bereit. Jetzt den Connector in Claude anlegen.")) + '</small>');
   }
