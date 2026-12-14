@@ -4,7 +4,7 @@
 // Nicht für die Agents auf diesem Rechner: die nutzen bin/herdr-mcp.ts und bekommen nie Werkzeuge zum Freigeben.
 // Alternativ (nur per Umgebung): ein eigener OAuth-2.1/OIDC-Anmeldeserver wie Keycloak, siehe server/mcpauth.ts. Dann tragen die
 // Tokens Scopes: alfred:read für lesende Werkzeuge, alfred:write für alle übrigen; Werkzeuge ohne passenden Scope gibt es nicht.
-// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, Zusammenfassung, Diff, Token-Verbrauch, offene Fragen, Suche, auf einen Agent warten, Abo-Verbrauch, PR-Status, vorgemerkte Aktionen), voll (zusätzlich Agent starten und beenden, erledigte Agents aufräumen, Nachricht senden, beides auch erst nach dem Merge eines PRs, auch mit Unterbrechen oder als Notstopp,
+// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, Zusammenfassung, Diff, Token-Verbrauch, offene Fragen, Suche, auf einen Agent warten, Abo-Verbrauch, PR-Status, vorgemerkte Aktionen), voll (zusätzlich Agent starten und beenden, erledigte Agents aufräumen, Nachricht senden, beides auch erst nach dem Merge eines PRs und mit Push samt Fazit, wenn der Agent fertig ist, auch mit Unterbrechen oder als Notstopp,
 // und Fragen beantworten).
 
 import { parseTerms, SearchArgError, SEARCH_SCOPES, type SearchOpts, type SearchResult, type SearchHit, type SearchScope } from "./mcpsearch.ts";
@@ -53,7 +53,7 @@ export type McpDeps = {
   // send_message mit mode force oder cancel: unterbrechen, dann senden bzw. nur abbrechen (urgent.ts)
   urgent(id: string, o: { mode: UrgentMode; text?: string; dropQueued: boolean }): Promise<Urgent>;
   answer(id: string, option: number, hash: string): Promise<void>;
-  log(what: "send" | "force" | "cancel" | "answer" | "start" | "stop" | "project" | "schedule" | "unschedule" | "archive", agent: McpAgent, detail: string): void;
+  log(what: "send" | "force" | "cancel" | "answer" | "start" | "stop" | "project" | "schedule" | "unschedule" | "watch" | "archive", agent: McpAgent, detail: string): void;
   // Alle Ordner im Projektordner: Hauptprojekte (auch archivierte) und ihre Worktrees (mit main), eingerichtete
   // Agent-Arten, Obergrenze laufender Agents
   projects(): McpProject[];
@@ -84,6 +84,8 @@ export type McpDeps = {
   summary(id: string): Promise<Summary & { branch?: string | null }>;
   diff(id: string): Promise<AgentDiff>;
   tokenUsage(s: UsageScope): Promise<any>;
+  // Push mit Fazit, wenn der Agent das nächste Mal fertig ist oder auf den Nutzer wartet (mcpwatch.ts)
+  watch(id: string): void;
   // Abhängigkeiten von PRs (mcpafter.ts): GitHub-Repository eines Projekts oder Agents (owner/repo), Zustand eines PRs,
   // Start oder Nachricht vormerken, Vormerkungen auflisten und verwerfen. Ausgeführt werden sie von der App (jede Minute).
   ghRepo(o: { project?: string; agent?: string }): Promise<string | null>;
@@ -250,6 +252,7 @@ const WRITE_TOOLS = [
         text: S("The message, as the user wants it sent. Required for queue and force, optional for cancel"),
         mode: { type: "string", enum: ["queue", "force", "cancel"], description: "queue (default): wait until the agent is free. force: interrupt, then send. cancel: interrupt, optionally send text" },
         drop_queued: { type: "boolean", description: "force and cancel only: drop the agent's queued, not yet delivered messages. Default false for force, true for cancel" },
+        notify: { type: "boolean", description: "queue and force: send the user a push notification with a short summary when the agent has finished or waits for the user (default false)" },
         after_pr: S("queue only, optional: hold the message until this pull request is merged, then send it (for example: continue once the dependency is in main). A pull request URL, owner/repo#12, or #12 for the agent's repository. Dropped if the pull request is closed without merge, the agent has ended or it waits longer than 7 days"),
       },
       required: ["agent"],
@@ -278,6 +281,7 @@ const WRITE_TOOLS = [
         branch: S("Optional: start in a new git worktree on this new branch, next to the project (the project must be a git repository)"),
         autonomous: { type: "boolean", description: "Autonomous mode (default false): the agent works without asking, opens a pull request with auto-merge, waits for the CI, fixes failures and conflicts itself until it is merged and live, then ends itself. Needs prompt and a git project; without branch it gets its own new worktree branch auto/<name>. Claude runs in mode auto." },
         after_pr: S("Optional: start the agent only once this pull request is merged (checked every minute; the start is dropped if the pull request is closed without merge or waits longer than 7 days). A pull request URL, owner/repo#12, or #12 for the project's repository"),
+        notify: { type: "boolean", description: "Send the user a push notification with a short summary when the agent has finished this or waits for the user (default false)" },
       },
       required: ["project"],
     },
@@ -339,6 +343,14 @@ const WRITE_TOOLS = [
     description: "Drop a scheduled agent start or message (from list_scheduled) before its pull request is merged. Before calling, tell the user what will be dropped and wait for a clear yes.",
     inputSchema: { type: "object", properties: { id: S("Id from list_scheduled") }, required: ["id"] },
     annotations: { destructiveHint: true },
+  },
+  {
+    name: "watch_agent",
+    description: "Send the user a push notification with a short summary (what was done, what is open, pull request link) the next time an agent has finished its turn or waits for the user (question or approval), "
+      + "also if notifications for finished agents are off in the app. One notification, then the watch ends; it ends too when the agent is closed, at the latest after a day. "
+      + "Use it when the user wants to be told when an agent is done, instead of waiting. start_agent and send_message do the same with notify true.",
+    inputSchema: { type: "object", properties: { agent: AGENT }, required: ["agent"] },
+    annotations: { destructiveHint: false },
   },
   {
     name: "create_project",
@@ -817,12 +829,14 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
       if (args.drop_queued !== undefined && typeof args.drop_queued !== "boolean") throw new McpToolError("drop_queued must be true or false");
       const after = String(args.after_pr ?? "").trim();
       if (after && mode !== "queue") throw new McpToolError("after_pr works only with mode queue");
-      if (mode !== "queue") return urgentReply(d, a, mode, text, args.drop_queued ?? mode === "cancel");
+      if (args.notify !== undefined && typeof args.notify !== "boolean") throw new McpToolError("notify must be true or false");
+      if (args.notify && mode === "cancel") throw new McpToolError("notify works with mode queue or force");
+      if (mode !== "queue") { const out = await urgentReply(d, a, mode, text, args.drop_queued ?? mode === "cancel"); if (args.notify) d.watch(a.id); return out; }
       if (args.drop_queued) throw new McpToolError("drop_queued needs mode force or cancel");
       if (after) {
         const pr = await afterPr(d, after, { agent: a.id });
         if (pr) {
-          const it = d.schedule({ pr, message: { agent: a.id, session: a.session, project: a.project, text } });
+          const it = d.schedule({ pr, message: { agent: a.id, session: a.session, project: a.project, text, notify: args.notify || undefined } });
           d.log("schedule", a, "Nachricht nach " + prTag(pr) + ": " + clip(text, 300));
           return JSON.stringify({ scheduled: it.id, waits_for: prTag(pr), action: "send_message", agent: a.id, project: a.project,
             note: "The pull request is still open. The message is sent once it is merged (checked every minute), as long as the agent still runs. list_scheduled shows it, cancel_scheduled drops it." });
@@ -830,6 +844,7 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
       }
       const r = await d.send(a.id, text);
       noteSend(a.id, (d.now || Date.now)());
+      if (args.notify) d.watch(a.id);
       d.log("send", a, clip(text, 300));
       const pre = after ? "The pull request was already merged. " : "";
       return pre + (r === "queued" ? `${a.project} is busy, the message is queued and will be sent when it is free.` : `Sent to ${a.project}.`);
@@ -863,6 +878,7 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
       if (!set.includes(kind)) throw new McpToolError(`${pubKind(kind)} is not set up on this server. Kinds set up: ${valid}`);
       const prompt = String(args.prompt ?? "").trim();
       if (prompt.length > 8000) throw new McpToolError("prompt is too long (max 8000 characters)");
+      if (args.notify !== undefined && typeof args.notify !== "boolean") throw new McpToolError("notify must be true or false");
       if (args.autonomous !== undefined && args.autonomous !== null && typeof args.autonomous !== "boolean") throw new McpToolError("autonomous must be true or false");
       const auto = args.autonomous === true;
       if (auto) {
@@ -876,7 +892,7 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
       if (String(args.after_pr ?? "").trim()) {
         const pr = await afterPr(d, args.after_pr, { project: p.name });
         if (pr) {
-          const it = d.schedule({ pr, start: { project: p.name, kind, prompt: prompt || undefined, ...opts, autonomous: auto || undefined } });
+          const it = d.schedule({ pr, start: { project: p.name, kind, prompt: prompt || undefined, ...opts, autonomous: auto || undefined, notify: args.notify || undefined } });
           d.log("schedule", { id: "", project: p.name, kind, status: "", title: opts.title || "", waiting: false }, pubKind(kind) + " starten nach " + prTag(pr) + (prompt ? ": " + clip(prompt, 300) : ""));
           return JSON.stringify({ scheduled: it.id, waits_for: prTag(pr), action: "start_agent", project: p.name, kind: pubKind(kind),
             note: "The pull request is still open. The agent starts once it is merged (checked every minute) and the user gets a push notification. list_scheduled shows it, cancel_scheduled drops it." });
@@ -891,6 +907,7 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
       catch (e: any) { throw new McpToolError("start_agent failed. " + (e?.status && e?.message ? String(e.message) : "Internal error")); }
       if (prompt) noteSend(r.id, (d.now || Date.now)());
       if (auto) d.autonomous(r.id);
+      if (args.notify) d.watch(r.id);
       d.log("start", { id: r.id, project: p.name, kind, status: "working", title: opts.title || "", waiting: false }, pubKind(kind) + (r.model ? " " + r.model : "") + (prompt ? ": " + clip(prompt, 300) : ""));
       // Name oder erste Nachricht gescheitert: der Agent läuft trotzdem, also ID mit Hinweis statt Fehler
       const warn = r.warnings || [];
@@ -898,7 +915,7 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
       const failedName = warn.some(w => w.startsWith("Namen setzen"));
       return JSON.stringify({
         agent: r.id, project: p.name, kind: pubKind(kind), model: r.model, effort: r.effort, mode: r.mode, worktree: r.worktree,
-        title: opts.title ? (failedName ? "not set" : opts.title) : undefined, first_message: prompt ? (failedFirst ? "failed" : "sent") : "none",
+        title: opts.title ? (failedName ? "not set" : opts.title) : undefined, first_message: prompt ? (failedFirst ? "failed" : "sent") : "none", notify: args.notify ? true : undefined,
         autonomous: auto || undefined, branch: auto ? opts.branch : undefined,
         warnings: warn.length ? warn : undefined,
         note: (already ? already + " " : "") + (warn.length ? "The agent is running. Tell the user what failed; send the first message again with send_message if needed."
@@ -966,6 +983,15 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
         note: (r === "queued" ? "The agent is busy; the instruction is queued and goes out when it is free. " : "Sent. ")
           + "Use wait_for_agent to hear back, pr_status to see the pull request afterwards.",
       });
+    }
+    case "watch_agent": {
+      const a = findAgent(list, args.agent);
+      d.watch(a.id);
+      d.log("watch", a, a.title ? clip(a.title, 200) : a.project);
+      const now = a.waiting ? `${a.project} already waits for the user (pending_questions shows the question); the notification comes the next time it finishes or asks again.`
+        : a.status === "working" || (a.queued || 0) > 0 ? `${a.project} is working; the user gets a push notification with a short summary when it has finished or needs them.`
+        : `${a.project} is not working right now (${a.status}); the notification comes the next time it finishes a turn or needs the user.`;
+      return JSON.stringify({ agent: a.id, project: a.project, watching: true, note: now });
     }
     case "create_project": {
       const name = String(args.name ?? "").trim();

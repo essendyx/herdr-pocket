@@ -81,6 +81,7 @@ function fakeDeps(mode: McpMode = "full", extra: McpProject[] = []) {
     schedule: it => { const x = { ...it, id: "s" + (sched.length + 1), created: 0 }; sched.push(x); calls.push(["schedule", x]); return x; },
     scheduled: () => sched,
     unschedule: id => { const i = sched.findIndex(x => x.id === id); return i < 0 ? null : sched.splice(i, 1)[0]; },
+    watch: id => { calls.push(["watch", id]); },
   };
   return { d, calls, dialogs };
 }
@@ -103,7 +104,7 @@ test("Werkzeuge je Stufe: aus keine, lesen ohne Schreibwerkzeuge, voll alle", as
   expect(toolsFor("off")).toEqual([]);
   const READ = ["list_agents", "read_chat", "list_projects", "agent_summary", "agent_diff", "usage", "agent_options", "search", "wait_for_agent", "get_usage", "pr_status", "list_scheduled", "pending_questions"];
   expect(toolsFor("read").map(t => t.name)).toEqual(READ);
-  expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "stop_agent", "close_finished_agents", "rebase_agent", "cancel_scheduled", "create_project", "archive_project", "unarchive_project"]);
+  expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "stop_agent", "close_finished_agents", "rebase_agent", "cancel_scheduled", "watch_agent", "create_project", "archive_project", "unarchive_project"]);
   for (const t of toolsFor("read")) expect(t.annotations).toEqual({ readOnlyHint: true });
   const { d, calls } = fakeDeps("read");
   const l = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/list" });
@@ -722,6 +723,29 @@ test("usage: Agent oder Projekt, Zeitraum, Vorgabe 7 Tage ohne Agent, Fehler", a
   expect(calls).toEqual([]);
 });
 
+test("notify und watch_agent: Push mit Fazit merken, erst nach erfolgreichem Senden", async () => {
+  const { d, calls } = fakeDeps();
+  const st = JSON.parse(text(await call(d, "start_agent", { project: "api", prompt: "Baue X", notify: true })));
+  expect(st.notify).toBe(true);
+  expect(calls.filter(c => c[0] === "watch")).toEqual([["watch", "w9:p1"]]);
+  await call(d, "send_message", { agent: "w2:p1", text: "weiter", notify: true });
+  await call(d, "send_message", { agent: "w1:p2", text: "jetzt", mode: "force", notify: true });
+  expect(calls.filter(c => c[0] === "watch").map(c => c[1])).toEqual(["w9:p1", "w2:p1", "w1:p2"]);
+  // Abgelehnt: keine Wache
+  expect(text(await call(d, "send_message", { agent: "w2:p1", mode: "cancel", notify: true }))).toContain("queue or force");
+  expect(text(await call(d, "send_message", { agent: "shop", text: "x", mode: "force", notify: true }))).toContain("waits for the user");
+  expect(text(await call(d, "start_agent", { project: "api", notify: "ja" }))).toContain("notify must be true or false");
+  expect(calls.filter(c => c[0] === "watch").length).toBe(3);
+  // watch_agent
+  const w = JSON.parse(text(await call(d, "watch_agent", { agent: "blog" })));
+  expect(w).toMatchObject({ agent: "w1:p2", watching: true });
+  expect(w.note).toContain("is working");
+  expect(JSON.parse(text(await call(d, "watch_agent", { agent: "shop" }))).note).toContain("already waits");
+  expect(JSON.parse(text(await call(d, "watch_agent", { agent: "w2:p1" }))).note).toContain("not working right now");
+  expect(calls.find(c => c[0] === "log" && c[1] === "watch")).toEqual(["log", "watch", "w1:p2", "blog"]);
+  expect((await call(fakeDeps("read").d, "watch_agent", { agent: "blog" })).result.isError).toBe(true);
+});
+
 test("after_pr: Start und Nachricht vormerken, gemergt sofort, geschlossen oder unlesbar Fehler; auflisten und verwerfen", async () => {
   const { d, calls } = fakeDeps();
   const st = JSON.parse(text(await call(d, "start_agent", { project: "api", prompt: "Weiter mit Teil 2", model: "sonnet", after_pr: "#1" })));
@@ -757,6 +781,13 @@ test("after_pr: Start und Nachricht vormerken, gemergt sofort, geschlossen oder 
   expect(sch).toMatchObject({ prompt: "Teil 3", autonomous: true });
   expect(sch.branch).toMatch(/^auto\/teil-[0-9a-z]+$/);
   expect(au.calls.find(c => c[0] === "autonomous")).toBeUndefined();
+  // notify wird mit vorgemerkt, nicht sofort gesetzt
+  await call(au.d, "start_agent", { project: "api", prompt: "Teil 4", notify: true, after_pr: "#1" });
+  await call(au.d, "send_message", { agent: "w2:p1", text: "Weiter", notify: true, after_pr: "#1" });
+  const sc = au.calls.filter(c => c[0] === "schedule").map(c => c[1]);
+  expect(sc[1].start.notify).toBe(true);
+  expect(sc[2].message.notify).toBe(true);
+  expect(au.calls.find(c => c[0] === "watch")).toBeUndefined();
 });
 
 test("rebase_agent: Anweisung mit Hauptbranch, Sprache, Zusatz; Fehler ohne Repo, auf main, bei offener Frage", async () => {
