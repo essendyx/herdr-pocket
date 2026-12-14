@@ -214,7 +214,30 @@
     const n = lv => v.checks.filter(c => c.level === lv).length, e = n("error"), w = n("warn");
     const sum = !e && !w ? T("Alles in Ordnung") : [e ? PL(e, "1 Fehler", "{n} Fehler") : "", w ? PL(w, "1 Warnung", "{n} Warnungen") : ""].filter(Boolean).join(", ");
     return '<div class="row"><div class="lbl">' + esc(sum) + '<small>Was für einen reibungslosen Betrieb nötig ist</small></div><button type="button" class="btn" data-doctor-run' + (v.busy ? " disabled" : "") + '>' + (v.busy ? "Prüfe …" : "Neu prüfen") + '</button></div>' +
-      v.checks.map(c => '<div class="row dcheck"><span class="lamp ' + (c.level === "error" ? "error" : c.level === "warn" ? "warn" : "ok") + '" role="img" aria-label="' + (c.level === "error" ? "Fehler" : c.level === "warn" ? "Warnung" : "In Ordnung") + '"></span><div class="lbl" data-noi18n>' + esc(c.text) + (c.hint ? '<small>' + esc(c.hint) + '</small>' : "") + '</div></div>').join("");
+      v.checks.map(c => '<div class="row dcheck"><span class="lamp ' + (c.level === "error" ? "error" : c.level === "warn" ? "warn" : "ok") + '" role="img" aria-label="' + (c.level === "error" ? "Fehler" : c.level === "warn" ? "Warnung" : "In Ordnung") + '"></span><div class="lbl" data-noi18n>' + esc(c.text) + (c.hint ? '<small>' + esc(c.hint) + '</small>' : "") +
+        (c.id === "browser" && dRestart.err ? '<small class="derr" role="alert">' + esc(T(dRestart.err)) + '</small>' : "") + '</div>' + (c.id === "browser" ? dRestartBtn(c) : "") + '</div>').join("");
+  }
+  // Browser neu starten direkt am Systemzustand: derselbe Ablauf wie im Browser-Tab (H.repairBrowser), danach neu prüfen.
+  // Läuft der Browser, will der Knopf zweimal getippt werden, denn ein Neustart unterbricht Agents, die ihn gerade nutzen.
+  const dRestart = { busy: false, err: "", armed: 0 };
+  function dRestartBtn(c) {
+    if (integ.browser && integ.browser.canRestart === false) return "";
+    const armed = Date.now() - dRestart.armed < 4000;
+    return '<button type="button" class="btn' + (armed ? " warn" : "") + '" data-doctor-brestart data-level="' + esc(c.level) + '"' + (dRestart.busy ? " disabled" : "") + '>' +
+      (dRestart.busy ? "Startet neu …" : armed ? "Wirklich neu starten?" : "Browser neu starten") + '</button>';
+  }
+  async function doctorRestartBrowser(level) {
+    if (dRestart.busy) return;
+    if (level === "ok" && Date.now() - dRestart.armed > 4000) {
+      dRestart.armed = Date.now(); paintGroup("doctorGroup", doctorSetHTML);
+      setTimeout(() => paintGroup("doctorGroup", doctorSetHTML), 4100);
+      return;
+    }
+    Object.assign(dRestart, { busy: true, err: "", armed: 0 }); paintGroup("doctorGroup", doctorSetHTML);
+    const r = await H.repairBrowser();
+    Object.assign(dRestart, { busy: false, err: r && !r.ok ? r.error : "" });
+    loadDoctor();
+    if (H.S.browser) API.get("/api/settings/browser").then(b => { integ.browser = b; paintInteg(); }).catch(() => {});
   }
   function loadDoctor() {
     if (integ.doctor && !integ.doctor.error) integ.doctor.busy = true;
@@ -1142,6 +1165,7 @@
   let restartArmed = 0;
   function integClick(t) {
     if (t.hasAttribute("data-doctor-run")) { loadDoctor(); return true; }
+    if (t.hasAttribute("data-doctor-brestart")) { doctorRestartBrowser(t.dataset.level); return true; }
     if (acctClick(t)) return true;
     if (t.dataset.mailPreset) {
       const [h, p, sec] = MAIL_PRESET[t.dataset.mailPreset];

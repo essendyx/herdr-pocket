@@ -51,18 +51,22 @@
     if (warnShown !== html) { warnShown = html; el.innerHTML = html; }
     el.hidden = !bad;
   }
-  // Abhilfe aus der App: Chrome neu starten, kurz warten, neu prüfen und die Ansicht neu verbinden
-  async function repairBrowser() {
-    if (bbusy) return;
+  // Abhilfe aus der App: Chrome neu starten, kurz warten, neu prüfen und die Ansicht neu verbinden. Auch der Systemzustand
+  // in den Einstellungen nutzt das; läuft schon ein Neustart, bekommt ein zweiter Aufruf denselben. Ergebnis { ok, error }.
+  let brepair = null;
+  function repairBrowser() { return brepair || (brepair = doRepair().finally(() => { brepair = null; })); }
+  async function doRepair() {
     bbusy = true; paintWarn();
+    let res;
     try {
       await H.API.post("/api/settings/browser/restart");
       let h = null;
       for (let i = 0; i < 10 && !(h && h.ok); i++) { await new Promise(r => setTimeout(r, REPAIR_WAIT)); h = await checkBrowser(); }
-      if (h && h.ok) { toast("Browser läuft wieder"); const fr = $("#browserFrame"); if (fr) fr.innerHTML = ""; }
-      else toast("Der Neustart hat nicht geholfen. Einstellungen > Browser zeigt den Zustand");
-    } catch (e) { toast(e.message); }
+      if (h && h.ok) { toast("Browser läuft wieder"); const fr = $("#browserFrame"); if (fr) fr.innerHTML = ""; res = { ok: true }; }
+      else { const m = "Der Neustart hat nicht geholfen. Einstellungen > Browser zeigt den Zustand"; toast(m); res = { ok: false, error: m }; }
+    } catch (e) { toast(e.message); res = { ok: false, error: e.message || "Fehler" }; }
     bbusy = false; paintWarn(); renderBrowser();
+    return res;
   }
   let REPAIR_WAIT = 2000;
   H.browserTest = { set wait(v) { REPAIR_WAIT = v; } };

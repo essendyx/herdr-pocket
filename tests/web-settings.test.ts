@@ -474,6 +474,55 @@ test("Einstellungen: Systemzustand mit Ampel und Hinweis, Neu prüfen lädt erne
   await w.happyDOM.abort(); w.close();
 });
 
+test("Systemzustand: Browser neu starten direkt an der Browser-Zeile, Lade-Zustand, neu prüfen, Fehler sichtbar", async () => {
+  let up = false;
+  fake.DOCTOR = () => [{ id: "herdr", level: "ok", text: "herdr läuft und antwortet" },
+    up ? { id: "browser", level: "ok", text: "Browser für die Agents läuft" } : { id: "browser", level: "error", text: "Browser ist eingeschaltet, antwortet aber nicht", hint: "Einstellungen, Browser neu starten" }];
+  fake.bhealth = { ok: false, page: false, stream: "unbekannt" };
+  fake.bhealthAfter = { ok: true, page: true, stream: "ok" };
+  try {
+    calls.length = 0;
+    (STATE as any).browser = true;
+    const w: any = await openSettings();
+    (STATE as any).browser = false;
+    w.HerdrApp.browserTest.wait = 30;
+    const d = w.document;
+    await tick(60);
+    const g = d.getElementById("doctorGroup")!;
+    const btn = () => g.querySelector("[data-doctor-brestart]") as any;
+    // Nur die Browser-Zeile hat den Knopf; der Knopf unter Funktionen bleibt
+    expect(g.querySelectorAll("[data-doctor-brestart]").length).toBe(1);
+    expect(btn().closest(".dcheck").textContent).toContain("antwortet aber nicht");
+    expect(d.querySelector("[data-brestart]")).not.toBeNull();
+    // Fehler: ein Tipp startet sofort, Knopf gesperrt, solange der Neustart läuft
+    up = true;
+    btn().click();
+    await tick(10);
+    expect(btn().disabled).toBe(true);
+    expect(btn().textContent).toBe("Startet neu …");
+    const n = calls.filter(c => c.p === "/api/doctor").length;
+    await tick(120);
+    expect(calls.filter(c => c.p === "/api/settings/browser/restart").length).toBe(1);
+    expect(calls.filter(c => c.p === "/api/doctor").length).toBe(n + 1);
+    expect(btn().disabled).toBe(false);
+    expect(btn().textContent).toBe("Browser neu starten");
+    expect(g.querySelector(".dcheck .lamp.error")).toBeNull();
+    // Browser läuft: erst nach dem zweiten Tipp; Fehler des Servers steht in der Zeile
+    fake.brestartFail = "Neustart ging nicht: kaputt";
+    calls.length = 0;
+    btn().click();
+    await tick(20);
+    expect(calls.some(c => c.p === "/api/settings/browser/restart")).toBe(false);
+    expect(btn().textContent).toBe("Wirklich neu starten?");
+    btn().click();
+    await tick(120);
+    expect(calls.filter(c => c.p === "/api/settings/browser/restart").length).toBe(1);
+    expect(g.querySelector(".derr")!.textContent).toBe("Neustart ging nicht: kaputt");
+    expect(btn().disabled).toBe(false);
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.DOCTOR = null; fake.bhealth = null; fake.bhealthAfter = null; fake.brestartFail = null; }
+});
+
 test("Einstellungen: Push-Details schalten notify.detail, Vorgabe aus, ganzes Objekt geht mit", async () => {
   const w = await openSettings();
   const d = w.document;
