@@ -14,7 +14,11 @@ All settings are environment variables. The setup wizard writes them to `~/.conf
 | `CF_ACCESS_AUD` / `CF_ACCESS_AUD_FILE` | | Application AUD tag, directly or from a file |
 | `HERDR_APP_EMAIL` | | Email address allowed in, several separated by commas (e.g. `me@example.com,partner@example.com`) |
 | `HERDR_APP_MCP_AUD` / `HERDR_APP_MCP_AUD_FILE` | | Optional, Cloudflare Access only. AUD tag of a second Access application for remote control over MCP, see [Remote control (MCP)](remote-mcp.md). Can also be entered in the app (Settings, Features, Remote control), which takes precedence. Without any there is no `/mcp` endpoint |
-| `HERDR_APP_MCP_URL` | | Optional. Public address of the MCP endpoint (e.g. `https://herdr-mcp.example.com/mcp`), shown and checked in the settings; can also be entered there |
+| `HERDR_APP_MCP_URL` | | Optional. Public address of the MCP endpoint (e.g. `https://herdr-mcp.example.com/mcp`), shown and checked in the settings; can also be entered there. With OIDC required (unless the audience is this address): it is the `resource` in the protected resource metadata |
+| `HERDR_APP_MCP_OIDC_ISSUER` | | Optional. Remote control over MCP with your own OAuth 2.1 / OIDC server instead of Cloudflare Access, e.g. Keycloak: the issuer exactly as in the tokens (`https://auth.example.com/realms/alfred`). Needs `HERDR_APP_MCP_OIDC_AUDIENCE` and `HERDR_APP_MCP_URL`. See [Setup with Keycloak](remote-mcp.md#setup-with-keycloak-oidc) |
+| `HERDR_APP_MCP_OIDC_AUDIENCE` | | With OIDC: the audience the tokens must carry (`aud`), recommended the endpoint's address. Several separated by commas, one must match |
+| `HERDR_APP_MCP_OIDC_CLIENT_ID` | | With OIDC, recommended: only tokens issued to this client (`azp`), several separated by commas. Empty = any client of the issuer |
+| `HERDR_APP_MCP_OIDC_USERS` | | With OIDC, optional: only these users (`preferred_username` or verified e-mail), separated by commas. Empty = anyone the issuer signs in |
 | `HERDR_APP_MCP_ORIGINS` | `https://claude.ai,https://claude.com` | Pages whose `Origin` header `/mcp` accepts. Server-side MCP clients send none; any other origin is refused (protection against cross-site requests) |
 | `HERDR_APP_AUTH` | | `local` = the app's own sign-in (password, authenticator app, passkeys; set the password with `bun server/authcli.ts passwort`). `none` = no login (trusted networks only, see [SECURITY.md](../SECURITY.md)) |
 | `HERDR_APP_STATE` | `~/.config/herdr-app` | State: push keys, settings, sleeping agents, queue, usage |
