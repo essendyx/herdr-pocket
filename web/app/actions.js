@@ -13,7 +13,7 @@
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ renameAi, agentHereAsk, answer, canNewChat, canRename, closeProject, closeShell, commentOn, copyText, dictate, endAgent,
     get handoffCmd() { return handoffCmd; }, set handoffCmd(v) { handoffCmd = v; }, handoffSheet,
-    get laterFired() { return laterFired; }, set laterFired(v) { laterFired = v; }, laterPick, markVoice, newChat, noteDialogs,
+    get laterFired() { return laterFired; }, set laterFired(v) { laterFired = v; }, laterPick, markVoice, newChat, newChatNow, noteDialogs,
     optimizeMsg, get rec() { return rec; }, set rec(v) { rec = v; }, renameAgent, restartAgent, oldAcctHTML, oldAcctAsk, send, sendKey, setCfg, sleepAgent,
     startNew, stopAgent, unqueue, get voice() { return voice; }, set voice(v) { voice = v; },
     get voiceBusy() { return voiceBusy; }, set voiceBusy(v) { voiceBusy = v; }, whenShort });
@@ -170,15 +170,20 @@
     finally { H.optBusy = null; renderMain(); }
   }
   // Neue Anfrage: Verlauf leeren und im selben Fenster neu anfangen. Der Server schickt den Befehl der jeweiligen
-  // Agent-Art (/clear oder /new). Vorher fragen: der Verlauf ist danach aus dem Chat verschwunden.
+  // Agent-Art (/clear oder /new). Abgesichert ist es, weil der Verlauf danach aus dem Chat verschwindet: im Menü mit
+  // Rückfrage, der Knopf in der Zeile wie die Tasten im Chat mit zweitem Tippen (events.js).
   function canNewChat(a) { return !!a && !a.sleeping && a.status !== "working" && a.status !== "blocked"; }
+  function newChatNow(a) {
+    if (!canNewChat(a)) return;
+    act(() => API.post("/api/agents/" + enc(a.id) + "/newchat")).then(() => {
+      H.openAgent(a.id); refreshState();
+      setTimeout(() => { loadFeed(a.id); const m = $("#msg"); if (m && state.agent === a.id) m.focus(); }, 700);
+    }).catch(() => {});
+  }
   function newChat(a) {
     if (!canNewChat(a)) return;
     confirmSheet("Neue Anfrage?", T("Der Verlauf von „{name}“ wird geleert, {agent} fängt im selben Ordner neu an. Die bisherige Unterhaltung bleibt gespeichert und lässt sich später fortsetzen.", { name: a.title || a.project, agent: H.kindName(a) }), [
-      { l: "Verlauf leeren", kind: "danger", act: () => act(() => API.post("/api/agents/" + enc(a.id) + "/newchat")).then(() => {
-        H.openAgent(a.id); refreshState();
-        setTimeout(() => { loadFeed(a.id); const m = $("#msg"); if (m && state.agent === a.id) m.focus(); }, 700);
-      }).catch(() => {}) },
+      { l: "Verlauf leeren", kind: "danger", act: () => newChatNow(a) },
       { l: "Abbrechen" }]);
   }
   async function sendKey(label) {

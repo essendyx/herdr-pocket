@@ -131,7 +131,7 @@
       previewsOf(a).slice(0, 1).map(p => '<button type="button" class="bmark pmark" data-preview="' + Number(p.port) + '" title="Dev-Server ansehen">:' + Number(p.port) + '</button>').join("") +
       '<span class="ago" id="' + cid + 's">' + esc(ago(st === "working" ? a.since : a.lastActive || a.since, st)) + '</span>' +
       // Neue Anfrage (Verlauf leeren): beim Überfahren anstelle der Zeit, im selben Platz. Nur wenn der Agent nichts tut.
-      (H.canNewChat(a) ? '<button type="button" class="rownew hov" data-newchat="' + esc(a.id) + '" title="Verlauf leeren und neue Anfrage stellen">Neu</button>' : "") + '</span>' +
+      (H.canNewChat(a) ? '<button type="button" class="rownew hov' + (H.armed === "newchat:" + a.id ? " armed" : "") + '" data-newchat="' + esc(a.id) + '" title="Verlauf leeren und neue Anfrage stellen">Neu</button>' : "") + '</span>' +
       (cur ? '<span class="meta">' + (a.branch ? '<code data-noi18n>' + esc(a.branch) + '</code> · ' : "") + cfgHTML(a) + '</span>' : "") +
       (H.watchCard ? H.watchCard(a) : "") + ask + '</div>';
   }

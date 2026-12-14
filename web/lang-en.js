@@ -2402,6 +2402,7 @@ window.I18N_EN = {
 "Neue Anfrage?": "New request?",
 "Neue Anfrage (Verlauf leeren)": "New request (clear history)",
 "Verlauf leeren": "Clear history",
+"Nochmal tippen: Verlauf leeren": "Tap again: clear history",
 "Ton auf diesem Gerät": "Sound on this device",
 "Ton, wenn ein Agent fertig ist": "Sound when an agent is done",
 "Kurzes Pling, solange die App offen ist. Nicht bei stummgeschalteten Agents und in der Nachtruhe.": "A short chime while the app is open. Not for muted agents and not during quiet hours.",

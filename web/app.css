@@ -681,6 +681,9 @@ input, textarea, select { font-size: 16px !important; }
 /* Neue Anfrage: liegt beim Überfahren über der Zeit, im selben Platz, die Zeit blendet dafür aus */
 .card.arow .rownew { position: absolute; right: 0; top: 50%; transform: translateY(-50%); padding: 1px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); font-size: 11.5px; font-weight: 600; color: var(--fg); cursor: pointer; }
 .card.arow .rownew:hover { border-color: var(--accent); color: var(--accent); }
+/* Scharf nach dem ersten Tippen (wie die Tasten im Chat): rot und sichtbar, auch wenn die Maus die Zeile verlässt */
+.card.arow .rownew.armed { opacity: 1; background: #d14343; color: #fff; border-color: #d14343; }
+@media (hover: hover) { .card.arow .hasnew:has(.rownew.armed) .ago { visibility: hidden; } }
 @media (hover: hover) { .card.arow:hover .hasnew .ago, .card.arow .hasnew:has(.rownew:focus-visible) .ago { visibility: hidden; } }
 /* Ohne Maus gibt es kein Überfahren: Neue Anfrage und Entfernen stehen dort im Menü (langer Druck) */
 @media (hover: none) { .card.arow .hov { display: none; } }

@@ -137,7 +137,19 @@
       closeSheet(); if (f) f(v); return;
     }
     if (t.id === "undoBtn") { $("#undo").hidden = true; if (H.undoFn) H.undoFn(); H.undoFn = null; return; }
-    if (t.dataset.newchat) { e.stopPropagation(); H.newChat(byId(t.dataset.newchat)); return; }
+    if (t.dataset.newchat) {
+      // Verlauf leeren aus der Zeile: wie die Tasten im Chat erst beim zweiten Tippen (H.armed, list.js zeichnet es nach)
+      e.stopPropagation();
+      const k = "newchat:" + t.dataset.newchat;
+      if (H.armed !== k) {
+        document.querySelectorAll(".keys .armed, [data-newchat].armed").forEach(b => b.classList.remove("armed"));
+        H.armed = k; t.classList.add("armed"); toast(T("Nochmal tippen: Verlauf leeren"));
+        clearTimeout(H.armT); H.armT = setTimeout(() => { if (H.armed === k) H.armed = null; document.querySelectorAll("[data-newchat].armed").forEach(b => b.classList.remove("armed")); }, 2500);
+        return;
+      }
+      H.armed = null; clearTimeout(H.armT); t.classList.remove("armed");
+      H.newChatNow(byId(t.dataset.newchat)); return;
+    }
     if (t.dataset.wake) { wake(t.dataset.wake, t.closest(".card") || t); return; }
     if (t.dataset.forget) {
       e.stopPropagation();
@@ -267,7 +279,7 @@
     if (t.dataset.qdel != null) { unqueue(state.agent, t.dataset.qdel); return; }
     if (t.dataset.key && CAPPED.test(t.dataset.key) && H.armed !== t.dataset.key) {
       // Gefährliche Tasten brauchen ein zweites Tippen
-      document.querySelectorAll(".keys .armed").forEach(b => b.classList.remove("armed"));
+      document.querySelectorAll(".keys .armed, [data-newchat].armed").forEach(b => b.classList.remove("armed"));
       H.armed = t.dataset.key; t.classList.add("armed"); toast("Nochmal tippen: " + t.dataset.key);
       clearTimeout(H.armT); H.armT = setTimeout(() => { H.armed = null; t.classList.remove("armed"); }, 2500);
       return;
