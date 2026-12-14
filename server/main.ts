@@ -18,7 +18,8 @@ import { Poller } from "./poller.ts";
 import { Actions, ActionError, codexMode } from "./actions.ts";
 import { PromptQueue } from "./queue.ts";
 import { Activity, LABEL, answerLabel, toJsonl } from "./activity.ts";
-import { readSession, transcriptPath, type SessionInfo } from "./transcript.ts";
+import { findTranscript, readSession, readSessionFile, transcriptPath, type SessionInfo } from "./transcript.ts";
+import { ChatFallbacks, fallbackReason, type FallbackReason } from "./chatfallback.ts";
 import { agyPath, searchAgy, refreshAgyModels, agyAccount, agyDir } from "./agy.ts";
 import { readAgentLog, codexPath, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, opencodeStale, codexUsage, codexHome, codexFreshScreen, codexProcs, opencodeDb } from "./agentlogs.ts";
 import { codexModels } from "./codexmodels.ts";
@@ -271,7 +272,7 @@ async function chatReportData(a: Agent) {
   const feed = i?.feed ?? [];
   let raw: { name: string; text: string } | undefined;
   try {
-    const path = a.sessionId ? (a.kind === "claude" ? transcriptPath(a.cwd, a.sessionId) : a.kind === "codex" ? codexPath(a.sessionId) : a.kind === "agy" ? agyPath(a.sessionId) : null) : null;
+    const path = a.sessionId ? (a.kind === "claude" ? claudeFile(a) : a.kind === "codex" ? codexPath(a.sessionId) : a.kind === "agy" ? agyPath(a.sessionId) : null) : null;
     // Immer transkript.jsonl, den Namen erwartet die Inbox; welcher Agent, steht in meta.json
     if (path) raw = { name: "transkript.jsonl", text: await readTail(path) };
   } catch {}
@@ -289,6 +290,9 @@ async function diagnostics(ua: string): Promise<string> {
     "Funktionen: " + JSON.stringify(FEATURES),
     "Zugang: " + (process.env.CF_ACCESS_TEAM_DOMAIN ? "cloudflare" : process.env.HERDR_APP_AUTH === "none" ? "vpn" : process.env.HERDR_APP_DEV ? "lokal" : "?"),
     "Browser des Nutzers: " + ua.slice(0, 200),
+    "",
+    "Chat zeigte Terminal statt Verlauf (letzte 5, chat-fallbacks.jsonl):",
+    ...(() => { const l = chatFallbacks.list().slice(-5); return l.length ? l.map(x => [x.at.slice(0, 19), x.reason, x.kind, x.version, x.project, x.sessionId].filter(Boolean).join(" ")) : ["(keine)"]; })(),
     "",
     "Letzte Warnungen und Fehler des Servers:",
     ...(LOG_RING.length ? LOG_RING.slice(-30) : ["(keine)"]),
@@ -543,13 +547,7 @@ const accountRunning = new Set<string>();    // gerade dabei
 function idents() { return { claude: claudeIdent(homedir()), codex: (FEATURES.kinds || []).includes("codex") ? codexIdent(codexHome()) : null }; }
 function claudeFileOf(a: { id: string }): string | null {
   const ag = agentOf(a.id);
-  if (!ag?.sessionId) return null;
-  for (const dir of [ag.home, ag.cwd]) {
-    if (!dir) continue;
-    const f = transcriptPath(dir, ag.sessionId);
-    if (existsSync(f)) return f;
-  }
-  return null;
+  return ag ? claudeFile(ag) : null;
 }
 function staleNow(force = false): Stale[] {
   const now = Date.now();
@@ -842,21 +840,40 @@ async function loginRoute(req: Request, url: URL, ok: boolean, ip: string): Prom
 // Verlaufsdaten je Agent, zwischengespeichert nach Sitzung und Änderungszeit der Datei (siehe feedcache.ts)
 const sessionCache = new FeedCache<SessionInfo | null>();
 const sessions = sessionCache.map;
+// Verlaufsdatei eines Claude-Agents: Startordner der Pane, aktueller Ordner, sonst Suche über alle Projektordner
+// (transcript.ts, findTranscript). Nie nur der aktuelle Ordner: der wandert mit laufenden Befehlen.
+function claudeFile(a: { sessionId: string | null; cwd: string; home?: string }): string | null {
+  return a.sessionId ? findTranscript(a.sessionId, [a.home, a.cwd]) : null;
+}
 function mtimeOf(a: Agent): number {
   if (!a.sessionId) return 0;
   if (a.kind === "codex" || a.kind === "agy" || a.kind === "opencode") return agentLogMtime(a.kind, a.sessionId);
-  try { return statSync(transcriptPath(a.cwd, a.sessionId)).mtimeMs; } catch { return 0; }
+  const f = claudeFile(a);
+  try { return f ? statSync(f).mtimeMs : 0; } catch { return 0; }
 }
 async function session(a: Agent): Promise<SessionInfo | null> {
-  const m = mtimeOf(a), key = (a.kind || "claude") + "|" + a.cwd + "|" + (a.sessionId || "");
+  const other = a.kind === "codex" || a.kind === "agy" || a.kind === "opencode";
+  const file = other ? null : claudeFile(a);
+  const m = mtimeOf(a), key = (a.kind || "claude") + "|" + (other ? a.cwd : file || "") + "|" + (a.sessionId || "");
   const c = sessionCache.get(a.id, key, m);
   if (c) return c.info;
   let info: SessionInfo | null = null;
   try {
-    if (a.sessionId && m) info = a.kind === "codex" || a.kind === "agy" || a.kind === "opencode" ? await readAgentLog(a.kind, a.sessionId, a.cwd) : await readSession(a.cwd, a.sessionId);
+    if (a.sessionId && m) info = other ? await readAgentLog(a.kind, a.sessionId, a.cwd) : file ? await readSessionFile(file) : null;
   } catch (e) { console.error("Verlauf:", e); }
   sessionCache.set(a.id, key, m, info);
   return info;
+}
+// Chat zeigt den Bildschirm statt des Verlaufs, obwohl der Agent eine Sitzung hat: protokollieren (chatfallback.ts)
+const chatFallbacks = new ChatFallbacks(join(STATE_DIR, "chat-fallbacks.jsonl"));
+function noteFallback(a: Agent, reason: FallbackReason, screen: string) {
+  void (async () => {
+    const sid = a.sessionId!, file = a.kind === "claude" ? claudeFile(a) : null;
+    const transcript = reason === "parse-failed" && file ? await readTail(file, 4000).catch(() => "") : "";
+    const expected = a.kind === "claude" ? [...new Set([a.home, a.cwd].filter((d): d is string => !!d).map(d => transcriptPath(d, sid)))] : [];
+    chatFallbacks.record({ reason, pane: a.id, kind: a.kind, version: await agentVersion(a.kind || "claude").catch(() => ""), project: a.project, status: a.status,
+      cwd: a.cwd, home: a.home, sessionId: sid, expected, screen, ...(transcript ? { transcript } : {}) });
+  })().catch(e => console.error("Chat-Rückfall:", e));
 }
 
 // Tipps des Plugins "You should know": Datei nur neu lesen, wenn sie sich geändert hat
@@ -923,7 +940,7 @@ async function stateJson() {
     const tip = tipInfo(TIP_FILE, a.sessionId);
     const lastActive = i?.last || mtimeOf(a) || null;
     // Token-Verbrauch der Sitzung samt Subagents; liest nur, was seit dem letzten Mal dazugekommen ist
-    const tp = a.kind === "claude" && a.sessionId && mtimeOf(a) ? transcriptPath(a.cwd, a.sessionId) : "";
+    const tp = a.kind === "claude" ? claudeFile(a) || "" : "";
     const welcome = !i && a.kind === "claude" ? await welcomeOf(a.id) : null;
     const live = await liveCfg(a, i, welcome);
     const usage = tp ? await sessionUsage(tp, tp.replace(/\.jsonl$/, "") + "/subagents").catch(() => null) : null;
@@ -1102,7 +1119,7 @@ hooks.onStatus.push((a, _from, to) => {
   const sid = a.sessionId;
   // Eben zugestellte Nachricht aus der Warteschlange: der Agent arbeitet gleich weiter, beim nächsten Fertig nachsehen
   if (clearNamed.has(sid) || delivering.has(a.id)) return;
-  void readFile(transcriptPath(a.cwd, sid), "utf8").then(async t => {
+  void readFile(claudeFile(a) || transcriptPath(a.cwd, sid), "utf8").then(async t => {
     const r = clearRename(t);
     if (r === "later") return;
     if (r === "now") await actions.sendPrompt(a.id, "/rename");
@@ -1316,8 +1333,8 @@ let briefSeen: number | null = readJson<{ seenAt?: number }>("brief.json", {}).s
 async function briefItems(): Promise<{ since: number; items: BriefItem[] }> {
   const since = briefSince(briefSeen);
   const srcs: BriefSource[] = [
-    ...poller.snapshot.agents.filter(a => a.kind === "claude" && a.sessionId).map(a => ({ pane: a.id, sessionId: a.sessionId!, cwd: a.cwd, project: a.project, title: plainTitle(a.title) || a.project, status: a.status, sleeping: false, path: transcriptPath(a.cwd, a.sessionId!) })),
-    ...sleeping.filter(x => (x.kind || "claude") === "claude").map(x => ({ pane: null, sessionId: x.sessionId, cwd: x.cwd, project: x.project, title: x.title, status: "sleep", sleeping: true, path: transcriptPath(x.cwd, x.sessionId) })),
+    ...poller.snapshot.agents.filter(a => a.kind === "claude" && a.sessionId).map(a => ({ pane: a.id, sessionId: a.sessionId!, cwd: a.cwd, project: a.project, title: plainTitle(a.title) || a.project, status: a.status, sleeping: false, path: claudeFile(a) || transcriptPath(a.cwd, a.sessionId!) })),
+    ...sleeping.filter(x => (x.kind || "claude") === "claude").map(x => ({ pane: null, sessionId: x.sessionId, cwd: x.cwd, project: x.project, title: x.title, status: "sleep", sleeping: true, path: findTranscript(x.sessionId, [x.cwd]) || transcriptPath(x.cwd, x.sessionId) })),
   ];
   const items = await mapLimit(srcs, 4, async s => {
     try { if (statSync(s.path).mtimeMs < since) return null; } catch { return null; }
@@ -1434,7 +1451,9 @@ async function route(req: Request, url: URL): Promise<Response> {
     const a0 = agentOf(r[1]); if (!a0) return fail(404, "Agent nicht gefunden");
     viewed.set(a0.id, Date.now());
     let a: Agent = a0;
-    const i = await session(a);
+    let i = await session(a);
+    // Kein Verlauf trotz Sitzung: sofort ohne Zwischenspeicher neu einlesen, bevor der Chat auf den Bildschirm zurückfällt
+    if (!i && a.sessionId) { sessions.delete(a.id); i = await session(a); }
     let screen: string | null = null;
     if (!i) screen = (await call("pane.read", { pane_id: a.id, source: "recent", lines: 80 }).catch(() => null))?.read?.text ?? null;
     if (screen && a.kind === "codex" && codexFreshScreen(screen)) screen = null;
@@ -1446,6 +1465,9 @@ async function route(req: Request, url: URL): Promise<Response> {
     const tipInfoNow = tipInfo(TIP_FILE, a.sessionId);
     const visible = await readVisible(a.id);
     const tipScreen = tipInfoNow ? parseTip(visible) : null;
+    // Rückfall auf den Bildschirm, obwohl ein Verlauf da sein müsste: protokollieren, die Seite fragt dann kurz darauf nach
+    const fallback = fallbackReason({ sessionId: a.sessionId, hasInfo: !!i, fileFound: mtimeOf(a) > 0, screen, welcome: a.kind === "claude" && !!parseWelcome(visible) });
+    if (fallback) noteFallback(a, fallback, screen!);
     // MCP-Anmeldung im Terminal: als Karte mit sauberem Link und Feld für die Adresse aus dem Browser
     const auth = a.status === "working" || a.status === "blocked" ? parseAuth(visible) : null;
     // Maßgeblich ist das Terminal: steht dort kein Tipp mehr (z. B. nach "Dismiss"), gibt es keine Karte, auch wenn die Plugin-Datei noch hinterherhinkt
@@ -1459,7 +1481,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     const ownTip = (a.kind === "codex" || a.kind === "agy" || a.kind === "opencode") && FEATURES.agentTips && i && a.status !== "working" && a.status !== "blocked" ? nextTip(APP_ROOT, STATE_DIR, a.kind) : null;
     const rw = i ? rewoundFeed(i.feed, rewound.get(a.id), a.sessionId, i.last) : null;
     if (!rw) rewound.delete(a.id);
-    return json({ feed: (rw ?? i?.feed ?? []).slice(-300), screen, dialog, runsent: runSentOf(a), tip: ownTip || (tipInfoNow && tipScreen ? { ...tipInfoNow, options: tipScreen.options } : null), auth,
+    return json({ feed: (rw ?? i?.feed ?? []).slice(-300), screen, fallback, dialog, runsent: runSentOf(a), tip: ownTip || (tipInfoNow && tipScreen ? { ...tipInfoNow, options: tipScreen.options } : null), auth,
       panel,
       // Statuszeile beim Arbeiten (Dauer, Tokens), damit man sieht, dass wirklich noch etwas passiert
       spinner: a.status === "working" ? parseSpinner(visible) : null,
@@ -3411,8 +3433,8 @@ extraRoutes.push(pushRoutes({ vapidKey, pushHub, settings: () => settings, lang:
 
 // Hänger-Wächter und Budget je Agent (waechter.ts): alle 15 s ein Blick auf die arbeitenden Agents
 const claudeCost = async (a: Agent): Promise<number | null> => {
-  if (a.kind !== "claude" || !a.sessionId || !mtimeOf(a)) return null;
-  const tp = transcriptPath(a.cwd, a.sessionId);
+  const tp = a.kind === "claude" ? claudeFile(a) : null;
+  if (!tp) return null;
   return (await sessionUsage(tp, tp.replace(/\.jsonl$/, "") + "/subagents")).cost;
 };
 waechter = new Waechter({

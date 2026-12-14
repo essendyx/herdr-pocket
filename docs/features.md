@@ -31,6 +31,7 @@ herdr-pocket is a small [Bun](https://bun.sh) server that talks to the herdr soc
 
 ## Chat
 - Transcript view with tool calls, diffs, plan progress and subagents
+- The transcript is found even when the agent's folder moved or was deleted (worktree cleaned up after a merge, a command running in another folder). If the chat still has to fall back to the raw terminal although the session should have a transcript, the app re-reads it right away, the page asks again a few times, and the incident (agent, version, checked paths, screen excerpt) goes to `chat-fallbacks.jsonl` in the state folder and into the diagnostics of a bug report
 - While an agent works: a live clock since the turn started, tokens so far and what Claude is doing, read from the terminal status line
 - Messages you send while Claude is busy show up right away as "waiting" and move into the chat once Claude picks them up
 - Token usage per session (input, cache, output, subagents) and what it would cost at API list prices

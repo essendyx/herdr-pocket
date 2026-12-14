@@ -58,10 +58,18 @@
   }
 
   // Daten laden
+  // Chat zeigt den Bildschirm, obwohl ein Verlauf da sein müsste (fallback vom Server, chatfallback.ts): bald nachfragen,
+  // dann liest der Server den Verlauf neu ein und der Chat kehrt von selbst zurück. Höchstens 6 Versuche, immer seltener.
+  const fbTries = {};
+  function retryFallback(id, r) {
+    if (!r || !r.fallback) { delete fbTries[id]; return; }
+    const n = (fbTries[id] = (fbTries[id] || 0) + 1);
+    if (n <= 6) setTimeout(() => { if (state.agent === id) loadFeed(id); }, 1500 * n);
+  }
   async function loadFeed(id) {
     const prev = feeds[id];
     let sig;
-    try { const r = await API.get("/api/agents/" + encodeURIComponent(id) + "/feed"); sig = JSON.stringify(r); if (prev && prev.sig === sig) return; feeds[id] = r; r.sig = sig; } catch (_) { return; }
+    try { const r = await API.get("/api/agents/" + encodeURIComponent(id) + "/feed"); retryFallback(id, r); sig = JSON.stringify(r); if (prev && prev.sig === sig) return; feeds[id] = r; r.sig = sig; } catch (_) { return; }
     // Beginn der laufenden Runde aus der Statuszeile; kleine Abweichungen beim Nachladen nicht übernehmen, sonst springt die Uhr
     const sp = feeds[id].spinner;
     if (sp && sp.secs != null) {

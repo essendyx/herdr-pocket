@@ -14,6 +14,10 @@ export const EMPTY: Snapshot = { ok: false, error: "noch keine Daten", agents: [
 const STATUSES = new Set(["blocked", "working", "done", "idle"]);
 const toStatus = (s: string): Status => (STATUSES.has(s) ? (s as Status) : "idle");
 
+// Ordner, den der Kernel als gelöscht meldet (aufgeräumter Worktree, der Agent läuft weiter): readlink liefert
+// dann "<pfad> (deleted)". Ohne das Anhängsel stimmen Projektname und Pfad der Verlaufsdatei wieder.
+export const liveDir = (d: string): string => d.replace(/ \(deleted\)$/, "");
+
 // Fester Ordner eines Agents (Git, Warteschlange, Übergabe); ältere Stände ohne home: der aktuelle
 export function homeOf(a: { cwd: string; home?: string } | null | undefined): string | undefined { return a ? a.home || a.cwd : undefined; }
 
@@ -22,13 +26,13 @@ export function buildSnapshot(panes: any[], workspaces: any[], prev?: Snapshot, 
   const agents: Agent[] = [];
   const shells: Shell[] = [];
   for (const p of panes) {
-    const cwd = p.foreground_cwd || p.cwd || "";
+    const cwd = liveDir(p.foreground_cwd || p.cwd || "");
     const title = p.terminal_title_stripped || p.terminal_title || "";
     if (p.agent) {
       const status = toStatus(p.agent_status);
       const old = prevById.get(p.pane_id);
       agents.push({
-        id: p.pane_id, kind: String(p.agent), ws: p.workspace_id, tab: p.tab_id, project: basename(cwd), cwd, home: p.cwd || cwd, title, status,
+        id: p.pane_id, kind: String(p.agent), ws: p.workspace_id, tab: p.tab_id, project: basename(cwd), cwd, home: p.cwd ? liveDir(p.cwd) : cwd, title, status,
         sessionId: p.agent_session?.value || null,
         since: old && old.status === status ? old.since : now,
       });
