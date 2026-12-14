@@ -31,6 +31,7 @@ import { allowedHosts, hostOk, originOk, checkCsrf as csrfOk, clientIp, behindTu
 import { loadConfig, ConfigError, mcpAudience } from "./config.ts";
 import { makeSearcher } from "./mcpsearch.ts";
 import { mcpHttp, MCP_MODES, MCP_CALLBACKS, McpConfigError, normMcpUrl, validAud, checkMcpSetup, MCP_MAX_AGENTS, MCP_MAX_DEFAULT, type McpDeps, type McpMode } from "./mcp.ts";
+import { sendUrgent } from "./urgent.ts";
 import { imagePath, imageName } from "./images.ts";
 import { MAX_UPLOAD, saveUpload, uploadPath } from "./uploads.ts";
 import { cleanOld, usage as storageUsage } from "./cleanup.ts";
@@ -707,8 +708,19 @@ const queue = new PromptQueue(join(STATE_DIR, "queue.json"));
 const prc = new PrComments(join(STATE_DIR, "prcomments.json"), exec);
 // Dieselbe Nachricht an denselben Agent kurz hintereinander nur einmal (server/doppelt.ts)
 const doppelt = new Doppelsperre();
-// Agents, an die gerade eine Nachricht aus der Warteschlange geht (Statuswechsel und Wiederholung teilen sich das)
+// Agents, an die gerade eine Nachricht aus der Warteschlange geht (Statuswechsel und Wiederholung teilen sich das).
+// Auch dringendes Senden per MCP (urgent.ts) trägt den Agent hier ein, damit nach seinem Esc nichts aus der Warteschlange dazwischenkommt.
 const delivering = new Set<string>();
+// Warteschlange eines Agents anhalten; eine laufende Zustellung erst abwarten (höchstens etwa 10 s)
+async function holdQueue(id: string): Promise<() => void> {
+  for (let i = 0; delivering.has(id); i++) {
+    if (i >= 50) throw new ActionError(409, "Gerade geht eine eingereihte Nachricht an diesen Agent. Gleich noch einmal versuchen.");
+    await Bun.sleep(200);
+  }
+  delivering.add(id);
+  let done = false;
+  return () => { if (done) return; done = true; delivering.delete(id); scheduleState(); };
+}
 const activity = new Activity();
 let waechter!: Waechter;   // Hänger-Wächter und Budget, unten nach pushHub angelegt
 // Sprache für Push-Nachrichten und Mails: die zuletzt in der App gewählte
@@ -1024,17 +1036,18 @@ function dropStale(a: { id: string; project: string; cwd: string; home?: string 
   }
 }
 
+// Nächste fällige Nachricht aus der Warteschlange zustellen, wenn der Agent fertig ist und nichts anderes gerade zustellt.
+// status: frisch bekannter Status, wenn der Snapshot noch hinterherhinkt (nach einem Abbruch per Esc)
+function deliverQueued(id: string, status?: Status) {
+  if (delivering.has(id)) return;
+  const a = agentOf(id); if (a) dropStale(a);
+  const next = a && queue.onStatus(id, status ?? a.status, Date.now(), homeOf(a));
+  if (!next) return;
+  delivering.add(id);
+  actions.sendPrompt(id, next.text).catch(() => queue.restore(id, next)).finally(() => { delivering.delete(id); scheduleState(); });
+}
 // Zustellung beim Statuswechsel gescheitert und der Agent bleibt fertig: alle 20 s erneut versuchen
-setInterval(() => {
-  for (const id of queue.due(poller.snapshot.agents)) {
-    if (delivering.has(id)) continue;
-    const a = agentOf(id); if (a) dropStale(a);
-    const next = a && queue.onStatus(id, a.status, Date.now(), homeOf(a));
-    if (!next) continue;
-    delivering.add(id);
-    actions.sendPrompt(id, next.text).catch(() => queue.restore(id, next)).finally(() => { delivering.delete(id); scheduleState(); });
-  }
-}, 20_000);
+setInterval(() => { for (const id of queue.due(poller.snapshot.agents)) deliverQueued(id); }, 20_000);
 
 // Fester Name nach /clear (siehe clearname.ts): nach der ersten Antwort einmal "/rename" ohne Namen, dann benennt
 // Claude die Sitzung neu. Erledigte Sitzungen merken, damit nicht jeder Statuswechsel den Verlauf liest.
@@ -1491,6 +1504,18 @@ async function route(req: Request, url: URL): Promise<Response> {
   if (req.method === "DELETE" && (r = m(/^\/api\/agents\/([^/]+)\/queue\/([\w-]+)$/))) {
     if (!queue.drop(r[1], r[2])) return fail(404, "Eintrag ist schon weg");
     scheduleState(); return json({ ok: true });
+  }
+  // Stopp-Knopf: laufenden Schritt unterbrechen (actions.interrupt, dieselbe Logik wie send_message mit force/cancel per MCP).
+  // Die Warteschlange ruht so lange, sonst tippte sie ihre nächste Nachricht, während die App Claudes Eingabefeld leert;
+  // danach geht sie weiter wie bisher.
+  if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/interrupt$/))) {
+    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
+    const release = await holdQueue(a.id);
+    let res: Awaited<ReturnType<typeof actions.interrupt>>;
+    try { res = await actions.interrupt(a.id); } finally { release(); }
+    if (res.result === "interrupted") deliverQueued(a.id, "done");
+    broadcast({ type: "feed", pane: a.id }); scheduleState();
+    return json({ ok: true, ...res });
   }
   if (req.method === "POST" && (r = m(/^\/api\/panes\/([^/]+)\/keys$/))) { await actions.sendKeys(r[1], (await body()).keys || []); return json({ ok: true }); }
   if (req.method === "POST" && (r = m(/^\/api\/panes\/([^/]+)\/line$/))) { await actions.sendShellLine(r[1], String((await body()).text || "")); return json({ ok: true }); }
@@ -2675,6 +2700,8 @@ const mcpSummaryAsk = (): SumAsk | null => {
     return r.out;
   };
 };
+// Vorspann im Aktivitätsprotokoll je Schreibaktion per MCP
+const MCP_LOG: Record<string, string> = { send: "Nachricht: ", force: "Unterbrochen, dann Nachricht: ", cancel: "Abgebrochen: ", start: "Agent gestartet: " };
 const mcpAgent = (id: string) => { const a = agentOf(id); if (!a) throw new ActionError(404, "Agent not found"); return a; };
 const mcpDeps: McpDeps = {
   mode: mcpMode,
@@ -2704,13 +2731,29 @@ const mcpDeps: McpDeps = {
     await actions.sendPrompt(a.id, text);
     return "sent";
   },
+  async urgent(id, o) {
+    mcpAgent(id);
+    mcpWrite();
+    const r = await sendUrgent({
+      interrupt: pane => actions.interrupt(pane),
+      send: (pane, text) => actions.sendPrompt(pane, text),
+      settle: async pane => { for (let i = 0; i < 10 && await actions.liveStatus(pane) !== "working"; i++) await Bun.sleep(300); },
+      queue, hold: holdQueue,
+      firstTime: (pane, text) => doppelt.erstmals(pane, text),
+      forget: (pane, text) => doppelt.vergessen(pane, text),
+      // Der Statuswechsel nach dem Esc fiel in die angehaltene Zeit: die nächste Nachricht jetzt zustellen
+      deliverNext: pane => deliverQueued(pane, "done"),
+    }, id, o);
+    broadcast({ type: "feed", pane: id }); scheduleState();
+    return r;
+  },
   async answer(id, option, hash) {
     mcpWrite();
     await actions.answer(id, hash, option);
     setTimeout(scheduleState, 500); setTimeout(scheduleState, 1500);
   },
   log(what, a, detail) {
-    broadcast({ type: "activity", entry: activity.add({ s: "mcp", pane: a.id, project: a.project, w: LABEL.mcp, d: (what === "send" ? "Nachricht: " : what === "start" ? "Agent gestartet: " : "Antwort: ") + detail }) });
+    broadcast({ type: "activity", entry: activity.add({ s: "mcp", pane: a.id, project: a.project, w: LABEL.mcp, d: (MCP_LOG[what] ?? "Antwort: ") + detail }) });
   },
   projects() {
     const l = listProjects();

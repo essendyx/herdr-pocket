@@ -2,13 +2,14 @@
 // Streamable HTTP, nur JSON-Antworten, kein SSE. Angemeldet wird über Cloudflare Access mit Managed OAuth: Access ist der
 // OAuth-Server, die App prüft nur das Access-JWT einer eigenen Access-App (HERDR_APP_MCP_AUD). Ohne diese Einrichtung gibt es /mcp nicht.
 // Nicht für die Agents auf diesem Rechner: die nutzen bin/herdr-mcp.ts und bekommen nie Werkzeuge zum Freigeben.
-// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, Zusammenfassung, Diff, Token-Verbrauch, offene Fragen, Suche, auf einen Agent warten, Abo-Verbrauch), voll (zusätzlich Agent starten, Nachricht senden
+// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, Zusammenfassung, Diff, Token-Verbrauch, offene Fragen, Suche, auf einen Agent warten, Abo-Verbrauch), voll (zusätzlich Agent starten, Nachricht senden, auch mit Unterbrechen oder als Notstopp,
 // und Fragen beantworten).
 
 import { parseTerms, SearchArgError, SEARCH_SCOPES, type SearchOpts, type SearchResult, type SearchHit, type SearchScope } from "./mcpsearch.ts";
 import type { Summary } from "./mcpsummary.ts";
 import type { AgentDiff, DiffFile } from "./mcpdiff.ts";
 import type { UsageScope } from "./mcpusage.ts";
+import type { Urgent, UrgentMode } from "./urgent.ts";
 
 export type McpMode = "off" | "read" | "full";
 export const MCP_MODES: McpMode[] = ["off", "read", "full"];
@@ -40,8 +41,10 @@ export type McpDeps = {
   chat(id: string, limit: number): Promise<McpMessage[]>;
   dialog(id: string): Promise<McpDialog | null>;
   send(id: string, text: string): Promise<"sent" | "queued">;
+  // send_message mit mode force oder cancel: unterbrechen, dann senden bzw. nur abbrechen (urgent.ts)
+  urgent(id: string, o: { mode: UrgentMode; text?: string; dropQueued: boolean }): Promise<Urgent>;
   answer(id: string, option: number, hash: string): Promise<void>;
-  log(what: "send" | "answer" | "start" | "project", agent: McpAgent, detail: string): void;
+  log(what: "send" | "force" | "cancel" | "answer" | "start" | "project", agent: McpAgent, detail: string): void;
   // Projekte wie beim Anlegen eines Agents in der App, eingerichtete Agent-Arten, Obergrenze laufender Agents
   projects(): McpProject[];
   kinds(): string[];
@@ -176,8 +179,23 @@ const READ_TOOLS = [
 const WRITE_TOOLS = [
   {
     name: "send_message",
-    description: "Send a message or task to an agent, as if the user typed it. If the agent is busy it is queued. Before calling, tell the user which agent gets which text and wait for a clear yes.",
-    inputSchema: { type: "object", properties: { agent: AGENT, text: S("The message, as the user wants it sent") }, required: ["agent", "text"] },
+    description: "Send a message or task to an agent, as if the user typed it. "
+      + "mode queue (default): if the agent is busy, the message waits until it has finished its current turn; use it for normal follow-up tasks. "
+      + "mode force: interrupt the agent's current step right away (like pressing Esc) and send the message as its next input. Only for urgent corrections: the agent is doing something wrong or harmful, or an earlier instruction was wrong and must not be carried out. Messages already queued stay and follow after it. "
+      + "mode cancel: emergency stop. Interrupt the current step; text is optional and is sent after the stop. Queued messages are dropped (returned in the result) unless drop_queued is false, so the agent stays idle. "
+      + "Interrupting stops the step midway, its work may be incomplete. force and cancel fail with an error instead of queuing when the agent waits for an answer (use pending_questions) or cannot be interrupted. "
+      + "Before calling, tell the user which agent gets which text, and for force or cancel that the agent will be interrupted (and queued messages dropped), then wait for a clear yes. "
+      + "A request of the user to stop or interrupt this very agent counts as that yes; never interrupt an agent on your own judgement.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        agent: AGENT,
+        text: S("The message, as the user wants it sent. Required for queue and force, optional for cancel"),
+        mode: { type: "string", enum: ["queue", "force", "cancel"], description: "queue (default): wait until the agent is free. force: interrupt, then send. cancel: interrupt, optionally send text" },
+        drop_queued: { type: "boolean", description: "force and cancel only: drop the agent's queued, not yet delivered messages. Default false for force, true for cancel" },
+      },
+      required: ["agent"],
+    },
     annotations: { destructiveHint: true },
   },
   {
@@ -405,6 +423,34 @@ const pause = (ms: number, signal?: AbortSignal) => new Promise<void>(res => {
   signal?.addEventListener("abort", done);
 });
 
+// send_message mit force oder cancel: Ergebnis als JSON mit eindeutigem result und Hinweis für das aufrufende Modell
+async function urgentReply(d: McpDeps, a: McpAgent, mode: UrgentMode, text: string, dropQueued: boolean): Promise<string> {
+  if (a.waiting) throw new McpToolError(`${a.project} waits for the user (a question or tool approval) and is not working, so there is nothing to interrupt. Read it with pending_questions and answer or reject it first (answer_question after a clear yes, or in the app), then send the message.`);
+  const r = await d.urgent(a.id, { mode, text: text || undefined, dropQueued });
+  if (text && r.result !== "duplicate") noteSend(a.id, (d.now || Date.now)());
+  if (r.result !== "duplicate") d.log(mode, a, text ? clip(text, 300) : "(ohne Nachricht)");
+  const n = r.dropped.length;
+  const notes: string[] = [{
+    sent: `${a.project} was not working, so nothing was interrupted; the message was sent as its next input.`,
+    interrupted_and_sent: `The current step of ${a.project} was interrupted and the message was sent as its next input. The interrupted step may be incomplete.`,
+    cancelled: `The current step of ${a.project} was interrupted. The interrupted step may be incomplete.`,
+    nothing_to_cancel: `${a.project} was not working; nothing was interrupted.`,
+    duplicate: `The same message was sent to ${a.project} a moment ago; it was not sent again.`,
+  }[r.result]];
+  if (r.cleared) notes.push("The agent had put the interrupted message back into its input field; it was removed there so it does not mix with the next input.");
+  if (n) notes.push(`${n} queued message${n === 1 ? " was" : "s were"} dropped and will not be sent; tell the user (texts in dropped_messages).`);
+  if (r.queued) notes.push(mode === "cancel" && !text && r.interrupted
+    ? `${r.queued} queued message${r.queued === 1 ? "" : "s"} kept; the next one is delivered now, so the agent continues with it.`
+    : `${r.queued} queued message${r.queued === 1 ? "" : "s"} kept; they follow when the agent is free.`);
+  else if (r.result === "cancelled") notes.push("The agent is idle now.");
+  return JSON.stringify({
+    agent: a.id, project: a.project, kind: pubKind(a.kind), mode, result: r.result, interrupted: r.interrupted,
+    dropped_queued: n, dropped_messages: n ? r.dropped.map(x => ({ text: clip(x.text, 500), ...(x.at ? { scheduled_for: new Date(x.at).toISOString() } : {}) })) : undefined,
+    queued_remaining: r.queued, cleared_input: r.cleared ? clip(r.cleared, 500) : undefined,
+    note: notes.join(" "),
+  });
+}
+
 async function waitForAgent(d: McpDeps, a: McpAgent, args: any, ctx: McpCtx): Promise<string> {
   const now = d.now || Date.now, sleep = d.sleep || pause;
   const cap = ctx.maxWait ?? WAIT_MAX;
@@ -537,8 +583,13 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
     case "send_message": {
       const a = findAgent(list, args.agent);
       const text = String(args.text ?? "").trim();
-      if (!text) throw new McpToolError("text is missing");
+      const mode = args.mode === undefined || args.mode === null || args.mode === "" ? "queue" : String(args.mode);
+      if (mode !== "queue" && mode !== "force" && mode !== "cancel") throw new McpToolError(`Unknown mode ${mode}. Use queue, force or cancel.`);
+      if (!text && mode !== "cancel") throw new McpToolError("text is missing");
       if (text.length > 8000) throw new McpToolError("text is too long (max 8000 characters)");
+      if (args.drop_queued !== undefined && typeof args.drop_queued !== "boolean") throw new McpToolError("drop_queued must be true or false");
+      if (mode !== "queue") return urgentReply(d, a, mode, text, args.drop_queued ?? mode === "cancel");
+      if (args.drop_queued) throw new McpToolError("drop_queued needs mode force or cancel");
       const r = await d.send(a.id, text);
       noteSend(a.id, (d.now || Date.now)());
       d.log("send", a, clip(text, 300));
