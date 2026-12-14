@@ -30,6 +30,7 @@ import { accessVerifier } from "./auth.ts";
 import { allowedHosts, hostOk, originOk, checkCsrf as csrfOk, clientIp, behindTunnel, shareOk, previewSiteOk } from "./security.ts";
 import { loadConfig, ConfigError, mcpAudience } from "./config.ts";
 import { makeSearcher } from "./mcpsearch.ts";
+import { oidcConfig, OidcConfigError, makeOidcVerifier, discoveryKeys, protectedResourceMetadata, METADATA_PATHS, challenge, unauthorized, checkOidcSetup, type OidcConfig } from "./mcpauth.ts";
 import { mcpHttp, MCP_MODES, MCP_CALLBACKS, McpConfigError, normMcpUrl, validAud, checkMcpSetup, MCP_MAX_AGENTS, MCP_MAX_DEFAULT, type McpDeps, type McpMode } from "./mcp.ts";
 import { imagePath, imageName } from "./images.ts";
 import { MAX_UPLOAD, saveUpload, uploadPath } from "./uploads.ts";
@@ -139,6 +140,13 @@ catch (e) { if (e instanceof ConfigError) { console.error("Konfiguration: " + e.
 if (MCP_ENV_AUD && !validAud(MCP_ENV_AUD)) { console.error("Konfiguration: HERDR_APP_MCP_AUD ist kein AUD-Tag (64 Zeichen 0-9, a-f), wird ignoriert"); MCP_ENV_AUD = ""; }
 let MCP_ENV_URL = "";
 try { MCP_ENV_URL = normMcpUrl(process.env.HERDR_APP_MCP_URL); } catch { console.error("Konfiguration: HERDR_APP_MCP_URL ist ungültig, wird ignoriert"); }
+// Alternativ eigener OIDC-Anmeldeserver (Keycloak), nur per Umgebung (server/mcpauth.ts). Geht vor Cloudflare Access und gilt
+// unabhängig von der Anmeldung der App. Fehlerhafte Einrichtung: kein /mcp über OIDC (Meldung im Journal), nie ohne Prüfung.
+let MCP_OIDC: OidcConfig | null = null, MCP_OIDC_ERROR = "";
+try { MCP_OIDC = oidcConfig(process.env); }
+catch (e) { if (!(e instanceof OidcConfigError)) throw e; MCP_OIDC_ERROR = e.message; console.error("Konfiguration: " + e.message + ". Fernsteuerung über OIDC ist aus."); }
+const verifyMcpOidc = MCP_OIDC ? makeOidcVerifier(MCP_OIDC, discoveryKeys(MCP_OIDC.issuer)) : null;
+if (MCP_OIDC) console.log(`Fernsteuerung (MCP): Anmeldung über ${MCP_OIDC.issuer}, Adresse ${MCP_OIDC.resource}`);
 type McpFile = { mode?: string; aud?: string; url?: string; maxAgents?: number };
 function mcpSetup() {
   const f = readJson<McpFile>("mcp.json", {});
@@ -2140,8 +2148,9 @@ async function route(req: Request, url: URL): Promise<Response> {
   }
   if (req.method === "GET" && p === "/api/settings/mcp") return json(mcpView());
   if (req.method === "PUT" && p === "/api/settings/mcp") {
-    if (CFG.auth.kind !== "cloudflare") return fail(409, "Fernsteuerung geht nur mit Cloudflare Access");
     const b = await body();
+    if (MCP_OIDC && (b.url !== undefined || b.aud !== undefined)) return fail(409, "Die Anmeldung über OIDC wird in der Umgebung des Servers eingerichtet");
+    if (!MCP_OIDC && CFG.auth.kind !== "cloudflare") return fail(409, "Fernsteuerung geht nur mit Cloudflare Access oder einem eigenen OIDC-Anmeldeserver");
     const cur = readJson<McpFile>("mcp.json", {});
     const next: McpFile = { ...cur };
     if (b.mode !== undefined) {
@@ -2159,7 +2168,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (b.aud !== undefined) {
       const aud = String(b.aud || "").trim().toLowerCase();
       if (aud && !validAud(aud)) return fail(400, "Der AUD-Tag hat 64 Zeichen (0-9, a-f)");
-      if (aud && aud === CFG.auth.aud) return fail(400, "Das ist der AUD-Tag der App. Die Fernsteuerung braucht eine eigene Access-App");
+      if (aud && CFG.auth.kind === "cloudflare" && aud === CFG.auth.aud) return fail(400, "Das ist der AUD-Tag der App. Die Fernsteuerung braucht eine eigene Access-App");
       next.aud = aud;
     }
     if (!next.url) delete next.url;
@@ -2168,6 +2177,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     return json(mcpView());
   }
   if (req.method === "POST" && p === "/api/settings/mcp/check") {
+    if (MCP_OIDC) return json(await checkOidcSetup(MCP_OIDC.resource, MCP_OIDC.issuer));
     if (CFG.auth.kind !== "cloudflare") return fail(409, "Fernsteuerung geht nur mit Cloudflare Access");
     const { url } = mcpSetup();
     if (!url) return fail(400, "Erst die Adresse eintragen");
@@ -2464,6 +2474,22 @@ export const server = Bun.serve({
       const h = await browserHealth(BROWSER);
       return json(h, h.ok ? 200 : 503);
     }
+    // Fernsteuerung per MCP mit eigenem OIDC-Anmeldeserver: Metadaten offen, /mcp nur mit gültigem Bearer-Token (server/mcpauth.ts)
+    if (MCP_OIDC && verifyMcpOidc && (url.pathname === "/mcp" || METADATA_PATHS.includes(url.pathname))) {
+      const oidc = MCP_OIDC;
+      if (url.pathname !== "/mcp") {
+        if (req.method !== "GET" && req.method !== "HEAD") return new Response(null, { status: 405, headers: { allow: "GET" } });
+        return Response.json(protectedResourceMetadata(oidc, appName()), { headers: { "cache-control": "max-age=300", "access-control-allow-origin": "*" } });
+      }
+      const origin = req.headers.get("origin");
+      if (origin && !MCP_ORIGINS.has(origin)) return fail(403, "Anfrage abgelehnt");
+      const g = await verifyMcpOidc(req);
+      if (!g.ok) return unauthorized(oidc, g.error, g.detail);
+      if (req.method === "POST" && !/^application\/json\b/i.test(req.headers.get("content-type") || "")) return fail(415, "JSON erwartet");
+      // Lange Werkzeuge (wait_for_agent) antworten als SSE mit Lebenszeichen: ohne Leerlauf-Grenze des Servers
+      srv.timeout(req, 0);
+      return mcpHttp({ ...mcpDeps, grant: { scopes: g.scopes, challenge: scope => challenge(oidc, { error: "insufficient_scope", scope }) } }, req, appName());
+    }
     // Fernsteuerung per MCP von außen (server/mcp.ts): eigene Access-App, deshalb vor Host- und CSRF-Prüfung der App
     if (url.pathname === "/mcp") {
       const verifyMcp = verifyMcpFor();
@@ -2622,7 +2648,13 @@ function mcpMode(): McpMode {
 function mcpView() {
   const s = mcpSetup();
   const team = CFG.auth.kind === "cloudflare" ? CFG.auth.issuer : "";
+  // Eigener OIDC-Anmeldeserver: alles aus der Umgebung, in der App nur Stufe, Obergrenze und Prüfung
+  if (MCP_OIDC) return {
+    available: true, configured: true, auth: "oidc", mode: mcpMode(), maxAgents: mcpMaxAgents(), url: MCP_OIDC.resource, urlFrom: "env",
+    oidc: { issuer: MCP_OIDC.issuer, audience: MCP_OIDC.audience, clients: MCP_OIDC.clients, users: MCP_OIDC.users.length },
+  };
   return {
+    oidcError: MCP_OIDC_ERROR || undefined,
     available: CFG.auth.kind === "cloudflare", configured: !!(team && s.aud), mode: mcpMode(), maxAgents: mcpMaxAgents(), url: s.url, urlFrom: s.urlFrom,
     audHint: s.aud ? "…" + s.aud.slice(-6) : "", audFrom: s.audFrom, team, callbacks: MCP_CALLBACKS,
     target: HOST + ":" + PORT, suggest: ORIGIN.startsWith("https://") ? "https://mcp-" + new URL(ORIGIN).host + "/mcp" : "",

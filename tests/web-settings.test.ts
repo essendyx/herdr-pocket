@@ -548,6 +548,27 @@ test("Fernsteuerung (MCP): Anleitung mit Rückruf-Adressen, Speichern, Prüfen, 
   } finally { fake.MCP = null; }
 });
 
+test("Fernsteuerung (MCP): mit OIDC (Keycloak) aus der Umgebung Anmeldeserver, Prüfen und Stufe, keine Felder", async () => {
+  fake.MCP = { available: true, configured: true, auth: "oidc", mode: "read", maxAgents: 20, url: "https://alfred-mcp.example.com/mcp", urlFrom: "env",
+    oidc: { issuer: "https://kc.example.com/realms/alfred", audience: ["https://alfred-mcp.example.com/mcp"], clients: ["claude-alfred"], users: 1 } };
+  try {
+    const w = await openSettings();
+    const d = w.document;
+    const g = () => d.getElementById("mcpGroup")!;
+    for (let i = 0; i < 50 && !g().textContent!.includes("OIDC"); i++) await tick(20);
+    expect(g().textContent).toContain("Eingerichtet über OIDC");
+    expect(g().textContent).toContain("https://kc.example.com/realms/alfred");
+    expect(g().textContent).toContain("claude-alfred");
+    expect(g().textContent).toContain("alfred:write");
+    expect(g().querySelector('[data-copy="https://alfred-mcp.example.com/mcp"]')).not.toBeNull();
+    expect(g().querySelector("[data-mcp-edit]")).toBeNull();
+    expect(d.getElementById("mcpAud")).toBeNull();
+    expect(g().querySelectorAll("[data-mcp-mode]").length).toBe(3);
+    expect(g().querySelector("[data-mcp-check]")).not.toBeNull();
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.MCP = null; }
+});
+
 test("Fernsteuerung (MCP): ohne Cloudflare Access nur ein Hinweis", async () => {
   fake.MCP = { available: false, configured: false, mode: "read" };
   try {

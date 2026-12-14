@@ -16,6 +16,8 @@ Environment=HERDR_APP_ORIGIN=https://herdr.example.com
 Environment=CF_ACCESS_TEAM_DOMAIN=myteam.cloudflareaccess.com
 Environment=CF_ACCESS_AUD_FILE=%h/.config/herdr-app/cf-access-aud
 Environment=HERDR_APP_EMAIL=me@example.com
+# Optional: remote control (MCP) with Keycloak instead of Cloudflare Access, see docs/remote-mcp.md
+#EnvironmentFile=%h/.config/herdr-app/mcp-keycloak.env
 ExecStart=%h/.bun/bin/bun server/main.ts
 Restart=on-failure
 RestartSec=5

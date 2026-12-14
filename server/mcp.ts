@@ -2,6 +2,8 @@
 // Streamable HTTP, nur JSON-Antworten, kein SSE. Angemeldet wird über Cloudflare Access mit Managed OAuth: Access ist der
 // OAuth-Server, die App prüft nur das Access-JWT einer eigenen Access-App (HERDR_APP_MCP_AUD). Ohne diese Einrichtung gibt es /mcp nicht.
 // Nicht für die Agents auf diesem Rechner: die nutzen bin/herdr-mcp.ts und bekommen nie Werkzeuge zum Freigeben.
+// Alternativ (nur per Umgebung): ein eigener OAuth-2.1/OIDC-Anmeldeserver wie Keycloak, siehe server/mcpauth.ts. Dann tragen die
+// Tokens Scopes: alfred:read für lesende Werkzeuge, alfred:write für alle übrigen; Werkzeuge ohne passenden Scope gibt es nicht.
 // Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, offene Fragen, Suche), voll (zusätzlich Agent starten, Nachricht senden
 // und Fragen beantworten).
 
@@ -47,6 +49,8 @@ export type McpDeps = {
   createProject(o: { name: string; git: boolean; clone?: string }): Promise<McpProject>;
   // Suche über Projekte, Verläufe und Dateien (mcpsearch.ts), alle Treffer nach Rang
   search(o: SearchOpts): Promise<SearchResult>;
+  // Nur bei Anmeldung per OIDC (server/mcpauth.ts): Scopes des Tokens und der Wert für WWW-Authenticate bei fehlendem Scope
+  grant?: { scopes: string[]; challenge(scopes: string[]): string };
 };
 
 export class McpToolError extends Error {}
@@ -162,6 +166,26 @@ const WRITE_TOOLS = [
 
 export function toolsFor(mode: McpMode) {
   return mode === "full" ? [...READ_TOOLS, ...WRITE_TOOLS] : mode === "read" ? READ_TOOLS : [];
+}
+
+// Scopes bei Anmeldung per OIDC: lesende Werkzeuge (READ_TOOLS) brauchen alfred:read, alle anderen alfred:write.
+// Ein neues Werkzeug ist damit schreibend, bis es in READ_TOOLS steht.
+export const SCOPE_READ = "alfred:read", SCOPE_WRITE = "alfred:write";
+export const MCP_SCOPES = [SCOPE_READ, SCOPE_WRITE];
+export const toolScope = (name: string) => READ_TOOLS.some(t => t.name === name) ? SCOPE_READ : SCOPE_WRITE;
+// Werkzeuge, die Stufe und (falls vorhanden) Token erlauben
+export const toolsAllowed = (d: Pick<McpDeps, "mode" | "grant">) => toolsFor(d.mode()).filter(t => !d.grant || d.grant.scopes.includes(toolScope(t.name)));
+// Erster Werkzeugaufruf, den die Stufe erlaubt, das Token aber nicht: Werkzeug und fehlender Scope
+export function missingScope(d: Pick<McpDeps, "mode" | "grant">, msgs: any[]): { tool: string; scope: string } | null {
+  if (!d.grant) return null;
+  const offered = toolsFor(d.mode());
+  for (const m of msgs) {
+    if (m?.method !== "tools/call") continue;
+    const tool = String(m?.params?.name || "");
+    const scope = toolScope(tool);
+    if (offered.some(t => t.name === tool) && !d.grant.scopes.includes(scope)) return { tool, scope };
+  }
+  return null;
 }
 
 // Agent per ID oder eindeutigem Projektnamen (bei Sprache wird eher der Projektname genannt)
@@ -310,6 +334,7 @@ const clip = (s: string, n = MAX_TEXT) => (s.length > n ? s.slice(0, n) + " …"
 async function callTool(d: McpDeps, name: string, args: any): Promise<string> {
   const mode = d.mode();
   if (!toolsFor(mode).some(t => t.name === name)) throw new McpToolError(mode === "off" ? "MCP access is switched off in the app settings" : `Tool ${name} is not available (app setting: ${mode})`);
+  if (d.grant && !d.grant.scopes.includes(toolScope(name))) throw new McpToolError(`Tool ${name} needs the scope ${toolScope(name)}, the token does not have it`);
   const list = d.agents();
   switch (name) {
     case "list_agents":
@@ -449,7 +474,7 @@ export async function handleMcp(d: McpDeps, msg: any, appName = "herdr"): Promis
     case "ping":
       return ok({});
     case "tools/list":
-      return ok({ tools: toolsFor(d.mode()) });
+      return ok({ tools: toolsAllowed(d) });
     case "tools/call":
       try {
         return ok({ content: [{ type: "text", text: await callTool(d, String(params?.name || ""), params?.arguments || {}) }] });
@@ -474,6 +499,13 @@ export async function mcpHttp(d: McpDeps, req: Request, appName?: string): Promi
   try { body = JSON.parse(raw); } catch { return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, { status: 400 }); }
   const batch = Array.isArray(body);
   const msgs = (batch ? body : [body]).slice(0, 20);
+  // Token ohne den Scope eines aufgerufenen Werkzeugs: 403 mit insufficient_scope (MCP-Spec, Step-up), nichts wird ausgeführt
+  const need = missingScope(d, msgs);
+  if (need && d.grant) {
+    const scopes = [...new Set([...d.grant.scopes, need.scope])];
+    return Response.json({ jsonrpc: "2.0", id: batch ? null : body?.id ?? null, error: { code: -32003, message: `Tool ${need.tool} needs the scope ${need.scope}` } },
+      { status: 403, headers: { "www-authenticate": d.grant.challenge(scopes), "cache-control": "no-store" } });
+  }
   const out: any[] = [];
   for (const m of msgs) { const r = await handleMcp(d, m, appName); if (r) out.push(r); }
   if (!out.length) return new Response(null, { status: 202 });
