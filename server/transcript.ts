@@ -16,7 +16,10 @@ export type Answer = { label: string; text: string };
 // Zeit einer Nachricht für den Chat (ms seit 1970); ohne lesbare Zeit kein Feld
 export const stamp = (ts: unknown): { at?: number } => { const at = typeof ts === "number" ? ts : Date.parse(String(ts || "")); return at > 0 ? { at } : {}; };
 export type PlanStep = [string, "done" | "run" | "todo"];
-export type SessionInfo = { last: number; pending: string[]; feed: FeedItem[]; plan: PlanStep[]; subs: number; ctx: number; ctxTok: number; ctxWin: number; model: string | null; effort: string | null; cfgAt: number; mode: string | null; changes: FeedItem[]; browserAt: number; openTool: string | null; dropped: { id: string; at: number; reason: string } | null; workDir: string; turnDone?: boolean };
+export type SessionInfo = { last: number; pending: string[]; feed: FeedItem[]; plan: PlanStep[]; subs: number; ctx: number; ctxTok: number; ctxWin: number; model: string | null; effort: string | null; cfgAt: number; mode: string | null; changes: FeedItem[]; browserAt: number; openTool: string | null; dropped: { id: string; at: number; reason: string } | null; workDir: string; turnDone?: boolean;
+  // Letzte Nachricht ist von dir (Auftrag oder Werkzeug-Ergebnis), Claudes Antwort steht noch aus. Claude Code 2.1.346 schreibt
+  // eine Antwort mit offener Frage (AskUserQuestion) erst nach deiner Antwort in den Verlauf, offen ist dann kein Werkzeug
+  awaitsReply?: boolean };
 
 const MAX_DIFF_LINES = 300;
 
@@ -127,6 +130,7 @@ export function parseTranscript(text: string): SessionInfo {
   // Runde beendet (Claude schreibt turn_duration). Laufen danach noch Hintergrund-Agents, meldet das Terminal weiter
   // "arbeitet", obwohl Claude schon auf dich wartet (z. B. mit Antwortknöpfen)
   let turnDone = false;
+  let awaitsReply = false;
   // Zurückspulen (/rewind, Esc beim ersten Schritt): Der Verlauf ist ein Baum, eine neue Nachricht hängt dann an einer
   // früheren Zeile (parentUuid). Je Zeile die Länge des Feeds danach, um den verworfenen Zweig wieder abzuschneiden.
   const feedAt = new Map<string, number>();
@@ -177,7 +181,7 @@ export function parseTranscript(text: string): SessionInfo {
       continue;
     }
     if (o.type === "system" && !o.isSidechain && o.subtype === "turn_duration") { turnDone = true; continue; }
-    if (!o.isSidechain && (o.type === "assistant" || (o.type === "user" && !o.isMeta))) turnDone = false;
+    if (!o.isSidechain && (o.type === "assistant" || (o.type === "user" && !o.isMeta))) { turnDone = false; awaitsReply = o.type === "user"; }
     if (o.type === "permission-mode") { mode = o.permissionMode ?? mode; continue; }
     if (o.type === "system" && o.subtype === "compact_boundary") { compactTrigger = String(o.compactMetadata?.trigger || ""); ctxTok = Number(o.compactMetadata?.postTokens) || 0; continue; }
     if (att && att.type === "model" && att.identity) { longCtx = isLongModel(att.identity.modelId) || isLongModel(att.identity.marketingName); continue; }
@@ -301,7 +305,7 @@ export function parseTranscript(text: string): SessionInfo {
   const lastTool = [...feed].reverse().find(x => x.t === "tool") as Extract<FeedItem, { t: "tool" }> | undefined;
   const openTool = lastTool && lastTool.s === "run" ? lastTool.k : null;
   const ctxWin = claudeWindow(longCtx || isLongModel(model), maxSeen);
-  return { last, pending, feed, plan, subs: openAgents.size, ctx: ctxPercent(ctxTok, ctxWin), ctxTok, ctxWin, model, effort, cfgAt, mode, changes: feed.filter(x => x.t === "diff"), browserAt, openTool, dropped, workDir, turnDone };
+  return { last, pending, feed, plan, subs: openAgents.size, ctx: ctxPercent(ctxTok, ctxWin), ctxTok, ctxWin, model, effort, cfgAt, mode, changes: feed.filter(x => x.t === "diff"), browserAt, openTool, dropped, workDir, turnDone, awaitsReply };
 }
 
 // Große Verläufe nur ab dem Ende lesen (ab einer Zeilengrenze), damit der Server nicht blockiert

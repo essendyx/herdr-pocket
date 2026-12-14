@@ -1,0 +1,19 @@
+  ⎿  Allowed by auto mode
+
+● Ich habe den Endpunkt geprüft; einen Anmeldeserver gibt es noch nicht. Bevor ich die Doku schreibe,
+  brauche ich von dir die konkreten Angaben. · summary
+
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Server-URL   Bereich   Domain   Submit
+
+  │ Unter welcher URL läuft der Anmeldeserver? Dokumentiert ist noch keiner.
+  ❯ 1. Platzhalter
+       Doku mit <SERVER_URL>, du setzt den Wert später ein
+    2. auth.example.org
+       https://auth.example.org
+    3. sso.example.org
+       https://sso.example.org
+    4. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel
+──────────────────────────────────────────────────────────────────────────────────── Anmeldung einrichten ─
