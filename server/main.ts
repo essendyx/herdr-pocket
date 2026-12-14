@@ -92,6 +92,8 @@ import { SummaryCache, type Ask as SumAsk, type SumMsg } from "./mcpsummary.ts";
 import { agentDiff } from "./mcpdiff.ts";
 import { usageResult, type CodexPart } from "./mcpusage.ts";
 import { autoCloseOf, autoPick, AUTO_CLOSE_HOURS, type CleanCand } from "./mcpcleanup.ts";
+import { prStatus } from "./mcpprs.ts";
+import { listRepos } from "./overview.ts";
 import { inboxOrigin, instVersion, schluessel } from "./inbox.ts";
 import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
 import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, proxyPreview, previewBlocked, upstreamOf, type Preview } from "./preview.ts";
@@ -2996,6 +2998,18 @@ const mcpDeps: McpDeps = {
       if (t) codex.push({ agent: a, tokens: t });
     }
     return usageResult(sc, claude, codex, running);
+  },
+  // PR-Status über gh: der Ordner, in dem der Agent arbeitet (sein Branch), ein Projekt oder alle Hauptrepositories
+  async prStatus(o) {
+    if (!FEATURES.gh) throw new ActionError(409, "The GitHub CLI (gh) is not set up on the server");
+    if (o.agent) {
+      const a = mcpAgent(o.agent), dir = await prDir(a);
+      const h = await exec(["git", "-C", dir, ...SAFE, "rev-parse", "--abbrev-ref", "HEAD"], { timeoutMs: 5000 });
+      const branch = h.code === 0 && h.out.trim() && h.out.trim() !== "HEAD" ? h.out.trim() : null;
+      return { repos: await prStatus(exec, [{ project: a.project, dir }], { since: o.since, details: true }), branch };
+    }
+    if (o.project) return { repos: await prStatus(exec, [{ project: o.project, dir: join(PROJECTS_ROOT, o.project) }], { since: o.since, details: true }) };
+    return { repos: await prStatus(exec, listRepos(PROJECTS_ROOT).map(n => ({ project: n, dir: join(PROJECTS_ROOT, n) })), { since: o.since, details: false }) };
   },
   // Wie "Neuer Agent" in der App: Projektordner, Vorgaben für Modell und Effort, bei Claude der Modus der App (auto)
   options: () => modelCatalogs().filter(c => (FEATURES.kinds || ["claude"]).includes(c.engine)).map(c => {

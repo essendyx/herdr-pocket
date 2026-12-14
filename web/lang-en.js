@@ -2493,6 +2493,7 @@ window.I18N_EN = {
 "Offene Fragen und Freigaben": "Open questions and approvals",
 "Projekt archivieren (nur ausblenden)": "Archive a project (only hides it)",
 "Projekt aus dem Archiv holen": "Take a project out of the archive",
+"Offene PRs mit CI, Konflikten und Auto-Merge, was gemergt und live ist": "Open pull requests with CI, conflicts and auto-merge, what is merged and live",
 "Warten, bis ein Agent fertig ist oder fragt": "Wait until an agent is done or asks",
 "Abo-Verbrauch: 5 Stunden und Woche": "Subscription usage: 5 hours and week",
 "Nachricht an einen Agent senden": "Send a message to an agent",

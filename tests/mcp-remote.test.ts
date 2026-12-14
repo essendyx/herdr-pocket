@@ -63,6 +63,17 @@ function fakeDeps(mode: McpMode = "full", extra: McpProject[] = []) {
     summary: async id => { calls.push(["summary", id]); return id === "w2:p2" ? { lines: [], source: "extract", cached: false } : { lines: ["Aufgabe: Checkout bauen.", "Erledigt, Tests grün.", "PR: https://github.com/a/b/pull/7"], source: "ai", cached: false, pr_url: "https://github.com/a/b/pull/7", branch: "feat/checkout" }; },
     diff: async id => { calls.push(["diff", id]); return id === "w1:p2" ? { repo: false } : DIFF; },
     tokenUsage: async sc => { calls.push(["usage", sc]); return { scope: sc }; },
+    prStatus: async o => {
+      calls.push(["prs", o]);
+      const open = (n: number, branch: string, over: any = {}) => ({ number: n, title: "T" + n, url: "u" + n, branch, base: "main", draft: false, ci: "ok" as const, failed: [], running: 0, mergeable: "yes" as const, merge_state: "CLEAN", auto_merge: "squash", labels: [], updated_at: "", next: "x", ...over });
+      if (o.agent) return { repos: [{ project: "shop", repo: "a/shop", open: [open(7, "feat/checkout", { ci: "fail", failed: ["Tests"] })], merged: [] }], branch: "feat/checkout" };
+      if (o.project) return { repos: [{ project: o.project, repo: "a/" + o.project, open: [], merged: [{ number: 3, title: "x", url: "u", branch: "b", merged_at: "2026-12-14T10:00:00Z", released_in: "v1.2.0" }], latest_release: { tag: "v1.2.0", published_at: "2026-12-14T10:05:00Z" }, main: { branch: "main", runs: [] } }] };
+      return { repos: [
+        { project: "api", repo: "a/api", open: [open(1, "f1"), open(2, "f2", { mergeable: "conflict", auto_merge: null })], merged: [] },
+        { project: "leer", repo: "a/leer", open: [], merged: [] },
+        { project: "kaputt", repo: "a/kaputt", open: [], merged: [], error: "HTTP 404" },
+      ] };
+    },
   };
   return { d, calls, dialogs };
 }
@@ -83,7 +94,7 @@ test("initialize, Benachrichtigung, unbekannte Methode", async () => {
 
 test("Werkzeuge je Stufe: aus keine, lesen ohne Schreibwerkzeuge, voll alle", async () => {
   expect(toolsFor("off")).toEqual([]);
-  const READ = ["list_agents", "read_chat", "list_projects", "agent_summary", "agent_diff", "usage", "agent_options", "search", "wait_for_agent", "get_usage", "pending_questions"];
+  const READ = ["list_agents", "read_chat", "list_projects", "agent_summary", "agent_diff", "usage", "agent_options", "search", "wait_for_agent", "get_usage", "pr_status", "pending_questions"];
   expect(toolsFor("read").map(t => t.name)).toEqual(READ);
   expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "stop_agent", "close_finished_agents", "create_project", "archive_project", "unarchive_project"]);
   for (const t of toolsFor("read")) expect(t.annotations).toEqual({ readOnlyHint: true });
@@ -761,4 +772,24 @@ test("close_finished_agents: Probelauf, Beenden mit Archiv, Filter und Fehler", 
   expect(text(await call(d, "close_finished_agents", { min_idle_minutes: -1 }))).toContain("0 to 10080");
   expect(text(await call(d, "close_finished_agents", { dry_run: "ja" }))).toContain("must be true or false");
   expect((await call(fakeDeps("read").d, "close_finished_agents", { dry_run: true })).result.isError).toBe(true);
+});
+
+test("pr_status: alle Projekte, ein Projekt, PR des Agents; Fehler bei falschen Angaben", async () => {
+  const { d, calls } = fakeDeps("read");
+  const all = JSON.parse(text(await call(d, "pr_status")));
+  expect(all.scope).toBe("all projects");
+  expect(all.repos.map((r: any) => r.repo)).toEqual(["a/api"]);
+  expect(all.summary).toMatchObject({ open: 2, conflicts: ["a/api#2"], auto_merge_off: ["a/api#2"] });
+  expect(all.errors).toEqual([{ project: "kaputt", repo: "a/kaputt", error: "HTTP 404" }]);
+  expect(all.note).toContain("3 repositories checked");
+  const p = JSON.parse(text(await call(d, "pr_status", { project: "API", since: "7d" })));
+  expect(p.repos[0].merged[0].released_in).toBe("v1.2.0");
+  expect(calls.at(-1)[1].project).toBe("api");
+  const a = JSON.parse(text(await call(d, "pr_status", { agent: "shop" })));
+  expect(a.agent_branch).toBe("feat/checkout");
+  expect(a.agent_pull_request).toMatchObject({ repo: "a/shop", number: 7, ci: "fail", failed: ["Tests"] });
+  expect(calls.at(-1)[1]).toMatchObject({ agent: "w1:p1" });
+  expect(text(await call(d, "pr_status", { project: "blog" }))).toContain("not a git repository");
+  expect(text(await call(d, "pr_status", { project: "x", agent: "shop" }))).toContain("either agent or project");
+  expect(text(await call(d, "pr_status", { since: "gestern" }))).toContain("Invalid since");
 });

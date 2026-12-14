@@ -4,7 +4,7 @@
 // Nicht für die Agents auf diesem Rechner: die nutzen bin/herdr-mcp.ts und bekommen nie Werkzeuge zum Freigeben.
 // Alternativ (nur per Umgebung): ein eigener OAuth-2.1/OIDC-Anmeldeserver wie Keycloak, siehe server/mcpauth.ts. Dann tragen die
 // Tokens Scopes: alfred:read für lesende Werkzeuge, alfred:write für alle übrigen; Werkzeuge ohne passenden Scope gibt es nicht.
-// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, Zusammenfassung, Diff, Token-Verbrauch, offene Fragen, Suche, auf einen Agent warten, Abo-Verbrauch), voll (zusätzlich Agent starten und beenden, erledigte Agents aufräumen, Nachricht senden, auch mit Unterbrechen oder als Notstopp,
+// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, Zusammenfassung, Diff, Token-Verbrauch, offene Fragen, Suche, auf einen Agent warten, Abo-Verbrauch, PR-Status), voll (zusätzlich Agent starten und beenden, erledigte Agents aufräumen, Nachricht senden, auch mit Unterbrechen oder als Notstopp,
 // und Fragen beantworten).
 
 import { parseTerms, SearchArgError, SEARCH_SCOPES, type SearchOpts, type SearchResult, type SearchHit, type SearchScope } from "./mcpsearch.ts";
@@ -12,6 +12,7 @@ import type { Summary } from "./mcpsummary.ts";
 import type { AgentDiff, DiffFile } from "./mcpdiff.ts";
 import type { UsageScope } from "./mcpusage.ts";
 import { pickCleanup, type CleanCand } from "./mcpcleanup.ts";
+import { prSummary, type RepoStatus } from "./mcpprs.ts";
 import type { Urgent, UrgentMode } from "./urgent.ts";
 
 export type McpMode = "off" | "read" | "full";
@@ -80,6 +81,8 @@ export type McpDeps = {
   summary(id: string): Promise<Summary & { branch?: string | null }>;
   diff(id: string): Promise<AgentDiff>;
   tokenUsage(s: UsageScope): Promise<any>;
+  // PR- und Merge-Status über gh (mcpprs.ts): ein Projekt, das Projekt eines Agents (dazu sein Branch) oder alle
+  prStatus(o: { project?: string; agent?: string; since: number }): Promise<{ repos: RepoStatus[]; branch?: string | null }>;
 };
 
 // Für lange Werkzeuge (wait_for_agent): Abbruch, wenn der Client geht, Fortschritt für Lebenszeichen, Obergrenze der Wartezeit
@@ -183,6 +186,22 @@ const READ_TOOLS = [
     name: "get_usage",
     description: "Show how much of the subscription limits the agents have used, per kind of agent: percent used of the 5-hour window and of the weekly limit, and when each resets. Antigravity and opencode do not report limits.",
     inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "pr_status",
+    description: "Pull requests and what is live, read from GitHub: open pull requests with CI state (failed checks by name), merge conflicts, whether auto-merge is on, labels and the next step; "
+      + "pull requests merged since a time with the release that contains them (released_in, null = merged but not released yet); and the latest run of each workflow on the main branch "
+      + "(for example CI, image, release, deployment) to tell whether the merged state went live. For one project, for the project of one agent (its pull request is marked), "
+      + "or for all projects with a GitHub remote (then only repositories with open or recently merged pull requests are listed). Read only, cached for a minute.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: S("Only this project (name from list_projects)"),
+        agent: S("The project of this agent: id from list_agents or a unique project name; marks the pull request of its branch"),
+        since: S("Merged pull requests from then on: a date (2026-12-01), a time, or 24h, 7d, today, yesterday. Default 24h"),
+      },
+    },
     annotations: { readOnlyHint: true },
   },
   {
@@ -670,6 +689,37 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
       scope.until = parseWhen(args.until, true, now);
       if (scope.since !== undefined && scope.until !== undefined && scope.since > scope.until) throw new McpToolError("since is after until");
       return JSON.stringify(await d.tokenUsage(scope));
+    }
+    case "pr_status": {
+      const agentKey = String(args.agent ?? "").trim(), projKey = String(args.project ?? "").trim();
+      if (agentKey && projKey) throw new McpToolError("Use either agent or project, not both");
+      const now = (d.now || Date.now)();
+      const since = parseWhen(args.since, false, now) ?? now - 864e5;
+      let scope: { project?: string; agent?: string } = {};
+      let a: McpAgent | undefined;
+      if (agentKey) { a = findAgent(list, agentKey); scope = { agent: a.id }; }
+      if (projKey) {
+        const p = d.projects().find(x => x.name.toLowerCase() === projKey.toLowerCase());
+        if (!p) throw new McpToolError(`Unknown project ${projKey}. Call list_projects.`);
+        if (!p.git) throw new McpToolError(`${p.name} is not a git repository`);
+        scope = { project: p.name };
+      }
+      const r = await d.prStatus({ ...scope, since });
+      const all = !scope.project && !scope.agent;
+      const repos = all ? r.repos.filter(x => x.open.length || x.merged.length) : r.repos;
+      const errors = r.repos.filter(x => x.error);
+      const head = { scope: scope.project || (a ? a.project + " (" + a.id + ")" : "all projects"), merged_since: new Date(since).toISOString() };
+      if (!r.repos.length) return JSON.stringify({ ...head, note: all ? "No project with a GitHub remote found." : "This project has no GitHub remote (origin on github.com)." });
+      const mine = a && r.branch ? repos.flatMap(x => x.open.filter(p => p.branch === r.branch).map(p => ({ repo: x.repo, ...p }))) : [];
+      const mergedMine = a && r.branch ? repos.flatMap(x => x.merged.filter(p => p.branch === r.branch).map(p => ({ repo: x.repo, ...p }))) : [];
+      return JSON.stringify({
+        ...head, summary: prSummary(r.repos),
+        agent_branch: a ? r.branch ?? null : undefined,
+        agent_pull_request: a ? (mine[0] || mergedMine[0] || null) : undefined,
+        repos: repos.map(x => ({ ...x, open: x.open.length ? x.open : undefined, merged: x.merged.length ? x.merged : undefined })),
+        errors: all && errors.length ? errors.map(x => ({ project: x.project, repo: x.repo, error: x.error })) : undefined,
+        note: all ? `${r.repos.length} repositories checked, ${r.repos.length - repos.length} without open or recently merged pull requests are left out.` : undefined,
+      });
     }
     case "pending_questions": {
       const open = (await Promise.all(list.filter(a => a.waiting).map(async a => ({ a, q: await d.dialog(a.id) })))).filter(x => x.q);
