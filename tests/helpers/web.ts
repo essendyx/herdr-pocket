@@ -146,6 +146,7 @@ function startServer() {
       if (u.pathname.endsWith("/resume")) return J({ pane: "w1:p2" });
       if (u.pathname === "/api/costs") { lastQuery = u.search; const d = Number(u.searchParams.get("days")); return J({ ...COSTS, days: d, byDay: COSTS.byDay.slice(-d) }); }
       if (u.pathname === "/api/state") return J(STATE);
+      if (u.pathname === "/api/history" && req.method === "GET") return J(fake.HISTORY || { rev: 0, items: [] });
       if (u.pathname.endsWith("/wake")) return J({ pane: "w1:p2" });
       if (u.pathname.endsWith("/file")) { calls.push({ m: req.method, p: decodeURIComponent(u.pathname), body: null }); return J({ path: "/home/alex/.config/herdr-app/uploads/2026-11-26T10-00-00-000Z/Rechnung_März.pdf" }); }
       if (u.pathname.endsWith("/image")) { calls.push({ m: req.method, p: decodeURIComponent(u.pathname), body: null }); return J({ path: "/home/alex/Bilder/herdr-app-x.png" }); }

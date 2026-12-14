@@ -287,6 +287,15 @@
         rm ? { l: "Aus der Liste entfernen", kind: "danger", act: () => rm.click() } : null,
       ];
     }
+    if (el.classList.contains("ended")) {
+      const x = H.endedByKey(el.dataset.card.replace(/^ended:/, "")), go = el.querySelector("[data-ended-open]"), rm = el.querySelector("[data-ended-forget]");
+      return [
+        go && x && x.sessionId ? { l: "Fortsetzen", act: () => go.click() } : null,
+        x && x.cwd ? { l: "Ordner kopieren", act: () => copy(x.cwd) } : null,
+        x && x.sessionId ? { l: "Sitzungs-ID kopieren", act: () => copy(x.sessionId) } : null,
+        rm ? { l: "Aus der Liste entfernen", kind: "danger", act: () => rm.click() } : null,
+      ];
+    }
     return agentItems(byId(el.dataset.card), true);
   } });
   ctxAdd({ sel: ".dhead", items: () => (state.agent && !state.shell ? agentItems(byId(state.agent), false) : []) });

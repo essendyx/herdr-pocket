@@ -151,6 +151,10 @@
       H.newChatNow(byId(t.dataset.newchat)); return;
     }
     if (t.dataset.wake) { wake(t.dataset.wake, t.closest(".card") || t); return; }
+    // Beendete Agents (list.js): fortsetzen, aus der Liste nehmen, Abschnitt auf- und zuklappen
+    if (t.dataset.endedOpen) { H.openEnded(t.dataset.endedOpen); return; }
+    if (t.dataset.endedForget) { e.stopPropagation(); H.forgetEnded(t.dataset.endedForget); return; }
+    if (t.hasAttribute("data-ended-toggle")) { H.toggleEnded(); return; }
     if (t.dataset.forget) {
       e.stopPropagation();
       const x = sleepers().find(y => y.sessionId === t.dataset.forget); if (!x) return;

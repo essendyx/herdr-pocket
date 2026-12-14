@@ -15,7 +15,7 @@ Your normal sign-in to the app stays as it is in both cases, and so do the agent
 
 | Tool | Level | What it does |
 |---|---|---|
-| `list_agents` | read | Agents with project, kind, status and whether they wait for you |
+| `list_agents` | read | Agents with project, kind, status, whether they wait for you and `started_via: "mcp"` for agents started with `start_agent` |
 | `read_chat` | read | Latest messages between you and one agent |
 | `list_projects` | read | Projects where an agent can be started (the same list as *New agent* in the app), with path, number of running agents and whether it is a git repository. Git worktrees of a project (also folders full of them, such as `BB-wt`, and `<project>-wt`) are listed under it with their branch. Archived projects are hidden unless `include_archived` is true |
 | `agent_summary` | read | The result of one agent in 3 to 5 short lines, good to read aloud: task, what was done, what is open, pull request link (see below) |
@@ -29,6 +29,7 @@ Your normal sign-in to the app stays as it is in both cases, and so do the agent
 | `send_message` | read and control | Sends a message to an agent: queued while it works (`mode` `queue`, default), or right away after interrupting its current step (`force`), or as an emergency stop without a new message (`cancel`); see below |
 | `answer_question` | read and control | Answers a pending question or approval with one of its options |
 | `start_agent` | read and control | Starts a new agent in a project (`claude`, `codex`, `antigravity` or `opencode`, default `claude`), optionally with model, effort, permission mode, name, a new branch in its own worktree and a first message; returns its id once the agent is ready, for `read_chat` and `send_message` |
+| `stop_agent` | read and control | Ends an agent cleanly like *End agent* in the app (`/exit`, then its window closes; the session stays on disk). With `archive` it stays in the app's list of ended agents, marked archived, and can be resumed there; without it is not listed. Refuses while the agent works or waits for an answer unless `force` (interrupts first) |
 | `create_project` | read and control | Creates a project folder: empty, with `git init`, or cloned from an `https://`, `ssh://` or `git@host:path` URL |
 | `archive_project` | read and control | Archives a project: hidden in `list_projects` and the project menus of the app, still searchable and usable with `start_agent`. Only a mark in the app's state folder; the project folder is not moved, renamed or deleted |
 | `unarchive_project` | read and control | Takes a project out of the archive |
@@ -100,7 +101,7 @@ Placeholders used below, replace them with your values:
 | Scope | Tools |
 |---|---|
 | `alfred:read` | Every tool of the level *Read only*: `list_agents`, `read_chat`, `list_projects`, `agent_options`, `search`, `pending_questions` and the other reading tools (agent summary, diff, usage, waiting for an agent) |
-| `alfred:write` | Every other tool: `start_agent`, `send_message`, `answer_question`, `create_project` and future control tools such as archiving |
+| `alfred:write` | Every other tool: `start_agent`, `stop_agent`, `send_message`, `answer_question`, `create_project` and future control tools such as archiving |
 
 A tool counts as `alfred:read` only if it is one of the reading tools; anything new is `alfred:write` until it is added there. The level in the app still applies on top: a token with both scopes gets only reading tools while the app is set to *Read only*, and nothing while it is *Off*.
 

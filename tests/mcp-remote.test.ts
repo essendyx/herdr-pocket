@@ -24,7 +24,7 @@ function fakeDeps(mode: McpMode = "full", extra: McpProject[] = []) {
   const agents: McpAgent[] = [
     { id: "w1:p1", project: "shop", kind: "claude", status: "blocked", title: "Checkout", waiting: true },
     { id: "w1:p2", project: "blog", kind: "codex", status: "working", title: "", waiting: false },
-    { id: "w2:p1", project: "api", kind: "claude", status: "done", title: "Auth", waiting: false },
+    { id: "w2:p1", project: "api", kind: "claude", status: "done", title: "Auth", waiting: false, origin: "mcp" },
     { id: "w2:p2", project: "api", kind: "opencode", status: "idle", title: "Docs", waiting: false },
   ];
   const dialogs: Record<string, McpDialog> = { "w1:p1": { question: "Bash command\nrm -rf dist", options: [{ n: 1, label: "Yes" }, { n: 2, label: "No" }], hash: "h1" } };
@@ -48,6 +48,7 @@ function fakeDeps(mode: McpMode = "full", extra: McpProject[] = []) {
     kinds: () => ["claude", "codex", "agy"],
     maxAgents: () => 20,
     options: () => OPTIONS,
+    stop: async (id, o) => { calls.push(["stop", id, o]); if (id === "w2:p2") throw Object.assign(new Error("Agent hat sich nicht beendet"), { status: 504 }); return { session: id === "w2:p1" ? "sess-1" : null }; },
     start: async o => { calls.push(["start", o]); return { id: "w9:p1", model: o.model || "opus", effort: o.effort || "high", mode: o.mode || "auto" }; },
     createProject: async o => { calls.push(["project", o]); return { name: o.name, path: "~/src/" + o.name, agents: 0, git: o.git || !!o.clone }; },
     search: async o => { calls.push(["search", o]); return { hits: [], notes: [] }; },
@@ -77,7 +78,7 @@ test("Werkzeuge je Stufe: aus keine, lesen ohne Schreibwerkzeuge, voll alle", as
   expect(toolsFor("off")).toEqual([]);
   const READ = ["list_agents", "read_chat", "list_projects", "agent_summary", "agent_diff", "usage", "agent_options", "search", "wait_for_agent", "get_usage", "pending_questions"];
   expect(toolsFor("read").map(t => t.name)).toEqual(READ);
-  expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "create_project", "archive_project", "unarchive_project"]);
+  expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "stop_agent", "create_project", "archive_project", "unarchive_project"]);
   for (const t of toolsFor("read")) expect(t.annotations).toEqual({ readOnlyHint: true });
   const { d, calls } = fakeDeps("read");
   const l = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/list" });
@@ -106,6 +107,9 @@ test("list_agents, read_chat (gekürzt), pending_questions mit Hash", async () =
   const l = JSON.parse(text(await call(d, "list_agents")));
   expect(l).toHaveLength(4);
   expect(l[0]).toMatchObject({ id: "w1:p1", project: "shop", waiting_for_user: true });
+  // Über start_agent gestartet: started_via, sonst fehlt das Feld
+  expect(l[2].started_via).toBe("mcp");
+  expect("started_via" in l[0]).toBe(false);
   const c = JSON.parse(text(await call(d, "read_chat", { agent: "blog", limit: 99 })));
   expect(c.messages).toHaveLength(2);
   expect(c.messages[1].text.length).toBeLessThan(1600);
@@ -691,4 +695,39 @@ test("usage: Agent oder Projekt, Zeitraum, Vorgabe 7 Tage ohne Agent, Fehler", a
     expect(text(r)).toContain(msg);
   }
   expect(calls).toEqual([]);
+});
+
+test("stop_agent: beendet sauber, archiviert auf Wunsch, lehnt arbeitende und wartende ohne force ab", async () => {
+  const { d, calls } = fakeDeps();
+  // Fertiger Agent: beendet, ohne Archiv
+  const r = JSON.parse(text(await call(d, "stop_agent", { agent: "w2:p1" })));
+  expect(r).toMatchObject({ agent: "w2:p1", project: "api", stopped: true, archived: false, session: "sess-1" });
+  expect(calls).toContainEqual(["stop", "w2:p1", { archive: false, force: false }]);
+  expect(calls.find(c => c[0] === "log")).toEqual(["log", "stop", "w2:p1", "ohne Archiv: Auth"]);
+  // Archivieren
+  calls.length = 0;
+  expect(JSON.parse(text(await call(d, "stop_agent", { agent: "w2:p1", archive: true }))).archived).toBe(true);
+  expect(calls[0]).toEqual(["stop", "w2:p1", { archive: true, force: false }]);
+  // Arbeitet oder wartet: nur mit force
+  calls.length = 0;
+  for (const agent of ["w1:p2", "w1:p1"]) {
+    const e = await call(d, "stop_agent", { agent });
+    expect(e.result.isError).toBe(true);
+    expect(text(e)).toMatch(/force true/);
+  }
+  expect(calls.some(c => c[0] === "stop")).toBe(false);
+  expect(JSON.parse(text(await call(d, "stop_agent", { agent: "blog", force: true }))).stopped).toBe(true);
+  expect(calls).toContainEqual(["stop", "w1:p2", { archive: false, force: true }]);
+  // Falsche Typen und Fehler beim Beenden
+  expect(text(await call(d, "stop_agent", { agent: "w2:p1", archive: "ja" }))).toMatch(/archive must be true or false/);
+  const f = await call(d, "stop_agent", { agent: "w2:p2" });
+  expect(f.result.isError).toBe(true);
+  expect(text(f)).toContain("Agent hat sich nicht beendet");
+});
+
+test("stop_agent nur bei Lesen und steuern", async () => {
+  const { d, calls } = fakeDeps("read");
+  const e = await call(d, "stop_agent", { agent: "w2:p1" });
+  expect(e.error || e.result.isError).toBeTruthy();
+  expect(calls.some(c => c[0] === "stop")).toBe(false);
 });
