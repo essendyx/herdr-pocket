@@ -179,3 +179,51 @@ export async function mcpHttp(d: McpDeps, req: Request, appName?: string): Promi
   if (!out.length) return new Response(null, { status: 202 });
   return Response.json(batch ? out : out[0], { headers: { "cache-control": "no-store" } });
 }
+
+// ---------- Einrichtung (Einstellungen > Funktionen > Fernsteuerung) ----------
+
+// Rückruf-Adressen von Claude für die dynamische Client-Registrierung der Access-App
+export const MCP_CALLBACKS = ["https://claude.ai/api/mcp/auth_callback", "https://claude.com/api/mcp/auth_callback"];
+export class McpConfigError extends Error {}
+export const validAud = (s: string) => /^[0-9a-f]{64}$/.test(s);
+
+// Öffentliche Adresse des Endpunkts: nur https, ohne Pfad wird /mcp ergänzt, sonst muss der Pfad /mcp sein
+export function normMcpUrl(v: unknown): string {
+  const s = String(v ?? "").trim();
+  if (!s) return "";
+  let u: URL;
+  try { u = new URL(/^[a-z]+:\/\//i.test(s) ? s : "https://" + s); } catch { throw new McpConfigError("Adresse ungültig, z. B. https://herdr-mcp.example.com"); }
+  if (u.protocol !== "https:" || u.username || u.password || u.search || u.hash) throw new McpConfigError("Adresse ungültig, z. B. https://herdr-mcp.example.com");
+  const path = u.pathname.replace(/\/+$/, "");
+  if (path && path !== "/mcp") throw new McpConfigError("Der Pfad muss /mcp sein");
+  return u.origin + "/mcp";
+}
+
+export type McpCheck = { reach: boolean; oauth: boolean; issuer: boolean; registration: boolean; detail: string };
+
+// Prüft von außen, ob Tunnel, Access-App und Managed OAuth stehen: ohne Token 401 mit Verweis auf die Metadaten,
+// die Metadaten nennen das Access-Team als Anmeldeserver, und der Anmeldeserver erlaubt die Selbstregistrierung.
+export async function checkMcpSetup(url: string, issuer: string, f: typeof fetch = fetch): Promise<McpCheck> {
+  const r: McpCheck = { reach: false, oauth: false, issuer: false, registration: false, detail: "" };
+  const get = (u: string, init?: RequestInit) => f(u, { redirect: "manual", signal: AbortSignal.timeout(10_000), ...init, headers: { "user-agent": "herdr-pocket", ...(init?.headers || {}) } });
+  let res: Response;
+  try {
+    res = await get(url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }) });
+  } catch (e: any) { r.detail = "Nicht erreichbar: " + String(e?.message || e).slice(0, 120); return r; }
+  r.reach = true;
+  const www = res.headers.get("www-authenticate") || "";
+  const meta = /resource_metadata="([^"]+)"/.exec(www)?.[1] || "";
+  if (res.status === 302 || res.status === 303) { r.detail = "Access leitet zur Anmeldeseite um: Managed OAuth ist an der Access-App aus"; return r; }
+  if (res.status !== 401 || !meta) { r.detail = `Antwort ${res.status} ohne OAuth-Hinweis: steht eine Access-App mit Managed OAuth vor der Adresse?`; return r; }
+  r.oauth = true;
+  try {
+    const m: any = await (await get(meta)).json();
+    const team = issuer.replace(/\/+$/, "");
+    r.issuer = Array.isArray(m?.authorization_servers) && m.authorization_servers.some((s: string) => String(s).replace(/\/+$/, "") === team);
+    if (!r.issuer) { r.detail = "Die Metadaten nennen einen anderen Anmeldeserver als das Access-Team der App"; return r; }
+    const as: any = await (await get(new URL(url).origin + "/.well-known/oauth-authorization-server")).json();
+    r.registration = typeof as?.registration_endpoint === "string" && !!as.registration_endpoint;
+    if (!r.registration) r.detail = "Die Selbstregistrierung (Dynamic Client Registration) ist an der Access-App aus";
+  } catch (e: any) { r.detail = "Metadaten nicht lesbar: " + String(e?.message || e).slice(0, 120); }
+  return r;
+}

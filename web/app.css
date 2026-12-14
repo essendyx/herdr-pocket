@@ -827,6 +827,8 @@ input, textarea, select { font-size: 16px !important; }
 
 /* Einstellungen: Spracheingabe und Browser (MCP) */
 .row.col { display: grid; gap: 12px; align-items: stretch; }
+.mcpcheck { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
+#mcpGroup code { word-break: break-all; font-size: 13px; }
 .row.col .field input { width: 100%; min-width: 0; font-size: 16px; }
 .btnrow { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .row small.muted, .btnrow small.muted, .row.col > small { color: var(--muted); font-size: 13px; }

@@ -16,7 +16,7 @@
 
 # Antworten in install.conf: nur diese Schlüssel, nie als Shell-Code ausgeführt (die Datei liegt im Heimatordner,
 # den die Agents im Container schreiben können). Dieselbe Liste steht in docker/pocket-setup.sh.
-CONF_KEYS="AG_CLAUDE AG_CODEX AG_AGY AG_OPENCODE LOCAL_MODEL ACCESS LOGIN PROJECTS PORT HOST ORIGIN PREVIEW ZONE CF_TEAM CF_EMAIL BROWSER VOICE TELEGRAM MAIL ANSWERS TIPS AGENT_TIPS USAGE GH SEARCH AI_BASE AI_MODEL SMTP_HOST SMTP_PORT SMTP_FROM SMTP_USER BROWSER_MEM"
+CONF_KEYS="AG_CLAUDE AG_CODEX AG_AGY AG_OPENCODE LOCAL_MODEL ACCESS LOGIN PROJECTS PORT HOST ORIGIN PREVIEW ZONE CF_TEAM CF_EMAIL MCP MCP_URL BROWSER VOICE TELEGRAM MAIL ANSWERS TIPS AGENT_TIPS USAGE GH SEARCH AI_BASE AI_MODEL SMTP_HOST SMTP_PORT SMTP_FROM SMTP_USER BROWSER_MEM"
 CONF_BAD=()
 
 # Wert aus install.conf lesen wie die Shell, aber ohne sie: 'a'\''b', a\ b, '' und einfache Zeichen; alles andere ist ungültig
@@ -42,7 +42,7 @@ conf_quote() {
 }
 conf_valid() { # conf_valid SCHLÜSSEL wert
   case "$1" in
-    AG_*|BROWSER|VOICE|TELEGRAM|MAIL|ANSWERS|TIPS|AGENT_TIPS|USAGE|GH|SEARCH) case "$2" in j|n|'') return 0 ;; esac; return 1 ;;
+    AG_*|BROWSER|VOICE|TELEGRAM|MAIL|ANSWERS|TIPS|AGENT_TIPS|USAGE|GH|SEARCH|MCP) case "$2" in j|n|'') return 0 ;; esac; return 1 ;;
     ACCESS) case "$2" in cloudflare|vpn|local|lokal|'') return 0 ;; esac; return 1 ;;
     LOGIN) case "$2" in password|passwort|access|none|keine|'') return 0 ;; esac; return 1 ;;
     PORT|SMTP_PORT) case "$2" in *[!0-9]*) return 1 ;; esac; return 0 ;;
@@ -103,6 +103,12 @@ browser_mem() { # browser_mem [eigener Wert in MB]; liest MEMINFO (Standard /pro
   printf '%s' "$mb"
 }
 valid_origin() { [[ "$1" =~ ^https?://[^/[:space:]]+$ ]]; }
+# Adresse der Fernsteuerung per MCP: https, eigener Hostname (nicht der der App), Pfad /mcp
+valid_mcp_url() {
+  [[ "$1" =~ ^https://([^/[:space:]]+)/mcp$ ]] || return 1
+  local a=${ORIGIN#*://}
+  [ "${BASH_REMATCH[1]}" != "${a%%/*}" ]
+}
 # Eigene Adresse für die Vorschau der Dev-Server: leer oder eine Adresse mit anderem Hostnamen als die App
 valid_preview() {
   [ -z "$1" ] && return 0
@@ -504,6 +510,14 @@ case "$ACCESS" in
       CF_EMAIL=$(printf '%s' "$CF_EMAIL" | tr -s ' ;' ',,' | sed 's/,,*/,/g; s/^,//; s/,$//')
       [ -s "$STATE/cf-access-aud" ] && echo "   AUD tag is already in $STATE/cf-access-aud"
       secret CF_AUD_NEW "AUD tag of the Access application"
+      echo "   Remote control over MCP: an assistant such as a custom Claude connector (web, apps, voice) sees and steers your agents."
+      echo "   It needs a second hostname and Access application with Managed OAuth (docs/remote-mcp.md). Also possible later in the app."
+      yesno MCP "Set up remote control over MCP now" n
+      if on MCP; then
+        ask_valid MCP_URL valid_mcp_url "The address must look like https://name/mcp, with a host name other than the app's" "Public address of the connector" "${MCP_URL:-https://mcp-${ORIGIN#https://}/mcp}"
+        [ -s "$STATE/mcp-access-aud" ] && echo "   AUD tag is already in $STATE/mcp-access-aud"
+        secret MCP_AUD_NEW "AUD tag of the second Access application"
+      fi
     fi
     echo "   Tunnel: Cloudflare Zero Trust, Networks, Tunnels, Create a tunnel (Cloudflared), copy the token."
     echo "   The wizard runs cloudflared with it as a container. Leave it empty if the tunnel already runs another way."
@@ -585,7 +599,15 @@ case "$ACCESS:${LOGIN:-}" in
     [ -n "$ORIGIN" ] && [ -n "$CF_TEAM" ] && [ -n "$CF_EMAIL" ] || die "Cloudflare needs an address, a team and an e-mail"
     [ -n "${CF_AUD_NEW:-}" ] && { printf '%s\n' "$CF_AUD_NEW" | write_if_changed "$STATE/cf-access-aud" 600 && ok "AUD tag saved" || true; }
     [ -s "$STATE/cf-access-aud" ] || die "AUD tag is missing (Cloudflare Zero Trust, Access, application, Application Audience Tag)"
-    APP_ENV+=("CF_ACCESS_TEAM_DOMAIN=$CF_TEAM" "CF_ACCESS_AUD_FILE=$STATE/cf-access-aud" "HERDR_APP_EMAIL=$CF_EMAIL") ;;
+    APP_ENV+=("CF_ACCESS_TEAM_DOMAIN=$CF_TEAM" "CF_ACCESS_AUD_FILE=$STATE/cf-access-aud" "HERDR_APP_EMAIL=$CF_EMAIL")
+    if on MCP; then
+      valid_mcp_url "${MCP_URL:-}" || die "Remote control needs an address like https://name/mcp with a host name of its own: ${MCP_URL:-} (change it in $CONF or run install.sh without --yes)"
+      [ -n "${MCP_AUD_NEW:-}" ] && { printf '%s\n' "$MCP_AUD_NEW" | write_if_changed "$STATE/mcp-access-aud" 600 && ok "MCP AUD tag saved" || true; }
+      APP_ENV+=("HERDR_APP_MCP_URL=$MCP_URL")
+      [ -s "$STATE/mcp-access-aud" ] && APP_ENV+=("HERDR_APP_MCP_AUD_FILE=$STATE/mcp-access-aud")
+      TODO+=("Remote control: add ${MCP_URL#https://} (without /mcp) to the tunnel with target http://$HOST:$PORT, an Access application with Managed OAuth and Dynamic Client Registration (redirect URIs https://claude.ai/api/mcp/auth_callback and https://claude.com/api/mcp/auth_callback), then check it in the app under Settings, Features, Remote control (MCP)")
+      [ -s "$STATE/mcp-access-aud" ] || TODO+=("Remote control: enter the AUD tag of the second Access application in the app under Settings, Features, Remote control (MCP)")
+    fi ;;
   *) APP_ENV+=("HERDR_APP_AUTH=none"); warn "No sign-in: anyone who reaches $ORIGIN controls your agents" ;;
 esac
 mkdir -p "$D" "$STATE/ctl"; chmod 700 "$D" "$STATE/ctl"

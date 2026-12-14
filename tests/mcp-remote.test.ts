@@ -136,3 +136,48 @@ test("mcpAudience: aus der Umgebung oder Datei, leer ohne Einrichtung", () => {
   expect(mcpAudience({ HERDR_APP_MCP_AUD_FILE: join(dir, "aud") })).toBe("def");
   expect(() => mcpAudience({ HERDR_APP_MCP_AUD_FILE: join(dir, "fehlt") })).toThrow(ConfigError);
 });
+
+test("normMcpUrl: https, /mcp ergänzt, anderer Pfad oder http abgelehnt", async () => {
+  const { normMcpUrl, McpConfigError } = await import("../server/mcp.ts");
+  expect(normMcpUrl("")).toBe("");
+  expect(normMcpUrl("mcp.example.com")).toBe("https://mcp.example.com/mcp");
+  expect(normMcpUrl("https://mcp.example.com/")).toBe("https://mcp.example.com/mcp");
+  expect(normMcpUrl(" https://mcp.example.com/mcp ")).toBe("https://mcp.example.com/mcp");
+  expect(() => normMcpUrl("http://mcp.example.com")).toThrow(McpConfigError);
+  expect(() => normMcpUrl("https://mcp.example.com/api")).toThrow(/mcp/);
+  expect(() => normMcpUrl("https://u:p@mcp.example.com")).toThrow(McpConfigError);
+  expect(() => normMcpUrl("https://mcp.example.com/mcp?x=1")).toThrow(McpConfigError);
+});
+
+test("validAud: genau 64 Hex-Zeichen", async () => {
+  const { validAud } = await import("../server/mcp.ts");
+  expect(validAud("a".repeat(64))).toBe(true);
+  expect(validAud("A".repeat(64))).toBe(false);
+  expect(validAud("a".repeat(63))).toBe(false);
+});
+
+test("checkMcpSetup: alles bereit, Managed OAuth aus, falsches Team, ohne Registrierung, nicht erreichbar", async () => {
+  const { checkMcpSetup } = await import("../server/mcp.ts");
+  const TEAM = "https://team.cloudflareaccess.com";
+  const fake = (o: { status?: number; www?: string; servers?: string[]; reg?: boolean; down?: boolean }) => (async (u: any, init?: any) => {
+    if (o.down) throw new Error("getaddrinfo ENOTFOUND");
+    const url = String(u);
+    if (init?.method === "POST") return new Response("", { status: o.status ?? 401, headers: o.www === "" ? {} : { "www-authenticate": o.www ?? 'Bearer realm="OAuth", resource_metadata="https://mcp.example.com/.well-known/cloudflare-access-protected-resource/mcp"' } });
+    if (url.includes("protected-resource")) return Response.json({ resource: "https://mcp.example.com", authorization_servers: o.servers ?? [TEAM] });
+    if (url.endsWith("/.well-known/oauth-authorization-server")) return Response.json(o.reg === false ? { issuer: TEAM } : { issuer: TEAM, registration_endpoint: TEAM + "/cdn-cgi/access/oauth/registration" });
+    return new Response("", { status: 404 });
+  }) as unknown as typeof fetch;
+  const url = "https://mcp.example.com/mcp";
+  expect(await checkMcpSetup(url, TEAM, fake({}))).toEqual({ reach: true, oauth: true, issuer: true, registration: true, detail: "" });
+  const redirect = await checkMcpSetup(url, TEAM, fake({ status: 302, www: "" }));
+  expect(redirect).toMatchObject({ reach: true, oauth: false });
+  expect(redirect.detail).toContain("Managed OAuth");
+  expect(await checkMcpSetup(url, TEAM, fake({ status: 404, www: "" }))).toMatchObject({ reach: true, oauth: false });
+  expect(await checkMcpSetup(url, TEAM, fake({ servers: ["https://anderes.cloudflareaccess.com"] }))).toMatchObject({ oauth: true, issuer: false, registration: false });
+  const noReg = await checkMcpSetup(url, TEAM, fake({ reg: false }));
+  expect(noReg).toMatchObject({ issuer: true, registration: false });
+  expect(noReg.detail).toContain("Dynamic Client Registration");
+  const down = await checkMcpSetup(url, TEAM, fake({ down: true }));
+  expect(down.reach).toBe(false);
+  expect(down.detail).toContain("Nicht erreichbar");
+});

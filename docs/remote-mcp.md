@@ -22,12 +22,16 @@ Under *Settings > Features > Remote control (MCP)* you choose *Off*, *Read only*
 
 ## Setup with Cloudflare Access
 
+Everything is in the app under *Settings > Features > Remote control (MCP)*: the steps below with the redirect addresses to copy, the fields for address and AUD tag, a check button and the level. The installer asks for the same when you choose Cloudflare Access (it can also be left for later).
+
 1. **Second host name** on your tunnel, e.g. `herdr-mcp.example.com`, pointing to the same app address as the app itself (e.g. `http://127.0.0.1:7683`).
 2. **Access application** for that host name (self-hosted), with the same identity provider and the same allowed e-mail address as the app. In *Advanced settings* turn on **Managed OAuth** and allow dynamic client registration for the redirect addresses of your client, for Claude `https://claude.ai/api/mcp/auth_callback` and `https://claude.com/api/mcp/auth_callback`. Over the API this is `oauth_configuration` with `enabled`, `dynamic_client_registration.enabled` and `allowed_uris`.
-3. **Environment** of the app: `HERDR_APP_MCP_AUD` (or `HERDR_APP_MCP_AUD_FILE`) with the AUD tag of the new Access application, optionally `HERDR_APP_MCP_URL=https://herdr-mcp.example.com/mcp`. Restart the app.
+3. **In the app:** enter the address (`https://herdr-mcp.example.com`, `/mcp` is added) and the AUD tag of the new Access application, save, then *Check*. The check calls the address from the server without a token and expects Access to answer with OAuth metadata that names your Access team and allows client registration. No restart needed.
 4. **Connector:** in Claude under *Settings > Connectors*, add a custom connector with `https://herdr-mcp.example.com/mcp`. Leave client id and secret empty. Claude opens the Access login once.
 
-Check without a token: `curl -i -X POST https://herdr-mcp.example.com/mcp` answers `401` with a `WWW-Authenticate` header that points to the Access metadata. With Managed OAuth, Access answers API clients this way instead of redirecting to the login page.
+Instead of the settings, `HERDR_APP_MCP_AUD` (or `HERDR_APP_MCP_AUD_FILE`) and `HERDR_APP_MCP_URL` can be set in the environment (the installer does this); entries made in the app take precedence.
+
+By hand: `curl -i -X POST -H 'content-type: application/json' https://herdr-mcp.example.com/mcp` answers `401` with a `WWW-Authenticate` header that points to the Access metadata. With Managed OAuth, Access answers API clients this way instead of redirecting to the login page.
 
 ## Security
 

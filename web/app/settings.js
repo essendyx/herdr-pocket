@@ -90,7 +90,7 @@
         sblock("Gespräch und Stimme", sgroup("ttsGroup", ttsSetHTML())),
       features:
         sblock("Ein- und ausschalten", sgroup("featGroup", featSetHTML())) +
-        sblock("Fernsteuerung (MCP)", sgroup("mcpGroup", mcpSetHTML()), ' id="mcpWrap"' + (integ.mcp && integ.mcp.configured ? "" : " hidden")) +
+        sblock("Fernsteuerung (MCP)", sgroup("mcpGroup", mcpSetHTML())) +
         (H.S.browser ? sblock("Browser (MCP)", sgroup("browserSetGroup", browserSetHTML())) : ""),
       data:
         sblock("Anmeldung", sgroup("secGroup", secSetHTML()), ' id="secWrap"' + (integ.sec ? "" : " hidden")) +
@@ -714,14 +714,41 @@
       '<div class="btnrow"><button type="button" class="btn primary" data-gadd' + (v.keyHint ? "" : " disabled") + '>Hinzufügen</button></div>' +
     '</div>';
   }
-  // Fernsteuerung per MCP (z. B. eigener Connector in Claude): nur sichtbar, wenn der Server dafür eingerichtet ist
+  // Fernsteuerung per MCP (z. B. eigener Connector in Claude): Einrichtung, Prüfung und Stufe. Nur mit Cloudflare Access.
   const MCP_OPTS = [["off", "Aus"], ["read", "Nur lesen"], ["full", "Lesen und steuern"]];
+  let mcpCheck = null, mcpChecking = false;
   function mcpSetHTML() {
     const v = integ.mcp;
-    if (!v || !v.configured) return '<div class="row"><div class="lbl">Lade …</div></div>';
-    return '<div class="row col"><div class="lbl">Zugriff von außen<small>Ein eigener Connector, etwa in Claude im Web oder per Sprache, sieht deine Agents, ihre Verläufe und offene Fragen. „Lesen und steuern“ erlaubt zusätzlich Nachrichten senden und Fragen beantworten, jede Aktion steht in der Aktivität.' +
-      (v.url ? " " + esc(T("Adresse für den Connector: {url}", { url: v.url })) : "") + '</small></div>' +
-      '<div class="chips">' + MCP_OPTS.map(([m, l]) => '<button type="button" data-mcp-mode="' + m + '" aria-pressed="' + (v.mode === m) + '">' + l + '</button>').join("") + '</div></div>';
+    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    if (!v.available) return '<div class="row"><div class="lbl">Nicht verfügbar<small>Die Fernsteuerung per MCP braucht die Anmeldung über Cloudflare Access. Cloudflare übernimmt dann auch die Anmeldung des Connectors (Managed OAuth).</small></div></div>';
+    const from = f => f === "env" ? " " + T("(aus der Einrichtung des Servers)") : "";
+    const cb = (v.callbacks || []).map(u => '<div class="row"><div class="lbl"><code>' + esc(u) + '</code></div><button type="button" class="btn small" data-copy="' + esc(u) + '">Kopieren</button></div>').join("");
+    const steps = '<div class="row col"><div class="lbl">So richtest du es ein<small>' +
+      esc(T("1. In Cloudflare Zero Trust im Tunnel einen zweiten öffentlichen Hostnamen anlegen, Ziel wie bei der App: http://{ziel}", { ziel: v.target })) + '<br>' +
+      esc(T("2. Für diesen Hostnamen eine Access-App (self-hosted) mit derselben Anmeldung und denselben Adressen wie die App anlegen. Unter Advanced settings Managed OAuth einschalten, Dynamic Client Registration erlauben und diese Redirect-URIs eintragen:")) + '</small></div></div>' + cb +
+      '<div class="row col"><div class="lbl"><small>' +
+      esc(T("3. Adresse und AUD-Tag der neuen Access-App hier eintragen, speichern und prüfen.")) + '<br>' +
+      esc(T("4. In Claude unter Einstellungen, Connectors einen eigenen Connector mit der Adresse anlegen. Client-ID und Secret leer lassen.")) + '</small></div></div>';
+    const form = '<div class="row col">' +
+      field("mcpUrl", "Adresse des Connectors", v.urlFrom === "app" ? v.url : "", ' placeholder="' + esc(v.url || v.suggest || "https://herdr-mcp.example.com/mcp") + '"') +
+      '<small class="hint">' + esc(v.url ? T("Aktiv: {url}", { url: v.url }) + from(v.urlFrom) : T("Noch keine Adresse")) + '</small>' +
+      field("mcpAud", "AUD-Tag der Access-App", "", ' type="password" placeholder="' + esc(v.audHint ? T("gespeichert: {hint}, leer lassen zum Behalten", { hint: v.audHint }) : T("64 Zeichen, Access, Application, Overview")) + '"') +
+      (v.audHint ? '<small class="hint">' + esc(T("AUD-Tag gespeichert ({hint})", { hint: v.audHint }) + from(v.audFrom)) + '</small>' : "") +
+      '<div class="btnrow"><button type="button" class="btn primary" data-mcp-save>Speichern</button>' +
+      (v.url ? '<button type="button" class="btn" data-mcp-check' + (mcpChecking ? " disabled" : "") + '>' + (mcpChecking ? "Prüfe …" : "Prüfen") + '</button>' : "") +
+      (v.audFrom === "app" || v.urlFrom === "app" ? '<button type="button" class="btn" data-mcp-clear>Einträge löschen</button>' : "") + '</div>' +
+      (mcpCheck ? mcpCheckHTML(mcpCheck) : "") + '</div>';
+    const mode = v.configured ? '<div class="row col"><div class="lbl">Zugriff von außen<small>Ein eigener Connector, etwa in Claude im Web oder per Sprache, sieht deine Agents, ihre Verläufe und offene Fragen. „Lesen und steuern“ erlaubt zusätzlich Nachrichten senden und Fragen beantworten, jede Aktion steht in der Aktivität.</small></div>' +
+      '<div class="chips">' + MCP_OPTS.map(([m, l]) => '<button type="button" data-mcp-mode="' + m + '" aria-pressed="' + (v.mode === m) + '">' + l + '</button>').join("") + '</div></div>' : "";
+    return mode + form + steps;
+  }
+  function mcpCheckHTML(c) {
+    const it = (ok, l) => '<li>' + (ok ? "✓ " : "✗ ") + esc(T(l)) + '</li>';
+    return '<ul class="mcpcheck">' + it(c.reach, "Adresse erreichbar") + it(c.oauth, "Access mit Managed OAuth") + it(c.issuer, "Anmeldeserver ist dein Access-Team") + it(c.registration, "Connector darf sich selbst registrieren") + '</ul>' +
+      (c.detail ? '<small class="hint">' + esc(T(c.detail)) + '</small>' : '<small class="hint">' + esc(T("Alles bereit. Jetzt den Connector in Claude anlegen.")) + '</small>');
+  }
+  function mcpSave(body) {
+    return API.put("/api/settings/mcp", body).then(v => { integ.mcp = v; mcpCheck = null; paintInteg("mcpGroup"); toast("Gespeichert"); }, e => toast(e.message));
   }
   const mb = b => b >= 1e9 ? de(b / 1e9, 1) + " GB" : b >= 1e6 ? de(b / 1e6, 1) + " MB" : Math.round(b / 1e3) + " kB";
   function storeSetHTML() {
@@ -1034,7 +1061,7 @@
     API.get("/api/settings/tts").then(v => { integ.tts = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/telegram").then(v => { integ.tg = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/storage").then(v => { integ.store = v; paintInteg(); }).catch(e => toast(e.message));
-    API.get("/api/settings/mcp").then(v => { integ.mcp = v; const w = $("#mcpWrap"); if (w) w.hidden = !v.configured; paintInteg(); }).catch(() => {});
+    API.get("/api/settings/mcp").then(v => { integ.mcp = v; paintInteg(); }).catch(() => {});
     loadDisk();
     API.get("/api/settings/status-prompt").then(v => { integ.status = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/features").then(v => { integ.feat = v; paintInteg(); if (bBusy(v.browserJob)) browserPoll(); }).catch(e => toast(e.message));
@@ -1118,7 +1145,22 @@
       return true;
     }
     if (t.hasAttribute("data-caches-clean")) { cleanCaches(); return true; }
-    if (t.dataset.mcpMode !== undefined) { API.put("/api/settings/mcp", { mode: t.dataset.mcpMode }).then(v => { integ.mcp = v; paintInteg(); toast("Gespeichert"); }, e => toast(e.message)); return true; }
+    if (t.dataset.mcpMode !== undefined) { mcpSave({ mode: t.dataset.mcpMode }); return true; }
+    if (t.hasAttribute("data-mcp-save")) {
+      const body = { url: val("mcpUrl") || (integ.mcp && integ.mcp.urlFrom === "app" ? integ.mcp.url : "") };
+      const aud = val("mcpAud"); if (aud) body.aud = aud;
+      mcpSave(body); return true;
+    }
+    if (t.hasAttribute("data-mcp-clear")) {
+      confirmSheet("Einträge löschen?", "Adresse und AUD-Tag aus der App werden entfernt. Was bei der Einrichtung des Servers gesetzt wurde, gilt dann wieder.", [
+        { l: "Löschen", kind: "danger", act: () => mcpSave({ url: "", aud: "" }) }, { l: "Abbrechen" }]);
+      return true;
+    }
+    if (t.hasAttribute("data-mcp-check")) {
+      mcpChecking = true; paintInteg("mcpGroup");
+      API.post("/api/settings/mcp/check", {}).then(c => { mcpCheck = c; }, e => toast(e.message)).finally(() => { mcpChecking = false; paintInteg("mcpGroup"); });
+      return true;
+    }
     if (t.dataset.storeDays !== undefined) { API.put("/api/settings/storage", { days: Number(t.dataset.storeDays) }).then(v => { integ.store = v; paintInteg(); toast("Gespeichert"); }, e => toast(e.message)); return true; }
     if (t.hasAttribute("data-vpreset")) { const p = VPRESET[t.dataset.vpreset]; $("#vBase").value = p[0]; $("#vModel").value = p[1]; return true; }
     if (t.hasAttribute("data-vsave")) { saveVoiceSet().catch(e => toast(e.message)); return true; }
