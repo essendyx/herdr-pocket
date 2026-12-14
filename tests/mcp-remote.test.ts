@@ -1,0 +1,138 @@
+// Fernsteuerung per MCP (server/mcp.ts): Werkzeuge je Stufe, Agent-Suche, Schutz beim Beantworten, HTTP-Teil
+import { test, expect } from "bun:test";
+import { handleMcp, mcpHttp, findAgent, toolsFor, type McpDeps, type McpMode, type McpAgent, type McpDialog } from "../server/mcp.ts";
+import { mcpAudience, ConfigError } from "../server/config.ts";
+import { mkdtempSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+
+function fakeDeps(mode: McpMode = "full") {
+  const agents: McpAgent[] = [
+    { id: "w1:p1", project: "shop", kind: "claude", status: "blocked", title: "Checkout", waiting: true },
+    { id: "w1:p2", project: "blog", kind: "codex", status: "working", title: "", waiting: false },
+    { id: "w2:p1", project: "api", kind: "claude", status: "done", title: "Auth", waiting: false },
+    { id: "w2:p2", project: "api", kind: "opencode", status: "idle", title: "Docs", waiting: false },
+  ];
+  const dialogs: Record<string, McpDialog> = { "w1:p1": { question: "Bash command\nrm -rf dist", options: [{ n: 1, label: "Yes" }, { n: 2, label: "No" }], hash: "h1" } };
+  const calls: any[] = [];
+  const d: McpDeps = {
+    mode: () => mode,
+    agents: () => agents,
+    chat: async (id, limit) => [{ role: "user" as const, text: "Hallo " + id }, { role: "assistant" as const, text: "x".repeat(3000) }].slice(-limit),
+    dialog: async id => dialogs[id] || null,
+    send: async (id, text) => { calls.push(["send", id, text]); return id === "w1:p2" ? "queued" : "sent"; },
+    answer: async (id, option, hash) => { calls.push(["answer", id, option, hash]); },
+    log: (what, a, detail) => calls.push(["log", what, a.id, detail]),
+  };
+  return { d, calls, dialogs };
+}
+const call = (d: McpDeps, name: string, args: any = {}) => handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
+const text = (r: any) => r.result.content[0].text as string;
+
+test("initialize, Benachrichtigung, unbekannte Methode", async () => {
+  const { d } = fakeDeps();
+  const i = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } }, "Alfred");
+  expect(i.result.protocolVersion).toBe("2025-06-18");
+  expect(i.result.serverInfo.title).toBe("Alfred");
+  expect(i.result.capabilities.tools).toBeTruthy();
+  const old = await handleMcp(d, { jsonrpc: "2.0", id: 2, method: "initialize", params: { protocolVersion: "1999-01-01" } });
+  expect(old.result.protocolVersion).toBe("2025-06-18");
+  expect(await handleMcp(d, { jsonrpc: "2.0", method: "notifications/initialized" })).toBeNull();
+  expect((await handleMcp(d, { jsonrpc: "2.0", id: 3, method: "server/discover" })).error.code).toBe(-32601);
+});
+
+test("Werkzeuge je Stufe: aus keine, lesen ohne Schreibwerkzeuge, voll alle", async () => {
+  expect(toolsFor("off")).toEqual([]);
+  expect(toolsFor("read").map(t => t.name)).toEqual(["list_agents", "read_chat", "pending_questions"]);
+  expect(toolsFor("full").map(t => t.name)).toEqual(["list_agents", "read_chat", "pending_questions", "send_message", "answer_question"]);
+  const { d, calls } = fakeDeps("read");
+  const l = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/list" });
+  expect(l.result.tools.map((t: any) => t.name)).not.toContain("send_message");
+  // Auch ein direkter Aufruf an der Liste vorbei geht nicht durch
+  const r = await call(d, "send_message", { agent: "shop", text: "los" });
+  expect(r.result.isError).toBe(true);
+  expect(calls).toEqual([]);
+  const off = await call(fakeDeps("off").d, "list_agents");
+  expect(off.result.isError).toBe(true);
+  expect(text(off)).toContain("switched off");
+});
+
+test("Agent per ID oder eindeutigem Projektnamen, mehrdeutig mit Hinweis", () => {
+  const { d } = fakeDeps();
+  const list = d.agents();
+  expect(findAgent(list, "w1:p2").project).toBe("blog");
+  expect(findAgent(list, "SHOP").id).toBe("w1:p1");
+  expect(() => findAgent(list, "api")).toThrow(/Several agents.*w2:p1.*w2:p2/);
+  expect(() => findAgent(list, "nix")).toThrow(/No agent/);
+  expect(() => findAgent(list, "")).toThrow(/missing/);
+});
+
+test("list_agents, read_chat (gekürzt), pending_questions mit Hash", async () => {
+  const { d } = fakeDeps();
+  const l = JSON.parse(text(await call(d, "list_agents")));
+  expect(l).toHaveLength(4);
+  expect(l[0]).toMatchObject({ id: "w1:p1", project: "shop", waiting_for_user: true });
+  const c = JSON.parse(text(await call(d, "read_chat", { agent: "blog", limit: 99 })));
+  expect(c.messages).toHaveLength(2);
+  expect(c.messages[1].text.length).toBeLessThan(1600);
+  const p = JSON.parse(text(await call(d, "pending_questions")));
+  expect(p).toEqual([{ agent: "w1:p1", project: "shop", kind: "claude", question: "Bash command\nrm -rf dist", options: [{ n: 1, label: "Yes" }, { n: 2, label: "No" }], hash: "h1" }]);
+});
+
+test("send_message: gesendet oder in der Warteschlange, protokolliert", async () => {
+  const { d, calls } = fakeDeps();
+  expect(text(await call(d, "send_message", { agent: "shop", text: " Bitte testen " }))).toBe("Sent to shop.");
+  expect(text(await call(d, "send_message", { agent: "w1:p2", text: "Und dann" }))).toContain("queued");
+  expect(calls).toEqual([["send", "w1:p1", "Bitte testen"], ["log", "send", "w1:p1", "Bitte testen"], ["send", "w1:p2", "Und dann"], ["log", "send", "w1:p2", "Und dann"]]);
+  expect((await call(d, "send_message", { agent: "shop", text: "  " })).result.isError).toBe(true);
+  expect((await call(d, "send_message", { agent: "shop", text: "x".repeat(8001) })).result.isError).toBe(true);
+});
+
+test("answer_question: nur mit passendem Hash und gültiger Option, sonst nichts", async () => {
+  const { d, calls, dialogs } = fakeDeps();
+  const bad = await call(d, "answer_question", { agent: "shop", option: 1, hash: "alt" });
+  expect(bad.result.isError).toBe(true);
+  expect(text(bad)).toContain("changed");
+  expect((await call(d, "answer_question", { agent: "shop", option: 3, hash: "h1" })).result.isError).toBe(true);
+  expect((await call(d, "answer_question", { agent: "blog", option: 1, hash: "h1" })).result.isError).toBe(true);
+  expect(calls).toEqual([]);
+  expect(text(await call(d, "answer_question", { agent: "shop", option: 2, hash: "h1" }))).toBe("Answered shop: No.");
+  expect(calls).toEqual([["answer", "w1:p1", 2, "h1"], ["log", "answer", "w1:p1", "No"]]);
+  // Mehrfachauswahl und Texteingabe nur in der App
+  dialogs["w1:p1"] = { ...dialogs["w1:p1"], unsupported: "Multiple choice question, please answer it in the app" };
+  const multi = await call(d, "answer_question", { agent: "shop", option: 1, hash: "h1" });
+  expect(text(multi)).toContain("in the app");
+});
+
+test("Fehler der App (ActionError) kommen als Text zurück, interne Fehler nicht im Detail", async () => {
+  const { d } = fakeDeps();
+  d.send = async () => { throw Object.assign(new Error("Too many write actions"), { status: 429 }); };
+  expect(text(await call(d, "send_message", { agent: "shop", text: "x" }))).toBe("Too many write actions");
+  d.send = async () => { throw new Error("geheimer Pfad /home/x"); };
+  const orig = console.error; console.error = () => {};
+  try { expect(text(await call(d, "send_message", { agent: "shop", text: "x" }))).toBe("Internal error"); } finally { console.error = orig; }
+});
+
+test("HTTP: POST einzeln und als Stapel, Benachrichtigung 202, GET 405, Unsinn 400, zu groß 413", async () => {
+  const { d } = fakeDeps();
+  const post = (b: string) => mcpHttp(d, new Request("http://x/mcp", { method: "POST", body: b, headers: { "content-type": "application/json" } }));
+  const one = await post(JSON.stringify({ jsonrpc: "2.0", id: 7, method: "ping" }));
+  expect(one.status).toBe(200);
+  expect(await one.json()).toEqual({ jsonrpc: "2.0", id: 7, result: {} });
+  const batch = await post(JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "ping" }, { jsonrpc: "2.0", method: "notifications/initialized" }]));
+  expect(await batch.json()).toEqual([{ jsonrpc: "2.0", id: 1, result: {} }]);
+  expect((await post(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }))).status).toBe(202);
+  expect((await post("{kaputt")).status).toBe(400);
+  expect((await post("x".repeat(70_000))).status).toBe(413);
+  expect((await mcpHttp(d, new Request("http://x/mcp"))).status).toBe(405);
+  expect((await mcpHttp(d, new Request("http://x/mcp", { method: "DELETE" }))).status).toBe(204);
+});
+
+test("mcpAudience: aus der Umgebung oder Datei, leer ohne Einrichtung", () => {
+  expect(mcpAudience({})).toBe("");
+  expect(mcpAudience({ HERDR_APP_MCP_AUD: " abc " })).toBe("abc");
+  const dir = mkdtempSync(join(tmpdir(), "mcpaud-"));
+  writeFileSync(join(dir, "aud"), "def\n");
+  expect(mcpAudience({ HERDR_APP_MCP_AUD_FILE: join(dir, "aud") })).toBe("def");
+  expect(() => mcpAudience({ HERDR_APP_MCP_AUD_FILE: join(dir, "fehlt") })).toThrow(ConfigError);
+});

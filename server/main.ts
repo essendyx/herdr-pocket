@@ -28,7 +28,8 @@ import { describeDrop, matchSent, pruneDismissed } from "./dropped.ts";
 import { sessionUsage } from "./cost.ts";
 import { accessVerifier } from "./auth.ts";
 import { allowedHosts, hostOk, originOk, checkCsrf as csrfOk, clientIp, behindTunnel, shareOk, previewSiteOk } from "./security.ts";
-import { loadConfig, ConfigError } from "./config.ts";
+import { loadConfig, ConfigError, mcpAudience } from "./config.ts";
+import { mcpHttp, MCP_MODES, type McpDeps, type McpMode } from "./mcp.ts";
 import { imagePath, imageName } from "./images.ts";
 import { MAX_UPLOAD, saveUpload, uploadPath } from "./uploads.ts";
 import { cleanOld, usage as storageUsage } from "./cleanup.ts";
@@ -129,6 +130,13 @@ let CFG!: ReturnType<typeof loadConfig>;
 try { CFG = loadConfig(process.env, homedir(), DEV); }
 catch (e) { if (e instanceof ConfigError) { console.error("Konfiguration: " + e.message); process.exit(1); } throw e; }
 const ORIGIN = CFG.origin;
+// Fernsteuerung per MCP: nur mit Cloudflare Access und eigener Access-App (Managed OAuth), siehe server/mcp.ts
+let MCP_AUD = "";
+try { MCP_AUD = CFG.auth.kind === "cloudflare" ? mcpAudience(process.env) : ""; }
+catch (e) { if (e instanceof ConfigError) { console.error("Konfiguration: " + e.message); process.exit(1); } throw e; }
+const verifyMcp = MCP_AUD && CFG.auth.kind === "cloudflare" ? accessVerifier(CFG.auth.issuer, MCP_AUD, CFG.auth.emails) : null;
+// Server-zu-Server-Clients schicken keinen Origin. Kommt einer mit, nur von diesen Seiten (gegen CSRF aus dem Browser).
+const MCP_ORIGINS = new Set((process.env.HERDR_APP_MCP_ORIGINS || "https://claude.ai,https://claude.com").split(/[\s,]+/).filter(Boolean).map(o => o.replace(/\/+$/, "")));
 // Host-Header, unter denen die App antwortet (gegen DNS Rebinding), und Origin-Prüfung auch im lokalen Betrieb ohne ORIGIN
 const ALLOWED_HOSTS = allowedHosts({ origin: ORIGIN, host: HOST, port: PORT, extra: process.env.HERDR_APP_ALLOWED_HOSTS });
 const sameOrigin = (req: Request) => originOk(req, ORIGIN, ALLOWED_HOSTS);
@@ -2108,6 +2116,13 @@ async function route(req: Request, url: URL): Promise<Response> {
     scheduleState();
     return json(featureView());
   }
+  if (req.method === "GET" && p === "/api/settings/mcp") return json({ configured: !!verifyMcp, mode: mcpMode(), url: process.env.HERDR_APP_MCP_URL || "" });
+  if (req.method === "PUT" && p === "/api/settings/mcp") {
+    const mode = String((await body()).mode || "");
+    if (!MCP_MODES.includes(mode as McpMode)) return fail(400, "Unbekannte Stufe");
+    writeJson("mcp.json", { mode });
+    return json({ configured: !!verifyMcp, mode: mcpMode(), url: process.env.HERDR_APP_MCP_URL || "" });
+  }
   if (req.method === "GET" && p === "/api/settings/storage") return json({ days: cleanupDays(), ...storageUsage(UPLOAD_DIR, IMG_DIR) });
   if (req.method === "PUT" && p === "/api/settings/storage") {
     const d = Number((await body()).days);
@@ -2435,6 +2450,15 @@ export const server = Bun.serve({
       const h = await browserHealth(BROWSER);
       return json(h, h.ok ? 200 : 503);
     }
+    // Fernsteuerung per MCP von außen (server/mcp.ts): eigene Access-App, deshalb vor Host- und CSRF-Prüfung der App
+    if (url.pathname === "/mcp") {
+      if (!verifyMcp) return fail(404, "Nicht gefunden");
+      const origin = req.headers.get("origin");
+      if (origin && !MCP_ORIGINS.has(origin)) return fail(403, "Anfrage abgelehnt");
+      if (req.method === "POST" && !/^application\/json\b/i.test(req.headers.get("content-type") || "")) return fail(415, "JSON erwartet");
+      if (!(await verifyMcp(req))) return fail(401, "Nicht angemeldet");
+      return mcpHttp(mcpDeps, req, appName());
+    }
     // Schnittstelle für die Agents (MCP-Server herdr): eigener Token statt Browser-Anmeldung, nur von diesem Rechner
     if (url.pathname.startsWith("/api/agent/")) {
       if (!hostOk(req, ALLOWED_HOSTS) || !agentAuthOk(req, AGENT_TOKEN, srv.requestIP(req)?.address, [HOST])) return fail(401, "Nicht angemeldet");
@@ -2571,6 +2595,51 @@ function usageAlerts() {
 const AGENT_TOKEN = ensureAgentToken(STATE_DIR);
 const STREAMDECK_TOKEN = ensureStreamdeckToken(STATE_DIR);
 const agentNotifyLimit = new NotifyLimit(10, 60_000);
+// Fernsteuerung per MCP: Stufe aus mcp.json (ohne Datei: nur lesen), schreibende Werkzeuge höchstens 30 in 10 Minuten
+function mcpMode(): McpMode {
+  const m = readJson<{ mode?: string }>("mcp.json", {}).mode;
+  return MCP_MODES.includes(m as McpMode) ? m as McpMode : "read";
+}
+const mcpWriteLimit = new NotifyLimit(30, 600_000);
+const mcpWrite = () => { if (!mcpWriteLimit.take()) throw new ActionError(429, "Too many write actions, try again in a few minutes"); };
+const mcpWaiting = (a: Agent) => a.status === "blocked" || maybeBlocked.has(a.id);
+const mcpDeps: McpDeps = {
+  mode: mcpMode,
+  agents: () => poller.snapshot.agents.map(a => ({ id: a.id, project: a.project, kind: a.kind || "claude", status: mcpWaiting(a) ? "blocked" : a.status, title: plainTitle(a.title), waiting: mcpWaiting(a) })),
+  async chat(id, limit) {
+    const a = agentOf(id); if (!a) return [];
+    const i = await session(a);
+    const out: { role: "user" | "assistant"; text: string; at?: string }[] = [];
+    for (const x of i?.feed || []) {
+      if (x.t === "user") out.push({ role: "user", text: String(x.v || ""), at: x.at ? new Date(x.at).toISOString() : undefined });
+      else if (x.t === "text") out.push({ role: "assistant", text: String(x.v || ""), at: x.at ? new Date(x.at).toISOString() : undefined });
+    }
+    return out.slice(-limit);
+  },
+  async dialog(id) {
+    const d = await actions.dialog(id).catch(() => null);
+    if (!d) return null;
+    const question = [d.title, d.question, d.detail].filter(Boolean).join("\n");
+    const unsupported = d.multi ? "Multiple choice question, please answer it in the app" : d.kind === "question" && d.input ? "This question needs typed input, please answer it in the app" : undefined;
+    return { question, options: d.options.map((label, n) => ({ n: n + 1, label })), hash: d.hash, unsupported };
+  },
+  async send(id, text) {
+    const a = agentOf(id); if (!a) throw new ActionError(404, "Agent not found");
+    mcpWrite();
+    if (!doppelt.erstmals(a.id, text)) return "sent";
+    if (a.status === "working") { queue.push(a.id, text, undefined, homeOf(a)); scheduleState(); return "queued"; }
+    await actions.sendPrompt(a.id, text);
+    return "sent";
+  },
+  async answer(id, option, hash) {
+    mcpWrite();
+    await actions.answer(id, hash, option);
+    setTimeout(scheduleState, 500); setTimeout(scheduleState, 1500);
+  },
+  log(what, a, detail) {
+    broadcast({ type: "activity", entry: activity.add({ s: "mcp", pane: a.id, project: a.project, w: LABEL.mcp, d: (what === "send" ? "Nachricht: " : "Antwort: ") + detail }) });
+  },
+};
 // Aufgaben-Backlog (backlog.json): jede Änderung geht an alle offenen Apps, Agents legen höchstens 10 Einträge je Minute ab
 const backlog = new Backlog(STATE_DIR, () => broadcast({ type: "backlog" }));
 const backlogLimit = new NotifyLimit(10, 60_000);

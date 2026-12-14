@@ -2416,5 +2416,15 @@ window.I18N_EN = {
 "Der Browser antwortet nicht.": "The browser does not respond.",
 "Browser neu starten": "Restart browser",
 "Browser läuft wieder": "Browser is running again",
-"Der Neustart hat nicht geholfen. Einstellungen > Browser zeigt den Zustand": "The restart did not help. Settings > Browser shows the state"
+"Der Neustart hat nicht geholfen. Einstellungen > Browser zeigt den Zustand": "The restart did not help. Settings > Browser shows the state",
+"Fernsteuerung (MCP)": "Remote control (MCP)",
+"Nur lesen": "Read only",
+"Lesen und steuern": "Read and control",
+"Zugriff von außen": "Access from outside",
+"Ein eigener Connector, etwa in Claude im Web oder per Sprache, sieht deine Agents, ihre Verläufe und offene Fragen. „Lesen und steuern“ erlaubt zusätzlich Nachrichten senden und Fragen beantworten, jede Aktion steht in der Aktivität.": "A custom connector, for example in Claude on the web or by voice, sees your agents, their chats and open questions. “Read and control” also lets it send messages and answer questions; every action appears in the activity.",
+"Adresse für den Connector: {url}": "Address for the connector: {url}",
+"Per Fernsteuerung (MCP)": "Via remote control (MCP)",
+"HERDR_APP_MCP_AUD_FILE lässt sich nicht lesen": "HERDR_APP_MCP_AUD_FILE cannot be read",
+"Unbekannte Stufe": "Unknown level",
+"JSON erwartet": "JSON expected"
 };

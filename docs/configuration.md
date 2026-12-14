@@ -13,6 +13,9 @@ All settings are environment variables. The setup wizard writes them to `~/.conf
 | `CF_ACCESS_TEAM_DOMAIN` | | Cloudflare Access team domain, e.g. `myteam.cloudflareaccess.com` |
 | `CF_ACCESS_AUD` / `CF_ACCESS_AUD_FILE` | | Application AUD tag, directly or from a file |
 | `HERDR_APP_EMAIL` | | Email address allowed in, several separated by commas (e.g. `me@example.com,partner@example.com`) |
+| `HERDR_APP_MCP_AUD` / `HERDR_APP_MCP_AUD_FILE` | | Optional, Cloudflare Access only. AUD tag of a second Access application for remote control over MCP, see [Remote control (MCP)](remote-mcp.md). Without it there is no `/mcp` endpoint |
+| `HERDR_APP_MCP_URL` | | Optional. Public address of the MCP endpoint (e.g. `https://herdr-mcp.example.com/mcp`), shown in the settings |
+| `HERDR_APP_MCP_ORIGINS` | `https://claude.ai,https://claude.com` | Pages whose `Origin` header `/mcp` accepts. Server-side MCP clients send none; any other origin is refused (protection against cross-site requests) |
 | `HERDR_APP_AUTH` | | `local` = the app's own sign-in (password, authenticator app, passkeys; set the password with `bun server/authcli.ts passwort`). `none` = no login (trusted networks only, see [SECURITY.md](../SECURITY.md)) |
 | `HERDR_APP_STATE` | `~/.config/herdr-app` | State: push keys, settings, sleeping agents, queue, usage |
 | `HERDR_APP_IMAGE_DIR` | `$HERDR_APP_STATE/images` | Where pasted images are stored |

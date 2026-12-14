@@ -90,6 +90,7 @@
         sblock("Gespräch und Stimme", sgroup("ttsGroup", ttsSetHTML())),
       features:
         sblock("Ein- und ausschalten", sgroup("featGroup", featSetHTML())) +
+        sblock("Fernsteuerung (MCP)", sgroup("mcpGroup", mcpSetHTML()), ' id="mcpWrap"' + (integ.mcp && integ.mcp.configured ? "" : " hidden")) +
         (H.S.browser ? sblock("Browser (MCP)", sgroup("browserSetGroup", browserSetHTML())) : ""),
       data:
         sblock("Anmeldung", sgroup("secGroup", secSetHTML()), ' id="secWrap"' + (integ.sec ? "" : " hidden")) +
@@ -320,7 +321,7 @@
       '<div class="chips">' + SLEEP_OPTS.map(([h, l]) => '<button type="button" data-sleep-hours="' + h + '" aria-pressed="' + ((H.settings.sleepHours ?? 12) === h) + '">' + l + '</button>').join("") + '</div></div>';
   }
   // Einstellungen der Spracheingabe und der Browser-Integration: vom Server geladen, Gruppen werden einzeln neu gezeichnet
-  const integ = { acct: null, opt: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
+  const integ = { mcp: null, acct: null, opt: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
   // Funktionen an- und abschalten, wie im Installationsassistenten. Was nicht installiert ist, bleibt grau mit Hinweis.
   function featSetHTML() {
     const v = integ.feat;
@@ -713,6 +714,15 @@
       '<div class="btnrow"><button type="button" class="btn primary" data-gadd' + (v.keyHint ? "" : " disabled") + '>Hinzufügen</button></div>' +
     '</div>';
   }
+  // Fernsteuerung per MCP (z. B. eigener Connector in Claude): nur sichtbar, wenn der Server dafür eingerichtet ist
+  const MCP_OPTS = [["off", "Aus"], ["read", "Nur lesen"], ["full", "Lesen und steuern"]];
+  function mcpSetHTML() {
+    const v = integ.mcp;
+    if (!v || !v.configured) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    return '<div class="row col"><div class="lbl">Zugriff von außen<small>Ein eigener Connector, etwa in Claude im Web oder per Sprache, sieht deine Agents, ihre Verläufe und offene Fragen. „Lesen und steuern“ erlaubt zusätzlich Nachrichten senden und Fragen beantworten, jede Aktion steht in der Aktivität.' +
+      (v.url ? " " + esc(T("Adresse für den Connector: {url}", { url: v.url })) : "") + '</small></div>' +
+      '<div class="chips">' + MCP_OPTS.map(([m, l]) => '<button type="button" data-mcp-mode="' + m + '" aria-pressed="' + (v.mode === m) + '">' + l + '</button>').join("") + '</div></div>';
+  }
   const mb = b => b >= 1e9 ? de(b / 1e9, 1) + " GB" : b >= 1e6 ? de(b / 1e6, 1) + " MB" : Math.round(b / 1e3) + " kB";
   function storeSetHTML() {
     const v = integ.store;
@@ -1011,6 +1021,7 @@
     paintGroup("ttsGroup", ttsSetHTML, f("ttsGroup"));
     paintGroup("tgGroup", tgSetHTML, f("tgGroup"));
     paintGroup("storeGroup", storeSetHTML, f("storeGroup"));
+    paintGroup("mcpGroup", mcpSetHTML, f("mcpGroup"));
     paintGroup("diskGroup", diskSetHTML, f("diskGroup"));
     paintGroup("statusGroup", statusSetHTML, f("statusGroup"));
     paintGroup("featGroup", featSetHTML, f("featGroup"));
@@ -1023,6 +1034,7 @@
     API.get("/api/settings/tts").then(v => { integ.tts = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/telegram").then(v => { integ.tg = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/storage").then(v => { integ.store = v; paintInteg(); }).catch(e => toast(e.message));
+    API.get("/api/settings/mcp").then(v => { integ.mcp = v; const w = $("#mcpWrap"); if (w) w.hidden = !v.configured; paintInteg(); }).catch(() => {});
     loadDisk();
     API.get("/api/settings/status-prompt").then(v => { integ.status = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/features").then(v => { integ.feat = v; paintInteg(); if (bBusy(v.browserJob)) browserPoll(); }).catch(e => toast(e.message));
@@ -1106,6 +1118,7 @@
       return true;
     }
     if (t.hasAttribute("data-caches-clean")) { cleanCaches(); return true; }
+    if (t.dataset.mcpMode !== undefined) { API.put("/api/settings/mcp", { mode: t.dataset.mcpMode }).then(v => { integ.mcp = v; paintInteg(); toast("Gespeichert"); }, e => toast(e.message)); return true; }
     if (t.dataset.storeDays !== undefined) { API.put("/api/settings/storage", { days: Number(t.dataset.storeDays) }).then(v => { integ.store = v; paintInteg(); toast("Gespeichert"); }, e => toast(e.message)); return true; }
     if (t.hasAttribute("data-vpreset")) { const p = VPRESET[t.dataset.vpreset]; $("#vBase").value = p[0]; $("#vModel").value = p[1]; return true; }
     if (t.hasAttribute("data-vsave")) { saveVoiceSet().catch(e => toast(e.message)); return true; }

@@ -1,0 +1,181 @@
+// MCP-Endpunkt /mcp für entfernte Clients (z. B. ein eigener Connector in Claude im Web oder in der Claude-App, auch per Sprache).
+// Streamable HTTP, nur JSON-Antworten, kein SSE. Angemeldet wird über Cloudflare Access mit Managed OAuth: Access ist der
+// OAuth-Server, die App prüft nur das Access-JWT einer eigenen Access-App (HERDR_APP_MCP_AUD). Ohne diese Einrichtung gibt es /mcp nicht.
+// Nicht für die Agents auf diesem Rechner: die nutzen bin/herdr-mcp.ts und bekommen nie Werkzeuge zum Freigeben.
+// Stufen (Einstellungen): aus, lesen (Agents, Verlauf, offene Fragen), voll (zusätzlich Nachricht senden und Fragen beantworten).
+
+export type McpMode = "off" | "read" | "full";
+export const MCP_MODES: McpMode[] = ["off", "read", "full"];
+
+export type McpAgent = { id: string; project: string; kind: string; status: string; title: string; waiting: boolean };
+export type McpMessage = { role: "user" | "assistant"; text: string; at?: string };
+export type McpDialog = { question: string; options: { n: number; label: string }[]; hash: string; unsupported?: string };
+
+export type McpDeps = {
+  mode(): McpMode;
+  agents(): McpAgent[];
+  chat(id: string, limit: number): Promise<McpMessage[]>;
+  dialog(id: string): Promise<McpDialog | null>;
+  send(id: string, text: string): Promise<"sent" | "queued">;
+  answer(id: string, option: number, hash: string): Promise<void>;
+  log(what: "send" | "answer", agent: McpAgent, detail: string): void;
+};
+
+export class McpToolError extends Error {}
+
+const S = (description: string) => ({ type: "string", description });
+const AGENT = S("Agent id from list_agents, or a unique project name");
+
+const READ_TOOLS = [
+  {
+    name: "list_agents",
+    description: "List the coding agents (Claude Code, Codex, Antigravity, opencode) running on the user's server: id, project, kind, status (working, blocked = waits for the user, done, idle) and whether a question or approval is pending.",
+    inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "read_chat",
+    description: "Read the latest messages between the user and one agent (newest last). Use it to tell the user what an agent did or answered.",
+    inputSchema: { type: "object", properties: { agent: AGENT, limit: { type: "integer", description: "Number of messages, 1 to 30, default 8" } }, required: ["agent"] },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "pending_questions",
+    description: "List the open questions and tool approvals agents are waiting for, with the options and the hash needed by answer_question.",
+    inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true },
+  },
+];
+
+const WRITE_TOOLS = [
+  {
+    name: "send_message",
+    description: "Send a message or task to an agent, as if the user typed it. If the agent is busy it is queued. Before calling, tell the user which agent gets which text and wait for a clear yes.",
+    inputSchema: { type: "object", properties: { agent: AGENT, text: S("The message, as the user wants it sent") }, required: ["agent", "text"] },
+    annotations: { destructiveHint: true },
+  },
+  {
+    name: "answer_question",
+    description: "Answer a pending question or tool approval of an agent with one of its options. Call pending_questions first. Before answering, read the question and the chosen option to the user and wait for a clear yes; never answer on your own judgement. Fails if the question changed meanwhile.",
+    inputSchema: { type: "object", properties: { agent: AGENT, option: { type: "integer", description: "Option number from pending_questions" }, hash: S("Hash of the question from pending_questions") }, required: ["agent", "option", "hash"] },
+    annotations: { destructiveHint: true },
+  },
+];
+
+export function toolsFor(mode: McpMode) {
+  return mode === "full" ? [...READ_TOOLS, ...WRITE_TOOLS] : mode === "read" ? READ_TOOLS : [];
+}
+
+// Agent per ID oder eindeutigem Projektnamen (bei Sprache wird eher der Projektname genannt)
+export function findAgent(list: McpAgent[], key: unknown): McpAgent {
+  const k = String(key ?? "").trim();
+  if (!k) throw new McpToolError("agent is missing");
+  const byId = list.find(a => a.id === k);
+  if (byId) return byId;
+  const low = k.toLowerCase();
+  const hits = list.filter(a => a.project.toLowerCase() === low);
+  if (hits.length === 1) return hits[0];
+  if (hits.length > 1) throw new McpToolError(`Several agents work on ${k}: ${hits.map(a => a.id + " (" + (a.title || a.kind) + ")").join(", ")}. Use the id.`);
+  throw new McpToolError(`No agent ${k}. Call list_agents.`);
+}
+
+const MAX_TEXT = 1500;
+const clip = (s: string, n = MAX_TEXT) => (s.length > n ? s.slice(0, n) + " …" : s);
+
+async function callTool(d: McpDeps, name: string, args: any): Promise<string> {
+  const mode = d.mode();
+  if (!toolsFor(mode).some(t => t.name === name)) throw new McpToolError(mode === "off" ? "MCP access is switched off in the app settings" : `Tool ${name} is not available (app setting: ${mode})`);
+  const list = d.agents();
+  switch (name) {
+    case "list_agents":
+      if (!list.length) return "No agents are running.";
+      return JSON.stringify(list.map(a => ({ id: a.id, project: a.project, kind: a.kind, status: a.status, title: a.title || undefined, waiting_for_user: a.waiting || undefined })));
+    case "read_chat": {
+      const a = findAgent(list, args.agent);
+      const limit = Math.min(30, Math.max(1, Math.floor(Number(args.limit) || 8)));
+      const msgs = await d.chat(a.id, limit);
+      if (!msgs.length) return `No messages yet for ${a.project}.`;
+      return JSON.stringify({ agent: a.id, project: a.project, status: a.status, messages: msgs.map(m => ({ role: m.role, text: clip(m.text), at: m.at })) });
+    }
+    case "pending_questions": {
+      const open = (await Promise.all(list.filter(a => a.waiting).map(async a => ({ a, q: await d.dialog(a.id) })))).filter(x => x.q);
+      if (!open.length) return "No agent is waiting for an answer.";
+      return JSON.stringify(open.map(({ a, q }) => ({ agent: a.id, project: a.project, kind: a.kind, question: clip(q!.question), options: q!.options, hash: q!.hash, note: q!.unsupported })));
+    }
+    case "send_message": {
+      const a = findAgent(list, args.agent);
+      const text = String(args.text ?? "").trim();
+      if (!text) throw new McpToolError("text is missing");
+      if (text.length > 8000) throw new McpToolError("text is too long (max 8000 characters)");
+      const r = await d.send(a.id, text);
+      d.log("send", a, clip(text, 300));
+      return r === "queued" ? `${a.project} is busy, the message is queued and will be sent when it is free.` : `Sent to ${a.project}.`;
+    }
+    case "answer_question": {
+      const a = findAgent(list, args.agent);
+      const q = a.waiting ? await d.dialog(a.id) : null;
+      if (!q) throw new McpToolError(`${a.project} is not waiting for an answer.`);
+      if (q.unsupported) throw new McpToolError(q.unsupported);
+      const hash = String(args.hash ?? "");
+      if (hash !== q.hash) throw new McpToolError("The question changed meanwhile. Call pending_questions again and confirm with the user.");
+      const n = Math.floor(Number(args.option));
+      const opt = q.options.find(o => o.n === n);
+      if (!opt) throw new McpToolError(`Option ${args.option} does not exist. Options: ${q.options.map(o => o.n + " " + o.label).join(", ")}`);
+      await d.answer(a.id, n, hash);
+      d.log("answer", a, opt.label);
+      return `Answered ${a.project}: ${opt.label}.`;
+    }
+  }
+  throw new McpToolError("Unknown tool " + name);
+}
+
+const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+// Eine JSON-RPC-Nachricht; null bei Benachrichtigungen
+export async function handleMcp(d: McpDeps, msg: any, appName = "herdr"): Promise<any | null> {
+  const { id, method, params } = msg || {};
+  if (id === undefined || id === null) return null;
+  const ok = (result: any) => ({ jsonrpc: "2.0", id, result });
+  switch (method) {
+    case "initialize": {
+      const v = PROTOCOLS.includes(params?.protocolVersion) ? params.protocolVersion : PROTOCOLS[1];
+      return ok({
+        protocolVersion: v,
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: "herdr-pocket", title: appName, version: "1" },
+        instructions: `Remote control for ${appName}, the user's coding agents. Read freely. Before send_message or answer_question, always say what you will do and wait for the user's clear yes.`,
+      });
+    }
+    case "ping":
+      return ok({});
+    case "tools/list":
+      return ok({ tools: toolsFor(d.mode()) });
+    case "tools/call":
+      try {
+        return ok({ content: [{ type: "text", text: await callTool(d, String(params?.name || ""), params?.arguments || {}) }] });
+      } catch (e: any) {
+        // Fehler der Werkzeuge gehen als Ergebnis zurück, damit das Modell sie dem Nutzer erklären kann
+        const text = e instanceof McpToolError ? e.message : e?.status && e?.message ? String(e.message) : "Internal error";
+        if (!(e instanceof McpToolError) && !e?.status) console.error("mcp", e);
+        return ok({ content: [{ type: "text", text }], isError: true });
+      }
+    default:
+      return { jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found: " + method } };
+  }
+}
+
+// HTTP-Teil: POST mit einer Nachricht oder einem Stapel; GET (SSE) gibt es nicht
+export async function mcpHttp(d: McpDeps, req: Request, appName?: string): Promise<Response> {
+  if (req.method === "DELETE") return new Response(null, { status: 204 });
+  if (req.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST, DELETE" } });
+  const raw = await req.text();
+  if (raw.length > 64_000) return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Request too large" } }, { status: 413 });
+  let body: any;
+  try { body = JSON.parse(raw); } catch { return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, { status: 400 }); }
+  const batch = Array.isArray(body);
+  const msgs = (batch ? body : [body]).slice(0, 20);
+  const out: any[] = [];
+  for (const m of msgs) { const r = await handleMcp(d, m, appName); if (r) out.push(r); }
+  if (!out.length) return new Response(null, { status: 202 });
+  return Response.json(batch ? out : out[0], { headers: { "cache-control": "no-store" } });
+}
