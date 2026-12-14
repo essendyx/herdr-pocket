@@ -66,6 +66,30 @@ export class PushDebounce {
   forget(keep: Set<string>) { for (const k of [...this.last.keys()]) if (!keep.has(k)) this.last.delete(k); }
 }
 
+// Fragen, die herdr nicht als "wartet" meldet (Claude Code 2.1.346 meldet "fertig", Codex nach dem Plan): die App sieht selbst
+// auf dem Bildschirm nach. Erscheint eine, gilt der Agent als wartend und bekommt eine Mitteilung wie bei einer Freigabe.
+// Teilfragen (neuer Hash, Frage weiter offen) melden nicht erneut. quietUntil: nach dem Start schon offene nicht melden.
+export class HiddenQuestions {
+  private open = new Map<string, string>();
+  constructor(private quietUntil = 0, private now = () => Date.now()) {}
+  // true = Frage gerade erschienen, melden
+  update(pane: string, herdrBlocked: boolean, hash: string | null): boolean {
+    if (herdrBlocked || !hash) { this.open.delete(pane); return false; }
+    const had = this.open.has(pane);
+    this.open.set(pane, hash);
+    return !had && this.now() >= this.quietUntil;
+  }
+  has(pane: string) { return this.open.has(pane); }
+  keepOnly(panes: string[]) {
+    const keep = new Set(panes);
+    for (const k of [...this.open.keys()]) if (!keep.has(k)) this.open.delete(k);
+  }
+  // Status wie ihn die App zeigt
+  status<A extends { id: string; status: Status }>(a: A): Status {
+    return a.status !== "blocked" && this.open.has(a.id) ? "blocked" : a.status;
+  }
+}
+
 export class PushHub {
   private subs: Sub[];
   constructor(private dir = STATE_DIR, private send: Sender = (sub, data) => webpush.sendNotification(sub, data, { TTL: 3600 })) {
