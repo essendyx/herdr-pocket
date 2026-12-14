@@ -79,7 +79,7 @@ import { hasNameMaterial, parseAiName, renameAiUser, RENAME_AI_SYSTEM } from "./
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName } from "./store.ts";
 import { call, DEFAULT_SOCKET } from "./herdr.ts";
 import { browserHealth, subPath, proxyHttp, isUpgrade, protocolsOf, targetUrl, openBridge, type Bridge } from "./browser.ts";
-import { PushHub, setupVapid, shouldNotify, pushPayload as basePayload, waitingCount, oneLiner } from "./push.ts";
+import { PushHub, PushDebounce, setupVapid, shouldNotify, inQuiet, pushPayload as basePayload, blockedPayload, waitingCount, oneLiner } from "./push.ts";
 import { addWorktree, dropWorktree, copyIncluded, checkSaved, removeWorktree, forgetWorktree, WorktreeError } from "./worktree.ts";
 import { ownerOf, mainOf, usedDirs, markFree, sweep, prune, costsByMain, type WtEntry } from "./wtstore.ts";
 import { handoffCommand } from "./handoff.ts";
@@ -719,6 +719,9 @@ if (!SLEEP_HOURS.includes(settings.sleepHours)) settings.sleepHours = DEFAULT_SL
 let favorites: string[] = cleanFavorites(readJson("project-favorites.json", []));
 // Stummgeschaltete Agents (Schlüssel siehe agentlist.ts): melden per Push nur noch Freigaben
 let mutes: string[] = readJson("mutes.json", []);
+// Stummgeschaltete Projekte (Projektname): von ihren Agents kommt gar kein Push, auch keine Freigabe
+let projectMutes: string[] = readJson("mute-projects.json", []);
+const projectMuted = (a: { project: string }) => projectMutes.includes(a.project);
 // Gesendete "!"-Zeilen aus Codeblöcken: Sitzung|Zeile -> Zeitpunkt, damit jedes Gerät "Gesendet" anzeigt
 const RUNSENT_MAX = 500;
 let runSent: Record<string, number> = readJson("runsent.json", {});
@@ -865,14 +868,14 @@ async function stateJson() {
     const welcome = !i && a.kind === "claude" ? await welcomeOf(a.id) : null;
     const live = await liveCfg(a, i, welcome);
     const usage = tp ? await sessionUsage(tp, tp.replace(/\.jsonl$/, "") + "/subagents").catch(() => null) : null;
-    return { ...a, title: plainTitle(a.title), welcome, usage, muted: isListed(mutes, a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
+    return { ...a, title: plainTitle(a.title), welcome, usage, muted: isListed(mutes, a), projectMuted: projectMuted(a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
   }));
   // Schläfer im Worktree wie laufende Agents dem Hauptprojekt zuordnen; blockierte Worktrees zeigt die App mit Grund
   const sleepers = sleeping.map(x => { const e = ownerOf(wts, canon(x.cwd)); return { ...x, ...(e ? { proj: e.main, project: basename(e.main), branch: e.branch } : {}) }; });
   const worktrees = wts.filter(e => e.blocked && !e.removedAt).map(e => ({ name: e.name, main: e.main, branch: e.branch, blocked: e.blocked! }));
   // Lieblingsprojekte als volle Pfade wie projDir in der App, nur vorhandene Ordner
   const favs = favorites.map(n => join(PROJECTS_ROOT, n)).filter(d => { try { return statSync(d).isDirectory(); } catch { return false; } });
-  return { ...s, agents, sleeping: sleepers, worktrees, favorites: favs, projectsRoot: PROJECTS_ROOT, browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: claudeUsage(), usageCodex: codexUsageNow(),
+  return { ...s, agents, sleeping: sleepers, worktrees, favorites: favs, mutedProjects: projectMutes, projectsRoot: PROJECTS_ROOT, browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: claudeUsage(), usageCodex: codexUsageNow(),
     staleAccounts: staleNow().map(a => ({ id: a.id, kind: a.kind, project: a.project, title: plainTitle(a.title) || a.project, status: a.status, pending: accountRestarts.has(a.id) || accountRunning.has(a.id) })) };
 }
 
@@ -1243,8 +1246,8 @@ const zm = new SecondOpinions({ exec, stateDir: STATE_DIR, lang: L, gh: () => !!
   modelOf: kind => { const cat = catalogOf(modelCatalogs(), kind); const r = cat ? pick(withGlobalModel(cat, areaDefault("job", { engine: cat.engine })), {}, false) : {}; return typeof r === "string" ? {} : r; },
   // Fertig und der Chat ist auf keinem Gerät offen: Push (nicht für stumme Agents, nicht in der Ruhezeit)
   onDone: j => {
-    const a = agentOf(j.pane); if (!a || zm.watched(j.pane) || isListed(mutes, a)) return;
-    const h = new Date().getHours(); if (settings.quiet && (h >= 22 || h < 7)) return;
+    const a = agentOf(j.pane); if (!a || zm.watched(j.pane) || isListed(mutes, a) || projectMuted(a)) return;
+    if (inQuiet(settings, new Date())) return;
     const body = j.state === "error" ? tr("Fehlgeschlagen", L()) + ": " + tr(j.error || "", L()) : tr(j.items.length === 1 ? "{n} Hinweis von {agent}" : "{n} Hinweise von {agent}", L()).replace("{n}", String(j.items.length)).replace("{agent}", reviewerName(j.reviewer));
     pushHub.notifyAll({ title: tr("Zweitmeinung fertig", L()) + ": " + a.project, body: body.slice(0, 180), pane: a.id }).catch(e => console.error("Push:", e));
   } });
@@ -2369,6 +2372,15 @@ async function route(req: Request, url: URL): Promise<Response> {
     writeJson("mutes.json", mutes); scheduleState();
     return json({ muted: !!b.muted });
   }
+  // Projekt stummschalten: kein Push mehr von seinen Agents (auch keine Freigaben), Ton in der App ebenso
+  if (req.method === "PUT" && p === "/api/projects/mute") {
+    const b = await body();
+    const name = typeof b.project === "string" ? b.project.trim() : "";
+    if (!name || name.length > 200) return fail(400, "Projekt fehlt");
+    projectMutes = setListed(projectMutes, name, !!b.muted);
+    writeJson("mute-projects.json", projectMutes); scheduleState();
+    return json({ project: name, muted: !!b.muted, mutedProjects: projectMutes });
+  }
   // Fertige Agents als gesehen markieren (Chat geöffnet oder "Als gesehen markieren"), gilt für alle Geräte
   if (req.method === "POST" && p === "/api/seen") {
     const b = await body();
@@ -2405,7 +2417,9 @@ async function route(req: Request, url: URL): Promise<Response> {
       }
       modelDefaults = next;
     }
-    settings = { notify: { blocked: !!b.notify?.blocked, done: !!b.notify?.done, working: !!b.notify?.working, detail: typeof b.notify?.detail === "boolean" ? b.notify.detail : settings.notify.detail === true }, quiet: !!b.quiet, sleepHours, lang, name: cleanName(b.name, settings.name || "herdr"), autoTrust: typeof b.autoTrust === "boolean" ? b.autoTrust : !!settings.autoTrust, modelDefaults,
+    const hour = (v: unknown, old: number | undefined) => (v != null && Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 23 ? Number(v) : old);
+    settings = { notify: { blocked: !!b.notify?.blocked, done: !!b.notify?.done, working: !!b.notify?.working, detail: typeof b.notify?.detail === "boolean" ? b.notify.detail : settings.notify.detail === true, ask: typeof b.notify?.ask === "boolean" ? b.notify.ask : settings.notify.ask !== false, buttons: typeof b.notify?.buttons === "boolean" ? b.notify.buttons : settings.notify.buttons !== false },
+      quiet: !!b.quiet, quietFrom: hour(b.quietFrom, settings.quietFrom), quietTo: hour(b.quietTo, settings.quietTo), quietAll: typeof b.quietAll === "boolean" ? b.quietAll : settings.quietAll === true, sleepHours, lang, name: cleanName(b.name, settings.name || "herdr"), autoTrust: typeof b.autoTrust === "boolean" ? b.autoTrust : !!settings.autoTrust, modelDefaults,
       hangMin: b.hangMin != null && HANG_MINUTES.includes(Number(b.hangMin)) ? Number(b.hangMin) : hangMinOf(settings), brief: typeof b.brief === "boolean" ? b.brief : settings.brief === true };
     setAppLang(lang);
     writeJson("settings.json", settings);
@@ -2825,24 +2839,41 @@ const pushAsk = async (prompt: string): Promise<string> => {
   const r = await exec(["claude", "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--", prompt], { cwd: "/tmp", timeoutMs: 25_000 });
   return r.code === 0 ? r.out : "";
 };
+// Entprellt (push.ts): erst wenn der Zustand ein paar Sekunden steht, und dieselbe Freigabe nicht zweimal kurz hintereinander
+const pushDebounce = new PushDebounce();
+const liveStatus = (id: string) => poller.snapshot.agents.find(x => x.id === id);
 hooks.onStatus.push((a, _from, to, s) => {
-  if (!shouldNotify(to, s, new Date(), isListed(mutes, a))) return;
-  const waiting = waitingCount(poller.snapshot.agents, a.id, to);
-  const pushPayload = (...x: Parameters<typeof basePayload>) => ({ ...basePayload(...x), waiting });
-  if (to === "done" && settings.notify.detail === true) {
-    // Fertig: letzte Antwort des Agents als Text, damit man ohne Öffnen sieht, was rausgekommen ist
-    // dazu ein KI-Einzeiler (was gemacht wurde, offene Frage); ohne KI oder bei Fehler der Antwortanfang
-    void session(a).then(async i => {
+  pushDebounce.cancel(a.id);
+  if (!shouldNotify(to, s, new Date(), isListed(mutes, a), projectMuted(a))) return;
+  pushDebounce.schedule(a.id, to, async () => {
+    // Inzwischen wieder anders, stummgeschaltet oder Ruhezeit begonnen: nichts senden
+    const cur = liveStatus(a.id);
+    if (!cur || cur.status !== to || !shouldNotify(to, settings, new Date(), isListed(mutes, cur), projectMuted(cur))) return null;
+    const waiting = waitingCount(poller.snapshot.agents, a.id, to);
+    if (to === "blocked") {
+      // Frage samt Antwort-Knöpfen; ohne erkennbaren Dialog (z. B. unbekannte Codex-Ansicht) nur Projekt und Agent
+      const d = await actions.dialog(a.id).catch(() => null);
+      const key = d?.hash || "";
+      if (pushDebounce.recent(a.id, to, key)) return null;
+      await pushHub.notifyAll({ ...blockedPayload({ id: cur.id, project: cur.project, title: plainTitle(cur.title) }, d, L(), settings.notify.ask !== false, settings.notify.buttons !== false), waiting });
+      return key;
+    }
+    if (pushDebounce.recent(a.id, to, "")) return null;
+    if (to === "done" && settings.notify.detail === true) {
+      // Fertig: KI-Einzeiler (was gemacht wurde, offene Frage); ohne KI oder bei Fehler der Anfang der letzten Antwort
+      const i = await session(cur);
       const rev = [...(i?.feed || [])].reverse();
       const reply = (rev.find(f => f.t === "text") as { v: string } | undefined)?.v || "";
       const ask = (rev.find(f => f.t === "user") as { v: string } | undefined)?.v || "";
-      const summary = await oneLiner(pushAsk, a.project, ask, reply, L());
-      return pushHub.notifyAll(pushPayload(a, to, L(), true, reply, summary));
-    }).catch(e => console.error("Push:", e));
-    return;
-  }
-  pushHub.notifyAll(pushPayload(a, to, L())).catch(e => console.error("Push:", e));
+      const summary = await oneLiner(pushAsk, cur.project, ask, reply, L());
+      await pushHub.notifyAll({ ...basePayload(cur, to, L(), true, reply, summary), waiting });
+      return "";
+    }
+    await pushHub.notifyAll({ ...basePayload(cur, to, L()), waiting });
+    return "";
+  });
 });
+poller.addEventListener("snapshot", () => pushDebounce.forget(new Set(poller.snapshot.agents.map(x => x.id))));
 // Agent-Schnittstelle und Push erst hier: sie brauchen pushHub
 agentRoute = agentApiRoutes({ poller, settings: () => settings, pushHub, activity, limit: agentNotifyLimit, backlog, backlogLimit, projectOf: projectOfDir });
 extraRoutes.push(backlogRoutes({ backlog }));
@@ -2859,7 +2890,7 @@ waechter = new Waechter({
   dialogOpen: async a => maybeBlocked.has(a.id) || !!(await actions.dialog(a.id).catch(() => null)),
   keys: (id, k) => actions.sendKeys(id, k), prompt: (id, t) => actions.sendPrompt(id, t),
   notify: p => pushHub.notifyAll(p).catch(e => console.error("Push:", e)),
-  settings: () => settings, muted: a => isListed(mutes, a), lang: L,
+  settings: () => settings, muted: a => isListed(mutes, a) || projectMuted(a), lang: L,
   changed: pane => { scheduleState(); if (pane) broadcast({ type: "feed", pane }); },
   log: (a, w) => broadcast({ type: "activity", entry: activity.add({ s: "end", pane: a.id, project: a.project, w, d: a.title }) }),
 });

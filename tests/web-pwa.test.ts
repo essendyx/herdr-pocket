@@ -169,21 +169,62 @@ test("App-Kurzbefehl #waiting filtert die Liste auf wartend, #new öffnet Neuer 
   await w.happyDOM.abort(); w.close();
 });
 
-test("Service Worker: Mitteilung ohne Knöpfe, Antippen öffnet den Agent, Zähler am App-Symbol", async () => {
+test("Service Worker: Mitteilung ohne Hash bekommt keine Knöpfe, Antippen öffnet den Agent, Zähler am App-Symbol", async () => {
   const src = await Bun.file(join(WEB, "sw.js")).text();
   const s = loadSw(src, "de-DE", () => Promise.resolve({ ok: true, status: 200 }));
   const badge: any[] = [];
   s.self.navigator.setAppBadge = async (n?: number) => { badge.push(n); };
   s.self.navigator.clearAppBadge = async () => { badge.push("clear"); };
+  // Älterer Server: actions als true, ohne Liste; daraus werden keine Knöpfe
   await s.push({ title: "a wartet", body: "Freigabe nötig", pane: "w1:p1", hash: "h1", actions: true, status: "blocked", waiting: 2 });
   expect(s.shown[0].actions).toBeUndefined();
-  expect(s.shown[0].data).toEqual({ pane: "w1:p1" });
+  expect(s.shown[0].data.pane).toBe("w1:p1");
+  expect(s.shown[0].renotify).toBe(true);
   expect(badge).toEqual([2]);
   await s.click({ pane: "w1:p1" }, "approve");
   expect(s.fetched.length).toBe(0);
   expect(s.opened).toEqual(["/#agent-w1-p1"]);
   await s.push({ title: "a fertig", body: "", pane: "w1:p1", status: "done", waiting: 0 });
   expect(badge).toEqual([2, "clear"]);
+  expect(s.shown[1].renotify).toBe(false);
+});
+
+const JSON_OK = () => Promise.resolve({ ok: true, status: 200, headers: new Headers({ "content-type": "application/json" }) });
+const ASK = { title: "app wartet auf dich", body: "Bash command\ngit push", pane: "w1:p1", status: "blocked", waiting: 1, hash: "h1", actions: [{ action: "opt:1", title: "Yes" }, { action: "opt:3", title: "No" }] };
+
+test("Service Worker: Freigabe mit Antwort-Knöpfen beantwortet per Knopf genau diese Frage", async () => {
+  const src = await Bun.file(join(WEB, "sw.js")).text();
+  const s = loadSw(src, "de-DE", JSON_OK);
+  await s.push(ASK);
+  expect(s.shown[0].actions).toEqual(ASK.actions);
+  expect(s.shown[0].requireInteraction).toBe(true);
+  await s.click(s.shown[0].data, "opt:3");
+  expect(s.fetched.length).toBe(1);
+  expect(s.fetched[0].url).toBe("/api/agents/w1%3Ap1/answer");
+  expect(s.fetched[0].method).toBe("POST");
+  expect(s.fetched[0].headers["X-Herdr-App"]).toBe("1");
+  expect(s.fetched[0].body).toEqual({ hash: "h1", option: 3 });
+  expect(s.shown[1].title).toBe("Beantwortet: No");
+  expect(s.opened).toEqual([]);
+  // Antippen der Mitteilung selbst öffnet den Agent, ohne zu antworten
+  await s.click(s.shown[0].data, "");
+  expect(s.fetched.length).toBe(1);
+  expect(s.opened).toEqual(["/#agent-w1-p1"]);
+});
+
+test("Service Worker: Antwort geht nicht (Frage geändert oder Login-Seite), dann Hinweis und der Agent öffnet sich", async () => {
+  const src = await Bun.file(join(WEB, "sw.js")).text();
+  const s = loadSw(src, "en-US", () => Promise.resolve({ ok: false, status: 409, headers: new Headers({ "content-type": "application/json" }) }));
+  await s.push(ASK);
+  await s.click(s.shown[0].data, "opt:1");
+  expect(s.shown[1].title).toBe("Did not work, please answer in the app");
+  expect(s.opened).toEqual(["/#agent-w1-p1"]);
+  // Cloudflare Access liefert nach Ablauf eine HTML-Seite mit 200: zählt nicht als beantwortet
+  const t = loadSw(src, "de-DE", () => Promise.resolve({ ok: true, status: 200, headers: new Headers({ "content-type": "text/html" }) }));
+  await t.push(ASK);
+  await t.click(t.shown[0].data, "opt:1");
+  expect(t.shown[1].title).toBe("Ging nicht, bitte in der App antworten");
+  expect(t.opened).toEqual(["/#agent-w1-p1"]);
 });
 
 test("Login: bei Sperre (429) nach dem Passwort das Code-Feld, das Passwort und Code zusammen schickt", async () => {

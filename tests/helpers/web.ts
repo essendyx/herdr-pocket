@@ -73,6 +73,7 @@ function startServer() {
         { engine: "codex", name: "Codex", hint: "", model: CODEX_MODELS.model, models: CODEX_MODELS.models.map(m => ({ id: m.slug, name: m.name, desc: m.desc, efforts: m.efforts, effort: m.effort })) },
         { engine: "opencode", name: "opencode", hint: "", model: "litellm/qwen", models: [{ id: "litellm/qwen", name: "Qwen lokal", desc: "litellm", efforts: [], effort: null }, { id: "ollama/llama", name: "Llama", desc: "ollama", efforts: ["default", "high"], effort: "default" }], modes: [{ id: "build", name: "Build" }, { id: "plan", name: "Plan" }, { id: "review", name: "Review" }] }] });
       if (u.pathname === "/api/projects/close") return J({ closed: 2 });
+      if (u.pathname === "/api/projects/mute") { const st = STATE as any; st.mutedProjects = (st.mutedProjects || []).filter((x: string) => x !== body.project).concat(body.muted ? [body.project] : []); return J({ project: body.project, muted: !!body.muted, mutedProjects: st.mutedProjects }); }
       if (u.pathname === "/api/projects/favorite") { const n = "/home/alex/src/" + body.project, st = STATE as any; st.favorites = (st.favorites || []).filter((d: string) => d !== n).concat(body.on ? [n] : []); return J({ ok: true }); }
       if (u.pathname === "/api/settings/optimize-prompts") {
         const D = { agent: "Standard Agent", job: "Standard Auftrag" };
