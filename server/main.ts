@@ -3073,8 +3073,9 @@ const mcpDeps: McpDeps = {
     if (!d) return null;
     const question = [d.title, d.question, d.detail].filter(Boolean).join("\n");
     const unsupported = d.multi ? "Multiple choice question, please answer it in the app" : d.kind === "question" && d.input ? "This question needs typed input, please answer it in the app" : undefined;
-    return { question, options: d.options.map((label, n) => ({ n: n + 1, label })), hash: d.hash, unsupported };
+    return { question, options: d.options.map((label, n) => ({ n: n + 1, label, desc: d.descs?.[n] || undefined })), hash: d.hash, unsupported };
   },
+  screen: readVisible,
   async send(id, text) {
     const a = agentOf(id); if (!a) throw new ActionError(404, "Agent not found");
     mcpWrite();

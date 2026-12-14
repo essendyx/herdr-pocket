@@ -42,21 +42,34 @@ const SCROLLHINT = /\s*[↑↓]\s*\d+ more lines?\s*$/;
 // Neue Ausgabe während einer offenen Frage: Claude scrollt die Ansicht, die Fußzeile fehlt dann
 const BEHIND = /\s*Waiting for your answer \(ctrl\+End\) ↓\s*/;
 
-// Ordner-Vertrauen: "Accessing workspace:", Pfad, zwei Optionen ohne Nummern, "Enter to confirm"
+// Ordner-Vertrauen: "Accessing workspace:", Pfad, zwei Optionen ohne Nummern, "Enter to confirm".
+// Neuere Claude-Code-Versionen: "Yes, I trust this folder and its repository", dazu Hinweise auf das ganze Repository und
+// vorab erlaubte Werkzeuge aus .claude/settings.local.json. Die stehen als Beschreibung an der Ja-Option.
+export const TRUST_YES = /^Yes, I trust this folder\b.*$|^Trust and continue$/;
 function parseTrust(lines: string[]): Dialog | null {
   const head = lines.map(l => l.trim()).lastIndexOf("Accessing workspace:");
   if (head < 0) return null;
   const foot = lines.findIndex((l, k) => k > head && /Enter to confirm/i.test(l));
   if (foot < 0) return null;
   const body = lines.slice(head + 1, foot).map(l => l.trim());
-  const yes = body.findIndex(l => /^(❯\s*)?Yes, I trust this folder$/.test(l));
+  const yes = body.findIndex(l => /^(❯\s*)?Yes, I trust this folder\b/.test(l));
   if (yes < 1 || !/^(❯\s*)?No, exit$/.test(body[yes - 1])) return null;
   const opts = [body[yes - 1], body[yes]];
   const options = opts.map(o => o.replace(/^❯\s*/, ""));
   const cursor = opts[1].startsWith("❯") ? 2 : 1;
   const detail = body.find(l => l.startsWith("/")) || "";
+  const notes: string[] = [];
+  const pre = body.findIndex(l => /pre-approves \d+ tool permissions?/i.test(l));
+  if (pre >= 0) {
+    // Liste der Werkzeuge: Zeilen nach dem Hinweis bis "These will apply without asking"
+    const tools: string[] = [];
+    for (let k = pre + 1; k < yes - 1 && body[k] && !/^These will apply/i.test(body[k]); k++) tools.push(body[k]);
+    notes.push(body[pre].replace(/^⚠\s*/, "").replace(/:$/, "") + (tools.length ? ": " + tools.join(" ") : ""));
+  }
+  const rk = body.findIndex(l => /^This folder is part of the repository at:?$/i.test(l));
+  if (rk >= 0 && body[rk + 1]?.startsWith("/")) notes.push("Trusts the whole repository " + body[rk + 1]);
   const hash = createHash("sha256").update(["trust", detail, options.join("|")].join("\n")).digest("hex").slice(0, 16);
-  return { hash, kind: "trust", title: "", question: "Diesem Ordner vertrauen?", detail, options, descs: ["", ""], freeText: null, cursor };
+  return { hash, kind: "trust", title: "", question: "Diesem Ordner vertrauen?", detail, options, descs: ["", notes.join(". ")], freeText: null, cursor };
 }
 
 // Ab 2.1.346: Reiter "Ask  Farbe ✔   Tier   Submit", der aktuelle ist invers (SGR 7)

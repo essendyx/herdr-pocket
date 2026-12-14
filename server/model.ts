@@ -9,6 +9,10 @@ export type Shell = { id: string; ws: string; cwd: string; title: string };
 export type Space = { id: string; label: string; number: number };
 export type Snapshot = { ok: boolean; error?: string; agents: Agent[]; shells: Shell[]; spaces: Space[] };
 
+// Hinweis an onWarn beim Start (Fernsteuerung): der erste Auftrag liegt wegen eines Startdialogs in der Warteschlange.
+// actions.ts beginnt die Warnung damit, mcp.ts erkennt sie daran.
+export const START_QUEUED = "Startdialog offen";
+
 export const EMPTY: Snapshot = { ok: false, error: "noch keine Daten", agents: [], shells: [], spaces: [] };
 
 const STATUSES = new Set(["blocked", "working", "done", "idle"]);

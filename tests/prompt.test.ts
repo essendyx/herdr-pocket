@@ -383,3 +383,16 @@ test("2.1.346: Mehrfachauswahl ('space to toggle') ist eine Frage, keine Freigab
   expect(s.cursor).toBe(0);
   expect(s.hash).toBe(d.hash);
 });
+
+test("Ordner-Vertrauen neuerer Claude-Code-Versionen: 'and its repository', Hinweise zu Repository und Werkzeugen an der Ja-Option", async () => {
+  const d = parseDialog(await read("screen-trust-repo.txt"))!;
+  expect(d).not.toBeNull();
+  expect(d.kind).toBe("trust");
+  expect(d.options).toEqual(["No, exit", "Yes, I trust this folder and its repository"]);
+  expect(d.detail).toBe("/home/alex/src/neu-wt-r1abc");
+  expect(d.cursor).toBe(1);
+  expect(d.descs[0]).toBe("");
+  expect(d.descs[1]).toContain("pre-approves 3 tool permissions in .claude/settings.local.json: mcp__obsidian__vault_list");
+  expect(d.descs[1]).toContain("Trusts the whole repository /home/alex/src/neu");
+  expect(denyOption(d)).toBe(1);
+});

@@ -13,6 +13,7 @@ import type { AgentDiff, DiffFile } from "./mcpdiff.ts";
 import type { UsageScope } from "./mcpusage.ts";
 import { dayOverview, type DayFacts } from "./mcpday.ts";
 import { autonomousSuffix } from "./mcpprompts.ts";
+import { START_QUEUED } from "./model.ts";
 import { pickCleanup, type CleanCand } from "./mcpcleanup.ts";
 import { prSummary, type RepoStatus } from "./mcpprs.ts";
 import type { Urgent, UrgentMode } from "./urgent.ts";
@@ -25,7 +26,7 @@ export const MCP_MODES: McpMode[] = ["off", "read", "full"];
 // origin "mcp": über die Fernsteuerung gestartet (start_agent), siehe server/history.ts
 export type McpAgent = { id: string; project: string; kind: string; status: string; title: string; waiting: boolean; session?: string; queued?: number; origin?: string };
 export type McpMessage = { role: "user" | "assistant"; text: string; at?: string };
-export type McpDialog = { question: string; options: { n: number; label: string }[]; hash: string; unsupported?: string };
+export type McpDialog = { question: string; options: { n: number; label: string; desc?: string }[]; hash: string; unsupported?: string };
 // main: Ordner ist ein Worktree (oder Sammelordner voller Worktrees) dieses Hauptprojekts; archived: im Archiv der App
 export type McpProject = { name: string; path: string; agents: number; git?: boolean; archived?: boolean; main?: string; branch?: string };
 export type McpStart = { project: string; kind: string; prompt?: string; title?: string; model?: string; effort?: string; mode?: string; branch?: string };
@@ -50,6 +51,8 @@ export type McpDeps = {
   agents(): McpAgent[];
   chat(id: string, limit: number): Promise<McpMessage[]>;
   dialog(id: string): Promise<McpDialog | null>;
+  // Sichtbarer Bildschirm des Agents: für Wartende, deren Frage die App nicht erkennt (pending_questions zeigt das Ende)
+  screen?(id: string): Promise<string>;
   send(id: string, text: string): Promise<"sent" | "queued">;
   // send_message mit mode force oder cancel: unterbrechen, dann senden bzw. nur abbrechen (urgent.ts)
   urgent(id: string, o: { mode: UrgentMode; text?: string; dropQueued: boolean }): Promise<Urgent>;
@@ -578,6 +581,12 @@ function hitOut(h: SearchHit) {
 }
 
 const clip = (s: string, n = MAX_TEXT) => (s.length > n ? s.slice(0, n) + " …" : s);
+// Ende eines Bildschirms für pending_questions: die letzten Zeilen mit Text, lange zeichenketten wie Schlüssel oder Codes ausgeblendet
+export function screenTail(screen: string, lines = 15, max = 1200): string {
+  const rows = screen.split("\n").map(l => l.replace(/\s+$/, "")).filter(l => l.trim() && !/^[\s─━-]+$/.test(l));
+  const out = rows.slice(-lines).join("\n").replace(/[A-Za-z0-9_+/=-]{32,}/g, "[…]");
+  return out.length > max ? "… " + out.slice(-max) : out;
+}
 
 // Antwort von agent_diff: Zahlen knapp, Dateien höchstens 60 je Liste
 const KIND_EN: Record<string, string> = { neu: "added", "geändert": "modified", "gelöscht": "deleted", umbenannt: "renamed", konflikt: "conflict", unverfolgt: "untracked" };
@@ -844,9 +853,14 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
       });
     }
     case "pending_questions": {
-      const open = (await Promise.all(list.filter(a => a.waiting).map(async a => ({ a, q: await d.dialog(a.id) })))).filter(x => x.q);
-      if (!open.length) return "No agent is waiting for an answer.";
-      return JSON.stringify(open.map(({ a, q }) => ({ agent: a.id, project: a.project, kind: pubKind(a.kind), question: clip(q!.question), options: q!.options, hash: q!.hash, note: q!.unsupported })));
+      const waiting = await Promise.all(list.filter(a => a.waiting).map(async a => ({ a, q: await d.dialog(a.id) })));
+      if (!waiting.length) return "No agent is waiting for an answer.";
+      // Wartet laut herdr, aber die App erkennt die Abfrage nicht (unbekannter Startdialog, Anmeldung, Update): trotzdem nennen,
+      // mit dem Ende des Bildschirms, damit klar ist, worauf er wartet. Beantworten geht dann nur in der App.
+      return JSON.stringify(await Promise.all(waiting.map(async ({ a, q }) => q
+        ? { agent: a.id, project: a.project, kind: pubKind(a.kind), question: clip(q.question), options: q.options, hash: q.hash, note: q.unsupported }
+        : { agent: a.id, project: a.project, kind: pubKind(a.kind), question: null, screen: screenTail(await d.screen?.(a.id).catch(() => "") ?? "") || undefined,
+            note: "The agent waits for input in its terminal, but the app does not recognize the prompt, so answer_question cannot answer it. Tell the user what the screen shows; they answer it in the app." })));
     }
     case "send_message": {
       const a = findAgent(list, args.agent);
@@ -941,13 +955,16 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
       // Name oder erste Nachricht gescheitert: der Agent läuft trotzdem, also ID mit Hinweis statt Fehler
       const warn = r.warnings || [];
       const failedFirst = warn.some(w => w.startsWith("Erste Nachricht"));
+      // Startdialog (z. B. Ordner-Vertrauen) blockt: Auftrag liegt in der Warteschlange, geht erst nach der Antwort raus
+      const queuedFirst = warn.some(w => w.startsWith(START_QUEUED));
       const failedName = warn.some(w => w.startsWith("Namen setzen"));
       return JSON.stringify({
         agent: r.id, project: p.name, kind: pubKind(kind), model: r.model, effort: r.effort, mode: r.mode, worktree: r.worktree,
-        title: opts.title ? (failedName ? "not set" : opts.title) : undefined, first_message: prompt ? (failedFirst ? "failed" : "sent") : "none", notify: args.notify ? true : undefined,
+        title: opts.title ? (failedName ? "not set" : opts.title) : undefined, first_message: prompt ? (failedFirst ? "failed" : queuedFirst ? "queued" : "sent") : "none", notify: args.notify ? true : undefined,
         autonomous: auto || undefined, branch: auto ? opts.branch : undefined,
         warnings: warn.length ? warn : undefined,
-        note: (already ? already + " " : "") + (warn.length ? "The agent is running. Tell the user what failed; send the first message again with send_message if needed."
+        note: (already ? already + " " : "") + (queuedFirst ? "The agent did not get the first message yet: its terminal shows a start dialog (for example whether to trust the folder). The message is queued and goes out once the dialog is answered. Check pending_questions and tell the user; answer it only after a clear yes, or the user answers it in the app."
+          : warn.length ? "The agent is running. Tell the user what failed; send the first message again with send_message if needed."
           : auto ? "The agent works autonomously up to a merged pull request and then ends itself; the user gets a push notification with its summary. pr_status and agent_summary show progress meanwhile."
           : "The agent is ready. Use this id with read_chat and send_message."),
       });
