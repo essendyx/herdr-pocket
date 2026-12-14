@@ -96,6 +96,7 @@ import { prStatus } from "./mcpprs.ts";
 import { listRepos } from "./overview.ts";
 import { autonomousSuffix } from "./mcpprompts.ts";
 import { cleanAfter, dueAfter, prStateOf, prTag, type AfterItem, type PrRef, type PrState } from "./mcpafter.ts";
+import { cleanWatches, addWatch, watchOf, watchFires, afterFire, pruneWatches, fazit, type Watch } from "./mcpwatch.ts";
 import { inboxOrigin, instVersion, schluessel } from "./inbox.ts";
 import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
 import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, proxyPreview, previewBlocked, upstreamOf, type Preview } from "./preview.ts";
@@ -2846,7 +2847,7 @@ const mcpSummaryAsk = (): SumAsk | null => {
   };
 };
 // Vorspann im Aktivitätsprotokoll je Schreibaktion per MCP
-const MCP_LOG: Record<string, string> = { schedule: "Vorgemerkt: ", unschedule: "Vormerkung verworfen: ", stop: "Agent beendet, ", send: "Nachricht: ", force: "Unterbrochen, dann Nachricht: ", cancel: "Abgebrochen: ", start: "Agent gestartet: ", project: "Projekt angelegt: ", archive: "Archiv: " };
+const MCP_LOG: Record<string, string> = { watch: "Push mit Fazit, wenn fertig: ", schedule: "Vorgemerkt: ", unschedule: "Vormerkung verworfen: ", stop: "Agent beendet, ", send: "Nachricht: ", force: "Unterbrochen, dann Nachricht: ", cancel: "Abgebrochen: ", start: "Agent gestartet: ", project: "Projekt angelegt: ", archive: "Archiv: " };
 const mcpAgent = (id: string) => { const a = agentOf(id); if (!a) throw new ActionError(404, "Agent not found"); return a; };
 // Wie "Agent beenden" in der App: /exit, Fenster zu. Mit force zuerst unterbrechen (Esc), sonst nähme Claude /exit
 // erst nach dem laufenden Schritt an. Ob der Agent in der Liste der beendeten bleibt, sagt endMarks dem Poller.
@@ -2964,9 +2965,10 @@ async function runAfter(it: AfterItem) {
     const n = poller.snapshot.agents.length, max = mcpMaxAgents();
     if (n >= max) throw new Error(tr("schon {n} Agents laufen, höchstens {max}", L()).replace("{n}", String(n)).replace("{max}", String(max)));
     // Autonom vorgemerkt: die Arbeitsweise kommt erst jetzt dazu, in der Sprache, die die App beim Start hat
-    const { autonomous, notify: _n, ...st } = it.start;
+    const { autonomous, notify, ...st } = it.start;
     const r = await mcpDeps.start({ ...st, prompt: autonomous && st.prompt ? st.prompt + autonomousSuffix(mcpDeps.lang?.() || "de") : st.prompt });
     if (autonomous) mcpDeps.autonomous(r.id);
+    if (notify) mcpDeps.watch(r.id);
     afterNote(it, r.id, tr("{pr} gemergt: Agent gestartet", L()).replace("{pr}", tag) + (r.warnings?.length ? " (" + r.warnings.join(", ") + ")" : ""));
     return;
   }
@@ -2976,6 +2978,7 @@ async function runAfter(it: AfterItem) {
   // Wartet der Agent gerade auf eine Antwort, nicht in die Frage tippen: in die Warteschlange, die folgt nach der Antwort
   if (mcpWaiting(a)) { queue.push(a.id, m.text, undefined, homeOf(a)); scheduleState(); }
   else await mcpDeps.send(a.id, m.text);
+  if (m.notify) mcpDeps.watch(a.id);
   afterNote(it, a.id, tr("{pr} gemergt: Nachricht gesendet", L()).replace("{pr}", tag));
 }
 // Jede Minute: Zustand jedes vorgemerkten PRs einmal abfragen, Fälliges zuerst austragen (scheitert es, kein zweiter Versuch)
@@ -2995,8 +2998,17 @@ async function afterTick() {
   } finally { afterBusy = false; }
 }
 setInterval(() => { void afterTick().catch(e => console.error("after_pr:", e)); }, 60_000);
+// Push mit Fazit für einzelne Agents (mcpwatch.ts, watch_agent und notify), in mcp-watch.json
+let mcpWatches: Watch[] = cleanWatches(readJson("mcp-watch.json", []));
+const saveWatches = (next: Watch[]) => { if (next !== mcpWatches) { mcpWatches = next; writeJson("mcp-watch.json", mcpWatches); } };
+poller.addEventListener("snapshot", () => { if (poller.snapshot.ok) saveWatches(pruneWatches(mcpWatches, new Set(poller.snapshot.agents.map(a => a.id)), Date.now())); });
 const mcpDeps: McpDeps = {
   mode: mcpMode,
+  watch(id) {
+    const a = mcpAgent(id);
+    mcpWrite();
+    saveWatches(addWatch(mcpWatches, { pane: a.id, project: a.project, at: Date.now() }));
+  },
   lang: () => L() === "en" ? "en" : "de",
   autonomous(id) {
     const a = mcpAgent(id);
@@ -3327,9 +3339,37 @@ const pushDebounce = new PushDebounce();
 const liveStatus = (id: string) => poller.snapshot.agents.find(x => x.id === id);
 // Status wie ihn die App zeigt: offene Frage ohne "wartet" von herdr zählt als wartend (effStatus)
 const shownAgents = () => poller.snapshot.agents.map(x => ({ ...x, status: effStatus(x) }));
+// Wache per Fernsteuerung (mcpwatch.ts): ersetzt die normale Mitteilung dieses Wechsels, kommt auch, wenn "fertig" sonst
+// aus ist, und bringt ein Fazit statt eines Einzeilers. Ruhezeit nur mit "auch Freigaben stumm" (quietAll), wie bei Freigaben.
+function scheduleWatchPush(a: Agent, to: Status) {
+  pushDebounce.cancel(a.id);
+  pushDebounce.schedule(a.id, to, async () => {
+    const cur = liveStatus(a.id), w = watchOf(mcpWatches, a.id);
+    if (!cur || !w || effStatus(cur) !== to || !watchFires(w, to)) return null;
+    if (inQuiet(settings, new Date()) && settings.quietAll === true) return null;
+    const waiting = waitingCount(shownAgents(), a.id, to);
+    if (to === "blocked") {
+      const d = await actions.dialog(a.id).catch(() => null);
+      const key = d?.hash || "";
+      if (pushDebounce.recent(a.id, to, key)) return null;
+      await pushHub.notifyAll({ ...blockedPayload({ id: cur.id, project: cur.project, title: plainTitle(cur.title) }, d, L(), true, settings.notify.buttons !== false), waiting });
+      saveWatches(afterFire(mcpWatches, w));
+      return key;
+    }
+    const s = await mcpDeps.summary(a.id).catch(() => null);
+    // Während des Fazits weitergearbeitet: nichts senden, die Wache bleibt für das nächste Ende
+    const now = liveStatus(a.id);
+    if (!now || effStatus(now) !== to) return null;
+    const base = basePayload(cur, to, L());
+    await pushHub.notifyAll({ ...base, body: (s && fazit(s.lines)) || base.body, waiting });
+    saveWatches(afterFire(mcpWatches, w));
+    return "";
+  });
+}
 function schedulePush(a: Agent, to: Status) {
   // Beendet sich gleich selbst (end_session): statt "fertig" kommt die Mitteilung mit seinem Fazit
   if (to === "done" && endAfterTurn.has(a.id)) { pushDebounce.cancel(a.id); return; }
+  if (watchFires(watchOf(mcpWatches, a.id), to)) { scheduleWatchPush(a, to); return; }
   pushDebounce.cancel(a.id);
   if (!shouldNotify(to, settings, new Date(), isListed(mutes, a), projectMuted(a))) return;
   pushDebounce.schedule(a.id, to, async () => {
