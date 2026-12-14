@@ -899,3 +899,80 @@ test("startAgent: Name scheitert, mit onWarn nur ein Hinweis und der Auftrag geh
   expect(e.message).toBe("Namen setzen: herdr: rename kaputt (der Agent läuft trotzdem, ID w1:p9)");
   expect(r2.calls.some(c => c.m === "pane.close")).toBe(false);
 });
+
+// interrupt: Stopp-Knopf und send_message mit force/cancel. Status kommt frisch aus agent.get (Folge je Abfrage)
+function interruptFake(kind: string, statuses: string[], screens: { text: string; ansi?: string }[] = [{ text: "" }]) {
+  let si = 0, sc = 0;
+  const { calls, fn } = fake(() => "", {
+    "agent.get": () => ({ agent: { agent_status: statuses[Math.min(si++, statuses.length - 1)] } }),
+    "pane.read": p => {
+      const s = screens[Math.min(sc, screens.length - 1)];
+      if (p.format !== "ansi") sc++;
+      return { read: { text: p.format === "ansi" ? s.ansi ?? s.text : s.text } };
+    },
+  });
+  const snapshot = (): Snapshot => ({ ...snap("working"), agents: snap("working").agents.map(a => ({ ...a, kind })) });
+  return { calls, a: new Actions(fn as any, snapshot, 0), keys: () => calls.filter(c => c.m === "pane.send_keys").map(c => c.p.keys) };
+}
+const LINE = "─".repeat(40);
+const claudeBox = (text: string, ansiText = text) => ({ text: `${LINE}\n❯ ${text}\n${LINE}\n`, ansi: `${LINE}\n❯ ${ansiText}\n${LINE}\n` });
+
+test("interrupt: Claude bei der Arbeit bekommt ein Esc, fertig sobald herdr nicht mehr working meldet", async () => {
+  const t = interruptFake("claude", ["working", "working", "done"], [claudeBox("")]);
+  expect(await t.a.interrupt("w1:p1")).toEqual({ result: "interrupted" });
+  expect(t.keys()).toEqual([["esc"]]);
+});
+
+test("interrupt: arbeitet nicht (mehr) oder wartet auf Antwort: kein Esc", async () => {
+  for (const st of ["done", "idle"]) {
+    const t = interruptFake("claude", [st]);
+    expect(await t.a.interrupt("w1:p1")).toEqual({ result: "idle" });
+    expect(t.keys()).toEqual([]);
+  }
+  const b = interruptFake("claude", ["blocked"]);
+  expect(((await b.a.interrupt("w1:p1").catch(e => e)) as any).status).toBe(409);
+  expect(b.keys()).toEqual([]);
+});
+
+test("interrupt: Agent verschwunden (agent.get kennt ihn nicht) gibt 404", async () => {
+  const { HerdrError } = await import("../server/herdr.ts");
+  const { fn } = fake(() => "", { "agent.get": () => { throw new HerdrError("agent_not_found", "agent target w1:p1 not found"); } });
+  const e: any = await new Actions(fn as any, () => snap("working"), 0).interrupt("w1:p1").catch(e => e);
+  expect(e.status).toBe(404);
+});
+
+test("interrupt: hört nach dem Esc nicht auf: 504 statt stillem Erfolg", async () => {
+  const t = interruptFake("codex", ["working"]);
+  const e: any = await t.a.interrupt("w1:p1").catch(e => e);
+  expect(e.status).toBe(504);
+  expect(t.keys()).toEqual([["esc"]]);
+});
+
+test("interrupt: opencode will Esc zweimal (erstes zeigt nur 'esc again to interrupt')", async () => {
+  const t = interruptFake("opencode", ["working", "working", "done"], [{ text: "⬝⬝⬝  esc again to interrupt" }, { text: "" }]);
+  expect(await t.a.interrupt("w1:p1")).toEqual({ result: "interrupted" });
+  expect(t.keys()).toEqual([["esc"], ["esc"]]);
+  // Schon nach dem ersten Esc fertig: kein zweites (Esc im Leerlauf kann Menüs öffnen)
+  const one = interruptFake("opencode", ["working", "done"], [{ text: "" }]);
+  expect(await one.a.interrupt("w1:p1")).toEqual({ result: "interrupted" });
+  expect(one.keys()).toEqual([["esc"]]);
+});
+
+test("interrupt: Claude legt die abgebrochene Nachricht zurück ins Eingabefeld, die App leert es mit Strg+C", async () => {
+  const t = interruptFake("claude", ["working", "done"], [claudeBox("Drucke die Rechnung"), claudeBox("")]);
+  expect(await t.a.interrupt("w1:p1")).toEqual({ result: "interrupted", cleared: "Drucke die Rechnung" });
+  expect(t.keys()).toEqual([["esc"], ["ctrl+c"]]);
+});
+
+test("interrupt: grauer Vorschlag im Eingabefeld bleibt unangetastet (kein Strg+C)", async () => {
+  const t = interruptFake("claude", ["working", "done"], [claudeBox("Schreibe die Tests", "\x1b[2mSchreibe die Tests\x1b[0m")]);
+  expect(await t.a.interrupt("w1:p1")).toEqual({ result: "interrupted" });
+  expect(t.keys()).toEqual([["esc"]]);
+});
+
+test("interrupt: Eingabefeld lässt sich nicht leeren: 409 mit dem Text", async () => {
+  const t = interruptFake("claude", ["working", "done"], [claudeBox("Drucke")]);
+  const e: any = await t.a.interrupt("w1:p1").catch(e => e);
+  expect(e.status).toBe(409);
+  expect(e.message).toContain("Drucke");
+});

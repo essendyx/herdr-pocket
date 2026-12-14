@@ -4,21 +4,28 @@
 // Nicht für die Agents auf diesem Rechner: die nutzen bin/herdr-mcp.ts und bekommen nie Werkzeuge zum Freigeben.
 // Alternativ (nur per Umgebung): ein eigener OAuth-2.1/OIDC-Anmeldeserver wie Keycloak, siehe server/mcpauth.ts. Dann tragen die
 // Tokens Scopes: alfred:read für lesende Werkzeuge, alfred:write für alle übrigen; Werkzeuge ohne passenden Scope gibt es nicht.
-// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, offene Fragen, Suche), voll (zusätzlich Agent starten, Nachricht senden
+// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, Zusammenfassung, Diff, Token-Verbrauch, offene Fragen, Suche, auf einen Agent warten, Abo-Verbrauch), voll (zusätzlich Agent starten, Nachricht senden, auch mit Unterbrechen oder als Notstopp,
 // und Fragen beantworten).
 
 import { parseTerms, SearchArgError, SEARCH_SCOPES, type SearchOpts, type SearchResult, type SearchHit, type SearchScope } from "./mcpsearch.ts";
+import type { Summary } from "./mcpsummary.ts";
+import type { AgentDiff, DiffFile } from "./mcpdiff.ts";
+import type { UsageScope } from "./mcpusage.ts";
+import type { Urgent, UrgentMode } from "./urgent.ts";
 
 export type McpMode = "off" | "read" | "full";
 export const MCP_MODES: McpMode[] = ["off", "read", "full"];
 
-export type McpAgent = { id: string; project: string; kind: string; status: string; title: string; waiting: boolean; session?: string };
+export type McpAgent = { id: string; project: string; kind: string; status: string; title: string; waiting: boolean; session?: string; queued?: number };
 export type McpMessage = { role: "user" | "assistant"; text: string; at?: string };
 export type McpDialog = { question: string; options: { n: number; label: string }[]; hash: string; unsupported?: string };
 export type McpProject = { name: string; path: string; agents: number; git?: boolean };
 export type McpStart = { project: string; kind: string; prompt?: string; title?: string; model?: string; effort?: string; mode?: string; branch?: string };
 export type McpStarted = { id: string; model?: string; effort?: string; mode?: string; worktree?: string; warnings?: string[] };
 export type McpModel = { id: string; name: string; efforts: string[]; effort: string | null };
+// Abo-Verbrauch je Agent-Art wie in der App (server/usage.ts): Prozent und Zeitpunkt des Zurücksetzens in ms
+export type McpUsageWindow = { pct: number; resetsAt: number } | null;
+export type McpUsage = { kind: string; usage: { at: number; five: McpUsageWindow; week: McpUsageWindow } | null };
 // Was start_agent je Agent-Art annimmt: Modelle mit Effort-Stufen, Modi, Vorgaben, ob ein Name geht
 export type McpKindOptions = { kind: string; name: string; models: McpModel[]; model: string | null; modes: { id: string; desc: string }[]; mode: string | null; title: boolean };
 
@@ -36,8 +43,10 @@ export type McpDeps = {
   chat(id: string, limit: number): Promise<McpMessage[]>;
   dialog(id: string): Promise<McpDialog | null>;
   send(id: string, text: string): Promise<"sent" | "queued">;
+  // send_message mit mode force oder cancel: unterbrechen, dann senden bzw. nur abbrechen (urgent.ts)
+  urgent(id: string, o: { mode: UrgentMode; text?: string; dropQueued: boolean }): Promise<Urgent>;
   answer(id: string, option: number, hash: string): Promise<void>;
-  log(what: "send" | "answer" | "start" | "project", agent: McpAgent, detail: string): void;
+  log(what: "send" | "force" | "cancel" | "answer" | "start" | "project", agent: McpAgent, detail: string): void;
   // Projekte wie beim Anlegen eines Agents in der App, eingerichtete Agent-Arten, Obergrenze laufender Agents
   projects(): McpProject[];
   kinds(): string[];
@@ -51,7 +60,19 @@ export type McpDeps = {
   search(o: SearchOpts): Promise<SearchResult>;
   // Nur bei Anmeldung per OIDC (server/mcpauth.ts): Scopes des Tokens und der Wert für WWW-Authenticate bei fehlendem Scope
   grant?: { scopes: string[]; challenge(scopes: string[]): string };
+  // Abo-Verbrauch der eingerichteten Agent-Arten
+  usage(): McpUsage[];
+  // Uhr und Pause für wait_for_agent, nur in Tests ersetzt
+  now?(): number;
+  sleep?(ms: number, signal?: AbortSignal): Promise<void>;
+  // Ergebnis eines Agents in wenigen Zeilen (mcpsummary.ts), Diff seines Arbeitsordners (mcpdiff.ts), Verbrauch (mcpusage.ts)
+  summary(id: string): Promise<Summary & { branch?: string | null }>;
+  diff(id: string): Promise<AgentDiff>;
+  tokenUsage(s: UsageScope): Promise<any>;
 };
+
+// Für lange Werkzeuge (wait_for_agent): Abbruch, wenn der Client geht, Fortschritt für Lebenszeichen, Obergrenze der Wartezeit
+export type McpCtx = { signal?: AbortSignal; progress?(elapsed: number, total: number, message: string): void; maxWait?: number };
 
 export class McpToolError extends Error {}
 
@@ -75,6 +96,37 @@ const READ_TOOLS = [
     name: "list_projects",
     description: "List the projects on the user's server where a new agent can be started with start_agent, also those without a running agent: name, path and number of running agents.",
     inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "agent_summary",
+    description: "Summarize the result of one agent in 3 to 5 short plain lines, good to read aloud: what the task was, what was done, what is open or what it waits for, and the pull request link if there is one. "
+      + "Cheaper and shorter than read_chat; use read_chat for details. Made by a small model from the task and the latest replies and kept until the chat changes; without AI set up in the app it is an excerpt of the messages.",
+    inputSchema: { type: "object", properties: { agent: AGENT }, required: ["agent"] },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "agent_diff",
+    description: "Show what an agent changed in the git repository it works in (its worktree or project folder): branch, upstream and ahead/behind, git status of uncommitted files with added and removed lines, "
+      + "the commits of its branch compared to the main branch with changed files, the open pull request with its checks, and a shortened patch (uncommitted changes, else the branch). "
+      + "Read only, local state without fetching. Contents of files that look like keys or secrets are never shown.",
+    inputSchema: { type: "object", properties: { agent: AGENT }, required: ["agent"] },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "usage",
+    description: "Token usage and cost of the agents' work, as far as the session logs tell: for one agent (its current session, subagents included), one project (worktrees count to their project) or everything, in a period. "
+      + "Claude: input, output and cache tokens and the cost at API list prices, per model, project and session. Codex: tokens only, from running agents. Antigravity and opencode are not counted. "
+      + "Default period: the whole session for an agent, else the last 7 days. For subscription limits (percent of the 5 hour and weekly window) use get_usage.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        agent: S("Only this agent: id from list_agents or a unique project name"),
+        project: S("Only this project (name from list_projects)"),
+        since: S("From then on: a date (2026-12-01), a time (2026-12-01T14:00), or 24h, 7d, 2w, today, yesterday"),
+        until: S("Up to then, same formats; a date alone means the end of that day"),
+      },
+    },
     annotations: { readOnlyHint: true },
   },
   {
@@ -109,6 +161,18 @@ const READ_TOOLS = [
     annotations: { readOnlyHint: true },
   },
   {
+    name: "wait_for_agent",
+    description: "Wait until an agent has finished its turn or needs the user (a question or tool approval), then return its latest messages and the pending question, if any. Use it after send_message or start_agent with a first message instead of calling read_chat repeatedly. Returns after timeout_seconds at the latest with the current state; if the agent is still working then, tell the user and call it again if they want to keep waiting.",
+    inputSchema: { type: "object", properties: { agent: AGENT, timeout_seconds: { type: "integer", description: "Maximum wait in seconds, 10 to 300, default 180" }, limit: { type: "integer", description: "Number of messages to return, 1 to 30, default 5" } }, required: ["agent"] },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "get_usage",
+    description: "Show how much of the subscription limits the agents have used, per kind of agent: percent used of the 5-hour window and of the weekly limit, and when each resets. Antigravity and opencode do not report limits.",
+    inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true },
+  },
+  {
     name: "pending_questions",
     description: "List the open questions and tool approvals agents are waiting for, with the options and the hash needed by answer_question.",
     inputSchema: { type: "object", properties: {} },
@@ -119,8 +183,23 @@ const READ_TOOLS = [
 const WRITE_TOOLS = [
   {
     name: "send_message",
-    description: "Send a message or task to an agent, as if the user typed it. If the agent is busy it is queued. Before calling, tell the user which agent gets which text and wait for a clear yes.",
-    inputSchema: { type: "object", properties: { agent: AGENT, text: S("The message, as the user wants it sent") }, required: ["agent", "text"] },
+    description: "Send a message or task to an agent, as if the user typed it. "
+      + "mode queue (default): if the agent is busy, the message waits until it has finished its current turn; use it for normal follow-up tasks. "
+      + "mode force: interrupt the agent's current step right away (like pressing Esc) and send the message as its next input. Only for urgent corrections: the agent is doing something wrong or harmful, or an earlier instruction was wrong and must not be carried out. Messages already queued stay and follow after it. "
+      + "mode cancel: emergency stop. Interrupt the current step; text is optional and is sent after the stop. Queued messages are dropped (returned in the result) unless drop_queued is false, so the agent stays idle. "
+      + "Interrupting stops the step midway, its work may be incomplete. force and cancel fail with an error instead of queuing when the agent waits for an answer (use pending_questions) or cannot be interrupted. "
+      + "Before calling, tell the user which agent gets which text, and for force or cancel that the agent will be interrupted (and queued messages dropped), then wait for a clear yes. "
+      + "A request of the user to stop or interrupt this very agent counts as that yes; never interrupt an agent on your own judgement.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        agent: AGENT,
+        text: S("The message, as the user wants it sent. Required for queue and force, optional for cancel"),
+        mode: { type: "string", enum: ["queue", "force", "cancel"], description: "queue (default): wait until the agent is free. force: interrupt, then send. cancel: interrupt, optionally send text" },
+        drop_queued: { type: "boolean", description: "force and cancel only: drop the agent's queued, not yet delivered messages. Default false for force, true for cancel" },
+      },
+      required: ["agent"],
+    },
     annotations: { destructiveHint: true },
   },
   {
@@ -331,7 +410,111 @@ function hitOut(h: SearchHit) {
 
 const clip = (s: string, n = MAX_TEXT) => (s.length > n ? s.slice(0, n) + " …" : s);
 
-async function callTool(d: McpDeps, name: string, args: any): Promise<string> {
+// Antwort von agent_diff: Zahlen knapp, Dateien höchstens 60 je Liste
+const KIND_EN: Record<string, string> = { neu: "added", "geändert": "modified", "gelöscht": "deleted", umbenannt: "renamed", konflikt: "conflict", unverfolgt: "untracked" };
+function filesOut(fs: DiffFile[]) {
+  return fs.slice(0, 60).map(f => ({ path: f.path, status: f.status ? KIND_EN[f.status] || f.status : undefined, added: f.added, removed: f.removed, binary: f.binary || undefined, content_hidden: f.hidden || undefined }));
+}
+export function diffOut(a: McpAgent, r: AgentDiff): string {
+  if (!r.repo) return `${a.project} (${a.id}) does not work in a git repository.`;
+  const sum = (fs: DiffFile[]) => ({ files: fs.length, added: fs.reduce((s, f) => s + (f.added || 0), 0), removed: fs.reduce((s, f) => s + (f.removed || 0), 0) });
+  return JSON.stringify({
+    agent: a.id, project: a.project, folder: r.root, branch: r.branch ?? "(detached)", upstream: r.upstream ?? undefined,
+    ahead: r.upstream ? r.ahead : undefined, behind: r.upstream ? r.behind : undefined,
+    pull_request: r.pr ? { number: r.pr.number, title: r.pr.title, url: r.pr.url, state: r.pr.state, draft: r.pr.draft || undefined,
+      checks: r.pr.checks.length ? { ok: r.pr.checks.filter(c => c.state === "ok").length, failed: r.pr.checks.filter(c => c.state === "fail").map(c => c.name), running: r.pr.checks.filter(c => c.state === "run").length } : undefined } : undefined,
+    uncommitted: r.changes.length ? { ...sum(r.changes), list: filesOut(r.changes), more: r.changes.length > 60 ? r.changes.length - 60 : undefined } : "clean",
+    branch_vs_base: r.base ? { base: r.base, commits: r.commits, ...sum(r.branchFiles), list: filesOut(r.branchFiles), more: r.branchFiles.length > 60 ? r.branchFiles.length - 60 : undefined } : undefined,
+    patch_of: r.patchOf ?? undefined, patch: r.patch || undefined,
+    patch_truncated: r.truncated || undefined, patch_omitted_files: r.omitted.length ? r.omitted.slice(0, 30) : undefined,
+  });
+}
+
+// wait_for_agent: Abfrage alle 2 s; ohne SSE höchstens 90 s, weil Cloudflare eine Antwort nach 100 s ohne Daten abbricht
+export const WAIT_DEFAULT = 180, WAIT_MAX = 300, WAIT_MAX_JSON = 90;
+const WAIT_MIN = 10, POLL_MS = 2000;
+// Nach send_message ist der Agent oft noch kurz nicht "working": so lange gilt er als beschäftigt
+const SEND_GRACE_MS = 30_000;
+const lastSend = new Map<string, number>();
+function noteSend(id: string, at: number) {
+  for (const [k, t] of lastSend) if (at - t > SEND_GRACE_MS) lastSend.delete(k);
+  lastSend.set(id, at);
+}
+const pause = (ms: number, signal?: AbortSignal) => new Promise<void>(res => {
+  if (signal?.aborted) return res();
+  const t = setTimeout(done, ms);
+  function done() { clearTimeout(t); signal?.removeEventListener("abort", done); res(); }
+  signal?.addEventListener("abort", done);
+});
+
+// send_message mit force oder cancel: Ergebnis als JSON mit eindeutigem result und Hinweis für das aufrufende Modell
+async function urgentReply(d: McpDeps, a: McpAgent, mode: UrgentMode, text: string, dropQueued: boolean): Promise<string> {
+  if (a.waiting) throw new McpToolError(`${a.project} waits for the user (a question or tool approval) and is not working, so there is nothing to interrupt. Read it with pending_questions and answer or reject it first (answer_question after a clear yes, or in the app), then send the message.`);
+  const r = await d.urgent(a.id, { mode, text: text || undefined, dropQueued });
+  if (text && r.result !== "duplicate") noteSend(a.id, (d.now || Date.now)());
+  if (r.result !== "duplicate") d.log(mode, a, text ? clip(text, 300) : "(ohne Nachricht)");
+  const n = r.dropped.length;
+  const notes: string[] = [{
+    sent: `${a.project} was not working, so nothing was interrupted; the message was sent as its next input.`,
+    interrupted_and_sent: `The current step of ${a.project} was interrupted and the message was sent as its next input. The interrupted step may be incomplete.`,
+    cancelled: `The current step of ${a.project} was interrupted. The interrupted step may be incomplete.`,
+    nothing_to_cancel: `${a.project} was not working; nothing was interrupted.`,
+    duplicate: `The same message was sent to ${a.project} a moment ago; it was not sent again.`,
+  }[r.result]];
+  if (r.cleared) notes.push("The agent had put the interrupted message back into its input field; it was removed there so it does not mix with the next input.");
+  if (n) notes.push(`${n} queued message${n === 1 ? " was" : "s were"} dropped and will not be sent; tell the user (texts in dropped_messages).`);
+  if (r.queued) notes.push(mode === "cancel" && !text && r.interrupted
+    ? `${r.queued} queued message${r.queued === 1 ? "" : "s"} kept; the next one is delivered now, so the agent continues with it.`
+    : `${r.queued} queued message${r.queued === 1 ? "" : "s"} kept; they follow when the agent is free.`);
+  else if (r.result === "cancelled") notes.push("The agent is idle now.");
+  return JSON.stringify({
+    agent: a.id, project: a.project, kind: pubKind(a.kind), mode, result: r.result, interrupted: r.interrupted,
+    dropped_queued: n, dropped_messages: n ? r.dropped.map(x => ({ text: clip(x.text, 500), ...(x.at ? { scheduled_for: new Date(x.at).toISOString() } : {}) })) : undefined,
+    queued_remaining: r.queued, cleared_input: r.cleared ? clip(r.cleared, 500) : undefined,
+    note: notes.join(" "),
+  });
+}
+
+async function waitForAgent(d: McpDeps, a: McpAgent, args: any, ctx: McpCtx): Promise<string> {
+  const now = d.now || Date.now, sleep = d.sleep || pause;
+  const cap = ctx.maxWait ?? WAIT_MAX;
+  const timeout = Math.min(cap, Math.max(WAIT_MIN, Math.floor(Number(args.timeout_seconds) || WAIT_DEFAULT)));
+  const limit = Math.min(30, Math.max(1, Math.floor(Number(args.limit) || 5)));
+  const t0 = now(), end = t0 + timeout * 1000;
+  let cur: McpAgent | undefined = a, result: "finished" | "question" | "timeout" | "ended" = "timeout";
+  // Erst nach gesehener Arbeit zählt ein ruhiger Stand nur, wenn er zwei Abfragen hält (kein Flackern zwischen zwei Schritten)
+  let seenBusy = false, quiet = 0;
+  for (;;) {
+    cur = d.agents().find(x => x.id === a.id);
+    if (!cur) { result = "ended"; break; }
+    if (cur.waiting) { result = "question"; break; }
+    const working = cur.status === "working";
+    const busy = working || (cur.queued || 0) > 0 || (!seenBusy && now() - (lastSend.get(a.id) ?? -Infinity) < SEND_GRACE_MS);
+    if (working) seenBusy = true;
+    if (busy) quiet = 0;
+    else if (!seenBusy || ++quiet >= 2) { result = "finished"; break; }
+    if (ctx.signal?.aborted || now() >= end) break;
+    ctx.progress?.(Math.round((now() - t0) / 1000), timeout, `${a.project}: ${cur.status}`);
+    await sleep(Math.min(POLL_MS, end - now()), ctx.signal);
+  }
+  const msgs = result === "ended" ? [] : await d.chat(a.id, limit);
+  const q = result === "question" ? await d.dialog(a.id) : null;
+  const note = {
+    finished: "The agent has finished its turn. Tell the user what it answered.",
+    question: q ? "The agent waits for the user. Read the question and the options to the user; answer with answer_question only after a clear yes." : "The agent waits for the user, but the question could not be read. The user can answer it in the app.",
+    timeout: `The agent is still working after ${Math.round((now() - t0) / 1000)} s. Tell the user; call wait_for_agent again to keep waiting.`,
+    ended: "The agent is no longer running.",
+  }[result];
+  return JSON.stringify({
+    agent: a.id, project: a.project, kind: pubKind(a.kind), result, status: cur ? cur.status : "ended",
+    waited_seconds: Math.round((now() - t0) / 1000),
+    messages: msgs.map((m, i) => ({ role: m.role, text: clip(m.text, i === msgs.length - 1 ? 4000 : MAX_TEXT), at: m.at })),
+    question: q ? { question: clip(q.question), options: q.options, hash: q.hash, note: q.unsupported } : undefined,
+    note,
+  });
+}
+
+async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): Promise<string> {
   const mode = d.mode();
   if (!toolsFor(mode).some(t => t.name === name)) throw new McpToolError(mode === "off" ? "MCP access is switched off in the app settings" : `Tool ${name} is not available (app setting: ${mode})`);
   if (d.grant && !d.grant.scopes.includes(toolScope(name))) throw new McpToolError(`Tool ${name} needs the scope ${toolScope(name)}, the token does not have it`);
@@ -376,6 +559,47 @@ async function callTool(d: McpDeps, name: string, args: any): Promise<string> {
         next_offset: offset + limit < total ? offset + limit : undefined, notes: r.notes.length ? r.notes : undefined,
       });
     }
+    case "wait_for_agent":
+      return waitForAgent(d, findAgent(list, args.agent), args, ctx);
+    case "get_usage": {
+      const now = (d.now || Date.now)();
+      const iso = (t: number) => t ? new Date(t).toISOString() : undefined;
+      const w = (x: McpUsageWindow) => x ? { used_percent: x.pct, resets_at: iso(x.resetsAt), resets_in_minutes: x.resetsAt ? Math.max(0, Math.round((x.resetsAt - now) / 60_000)) : undefined } : undefined;
+      const all = d.usage();
+      if (!all.length) return "No agent kinds are set up.";
+      return JSON.stringify(all.map(({ kind, usage: u }) => {
+        const k = pubKind(kind);
+        if (kind !== "claude" && kind !== "codex") return { kind: k, note: `${k} does not report subscription limits` };
+        if (!u || (!u.five && !u.week)) return { kind: k, note: `No usage known yet for ${k}: it is reported once an agent of this kind has worked` + (kind === "claude" ? " and the app setting for the usage display (status line) is on" : "") };
+        return { kind: k, five_hour: w(u.five), weekly: w(u.week), updated_at: iso(u.at) };
+      }));
+    }
+    case "agent_summary": {
+      const a = findAgent(list, args.agent);
+      const s = await d.summary(a.id);
+      if (!s.lines.length) return `No messages yet for ${a.project}.`;
+      return JSON.stringify({ agent: a.id, project: a.project, status: a.status, summary: s.lines.join("\n"), pr_url: s.pr_url, branch: s.branch || undefined, source: s.source === "ai" ? "ai" : "excerpt" });
+    }
+    case "agent_diff": {
+      const a = findAgent(list, args.agent);
+      return diffOut(a, await d.diff(a.id));
+    }
+    case "usage": {
+      const agentKey = String(args.agent ?? "").trim(), projKey = String(args.project ?? "").trim();
+      if (agentKey && projKey) throw new McpToolError("Use either agent or project, not both");
+      const now = Date.now();
+      const scope: UsageScope = {};
+      if (agentKey) { const a = findAgent(list, agentKey); scope.agent = { id: a.id, project: a.project, kind: a.kind, session: a.session }; }
+      if (projKey) {
+        const p = d.projects().find(x => x.name.toLowerCase() === projKey.toLowerCase());
+        if (!p) throw new McpToolError(`Unknown project ${projKey}. Call list_projects.`);
+        scope.project = p.name;
+      }
+      scope.since = parseWhen(args.since, false, now) ?? (scope.agent ? undefined : now - 7 * 864e5);
+      scope.until = parseWhen(args.until, true, now);
+      if (scope.since !== undefined && scope.until !== undefined && scope.since > scope.until) throw new McpToolError("since is after until");
+      return JSON.stringify(await d.tokenUsage(scope));
+    }
     case "pending_questions": {
       const open = (await Promise.all(list.filter(a => a.waiting).map(async a => ({ a, q: await d.dialog(a.id) })))).filter(x => x.q);
       if (!open.length) return "No agent is waiting for an answer.";
@@ -384,9 +608,15 @@ async function callTool(d: McpDeps, name: string, args: any): Promise<string> {
     case "send_message": {
       const a = findAgent(list, args.agent);
       const text = String(args.text ?? "").trim();
-      if (!text) throw new McpToolError("text is missing");
+      const mode = args.mode === undefined || args.mode === null || args.mode === "" ? "queue" : String(args.mode);
+      if (mode !== "queue" && mode !== "force" && mode !== "cancel") throw new McpToolError(`Unknown mode ${mode}. Use queue, force or cancel.`);
+      if (!text && mode !== "cancel") throw new McpToolError("text is missing");
       if (text.length > 8000) throw new McpToolError("text is too long (max 8000 characters)");
+      if (args.drop_queued !== undefined && typeof args.drop_queued !== "boolean") throw new McpToolError("drop_queued must be true or false");
+      if (mode !== "queue") return urgentReply(d, a, mode, text, args.drop_queued ?? mode === "cancel");
+      if (args.drop_queued) throw new McpToolError("drop_queued needs mode force or cancel");
       const r = await d.send(a.id, text);
+      noteSend(a.id, (d.now || Date.now)());
       d.log("send", a, clip(text, 300));
       return r === "queued" ? `${a.project} is busy, the message is queued and will be sent when it is free.` : `Sent to ${a.project}.`;
     }
@@ -424,6 +654,7 @@ async function callTool(d: McpDeps, name: string, args: any): Promise<string> {
       let r: McpStarted;
       try { r = await d.start({ project: p.name, kind, prompt: prompt || undefined, ...opts }); }
       catch (e: any) { throw new McpToolError("start_agent failed. " + (e?.status && e?.message ? String(e.message) : "Internal error")); }
+      if (prompt) noteSend(r.id, (d.now || Date.now)());
       d.log("start", { id: r.id, project: p.name, kind, status: "working", title: opts.title || "", waiting: false }, pubKind(kind) + (r.model ? " " + r.model : "") + (prompt ? ": " + clip(prompt, 300) : ""));
       // Name oder erste Nachricht gescheitert: der Agent läuft trotzdem, also ID mit Hinweis statt Fehler
       const warn = r.warnings || [];
@@ -457,7 +688,7 @@ async function callTool(d: McpDeps, name: string, args: any): Promise<string> {
 const PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 // Eine JSON-RPC-Nachricht; null bei Benachrichtigungen
-export async function handleMcp(d: McpDeps, msg: any, appName = "herdr"): Promise<any | null> {
+export async function handleMcp(d: McpDeps, msg: any, appName = "herdr", ctx: McpCtx = {}): Promise<any | null> {
   const { id, method, params } = msg || {};
   if (id === undefined || id === null) return null;
   const ok = (result: any) => ({ jsonrpc: "2.0", id, result });
@@ -468,7 +699,7 @@ export async function handleMcp(d: McpDeps, msg: any, appName = "herdr"): Promis
         protocolVersion: v,
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: "herdr-pocket", title: appName, version: "1" },
-        instructions: `Remote control for ${appName}, the user's coding agents. Read freely; search finds projects, chats (also ended ones) and file contents without starting an agent. Before start_agent, create_project, send_message or answer_question, always say what you will do and wait for the user's clear yes.`,
+        instructions: `Remote control for ${appName}, the user's coding agents. Read freely; search finds projects, chats (also ended ones) and file contents without starting an agent; agent_summary tells briefly what an agent did, agent_diff what it changed. Before start_agent, create_project, send_message or answer_question, always say what you will do and wait for the user's clear yes.`,
       });
     }
     case "ping":
@@ -477,7 +708,7 @@ export async function handleMcp(d: McpDeps, msg: any, appName = "herdr"): Promis
       return ok({ tools: toolsAllowed(d) });
     case "tools/call":
       try {
-        return ok({ content: [{ type: "text", text: await callTool(d, String(params?.name || ""), params?.arguments || {}) }] });
+        return ok({ content: [{ type: "text", text: await callTool(d, String(params?.name || ""), params?.arguments || {}, ctx) }] });
       } catch (e: any) {
         // Fehler der Werkzeuge gehen als Ergebnis zurück, damit das Modell sie dem Nutzer erklären kann
         const text = e instanceof McpToolError ? e.message : e?.status && e?.message ? String(e.message) : "Internal error";
@@ -489,7 +720,34 @@ export async function handleMcp(d: McpDeps, msg: any, appName = "herdr"): Promis
   }
 }
 
-// HTTP-Teil: POST mit einer Nachricht oder einem Stapel; GET (SSE) gibt es nicht
+// wait_for_agent als SSE-Antwort: alle 10 s ein Lebenszeichen (Fortschritt, wenn der Client ein progressToken schickt, sonst
+// ein SSE-Kommentar), damit Cloudflare und der Client die lange Anfrage nicht als tot abbrechen. Geht der Client, endet das Warten.
+const KEEPALIVE_S = 10;
+function sseWait(d: McpDeps, msg: any, req: Request, appName?: string): Response {
+  const ac = new AbortController();
+  req.signal?.addEventListener("abort", () => ac.abort());
+  const token = msg.params?._meta?.progressToken;
+  const enc = new TextEncoder();
+  return new Response(new ReadableStream({
+    async start(c) {
+      const put = (s: string) => { try { c.enqueue(enc.encode(s)); } catch { ac.abort(); } };
+      put(": waiting\n\n");
+      let last = 0;
+      const progress = (elapsed: number, total: number, message: string) => {
+        if (elapsed - last < KEEPALIVE_S) return;
+        last = elapsed;
+        if (token === undefined || token === null) put(": waiting\n\n");
+        else put("event: message\ndata: " + JSON.stringify({ jsonrpc: "2.0", method: "notifications/progress", params: { progressToken: token, progress: elapsed, total, message } }) + "\n\n");
+      };
+      const r = await handleMcp(d, msg, appName, { signal: ac.signal, progress });
+      if (!ac.signal.aborted) { put("event: message\ndata: " + JSON.stringify(r) + "\n\n"); try { c.close(); } catch {} }
+    },
+    cancel() { ac.abort(); },
+  }), { headers: { "content-type": "text/event-stream", "cache-control": "no-store", "x-accel-buffering": "no" } });
+}
+
+// HTTP-Teil: POST mit einer Nachricht oder einem Stapel; GET (SSE) gibt es nicht. Nur wait_for_agent antwortet als SSE, wenn der
+// Client das annimmt; sonst ist alles JSON und wait_for_agent wartet höchstens WAIT_MAX_JSON Sekunden.
 export async function mcpHttp(d: McpDeps, req: Request, appName?: string): Promise<Response> {
   if (req.method === "DELETE") return new Response(null, { status: 204 });
   if (req.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST, DELETE" } });
@@ -498,6 +756,8 @@ export async function mcpHttp(d: McpDeps, req: Request, appName?: string): Promi
   let body: any;
   try { body = JSON.parse(raw); } catch { return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, { status: 400 }); }
   const batch = Array.isArray(body);
+  const isWait = (m: any) => m?.method === "tools/call" && m?.params?.name === "wait_for_agent";
+  if (!batch && isWait(body) && body.id !== undefined && body.id !== null && /text\/event-stream/i.test(req.headers.get("accept") || "")) return sseWait(d, body, req, appName);
   const msgs = (batch ? body : [body]).slice(0, 20);
   // Token ohne den Scope eines aufgerufenen Werkzeugs: 403 mit insufficient_scope (MCP-Spec, Step-up), nichts wird ausgeführt
   const need = missingScope(d, msgs);
@@ -507,7 +767,7 @@ export async function mcpHttp(d: McpDeps, req: Request, appName?: string): Promi
       { status: 403, headers: { "www-authenticate": d.grant.challenge(scopes), "cache-control": "no-store" } });
   }
   const out: any[] = [];
-  for (const m of msgs) { const r = await handleMcp(d, m, appName); if (r) out.push(r); }
+  for (const m of msgs) { const r = await handleMcp(d, m, appName, isWait(m) ? { signal: req.signal, maxWait: WAIT_MAX_JSON } : {}); if (r) out.push(r); }
   if (!out.length) return new Response(null, { status: 202 });
   return Response.json(batch ? out : out[0], { headers: { "cache-control": "no-store" } });
 }

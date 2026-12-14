@@ -1,0 +1,14 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Obst
+
+  Welche Obstsorten magst du?
+    1. [ ] Apfel
+           Apfel
+    2. [✔] Birne
+           Birne
+    3. [ ] Kirsche
+           Kirsche
+    4. [ ] Type something else
+  ❯    Submit
+
+  ↑/↓ to navigate · enter to confirm · esc to cancel

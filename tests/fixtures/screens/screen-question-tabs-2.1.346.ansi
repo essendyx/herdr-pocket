@@ -1,0 +1,14 @@
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [0m[1mAsk[0m [0m[1m[7m Server-URL [0m  Bereich   Domain   Submit
+
+  [0m[2m│[0m Unter welcher URL läuft der Anmeldeserver? Dokumentiert ist noch keiner.
+  [0m[38;2;177;185;249m❯[0m [0m[38;2;153;153;153m1.[0m [0m[38;2;177;185;249mPlatzhalter[0m
+       [0m[38;2;153;153;153mDoku mit <SERVER_URL>, du setzt den Wert später ein[0m
+    [0m[38;2;153;153;153m2.[0m auth.example.org
+       [0m[38;2;153;153;153mhttps://auth.example.org[0m
+    [0m[38;2;153;153;153m3.[0m sso.example.org
+       [0m[38;2;153;153;153mhttps://sso.example.org[0m
+    [0m[38;2;153;153;153m4. Type something else[0m
+
+  [0m[38;2;153;153;153m↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel[0m
+[0m[38;2;136;136;136m──────────────────────────────────────────────────────────────────────────────────── Anmeldung einrichten ─[0m

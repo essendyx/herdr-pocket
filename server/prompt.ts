@@ -24,10 +24,15 @@ const DASHED = /^\s*╌{10,}\s*$/;
 // Claude Code bis 2.1.340: "Esc to cancel · Tab to amend", ab 2.1.341 klein und am Ende: "tab to amend · … · esc to cancel".
 // Nicht Codex' "Press enter to confirm or esc to cancel", das liest parseCodexDialog.
 const FOOTER = /Esc to cancel|(?:^|·)\s*esc to cancel\b/;
-const QFOOTER = /Enter to select/i;
+// Ab 2.1.346 klein, bei Mehrfachauswahl "space to toggle", in der Freitext-Zeile "enter to submit"; Freigaben haben kein "to navigate"
+const QFOOTER = /Enter to select|↑\/↓ to navigate|space to toggle/i;
 const REVIEW = /^\s*Review your answers\s*$/;
 const TABS = /^\s*←.*Submit.*→\s*$/;
-const FREE = /^Type something\.?$/i;
+// Kopfzeile der Fragen ab Claude Code 2.1.346: "Ask · Titel" bei einer Frage, sonst Reiter "Ask  Farbe ✔   Tier   Submit"
+// (beantwortete mit ✔, der aktuelle nur invers hinterlegt). Der Fragetext steht manchmal hinter einem Randstrich "│".
+const ASK_ONE = /^\s*Ask · (.+?)\s*$/;
+export const ASK_TABS = /^\s*Ask\s{2,}\S.*\s{2,}▸?Submit\s*$/;
+const FREE = /^Type something(?: else)?\.?$/i;
 const BOX = /^\[([ ✔✓x×])\]\s+/;
 const SUBMIT_ROW = /^\s*(❯\s*)?(Submit|Next)\s*$/;
 // Countdown bei unbeaufsichtigten Sitzungen, ändert sich jede Sekunde und darf den Dialog deshalb nicht verändern
@@ -54,12 +59,28 @@ function parseTrust(lines: string[]): Dialog | null {
   return { hash, kind: "trust", title: "", question: "Diesem Ordner vertrauen?", detail, options, descs: ["", ""], freeText: null, cursor };
 }
 
+// Ab 2.1.346: Reiter "Ask  Farbe ✔   Tier   Submit", der aktuelle ist invers (SGR 7)
+function markAskTab(text: string, ansi: string): string {
+  const row = ansi.split("\n").find(l => ASK_TABS.test(l.replace(ESC_SEQ, "").replace(/\r$/, "")));
+  if (!row) return text;
+  const seg = row.match(/\x1b\[(?:[0-9;]*;)?7(?:;[0-9;]*)?m(?:\x1b\[[0-9;]*m)*([^\x1b]*)/)?.[1].trim();
+  if (!seg) return text;
+  return text.split("\n").map(l => {
+    if (!ASK_TABS.test(l) || l.includes("▸")) return l;
+    const parts = l.split(/(\s{2,})/);
+    const k = parts.findIndex((x, i) => i > 0 && x.trim() === seg);
+    if (k < 0) return l;
+    parts[k] = "▸" + parts[k];
+    return parts.join("");
+  }).join("\n");
+}
+
 // Reiterzeile bei Teilfragen: welcher Reiter dran ist, zeigt das Terminal nur mit Hintergrundfarbe.
 // Aus der ANSI-Fassung den hinterlegten Reiter suchen und im reinen Text mit "▸" davor markieren.
 const ESC_SEQ = /\x1b\[[0-9;?]*[A-Za-z]/g;
 export function markCurrentTab(text: string, ansi: string): string {
   const row = ansi.split("\n").find(l => TABS.test(l.replace(ESC_SEQ, "").replace(/\r$/, "")));
-  if (!row) return text;
+  if (!row) return markAskTab(text, ansi);
   const seg = [...row.matchAll(/\x1b\[[0-9;]*\b48;[0-9;]*m([^\x1b]*)/g)].map(m => m[1].trim()).find(t => /^[☐☒✔✓■□]\s*\S/.test(t));
   if (!seg) return text;
   return text.split("\n").map(l => (TABS.test(l) && l.includes(seg) ? l.replace(seg, "▸" + seg) : l)).join("\n");
@@ -109,7 +130,12 @@ export function parseDialog(screen: string): Dialog | null {
   }
   // Ohne Fußzeile (hochgescrollt): Frage, wenn es Kästchen oder "Type something" gibt
   const looksQuestion = behind && footerAt === lines.length && lines.slice(first).some(l => { const m = l.match(OPTION); return !!m && (BOX.test(m[2]) || FREE.test(m[2])); });
-  const kind: Dialog["kind"] = review || looksQuestion || QFOOTER.test(lines[footerAt] || "") ? "question" : "permission";
+  // Kopfzeile ab 2.1.346 ("Ask · …" oder Reiter "Ask  …  Submit") macht es zur Frage, auch ohne passende Fußzeile
+  let top1 = first - 1;
+  while (top1 >= 0 && !RULE.test(lines[top1])) top1--;
+  const askHead = lines.slice(top1 + 1, first).find(l => l.trim()) || "";
+  const asked = ASK_ONE.test(askHead) || ASK_TABS.test(askHead);
+  const kind: Dialog["kind"] = review || looksQuestion || asked || QFOOTER.test(lines[footerAt] || "") ? "question" : "permission";
   const options: string[] = [];
   const descs: string[] = [];
   let submitAt = 0, cursor = 0, onSubmit = false;
@@ -140,9 +166,8 @@ export function parseDialog(screen: string): Dialog | null {
   if (multi) boxed.forEach((b, k) => { if (b) options[k] = options[k].slice(b[0].length); });
 
   // Block über den Optionen bis zur letzten durchgezogenen Linie
-  let top = first - 1;
-  while (top >= 0 && !RULE.test(lines[top])) top--;
-  const block = lines.slice(top + 1, first).map(l => l.trim()).filter(Boolean);
+  const top = top1;
+  const block = lines.slice(top + 1, first).map(l => l.trim().replace(/^│\s*/, "")).filter(Boolean);
   let question = block.length ? block[block.length - 1] : "";
   // Fragen haben oben einen Reiter wie "☐ Test"
   let title = block[0] && block[0] !== question ? block[0].replace(/^▸?[☐☒✔✓■□]\s*/, "") : "";
@@ -163,6 +188,22 @@ export function parseDialog(screen: string): Dialog | null {
     // Der aktuelle Reiter ist nur farbig hinterlegt (markCurrentTab setzt "▸"). Ohne Markierung: der erste offene.
     // Bei Mehrfachauswahl heißt ☒ nur "schon etwas angehakt", deshalb ist die Markierung dort wichtig.
     const marked = found.findIndex(t => t.cur);
+    const open = tabs.findIndex(t => !t.done);
+    step = marked >= 0 ? marked : open >= 0 ? open : tabs.length - 1;
+    title = tabs[step]?.label || "";
+  }
+  if (kind === "question" && block[0] && ASK_ONE.test(block[0])) title = block[0].match(ASK_ONE)![1];
+  if (kind === "question" && block[0] && ASK_TABS.test(block[0])) {
+    const found = block[0].trim().split(/\s{2,}/).slice(1).map(x => ({ label: x.replace(/^▸/, "").replace(/\s*✔$/, ""), done: /✔$/.test(x), cur: x.startsWith("▸") }));
+    const submit = found.find(t => t.label === "Submit");
+    const qs = found.filter(t => t !== submit);
+    // Prüfseite: Reiter "Submit" ist dran bzw. "Submit answers" / "Cancel", darüber die Antworten ("Farbe:  Blau")
+    if (submit?.cur || options.join("|") === "Submit answers|Cancel") {
+      const hash = createHash("sha256").update(["review", block.join("\n"), options.join("|")].join("\n")).digest("hex").slice(0, 16);
+      return { hash, kind, title: "", question: "Antworten prüfen und absenden", detail: block.slice(1).join("\n"), options, descs, freeText: null };
+    }
+    tabs = qs.map(({ label, done }) => ({ label, done }));
+    const marked = qs.findIndex(t => t.cur);
     const open = tabs.findIndex(t => !t.done);
     step = marked >= 0 ? marked : open >= 0 ? open : tabs.length - 1;
     title = tabs[step]?.label || "";
