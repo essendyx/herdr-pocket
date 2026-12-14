@@ -15,7 +15,7 @@
     get handoffCmd() { return handoffCmd; }, set handoffCmd(v) { handoffCmd = v; }, handoffSheet,
     get laterFired() { return laterFired; }, set laterFired(v) { laterFired = v; }, laterPick, markVoice, newChat, newChatNow, noteDialogs,
     optimizeMsg, get rec() { return rec; }, set rec(v) { rec = v; }, renameAgent, restartAgent, oldAcctHTML, oldAcctAsk, send, sendKey, setCfg, sleepAgent,
-    startNew, stopAgent, unqueue, get voice() { return voice; }, set voice(v) { voice = v; },
+    startNew, stopAgent, unqueue, autonomAsk, setAutonom, get voice() { return voice; }, set voice(v) { voice = v; },
     get voiceBusy() { return voiceBusy; }, set voiceBusy(v) { voiceBusy = v; }, whenShort });
   // Aktionen
   const enc = encodeURIComponent;
@@ -358,6 +358,10 @@
     if (withId && !mate) { toast("Der gewählte Agent läuft nicht mehr"); return; }
     const wtOn = !np && !mate && $("#np").value !== "__new__" && !$("#wtBox").hidden && !!document.querySelector('[data-wt][aria-checked="true"]');
     const wt = wtOn ? $("#wtBranch").value.trim() : "";
+    // Autonom: braucht Auftrag und eigenen Branch (ohne Worktree vergibt der Server auto/<name>), Claude im Modus Auto
+    const autoOn = kind !== "shell" && !np && !!$("#autoBox") && !$("#autoBox").hidden && !!document.querySelector('[data-autonom-new][aria-checked="true"]');
+    if (autoOn && !$("#nt").value.trim()) { toast("Autonom braucht eine erste Nachricht"); return; }
+    if (autoOn && mate) { toast("Autonom braucht einen eigenen Branch, nicht den Ordner eines anderen Agents"); return; }
     if (wtOn && !wt) { toast("Name für den Branch fehlt"); return; }
     if (wt && (wt.length > 100 || wt.startsWith("-") || !/^[A-Za-z0-9._\/-]+$/.test(wt))) { toast("Branch-Name ungültig"); return; }
     // Zusammen mit einem Agent: in dessen Ordner (Hauptordner oder sein Worktree), der Server kennt ihn als Ordner unter root
@@ -365,6 +369,7 @@
     // Modell und Effort gehören zum gewählten Agent: bei Claude die Claude-Wahl samt Modus, sonst die der Engine
     if (wt) body.worktree = wt;
     if (kind !== "claude" && kind !== "shell") { const mo = (draft.eng[kind] || {}).mode, p = pickOf(kind, draft.eng[kind]); draft.eng[kind] = Object.assign(p, mo ? { mode: mo } : {}); Object.assign(body, { mode: kind === "opencode" ? mo : undefined, model: p.model, effort: p.effort }); }
+    if (autoOn) { body.autonomous = true; if (kind === "claude") body.mode = "auto"; }
     store.set("newDraft", draft);
     // Aus dem Backlog geöffnet (backlog.js): Eintrag nach dem Start mit dem Agent verknüpfen
     const fromBacklog = kind === "shell" ? "" : ($("#sheetHost .sheet") || { dataset: {} }).dataset.backlog || "";
@@ -378,6 +383,21 @@
       if (kind === "shell") setTimeout(() => openShell(r.pane), 1500);
       else openWhenListed(r.pane);
       if (fromBacklog && r.pane && window.HerdrBacklog) window.HerdrBacklog.started(fromBacklog, r.pane);
+    } catch (e) { toast(e.message); }
+  }
+  // Autonomer Modus eines laufenden Agents (Knopf im Kopf): nach Rückfrage an oder aus, der Server schickt dem Agent die Anweisung
+  function autonomAsk(a) {
+    const on = !a.autonomous;
+    confirmSheet(on ? "Autonom einschalten?" : "Autonom ausschalten?", on
+      ? "Der Agent bekommt die Anweisung, ohne Rückfragen bis zum gemergten PR zu arbeiten (Auto-Merge, CI-Fehler und Konflikte selbst beheben, prüfen, ob es live ist) und sich dann selbst zu beenden. Arbeitet er gerade, folgt die Nachricht danach." + (isClaude(a) && a.mode !== "auto" ? " Tipp: Modus auf Auto stellen, sonst wartet er auf Freigaben." : "")
+      : "Der Agent bekommt die Anweisung, wieder normal zu arbeiten, nachzufragen und sich nicht selbst zu beenden. Die App beendet ihn nach dem Merge nicht mehr.",
+      [{ l: on ? "Einschalten" : "Ausschalten", kind: "primary", act: () => setAutonom(a.id, on) }, { l: "Abbrechen" }]);
+  }
+  async function setAutonom(id, on) {
+    try {
+      const r = await API.post("/api/agents/" + enc(id) + "/autonomous", { on });
+      toast(on ? (r.delivered === "queued" ? "Autonom an, Anweisung folgt nach dem laufenden Schritt" : "Autonom an") : (r.delivered === "queued" ? "Autonom aus, Anweisung folgt nach dem laufenden Schritt" : "Autonom aus"));
+      setTimeout(refreshState, 300);
     } catch (e) { toast(e.message); }
   }
   // Neuer Agent: erst öffnen, wenn er im Stand auftaucht. Das dauert je nach Agent einige Sekunden, ein fester

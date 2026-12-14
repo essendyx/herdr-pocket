@@ -478,6 +478,7 @@
         $("#draftCfg").hidden = k !== "claude"; $("#engCfg").hidden = k === "claude" || k === "shell"; $("#firstMsg").hidden = k === "shell"; $("#nameBox").hidden = k !== "claude" && k !== "codex";
         if (!$("#engCfg").hidden) $("#engCfg").innerHTML = pickFields("new", k, draft.eng[k]);
         $("#kindHint").textContent = kindHint(k);
+        H.autoSync();
       }
       return;
     }
@@ -489,6 +490,8 @@
       if (on) $("#wtBranch").focus();
       return;
     }
+    if (t.hasAttribute("data-autonom-new")) { t.setAttribute("aria-checked", String(t.getAttribute("aria-checked") !== "true")); return; }
+    if (t.hasAttribute("data-autonom")) { const a = byId(state.agent); if (a) H.autonomAsk(a); return; }
     if (t.hasAttribute("data-start")) { startNew(); return; }
     if (t.hasAttribute("data-close-btn") || (t.hasAttribute("data-close") && e.target === t)) { closeSheet(); return; }
   });

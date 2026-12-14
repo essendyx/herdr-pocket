@@ -134,6 +134,8 @@
     : '<span class="cfgmini kind-' + esc(a.kind) + '">' + esc(KIND_NAME[a.kind] || a.kind) + '</span>';
   // Über die Fernsteuerung (MCP, start_agent) gestartet: kleine Marke in der Zeile, auch schlafend und beendet
   const originHTML = a => a.origin === "mcp" ? '<span class="originmark" title="Über die Fernsteuerung (MCP) gestartet">MCP</span>' : "";
+  // Autonom (bis zum gemergten PR, beendet sich selbst): eigene Marke in der Zeile laufender Agents
+  const autoHTML = a => a.autonomous ? '<span class="originmark automark" title="Autonom: arbeitet ohne Rückfragen bis zum gemergten PR und beendet sich dann selbst">Autonom</span>' : "";
   // Laufen Agents verschiedener Art, trägt jede Zeile ohne Claude ihre Art (gesetzt in renderList)
   let mixedKinds = false;
   // Schlafender Agent: ausgegraut mit hohlem Punkt, Tippen weckt ihn auf und öffnet den Chat
@@ -190,7 +192,7 @@
       (usesBrowser(a) && H.S.browser ? '<button type="button" class="bmark" data-open-browser title="Browser live ansehen" aria-label="Browser live ansehen">' + GLOBE_SVG + '</button>' : "") +
       (a.prNew > 0 ? '<span class="bmark prcmark" data-noi18n title="' + esc(PL(a.prNew, "{n} neuer PR-Kommentar", "{n} neue PR-Kommentare")) + '">PR ' + Number(a.prNew) + '</span>' : "") +
       previewsOf(a).slice(0, 1).map(p => '<button type="button" class="bmark pmark" data-preview="' + Number(p.port) + '" title="Dev-Server ansehen">:' + Number(p.port) + '</button>').join("") +
-      originHTML(a) + '<span class="ago" id="' + cid + 's">' + esc(ago(st === "working" ? a.since : a.lastActive || a.since, st)) + '</span>' +
+      autoHTML(a) + originHTML(a) + '<span class="ago" id="' + cid + 's">' + esc(ago(st === "working" ? a.since : a.lastActive || a.since, st)) + '</span>' +
       // Neue Anfrage (Verlauf leeren): beim Überfahren anstelle der Zeit, im selben Platz. Nur wenn der Agent nichts tut.
       (H.canNewChat(a) ? '<button type="button" class="rownew hov' + (H.armed === "newchat:" + a.id ? " armed" : "") + '" data-newchat="' + esc(a.id) + '" title="Verlauf leeren und neue Anfrage stellen">Neu</button>' : "") + '</span>' +
       (cur ? '<span class="meta">' + (a.branch ? '<code data-noi18n>' + esc(a.branch) + '</code> · ' : "") + cfgHTML(a) + '</span>' : "") +

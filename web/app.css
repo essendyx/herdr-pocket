@@ -868,6 +868,8 @@ input, textarea, select { font-size: 16px !important; }
 .section-h .endedtoggle svg { width: 14px; height: 14px; transition: transform 0.15s; }
 .section-h .endedtoggle[aria-expanded="true"] svg { transform: rotate(180deg); }
 /* Über die Fernsteuerung (MCP) gestartet */
+.originmark.automark { color: var(--done); }
+.cfg.autonom-on { background: var(--done-soft); border-color: color-mix(in srgb, var(--done) 50%, var(--line)); }
 .originmark { display: inline-block; flex: none; padding: 0 4px; border: 1px solid currentColor; border-radius: 4px; font-size: 10px; font-weight: 700; line-height: 1.45; letter-spacing: 0.04em; color: var(--accent); white-space: nowrap; }
 .card .forget:hover { color: var(--blocked); border-color: var(--blocked); }
 

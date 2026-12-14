@@ -26,7 +26,7 @@ export type McpMode = "off" | "read" | "full";
 export const MCP_MODES: McpMode[] = ["off", "read", "full"];
 
 // origin "mcp": über die Fernsteuerung gestartet (start_agent), siehe server/history.ts
-export type McpAgent = { id: string; project: string; kind: string; status: string; title: string; waiting: boolean; session?: string; queued?: number; origin?: string };
+export type McpAgent = { id: string; project: string; kind: string; status: string; title: string; waiting: boolean; session?: string; queued?: number; origin?: string; autonomous?: boolean };
 export type McpMessage = { role: "user" | "assistant"; text: string; at?: string };
 export type McpDialog = { question: string; options: { n: number; label: string; desc?: string }[]; hash: string; unsupported?: string };
 // main: Ordner ist ein Worktree (oder Sammelordner voller Worktrees) dieses Hauptprojekts; archived: im Archiv der App
@@ -109,6 +109,9 @@ export type McpDeps = {
   autonomous(id: string): void;
   // Geplante Aufträge der App (mcpjobs.ts, jobs.ts): auflisten, anlegen, ändern, pausieren, löschen, sofort ausführen
   jobs?: McpJobs;
+  // Autonomen Modus eines laufenden Agents ein- oder ausschalten (set_autonomous, wie der Schalter in der App): Register
+  // ändern und dem Agent den Zusatz bzw. die Rücknahme schicken (in die Warteschlange, wenn er arbeitet oder wartet)
+  setAutonomous(id: string, on: boolean): Promise<"sent" | "queued" | "unchanged">;
 };
 
 // Für lange Werkzeuge (wait_for_agent): Abbruch, wenn der Client geht, Fortschritt für Lebenszeichen, Obergrenze der Wartezeit
@@ -388,6 +391,20 @@ const WRITE_TOOLS = [
       + "also if notifications for finished agents are off in the app. One notification, then the watch ends; it ends too when the agent is closed, at the latest after a day. "
       + "Use it when the user wants to be told when an agent is done, instead of waiting. start_agent and send_message do the same with notify true.",
     inputSchema: { type: "object", properties: { agent: AGENT }, required: ["agent"] },
+    annotations: { destructiveHint: false },
+  },
+  {
+    name: "set_autonomous",
+    description: "Switch autonomous mode of a running agent on or off, like the switch \"Autonomous\" in the app. "
+      + "on true: the agent is told to carry its current task through without asking: pull request with auto-merge, wait for the CI, fix failures and conflicts itself until it is merged and live, then end itself; the app also ends it once its pull request is merged. Only in a git repository. "
+      + "on false: the agent is told to work normally again, ask the user and not end itself; the app no longer ends it. "
+      + "The instruction is sent like send_message in mode queue (waits while the agent works or waits for an answer). list_agents shows autonomous: true. "
+      + "Before calling, tell the user which agent and whether autonomous mode goes on or off, then wait for a clear yes.",
+    inputSchema: {
+      type: "object",
+      properties: { agent: AGENT, on: { type: "boolean", description: "true switches autonomous mode on, false off" } },
+      required: ["agent", "on"],
+    },
     annotations: { destructiveHint: false },
   },
   {
@@ -843,7 +860,7 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
   switch (name) {
     case "list_agents":
       if (!list.length) return "No agents are running.";
-      return JSON.stringify(list.map(a => ({ id: a.id, project: a.project, kind: pubKind(a.kind), status: a.status, title: a.title || undefined, waiting_for_user: a.waiting || undefined, started_via: a.origin || undefined })));
+      return JSON.stringify(list.map(a => ({ id: a.id, project: a.project, kind: pubKind(a.kind), status: a.status, title: a.title || undefined, waiting_for_user: a.waiting || undefined, started_via: a.origin || undefined, autonomous: a.autonomous || undefined })));
     case "read_chat": {
       const a = findAgent(list, args.agent);
       const limit = Math.min(30, Math.max(1, Math.floor(Number(args.limit) || 8)));
@@ -1179,6 +1196,25 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
         uncommitted_files: g.changes.length || undefined,
         note: (r === "queued" ? "The agent is busy; the instruction is queued and goes out when it is free. " : "Sent. ")
           + "Use wait_for_agent to hear back, pr_status to see the pull request afterwards.",
+      });
+    }
+    case "set_autonomous": {
+      const a = findAgent(list, args.agent);
+      if (typeof args.on !== "boolean") throw new McpToolError("on must be true or false");
+      const on = args.on;
+      if (on && !a.autonomous) {
+        const g = await d.diff(a.id);
+        if (!g.repo) throw new McpToolError(`${a.project} (${a.id}) does not work in a git repository; autonomous mode works with pull requests.`);
+      }
+      let r: "sent" | "queued" | "unchanged";
+      try { r = await d.setAutonomous(a.id, on); }
+      catch (e: any) { throw new McpToolError("set_autonomous failed. " + (e?.status && e?.message ? String(e.message) : "Internal error")); }
+      if (r !== "unchanged") { noteSend(a.id, (d.now || Date.now)()); d.log("send", a, on ? "Autonom an" : "Autonom aus"); }
+      return JSON.stringify({
+        agent: a.id, project: a.project, autonomous: on, delivered: r,
+        note: r === "unchanged" ? `Autonomous mode was already ${on ? "on" : "off"}; nothing was sent.`
+          : (r === "queued" ? "The agent is busy or waits for an answer; the instruction is queued and goes out when it is free. " : "Sent. ")
+            + (on ? "It now works up to a merged pull request and then ends itself; pr_status and agent_summary show progress." : "It works normally again and asks when needed."),
       });
     }
     case "watch_agent": {
