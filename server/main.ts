@@ -97,6 +97,7 @@ import { listRepos } from "./overview.ts";
 import { autonomousSuffix } from "./mcpprompts.ts";
 import { cleanAfter, dueAfter, prStateOf, prTag, type AfterItem, type PrRef, type PrState } from "./mcpafter.ts";
 import { cleanWatches, addWatch, watchOf, watchFires, afterFire, pruneWatches, fazit, type Watch } from "./mcpwatch.ts";
+import { cleanStarts, syncStarts, startOf } from "./mcpday.ts";
 import { inboxOrigin, instVersion, schluessel } from "./inbox.ts";
 import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
 import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, proxyPreview, previewBlocked, upstreamOf, type Preview } from "./preview.ts";
@@ -1151,6 +1152,16 @@ const endMarks = new Map<string, { archive: boolean; at: number }>();
 let liveJson = JSON.stringify(liveAgents), liveKeySaved = liveKey(liveAgents), liveWritten = 0;
 function saveOrigins(next: typeof origins) { if (next !== origins) { origins = next; writeJson("origins.json", origins); } }
 function saveEnded(next: Ended[]) { if (next !== ended) { ended = next; endedRev++; writeJson("history.json", ended); scheduleState(); } }
+// Startzeiten der Agents für die Tagesübersicht (mcpday.ts): erstes Auftauchen je Fenster und Sitzung, in agent-starts.json.
+// Ohne Datei sind die beim ersten Stand schon laufenden Agents nicht neu (Startzeit unbekannt).
+let starts = cleanStarts(readJson("agent-starts.json", {}));
+let startsFirst = !existsSync(join(STATE_DIR, "agent-starts.json"));
+poller.addEventListener("snapshot", () => {
+  if (!poller.snapshot.ok) return;
+  const next = syncStarts(starts, poller.snapshot.agents, Date.now(), startsFirst);
+  startsFirst = false;
+  if (next !== starts) { starts = next; writeJson("agent-starts.json", starts); }
+});
 const shownEnded = () => visibleEnded(ended, poller.snapshot.agents.map(a => a.sessionId), sleeping.map(x => x.sessionId));
 poller.addEventListener("snapshot", () => {
   const s = poller.snapshot;
@@ -3013,6 +3024,15 @@ const mcpDeps: McpDeps = {
   autonomous(id) {
     const a = mcpAgent(id);
     saveAuto([...autoAgents.filter(x => x.pane !== a.id), { pane: a.id, project: a.project, at: Date.now() }]);
+  },
+  async dayFacts() {
+    return {
+      running: poller.snapshot.agents.map(a => ({
+        id: a.id, project: a.project, kind: a.kind || "claude", title: plainTitle(a.title), status: mcpWaiting(a) ? "blocked" : a.status, waiting: mcpWaiting(a),
+        started: startOf(starts, a), lastActive: Math.max(a.since, mtimeOf(a) || 0), stalledSince: waechter.stallAt(a.id), origin: originOf(origins, a),
+      })),
+      ended: ended.map(e => ({ project: e.project, kind: e.kind, title: e.title, started: startOf(starts, { sessionId: e.sessionId }), endedAt: e.endedAt, origin: e.origin, session: e.sessionId })),
+    };
   },
   agents: () => poller.snapshot.agents.map(a => ({ id: a.id, project: a.project, kind: a.kind || "claude", status: mcpWaiting(a) ? "blocked" : a.status, title: plainTitle(a.title), waiting: mcpWaiting(a), session: a.sessionId || undefined, queued: queue.list(a.id).length, origin: originOf(origins, a) })),
   async chat(id, limit) {
