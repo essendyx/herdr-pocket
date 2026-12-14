@@ -52,6 +52,15 @@ export type Cfg = { mode?: Mode; model?: string; effort?: string };
 export class ActionError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
+// Start eines Agents in einem Schritt gescheitert. pane: der angelegte Agent, wenn er weiterläuft (kept), sonst aufgeräumt
+export class StartError extends ActionError {
+  constructor(status: number, public step: string, detail: string, public pane?: string, public kept = false) {
+    super(status, step + ": " + detail + (pane ? (kept ? ` (der Agent läuft trotzdem, ID ${pane})` : " (angelegter Tab wieder geschlossen)") : ""));
+  }
+}
+const START_STEPS = { tab: "Tab anlegen", agent: "Agent im Tab starten", ready: "Warten, bis der Agent bereit ist", first: "Erste Nachricht senden" };
+// herdr nimmt agent.prompt erst an, wenn der Agent fertig gestartet ist (interactive_ready), vorher dieser Fehler
+const NOT_READY = /not an active named agent/;
 
 // So lange gilt ein getippter, aber nicht abgeschickter Text noch als im Eingabefeld stehend
 const TYPED_TTL_MS = 10 * 60_000;
@@ -224,7 +233,42 @@ export class Actions {
       try { await this.callFn("pane.send_keys", { pane_id: pane, keys: ["enter"] }); }
       catch (e) { this.typed.set(pane, { text, at: Date.now() }); throw e; }
     })());
-    return this.wrap(this.callFn("agent.prompt", { target: pane, text }));
+    return this.wrap((async () => {
+      try { return await this.callFn("agent.prompt", { target: pane, text }); }
+      catch (e) {
+        // Gerade gestartet: herdr kennt den Agent noch nicht als bereit. Warten, bis er es ist, dann noch einmal
+        if (!(e instanceof HerdrError && NOT_READY.test(e.message)) || await this.waitReady(pane) !== "ready") throw e;
+        return await this.callFn("agent.prompt", { target: pane, text });
+      }
+    })());
+  }
+
+  // Bis der Agent in herdr eingabebereit ist (agent.get: interactive_ready), höchstens etwa 60 Sekunden.
+  // blocked: er wartet auf eine Eingabe (z. B. Ordner-Vertrauen), das bleibt so, bis jemand antwortet.
+  // Ohne Antwort von agent.get (ältere herdr-Versionen): wie früher nach dem Status im Snapshot.
+  async waitReady(pane: string): Promise<"ready" | "blocked" | "timeout"> {
+    const step = this.waitMs ? 400 : 0;
+    let blocked = 0, calm = 0;
+    for (let i = 0; i < 150; i++) {
+      if (i) await this.sleep(step);
+      let g: any = null;
+      try { g = (await this.callFn("agent.get", { target: pane }))?.agent ?? null; } catch {}
+      if (!g) {
+        const st = this.snapshot().agents.find(x => x.id === pane)?.status;
+        if (st === "idle" || st === "done") return "ready";
+        if (st === "blocked") return "blocked";
+        continue;
+      }
+      if (g.interactive_ready === true) return "ready";
+      const st = String(g.agent_status || "");
+      // Kurz nach dem Start meldet herdr manchmal einen Moment blocked: erst nach 4 Abfragen in Folge zählt es
+      blocked = st === "blocked" ? blocked + 1 : 0;
+      if (blocked >= 4) return "blocked";
+      // herdr ohne interactive_ready: ruhig über mehrere Abfragen gilt als bereit
+      calm = (st === "idle" || st === "done") && !("interactive_ready" in g) ? calm + 1 : 0;
+      if (calm >= 8) return "ready";
+    }
+    return "timeout";
   }
 
   async sendKeys(pane: string, keys: string[]) {
@@ -592,12 +636,15 @@ export class Actions {
 
   // agent: claude (Standard), codex (ChatGPT-Abo), agy (Antigravity, Google-Konto) oder opencode (lokale KI über LiteLLM). Modus nur bei claude,
   // Modell und Effort bei claude und codex (bei codex frei aus der Liste von Codex, hier nur das Format geprüft).
-  async startAgent(o: { ws?: string; newSpace?: string; cwd: string; mode?: Mode | string; model?: string; effort?: string; prompt?: string; shell?: boolean; agent?: string; name?: string }): Promise<string> {
+  // Neuer Agent in einem Tab. Scheitert ein Schritt, wird der angelegte Tab wieder geschlossen, außer der Agent läuft
+  // schon (dann nennt die Meldung seine ID). waitReady: auch ohne erste Nachricht warten, bis der Agent bereit ist.
+  async startAgent(o: { ws?: string; newSpace?: string; cwd: string; mode?: Mode | string; model?: string; effort?: string; prompt?: string; shell?: boolean; agent?: string; name?: string; waitReady?: boolean }): Promise<string> {
     if (!o.cwd) throw new ActionError(400, "Projektordner fehlt");
     const kind = o.agent || "claude";
     if (!o.shell && !AGENT_KINDS.has(kind)) throw new ActionError(400, "Unbekannter Agent");
     if (!o.shell && kind === "claude" && (!MODELS.has(o.model!) || !EFFORTS.has(o.effort!) || !MODES.includes(o.mode as Mode))) throw new ActionError(400, "Ungültige Einstellungen");
     const extra = !o.shell && kind !== "claude" ? this.engineCfg(kind, o, true) : [];
+    const herdrMsg = (e: any) => e instanceof HerdrError ? "herdr: " + e.message : e instanceof ActionError ? e.message : String(e?.message || e);
     return this.wrap((async () => {
       let ws = o.ws;
       let tabId: string | undefined;
@@ -609,19 +656,28 @@ export class Actions {
         ws = (this.snapshot().spaces || []).find(s => s.label === label)?.id;
         if (!ws) newSpace = label;
       }
-      if (newSpace) {
-        const w = await this.callFn("workspace.create", { cwd: o.cwd, label: newSpace, focus: false });
-        ws = w.workspace.workspace_id;
-        tabId = w.tab?.tab_id;
-      } else {
-        const t = await this.callFn("tab.create", { cwd: o.cwd, workspace_id: ws ?? null, focus: false });
-        tabId = t.tab?.tab_id;
+      try {
+        if (newSpace) {
+          const w = await this.callFn("workspace.create", { cwd: o.cwd, label: newSpace, focus: false });
+          ws = w.workspace.workspace_id;
+          tabId = w.tab?.tab_id;
+        } else {
+          const t = await this.callFn("tab.create", { cwd: o.cwd, workspace_id: ws ?? null, focus: false });
+          tabId = t.tab?.tab_id;
+        }
+      } catch (e) { throw new StartError(e instanceof HerdrError ? 502 : 500, START_STEPS.tab, herdrMsg(e)); }
+      const panes = await this.callFn("pane.list", {}).catch(() => ({ panes: [] }));
+      const pane = (panes.panes || []).find((p: any) => p.tab_id === tabId)?.pane_id;
+      if (!pane) {
+        if (tabId) await this.callFn("tab.close", { tab_id: tabId }).catch(() => {});
+        if (ws) await this.closeIfEmpty(ws);
+        throw new StartError(500, START_STEPS.tab, "neues Fenster nicht gefunden");
       }
-      const panes = await this.callFn("pane.list", {});
-      const pane = panes.panes.find((p: any) => p.tab_id === tabId)?.pane_id;
-      if (!pane) throw new ActionError(500, "Neues Fenster nicht gefunden");
       if (o.shell) return pane;
-      await this.startIn(pane, o.cwd, kind === "claude" ? this.args(o as Cfg) : extra, kind);
+      // Bis der Agent läuft: bei einem Fehler den Tab wieder schließen, sonst bliebe eine leere Shell übrig
+      const drop = async () => { await this.callFn("pane.close", { pane_id: pane }).catch(() => {}); if (ws) await this.closeIfEmpty(ws); };
+      try { await this.startIn(pane, o.cwd, kind === "claude" ? this.args(o as Cfg) : extra, kind); }
+      catch (e) { await drop(); throw new StartError(e instanceof HerdrError ? 502 : 500, START_STEPS.agent, herdrMsg(e), pane); }
       // opencode: Effort (Variante) gibt es beim Start nicht als Argument, also danach per Strg+T. Gelingt das nicht
       // (z. B. Dialog beim Start), läuft opencode mit seiner gemerkten Variante weiter.
       if (kind === "opencode" && o.effort) {
@@ -632,23 +688,20 @@ export class Actions {
       // Name (optional, Claude und Codex): als "/rename <name>" vor der ersten Nachricht, sobald der Agent bereit ist
       const name = kind === "claude" || kind === "codex" ? cleanName(o.name) : "";
       const first = [name ? "/rename " + name : "", o.prompt?.trim() ? o.prompt : ""].filter(Boolean);
-      if (first.length) {
-        for (let i = 0; i < 40; i++) {
-          await this.sleep(500);
-          const a = this.snapshot().agents.find(x => x.id === pane);
-          // blocked: z. B. Ordner-Vertrauen, weiter warten bringt nichts, der Auftrag kommt dann in die Warteschlange
-          if (a && (a.status === "idle" || a.status === "done" || a.status === "blocked")) break;
+      if (!first.length && !o.waitReady) return pane;
+      // Warten, bis herdr den Agent als eingabebereit meldet. Vorher lehnt herdr agent.prompt ab ("not an active named
+      // agent"); der Status im Snapshot steht schon kurz nach dem Start auf idle und taugt dafür nicht.
+      const ready = await this.waitReady(pane);
+      if (ready === "timeout") { await drop(); throw new StartError(504, START_STEPS.ready, "nach 60 Sekunden noch nicht bereit", pane); }
+      for (let i = 0; i < first.length; i++) {
+        try { await this.sendPrompt(pane, first[i]); }
+        catch (e) {
+          // Terminal blockt (z. B. Ordner-Vertrauen): Name und Auftrag gehen der Reihe nach raus, sobald der Agent frei ist
+          if (e instanceof ActionError && e.status === 409 && this.onPending) { for (const t of first.slice(i)) this.onPending(pane, t, o.cwd); break; }
+          throw new StartError(e instanceof ActionError ? e.status : 502, START_STEPS.first, herdrMsg(e), pane, true);
         }
-        for (let i = 0; i < first.length; i++) {
-          try { await this.sendPrompt(pane, first[i]); }
-          catch (e) {
-            // Terminal blockt (z. B. Ordner-Vertrauen): Name und Auftrag gehen der Reihe nach raus, sobald der Agent frei ist
-            if (e instanceof ActionError && e.status === 409 && this.onPending) { for (const t of first.slice(i)) this.onPending(pane, t, o.cwd); break; }
-            throw e;
-          }
-          // Codex braucht nach /rename einen Moment, sonst landet die Nachricht im Namensdialog
-          if (i < first.length - 1) await this.sleep(this.waitMs ? 1000 : 0);
-        }
+        // Codex braucht nach /rename einen Moment, sonst landet die Nachricht im Namensdialog
+        if (i < first.length - 1) await this.sleep(this.waitMs ? 1000 : 0);
       }
       return pane;
     })());

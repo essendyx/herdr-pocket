@@ -7,7 +7,7 @@ import { diagnose, render as renderCheck } from "./doctor.ts";
 import { ensureAgentToken, agentAuthOk, NotifyLimit } from "./agentapi.ts";
 import { ensureStreamdeckToken, streamdeckAuthOk, streamdeckAllowed } from "./streamdeck.ts";
 import { parseTip, tipInfo, tipStoreFile } from "./tip.ts";
-import { createProject, ProjectError, setFavorite, cleanFavorites } from "./projects.ts";
+import { createProject, newProject, ProjectError, setFavorite, cleanFavorites } from "./projects.ts";
 import { AppIcons, IconError, iconLetter, ICON_SIZES, type IconSize } from "./appicon.ts";
 import { statSync, statfsSync, mkdirSync, readFileSync, readdirSync, existsSync, realpathSync } from "fs";
 import { homedir } from "os";
@@ -2263,46 +2263,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     try { const r = await restartAgents(STATE_DIR, poller.snapshot.agents); return r.ok ? json({ ok: true }) : fail(502, r.msg); }
     catch (e) { if (e instanceof UpdateError) return fail(e.status, e.message); throw e; }
   }
-  if (req.method === "POST" && p === "/api/agents") {
-    const b = await body();
-    if (!b.shell && !(FEATURES.kinds || []).includes(b.agent ? String(b.agent) : "claude")) return fail(400, "Dieser Agent ist nicht eingerichtet");
-    let name = String(b.project || "");
-    if (b.newProject) {
-      try { name = createProject(PROJECTS_ROOT, String(b.newProject)); }
-      catch (e) { if (e instanceof ProjectError) return fail(e.status, e.message); throw e; }
-      if (b.newSpace === true) b.newSpace = name;
-    }
-    if (!/^[^/\\]+$/.test(name) || name.startsWith(".")) return fail(400, "Projekt ungültig");
-    let cwd = join(PROJECTS_ROOT, name);
-    try { if (!statSync(cwd).isDirectory()) throw 0; } catch { return fail(404, "Projektordner fehlt"); }
-    // Eigener Worktree: neuer Ordner <projekt>-<branch> neben dem Projekt, der Agent startet dort
-    let worktree: string | undefined, wt: Awaited<ReturnType<typeof addWorktree>> | undefined;
-    const repoDir = cwd;
-    if (typeof b.worktree === "string" && b.worktree.trim()) {
-      wt = await addWorktree(exec, cwd, projectsReal(), b.worktree); cwd = wt.dir; worktree = wt.name;
-      await copyIncluded(exec, repoDir, wt.dir).catch(() => []);
-      // Ins Register: die App räumt ihn auf, sobald alles gesichert ist. Ein alter Eintrag zum selben Ordner ist überholt.
-      dropWt(wt.dir);
-      wts.push({ name: wt.name, dir: wt.dir, branch: wt.branch, main: canon(repoDir), created: wt.created, at: Date.now(), freeSince: null, blocked: null, checkedAt: 0, removedAt: null });
-      saveWts();
-    }
-    const agent = b.agent ? String(b.agent) : "claude";
-    // Modell und Effort gelten für den gewählten Agent und werden gegen seinen Katalog geprüft (Actions.startAgent).
-    // Ältere Oberflächen schicken immer Claudes Modell mit und Codex in eigenen Feldern: das hier abfangen.
-    let model = b.model ? String(b.model) : undefined, effort = b.effort ? String(b.effort) : undefined;
-    if (agent !== "claude") {
-      if (b.codexModel || b.codexEffort) { model = b.codexModel ? String(b.codexModel) : undefined; effort = b.codexEffort ? String(b.codexEffort) : undefined; }
-      else if (model && CLAUDE_MODELS.some(x => x.id === model) && !catalogOf(modelCatalogs(), agent)?.models.some(x => x.id === model)) { model = undefined; effort = undefined; }
-    }
-    ({ model, effort } = agentPick(agent, model, effort));
-    let pane;
-    try { pane = await actions.startAgent({ ws: b.ws || undefined, newSpace: b.newSpace || undefined, cwd, mode: b.mode, model, effort, prompt: b.prompt, shell: !!b.shell, agent, name: typeof b.name === "string" ? b.name : undefined }); }
-    catch (e) {
-      if (wt) { await dropWorktree(exec, repoDir, wt).catch(() => {}); dropWt(wt.dir); saveWts(); }
-      throw e;
-    }
-    return json({ pane, worktree });
-  }
+  if (req.method === "POST" && p === "/api/agents") return json(await startNewAgent(await body()));
   { const res = await gitApi(req, url); if (res) return res; }
   { const res = await zmApi(req, url); if (res) return res; }
   { const res = await overviewApi(req, url); if (res) return res; }
@@ -2654,6 +2615,18 @@ function mcpView() {
 }
 const mcpWriteLimit = new NotifyLimit(30, 600_000);
 const mcpWrite = () => { if (!mcpWriteLimit.take()) throw new ActionError(429, "Too many write actions, try again in a few minutes"); };
+const MCP_CLAUDE_MODES = [
+  { id: "default", desc: "asks before changes and commands" }, { id: "acceptEdits", desc: "edits files without asking, asks for commands" },
+  { id: "plan", desc: "only plans, changes nothing" }, { id: "auto", desc: "app default: decides itself which actions are safe" },
+];
+// git für neue Projekte (git init, git clone): ohne Rückfragen nach Passwörtern, höchstens 2 Minuten
+const gitRun = async (argv: string[], cwd: string) => {
+  const p = Bun.spawn(argv, { cwd, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -o BatchMode=yes" } });
+  const t = setTimeout(() => p.kill(), 120_000);
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  clearTimeout(t);
+  return { code, out: out + err };
+};
 const mcpWaiting = (a: Agent) => a.status === "blocked" || maybeBlocked.has(a.id);
 const mcpDeps: McpDeps = {
   mode: mcpMode,
@@ -2695,29 +2668,88 @@ const mcpDeps: McpDeps = {
     const l = listProjects();
     const count = new Map<string, number>();
     for (const a of poller.snapshot.agents) { const n = projectOfDir(a.home || a.cwd); if (n) count.set(n, (count.get(n) || 0) + 1); }
-    return l.projects.map(name => ({ name, path: l.shown + "/" + name, agents: count.get(name) || 0 }));
+    return l.projects.map(name => ({ name, path: l.shown + "/" + name, agents: count.get(name) || 0, git: l.repos.includes(name) }));
   },
   kinds: () => FEATURES.kinds || ["claude"],
   maxAgents: mcpMaxAgents,
   // Wie "Neuer Agent" in der App: Projektordner, Vorgaben für Modell und Effort, bei Claude der Modus der App (auto)
+  options: () => modelCatalogs().filter(c => (FEATURES.kinds || ["claude"]).includes(c.engine)).map(c => {
+    const d = agentPick(c.engine);
+    return {
+      kind: c.engine, name: c.name, models: c.models.map(m => ({ id: m.id, name: m.name, efforts: m.efforts, effort: m.effort })),
+      model: d.model ?? c.model, title: c.engine === "claude" || c.engine === "codex",
+      modes: c.engine === "claude" ? MCP_CLAUDE_MODES : c.engine === "opencode" ? (c.modes || []).map(m => ({ id: m.id, desc: m.name })) : [],
+      mode: c.engine === "claude" ? "auto" : null,
+    };
+  }),
+  // Wie "Neuer Agent" in der App (startNewAgent): Projektordner oder eigener Worktree, Vorgaben für Modell und Effort,
+  // bei Claude der Modus der App (auto). Erst zurück, wenn der Agent bereit ist: dann geht send_message sofort.
   async start(o) {
     if (!listProjects().projects.includes(o.project)) throw new ActionError(404, "Project folder not found");
-    const cwd = join(PROJECTS_ROOT, o.project);
-    try { if (!statSync(cwd).isDirectory()) throw 0; } catch { throw new ActionError(404, "Project folder not found"); }
     mcpWrite();
-    const { model, effort } = agentPick(o.kind);
-    let pane: string;
-    try { pane = await actions.startAgent({ cwd, mode: o.kind === "claude" ? "auto" : undefined, model, effort, prompt: o.prompt, agent: o.kind, name: o.title }); }
+    const mode = o.mode || (o.kind === "claude" ? "auto" : undefined);
+    let r: Awaited<ReturnType<typeof startNewAgent>>;
+    try { r = await startNewAgent({ agent: o.kind, project: o.project, mode, model: o.model, effort: o.effort, prompt: o.prompt, name: o.title, worktree: o.branch }, true); }
     catch (e: any) {
       if (/too many/i.test(String(e?.message || ""))) throw new ActionError(409, "herdr cannot open another tab right now (too many panes). Close an agent in the app first.");
+      if (e instanceof WorktreeError || e instanceof GitError) throw new ActionError(e.status, "Worktree anlegen: " + e.message);
       throw e;
     }
-    // Erst zurück, wenn der Agent in der Liste steht: dann geht send_message mit der ID sofort
-    for (let i = 0; i < 20 && !poller.snapshot.agents.some(a => a.id === pane); i++) { await poller.tick(); if (!poller.snapshot.agents.some(a => a.id === pane)) await Bun.sleep(500); }
+    // Erst zurück, wenn der Agent in der Liste steht
+    for (let i = 0; i < 20 && !poller.snapshot.agents.some(a => a.id === r.pane); i++) { await poller.tick(); if (!poller.snapshot.agents.some(a => a.id === r.pane)) await Bun.sleep(500); }
     scheduleState();
-    return pane;
+    return { id: r.pane, model: r.model, effort: r.effort, mode, worktree: r.worktree };
+  },
+  async createProject(o) {
+    mcpWrite();
+    let name: string;
+    try { name = await newProject(PROJECTS_ROOT, o.name, { git: o.git, clone: o.clone }, gitRun); }
+    catch (e) { if (e instanceof ProjectError) throw new ActionError(e.status, e.message); throw e; }
+    const l = listProjects();
+    return { name, path: l.shown + "/" + name, agents: 0, git: existsSync(join(PROJECTS_ROOT, name, ".git")) };
   },
 };
+// Neuer Agent wie im Dialog "Neuer Agent" (auch für die Fernsteuerung per MCP): Projekt, optional neues Projekt oder
+// eigener Worktree, Modell und Effort gegen den Katalog des Agents. waitReady: erst zurück, wenn der Agent bereit ist.
+async function startNewAgent(b: any, waitReady = false): Promise<{ pane: string; worktree?: string; model?: string; effort?: string }> {
+  if (!b.shell && !(FEATURES.kinds || []).includes(b.agent ? String(b.agent) : "claude")) throw new ActionError(400, "Dieser Agent ist nicht eingerichtet");
+  let name = String(b.project || "");
+  if (b.newProject) {
+    try { name = createProject(PROJECTS_ROOT, String(b.newProject)); }
+    catch (e) { if (e instanceof ProjectError) throw new ActionError(e.status, e.message); throw e; }
+    if (b.newSpace === true) b.newSpace = name;
+  }
+  if (!/^[^/\\]+$/.test(name) || name.startsWith(".")) throw new ActionError(400, "Projekt ungültig");
+  let cwd = join(PROJECTS_ROOT, name);
+  try { if (!statSync(cwd).isDirectory()) throw 0; } catch { throw new ActionError(404, "Projektordner fehlt"); }
+  // Eigener Worktree: neuer Ordner <projekt>-<branch> neben dem Projekt, der Agent startet dort
+  let worktree: string | undefined, wt: Awaited<ReturnType<typeof addWorktree>> | undefined;
+  const repoDir = cwd;
+  if (typeof b.worktree === "string" && b.worktree.trim()) {
+    wt = await addWorktree(exec, cwd, projectsReal(), b.worktree); cwd = wt.dir; worktree = wt.name;
+    await copyIncluded(exec, repoDir, wt.dir).catch(() => []);
+    // Ins Register: die App räumt ihn auf, sobald alles gesichert ist. Ein alter Eintrag zum selben Ordner ist überholt.
+    dropWt(wt.dir);
+    wts.push({ name: wt.name, dir: wt.dir, branch: wt.branch, main: canon(repoDir), created: wt.created, at: Date.now(), freeSince: null, blocked: null, checkedAt: 0, removedAt: null });
+    saveWts();
+  }
+  const agent = b.agent ? String(b.agent) : "claude";
+  // Modell und Effort gelten für den gewählten Agent und werden gegen seinen Katalog geprüft (Actions.startAgent).
+  // Ältere Oberflächen schicken immer Claudes Modell mit und Codex in eigenen Feldern: das hier abfangen.
+  let model = b.model ? String(b.model) : undefined, effort = b.effort ? String(b.effort) : undefined;
+  if (agent !== "claude") {
+    if (b.codexModel || b.codexEffort) { model = b.codexModel ? String(b.codexModel) : undefined; effort = b.codexEffort ? String(b.codexEffort) : undefined; }
+    else if (model && CLAUDE_MODELS.some(x => x.id === model) && !catalogOf(modelCatalogs(), agent)?.models.some(x => x.id === model)) { model = undefined; effort = undefined; }
+  }
+  ({ model, effort } = agentPick(agent, model, effort));
+  let pane;
+  try { pane = await actions.startAgent({ ws: b.ws || undefined, newSpace: b.newSpace || undefined, cwd, mode: b.mode, model, effort, prompt: b.prompt, shell: !!b.shell, agent, name: typeof b.name === "string" ? b.name : undefined, waitReady }); }
+  catch (e) {
+    if (wt) { await dropWorktree(exec, repoDir, wt).catch(() => {}); dropWt(wt.dir); saveWts(); }
+    throw e;
+  }
+    return { pane, worktree, model, effort };
+}
 // Projekte zum Anlegen eines Agents (Dialog "Neuer Agent" und Fernsteuerung per MCP)
 function listProjects() {
   const root = PROJECTS_ROOT;

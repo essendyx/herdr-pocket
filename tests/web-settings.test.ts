@@ -536,7 +536,7 @@ test("Fernsteuerung (MCP): Anleitung mit Rückruf-Adressen, Speichern, Prüfen, 
     await tick(40);
     expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ mode: "full" });
     // Werkzeugliste je Stufe, Obergrenze nur bei Lesen und steuern
-    expect(g().querySelectorAll(".mcptools li").length).toBe(7);
+    expect(g().querySelectorAll(".mcptools li").length).toBe(9);
     expect(g().querySelector(".mcptools li.on code")).not.toBeNull();
     expect([...g().querySelectorAll(".mcptools li.on code")].map((x: any) => x.textContent)).toContain("start_agent");
     (g().querySelector('[data-mcp-max="30"]') as any).click();
