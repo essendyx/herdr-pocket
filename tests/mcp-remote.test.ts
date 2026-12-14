@@ -1,6 +1,6 @@
 // Fernsteuerung per MCP (server/mcp.ts): Werkzeuge je Stufe, Agent-Suche, Schutz beim Beantworten, HTTP-Teil
 import { test, expect } from "bun:test";
-import { handleMcp, mcpHttp, findAgent, toolsFor, type McpDeps, type McpMode, type McpAgent, type McpDialog } from "../server/mcp.ts";
+import { handleMcp, mcpHttp, findAgent, toolsFor, WAIT_MAX_JSON, type McpDeps, type McpMode, type McpAgent, type McpDialog } from "../server/mcp.ts";
 import { mcpAudience, ConfigError } from "../server/config.ts";
 import { mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -57,8 +57,8 @@ test("initialize, Benachrichtigung, unbekannte Methode", async () => {
 
 test("Werkzeuge je Stufe: aus keine, lesen ohne Schreibwerkzeuge, voll alle", async () => {
   expect(toolsFor("off")).toEqual([]);
-  expect(toolsFor("read").map(t => t.name)).toEqual(["list_agents", "read_chat", "list_projects", "agent_options", "search", "pending_questions"]);
-  expect(toolsFor("full").map(t => t.name)).toEqual(["list_agents", "read_chat", "list_projects", "agent_options", "search", "pending_questions", "send_message", "answer_question", "start_agent", "create_project"]);
+  expect(toolsFor("read").map(t => t.name)).toEqual(["list_agents", "read_chat", "list_projects", "agent_options", "search", "wait_for_agent", "pending_questions"]);
+  expect(toolsFor("full").map(t => t.name)).toEqual(["list_agents", "read_chat", "list_projects", "agent_options", "search", "wait_for_agent", "pending_questions", "send_message", "answer_question", "start_agent", "create_project"]);
   const { d, calls } = fakeDeps("read");
   const l = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/list" });
   expect(l.result.tools.map((t: any) => t.name)).not.toContain("send_message");
@@ -359,4 +359,126 @@ test("start_agent: Name oder erste Nachricht gescheitert, trotzdem die ID mit Hi
   expect(o.note).toContain("The agent is running");
   d.start = async () => ({ id: "w22:pD", warnings: ["Erste Nachricht senden: herdr: weg"] });
   expect(JSON.parse(text(await call(d, "start_agent", { project: "leer", prompt: "Los" })))).toMatchObject({ agent: "w22:pD", first_message: "failed" });
+});
+
+// wait_for_agent mit falscher Uhr: jede Pause rückt die Zeit vor, step() ändert danach den Stand der Agents
+// Jede Uhr startet woanders, damit der gemerkte Zeitpunkt von send_message nicht in den nächsten Test reicht
+let clockBase = 1_000_000;
+function waitDeps(step: (t: number, agents: McpAgent[]) => void = () => {}) {
+  const f = fakeDeps();
+  const base = (clockBase += 10_000_000);
+  let t = base;
+  const agents = f.d.agents();
+  f.d.now = () => t;
+  f.d.sleep = async ms => { t += ms; step(t - base, agents); };
+  f.d.chat = async (id, limit) => [{ role: "user" as const, text: "Mach " + id }, { role: "assistant" as const, text: "y".repeat(5000) }].slice(-limit);
+  return { ...f, agents, elapsed: () => t - base };
+}
+const wait = async (d: McpDeps, args: any) => JSON.parse(text(await call(d, "wait_for_agent", args)));
+
+test("wait_for_agent: ruhiger Agent sofort, letzte Nachricht länger als bei read_chat", async () => {
+  const { d, elapsed } = waitDeps();
+  const r = await wait(d, { agent: "w2:p1", limit: 1 });
+  expect(r).toMatchObject({ agent: "w2:p1", result: "finished", status: "done", waited_seconds: 0 });
+  expect(r.messages).toHaveLength(1);
+  expect(r.messages[0].text.length).toBeGreaterThan(3000);
+  expect(r.messages[0].text.length).toBeLessThan(4100);
+  expect(elapsed()).toBe(0);
+});
+
+test("wait_for_agent: arbeitet, dann fertig, erst nach zwei ruhigen Abfragen", async () => {
+  let flicker = true;
+  const { d, elapsed } = waitDeps((t, ag) => {
+    const b = ag.find(a => a.id === "w1:p2")!;
+    // kurzes Flackern auf idle nach 4 s, wirklich fertig ab 20 s
+    if (t === 4000 && flicker) { b.status = "idle"; flicker = false; }
+    else if (t < 20_000) b.status = "working";
+    else b.status = "done";
+  });
+  const r = await wait(d, { agent: "blog" });
+  expect(r).toMatchObject({ result: "finished", status: "done", kind: "codex" });
+  expect(elapsed()).toBe(22_000);
+  expect(r.messages).toHaveLength(2);
+});
+
+test("wait_for_agent: Frage kommt, mit Optionen und Hash; offene Frage gleich zu Beginn", async () => {
+  const { d } = waitDeps((t, ag) => { if (t >= 6000) { const b = ag.find(a => a.id === "w1:p2")!; b.status = "blocked"; b.waiting = true; } });
+  d.dialog = async id => id === "w1:p2" ? { question: "Edit file?", options: [{ n: 1, label: "Yes" }, { n: 2, label: "No" }], hash: "h9" } : null;
+  const r = await wait(d, { agent: "w1:p2" });
+  expect(r).toMatchObject({ result: "question", status: "blocked", waited_seconds: 6, question: { question: "Edit file?", hash: "h9" } });
+  expect(r.note).toContain("answer_question");
+  const now = await wait(waitDeps().d, { agent: "shop" });
+  expect(now).toMatchObject({ result: "question", waited_seconds: 0, question: { hash: "h1" } });
+});
+
+test("wait_for_agent: Zeitlimit gibt den Stand zurück, Grenzen 10 bis 300 s, ohne SSE höchstens 90 s", async () => {
+  const a = waitDeps();
+  const r = await wait(a.d, { agent: "blog", timeout_seconds: 30 });
+  expect(r).toMatchObject({ result: "timeout", status: "working", waited_seconds: 30 });
+  expect(r.note).toContain("wait_for_agent again");
+  const b = waitDeps();
+  expect((await wait(b.d, { agent: "blog", timeout_seconds: 9999 })).waited_seconds).toBe(300);
+  const c = waitDeps();
+  expect((await wait(c.d, { agent: "blog", timeout_seconds: 1 })).waited_seconds).toBe(10);
+  const e = waitDeps();
+  const post = await mcpHttp(e.d, new Request("http://x/mcp", { method: "POST", headers: { "content-type": "application/json", accept: "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "wait_for_agent", arguments: { agent: "blog", timeout_seconds: 300 } } }) }));
+  expect(post.headers.get("content-type")).toContain("application/json");
+  expect(JSON.parse((await post.json()).result.content[0].text).waited_seconds).toBe(WAIT_MAX_JSON);
+});
+
+test("wait_for_agent: nach send_message wartet es, bis der Agent losläuft; Warteschlange zählt als beschäftigt", async () => {
+  const { d, elapsed } = waitDeps((t, ag) => {
+    const b = ag.find(a => a.id === "w2:p1")!;
+    b.status = t >= 6000 && t < 12_000 ? "working" : "done";
+  });
+  await call(d, "send_message", { agent: "w2:p1", text: "Weiter" });
+  const r = await wait(d, { agent: "w2:p1" });
+  expect(r.result).toBe("finished");
+  expect(elapsed()).toBe(14_000);
+  // Startet der Agent nie, ist nach der Schonfrist Schluss
+  const n = waitDeps();
+  await call(n.d, "send_message", { agent: "w2:p2", text: "Hallo" });
+  expect((await wait(n.d, { agent: "w2:p2" })).result).toBe("finished");
+  expect(n.elapsed()).toBe(30_000);
+  const q = waitDeps((t, ag) => { ag.find(a => a.id === "w2:p2")!.queued = t >= 8000 ? 0 : 1; });
+  q.agents.find(a => a.id === "w2:p2")!.queued = 1;
+  expect((await wait(q.d, { agent: "w2:p2" })).result).toBe("finished");
+  expect(q.elapsed()).toBe(8000);
+});
+
+test("wait_for_agent: beendeter Agent, unbekannter Agent", async () => {
+  const { d } = waitDeps((t, ag) => { if (t >= 4000) ag.splice(ag.findIndex(a => a.id === "w1:p2"), 1); });
+  const r = await wait(d, { agent: "blog" });
+  expect(r).toMatchObject({ result: "ended", status: "ended", messages: [] });
+  expect((await call(d, "wait_for_agent", { agent: "nix" })).result.isError).toBe(true);
+});
+
+test("wait_for_agent als SSE: Lebenszeichen als Fortschritt, am Ende das Ergebnis", async () => {
+  const { d } = waitDeps((t, ag) => { ag.find(a => a.id === "w1:p2")!.status = t >= 25_000 ? "done" : "working"; });
+  const res = await mcpHttp(d, new Request("http://x/mcp", { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "wait_for_agent", arguments: { agent: "blog" }, _meta: { progressToken: "p1" } } }) }));
+  expect(res.headers.get("content-type")).toBe("text/event-stream");
+  const body = await res.text();
+  const events = body.split("\n\n").filter(x => x.startsWith("event: message")).map(x => JSON.parse(x.split("data: ")[1]));
+  const prog = events.filter(e => e.method === "notifications/progress");
+  expect(prog.map(e => e.params.progress)).toEqual([10, 20]);
+  expect(prog[0].params).toMatchObject({ progressToken: "p1", total: 180, message: "blog: working" });
+  const last = events.at(-1);
+  expect(last.id).toBe(9);
+  expect(JSON.parse(last.result.content[0].text)).toMatchObject({ result: "finished", status: "done" });
+  // Ohne progressToken nur SSE-Kommentare als Lebenszeichen
+  const p = waitDeps((t, ag) => { ag.find(a => a.id === "w1:p2")!.status = t >= 25_000 ? "done" : "working"; });
+  const plain = await (await mcpHttp(p.d, new Request("http://x/mcp", { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "wait_for_agent", arguments: { agent: "blog" } } }) }))).text();
+  expect(plain.match(/^: waiting$/gm)).toHaveLength(3);
+  expect(plain).not.toContain("notifications/progress");
+});
+
+test("wait_for_agent: Client geht, das Warten endet", async () => {
+  const ac = new AbortController();
+  const { d, elapsed } = waitDeps(t => { if (t >= 6000) ac.abort(); });
+  const r = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "wait_for_agent", arguments: { agent: "blog" } } }, "x", { signal: ac.signal });
+  expect(JSON.parse(text(r)).result).toBe("timeout");
+  expect(elapsed()).toBe(6000);
 });

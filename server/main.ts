@@ -2458,6 +2458,8 @@ export const server = Bun.serve({
       if (origin && !MCP_ORIGINS.has(origin)) return fail(403, "Anfrage abgelehnt");
       if (req.method === "POST" && !/^application\/json\b/i.test(req.headers.get("content-type") || "")) return fail(415, "JSON erwartet");
       if (!(await verifyMcp(req))) return fail(401, "Nicht angemeldet");
+      // wait_for_agent hält die Anfrage bis zu 5 Minuten offen (mit Lebenszeichen), also ohne Leerlauf-Grenze
+      srv.timeout(req, 0);
       return mcpHttp(mcpDeps, req, appName());
     }
     // Schnittstelle für die Agents (MCP-Server herdr): eigener Token statt Browser-Anmeldung, nur von diesem Rechner
@@ -2639,7 +2641,7 @@ const mcpSearch = makeSearcher({
 });
 const mcpDeps: McpDeps = {
   mode: mcpMode,
-  agents: () => poller.snapshot.agents.map(a => ({ id: a.id, project: a.project, kind: a.kind || "claude", status: mcpWaiting(a) ? "blocked" : a.status, title: plainTitle(a.title), waiting: mcpWaiting(a), session: a.sessionId || undefined })),
+  agents: () => poller.snapshot.agents.map(a => ({ id: a.id, project: a.project, kind: a.kind || "claude", status: mcpWaiting(a) ? "blocked" : a.status, title: plainTitle(a.title), waiting: mcpWaiting(a), session: a.sessionId || undefined, queued: queue.list(a.id).length })),
   async chat(id, limit) {
     const a = agentOf(id); if (!a) return [];
     const i = await session(a);
