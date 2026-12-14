@@ -390,7 +390,7 @@ test("Versionen: alle untereinander mit Nummer, Datum und Änderungen, ältere V
     (d.querySelector("[data-rel-open]") as any).click();
     await new Promise(r => setTimeout(r, 80));
     const items = [...d.querySelectorAll(".relsheet .relitem")] as any[];
-    expect(items.map(x => x.querySelector(".relhead b").textContent)).toEqual(["Version v1.2.0", "Version v1.1.0", "Version v1.0.0"]);
+    expect(items.map(x => x.querySelector(".relhead b").textContent)).toEqual(["v1.2.0", "v1.1.0", "v1.0.0"]);
     expect(items[0].querySelector(".relhead small").textContent).toBe("05.12.2026");
     // Kein Aufklappen mehr: jede Version zeigt ihre Änderungen; die installierte ist hervorgehoben
     expect(d.querySelectorAll(".relsheet details").length).toBe(0);
@@ -400,9 +400,11 @@ test("Versionen: alle untereinander mit Nummer, Datum und Änderungen, ältere V
     expect(items[0].querySelector(".relhead").textContent).toContain("Neueste");
     expect(items[1].querySelector(".relnotes").textContent).toContain("Projekte");
     expect(items[1].querySelector("[data-rel-install]")).toBeNull();
-    // Überschrift als fett, Listenpunkte als •
+    // Überschrift als fett, Listenpunkte als echte Liste; GitHub als schlichter Link, kein Knopf
     expect([...items[0].querySelectorAll("strong")].map((x: any) => x.textContent)).toEqual(["Neu", "Kalender"]);
-    expect(items[0].querySelector(".relnotes").textContent).toContain("• Kalender");
+    expect([...items[0].querySelectorAll(".relul li")].map((x: any) => x.textContent)).toEqual(["Kalender"]);
+    expect(items[0].querySelector("a.relgh").getAttribute("href")).toBe("https://github.com/x/y/releases/tag/v1.2.0");
+    expect(items[0].querySelector("a.btn")).toBeNull();
     expect(items[2].textContent).toContain("Keine Änderungen beschrieben");
     // Neuere heißt installieren, ältere zurück
     expect(items[0].querySelector("[data-rel-install]").textContent).toBe("v1.2.0 installieren");
@@ -671,8 +673,8 @@ test("Versionen: GitHubs Standard-Notes aufgeräumt, nur Boilerplate gilt als ke
     (d.querySelector("[data-rel-open]") as any).click();
     await tick(80);
     const n = [...d.querySelectorAll(".relsheet .relnotes")].map((x: any) => x.textContent);
-    expect(n[0]).toContain("• MCP daily_overview: Tagesübersicht (#187)");
-    expect(n[0]).toContain("• Abhängigkeit (#186)");
+    expect([...d.querySelectorAll(".relsheet .relitem")[0].querySelectorAll(".relul li")].map((x: any) => x.textContent))
+      .toEqual(["MCP daily_overview: Tagesübersicht (#187)", "Abhängigkeit (#186)"]);
     expect(n[0]).not.toContain("What's Changed");
     expect(n[0]).not.toContain("Full Changelog");
     expect(n[0]).not.toContain("@essendyx");

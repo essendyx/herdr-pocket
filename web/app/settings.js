@@ -699,16 +699,34 @@
     return out.join("\n");
   }
   const relCan = () => { const u = upd; return !!(u && u.state === "production" && u.channel === "release" && u.docker !== "dev" && !(u.docker && !u.ctl) && !u.busy && !updApplying); };
+  // Änderungen einer Version: Punkte (•) als echte Liste mit hängendem Einzug, der Rest als Text
+  function relNotesHTML(s) {
+    const t = relNotes(s);
+    if (!t) return '<p class="relnone">' + esc(T("Keine Änderungen beschrieben")) + '</p>';
+    let h = "", txt = [], ul = [];
+    const flush = () => {
+      if (txt.length) { h += mdText(txt.join("\n")); txt = []; }
+      if (ul.length) { h += '<ul class="relul">' + ul.map(x => '<li>' + mdText(x) + '</li>').join("") + '</ul>'; ul = []; }
+    };
+    for (const l of t.split("\n")) {
+      const m = /^\s*• (.*)$/.exec(l);
+      if (m) { if (txt.length) flush(); ul.push(m[1]); } else { if (ul.length) flush(); txt.push(l); }
+    }
+    flush();
+    return h;
+  }
+  // Eine Version als Karte: Nummer, Datum und Marke oben, darunter die Änderungen, unten GitHub-Link und Knopf
   function relItemHTML(r, i, can) {
     const cur = rels.version, date = r.at ? I18N.date(new Date(r.at), { day: "2-digit", month: "2-digit", year: "numeric" }) : "";
     const here = r.tag === cur, older = !!cur && cmpVer(r.tag, cur) < 0, jump = !!relJump && r.tag === relJump && !here;
+    const gh = webUrl(r.url) ? '<a class="relgh" href="' + esc(webUrl(r.url)) + '" target="_blank" rel="noopener">' + esc(T("Auf GitHub ansehen")) + '</a>' : "";
+    const btn = here ? "" : '<button type="button" class="btn small' + (older ? "" : " primary") + '" data-rel-install="' + esc(r.tag) + '" data-older="' + (older ? 1 : 0) + '"' + (can ? "" : " disabled") + '>' +
+      esc(older ? T("Zu {v} zurück", { v: r.tag }) : T("{v} installieren", { v: r.tag })) + '</button>';
     return '<section class="relitem' + (here ? " cur" : "") + (jump ? " jump" : "") + '" data-rel-tag="' + esc(r.tag) + '"' + (here ? ' aria-current="true"' : "") + '>' +
-      '<h3 class="relhead" data-noi18n><b>' + esc(T("Version {v}", { v: r.tag })) + '</b>' + (date ? '<small>' + esc(date) + '</small>' : "") +
-      (here ? '<span class="relcur">' + esc(T("Installiert")) + '</span>' : i === 0 ? '<span class="relnew">' + esc(T("Neueste")) + '</span>' : "") + '</h3>' +
-      '<div class="relnotes msg-text">' + (relNotes(r.notes) ? mdText(relNotes(r.notes)) : esc(T("Keine Änderungen beschrieben"))) + '</div>' +
-      '<div class="btnrow">' + (webUrl(r.url) ? '<a class="btn" href="' + esc(webUrl(r.url)) + '" target="_blank" rel="noopener">' + esc(T("Auf GitHub ansehen")) + '</a>' : "") +
-      (here ? "" : '<button type="button" class="btn' + (older ? "" : " primary") + '" data-rel-install="' + esc(r.tag) + '" data-older="' + (older ? 1 : 0) + '"' + (can ? "" : " disabled") + '>' +
-        esc(older ? T("Zu {v} zurück", { v: r.tag }) : T("{v} installieren", { v: r.tag })) + '</button>') + '</div></section>';
+      '<h3 class="relhead" data-noi18n><b>' + esc(r.tag) + '</b>' + (date ? '<small>' + esc(date) + '</small>' : "") +
+      (here ? '<span class="relbadge relcur">' + esc(T("Installiert")) + '</span>' : i === 0 ? '<span class="relbadge relnew">' + esc(T("Neueste")) + '</span>' : "") + '</h3>' +
+      '<div class="relnotes msg-text">' + relNotesHTML(r.notes) + '</div>' +
+      (gh || btn ? '<div class="relfoot">' + gh + btn + '</div>' : "") + '</section>';
   }
   // Ende der Liste: Knopf zum Nachladen (zugleich Beobachtungspunkt fürs automatische Nachladen) oder Fehler
   function relMoreHTML() {
