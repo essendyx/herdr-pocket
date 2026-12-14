@@ -12,15 +12,17 @@ It is off unless you set it up, and it needs Cloudflare Access. Access acts as t
 |---|---|---|
 | `list_agents` | read | Agents with project, kind, status and whether they wait for you |
 | `read_chat` | read | Latest messages between you and one agent |
-| `list_projects` | read | Projects where an agent can be started (the same list as *New agent* in the app), with path and number of running agents |
+| `list_projects` | read | Projects where an agent can be started (the same list as *New agent* in the app), with path, number of running agents and whether it is a git repository |
+| `agent_options` | read | What `start_agent` accepts per kind: models with effort levels, permission modes, defaults, whether a title works |
 | `pending_questions` | read | Open questions and approvals with their options and a hash |
 | `send_message` | read and control | Sends a message to an agent (queued while it works) |
 | `answer_question` | read and control | Answers a pending question or approval with one of its options |
-| `start_agent` | read and control | Starts a new agent in a project (`claude`, `codex`, `antigravity` or `opencode`, default `claude`), optionally with a first message and a name; returns its id for `read_chat` and `send_message` |
+| `start_agent` | read and control | Starts a new agent in a project (`claude`, `codex`, `antigravity` or `opencode`, default `claude`), optionally with model, effort, permission mode, name, a new branch in its own worktree and a first message; returns its id once the agent is ready, for `read_chat` and `send_message` |
+| `create_project` | read and control | Creates a project folder: empty, with `git init`, or cloned from an `https://`, `ssh://` or `git@host:path` URL |
 
 Agents are addressed by id or by project name. `answer_question` needs the hash from `pending_questions` and fails if the question changed in between. Multiple choice questions and questions that need typed text are answered in the app. The tools ask the assistant to read back every message, answer and start (project, kind, first message) and to wait for your yes before it acts.
 
-`start_agent` starts the agent like *New agent* in the app: in the project folder, with the default model and effort for agents, Claude in the app's default mode. Only kinds set up on the server work; an unknown project or kind gets an error that lists the valid values. Starting stops at a limit of running agents, chosen in the settings (10, 20 or 30, default 20).
+`start_agent` starts the agent like *New agent* in the app (the same code path): in the project folder or a new worktree, with the default model and effort for agents unless given, Claude in the app's default mode `auto`. Only kinds set up on the server work; an unknown project, kind, model, effort or mode gets an error that lists the valid values. It returns once herdr reports the agent ready for input, so `send_message` works right away. If a step fails, the error names it; a half-started tab is closed again, and if only the first message failed, the error gives the id of the running agent. Starting stops at a limit of running agents, chosen in the settings (10, 20 or 30, default 20).
 
 Under *Settings > Features > Remote control (MCP)* you choose *Off*, *Read only* (the default) or *Read and control*. Every message, answer and start this way shows up in the activity. Write actions are limited to 30 in 10 minutes.
 

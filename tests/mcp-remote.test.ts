@@ -6,6 +6,13 @@ import { mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
+const OPTIONS = [
+  { kind: "claude", name: "Claude", model: "opus", mode: "auto", title: true,
+    models: [{ id: "opus", name: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"], effort: "high" }, { id: "sonnet", name: "Sonnet 5.5", efforts: ["low", "medium", "high"], effort: "high" }, { id: "haiku", name: "Haiku 5.5", efforts: [], effort: null }],
+    modes: [{ id: "default", desc: "asks" }, { id: "acceptEdits", desc: "edits" }, { id: "plan", desc: "plans" }, { id: "auto", desc: "auto" }] },
+  { kind: "codex", name: "Codex", model: "gpt-6.2-sol", mode: null, title: true, modes: [], models: [{ id: "gpt-6.2-sol", name: "GPT-6.2-Sol", efforts: ["low", "medium", "high"], effort: "medium" }] },
+  { kind: "agy", name: "Antigravity", model: "gemini-4", mode: null, title: false, modes: [], models: [{ id: "gemini-4", name: "Gemini 4", efforts: ["low", "high"], effort: "high" }] },
+];
 function fakeDeps(mode: McpMode = "full") {
   const agents: McpAgent[] = [
     { id: "w1:p1", project: "shop", kind: "claude", status: "blocked", title: "Checkout", waiting: true },
@@ -23,10 +30,12 @@ function fakeDeps(mode: McpMode = "full") {
     send: async (id, text) => { calls.push(["send", id, text]); return id === "w1:p2" ? "queued" : "sent"; },
     answer: async (id, option, hash) => { calls.push(["answer", id, option, hash]); },
     log: (what, a, detail) => calls.push(["log", what, a.id, detail]),
-    projects: () => [{ name: "api", path: "~/src/api", agents: 2 }, { name: "blog", path: "~/src/blog", agents: 1 }, { name: "leer", path: "~/src/leer", agents: 0 }, { name: "shop", path: "~/src/shop", agents: 1 }],
+    projects: () => [{ name: "api", path: "~/src/api", agents: 2, git: true }, { name: "blog", path: "~/src/blog", agents: 1 }, { name: "leer", path: "~/src/leer", agents: 0 }, { name: "shop", path: "~/src/shop", agents: 1, git: true }],
     kinds: () => ["claude", "codex", "agy"],
     maxAgents: () => 20,
-    start: async o => { calls.push(["start", o]); return "w9:p1"; },
+    options: () => OPTIONS,
+    start: async o => { calls.push(["start", o]); return { id: "w9:p1", model: o.model || "opus", effort: o.effort || "high", mode: o.mode || "auto" }; },
+    createProject: async o => { calls.push(["project", o]); return { name: o.name, path: "~/src/" + o.name, agents: 0, git: o.git || !!o.clone }; },
   };
   return { d, calls, dialogs };
 }
@@ -47,8 +56,8 @@ test("initialize, Benachrichtigung, unbekannte Methode", async () => {
 
 test("Werkzeuge je Stufe: aus keine, lesen ohne Schreibwerkzeuge, voll alle", async () => {
   expect(toolsFor("off")).toEqual([]);
-  expect(toolsFor("read").map(t => t.name)).toEqual(["list_agents", "read_chat", "list_projects", "pending_questions"]);
-  expect(toolsFor("full").map(t => t.name)).toEqual(["list_agents", "read_chat", "list_projects", "pending_questions", "send_message", "answer_question", "start_agent"]);
+  expect(toolsFor("read").map(t => t.name)).toEqual(["list_agents", "read_chat", "list_projects", "agent_options", "pending_questions"]);
+  expect(toolsFor("full").map(t => t.name)).toEqual(["list_agents", "read_chat", "list_projects", "agent_options", "pending_questions", "send_message", "answer_question", "start_agent", "create_project"]);
   const { d, calls } = fakeDeps("read");
   const l = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/list" });
   expect(l.result.tools.map((t: any) => t.name)).not.toContain("send_message");
@@ -221,11 +230,11 @@ test("start_agent: nur bei Lesen und steuern, Projekt und Art geprüft, Obergren
   expect(full.calls).toEqual([]);
   // Erfolg: Standard claude, Projektname ohne Groß/klein, antigravity heißt intern agy
   const ok = JSON.parse(text(await call(d, "start_agent", { project: "LEER", prompt: "  Lies die README  ", title: "Doku" })));
-  expect(ok).toMatchObject({ agent: "w9:p1", project: "leer", kind: "claude", first_message: "sent" });
+  expect(ok).toMatchObject({ agent: "w9:p1", project: "leer", kind: "claude", first_message: "sent", model: "opus", mode: "auto" });
   expect(calls[0]).toEqual(["start", { project: "leer", kind: "claude", prompt: "Lies die README", title: "Doku" }]);
-  expect(calls[1]).toEqual(["log", "start", "w9:p1", "claude: Lies die README"]);
+  expect(calls[1]).toEqual(["log", "start", "w9:p1", "claude opus: Lies die README"]);
   await call(d, "start_agent", { project: "blog", kind: "antigravity" });
-  expect(calls[2]).toEqual(["start", { project: "blog", kind: "agy", prompt: undefined, title: undefined }]);
+  expect(calls[2]).toEqual(["start", { project: "blog", kind: "agy", prompt: undefined }]);
   expect(text(await call(d, "start_agent", { project: "leer", prompt: "x".repeat(8001) }))).toContain("too long");
 });
 
@@ -238,7 +247,7 @@ test("start_agent, dann send_message mit der neuen ID, read_chat zeigt beide Nac
     const id = "w9:p" + (list.length + 1);
     list.push({ id, project: o.project, kind: o.kind, status: o.prompt ? "working" : "idle", title: o.title || "", waiting: false });
     chats[id] = o.prompt ? [{ role: "user", text: o.prompt }] : [];
-    return id;
+    return { id };
   };
   d.send = async (id, t) => { (chats[id] ||= []).push({ role: "user", text: t }); return "sent"; };
   d.chat = async (id, limit) => (chats[id] || []).slice(-limit);
@@ -259,10 +268,81 @@ test("main.ts: Projekte aus derselben Quelle wie Neuer Agent, Start wie in der A
   expect(deps).toContain("const l = listProjects();");
   expect(deps).toContain("if (!listProjects().projects.includes(o.project))");
   expect(deps).toContain("mcpWrite();");
-  expect(deps).toContain("agentPick(o.kind)");
-  expect(deps).toContain('actions.startAgent({ cwd, mode: o.kind === "claude" ? "auto" : undefined');
-  expect(deps).toContain("poller.snapshot.agents.some(a => a.id === pane)");
+  // Derselbe Weg wie POST /api/agents, mit Warten auf die Bereitschaft
+  expect(src).toContain('if (req.method === "POST" && p === "/api/agents") return json(await startNewAgent(await body()));');
+  expect(deps).toContain("r = await startNewAgent({ agent: o.kind, project: o.project, mode, model: o.model, effort: o.effort, prompt: o.prompt, name: o.title, worktree: o.branch }, true)");
+  expect(deps).toContain('const mode = o.mode || (o.kind === "claude" ? "auto" : undefined);');
+  expect(deps).toContain("poller.snapshot.agents.some(a => a.id === r.pane)");
+  expect(deps).toContain("newProject(PROJECTS_ROOT, o.name, { git: o.git, clone: o.clone }, gitRun)");
   expect(deps).toContain("kinds: () => FEATURES.kinds");
   // Obergrenze nur aus der festen Auswahl
   expect(src).toContain("MCP_MAX_AGENTS.includes(Number(b.maxAgents))");
+});
+
+test("agent_options: Modelle mit Effort, Modi und Vorgaben je Art, Antigravity unter seinem Namen", async () => {
+  const { d } = fakeDeps("read");
+  const all = JSON.parse(text(await call(d, "agent_options")));
+  expect(all.map((o: any) => o.kind)).toEqual(["claude", "codex", "antigravity"]);
+  const c = all[0];
+  expect(c).toMatchObject({ default_model: "opus", default_mode: "auto", title: true });
+  expect(c.models[0]).toEqual({ id: "opus", name: "Opus 5.5", efforts: ["low", "medium", "high", "xhigh", "max"], default_effort: "high" });
+  expect(c.modes.map((m: any) => m.id)).toEqual(["default", "acceptEdits", "plan", "auto"]);
+  expect(all[2].modes).toBeUndefined();
+  expect(JSON.parse(text(await call(d, "agent_options", { kind: "antigravity" }))).length).toBe(1);
+  expect(text(await call(d, "agent_options", { kind: "gemini" }))).toBe("Unknown or not set up kind gemini. Kinds set up: claude, codex, antigravity");
+});
+
+test("start_agent: Modell, Effort, Modus, Name und Branch werden geprüft und weitergegeben", async () => {
+  const { d, calls } = fakeDeps();
+  const ok = JSON.parse(text(await call(d, "start_agent", { project: "api", model: "Sonnet", effort: "LOW", mode: "plan", title: "Review", branch: "feature/x", prompt: "Los" })));
+  expect(calls[0]).toEqual(["start", { project: "api", kind: "claude", prompt: "Los", model: "sonnet", effort: "low", mode: "plan", title: "Review", branch: "feature/x" }]);
+  expect(ok).toMatchObject({ model: "sonnet", effort: "low", mode: "plan", title: "Review" });
+  // Name statt ID: "Opus 5.5" und "opus" treffen dasselbe Modell
+  await call(d, "start_agent", { project: "leer", model: "Opus 5.5" });
+  expect(calls.at(-2)![1].model).toBe("opus");
+  // Effort ohne Modell gilt für das Standardmodell
+  await call(d, "start_agent", { project: "leer", effort: "max" });
+  expect(calls.at(-2)![1].effort).toBe("max");
+  const n = calls.length;
+  const bad = async (args: any) => { const r = await call(d, "start_agent", { project: "api", ...args }); expect(r.result.isError).toBe(true); return text(r); };
+  expect(await bad({ model: "gpt-9" })).toBe("Unknown model gpt-9 for claude. Models: opus (Opus 5.5), sonnet (Sonnet 5.5), haiku (Haiku 5.5)");
+  expect(await bad({ model: "sonnet", effort: "max" })).toBe("Effort max is not available for sonnet. Efforts: low, medium, high");
+  expect(await bad({ model: "haiku", effort: "low" })).toBe("Model haiku of claude has no effort levels");
+  expect(await bad({ mode: "yolo" })).toBe("Unknown mode yolo for claude. Modes: default, acceptEdits, plan, auto");
+  expect(await bad({ kind: "codex", mode: "plan" })).toBe("codex has no permission modes at start");
+  expect(await bad({ kind: "antigravity", title: "x" })).toBe("title works only for claude and codex, not for antigravity");
+  expect(await bad({ project: "leer", branch: "feature/x" })).toContain("leer is not a git repository");
+  expect(await bad({ branch: "../../etc" })).toContain("Invalid branch name");
+  expect(await bad({ branch: "-f" })).toContain("Invalid branch name");
+  expect(calls.length).toBe(n);
+});
+
+test("start_agent: Fehler beim Start nennt den Schritt und die ID, wenn der Agent weiterläuft", async () => {
+  const { ActionError, StartError } = await import("../server/actions.ts");
+  const { d, calls } = fakeDeps();
+  d.start = async () => { throw new StartError(502, "Erste Nachricht senden", "herdr: weg", "w9:p4", true); };
+  const r = await call(d, "start_agent", { project: "leer", prompt: "Los" });
+  expect(r.result.isError).toBe(true);
+  expect(text(r)).toBe("start_agent failed. Erste Nachricht senden: herdr: weg (der Agent läuft trotzdem, ID w9:p4)");
+  d.start = async () => { throw new ActionError(504, "x"); };
+  expect(text(await call(d, "start_agent", { project: "leer" }))).toBe("start_agent failed. x");
+  d.start = async () => { throw new Error("geheim"); };
+  expect(text(await call(d, "start_agent", { project: "leer" }))).toBe("start_agent failed. Internal error");
+  expect(calls.filter(c => c[0] === "log")).toEqual([]);
+});
+
+test("create_project: Name geprüft, keine Kollision, git init oder Klon, nur bei Lesen und steuern", async () => {
+  const ro = fakeDeps("read");
+  expect((await call(ro.d, "create_project", { name: "neu" })).result.isError).toBe(true);
+  const { d, calls } = fakeDeps();
+  const ok = JSON.parse(text(await call(d, "create_project", { name: "neu", git_init: true })));
+  expect(ok).toEqual({ project: "neu", path: "~/src/neu", git: true, note: "Use this name with start_agent." });
+  expect(calls[0]).toEqual(["project", { name: "neu", git: true, clone: undefined }]);
+  await call(d, "create_project", { name: "klon", clone_url: "https://github.com/x/y.git" });
+  expect(calls.at(-2)).toEqual(["project", { name: "klon", git: false, clone: "https://github.com/x/y.git" }]);
+  const n = calls.length;
+  for (const name of ["../x", "a/b", ".versteckt", "", "x".repeat(65), "mit leer"]) expect(text(await call(d, "create_project", { name }))).toContain("Invalid name");
+  expect(text(await call(d, "create_project", { name: "API" }))).toBe("Project api already exists. Use it with start_agent or choose another name.");
+  expect(text(await call(d, "create_project", { name: "z", git_init: true, clone_url: "https://github.com/x/y" }))).toContain("either git_init or clone_url");
+  expect(calls.length).toBe(n);
 });

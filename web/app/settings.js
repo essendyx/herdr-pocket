@@ -717,9 +717,9 @@
   // Fernsteuerung per MCP (z. B. eigener Connector in Claude): Einrichtung, Prüfung und Stufe. Nur mit Cloudflare Access.
   const MCP_OPTS = [["off", "Aus"], ["read", "Nur lesen"], ["full", "Lesen und steuern"]];
   // Werkzeuge des Endpunkts und ab welcher Stufe es sie gibt (server/mcp.ts)
-  const MCP_TOOLS = [["list_agents", "read", "Laufende Agents mit Status"], ["read_chat", "read", "Letzte Nachrichten eines Agents"], ["list_projects", "read", "Projekte zum Starten, auch ohne Agent"],
+  const MCP_TOOLS = [["list_agents", "read", "Laufende Agents mit Status"], ["read_chat", "read", "Letzte Nachrichten eines Agents"], ["list_projects", "read", "Projekte zum Starten, auch ohne Agent"], ["agent_options", "read", "Modelle, Effort und Modi je Agent-Art"],
     ["pending_questions", "read", "Offene Fragen und Freigaben"], ["send_message", "full", "Nachricht an einen Agent senden"], ["answer_question", "full", "Frage oder Freigabe beantworten"],
-    ["start_agent", "full", "Neuen Agent in einem Projekt starten"]];
+    ["start_agent", "full", "Neuen Agent starten, mit Modell, Effort, Modus, Name, Branch"], ["create_project", "full", "Neues Projekt anlegen, leer, mit git init oder als Klon"]];
   const MCP_MAX = [10, 20, 30];
   let mcpCheck = null, mcpChecking = false;
   let mcpEdit = false;
