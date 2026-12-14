@@ -28,7 +28,8 @@ import { describeDrop, matchSent, pruneDismissed } from "./dropped.ts";
 import { sessionUsage } from "./cost.ts";
 import { accessVerifier } from "./auth.ts";
 import { allowedHosts, hostOk, originOk, checkCsrf as csrfOk, clientIp, behindTunnel, shareOk, previewSiteOk } from "./security.ts";
-import { loadConfig, ConfigError } from "./config.ts";
+import { loadConfig, ConfigError, mcpAudience } from "./config.ts";
+import { mcpHttp, MCP_MODES, MCP_CALLBACKS, McpConfigError, normMcpUrl, validAud, checkMcpSetup, type McpDeps, type McpMode } from "./mcp.ts";
 import { imagePath, imageName } from "./images.ts";
 import { MAX_UPLOAD, saveUpload, uploadPath } from "./uploads.ts";
 import { cleanOld, usage as storageUsage } from "./cleanup.ts";
@@ -129,6 +130,31 @@ let CFG!: ReturnType<typeof loadConfig>;
 try { CFG = loadConfig(process.env, homedir(), DEV); }
 catch (e) { if (e instanceof ConfigError) { console.error("Konfiguration: " + e.message); process.exit(1); } throw e; }
 const ORIGIN = CFG.origin;
+// Fernsteuerung per MCP: nur mit Cloudflare Access und eigener Access-App (Managed OAuth), siehe server/mcp.ts.
+// Adresse und AUD-Tag kommen aus den Einstellungen (mcp.json), sonst aus der Umgebung (Installationsassistent).
+let MCP_ENV_AUD = "";
+try { MCP_ENV_AUD = CFG.auth.kind === "cloudflare" ? mcpAudience(process.env) : ""; }
+catch (e) { if (e instanceof ConfigError) { console.error("Konfiguration: " + e.message); process.exit(1); } throw e; }
+if (MCP_ENV_AUD && !validAud(MCP_ENV_AUD)) { console.error("Konfiguration: HERDR_APP_MCP_AUD ist kein AUD-Tag (64 Zeichen 0-9, a-f), wird ignoriert"); MCP_ENV_AUD = ""; }
+let MCP_ENV_URL = "";
+try { MCP_ENV_URL = normMcpUrl(process.env.HERDR_APP_MCP_URL); } catch { console.error("Konfiguration: HERDR_APP_MCP_URL ist ungültig, wird ignoriert"); }
+type McpFile = { mode?: string; aud?: string; url?: string };
+function mcpSetup() {
+  const f = readJson<McpFile>("mcp.json", {});
+  const aud = typeof f.aud === "string" && validAud(f.aud) ? f.aud : MCP_ENV_AUD;
+  const url = typeof f.url === "string" && f.url ? f.url : MCP_ENV_URL;
+  return { aud, url, audFrom: f.aud && validAud(f.aud) ? "app" : MCP_ENV_AUD ? "env" : "", urlFrom: f.url ? "app" : MCP_ENV_URL ? "env" : "" };
+}
+let mcpVerifierCache: { aud: string; v: (r: Request) => Promise<{ email: string } | null> } | null = null;
+function verifyMcpFor(): ((r: Request) => Promise<{ email: string } | null>) | null {
+  if (CFG.auth.kind !== "cloudflare") return null;
+  const aud = mcpSetup().aud;
+  if (!aud) return null;
+  if (mcpVerifierCache?.aud !== aud) mcpVerifierCache = { aud, v: accessVerifier(CFG.auth.issuer, aud, CFG.auth.emails) };
+  return mcpVerifierCache.v;
+}
+// Server-zu-Server-Clients schicken keinen Origin. Kommt einer mit, nur von diesen Seiten (gegen CSRF aus dem Browser).
+const MCP_ORIGINS = new Set((process.env.HERDR_APP_MCP_ORIGINS || "https://claude.ai,https://claude.com").split(/[\s,]+/).filter(Boolean).map(o => o.replace(/\/+$/, "")));
 // Host-Header, unter denen die App antwortet (gegen DNS Rebinding), und Origin-Prüfung auch im lokalen Betrieb ohne ORIGIN
 const ALLOWED_HOSTS = allowedHosts({ origin: ORIGIN, host: HOST, port: PORT, extra: process.env.HERDR_APP_ALLOWED_HOSTS });
 const sameOrigin = (req: Request) => originOk(req, ORIGIN, ALLOWED_HOSTS);
@@ -2108,6 +2134,37 @@ async function route(req: Request, url: URL): Promise<Response> {
     scheduleState();
     return json(featureView());
   }
+  if (req.method === "GET" && p === "/api/settings/mcp") return json(mcpView());
+  if (req.method === "PUT" && p === "/api/settings/mcp") {
+    if (CFG.auth.kind !== "cloudflare") return fail(409, "Fernsteuerung geht nur mit Cloudflare Access");
+    const b = await body();
+    const cur = readJson<McpFile>("mcp.json", {});
+    const next: McpFile = { ...cur };
+    if (b.mode !== undefined) {
+      if (!MCP_MODES.includes(b.mode as McpMode)) return fail(400, "Unbekannte Stufe");
+      next.mode = b.mode;
+    }
+    if (b.url !== undefined) {
+      try { next.url = normMcpUrl(b.url); } catch (e: any) { return fail(400, e instanceof McpConfigError ? e.message : "Adresse ungültig, z. B. https://herdr-mcp.example.com"); }
+      if (next.url && new URL(next.url).host === new URL(ORIGIN).host) return fail(400, "Die Fernsteuerung braucht eine eigene Adresse, nicht die der App");
+    }
+    if (b.aud !== undefined) {
+      const aud = String(b.aud || "").trim().toLowerCase();
+      if (aud && !validAud(aud)) return fail(400, "Der AUD-Tag hat 64 Zeichen (0-9, a-f)");
+      if (aud && aud === CFG.auth.aud) return fail(400, "Das ist der AUD-Tag der App. Die Fernsteuerung braucht eine eigene Access-App");
+      next.aud = aud;
+    }
+    if (!next.url) delete next.url;
+    if (!next.aud) delete next.aud;
+    writeJson("mcp.json", next);
+    return json(mcpView());
+  }
+  if (req.method === "POST" && p === "/api/settings/mcp/check") {
+    if (CFG.auth.kind !== "cloudflare") return fail(409, "Fernsteuerung geht nur mit Cloudflare Access");
+    const { url } = mcpSetup();
+    if (!url) return fail(400, "Erst die Adresse eintragen");
+    return json(await checkMcpSetup(url, CFG.auth.issuer));
+  }
   if (req.method === "GET" && p === "/api/settings/storage") return json({ days: cleanupDays(), ...storageUsage(UPLOAD_DIR, IMG_DIR) });
   if (req.method === "PUT" && p === "/api/settings/storage") {
     const d = Number((await body()).days);
@@ -2435,6 +2492,16 @@ export const server = Bun.serve({
       const h = await browserHealth(BROWSER);
       return json(h, h.ok ? 200 : 503);
     }
+    // Fernsteuerung per MCP von außen (server/mcp.ts): eigene Access-App, deshalb vor Host- und CSRF-Prüfung der App
+    if (url.pathname === "/mcp") {
+      const verifyMcp = verifyMcpFor();
+      if (!verifyMcp) return fail(404, "Nicht gefunden");
+      const origin = req.headers.get("origin");
+      if (origin && !MCP_ORIGINS.has(origin)) return fail(403, "Anfrage abgelehnt");
+      if (req.method === "POST" && !/^application\/json\b/i.test(req.headers.get("content-type") || "")) return fail(415, "JSON erwartet");
+      if (!(await verifyMcp(req))) return fail(401, "Nicht angemeldet");
+      return mcpHttp(mcpDeps, req, appName());
+    }
     // Schnittstelle für die Agents (MCP-Server herdr): eigener Token statt Browser-Anmeldung, nur von diesem Rechner
     if (url.pathname.startsWith("/api/agent/")) {
       if (!hostOk(req, ALLOWED_HOSTS) || !agentAuthOk(req, AGENT_TOKEN, srv.requestIP(req)?.address, [HOST])) return fail(401, "Nicht angemeldet");
@@ -2571,6 +2638,60 @@ function usageAlerts() {
 const AGENT_TOKEN = ensureAgentToken(STATE_DIR);
 const STREAMDECK_TOKEN = ensureStreamdeckToken(STATE_DIR);
 const agentNotifyLimit = new NotifyLimit(10, 60_000);
+// Fernsteuerung per MCP: Stufe aus mcp.json (ohne Angabe: nur lesen), schreibende Werkzeuge höchstens 30 in 10 Minuten
+function mcpMode(): McpMode {
+  const m = readJson<McpFile>("mcp.json", {}).mode;
+  return MCP_MODES.includes(m as McpMode) ? m as McpMode : "read";
+}
+function mcpView() {
+  const s = mcpSetup();
+  const team = CFG.auth.kind === "cloudflare" ? CFG.auth.issuer : "";
+  return {
+    available: CFG.auth.kind === "cloudflare", configured: !!(team && s.aud), mode: mcpMode(), url: s.url, urlFrom: s.urlFrom,
+    audHint: s.aud ? "…" + s.aud.slice(-6) : "", audFrom: s.audFrom, team, callbacks: MCP_CALLBACKS,
+    target: HOST + ":" + PORT, suggest: ORIGIN.startsWith("https://") ? "https://mcp-" + new URL(ORIGIN).host + "/mcp" : "",
+  };
+}
+const mcpWriteLimit = new NotifyLimit(30, 600_000);
+const mcpWrite = () => { if (!mcpWriteLimit.take()) throw new ActionError(429, "Too many write actions, try again in a few minutes"); };
+const mcpWaiting = (a: Agent) => a.status === "blocked" || maybeBlocked.has(a.id);
+const mcpDeps: McpDeps = {
+  mode: mcpMode,
+  agents: () => poller.snapshot.agents.map(a => ({ id: a.id, project: a.project, kind: a.kind || "claude", status: mcpWaiting(a) ? "blocked" : a.status, title: plainTitle(a.title), waiting: mcpWaiting(a) })),
+  async chat(id, limit) {
+    const a = agentOf(id); if (!a) return [];
+    const i = await session(a);
+    const out: { role: "user" | "assistant"; text: string; at?: string }[] = [];
+    for (const x of i?.feed || []) {
+      if (x.t === "user") out.push({ role: "user", text: String(x.v || ""), at: x.at ? new Date(x.at).toISOString() : undefined });
+      else if (x.t === "text") out.push({ role: "assistant", text: String(x.v || ""), at: x.at ? new Date(x.at).toISOString() : undefined });
+    }
+    return out.slice(-limit);
+  },
+  async dialog(id) {
+    const d = await actions.dialog(id).catch(() => null);
+    if (!d) return null;
+    const question = [d.title, d.question, d.detail].filter(Boolean).join("\n");
+    const unsupported = d.multi ? "Multiple choice question, please answer it in the app" : d.kind === "question" && d.input ? "This question needs typed input, please answer it in the app" : undefined;
+    return { question, options: d.options.map((label, n) => ({ n: n + 1, label })), hash: d.hash, unsupported };
+  },
+  async send(id, text) {
+    const a = agentOf(id); if (!a) throw new ActionError(404, "Agent not found");
+    mcpWrite();
+    if (!doppelt.erstmals(a.id, text)) return "sent";
+    if (a.status === "working") { queue.push(a.id, text, undefined, homeOf(a)); scheduleState(); return "queued"; }
+    await actions.sendPrompt(a.id, text);
+    return "sent";
+  },
+  async answer(id, option, hash) {
+    mcpWrite();
+    await actions.answer(id, hash, option);
+    setTimeout(scheduleState, 500); setTimeout(scheduleState, 1500);
+  },
+  log(what, a, detail) {
+    broadcast({ type: "activity", entry: activity.add({ s: "mcp", pane: a.id, project: a.project, w: LABEL.mcp, d: (what === "send" ? "Nachricht: " : "Antwort: ") + detail }) });
+  },
+};
 // Aufgaben-Backlog (backlog.json): jede Änderung geht an alle offenen Apps, Agents legen höchstens 10 Einträge je Minute ab
 const backlog = new Backlog(STATE_DIR, () => broadcast({ type: "backlog" }));
 const backlogLimit = new NotifyLimit(10, 60_000);

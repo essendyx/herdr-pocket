@@ -17,7 +17,7 @@ TODO=()
 mkdir -p "$STATE"; chmod 700 "$STATE"
 [ -f "$CONF" ] || { warn "$CONF is missing, nothing to set up (run install.sh on the host)"; exit 0; }
 # install.conf nie als Shell-Code ausführen: nur bekannte Schlüssel mit gültigem Wert (dieselbe Liste wie in install.sh)
-CONF_KEYS="AG_CLAUDE AG_CODEX AG_AGY AG_OPENCODE LOCAL_MODEL ACCESS LOGIN PROJECTS PORT HOST ORIGIN PREVIEW ZONE CF_TEAM CF_EMAIL BROWSER VOICE TELEGRAM MAIL ANSWERS TIPS AGENT_TIPS USAGE GH SEARCH AI_BASE AI_MODEL SMTP_HOST SMTP_PORT SMTP_FROM SMTP_USER BROWSER_MEM"
+CONF_KEYS="AG_CLAUDE AG_CODEX AG_AGY AG_OPENCODE LOCAL_MODEL ACCESS LOGIN PROJECTS PORT HOST ORIGIN PREVIEW ZONE CF_TEAM CF_EMAIL MCP MCP_URL BROWSER VOICE TELEGRAM MAIL ANSWERS TIPS AGENT_TIPS USAGE GH SEARCH AI_BASE AI_MODEL SMTP_HOST SMTP_PORT SMTP_FROM SMTP_USER BROWSER_MEM"
 conf_unquote() {
   local v=$1 out=""
   while [ -n "$v" ]; do
@@ -32,7 +32,7 @@ conf_unquote() {
 }
 conf_valid() {
   case "$1" in
-    AG_*|BROWSER|VOICE|TELEGRAM|MAIL|ANSWERS|TIPS|AGENT_TIPS|USAGE|GH|SEARCH) case "$2" in j|n|'') return 0 ;; esac; return 1 ;;
+    AG_*|BROWSER|VOICE|TELEGRAM|MAIL|ANSWERS|TIPS|AGENT_TIPS|USAGE|GH|SEARCH|MCP) case "$2" in j|n|'') return 0 ;; esac; return 1 ;;
     ACCESS) case "$2" in cloudflare|vpn|local|lokal|'') return 0 ;; esac; return 1 ;;
     LOGIN) case "$2" in password|passwort|access|none|keine|'') return 0 ;; esac; return 1 ;;
     PORT|SMTP_PORT) case "$2" in *[!0-9]*) return 1 ;; esac; return 0 ;;
