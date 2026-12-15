@@ -127,7 +127,8 @@
       features:
         sblock("Ein- und ausschalten", sgroup("featGroup", featSetHTML())) +
         sblock("Fernsteuerung (MCP)", sgroup("mcpGroup", mcpSetHTML())) +
-        (H.S.browser ? sblock("Browser (MCP)", sgroup("browserSetGroup", browserSetHTML())) : ""),
+        (H.S.browser ? sblock("Browser (MCP)", sgroup("browserSetGroup", browserSetHTML())) : "") +
+        sblock("MCP-Server für die Agents", sgroup("mcpsGroup", mcpsSetHTML())),
       data:
         sblock("Anmeldung", sgroup("secGroup", secSetHTML()), ' id="secWrap"' + (integ.sec ? "" : " hidden")) +
         sblock("Sichern und umziehen", sgroup("bkGroup", bkSetHTML())) +
@@ -380,7 +381,7 @@
       '<div class="chips">' + SLEEP_OPTS.map(([h, l]) => '<button type="button" data-sleep-hours="' + h + '" aria-pressed="' + ((H.settings.sleepHours ?? 12) === h) + '">' + l + '</button>').join("") + '</div></div>';
   }
   // Einstellungen der Spracheingabe und der Browser-Integration: vom Server geladen, Gruppen werden einzeln neu gezeichnet
-  const integ = { mcp: null, acct: null, opt: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
+  const integ = { mcps: null, mcp: null, acct: null, opt: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
   // Funktionen an- und abschalten, wie im Installationsassistenten. Was nicht installiert ist, bleibt grau mit Hinweis.
   function featSetHTML() {
     const v = integ.feat;
@@ -1083,6 +1084,100 @@
         '<small class="muted">Gilt für Claude Code. Neue Agents nutzen das sofort, laufende erst nach einem Neustart.</small>' +
       '</div>');
   }
+  // MCP-Server für die Agents (server/routes/mcpservers.ts): die App trägt sie bei allen eingeschalteten Agent-Arten ein,
+  // Tokens bleiben auf dem Server. mcpsForm: offenes Formular (neu oder Ändern), mcpsDel: Name, dessen Löschen scharf ist.
+  let mcpsForm = null, mcpsDel = "";
+  const MCPS_STATE = { eingetragen: "eingetragen", fehlt: "fehlt noch", belegt: "Name belegt", fehler: "Fehler beim Eintragen" };
+  const mcpsKind = k => k === "opencode" ? "opencode" : (KIND_CHIP[k] || k);
+  function mcpsSetHTML() {
+    const v = integ.mcps;
+    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    const head = '<div class="row"><small class="muted">Die App trägt diese Server bei den eingeschalteten Agents ein, Tokens bleiben in der App. Laufende Agents sehen Änderungen erst beim nächsten Start.</small></div>';
+    const imp = v.importable && v.importable.length ? '<div class="row"><div class="lbl">In Claude Code gefunden<small>' + esc(v.importable.join(", ")) + '</small></div><button type="button" class="btn" data-mcps-import>Übernehmen</button></div>' : "";
+    const rows = v.servers.map(s => {
+      const h = s.health;
+      const hl = !h ? "" : h.ok ? (typeof h.tools === "number" ? " · erreichbar, " + h.tools + " Werkzeuge" : " · erreichbar") : " · nicht erreichbar: " + h.error;
+      const where = s.type === "remote" ? s.url : [s.command].concat(s.args || []).join(" ");
+      const kinds = v.kinds.map(k => {
+        const stt = (s.state || {})[k];
+        return '<div class="row"><div class="lbl">' + esc(mcpsKind(k)) + '<small>' + esc(MCPS_STATE[stt] || stt || "") + '</small></div>' +
+          (stt === "belegt" ? '<button type="button" class="btn" data-mcps-take="' + esc(s.name) + '" data-kind="' + k + '">Übernehmen</button>' : "") +
+          '<button type="button" class="switch" role="switch" data-mcps-agent="' + esc(s.name) + '" data-kind="' + k + '" aria-checked="' + !!(s.agents || {})[k] + '" aria-label="' + esc(mcpsKind(k)) + '"></button></div>';
+      }).join("");
+      return '<div class="row col"><div class="lbl">' + esc(s.name) + '<small>' + esc(where + hl) + '</small></div>' + kinds +
+        '<div class="btnrow"><button type="button" class="btn" data-mcps-check="' + esc(s.name) + '">Prüfen</button><button type="button" class="btn" data-mcps-edit="' + esc(s.name) + '">Ändern</button>' +
+        '<button type="button" class="btn' + (mcpsDel === s.name ? " warn" : "") + '" data-mcps-del="' + esc(s.name) + '">' + (mcpsDel === s.name ? "Wirklich löschen?" : "Löschen") + '</button></div></div>';
+    }).join("");
+    return head + imp + rows + (mcpsForm ? mcpsFormHTML() : '<div class="row"><button type="button" class="btn" data-mcps-new>Neuer MCP-Server</button></div>');
+  }
+  function mcpsFormHTML() {
+    const f = mcpsForm, s = f.server || {};
+    const typ = (k, l) => '<button type="button" data-mcps-type="' + k + '" aria-pressed="' + (f.type === k) + '">' + l + '</button>';
+    return '<div class="row col"><div class="lbl">' + (f.editing ? "MCP-Server " + esc(f.editing) + " ändern" : "Neuer MCP-Server") + '</div>' +
+      (f.editing ? "" : field("mcpsName", "Name", s.name, ' placeholder="z. B. obsidian"')) +
+      '<div class="chips">' + typ("remote", "Entfernt (HTTP)") + typ("local", "Lokal (Befehl)") + '</div>' +
+      (f.type === "remote"
+        ? field("mcpsUrl", "Adresse", s.url, ' inputmode="url" placeholder="https://mcp.example.com/mcp"') +
+          field("mcpsToken", "Token (Bearer)", "", ' type="password" placeholder="' + (s.hasSecret ? "leer lassen: bleibt wie es ist" : "optional") + '"')
+        : field("mcpsCmd", "Befehl", s.command, ' placeholder="z. B. npx"') +
+          field("mcpsArgs", "Argumente, durch Leerzeichen getrennt", (s.args || []).join(" "))) +
+      '<div class="btnrow"><button type="button" class="btn primary" data-mcps-save>Speichern</button><button type="button" class="btn" data-mcps-cancel>Abbrechen</button></div></div>';
+  }
+  function mcpsReload(msg) {
+    return API.get("/api/mcp-servers").then(v => { integ.mcps = v; paintInteg("mcpsGroup"); if (msg) toast(msg); }, e => toast(e.message));
+  }
+  const mcpsFind = n => integ.mcps && integ.mcps.servers.find(s => s.name === n);
+  function mcpsBody(s, agents) {
+    const b = { name: s.name, type: s.type, agents: agents || s.agents || {} };
+    if (s.type === "remote") b.url = s.url; else { b.command = s.command; b.args = s.args || []; b.env = s.env || {}; if (s.secretEnv) b.secretEnv = s.secretEnv; }
+    return b;
+  }
+  function mcpsClick(t) {
+    const d = t.dataset;
+    if (t.hasAttribute("data-mcps-new")) { mcpsForm = { editing: null, type: "remote", server: null }; paintInteg("mcpsGroup"); return true; }
+    if (t.hasAttribute("data-mcps-cancel")) { mcpsForm = null; paintInteg("mcpsGroup"); return true; }
+    if (d.mcpsType) { if (mcpsForm) { mcpsForm.type = d.mcpsType; paintInteg("mcpsGroup"); } return true; }
+    if (d.mcpsEdit) { const s = mcpsFind(d.mcpsEdit); if (s) { mcpsForm = { editing: s.name, type: s.type, server: s }; paintInteg("mcpsGroup"); } return true; }
+    if (t.hasAttribute("data-mcps-save")) {
+      const f = mcpsForm; if (!f) return true;
+      const name = f.editing || val("mcpsName").trim();
+      const b = { name, type: f.type, agents: f.server ? f.server.agents : Object.fromEntries(integ.mcps.kinds.map(k => [k, true])) };
+      if (f.type === "remote") { b.url = val("mcpsUrl").trim(); const tok = val("mcpsToken"); if (tok.trim()) b.token = tok.trim(); }
+      else { b.command = val("mcpsCmd").trim(); b.args = val("mcpsArgs").split(/\s+/).filter(Boolean); }
+      (f.editing ? API.put("/api/mcp-servers/" + encodeURIComponent(name), b) : API.post("/api/mcp-servers", b))
+        .then(() => { mcpsForm = null; return mcpsReload("Gespeichert"); }, e => toast(e.message));
+      return true;
+    }
+    if (d.mcpsAgent) {
+      const s = mcpsFind(d.mcpsAgent); if (!s) return true;
+      const agents = Object.assign({}, s.agents, { [d.kind]: !(s.agents || {})[d.kind] });
+      toast("Trage ein …");
+      API.put("/api/mcp-servers/" + encodeURIComponent(s.name), mcpsBody(s, agents)).then(() => mcpsReload("Gespeichert"), e => toast(e.message));
+      return true;
+    }
+    if (d.mcpsTake) { API.post("/api/mcp-servers/" + encodeURIComponent(d.mcpsTake) + "/takeover", { kind: d.kind }).then(() => mcpsReload("Übernommen"), e => toast(e.message)); return true; }
+    if (d.mcpsCheck) {
+      toast("Prüfe …");
+      API.post("/api/mcp-servers/" + encodeURIComponent(d.mcpsCheck) + "/check").then(r => {
+        const s = mcpsFind(d.mcpsCheck); if (s) s.health = r.health;
+        paintInteg("mcpsGroup"); toast(r.health.ok ? "Erreichbar" : "Nicht erreichbar");
+      }, e => toast(e.message));
+      return true;
+    }
+    if (d.mcpsDel) {
+      // Zweimal tippen statt Bestätigungsdialog
+      if (mcpsDel !== d.mcpsDel) { mcpsDel = d.mcpsDel; paintInteg("mcpsGroup"); setTimeout(() => { if (mcpsDel === d.mcpsDel) { mcpsDel = ""; paintInteg("mcpsGroup"); } }, 4000); return true; }
+      mcpsDel = "";
+      API.del("/api/mcp-servers/" + encodeURIComponent(d.mcpsDel)).then(() => mcpsReload("Gelöscht"), e => toast(e.message));
+      return true;
+    }
+    if (t.hasAttribute("data-mcps-import")) {
+      toast("Übernehme …");
+      API.post("/api/mcp-servers/import", { names: integ.mcps.importable }).then(r => mcpsReload("Übernommen: " + (r.imported || []).join(", ")), e => toast(e.message));
+      return true;
+    }
+    return false;
+  }
   // E-Mail per SMTP: die App verschickt Ergebnisse von Aufträgen selbst, egal welche KI sie erarbeitet hat
   const MAIL_PRESET = { gmail: ["smtp.gmail.com", 465, "tls"], outlook: ["smtp.office365.com", 587, "starttls"] };
   function mailSetHTML() {
@@ -1292,6 +1387,7 @@
     paintGroup("diskGroup", diskSetHTML, f("diskGroup"));
     paintGroup("statusGroup", statusSetHTML, f("statusGroup"));
     paintGroup("featGroup", featSetHTML, f("featGroup"));
+    paintGroup("mcpsGroup", mcpsSetHTML, f("mcpsGroup"));
   }
   function loadInteg() {
     loadDoctor();
@@ -1302,6 +1398,7 @@
     API.get("/api/settings/telegram").then(v => { integ.tg = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/storage").then(v => { integ.store = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/mcp").then(v => { integ.mcp = v; paintInteg(); }).catch(() => {});
+    API.get("/api/mcp-servers").then(v => { integ.mcps = v; paintInteg(); }).catch(() => {});
     loadDisk();
     API.get("/api/settings/status-prompt").then(v => { integ.status = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/features").then(v => { integ.feat = v; paintInteg(); if (bBusy(v.browserJob)) browserPoll(); }).catch(e => toast(e.message));
@@ -1323,6 +1420,7 @@
   }
   let restartArmed = 0;
   function integClick(t) {
+    if (mcpsClick(t)) return true;
     if (t.hasAttribute("data-doctor-run")) { loadDoctor(); return true; }
     if (t.hasAttribute("data-doctor-brestart")) { doctorRestartBrowser(t.dataset.level); return true; }
     if (acctClick(t)) return true;
