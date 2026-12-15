@@ -116,7 +116,7 @@
       (a ? '<div class="cr-agent" data-noi18n>' + esc(a.project + (a.title && a.title !== a.project ? ": " + a.title : "")) + '</div>' : "") +
       '<div class="field"><label for="crTitle">' + esc(T("Titel")) + '</label><input id="crTitle" maxlength="200" placeholder="' + esc(T("Kurz: was geht nicht?")) + '" value="' + esc(cr.title) + '"></div>' +
       '<div class="field"><label for="crText">' + esc(T("Was ist passiert?")) + '</label><textarea id="crText" rows="7" placeholder="' + esc(T("Was hast du gemacht, was hast du erwartet, was kam stattdessen?")) + '">' + esc(cr.text) + '</textarea>' +
-        (H.hasAi() ? '<div class="cr-opt"><button type="button" class="opt" data-cr-opt' + (cr.opt ? " disabled" : "") + ' title="' + esc(T("Beschreibung mit Blick auf den Verlauf von der KI gliedern lassen")) + '">' + esc(cr.opt ? T("Verbessere …") : "✨ " + T("Optimieren")) + '</button>' +
+        (H.hasAi() ? '<div class="cr-opt"><button type="button" class="opt" data-cr-opt' + (cr.opt ? ' disabled aria-busy="true"' : "") + ' title="' + esc(T("Beschreibung mit Blick auf den Verlauf von der KI gliedern lassen")) + '">' + (cr.opt ? '<span class="spin" aria-hidden="true"></span>' + esc(T("Verbessere …")) : esc("✨ " + T("Optimieren"))) + '</button>' +
           (cr.undo && !cr.opt ? '<button type="button" data-cr-undo>↶ ' + esc(T("Rückgängig")) + '</button>' : "") + '</div>' : "") + '</div>' +
       '<div class="field"><label>' + esc(T("Schwere")) + '</label>' + sevHTML() + '</div>' +
       '<div class="field"><label>' + esc(T("Screenshots")) + '</label>' + shotsHTML() + '<div class="hint">' + esc(T("Bilder auswählen oder einfügen, höchstens {n}.", { n: String(MAX_SHOTS) })) + '</div></div>' +

@@ -173,10 +173,10 @@
     if (!MC) loadModels();
     migrateLocal();
     const all = optList(), p = MC ? optEff() : {}, m = all.find(x => pkey(x) === pkey(p));
-    if (all.length < 2 || !m) return '<button type="button" class="opt" data-optimize' + (busy ? " disabled" : "") + ' title="Nachricht von der KI verbessern lassen">' + (busy ? "Verbessere …" : "✨ Optimieren") + '</button>';
+    if (all.length < 2 || !m) return '<button type="button" class="opt" data-optimize' + (busy ? ' disabled aria-busy="true"' : "") + ' title="Nachricht von der KI verbessern lassen">' + (busy ? '<span class="spin" aria-hidden="true"></span>' + esc(T("Verbessere …")) : "✨ Optimieren") + '</button>';
     const engs = new Set(all.map(x => x.engine)).size;
     const tip = T("Optimieren mit {m}. Langer Druck oder Rechtsklick: sofort optimieren", { m: optName(m) });
-    return '<button type="button" class="opt optbtn" data-optimize' + (busy ? " disabled" : "") + ' title="' + esc(tip) + '" aria-label="' + esc(tip) + '" aria-haspopup="menu">' + (busy ? "✨ …" : "✨") +
+    return '<button type="button" class="opt optbtn" data-optimize' + (busy ? ' disabled aria-busy="true"' : "") + ' title="' + esc(tip) + '" aria-label="' + esc(tip) + '" aria-haspopup="menu">' + (busy ? '<span class="spin" aria-hidden="true"></span>' : "✨") +
       '<span class="optk" data-noi18n>' + (engs > 1 ? '<span class="ek ek-' + esc(m.engine) + '">' + esc(ENG_K[m.engine] || m.engine[0].toUpperCase()) + '</span>' : "") + esc(optShort(m.name)) + '</span></button>';
   }
   // Tipp auf den Knopf: mit nur einem Modell sofort, sonst das Menü (am Handy als Sheet). Ein Favorit wird nur
