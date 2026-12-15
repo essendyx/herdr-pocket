@@ -17,7 +17,7 @@
   // ein Selektor: nur wenn der Finger darin liegt, damit sich Text daneben weiter markieren lässt),
   // title: Überschrift des Sheets am Handy, items: Liste aus { l, act, kind: "danger", sep }
   const ctxAdd = p => { providers.push(p); };
-  H.share({ ctxAdd, ctxClose: close, ctxItems: collect });
+  H.share({ ctxAdd, ctxClose: close, ctxItems: collect, ctxOpen: (items, x, y, label) => openAt(items, x, y, label) });
 
   function selText(within) {
     const s = window.getSelection && window.getSelection();
@@ -67,13 +67,16 @@
     m.host.innerHTML = "";
     if (refocus && m.prev && m.prev.isConnected) try { m.prev.focus({ preventScroll: true }); } catch (_) {}
   }
-  function openAt(items, x, y) {
+  // Art des Eintrags: danger (rot), primary (betont), check (Auswahl mit Haken, true = gewählt), head (Zwischenüberschrift)
+  const ctxCls = it => { const c = [it.kind === "danger" ? "danger" : it.kind === "primary" ? "primary" : "", it.check != null ? "chk" : "", it.check ? "on" : ""].filter(Boolean); return c.length ? ' class="' + c.join(" ") + '"' : ""; };
+  function openAt(items, x, y, label) {
     close();
     if (!items.length) return false;
     const h = host();
-    h.innerHTML = '<div class="ctxmenu" role="menu" tabindex="-1" aria-label="Kontextmenü">' + items.map((it, i) =>
+    h.innerHTML = '<div class="ctxmenu" role="menu" tabindex="-1" aria-label="' + esc(label || "Kontextmenü") + '">' + items.map((it, i) =>
       (it.sep && i ? '<div class="ctxsep" role="separator"></div>' : "") +
-      '<button type="button" role="menuitem" tabindex="-1"' + (it.kind === "danger" ? ' class="danger"' : "") + ' data-cm="' + i + '">' + esc(it.l) + '</button>').join("") + '</div>';
+      (it.head ? '<div class="ctxhead" role="presentation">' + esc(it.l) + '</div>' :
+      '<button type="button" role="' + (it.check != null ? 'menuitemradio" aria-checked="' + !!it.check : "menuitem") + '" tabindex="-1"' + ctxCls(it) + ' data-cm="' + i + '">' + esc(it.l) + '</button>')).join("") + '</div>';
     const el = h.firstElementChild;
     menu = { host: h, el, acts: items.map(it => it.act), prev: document.activeElement };
     const w = el.offsetWidth, hh = el.offsetHeight, vw = window.innerWidth, vh = window.innerHeight, pad = 6;

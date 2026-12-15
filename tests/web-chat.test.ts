@@ -39,29 +39,76 @@ test("Eingabefeld optimieren: Opus vorausgewählt, Modell gemerkt, Text ersetzt,
   const d = w.document;
   (d.querySelector('[data-agent="w1:p2"]') as any).click();
   await new Promise(r => setTimeout(r, 100));
-  const sel = d.querySelector("[data-optmodel]") as any;
-  expect(sel.value).toBe("");
-  // alle eingerichteten KIs mit ihren Modellen, nach KI gruppiert
-  expect([...sel.querySelectorAll("optgroup")].map((g: any) => g.label)).toEqual(["Claude Code", "Codex", "opencode"]);
-  sel.value = "claude|haiku"; sel.dispatchEvent(new w.Event("change", { bubbles: true }));
+  // Kein Auswahlfeld mehr in der Leiste: Knopf mit Kürzel des Modells und Kennung der KI
+  expect(d.querySelector(".composer [data-optmodel]")).toBeNull();
+  expect(d.querySelector("[data-optimize] .optk .ek")!.textContent).toBe("C");
+  // Ganze Liste über das Menü: alle eingerichteten KIs mit ihren Modellen, nach KI gruppiert, Wahl nur fürs Optimieren
+  (d.querySelector("[data-optimize]") as any).click();
+  const items = () => [...d.querySelectorAll("#ctxHost [data-cm]")] as any[];
+  const byText = (s: string) => items().find(b => b.textContent.includes(s));
+  expect(items()[0].textContent).toContain("Jetzt optimieren mit");
+  byText("Alle Modelle")!.click();
+  expect([...d.querySelectorAll("#optList .optgrp")].map((g: any) => g.textContent)).toEqual(["Claude Code", "Codex", "opencode"]);
+  calls.length = 0;
+  (d.querySelector('[data-optset="claude|haiku"]') as any).click();
+  expect(d.querySelector("#sheetHost .optsheet")).toBeNull();
+  expect(d.querySelector("[data-optimize] .optk")!.textContent).toContain("H");
+  // Die Wahl liegt in den Einstellungen des Servers (gilt auf allen Geräten)
+  await new Promise(r => setTimeout(r, 30));
+  expect(calls.find(c => c.m === "PUT" && c.p === "/api/settings")!.body.modelDefaults).toEqual({ optimize: { engine: "claude", model: "haiku" } });
+  // Favorit im Menü: nur auswählen, das Menü kommt mit dem Haken wieder, kein Optimieren
+  (d.querySelector("[data-optimize]") as any).click();
+  const radios = () => items().filter(b => b.getAttribute("role") === "menuitemradio");
+  expect(radios().find(b => b.getAttribute("aria-checked") === "true")!.textContent).toContain("Haiku");
+  const other = radios().find(b => b.getAttribute("aria-checked") === "false")!, otherName = other.textContent;
+  calls.length = 0;
+  other.click();
+  await new Promise(r => setTimeout(r, 40));
+  expect(calls.some(c => c.p === "/api/optimize")).toBe(false);
+  expect(radios().find(b => b.getAttribute("aria-checked") === "true")!.textContent).toBe(otherName);
+  // Zurück zu Haiku über die ganze Liste
+  byText("Alle Modelle")!.click();
+  (d.querySelector('[data-optset="claude|haiku"]') as any).click();
+  await new Promise(r => setTimeout(r, 30));
   const ta = d.getElementById("msg") as any;
   ta.value = "mach login [Bild 1]"; ta.dispatchEvent(new w.Event("input", { bubbles: true }));
   calls.length = 0;
+  // Menü, oberster Eintrag optimiert mit der Wahl
   (d.querySelector("[data-optimize]") as any).click();
+  items()[0].click();
   await new Promise(r => setTimeout(r, 60));
   expect(calls.find(c => c.p === "/api/optimize")!.body).toEqual({ prompt: "mach login [Bild 1]", engine: "claude", model: "haiku", cwd: "/home/alex/src/idlegame", agent: "w1:p2" });
   expect((d.getElementById("msg") as any).value).toBe("Klarer: mach login [Bild 1]");
-  expect(d.querySelector("[data-optmodel] option[selected]")!.getAttribute("value")).toBe("claude|haiku");
-  expect(JSON.parse(w.localStorage.getItem("herdr:opt")!)).toEqual({ engine: "claude", model: "haiku" });
   (d.querySelector("[data-optimize-undo]") as any).click();
   expect((d.getElementById("msg") as any).value).toBe("mach login [Bild 1]");
   expect(d.querySelector("[data-optimize-undo]")).toBeNull();
-  // Leeres Feld: kein Aufruf
+  // Leeres Feld: kein Aufruf (Rechtsklick optimiert sofort, ohne Menü)
   (d.getElementById("msg") as any).value = "";
   calls.length = 0;
-  (d.querySelector("[data-optimize]") as any).click();
+  (d.querySelector("[data-optimize]") as any).dispatchEvent(new w.MouseEvent("contextmenu", { bubbles: true, cancelable: true }));
   await new Promise(r => setTimeout(r, 30));
   expect(calls.some(c => c.p === "/api/optimize")).toBe(false);
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Optimieren: frühere Wahl des Geräts wandert in die Einstellungen, Favoriten unter Einstellungen → Modelle", async () => {
+  const w = await boot(x => x.localStorage.setItem("herdr:opt", JSON.stringify({ engine: "claude", model: "haiku" })));
+  const d = w.document;
+  calls.length = 0;
+  (d.querySelector('[data-agent="w1:p2"]') as any).click();
+  await new Promise(r => setTimeout(r, 150));
+  expect(calls.find(c => c.m === "PUT" && c.p === "/api/settings")!.body.modelDefaults).toEqual({ optimize: { engine: "claude", model: "haiku" } });
+  expect(w.localStorage.getItem("herdr:opt")).toBeNull();
+  (d.querySelector('.tabbar [data-tab="settings"]') as any).click();
+  await new Promise(r => setTimeout(r, 100));
+  const fav = d.querySelector("#modelDefaultsGroup [data-optsheet]") as any;
+  expect(fav.textContent).toContain("3 Modelle");
+  fav.click();
+  calls.length = 0;
+  (d.querySelector('[data-optfav="opencode|ollama/llama"]') as any).click();
+  await new Promise(r => setTimeout(r, 30));
+  expect(calls.find(c => c.m === "PUT" && c.p === "/api/settings")!.body.optFavs).toContain("opencode|ollama/llama");
+  expect(d.querySelector('[data-optfav="opencode|ollama/llama"]')!.getAttribute("aria-pressed")).toBe("true");
   await w.happyDOM.abort(); w.close();
 });
 

@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, writeFileSync, mkdirSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { catalogs, catalogOf, pick, engineArgs, opencodeCatalog, codexCatalog, openaiCatalog, claudeCatalog, defaultForArea, withGlobalModel, BUILTIN_DEFAULTS } from "../server/models.ts";
+import { catalogs, catalogOf, pick, engineArgs, opencodeCatalog, codexCatalog, openaiCatalog, claudeCatalog, defaultForArea, withGlobalModel, BUILTIN_DEFAULTS, cleanOptFavs } from "../server/models.ts";
 
 function home() {
   const h = mkdtempSync(join(tmpdir(), "models-"));
@@ -93,4 +93,11 @@ test("Vorgabe passend zur KI: fremde Bereichsvorgabe verdeckt nicht den allgemei
   // Eingebauter Effort wird Vorgabe des Modells
   expect(pick(withGlobalModel(catalogOf(cats, "claude")!, BUILTIN_DEFAULTS.job), {}, false)).toEqual({ model: "sonnet", effort: "medium" });
   expect(pick(withGlobalModel(catalogOf(cats, "claude")!, BUILTIN_DEFAULTS.job), { effort: "high" }, false)).toEqual({ model: "sonnet", effort: "high" });
+});
+
+test("Favoriten fürs Optimieren: Liste ki|modell, Doppelte raus, Unsinn abgelehnt", () => {
+  expect(cleanOptFavs(["claude|opus", "opencode|ollama/llama:7b", "claude|opus"])).toEqual(["claude|opus", "opencode|ollama/llama:7b"]);
+  expect(cleanOptFavs([])).toEqual([]);
+  for (const bad of [null, "claude|opus", [1], ["claude"], ["claude|op us"], ["Claude|opus"], ["a|b|c"], Array(41).fill("claude|opus"), ["claude|" + "x".repeat(200)]])
+    expect(cleanOptFavs(bad)).toBe("Favoriten sind ungültig");
 });

@@ -4,7 +4,7 @@
   const H = window.HerdrApp;
   const { $, ago, API, app, autoRead, BACK, byId, catOf, changesHTML, CHEV, chunks, CLEARX, EFF, engModelName, esc,
     feedParts, fill, hasAi, hasChat, home, IOS_APP, isClaude, isDesk, KIND_LONG, loadModels, MODE, modelName, morph,
-    optSelect, PL, previewBtns, RANK, readKey, SEND, shellById, shown, SPEAK, SPEAK_SVG, state, store, T, TERM_SVG,
+    PL, previewBtns, RANK, readKey, SEND, shellById, shown, SPEAK, SPEAK_SVG, state, store, T, TERM_SVG,
     toast } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const applySec = (...a) => H.applySec(...a);
@@ -256,10 +256,9 @@
           '<div class="keys">' +
             (a.status === "blocked" && a.dialog && a.dialog.kind !== "trust" ? a.dialog.options.map((o, i) => i + 1 === a.dialog.freeText ? "" : '<button type="button" data-opt="' + (i + 1) + '" data-hash="' + esc(a.dialog.hash) + '" data-noi18n>' + (i + 1) + ' ' + esc(a.dialog.always && a.dialog.always.n === i + 1 ? T(a.dialog.always.scope === "persist" ? "Immer" : "Sitzung") : o.split(/[ ,]/)[0]) + '</button>').join("") + (a.dialog.multi ? '<button type="button" data-opt="submit" data-hash="' + esc(a.dialog.hash) + '">✓ Absenden</button>' : "") : "") +
             '<button type="button" data-snippets title="Gespeicherte Vorlagen einfügen">Vorlagen</button>' +
-            (!hasAi() ? "" : '<button type="button" class="opt" data-optimize' + (H.optBusy === a.id ? " disabled" : "") + ' title="Nachricht von der KI verbessern lassen">' + (H.optBusy === a.id ? "Verbessere …" : "✨ Optimieren") + '</button>') +
-            optSelect("", H.optBusy === a.id) +
+            (!hasAi() ? "" : H.optBtnHTML(H.optBusy === a.id)) +
             (H.optUndo && H.optUndo.key === a.id && H.optBusy !== a.id ? '<button type="button" data-optimize-undo>↶ Rückgängig</button>' : "") +
-            '<button type="button" data-key="Enter">⏎ Enter</button><button type="button" data-key="Esc">Esc</button><button type="button" data-key="/compact">/compact</button><button type="button" data-key="/clear">/clear</button>' +
+            '<span class="ksep" aria-hidden="true"></span><button type="button" data-key="Enter">⏎ Enter</button><button type="button" data-key="Esc">Esc</button><button type="button" data-key="/compact">/compact</button><button type="button" data-key="/clear">/clear</button>' +
             // Pfeile wirken nur im Terminal sichtbar (Verlauf, Menüs), im Chat passiert scheinbar nichts
             (state.view === "term" ? '<button type="button" data-key="↑">↑</button><button type="button" data-key="↓">↓</button>' : "") +
             '<button type="button" class="warn" data-key="Strg+C">Strg+C</button>' +

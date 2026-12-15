@@ -8,7 +8,7 @@
     endAgent, esc, feeds, gdiff, gitCommitSend, gitCommitSheet, gitPrompt, gits, goBack, handoffSheet, imgs, integ,
     integClick, isClaude, isDesk, isListTab, kindHint, kindName, laterPick, loadBrief, loadChanges, loadCosts,
     loadDiff, loadFeed, loadGit, loadUpd, markRunSent, newReport, normPick, openAgent, openBrowser, openCfg, openCosts,
-    openHit, openPreview, openSec, openSession, openSheet, openShell, optimizeMsg, paintReport, pickFields, PL,
+    openHit, openPreview, openSec, openSession, openSheet, openShell, paintReport, pickFields, PL,
     pollScreen, postSeen, PR_PROMPT, rbDrop, rbRestore, relInstall, relMore, relOpen, previewLogin, previewSignin, prLeave, projName, prSwitch, quoteInto, readKey,
     renderAll, renderBrowser, renderList, renderMain, renderSide, renameAgent, reportStep, restartAgent, RESUMABLE, reviewOf,
     reviewSave, reviewSend, runBtnHTML, runSearch, saveFeat, saveReviews, secClick, send, sendKey, setCfg, setSearch,
@@ -389,7 +389,7 @@
     if (t.hasAttribute("data-send")) { if (H.laterFired) { H.laterFired = false; return; } send(); return; }
     if (t.hasAttribute("data-handoff-copy")) { copyText(H.handoffCmd); return; }
     if (t.dataset.later) { laterPick(t.dataset.later); return; }
-    if (t.hasAttribute("data-optimize")) { optimizeMsg(); return; }
+    if (t.hasAttribute("data-optimize")) { H.optMenu(t, e); return; }
     if (t.hasAttribute("data-optimize-undo")) {
       const ta = $("#msg"), u = H.optUndo; H.optUndo = null;
       if (ta && u && u.key === state.agent) { ta.value = u.text; autoGrow(ta); H.drafts[u.key] = u.text; store.set("drafts", H.drafts); }
