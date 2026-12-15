@@ -50,7 +50,8 @@ export function freshReports(s: LeadStore, lead: string, rs: Report[]): { report
   return { reports, open: m ? m.tasks.filter(t => t.state === "running").length : 0 };
 }
 
-// Einträge des Berichts bauen. child: der laufende Teilagent zum Bericht (fehlt bei beendeten oder fremden Fenstern),
+// Einträge des Berichts bauen. child: der laufende Teilagent zum Bericht (fehlt bei beendeten oder fremden Fenstern, dann gilt
+// das gespeicherte Fazit aus end_session),
 // waiting: er wartet trotz "fertig" auf dich (offene Frage). Scheitert Fazit oder Frage, steht der Teilagent trotzdem drin.
 export type ReportDeps = {
   child(r: Report): { id: string; waiting: boolean } | undefined;
@@ -63,7 +64,9 @@ export function reportItems(rs: Report[], d: ReportDeps): Promise<ReportItem[]> 
     const to = r.to === "done" && child?.waiting ? "blocked" : r.to;
     const s = child ? await d.summary(child.id).catch(() => null) : null;
     const q = to === "blocked" && child ? await d.question(child.id).catch(() => undefined) : undefined;
-    return { task: r.task, to, lines: s?.lines ?? [], ...(s?.pr_url ? { pr: s.pr_url } : {}), ...(q ? { question: q } : {}) };
+    // Ohne laufenden Teilagent (beendet, Fenster weg) zählt das Fazit, das er end_session mitgab
+    const kept = r.task.summary ? r.task.summary.split("\n") : [];
+    return { task: r.task, to, lines: s?.lines ?? kept, ...(s?.pr_url ? { pr: s.pr_url } : {}), ...(q ? { question: q } : {}) };
   }));
 }
 

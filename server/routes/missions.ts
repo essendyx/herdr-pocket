@@ -2,10 +2,10 @@
 // Läuft hinter Anmeldung und CSRF-Prüfung wie jede andere /api-Route (main.ts).
 import type { Route } from "../route.ts";
 import { json, fail } from "../http.ts";
-import { LeadError, LEAD_LIMITS, awaiting, type Mission } from "../lead.ts";
+import { LeadError, LEAD_LIMITS, awaiting, isLive, type Mission } from "../lead.ts";
 
 export type PublicMission = { id: string; lead: string; project: string; goal: string; state: string; awaiting: boolean; cost: number | null;
-  tasks: { id: string; project: string; kind: string; task: string; title?: string; model?: string; effort?: string; branch?: string; autonomous?: boolean; state: string; agent?: string; status?: string }[] };
+  tasks: { id: string; project: string; kind: string; task: string; title?: string; model?: string; effort?: string; mode?: string; branch?: string; autonomous?: boolean; state: string; agent?: string; status?: string }[] };
 export type MissionsDeps = {
   list(): { limit: number; limits: number[]; missions: PublicMission[] };
   decide(id: string, approve: string[], note: string): Promise<void>;
@@ -15,15 +15,17 @@ export type MissionsDeps = {
 
 const NOTE_MAX = 2000;
 
-// Vorhaben für die Oberfläche; statusOf: Zustand des Fensters, solange es läuft (sonst undefined)
-export function publicMission(m: Mission, statusOf: (pane: string) => string | undefined): PublicMission {
+// Vorhaben für die Oberfläche; statusOf: Zustand des Fensters, solange darin noch derselbe Agent läuft (Ordner wie beim Start,
+// sonst undefined). Agent und Zustand nur bei laufenden Teilaufgaben: die Fenster-ID einer beendeten kann neu vergeben sein.
+export function publicMission(m: Mission, statusOf: (pane: string, cwd: string | undefined) => string | undefined): PublicMission {
   return { id: m.id, lead: m.lead, project: m.project, goal: m.goal, state: m.state, awaiting: awaiting(m), cost: null,
     tasks: m.tasks.map(t => {
-      const status = t.pane ? statusOf(t.pane) : undefined;
+      const pane = isLive(t) ? t.pane : undefined;
+      const status = pane ? statusOf(pane, t.cwd) : undefined;
       return { id: t.id, project: t.project, kind: t.kind, task: t.task,
-        ...(t.title ? { title: t.title } : {}), ...(t.model ? { model: t.model } : {}), ...(t.effort ? { effort: t.effort } : {}),
+        ...(t.title ? { title: t.title } : {}), ...(t.model ? { model: t.model } : {}), ...(t.effort ? { effort: t.effort } : {}), ...(t.mode ? { mode: t.mode } : {}),
         ...(t.branch ? { branch: t.branch } : {}), ...(t.autonomous ? { autonomous: true } : {}),
-        state: t.state, ...(t.pane ? { agent: t.pane } : {}), ...(status ? { status } : {}) };
+        state: t.state, ...(pane ? { agent: pane } : {}), ...(status ? { status } : {}) };
     }) };
 }
 

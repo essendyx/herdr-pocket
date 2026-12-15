@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { EMPTY_STORE, LeadError, GOAL_MAX, cleanStore, setLead, leadAt, propose, decide, claimStart, noteStarted, noteStatus, stopMission, prune, finish as finishPlan, marksOf, rehome, undelivered, markDelivered, trimMissions, type LeadStore } from "../server/lead.ts";
+import { EMPTY_STORE, LeadError, GOAL_MAX, cleanStore, setLead, leadAt, propose, decide, claimStart, noteStarted, noteStatus, stopMission, prune, finish as finishPlan, marksOf, rehome, undelivered, markDelivered, trimMissions, noteSummary, type LeadStore } from "../server/lead.ts";
 import { ReportBuffer, freshReports, reportItems, endAll } from "../server/leadreports.ts";
 
 const lead = { id: "p1", project: "shop", cwd: "/p/shop" };
@@ -219,4 +219,14 @@ test("Teilagent: rehome übernimmt denselben Ordner in anderer Schreibweise; ohn
   expect(gone.store.missions[0].tasks[0].state).toBe("ended");
   expect(undelivered(gone.store).length).toBe(1);
   expect(prune(gone.store, wins, 3000 + 62_000).reports).toEqual([]);
+});
+
+test("reportItems: ein beendeter Teilagent bringt das Fazit aus end_session mit, ohne Fazit bleibt er leer", async () => {
+  let s = noteSummary(running(), { id: "p2", home: "/p/a" }, "PR gemergt\nhttps://x/pr/9");
+  s = noteStatus(s, "p2", "done").store;
+  const p = prune(s, [{ id: "p1", cwd: "/p/shop" }], 70_000);
+  const f = freshReports(p.store, "p1", p.reports);
+  expect(f.reports.map(r => r.task.id + ":" + r.to)).toEqual(["t1:ended", "t2:ended"]);
+  const items = await reportItems(f.reports, { child: () => undefined, summary: async () => ({ lines: ["falsch"] }), question: async () => "q" });
+  expect(items.map(i => [i.task.id, i.to, i.lines])).toEqual([["t1", "ended", ["PR gemergt", "https://x/pr/9"]], ["t2", "ended", []]]);
 });

@@ -2706,6 +2706,8 @@ window.I18N_EN = {
   "Limit muss 3, 5 oder 10 sein": "Limit must be 3, 5 or 10",
   "Auswahl muss eine Liste von Teilaufgaben sein": "Selection must be a list of sub-tasks",
   "Hinweis muss Text sein": "Note must be text",
+  "Der Plan hat sich geändert, bitte neu ansehen": "The plan has changed, please look at it again",
+  "Das Vorhaben läuft nicht mehr": "The mission is no longer running",
   "Leitagent": "Lead agent",
   "{n} Teilaufgaben": "{n} sub-tasks",
   "Vorhaben abgeschlossen": "Mission finished",

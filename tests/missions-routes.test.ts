@@ -66,10 +66,13 @@ test("publicMission: Felder für die Oberfläche, Zustand des Fensters nur bei g
     { id: "t2", project: "b", kind: "codex", task: "y", state: "proposed" },
     { id: "t3", project: "c", kind: "codex", task: "z", state: "ended", pane: "p3", cwd: "/p/c" },
   ] };
-  const p = publicMission(m, pane => pane === "p2" ? "blocked" : undefined);
+  const asked: string[] = [];
+  // statusOf prüft den Ordner: p3 trägt inzwischen einen anderen Agent, darf aber gar nicht erst gefragt werden
+  const p = publicMission(m, (pane, cwd) => { asked.push(pane + ":" + cwd); return pane === "p2" && cwd === "/p/a" ? "blocked" : pane === "p3" ? "working" : undefined; });
   expect(p).toEqual({ id: "m1", lead: "p1", project: "shop", goal: "Ziel", state: "open", awaiting: true, cost: null, tasks: [
-    { id: "t1", project: "a", kind: "agy", task: "x", title: "Titel", model: "m", effort: "high", branch: "b", autonomous: true, state: "running", agent: "p2", status: "blocked" },
+    { id: "t1", project: "a", kind: "agy", task: "x", title: "Titel", model: "m", effort: "high", mode: "plan", branch: "b", autonomous: true, state: "running", agent: "p2", status: "blocked" },
     { id: "t2", project: "b", kind: "codex", task: "y", state: "proposed" },
-    { id: "t3", project: "c", kind: "codex", task: "z", state: "ended", agent: "p3" },
+    { id: "t3", project: "c", kind: "codex", task: "z", state: "ended" },
   ] });
+  expect(asked).toEqual(["p2:/p/a"]);
 });

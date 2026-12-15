@@ -102,7 +102,7 @@ import { autoCloseOf, autoPick, AUTO_CLOSE_HOURS, type CleanCand } from "./mcpcl
 import { prStatus } from "./mcpprs.ts";
 import { listRepos } from "./overview.ts";
 import { autonomousSuffix, autonomousOnPrompt, autonomousOffPrompt, leadSuffix, leadDecisionText, leadReportText, leadStoppedText, type ReportItem } from "./mcpprompts.ts";
-import { cleanStore, setLead, leadAt, sameDir, undelivered, markDelivered, openMission, awaiting, childOf, claimStart, noteStarted, startFailed, ownChild, noteStatus, stopMission, marksOf, rehome, LeadError, LEAD_LIMITS, prune as pruneLead, propose as proposePlan, decide as decidePlan, finish as finishPlan, setLimit as setLeadLimit, type LeadStore, type TaskInput, type Report } from "./lead.ts";
+import { cleanStore, setLead, leadAt, sameDir, undelivered, markDelivered, openMission, awaiting, childOf, claimStart, noteStarted, startFailed, ownChild, resultChild, noteSummary, leadBusy, startedNote, noteStatus, stopMission, marksOf, rehome, LeadError, LEAD_LIMITS, prune as pruneLead, propose as proposePlan, decide as decidePlan, finish as finishPlan, setLimit as setLeadLimit, type LeadStore, type TaskInput, type Report } from "./lead.ts";
 import { ReportBuffer, freshReports, reportItems, endAll } from "./leadreports.ts";
 import { missionsRoutes, publicMission } from "./routes/missions.ts";
 import type { LeadApi } from "./routes/agentapi.ts";
@@ -1248,7 +1248,7 @@ async function sweepIdle() {
       // In der App gerade angesehen zählt wie eine Nachricht
       lastActive: Math.max((await session(a))?.last || mtimeOf(a) || 0, viewed.get(a.id) || 0) || null })));
     // Leitagents mit offenem Vorhaben und laufende Teilagents schlafen nicht: sonst fehlen Berichte und Zustellung
-    for (const a of pickSleepers(cands.filter(a => !openMission(leadStore, a.id) && childOf(leadStore, a.id)?.task.state !== "running"), settings.sleepHours, now)) {
+    for (const a of pickSleepers(cands.filter(a => !leadBusy(leadStore, a.id)), settings.sleepHours, now)) {
       const cur = agentOf(a.id);
       if (!cur || cur.status !== a.status) continue;
       await putToSleep(cur, true).catch(e => console.error("Schlafen legen:", a.project, e?.message || e));
@@ -2988,7 +2988,8 @@ async function autoCloseTick() {
   if (!ac.hours || autoCloseBusy || !poller.snapshot.ok) return;
   autoCloseBusy = true;
   try {
-    for (const c of autoPick(cleanupCands(), ac, Date.now())) {
+    // Leitagents mit offenem Vorhaben und laufende Teilagents nicht (wie beim Schlafenlegen), sonst verwaist das Vorhaben
+    for (const c of autoPick(cleanupCands().filter(c => !leadBusy(leadStore, c.id)), ac, Date.now())) {
       const a = agentOf(c.id);
       if (!a || mcpWaiting(a) || await actions.liveStatus(a.id) === "working") continue;
       try {
@@ -3045,6 +3046,8 @@ async function finishSelf(pane: string, summary: string) {
 function requestEnd(pane: string, summary: string) {
   endAfterTurn.set(pane, { summary, at: Date.now() });
   const a = agentOf(pane);
+  // Teilagent eines offenen Vorhabens: das Fazit bleibt an seiner Teilaufgabe, für den Bericht "beendet" und agent_result
+  if (a) saveLead(noteSummary(leadStore, { id: a.id, home: homeOf(a) || "" }, summary));
   // Schon ruhig (der Aufruf kam im letzten Schritt und der ist vorbei): gleich, sonst beim nächsten "fertig"
   if (a && a.status !== "working" && !mcpWaiting(a)) setTimeout(() => { const e = endAfterTurn.get(pane); if (e) void finishSelf(pane, e.summary); }, 5000);
 }
@@ -3640,7 +3643,10 @@ const leadLog = (pane: string, project: string, d: string) => broadcast({ type: 
 const leadAgent = (pane: string | undefined, cwd: string | undefined) => { const a = pane ? agentOf(pane) : undefined; return a && cwd && sameDir(homeOf(a) || "", cwd) ? a : undefined; };
 // Aufrufer gilt nur als Leitagent, wenn er im eingetragenen Ordner läuft (neu vergebene Fenster-IDs erben die Rolle nicht)
 const leadCheck = (c: { id: string; cwd: string; home?: string }) => { if (!leadAt(leadStore, c.id, homeOf(c) || "")) throw new LeadError(403, "Only a lead agent can do this. The user starts one with the switch Leitung in the new agent dialog."); };
-const leadPaneStatus = (pane: string) => { const a = agentOf(pane); return a ? effStatus(a) : undefined; };
+const leadPaneStatus = (pane: string, cwd: string | undefined) => { const a = leadAgent(pane, cwd); return a ? effStatus(a) : undefined; };
+// Mitteilungen zu Vorhaben wie die übrigen: Ruhezeit und Stummschaltung von Leitagent und Projekt (to: blocked beim Plan wie eine
+// Freigabe, sonst done wie "fertig"); a fehlt, wenn der Leitagent nicht mehr läuft
+const leadMayPush = (a: Agent | undefined, project: string, to: Status) => shouldNotify(to, settings, new Date(), !!a && isListed(mutes, a), projectMuted({ project }));
 function openMissions() { return leadStore.missions.filter(m => m.state === "open").map(m => publicMission(m, leadPaneStatus)); }
 // Nachricht an den Leitagent: arbeitet oder wartet er, in die Warteschlange mit seinem Ordner (eine neu vergebene Fenster-ID
 // bekommt sie so nicht), sonst sofort. Läuft er nicht mehr, entfällt sie.
@@ -3687,7 +3693,7 @@ function pruneLeads() {
   for (const m of r.orphaned) {
     leadReports.drop(m.lead);
     leadLog(m.lead, m.project, "Leitagent läuft nicht mehr, Vorhaben abgebrochen: " + m.goal.slice(0, 300));
-    void pushHub.notifyAll({ title: m.project, body: tr("Leitagent läuft nicht mehr, Vorhaben abgebrochen", L()) + ": " + m.goal.slice(0, 120), pane: "" }).catch(e => console.error("Push:", e));
+    if (leadMayPush(undefined, m.project, "done")) void pushHub.notifyAll({ title: m.project, body: tr("Leitagent läuft nicht mehr, Vorhaben abgebrochen", L()) + ": " + m.goal.slice(0, 120), pane: "" }).catch(e => console.error("Push:", e));
   }
   for (const x of r.reports) leadReports.add(x);
   if (!leadCaughtUp) {
@@ -3725,7 +3731,7 @@ const leadApi: LeadApi = {
     leadLog(c.id, r.mission.project, "Plan vorgeschlagen (" + r.added.length + " Teilaufgaben): " + r.mission.goal.slice(0, 300));
     // Push wie bei einer wartenden Freigabe, Tipp öffnet den Chat des Leitagents
     const a = agentOf(c.id);
-    if (a && shouldNotify("blocked", settings, new Date(), isListed(mutes, a), projectMuted(a)))
+    if (leadMayPush(a, r.mission.project, "blocked"))
       void pushHub.notifyAll({ title: r.mission.project, body: r.mission.goal.slice(0, 120) + " (" + tr("{n} Teilaufgaben", L()).replace("{n}", String(r.added.length)) + ")", pane: c.id }).catch(e => console.error("Push:", e));
     return { mission: r.mission.id, tasks: r.added.map(t => ({ id: t.id, project: t.project, kind: pubKind(t.kind) })) };
   },
@@ -3757,7 +3763,7 @@ const leadApi: LeadApi = {
     // Ordner aus dem Start selbst (Projekt oder Worktree); fehlt er, trägt rehome ihn aus dem Stand nach, sonst endet die Teilaufgabe nach 60 s
     saveLead(noteStarted(leadStore, mission.id, t.id, r.id, r.dir || homeOf(agentOf(r.id)) || "", Date.now()));
     if (t.autonomous) { try { mcpDeps.autonomous(r.id); } catch { saveAuto(setAuto(autoAgents, { id: r.id, project: t.project }, true, Date.now())); } }
-    leadLog(c.id, mission.project, "Teilaufgabe " + t.id + " gestartet: " + pubKind(t.kind) + " in " + t.project);
+    leadLog(c.id, mission.project, startedNote(t.id, pubKind(t.kind), t.project, context));
     return { agent: r.id, task: t.id, project: t.project, ...(r.worktree ? { worktree: r.worktree } : {}), ...(r.warnings?.length ? { warnings: r.warnings } : {}) };
   },
   async message(c, agent, text) {
@@ -3775,9 +3781,10 @@ const leadApi: LeadApi = {
   },
   async result(c, agent) {
     leadCheck(c);
-    const { task: t } = ownChild(leadStore, c.id, agent);
-    const a = leadAgent(t.pane, t.cwd);
-    if (!a) return { task: t.id, status: "ended", lines: [] };
+    // Auch beendete Teilaufgaben (über ihre ID): dann gilt das Fazit aus end_session
+    const { task: t } = resultChild(leadStore, c.id, agent);
+    const a = t.state === "ended" ? undefined : leadAgent(t.pane, t.cwd);
+    if (!a) return { task: t.id, status: "ended", lines: t.summary ? t.summary.split("\n") : [] };
     const s = await mcpDeps.summary(a.id).catch(() => null);
     const status = effStatus(a);
     const q = status === "blocked" ? (await mcpDeps.dialog(a.id).catch(() => null))?.question : undefined;
@@ -3797,7 +3804,7 @@ const leadApi: LeadApi = {
     saveLead(r.store);
     leadReports.drop(c.id);
     leadLog(c.id, r.mission.project, "Vorhaben abgeschlossen: " + (r.mission.summary || "").slice(0, 600));
-    void pushHub.notifyAll({ title: r.mission.project + ": " + tr("Vorhaben abgeschlossen", L()), body: (r.mission.summary || "").slice(0, 300), pane: c.id }).catch(e => console.error("Push:", e));
+    if (leadMayPush(agentOf(c.id), r.mission.project, "done")) void pushHub.notifyAll({ title: r.mission.project + ": " + tr("Vorhaben abgeschlossen", L()), body: (r.mission.summary || "").slice(0, 300), pane: c.id }).catch(e => console.error("Push:", e));
   },
 };
 // Oberfläche (routes/missions.ts): Plan entscheiden, alles stoppen, Limit je Vorhaben
@@ -3810,9 +3817,9 @@ const missionsDeps = {
       (r.dropped.length ? ", abgelehnt " + r.dropped.map(t => t.id).join(", ") : "") + (note ? "\n\n" + note : ""));
     await toLead(r.mission.lead, r.mission.leadCwd, leadDecisionText(leadLang(), r.approved, r.dropped, note));
   },
-  // Alle Teilagents archiviert beenden (wie stop_agent mit archive und force); scheitert einer, kommen die anderen trotzdem dran
+  // Alle Teilagents archiviert beenden (wie stop_agent mit archive und force); scheitert einer, kommen die anderen trotzdem dran.
+  // Nur offene Vorhaben (stopMission), sonst trügen die Teilaufgaben womöglich längst neu vergebene Fenster-IDs
   async stop(id: string) {
-    if (leadStore.missions.find(m => m.id === id)?.state === "finished") throw new LeadError(409, "Mission is already finished");
     const r = stopMission(leadStore, id);
     saveLead(r.store);
     leadReports.drop(r.mission.lead);

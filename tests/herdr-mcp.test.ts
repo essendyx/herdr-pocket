@@ -70,6 +70,27 @@ test("MCP: list_agents liefert eine lesbare Liste, falsches Token ergibt einen F
   const e = await handle({ jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "list_agents", arguments: {} } });
   expect(e.result.isError).toBe(true);
   expect(e.result.content[0].text).toContain("Nicht angemeldet");
+  // 401: englischer Hinweis auf das Token, nicht "app not reachable" und nicht nur der Text der App
+  expect(e.result.content[0].text.startsWith("The herdr app rejected the agent token")).toBe(true);
+  expect(e.result.content[0].text).toContain("agent-token");
+  const n = await handle({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "notify_user", arguments: { message: "x" } } });
+  expect(n.result.isError).toBe(true);
+  expect(n.result.content[0].text).toContain("agent-token");
+});
+
+test("MCP: Zeitlimit je Werkzeug, langsame Leit-Routen warten länger", async () => {
+  const { toolTimeout } = await import("../bin/herdr-mcp.ts");
+  expect(toolTimeout("start_task")).toBe(120_000);
+  expect(toolTimeout("agent_result")).toBe(60_000);
+  expect(toolTimeout("stop_agent")).toBe(60_000);
+  for (const n of ["notify_user", "list_agents", "end_session", "add_backlog_item", "list_projects", "propose_plan", "plan_status", "message_agent", "finish_plan"]) expect(toolTimeout(n)).toBe(10_000);
+});
+
+test("MCP: agent_result nimmt auch die Aufgaben-ID", async () => {
+  const { TOOLS } = await import("../bin/herdr-mcp.ts");
+  const t: any = TOOLS.find((x: any) => x.name === "agent_result");
+  expect(t.description).toContain("task id");
+  expect(t.inputSchema.properties.agent.description).toContain("task id");
 });
 
 test("MCP: end_session schickt Fazit, eigenes Fenster und Ordner an die App", async () => {
@@ -144,6 +165,8 @@ test("MCP: list_projects und plan_status liefern lesbaren Text", async () => {
   expect(t).toContain("Ziel");
   expect(t).toContain("t1: app, work, started, agent a7 (working)");
   expect(t).toContain("t2: doku, work, planned");
+  expect(t).toContain("limit 3 sub-tasks per mission");
+  expect(t).not.toContain("running agents");
   lead.status = { body: { lead: true, limit: 3, mission: null } };
   expect((await call("plan_status")).content[0].text).toContain("no plan yet");
 });

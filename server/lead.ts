@@ -1,6 +1,6 @@
 // Leitagent: ein Agent, den der Nutzer als Leitung startet, schlägt einen Plan aus Teilaufgaben vor; der Nutzer gibt ihn einmal
 // frei, danach startet und steuert der Leitagent seine Teilagents selbst. Tiefe 1: ein Teilagent ist nie selbst Leitung.
-// Reines Modul: Speichern (mcp-lead.json im Zustandsordner), Fenster starten und Nachrichten kommen von außen.
+// Reines Modul: Speichern (missions.json im Zustandsordner), Fenster starten und Nachrichten kommen von außen.
 // Jede Funktion gibt einen neuen Speicher zurück und ändert den übergebenen nie.
 import type { Status } from "./model.ts";
 
@@ -9,22 +9,25 @@ export class LeadError extends Error { constructor(public status: number, msg: s
 
 export type TaskState = "proposed" | "approved" | "dropped" | "running" | "done" | "ended";
 export type Task = { id: string; project: string; kind: string; task: string; title?: string; model?: string; effort?: string; mode?: string; branch?: string; autonomous?: boolean;
-  state: TaskState; pane?: string; cwd?: string; startedAt?: number; reported?: string; reportedAt?: number; delivered?: number };
+  state: TaskState; pane?: string; cwd?: string; startedAt?: number; reported?: string; reportedAt?: number; delivered?: number;
+  // summary: Fazit, das der Teilagent end_session mitgab (fremder Text, höchstens SUMMARY_MAX Zeichen)
+  summary?: string };
 export type Mission = { id: string; lead: string; leadCwd: string; project: string; goal: string; created: number; state: "open" | "finished" | "orphaned"; tasks: Task[]; summary?: string };
 export type Lead = { pane: string; project: string; cwd: string; at: number };
 export type LeadStore = { limit: number; leads: Lead[]; missions: Mission[] };
-export type TaskInput = Omit<Task, "id" | "state" | "pane" | "cwd" | "startedAt" | "reported" | "reportedAt" | "delivered">;
+export type TaskInput = Omit<Task, "id" | "state" | "pane" | "cwd" | "startedAt" | "reported" | "reportedAt" | "delivered" | "summary">;
 // at: Kennung des Berichts (Zeit, zu der er vermerkt wurde, je Teilaufgabe streng steigend); delivered der Teilaufgabe nennt die zugestellte
 export type Report = { lead: string; leadCwd: string; mission: string; task: Task; to: "done" | "blocked" | "ended"; at: number };
 
 export const EMPTY_STORE: LeadStore = { limit: LEAD_LIMIT_DEFAULT, leads: [], missions: [] };
 
 const TEXT_MAX = 8000, SHORT_MAX = 200, TASKS_PER_CALL = 50, GRACE_MS = 60_000;
-export const GOAL_MAX = 2000;
+export const GOAL_MAX = 2000, SUMMARY_MAX = 600;
 // Abgeschlossene und verwaiste Vorhaben: nur die neuesten bleiben in missions.json, offene immer
 export const KEEP_CLOSED = 50;
 const TASK_STATES = new Set<string>(["proposed", "approved", "dropped", "running", "done", "ended"]);
 const MISSION_STATES = new Set<string>(["open", "finished", "orphaned"]);
+const PLAN_CHANGED = "Der Plan hat sich geändert, bitte neu ansehen";
 const NOT_LEAD = "Only a lead agent can do this. The user starts one with the switch Leitung in the new agent dialog.";
 
 const str = (v: unknown) => typeof v === "string";
@@ -35,6 +38,7 @@ function cleanTask(x: any): Task | null {
   const t: Task = { id: x.id, project: x.project, kind: x.kind, task: x.task, state: x.state };
   for (const k of ["title", "model", "effort", "mode", "branch", "cwd", "reported"] as const) { const v = opt(x[k]); if (v) t[k] = v; }
   for (const k of ["reportedAt", "delivered"] as const) if (Number.isFinite(x[k])) t[k] = x[k];
+  if (opt(x.summary)) t.summary = x.summary.slice(0, SUMMARY_MAX);
   if (x.autonomous === true) t.autonomous = true;
   if (str(x.pane) && x.pane) t.pane = x.pane;
   if (Number.isFinite(x.startedAt)) t.startedAt = x.startedAt;
@@ -83,6 +87,8 @@ export function trimMissions(ms: Mission[]): Mission[] {
 export const openMission = (s: LeadStore, leadPane: string) => s.missions.find(m => m.lead === leadPane && m.state === "open");
 export const awaiting = (m: Mission | undefined) => !!m && m.state === "open" && m.tasks.some(t => t.state === "proposed");
 const live = (t: Task) => t.state === "running" || t.state === "done";
+// Für die Oberfläche: läuft der Teilagent der Teilaufgabe noch (gestartet, nicht beendet)
+export const isLive = live;
 
 export function childOf(s: LeadStore, pane: string): { mission: Mission; task: Task } | undefined {
   for (const mission of s.missions) {
@@ -138,7 +144,8 @@ export function propose(s: LeadStore, leadPane: string, goal: string, tasks: Tas
   const counted = kept.filter(t => t.state !== "dropped").length;
   if (counted + tasks.length > s.limit)
     throw new LeadError(409, "Too many sub-tasks: " + counted + " already planned or running plus " + tasks.length + " new is more than the limit of " + s.limit + ".");
-  let n = kept.length;
+  // Höchste Endung plus eins: fiel eine Teilaufgabe beim Lesen weg, entstünde aus der Länge eine doppelte ID
+  let n = Math.max(0, ...kept.map(t => Number(/^t(\d+)$/.exec(t.id)?.[1] ?? 0)));
   const added: Task[] = tasks.map(t => {
     const task: Task = { id: "t" + ++n, project: t.project, kind: t.kind, task: t.task, state: "proposed" };
     for (const k of ["title", "model", "effort", "mode", "branch"] as const) { const v = opt(t[k]); if (v) task[k] = v; }
@@ -154,6 +161,9 @@ export function decide(s: LeadStore, missionId: string, approve: string[]): { st
   const m = s.missions.find(x => x.id === missionId);
   if (!m) throw new LeadError(404, "Unknown mission " + missionId);
   if (m.state !== "open" || !m.tasks.some(t => t.state === "proposed")) throw new LeadError(409, "Nothing is waiting for a decision.");
+  if (!Array.isArray(approve) || !approve.every(str)) throw new LeadError(400, "Auswahl muss eine Liste von Teilaufgaben sein");
+  // Eine ID, die gerade nicht zur Entscheidung steht: die Karte zeigt einen älteren Plan, nichts ändern
+  if (approve.some(id => !m.tasks.some(t => t.id === id && t.state === "proposed"))) throw new LeadError(409, PLAN_CHANGED);
   const approved: Task[] = [], dropped: Task[] = [];
   const tasks = m.tasks.map(t => {
     if (t.state !== "proposed") return t;
@@ -198,6 +208,24 @@ export function ownChild(s: LeadStore, leadPane: string, key: string): { mission
   return { mission, task };
 }
 
+// agent_result: jede gestartete Teilaufgabe des eigenen offenen Vorhabens. Über die Aufgaben-ID (t1) auch nach ihrem Ende
+// (dann gilt das gespeicherte Fazit), über die Fenster-ID nur, solange sie läuft (die ID kann neu vergeben sein).
+export function resultChild(s: LeadStore, leadPane: string, key: string): { mission: Mission; task: Task } {
+  needLead(s, leadPane);
+  const mission = needOpen(s, leadPane);
+  const task = mission.tasks.find(t => !!t.pane && (live(t) || t.state === "ended") && (t.id === key || (live(t) && t.pane === key)));
+  if (!task) throw new LeadError(404, "No started sub-task or running agent " + key + " in your mission.");
+  return { mission, task };
+}
+
+// end_session eines Teilagents: Fazit an seiner Teilaufgabe vermerken (nur im eigenen Ordner, sonst ist es ein anderer Agent)
+export function noteSummary(s: LeadStore, a: { id: string; home: string }, summary: string): LeadStore {
+  const c = childOf(s, a.id);
+  const text = String(summary ?? "").trim().slice(0, SUMMARY_MAX);
+  if (!c || !text || !c.task.cwd || !a.home || !sameDir(c.task.cwd, a.home)) return s;
+  return putTask(s, c.mission, { ...c.task, summary: text }).store;
+}
+
 // Kennung eines neuen Berichts: jetzt, mindestens eins nach der vorigen derselben Teilaufgabe
 const nextAt = (t: Task, now: number) => Math.max(now, (t.reportedAt ?? 0) + 1);
 
@@ -229,6 +257,8 @@ export function finish(s: LeadStore, leadPane: string, summary: string): { store
 export function stopMission(s: LeadStore, missionId: string): { store: LeadStore; mission: Mission; panes: string[] } {
   const m = s.missions.find(x => x.id === missionId);
   if (!m) throw new LeadError(404, "Unknown mission " + missionId);
+  // Abgeschlossen oder verwaist: die Fenster-IDs der Teilaufgaben können längst anderen Agents gehören
+  if (m.state !== "open") throw new LeadError(409, "Das Vorhaben läuft nicht mehr");
   const panes = m.tasks.filter(t => live(t) && t.pane).map(t => t.pane!);
   const tasks = m.tasks.map(t => live(t) ? { ...t, state: "ended" as const } : t.state === "proposed" || t.state === "approved" ? { ...t, state: "dropped" as const } : t);
   const mission: Mission = { ...m, state: "finished", tasks };
@@ -261,6 +291,17 @@ export function prune(s: LeadStore, liveWins: { id: string; cwd: string }[], now
   });
   if (!changed) return { store: s, orphaned, reports };
   return { store: { ...s, leads: s.leads.filter(l => !goneLeads.includes(l.pane)), missions: orphaned.length ? trimMissions(missions) : missions }, orphaned, reports };
+}
+
+// Nicht schlafen legen und nicht automatisch aufräumen: Leitagent mit offenem Vorhaben (wartet auf Berichte) und
+// laufender Teilagent, sonst verwaist das Vorhaben oder ein Bericht fehlt
+export const leadBusy = (s: LeadStore, pane: string): boolean => !!openMission(s, pane) || childOf(s, pane)?.task.state === "running";
+
+// Eintrag der Aktivität beim Start einer Teilaufgabe; der Zusatzkontext ist nicht freigegebener Text, sein Anfang steht mit drin
+export function startedNote(id: string, kind: string, project: string, context: string): string {
+  const head = "Teilaufgabe " + id + " gestartet: " + kind + " in " + project;
+  const c = context.trim();
+  return c ? head + "\n\nZusatz: " + c.slice(0, 300) : head;
 }
 
 // Für die Oberfläche: Marken eines Agents (Leitung samt wartendem Plan, Teil eines Vorhabens). home: fester Ordner des

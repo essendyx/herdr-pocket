@@ -1,4 +1,6 @@
 import { test, expect } from "bun:test";
+import { readFileSync } from "fs";
+import { join } from "path";
 import { agentApiRoutes, type LeadApi } from "../server/routes/agentapi.ts";
 import { NotifyLimit } from "../server/agentapi.ts";
 import { LeadError } from "../server/lead.ts";
@@ -97,4 +99,10 @@ test("lead: Grenze des Limits genau bei 30, status und projects dazwischen zähl
   expect((await msg()).status).toBe(200);
   expect((await call("/api/agent/lead/status", me)).status).toBe(200);
   expect((await msg()).status).toBe(429);
+});
+
+test("SECURITY.md beschreibt, was ein lokales Programm mit dem Token kann, auch über die Leitagent-Routen", () => {
+  const row = readFileSync(join(import.meta.dir, "../SECURITY.md"), "utf8").split("\n").find(l => l.startsWith("| A local program on the server"))!;
+  expect(row).not.toContain("can only send a notification");
+  for (const w of ["add_backlog_item", "end_session", "propose plans", "start the sub-tasks you approved", "message or stop", "not a sandbox"]) expect(row).toContain(w);
 });
