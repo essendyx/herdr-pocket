@@ -5,7 +5,7 @@
   const { $, API, app, areaPick, byId, cfgFields, closePreview, draft, esc, feat, focusSel, kindChips, kindHint,
     loadModels, mcHooks, pickFields, projDir, projName, renderMain, sleepers, state, T, toast } = H;
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
-  H.share({ archNp, banner, confirmSheet, favNp, favSync, knownProject, get newKind() { return newKind; }, set newKind(v) { newKind = v; }, openModal,
+  H.share({ archNp, banner, matchQ, confirmSheet, favNp, favSync, knownProject, get newKind() { return newKind; }, set newKind(v) { newKind = v; }, openModal,
     openSheet, get projects() { return projects; }, set projects(v) { projects = v; }, get projList() { return projList; }, setProjects,
     get report() { return report; }, set report(v) { report = v; }, reportStep, showUndo, usageSheet, wtSync,
     wtWithSync, autoSync });
@@ -13,6 +13,11 @@
   // archivedP: archivierte Hauptprojekte, wtList: Ordner, die zu einem Hauptprojekt gehören ({ name, main, branch, archived }),
   // showArch: Archiv in der Auswahl zeigen. projList: letzte Antwort von /api/projects samt Zeitpunkt (Projektliste)
   let projects = [], repos = [], archivedP = [], wtList = [], showArch = false, projList = null, projRoot = "~/src", projRootAbs = "", newKind = null, sheetOpts = [];
+  // npQ: Suchtext über der Projektwahl. Native Auswahllisten lassen sich nicht durchsuchen, also filtert ein Feld darüber
+  // npAuto: "+ Neues Projekt" hat der Suchtext gewählt (kein Treffer), npName: der dabei vorbelegte Name
+  let npQ = "", npAuto = false, npName = "";
+  // Treffer: jedes Wort des Suchtexts steckt im Text, Groß- und Kleinschreibung egal
+  function matchQ(s, q) { const t = String(s).toLowerCase(); return String(q || "").toLowerCase().split(/\s+/).filter(Boolean).every(w => t.includes(w)); }
   // Ohne Schrägstrich am Ende (HERDR_APP_PROJECTS darf auf "/" enden), sonst passte "root//projekt" zu keinem Agent
   function setProjects(r) {
     projects = r.projects || []; repos = r.repos || []; archivedP = r.archived || []; wtList = r.worktrees || [];
@@ -28,14 +33,17 @@
   // Lieblingsprojekte (Ordnernamen) aus dem Zustand, alphabetisch; stehen in der Auswahl oben als eigene Gruppe
   const favNames = () => (H.S.favorites || []).filter(d => projRootAbs && d.startsWith(projRootAbs + "/")).map(d => d.slice(projRootAbs.length + 1))
     .filter(n => projects.includes(n)).sort((x, y) => x.localeCompare(y, "de"));
-  // Worktrees stehen eingerückt direkt unter ihrem Hauptprojekt; archivierte nur mit "Archiv anzeigen" (oder wenn gewählt)
+  // Worktrees stehen eingerückt direkt unter ihrem Hauptprojekt; archivierte nur mit "Archiv anzeigen" (oder wenn gewählt).
+  // Mit Suchtext nur Treffer (auch archivierte); ein Hauptprojekt bleibt stehen, wenn einer seiner Worktrees passt
   function projOptions(opts, sel) {
-    const favs = favNames(), opt = (p, label) => '<option value="' + esc(p) + '"' + (p === sel ? " selected" : "") + '>' + esc(label || p) + '</option>';
-    const wts = m => wtList.filter(w => w.main === m && (showArch || !w.archived || w.name === sel));
+    const q = npQ.trim(), opt = (p, label) => '<option value="' + esc(p) + '"' + (p === sel ? " selected" : "") + '>' + esc(label || p) + '</option>';
+    const wts = m => wtList.filter(w => w.main === m && (q ? matchQ(w.name + " " + (w.branch || ""), q) : showArch || !w.archived || w.name === sel));
+    const vis = p => !q || matchQ(p, q) || wts(p).length > 0;
     const o = p => opt(p) + wts(p).map(w => opt(w.name, "\u00a0\u00a0↳ " + w.name + (w.branch ? " · " + w.branch : ""))).join("");
-    const rest = opts.filter(p => !favs.includes(p));
-    const arch = archivedP.filter(p => showArch || p === sel);
-    return (favs.length ? '<optgroup label="' + esc(T("Favoriten")) + '">' + favs.map(o).join("") + '</optgroup>' + (rest.length ? '<optgroup label="' + esc(T("Weitere Projekte")) + '">' + rest.map(o).join("") + '</optgroup>' : "") : opts.map(o).join("")) +
+    const allFavs = favNames(), favs = allFavs.filter(vis);
+    const rest = opts.filter(p => !allFavs.includes(p) && vis(p));
+    const arch = archivedP.filter(p => q ? vis(p) : showArch || p === sel);
+    return (favs.length ? '<optgroup label="' + esc(T("Favoriten")) + '">' + favs.map(o).join("") + '</optgroup>' + (rest.length ? '<optgroup label="' + esc(T("Weitere Projekte")) + '">' + rest.map(o).join("") + '</optgroup>' : "") : rest.map(o).join("")) +
       (arch.length ? '<optgroup label="' + esc(T("Archiv")) + '">' + arch.map(o).join("") + '</optgroup>' : "") +
       '<option value="__new__"' + (sel === "__new__" ? " selected" : "") + '>+ Neues Projekt …</option>';
   }
@@ -45,9 +53,21 @@
   function favSync() {
     const np = $("#np"), b = document.querySelector("[data-fav-np]");
     if (!np || !b) return;
-    const v = np.value, on = favNames().includes(v);
+    let v = np.value;
     np.innerHTML = projOptions(sheetOpts, v);
     np.value = v;
+    // Gewähltes Projekt vom Suchtext ausgefiltert: erster Treffer, ohne Treffer "+ Neues Projekt" mit dem Suchtext als Name
+    // Hat der Suchtext vorher "+ Neues Projekt" gewählt und gibt es jetzt Treffer, wieder zum ersten Treffer
+    if (np.value !== v || (npAuto && v === "__new__")) {
+      const opts = [...np.options].filter(x => x.value !== "__new__"), first = opts.find(x => matchQ(x.textContent, npQ)) || opts[0];
+      np.value = v = first ? first.value : "__new__";
+      npAuto = v === "__new__";
+      const nn = $("#newProjectName");
+      if (npAuto && nn && (!nn.value.trim() || nn.value === npName)) nn.value = npName = npQ.trim().replace(/\s+/g, "-");
+      $("#newProjectBox").classList.toggle("on", v === "__new__");
+      wtSync();
+    }
+    const on = favNames().includes(v);
     b.hidden = !projects.includes(v);
     const ab = document.querySelector("[data-arch-np]"), na = archivedP.length + wtList.filter(w => w.archived && !archivedP.includes(w.main)).length;
     if (ab) { ab.hidden = !na; ab.textContent = T(showArch ? "Archiv ausblenden" : "Archiv anzeigen ({n})", { n: na }); ab.setAttribute("aria-pressed", String(showArch)); }
@@ -70,9 +90,13 @@
     const here = state.list === "projects" && state.project ? projName(state.project) : (byId(state.agent) ? projName(projDir(byId(state.agent))) : "");
     const pp = folder || (here && knownProject(here) ? here : favNames()[0] || projects[0]);
     const opts = sheetOpts = folder && !knownProject(folder) ? [folder, ...projects] : projects;
-    showArch = !!folder && isArchived(folder);
+    showArch = !!folder && isArchived(folder); npQ = ""; npAuto = false; npName = "";
+    // Suchfeld erst ab einigen Ordnern, bei zwei, drei Projekten wäre es nur im Weg
+    const nKnown = projects.length + archivedP.length + wtList.length;
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Neuer Agent"><div class="grab"></div><h2>Neuer Agent</h2>' +
-      '<div class="field"><label for="np">Projekt</label><div class="projrow"><select id="np">' + projOptions(opts, pp) + '</select>' + H.favBtn("data-fav-np", false) + '</div>' +
+      '<div class="field"><label for="np">Projekt</label>' +
+        (nKnown > 5 ? '<input id="npQ" type="search" class="npq" placeholder="Projekt suchen" aria-label="Projekt suchen" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">' : "") +
+        '<div class="projrow"><select id="np">' + projOptions(opts, pp) + '</select>' + H.favBtn("data-fav-np", false) + '</div>' +
         '<button type="button" class="linkbtn" data-arch-np hidden aria-pressed="false"></button>' +
         // Noch kein Projekt: "+ Neues Projekt" ist schon gewählt, ohne Wechsel kommt kein change-Ereignis, also Feld gleich zeigen
         '<div class="newspace' + (projects.length ? "" : " on") + '" id="newProjectBox"><input id="newProjectName" placeholder="Name des Projekts, z. B. mein-tool" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="hint" style="margin-top:6px">Legt den Ordner ' + esc(projRoot) + '/&lt;Name&gt; an. Erlaubt: Buchstaben, Ziffern, Punkt, - und _.</div></div></div>' +
@@ -318,6 +342,10 @@
     // Ein neuer Hinweis bekommt seine vollen sechs Sekunden
     clearTimeout(bannerT); bannerT = setTimeout(() => b.classList.remove("show"), 6000);
   }
+  // Suchfeld über der Projektwahl: Liste beim Tippen neu aufbauen, die Wahl folgt dem ersten Treffer
+  document.addEventListener("input", e => { if (e.target && e.target.id === "npQ") { npQ = e.target.value; favSync(); } });
+  // Von Hand gewählt (Capture, also vor favSync in start.js): die Wahl gilt, auch "+ Neues Projekt"
+  document.addEventListener("change", e => { if (e.target && e.target.id === "np") npAuto = false; }, true);
   // Für die anderen Teile: Konstanten
   Object.assign(H, { closeSheet, de, exactModel, newReport, paintReport, setProjects, tok, usd, wtAlone });
 })();
