@@ -70,15 +70,21 @@
     const n = tempOld();
     return n >= TEMP_OLD_MIN ? '<div class="tempnote" role="note">' + esc(T("In __TEMP__ ruhen {n} Chats seit über einer Woche. Ordne sie über ihr Menü einem Projekt zu oder beende sie. Gelöscht wird nichts.", { n })) + '</div>' : "";
   }
+  // Projekte der offenen Zuordnung, für das Suchfeld darüber
+  let assignOpts = [];
+  const assignOptsHTML = (list, sel) => list.map(n => '<option value="' + esc(n) + '"' + (n === sel ? " selected" : "") + ' data-noi18n>' + esc(n) + '</option>').join("");
   async function assignSheet(a) {
     if (!H.projList) { try { H.setProjects(await API.get("/api/projects")); } catch (_) {} }
     const opts = ((H.projList || {}).projects || []).filter(n => n !== TEMP);
     if (!opts.length) { toast("Noch kein anderes Projekt"); return; }
     const sel = a.proj ? projName(a.proj) : "";
+    assignOpts = opts;
     H.pending = [v => assignChat(a, v), null];
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="' + esc(T("Projekt zuordnen")) + '"><div class="grab"></div><h2>Projekt zuordnen</h2>' +
       '<div class="hint">Der Chat steht dann in der Liste unter diesem Projekt. Er arbeitet weiter im Ordner __TEMP__, verschoben wird nichts.</div>' +
-      '<div class="field"><label for="sheetIn">Projekt</label><select id="sheetIn">' + opts.map(n => '<option value="' + esc(n) + '"' + (n === sel ? " selected" : "") + ' data-noi18n>' + esc(n) + '</option>').join("") + '</select></div>' +
+      '<div class="field"><label for="sheetIn">Projekt</label>' +
+        (opts.length > 5 ? '<input id="sheetInQ" type="search" class="npq" placeholder="Projekt suchen" aria-label="Projekt suchen" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">' : "") +
+        '<select id="sheetIn">' + assignOptsHTML(opts, sel) + '</select></div>' +
       '<div class="stack"><button type="button" class="btn primary" data-act="0">Zuordnen</button><button type="button" class="btn" data-act="1">Abbrechen</button></div></div></div>';
   }
   function assignChat(a, project) {
@@ -410,6 +416,15 @@
     // Nur Geändertes neu: unveränderte Karten bleiben dieselben Elemente (Fokus, Bilder, keine Arbeit für i18n)
     keepFocus($("#listBody"), () => morph($("#listBody"), h));
   }
+  // Suchfeld der Zuordnung: nur Treffer zeigen; ohne Treffer ist "Zuordnen" gesperrt, sonst hieße leer "Zuordnung aufheben"
+  document.addEventListener("input", e => {
+    if (!e.target || e.target.id !== "sheetInQ") return;
+    const s = $("#sheetIn"), btn = document.querySelector('#sheetHost [data-act="0"]'); if (!s) return;
+    const v = s.value, list = assignOpts.filter(n => H.matchQ(n, e.target.value));
+    s.innerHTML = assignOptsHTML(list, v);
+    if (!list.includes(s.value) && list.length) s.value = list[0];
+    if (btn) btn.disabled = !list.length;
+  });
   // Für die anderen Teile: Konstanten
   Object.assign(H, { assignChat, assignSheet, byId, canFav, endedByKey, favBtn, forgetEnded, inTemp, isArch, isFav, loadProjList, openEnded, projDir, projName, shellById, shown, sleepers, toggleArch, toggleEnded, toggleFav, waitMs });
 })();
