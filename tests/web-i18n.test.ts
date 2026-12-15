@@ -198,9 +198,11 @@ test("Englisch: neue Oberflächen (Worktree, Vorlagen, Systemzustand, Push-Detai
     (d.querySelector("[data-new]") as any).click();
     await tick(150);
     I.apply();
-    expect(d.getElementById("wtL")!.textContent).toBe("In its own worktree (own branch)");
-    expect(d.querySelector("#wtNameBox .hint")!.textContent).toContain("Creates the folder <project>-<branch>");
-    expect(d.querySelector("#wtNameBox .hint")!.textContent).toContain("from the current state of main on GitHub.");
+    expect(d.getElementById("wtL")!.textContent).toBe("Own worktree");
+    expect(d.querySelector("#wtBox .na-l small")!.textContent).toBe("Own folder and branch, fresh from the current main");
+    expect(d.querySelector("#wtNameBox .hint")!.textContent).toBe("Folder <project>-<branch>. An existing branch is checked out.");
+    expect(d.querySelector("#naMore .na-st")!.textContent).toBe("Model and options");
+    expect(d.querySelector(".pk-q")!.getAttribute("placeholder")).toBe("Search projects");
     expect(d.querySelector('label[for="wtAgent"]')!.textContent).toBe("Together with agent");
     expect((d.getElementById("wtAgent") as any).options[0].textContent).toBe("Own worktree");
     expect(I.t("{n} Commits nicht gepusht", { n: 2 })).toBe("2 commits not pushed");

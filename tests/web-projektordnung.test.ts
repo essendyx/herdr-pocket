@@ -25,9 +25,11 @@ test("Neuer Agent: Worktrees eingerückt unter dem Hauptprojekt, Archiv erst mit
     (d.querySelector("[data-new]") as any).click();
     await tick(150);
     const np = d.getElementById("np") as any;
-    const vals = () => [...np.querySelectorAll("option")].map((o: any) => o.value);
+    // Sichtbar sind Einträge ohne data-more; archivierte stehen nur zum Suchen drin
+    const vals = () => [...np.querySelectorAll("option:not([data-more])")].map((o: any) => o.value);
     expect(vals()).toEqual(["__TEMP__", "idlegame", "idlegame-live", "BB-wt", "smarthome", "__new__"]);
-    expect(np.querySelector('option[value="idlegame-live"]').textContent).toContain("↳ idlegame-live · live");
+    const lv = np.querySelector('option[value="idlegame-live"]');
+    expect([lv.textContent, lv.dataset.sub, lv.dataset.hint]).toEqual(["idlegame-live", "1", "live"]);
     const ab = d.querySelector("[data-arch-np]") as any;
     expect(ab.hidden).toBe(false);
     ab.click();
