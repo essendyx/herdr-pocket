@@ -233,3 +233,26 @@ export function prune(s: LeadStore, liveWins: { id: string; cwd: string }[], now
   if (!changed) return { store: s, orphaned, reports };
   return { store: { ...s, leads: s.leads.filter(l => !goneLeads.includes(l.pane)), missions }, orphaned, reports };
 }
+
+// Für die Oberfläche: Marken eines Agents (Leitung samt wartendem Plan, Teil eines Vorhabens). home: fester Ordner des
+// Fensters; passt er nicht zum eingetragenen, hat ein anderer Agent die Fenster-ID bekommen und es gibt keine Marke.
+export function marksOf(s: LeadStore, a: { id: string; home: string }): { lead?: true; leadPlan?: { mission: string; count: number }; parent?: string; task?: string } {
+  const out: { lead?: true; leadPlan?: { mission: string; count: number }; parent?: string; task?: string } = {};
+  if (s.leads.some(l => l.pane === a.id && l.cwd === a.home)) {
+    out.lead = true;
+    const m = openMission(s, a.id);
+    if (m && awaiting(m)) out.leadPlan = { mission: m.id, count: m.tasks.filter(t => t.state === "proposed").length };
+  }
+  const c = childOf(s, a.id);
+  if (c && (!c.task.cwd || c.task.cwd === a.home)) { out.parent = c.mission.lead; out.task = c.task.id; }
+  return out;
+}
+
+// Ordner frisch eingetragener Leitagents aus dem Stand übernehmen: beim Start steht nur der Startordner fest, herdr meldet
+// den festen Ordner des Fensters erst danach. Nach der Schonfrist zählt ein anderer Ordner als anderer Agent (prune).
+export function rehome(s: LeadStore, liveWins: { id: string; cwd: string }[], now: number): LeadStore {
+  const cwdOf = new Map(liveWins.map(w => [w.id, w.cwd]));
+  const fix = (l: Lead) => now - l.at <= GRACE_MS && cwdOf.has(l.pane) && !!cwdOf.get(l.pane) && cwdOf.get(l.pane) !== l.cwd;
+  if (!s.leads.some(fix)) return s;
+  return { ...s, leads: s.leads.map(l => fix(l) ? { ...l, cwd: cwdOf.get(l.pane)! } : l) };
+}

@@ -2700,5 +2700,14 @@ window.I18N_EN = {
   "Argumente, eines je Zeile": "Arguments, one per line",
   "Variablen, KEY=wert je Zeile": "Variables, KEY=value per line",
   "Geheime Variablen, KEY=wert je Zeile": "Secret variables, KEY=value per line",
-  "Token gelöscht": "Token deleted"
+  "Token gelöscht": "Token deleted",
+  "Leitung braucht eine erste Nachricht": "Lead needs a first message",
+  "Leitung und Autonom gehen nicht zusammen": "Lead and autonomous cannot be combined",
+  "Limit muss 3, 5 oder 10 sein": "Limit must be 3, 5 or 10",
+  "Auswahl muss eine Liste von Teilaufgaben sein": "Selection must be a list of sub-tasks",
+  "Hinweis muss Text sein": "Note must be text",
+  "Leitagent": "Lead agent",
+  "{n} Teilaufgaben": "{n} sub-tasks",
+  "Vorhaben abgeschlossen": "Mission finished",
+  "Leitagent läuft nicht mehr, Vorhaben abgebrochen": "Lead agent is gone, mission aborted"
 };

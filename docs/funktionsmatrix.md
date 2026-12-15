@@ -38,6 +38,7 @@ Zeichen: ✓ geht, ◐ teilweise, ✗ geht nicht, n/a ergibt keinen Sinn.
 | Aufträge (geplante Läufe) | ✓ | ✓ | ✗ | `claude -p` oder `codex exec` (schreibt nur im Ordner, darf ins Netz); eine reine API hat keine Werkzeuge |
 | Nachricht verbessern (Optimierer) | ✓ | ✓ | ✓ | über die Hintergrund-KI |
 | Backlog: Idee als Agent starten, Folgeaufgaben ablegen | ✓ | ✓ | ✓ | Start über den Dialog Neuer Agent mit der gespeicherten Agent-Art; Agents legen Aufgaben mit `add_backlog_item` des MCP-Servers `herdr` ab |
+| Leitagent: Plan freigeben, Teilagents starten, Berichte | ✓ | ✓ | ✓ | Werkzeuge des MCP-Servers `herdr` (`propose_plan`, `start_task` usw.), Start über denselben Weg wie `start_agent` der Fernsteuerung; ohne Angabe bekommt ein Teilagent die Art des Leitagents; Berichte über die Warteschlange (`server/lead.ts`, `server/leadreports.ts`) |
 | Browser für die Agents (MCP) | ✓ | ✓ | ✓ | `claude mcp add`, `[mcp_servers.browser]` in `~/.codex/config.toml`, `mcp.browser` in `opencode.json` |
 | Browser per Fernsteuerung (Connector) | ✓ | ✓ | ✓ | unabhängig von der Agent-Art: eigene Instanz von `@playwright/mcp` der App am selben Chrome, Stufe unter Fernsteuerung, Browser |
 | Zweitmeinung (Prüfer) | ✓ | ✓ | ✓ | headless und nur lesend: `claude -p` nur mit Read, Grep, Glob; `codex exec --sandbox read-only`; opencode mit Agent `plan` und `OPENCODE_PERMISSION` (Schreiben, Shell, Netz verboten); Antigravity `--mode plan --sandbox` |
