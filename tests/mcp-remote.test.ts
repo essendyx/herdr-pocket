@@ -130,6 +130,27 @@ test("Werkzeuge je Stufe: aus keine, lesen ohne Schreibwerkzeuge, voll alle", as
   expect(text(off)).toContain("switched off");
 });
 
+test("Kein Browser per Fernsteuerung: tools/list ohne browser_*, auch mit browser: full in mcp.json", async () => {
+  // Alte Einstellung: mcp.json mit browser: "full" und ein Browser-Eintrag in den Deps wie früher in main.ts
+  const { d } = fakeDeps("full");
+  const old = { ...d, browser: { mode: () => "full", call: async () => ({ content: [{ type: "text", text: "geklickt" }] }) } } as any as McpDeps;
+  const l = await handleMcp(old, { jsonrpc: "2.0", id: 1, method: "tools/list" });
+  expect(l.result.tools.length).toBeGreaterThan(0);
+  expect(l.result.tools.filter((t: any) => t.name.startsWith("browser_"))).toEqual([]);
+  const i = await handleMcp(old, { jsonrpc: "2.0", id: 2, method: "initialize", params: { protocolVersion: "2025-06-18" } });
+  expect(i.result.instructions).not.toContain("browser_");
+  const c = await call(old, "browser_click", { ref: "e1" });
+  expect(c.result.isError).toBe(true);
+  expect(text(c)).toContain("browser_click");
+  expect(text(c)).toContain("not available");
+  // main.ts liest browser aus mcp.json nicht mehr und gibt den Deps keinen Browser
+  const src = await Bun.file(new URL("../server/main.ts", import.meta.url)).text();
+  expect(src).not.toContain("mcpBrowserMode");
+  expect(src).not.toContain("mcpbrowser.ts");
+  const deps = src.slice(src.indexOf("const mcpDeps: McpDeps"), src.indexOf("// Aufgaben-Backlog"));
+  expect(deps).not.toMatch(/\bbrowser:/);
+});
+
 test("Agent per ID oder eindeutigem Projektnamen, mehrdeutig mit Hinweis", () => {
   const { d } = fakeDeps();
   const list = d.agents();
