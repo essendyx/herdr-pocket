@@ -1,15 +1,15 @@
 // Herkunft der Agents und ehemalige Agents. Reines Modul ohne Dateizugriff: Laden und Speichern kommen von außen
 // (origins.json, history.json, history-live.json im Zustandsordner).
 //
-// Herkunft: Agents, die über die Fernsteuerung (MCP, start_agent) gestartet wurden, tragen origin "mcp". Gemerkt wird
+// Herkunft: Agents, die über die Fernsteuerung (MCP, start_agent) gestartet wurden, tragen origin "mcp", vom Leitagent gestartete origin "lead". Gemerkt wird
 // das je Fenster (sofort nach dem Start, die Sitzung ist da noch unbekannt) und je Sitzung, sobald sie bekannt ist:
 // so behält ein schlafen gelegter, fortgesetzter oder ehemaliger Agent seine Herkunft.
 //
 // Ehemalige Agents: verschwindet ein Agent aus herdr (geschlossen, beendet, Neustart der VM), landet er mit Projekt,
 // Titel, Ordner und Sitzung in der Liste. Die App zeigt sie unter "Beendet" und kann die Sitzung fortsetzen.
 
-export type Origin = "mcp";
-export const ORIGINS: readonly Origin[] = ["mcp"];
+export type Origin = "mcp" | "lead";
+export const ORIGINS: readonly Origin[] = ["mcp", "lead"];
 
 export type PaneOrigin = { origin: Origin; at: number; sid: string | null; seen: boolean };
 export type Origins = { panes: Record<string, PaneOrigin>; sessions: Record<string, { origin: Origin; at: number }> };

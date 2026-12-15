@@ -34,7 +34,7 @@ export type McpMessage = { role: "user" | "assistant"; text: string; at?: string
 export type McpDialog = { question: string; options: { n: number; label: string; desc?: string }[]; hash: string; unsupported?: string };
 // main: Ordner ist ein Worktree (oder Sammelordner voller Worktrees) dieses Hauptprojekts; archived: im Archiv der App
 export type McpProject = { name: string; path: string; agents: number; git?: boolean; archived?: boolean; main?: string; branch?: string };
-export type McpStart = { project: string; kind: string; prompt?: string; title?: string; model?: string; effort?: string; mode?: string; branch?: string };
+export type McpStart = { project: string; kind: string; prompt?: string; title?: string; model?: string; effort?: string; mode?: string; branch?: string; origin?: "mcp" | "lead" };
 // modelId: genaue ID, wie die neue Sitzung sie meldet
 export type McpStarted = { id: string; modelId?: string | null; model?: string; effort?: string; mode?: string; worktree?: string; warnings?: string[] };
 // modelId: in Claude Code für dieses Alias fest eingestellte Version
@@ -540,8 +540,8 @@ function matchModel(models: McpModel[], want: string): McpModel | undefined {
 }
 
 // Startoptionen gegen die Möglichkeiten der Agent-Art prüfen; Fehler nennen die erlaubten Werte
-export function checkStart(ko: McpKindOptions | undefined, kind: string, args: any, project: McpProject): Omit<McpStart, "project" | "kind" | "prompt"> {
-  const k = pubKind(kind), out: Omit<McpStart, "project" | "kind" | "prompt"> = {};
+export function checkStart(ko: McpKindOptions | undefined, kind: string, args: any, project: McpProject): Omit<McpStart, "project" | "kind" | "prompt" | "origin"> {
+  const k = pubKind(kind), out: Omit<McpStart, "project" | "kind" | "prompt" | "origin"> = {};
   const models = ko?.models || [];
   let m: McpModel | undefined;
   if (String(args.model ?? "").trim()) {
@@ -584,6 +584,36 @@ export function checkStart(ko: McpKindOptions | undefined, kind: string, args: a
     out.branch = branch;
   }
   return out;
+}
+// Gemeinsame Prüfung vor jedem Start (start_agent und der Leitagent): Projekt, Art, Auftrag, autonomous, Optionen.
+// Wirft McpToolError mit den erlaubten Werten; startet nichts und kennt weder after_pr noch die Obergrenze.
+export type ResolvedStart = { project: McpProject; kind: string; prompt: string; auto: boolean; opts: Omit<McpStart, "project" | "kind" | "prompt" | "origin"> };
+export function resolveStart(d: Pick<McpDeps, "projects" | "kinds" | "options" | "now">, args: any): ResolvedStart {
+  const ps = d.projects();
+  const vis = ps.filter(p => !p.main && !p.archived);
+  const names = () => vis.length ? vis.map(p => p.name).slice(0, 60).join(", ") + (vis.length > 60 ? ", …" : "") : "none";
+  const key = String(args.project ?? "").trim();
+  if (!key) throw new McpToolError(`project is missing. Projects: ${names()}`);
+  const p = ps.find(x => x.name === key) || (() => { const h = ps.filter(x => x.name.toLowerCase() === key.toLowerCase()); return h.length === 1 ? h[0] : undefined; })();
+  if (!p) throw new McpToolError(`Unknown project ${key}. Projects: ${names()}`);
+  const set = d.kinds(), valid = set.map(pubKind).join(", ");
+  const want = String(args.kind ?? "").trim().toLowerCase() || "claude";
+  const kind = KIND_IN[want];
+  if (!kind) throw new McpToolError(`Unknown kind ${want}. Kinds set up on this server: ${valid}`);
+  if (!set.includes(kind)) throw new McpToolError(`${pubKind(kind)} is not set up on this server. Kinds set up: ${valid}`);
+  const prompt = String(args.prompt ?? "").trim();
+  if (prompt.length > 8000) throw new McpToolError("prompt is too long (max 8000 characters)");
+  if (args.notify !== undefined && typeof args.notify !== "boolean") throw new McpToolError("notify must be true or false");
+  if (args.autonomous !== undefined && args.autonomous !== null && typeof args.autonomous !== "boolean") throw new McpToolError("autonomous must be true or false");
+  const auto = args.autonomous === true;
+  if (auto) {
+    if (!prompt) throw new McpToolError("autonomous needs prompt: the task the agent should carry through to a merged pull request");
+    if (!p.git) throw new McpToolError(`Project ${p.name} is not a git repository; autonomous mode works with pull requests`);
+    if (kind === "claude" && String(args.mode ?? "").trim() && low(args.mode) !== "auto") throw new McpToolError("autonomous runs Claude in mode auto; leave mode out");
+    if (!String(args.branch ?? "").trim()) args = { ...args, branch: autoBranch(String(args.title || prompt), (d.now || Date.now)()) };
+  }
+  const opts = checkStart(d.options().find(o => o.kind === kind), kind, args, p);
+  return { project: p, kind, prompt, auto, opts };
 }
 // Branch für einen autonomen Start ohne eigenen: auto/<erste Wörter>-<Zeit>, nur Kleinbuchstaben, Ziffern und Bindestrich
 export function autoBranch(text: string, now: number): string {
@@ -1106,30 +1136,7 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
       return `Answered ${a.project}: ${opt.label}.`;
     }
     case "start_agent": {
-      const ps = d.projects();
-      const vis = ps.filter(p => !p.main && !p.archived);
-      const names = () => vis.length ? vis.map(p => p.name).slice(0, 60).join(", ") + (vis.length > 60 ? ", …" : "") : "none";
-      const key = String(args.project ?? "").trim();
-      if (!key) throw new McpToolError(`project is missing. Projects: ${names()}`);
-      const p = ps.find(x => x.name === key) || (() => { const h = ps.filter(x => x.name.toLowerCase() === key.toLowerCase()); return h.length === 1 ? h[0] : undefined; })();
-      if (!p) throw new McpToolError(`Unknown project ${key}. Projects: ${names()}`);
-      const set = d.kinds(), valid = set.map(pubKind).join(", ");
-      const want = String(args.kind ?? "").trim().toLowerCase() || "claude";
-      const kind = KIND_IN[want];
-      if (!kind) throw new McpToolError(`Unknown kind ${want}. Kinds set up on this server: ${valid}`);
-      if (!set.includes(kind)) throw new McpToolError(`${pubKind(kind)} is not set up on this server. Kinds set up: ${valid}`);
-      const prompt = String(args.prompt ?? "").trim();
-      if (prompt.length > 8000) throw new McpToolError("prompt is too long (max 8000 characters)");
-      if (args.notify !== undefined && typeof args.notify !== "boolean") throw new McpToolError("notify must be true or false");
-      if (args.autonomous !== undefined && args.autonomous !== null && typeof args.autonomous !== "boolean") throw new McpToolError("autonomous must be true or false");
-      const auto = args.autonomous === true;
-      if (auto) {
-        if (!prompt) throw new McpToolError("autonomous needs prompt: the task the agent should carry through to a merged pull request");
-        if (!p.git) throw new McpToolError(`Project ${p.name} is not a git repository; autonomous mode works with pull requests`);
-        if (kind === "claude" && String(args.mode ?? "").trim() && low(args.mode) !== "auto") throw new McpToolError("autonomous runs Claude in mode auto; leave mode out");
-        if (!String(args.branch ?? "").trim()) args = { ...args, branch: autoBranch(String(args.title || prompt), (d.now || Date.now)()) };
-      }
-      const opts = checkStart(d.options().find(o => o.kind === kind), kind, args, p);
+      const { project: p, kind, prompt, auto, opts } = resolveStart(d, args);
       let already = "";
       if (String(args.after_pr ?? "").trim()) {
         const pr = await afterPr(d, args.after_pr, { project: p.name });

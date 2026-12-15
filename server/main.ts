@@ -3378,7 +3378,7 @@ const mcpDeps: McpDeps = {
       throw e;
     }
     // Herkunft merken, bevor herdr das Fenster meldet: die App zeigt den Agent gleich mit Marke MCP
-    saveOrigins(noteOrigin(origins, r.pane, "mcp", Date.now()));
+    saveOrigins(noteOrigin(origins, r.pane, o.origin || "mcp", Date.now()));
     // Erst zurück, wenn der Agent in der Liste steht
     for (let i = 0; i < 20 && !poller.snapshot.agents.some(a => a.id === r.pane); i++) { await poller.tick(); if (!poller.snapshot.agents.some(a => a.id === r.pane)) await Bun.sleep(500); }
     scheduleState();

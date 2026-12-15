@@ -110,3 +110,8 @@ test("über stop_agent archiviert: Vermerk bleibt im Eintrag und beim Lesen der 
   expect(recordEnded([], [live()], [], NOW)[0].archived).toBeUndefined();
   expect(endedKey(live())).toBe("s:s1");
 });
+
+test("Herkunft lead wird wie mcp gemerkt und gelesen", () => {
+  const o = noteOrigin(EMPTY_ORIGINS, "p1", "lead", 1);
+  expect(originOf(cleanOrigins(JSON.parse(JSON.stringify(o))), { id: "p1", sessionId: null })).toBe("lead");
+});
