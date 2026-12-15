@@ -75,3 +75,26 @@ test("lead: kein JSON und tasks ohne Liste geben 400", async () => {
   expect((await call("/api/agent/lead/plan", "kein json")).status).toBe(400);
   expect((await call("/api/agent/lead/plan", { ...me, goal: "Z", tasks: "x" })).status).toBe(400);
 });
+
+test("lead/plan: ein langes Ziel kommt ungekürzt an, damit das Kernmodul es ablehnen kann", async () => {
+  const { seen, call } = setup();
+  await call("/api/agent/lead/plan", { ...me, goal: "g".repeat(3000), tasks: [] });
+  expect(seen[0][2]).toHaveLength(3000);
+});
+
+test("lead: geerbte Namen wie constructor und toString geben 404, nicht 500", async () => {
+  const { call } = setup();
+  for (const n of ["constructor", "toString", "__proto__", "hasOwnProperty"])
+    expect((await call("/api/agent/lead/" + n, me)).status).toBe(404);
+});
+
+test("lead: Grenze des Limits genau bei 30, status und projects dazwischen zählen nicht", async () => {
+  const { call } = setup();
+  const msg = () => call("/api/agent/lead/message", { ...me, agent: "t1", text: "x" });
+  for (let i = 0; i < 29; i++) expect((await msg()).status).toBe(200);
+  expect((await call("/api/agent/lead/status", me)).status).toBe(200);
+  expect((await call("/api/agent/lead/projects", me)).status).toBe(200);
+  expect((await msg()).status).toBe(200);
+  expect((await call("/api/agent/lead/status", me)).status).toBe(200);
+  expect((await msg()).status).toBe(429);
+});

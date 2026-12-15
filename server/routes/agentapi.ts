@@ -33,14 +33,16 @@ export type AgentApiDeps = { poller: Poller; settings: () => Settings; pushHub: 
 
 // Die acht Routen des Leitagents: limited zählt gegen leadLimit, run ruft die LeadApi mit gekürzten Texten
 const cut = (v: unknown, n: number) => String(v ?? "").trim().slice(0, n);
+// ohne Kürzung: zu lange Angaben soll das Kernmodul mit 400 ablehnen, damit der Leitagent es erfährt
+const plain = (v: unknown) => String(v ?? "").trim();
 const LEAD_ROUTES: Record<string, { limited: boolean; run: (l: LeadApi, c: LeadCaller, b: any) => unknown }> = {
   projects: { limited: false, run: l => ({ projects: l.projects() }) },
   status: { limited: false, run: (l, c) => l.status(c) },
-  plan: { limited: true, run: (l, c, b) => l.propose(c, cut(b.goal, 2000), b.tasks) },
-  start: { limited: true, run: (l, c, b) => l.start(c, cut(b.task, 100), cut(b.context, 4000)) },
-  message: { limited: true, run: async (l, c, b) => ({ result: await l.message(c, cut(b.agent, 100), cut(b.text, 8000)) }) },
-  result: { limited: false, run: (l, c, b) => l.result(c, cut(b.agent, 100)) },
-  stop: { limited: true, run: async (l, c, b) => { await l.stop(c, cut(b.agent, 100)); return { ok: true }; } },
+  plan: { limited: true, run: (l, c, b) => l.propose(c, plain(b.goal), b.tasks) },
+  start: { limited: true, run: (l, c, b) => l.start(c, plain(b.task), cut(b.context, 4000)) },
+  message: { limited: true, run: async (l, c, b) => ({ result: await l.message(c, plain(b.agent), cut(b.text, 8000)) }) },
+  result: { limited: false, run: (l, c, b) => l.result(c, plain(b.agent)) },
+  stop: { limited: true, run: async (l, c, b) => { await l.stop(c, plain(b.agent)); return { ok: true }; } },
   finish: { limited: true, run: async (l, c, b) => { await l.finish(c, cut(b.summary, 600)); return { ok: true }; } },
 };
 
@@ -91,7 +93,7 @@ export function agentApiRoutes(d: AgentApiDeps): (req: Request, url: URL) => Pro
         return json({ ok: true, id: item.id, project: item.project });
       } catch (e) { if (e instanceof BacklogError) return fail(e.status, e.message); throw e; }
     }
-    const lr = req.method === "POST" && d.lead && url.pathname.startsWith("/api/agent/lead/") ? LEAD_ROUTES[url.pathname.slice("/api/agent/lead/".length)] : undefined;
+    const lr = req.method === "POST" && d.lead && url.pathname.startsWith("/api/agent/lead/") ? (n => Object.hasOwn(LEAD_ROUTES, n) ? LEAD_ROUTES[n] : undefined)(url.pathname.slice("/api/agent/lead/".length)) : undefined;
     if (lr && d.lead) {
       const b: any = await req.json().catch(() => null);
       if (!b || typeof b !== "object") return fail(400, "Kein JSON");
