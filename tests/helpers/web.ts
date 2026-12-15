@@ -56,6 +56,13 @@ function startServer() {
       if (u.pathname === "/api/health/browser" && fake.bhealth) return Response.json(fake.bhealth, { status: fake.bhealth.ok ? 200 : 503 });
       if (u.pathname === "/api/settings/browser/restart" && fake.brestartFail) return Response.json({ error: fake.brestartFail }, { status: 502 });
       if (u.pathname === "/api/settings/browser/restart" && fake.bhealthAfter) { fake.bhealth = fake.bhealthAfter; fake.bhealthAfter = null; return J({ ok: true }); }
+      // MCP-Server für die Agents: fake.MCPS als Liste, alles andere bestätigt
+      if (u.pathname.startsWith("/api/mcp-servers")) {
+        if (req.method === "GET") return J(fake.MCPS || { servers: [], kinds: ["claude"], importable: [] });
+        if (u.pathname.endsWith("/check")) return J({ health: { ok: true, tools: 3, at: 1 } });
+        if (u.pathname.endsWith("/import")) return J({ imported: body?.names || [] });
+        return J({ ok: true });
+      }
       if (u.pathname === "/api/browser/power") { const r = browserApi(req.method, body); if (r) return J(r); }
       if (u.pathname.endsWith("/prompt") && body && (body.afterReset || body.at)) { calls.push({ m: req.method, p: decodeURIComponent(u.pathname), body }); return J({ queued: true, at: body.at || Date.now() + 3600_000 }); }
       if (u.pathname.endsWith("/prompt") && body && body.runline) fake.runsentMock[body.text] = Date.now();

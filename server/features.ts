@@ -2,6 +2,7 @@
 // Grundlage: features.json im Zustandsordner (schreibt der Installationsassistent install.sh), sonst Erkennung beim Start.
 // Ein Wert in der Datei hat immer Vorrang vor der Erkennung.
 import { readFileSync, existsSync, copyFileSync, mkdirSync } from "fs";
+import { loadServers } from "./mcpservers.ts";
 import { writeAtomic } from "./atomic.ts";
 import { join, dirname } from "path";
 
@@ -29,9 +30,11 @@ function readObj(path: string): Record<string, any> {
 }
 
 // Gmail-MCP in Claude Code eingetragen? (Benutzer-Ebene in ~/.claude.json)
-function hasMailMcp(home: string): boolean {
+function hasMailMcp(home: string, stateDir = ""): boolean {
   const servers = readObj(join(home, ".claude.json")).mcpServers;
-  return !!servers && typeof servers === "object" && Object.keys(servers).some(k => /gmail|google/i.test(k));
+  if (!!servers && typeof servers === "object" && Object.keys(servers).some(k => /gmail|google/i.test(k))) return true;
+  // MCP-Server, die die App selbst verwaltet (mcp-servers.json)
+  return !!stateDir && loadServers(stateDir).some(s => /gmail|google/i.test(s.name));
 }
 
 export function loadFeatures(stateDir: string, home: string, which: Which): Features {
@@ -43,7 +46,7 @@ export function loadFeatures(stateDir: string, home: string, which: Which): Feat
     kinds,
     localModel: typeof f.localModel === "string" ? f.localModel.trim().slice(0, 40) : "",
     telegram: bool("telegram", () => true),
-    mail: bool("mail", () => hasSmtp(stateDir) || hasMailMcp(home)),
+    mail: bool("mail", () => hasSmtp(stateDir) || hasMailMcp(home, stateDir)),
     search: bool("search", () => !!which("rg")),
     gh: bool("gh", () => !!which("gh")),
     browser: bool("browser", () => true),
@@ -54,7 +57,7 @@ export function loadFeatures(stateDir: string, home: string, which: Which): Feat
 
 // Was sich überhaupt einschalten lässt (installiert bzw. eingerichtet)
 export function availability(home: string, which: Which, browserConfigured: boolean, stateDir = ""): Avail {
-  return { claude: !!which("claude"), codex: !!which("codex"), agy: !!which("agy"), opencode: !!which("opencode"), rg: !!which("rg"), gh: !!which("gh"), browser: browserConfigured, mailMcp: hasMailMcp(home), smtp: !!stateDir && hasSmtp(stateDir) };
+  return { claude: !!which("claude"), codex: !!which("codex"), agy: !!which("agy"), opencode: !!which("opencode"), rg: !!which("rg"), gh: !!which("gh"), browser: browserConfigured, mailMcp: hasMailMcp(home, stateDir), smtp: !!stateDir && hasSmtp(stateDir) };
 }
 
 // Schalter aus den Einstellungen: nur gültige Werte übernehmen, in features.json schreiben (600)

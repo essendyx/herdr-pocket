@@ -112,3 +112,9 @@ test("CLAUDE.md als Symlink (Dotfiles) bleibt Symlink, Inhalt wird ersetzt", () 
   expect(fs.lstatSync(join(d, "CLAUDE.md")).isSymbolicLink()).toBe(true);
   expect(fs.readFileSync(join(d, "real.md"), "utf8")).toContain("Regel");
 });
+
+test("Mail-Erkennung auch aus den MCP-Servern der App", () => {
+  const { s, h } = dirs();
+  writeFileSync(join(s, "mcp-servers.json"), JSON.stringify({ servers: [{ name: "google-workspace", type: "remote", url: "http://x/mcp", agents: {}, managed: {} }] }));
+  expect(loadFeatures(s, h, () => null).mail).toBe(true);
+});
