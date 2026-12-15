@@ -5,7 +5,7 @@
   const { $, API, app, areaPick, byId, cfgFields, closePreview, draft, esc, feat, focusSel, kindChips, kindHint,
     loadModels, mcHooks, pickFields, projDir, projName, renderMain, sleepers, state, T, toast } = H;
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
-  H.share({ archNp, banner, matchQ, confirmSheet, favNp, favSync, knownProject, get newKind() { return newKind; }, set newKind(v) { newKind = v; }, openModal,
+  H.share({ archNp, banner, confirmSheet, favNp, favSync, knownProject, get newKind() { return newKind; }, set newKind(v) { newKind = v; }, openModal,
     openSheet, get projects() { return projects; }, set projects(v) { projects = v; }, get projList() { return projList; }, setProjects,
     get report() { return report; }, set report(v) { report = v; }, reportStep, showUndo, usageSheet, wtSync,
     wtWithSync, autoSync });
@@ -13,11 +13,6 @@
   // archivedP: archivierte Hauptprojekte, wtList: Ordner, die zu einem Hauptprojekt gehören ({ name, main, branch, archived }),
   // showArch: Archiv in der Auswahl zeigen. projList: letzte Antwort von /api/projects samt Zeitpunkt (Projektliste)
   let projects = [], repos = [], archivedP = [], wtList = [], showArch = false, projList = null, projRoot = "~/src", projRootAbs = "", newKind = null, sheetOpts = [];
-  // npQ: Suchtext über der Projektwahl. Native Auswahllisten lassen sich nicht durchsuchen, also filtert ein Feld darüber
-  // npAuto: "+ Neues Projekt" hat der Suchtext gewählt (kein Treffer), npName: der dabei vorbelegte Name
-  let npQ = "", npAuto = false, npName = "";
-  // Treffer: jedes Wort des Suchtexts steckt im Text, Groß- und Kleinschreibung egal
-  function matchQ(s, q) { const t = String(s).toLowerCase(); return String(q || "").toLowerCase().split(/\s+/).filter(Boolean).every(w => t.includes(w)); }
   // Ohne Schrägstrich am Ende (HERDR_APP_PROJECTS darf auf "/" enden), sonst passte "root//projekt" zu keinem Agent
   function setProjects(r) {
     projects = r.projects || []; repos = r.repos || []; archivedP = r.archived || []; wtList = r.worktrees || [];
@@ -33,44 +28,33 @@
   // Lieblingsprojekte (Ordnernamen) aus dem Zustand, alphabetisch; stehen in der Auswahl oben als eigene Gruppe
   const favNames = () => (H.S.favorites || []).filter(d => projRootAbs && d.startsWith(projRootAbs + "/")).map(d => d.slice(projRootAbs.length + 1))
     .filter(n => projects.includes(n)).sort((x, y) => x.localeCompare(y, "de"));
-  // Worktrees stehen eingerückt direkt unter ihrem Hauptprojekt; archivierte nur mit "Archiv anzeigen" (oder wenn gewählt).
-  // Mit Suchtext nur Treffer (auch archivierte); ein Hauptprojekt bleibt stehen, wenn einer seiner Worktrees passt
+  // Projektwahl als Liste mit Suchfeld (picker.js). Worktrees stehen eingerückt unter ihrem Hauptprojekt, ihr Branch daneben.
+  // Archivierte stehen mit data-more drin: zu sehen nur beim Suchen, mit "Archiv anzeigen" oder wenn gewählt.
   function projOptions(opts, sel) {
-    const q = npQ.trim(), opt = (p, label) => '<option value="' + esc(p) + '"' + (p === sel ? " selected" : "") + '>' + esc(label || p) + '</option>';
-    const wts = m => wtList.filter(w => w.main === m && (q ? matchQ(w.name + " " + (w.branch || ""), q) : showArch || !w.archived || w.name === sel));
-    const vis = p => !q || matchQ(p, q) || wts(p).length > 0;
-    const o = p => opt(p) + wts(p).map(w => opt(w.name, "\u00a0\u00a0↳ " + w.name + (w.branch ? " · " + w.branch : ""))).join("");
-    const allFavs = favNames(), favs = allFavs.filter(vis);
-    const rest = opts.filter(p => !allFavs.includes(p) && vis(p));
-    const arch = archivedP.filter(p => q ? vis(p) : showArch || p === sel);
-    return (favs.length ? '<optgroup label="' + esc(T("Favoriten")) + '">' + favs.map(o).join("") + '</optgroup>' + (rest.length ? '<optgroup label="' + esc(T("Weitere Projekte")) + '">' + rest.map(o).join("") + '</optgroup>' : "") : rest.map(o).join("")) +
-      (arch.length ? '<optgroup label="' + esc(T("Archiv")) + '">' + arch.map(o).join("") + '</optgroup>' : "") +
-      '<option value="__new__"' + (sel === "__new__" ? " selected" : "") + '>+ Neues Projekt …</option>';
+    const opt = (p, extra) => '<option value="' + esc(p) + '"' + (p === sel ? " selected" : "") + (extra || "") + ' data-noi18n>' + esc(p) + '</option>';
+    const more = hid => hid ? ' data-more="1"' : "";
+    const wts = (m, hid) => wtList.filter(w => w.main === m).map(w => opt(w.name, ' data-sub="1"' + (w.branch ? ' data-hint="' + esc(w.branch) + '"' : "") + more(hid || (w.archived && !showArch && w.name !== sel)))).join("");
+    const o = (p, hid) => opt(p, more(hid)) + wts(p, hid);
+    const favs = favNames(), rest = opts.filter(p => !favs.includes(p));
+    return (favs.length ? '<optgroup label="' + esc(T("Favoriten")) + '">' + favs.map(p => o(p)).join("") + '</optgroup>' + (rest.length ? '<optgroup label="' + esc(T("Weitere Projekte")) + '">' + rest.map(p => o(p)).join("") + '</optgroup>' : "") : rest.map(p => o(p)).join("")) +
+      (archivedP.length ? '<optgroup label="' + esc(T("Archiv")) + '">' + archivedP.map(p => o(p, !showArch && p !== sel)).join("") + '</optgroup>' : "") +
+      '<option value="__new__" data-action="1"' + (sel === "__new__" ? " selected" : "") + '>+ Neues Projekt …</option>';
   }
+  // Zahl der archivierten Ordner und der Knopf dafür unten in der aufgeklappten Liste
+  const archCount = () => archivedP.length + wtList.filter(w => w.archived && !archivedP.includes(w.main)).length;
+  const archBtnHTML = () => archCount() ? '<button type="button" class="pk-footbtn" data-arch-np aria-pressed="' + showArch + '">' + esc(T(showArch ? "Archiv ausblenden" : "Archiv anzeigen ({n})", { n: archCount() })) + '</button>' : "";
   // Archiv in der Auswahl ein- oder ausblenden; die Wahl bleibt
   function archNp() { showArch = !showArch; favSync(); }
   // Stern neben der Projektwahl: zeigt und schaltet den Favoriten des gewählten Projekts; Auswahl neu sortieren, Wahl bleibt
   function favSync() {
     const np = $("#np"), b = document.querySelector("[data-fav-np]");
     if (!np || !b) return;
-    let v = np.value;
+    const v = np.value, on = favNames().includes(v);
     np.innerHTML = projOptions(sheetOpts, v);
     np.value = v;
-    // Gewähltes Projekt vom Suchtext ausgefiltert: erster Treffer, ohne Treffer "+ Neues Projekt" mit dem Suchtext als Name
-    // Hat der Suchtext vorher "+ Neues Projekt" gewählt und gibt es jetzt Treffer, wieder zum ersten Treffer
-    if (np.value !== v || (npAuto && v === "__new__")) {
-      const opts = [...np.options].filter(x => x.value !== "__new__"), first = opts.find(x => matchQ(x.textContent, npQ)) || opts[0];
-      np.value = v = first ? first.value : "__new__";
-      npAuto = v === "__new__";
-      const nn = $("#newProjectName");
-      if (npAuto && nn && (!nn.value.trim() || nn.value === npName)) nn.value = npName = npQ.trim().replace(/\s+/g, "-");
-      $("#newProjectBox").classList.toggle("on", v === "__new__");
-      wtSync();
-    }
-    const on = favNames().includes(v);
     b.hidden = !projects.includes(v);
-    const ab = document.querySelector("[data-arch-np]"), na = archivedP.length + wtList.filter(w => w.archived && !archivedP.includes(w.main)).length;
-    if (ab) { ab.hidden = !na; ab.textContent = T(showArch ? "Archiv ausblenden" : "Archiv anzeigen ({n})", { n: na }); ab.setAttribute("aria-pressed", String(showArch)); }
+    const ab = document.querySelector("[data-arch-np]");
+    if (ab) { ab.textContent = T(showArch ? "Archiv ausblenden" : "Archiv anzeigen ({n})", { n: archCount() }); ab.setAttribute("aria-pressed", String(showArch)); }
     b.setAttribute("aria-pressed", String(on));
     b.setAttribute("aria-label", T(on ? "Favorit entfernen" : "Als Favorit merken"));
   }
@@ -80,7 +64,13 @@
     H.toggleFav(projRootAbs + "/" + v, !favNames().includes(v));
   }
   const wtSuggest = () => { const d = new Date(), z = n => String(n).padStart(2, "0"); return "agent/" + d.getFullYear() + z(d.getMonth() + 1) + z(d.getDate()) + "-" + z(d.getHours()) + z(d.getMinutes()); };
+  const X_SVG = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+  // Eine Zeile in der Karte "Arbeitsweise": Text links (fett, darunter klein erklärt), Schalter rechts
+  const naRow = (id, label, sub, attr) => '<div class="na-row"><div class="na-l"><span id="' + id + '">' + label + '</span><small>' + sub + '</small></div>' +
+    '<button type="button" class="switch" role="switch" ' + attr + ' aria-checked="false" aria-labelledby="' + id + '"></button></div>';
   // folder: Ordner vorwählen, auch wenn /api/projects ihn nicht zeigt (übrig gebliebener Worktree), dann ohne eigenen Worktree
+  // Aufbau: das Wichtige oben (Projekt, Agent, Auftrag), darunter die Arbeitsweise als Karte mit Schaltern,
+  // Modell, Modus, Effort und Name eingeklappt mit einer Zusammenfassung. Starten steht unten fest.
   async function openSheet(folder) {
     await loadModels();
     const preferred = areaPick("agent", { engines: feat().kinds })?.engine, initialKind = feat().kinds.includes(preferred) ? preferred : feat().kinds[0];
@@ -90,34 +80,56 @@
     const here = state.list === "projects" && state.project ? projName(state.project) : (byId(state.agent) ? projName(projDir(byId(state.agent))) : "");
     const pp = folder || (here && knownProject(here) ? here : favNames()[0] || projects[0]);
     const opts = sheetOpts = folder && !knownProject(folder) ? [folder, ...projects] : projects;
-    showArch = !!folder && isArchived(folder); npQ = ""; npAuto = false; npName = "";
-    // Suchfeld erst ab einigen Ordnern, bei zwei, drei Projekten wäre es nur im Weg
-    const nKnown = projects.length + archivedP.length + wtList.length;
-    $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Neuer Agent"><div class="grab"></div><h2>Neuer Agent</h2>' +
-      '<div class="field"><label for="np">Projekt</label>' +
-        (nKnown > 5 ? '<input id="npQ" type="search" class="npq" placeholder="Projekt suchen" aria-label="Projekt suchen" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">' : "") +
-        '<div class="projrow"><select id="np">' + projOptions(opts, pp) + '</select>' + H.favBtn("data-fav-np", false) + '</div>' +
-        '<button type="button" class="linkbtn" data-arch-np hidden aria-pressed="false"></button>' +
+    showArch = !!folder && isArchived(folder);
+    $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter na" role="dialog" aria-label="Neuer Agent"><div class="grab"></div>' +
+      '<div class="na-head"><h2 id="naTitle">Neuer Agent</h2><button type="button" class="iconbtn na-x" data-close-btn aria-label="Schließen" title="Schließen">' + X_SVG + '</button></div>' +
+      '<div class="field"><label for="np">Projekt</label><div class="projrow"><select id="np">' + projOptions(opts, pp) + '</select>' + H.favBtn("data-fav-np", false) + '</div>' +
         // Noch kein Projekt: "+ Neues Projekt" ist schon gewählt, ohne Wechsel kommt kein change-Ereignis, also Feld gleich zeigen
-        '<div class="newspace' + (projects.length ? "" : " on") + '" id="newProjectBox"><input id="newProjectName" placeholder="Name des Projekts, z. B. mein-tool" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="hint" style="margin-top:6px">Legt den Ordner ' + esc(projRoot) + '/&lt;Name&gt; an. Erlaubt: Buchstaben, Ziffern, Punkt, - und _.</div></div></div>' +
-      // Eigener Worktree: nur für bestehende Projekte mit Git; Schalter, Feld und "Mit Agent zusammen" setzt wtSync
-      '<div class="field" id="wtBox" hidden><div class="wtrow"><span id="wtL">In eigenem Worktree (eigener Branch)</span><button type="button" class="switch" role="switch" data-wt aria-checked="false" aria-labelledby="wtL"></button></div>' +
-        '<div class="newspace" id="wtNameBox"><input id="wtBranch" value="' + esc(wtSuggest()) + '" aria-label="Name des Branches" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="hint" style="margin-top:6px">Legt den Ordner &lt;Projekt&gt;-&lt;Branch&gt; im Projektordner als git worktree an und startet den Agent dort. Einen vorhandenen Branch checkt er aus, sonst entsteht er neu vom aktuellen Stand von main auf GitHub.</div></div></div>' +
-      '<div class="field" id="wtWith" hidden><label for="wtAgent">Mit Agent zusammen</label><select id="wtAgent"></select></div>' +
-      // Autonom: nur für Projekte mit Git und echte Agents (keine Shell); sichtbar schaltet autoSync
-      '<div class="field" id="autoBox" hidden><div class="wtrow"><span id="autoL">Autonom</span><button type="button" class="switch" role="switch" data-autonom-new aria-checked="false" aria-labelledby="autoL"></button></div>' +
-        '<div class="hint">Arbeitet ohne Rückfragen bis zum gemergten PR (Auto-Merge, CI-Fehler und Konflikte behebt er selbst) und beendet sich dann. Braucht eine erste Nachricht. Ohne eigenen Worktree bekommt er einen eigenen Branch auto/…, Claude läuft im Modus Auto.</div></div>' +
-      '<div class="field"><label>Agent</label><div class="chips" id="kindChips">' + kindChips(initialKind) + '</div><div class="hint" id="kindHint">' + esc(kindHint(initialKind)) + '</div></div>' +
-      '<div id="draftCfg" style="display:grid;gap:14px"' + (initialKind === "claude" ? "" : " hidden") + '>' + cfgFields(draft, "new-") + '</div>' +
-      '<div id="engCfg" style="display:grid;gap:14px"' + (initialKind === "claude" ? " hidden" : "") + '>' + (initialKind === "claude" ? "" : pickFields("new", initialKind, draft.eng[initialKind])) + '</div>' +
-      '<div class="field" id="nameBox"' + (initialKind === "claude" || initialKind === "codex" ? "" : " hidden") + '><label for="nn">Name (optional)</label><input id="nn" maxlength="80" autocomplete="off" placeholder="Wie die Unterhaltung heißen soll"><div class="hint">Steht in der Liste und im Fenstertitel. Ohne Namen benennt der Agent die Unterhaltung selbst.</div></div>' +
-      '<div class="field" id="firstMsg"><label for="nt">Erste Nachricht (optional)</label><textarea id="nt" rows="3" placeholder="Was soll der Agent tun?"></textarea></div>' +
-      '<div class="btnrow"><button type="button" class="btn primary" data-start style="flex:1">Starten</button><button type="button" class="btn" data-close-btn>Abbrechen</button></div></div></div>';
+        '<div class="newspace' + (projects.length ? "" : " on") + '" id="newProjectBox"><input id="newProjectName" placeholder="Name des Projekts, z. B. mein-tool" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="hint">Legt den Ordner ' + esc(projRoot) + '/&lt;Name&gt; an. Erlaubt: Buchstaben, Ziffern, Punkt, - und _.</div></div></div>' +
+      '<div class="field"><label>Agent</label><div class="chips na-kinds" id="kindChips">' + kindChips(initialKind) + '</div><div class="hint" id="kindHint">' + esc(kindHint(initialKind)) + '</div></div>' +
+      '<div class="field" id="firstMsg"' + (initialKind === "shell" ? " hidden" : "") + '><label for="nt">Erste Nachricht <span class="opt-l">optional</span></label><textarea id="nt" rows="4" placeholder="Was soll der Agent tun?"></textarea></div>' +
+      // Arbeitsweise: nur für Projekte mit Git; welche Zeilen sichtbar sind, setzen wtSync und autoSync
+      '<div class="na-card" id="naWork">' +
+        // Eigener Worktree: Schalter, Branch und "Mit Agent zusammen" setzt wtSync
+        '<div id="wtBox" hidden>' + naRow("wtL", "Eigener Worktree", "Eigener Ordner und Branch, frisch vom aktuellen main", "data-wt") +
+          '<div class="newspace" id="wtNameBox"><input id="wtBranch" value="' + esc(wtSuggest()) + '" aria-label="Name des Branches" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="hint">Ordner &lt;Projekt&gt;-&lt;Branch&gt;. Einen vorhandenen Branch checkt er aus.</div></div></div>' +
+        '<div class="na-row" id="wtWith" hidden><div class="na-l"><label for="wtAgent">Mit Agent zusammen</label><small>Im selben Ordner wie ein laufender Agent</small></div><select id="wtAgent"></select></div>' +
+        // Autonom: nur für Projekte mit Git und echte Agents (keine Shell); sichtbar schaltet autoSync
+        '<div id="autoBox" hidden>' + naRow("autoL", "Autonom", "Ohne Rückfragen bis zum gemergten PR, dann beendet er sich. Braucht eine erste Nachricht.", "data-autonom-new") + '</div>' +
+      '</div>' +
+      // Modell, Modus, Effort, Name: eingeklappt, die Zusammenfassung zeigt die aktuelle Wahl
+      '<details class="na-more" id="naMore"><summary><span class="na-st">Modell und Optionen</span><span class="na-sum" id="naSum"></span></summary><div class="na-body">' +
+        '<div id="draftCfg" style="display:grid;gap:14px"' + (initialKind === "claude" ? "" : " hidden") + '>' + cfgFields(draft, "new-") + '</div>' +
+        '<div id="engCfg" style="display:grid;gap:14px"' + (initialKind === "claude" ? " hidden" : "") + '>' + (initialKind === "claude" ? "" : pickFields("new", initialKind, draft.eng[initialKind])) + '</div>' +
+        '<div class="field" id="nameBox"' + (initialKind === "claude" || initialKind === "codex" ? "" : " hidden") + '><label for="nn">Name <span class="opt-l">optional</span></label><input id="nn" maxlength="80" autocomplete="off" placeholder="Wie die Unterhaltung heißen soll"><div class="hint">Ohne Namen benennt der Agent die Unterhaltung selbst.</div></div>' +
+      '</div></details>' +
+      '<div class="na-foot"><button type="button" class="btn" data-close-btn>Abbrechen</button><button type="button" class="btn primary" data-start>Starten</button></div></div></div>';
     newKind = initialKind;
+    H.picker($("#np"), { search: T("Projekt suchen"), label: T("Projekt"), foot: archBtnHTML, action: (x, q) => T("+ Neues Projekt „{q}“", { q: slug(q) }) });
     wtSync();
     favSync();
+    naSum();
     loadModels(true);
   }
+  const slug = q => String(q).trim().replace(/\s+/g, "-");
+  // Zusammenfassung der eingeklappten Optionen: die gewählten Werte (Modus, Modell, Effort) hintereinander; ohne Optionen (Shell) weg
+  function naSum() {
+    const more = $("#naMore"), out = $("#naSum"); if (!more || !out) return;
+    const box = [$("#draftCfg"), $("#engCfg")].find(b => b && !b.hidden);
+    const vals = box ? [...box.querySelectorAll('.field[role="group"]')].map(f => { const p = f.querySelector('[aria-pressed="true"]'); return p ? (p.querySelector("b") || p).textContent.trim() : ""; }).filter(Boolean) : [];
+    // Jeder Wert ein eigenes Stück, damit die Übersetzung (i18n.js) ihn erkennt; der Name bleibt wie getippt
+    const nn = $("#nn"), name = nn && nn.value.trim() && !$("#nameBox").hidden ? nn.value.trim() : "";
+    out.innerHTML = vals.map(v => '<span>' + esc(v) + '</span>').join(" · ") + (name ? (vals.length ? " · " : "") + '<span data-noi18n>„' + esc(name) + '“</span>' : "");
+    more.hidden = !box && $("#nameBox").hidden;
+  }
+  // Nach jedem Tipp im Dialog (Modell, Modus, Agent gewechselt) die Zusammenfassung nachziehen
+  document.addEventListener("click", e => { if (e.target && e.target.closest && e.target.closest(".sheet.na")) setTimeout(naSum, 0); });
+  document.addEventListener("input", e => { if (e.target && e.target.id === "nn") naSum(); });
+  // "+ Neues Projekt" aus der Suche gewählt: der Suchtext wird der Name (picker.js legt ihn in data-q ab)
+  document.addEventListener("change", e => {
+    const np = e.target; if (!np || np.id !== "np" || np.value !== "__new__" || !np.dataset.q) return;
+    const nn = $("#newProjectName"); if (nn && !nn.value.trim()) nn.value = slug(np.dataset.q);
+  }, true);
   // Belegt: ein Agent ohne eigenen Worktree oder ein Schläfer genau in diesem Ordner (voller Pfad, kein Präfix: idlegame-x
   // belegt idlegame nicht). Dann startet ein neuer Agent standardmäßig in einem eigenen Worktree.
   // Erster Eintrag von "Mit Agent zusammen" folgt dem Schalter: eigener Worktree oder allein im Projektordner
@@ -342,10 +354,6 @@
     // Ein neuer Hinweis bekommt seine vollen sechs Sekunden
     clearTimeout(bannerT); bannerT = setTimeout(() => b.classList.remove("show"), 6000);
   }
-  // Suchfeld über der Projektwahl: Liste beim Tippen neu aufbauen, die Wahl folgt dem ersten Treffer
-  document.addEventListener("input", e => { if (e.target && e.target.id === "npQ") { npQ = e.target.value; favSync(); } });
-  // Von Hand gewählt (Capture, also vor favSync in start.js): die Wahl gilt, auch "+ Neues Projekt"
-  document.addEventListener("change", e => { if (e.target && e.target.id === "np") npAuto = false; }, true);
   // Für die anderen Teile: Konstanten
   Object.assign(H, { closeSheet, de, exactModel, newReport, paintReport, setProjects, tok, usd, wtAlone });
 })();

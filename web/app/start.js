@@ -138,7 +138,7 @@
     document.addEventListener("touchstart", e => {
       g = null;
       const sh = e.target.closest && e.target.closest(".sheet");
-      if (!sh || e.touches.length !== 1 || e.target.closest("input, textarea, select")) return;
+      if (!sh || e.touches.length !== 1 || e.target.closest("input, textarea, select, .pk-pop")) return;
       // Nur vom Strich aus oder wenn das Fenster ganz oben steht, sonst scrollt man nur darin
       if (!e.target.closest(".grab, h2") && sh.scrollTop > 0) return;
       g = { sh, y: e.touches[0].clientY, x: e.touches[0].clientX, t0: Date.now(), dy: 0, on: false, off: false };

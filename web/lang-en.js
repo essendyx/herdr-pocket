@@ -2660,5 +2660,17 @@ window.I18N_EN = {
 "Einstellungen laden noch, bitte gleich nochmal": "Settings are still loading, please try again in a moment",
 "Favoriten fürs Optimieren": "Favorites for optimizing",
 "Stehen im Menü am Knopf ✨ im Chat.": "Shown in the menu of the ✨ button in the chat.",
-"Favoriten sind ungültig": "Favorites are invalid"
+"Favoriten sind ungültig": "Favorites are invalid",
+"Keine Treffer": "No matches",
+"Nichts zur Auswahl": "Nothing to choose",
+"Bitte wählen": "Please choose",
+"+ Neues Projekt „{q}“": "+ New project “{q}”",
+"Eigener Ordner und Branch, frisch vom aktuellen main": "Own folder and branch, fresh from the current main",
+"Ordner <Projekt>-<Branch>. Einen vorhandenen Branch checkt er aus.": "Folder <project>-<branch>. An existing branch is checked out.",
+"Im selben Ordner wie ein laufender Agent": "In the same folder as a running agent",
+"Ohne Rückfragen bis zum gemergten PR, dann beendet er sich. Braucht eine erste Nachricht.": "Works without asking until the PR is merged, then ends itself. Needs a first message.",
+"Modell und Optionen": "Model and options",
+"optional": "optional",
+"Erste Nachricht": "First message",
+"Ohne Namen benennt der Agent die Unterhaltung selbst.": "Without a name, the agent names the conversation itself."
 };
