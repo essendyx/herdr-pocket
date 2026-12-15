@@ -913,6 +913,9 @@
     ["archive_project", "full", "Projekt archivieren (nur ausblenden)"], ["unarchive_project", "full", "Projekt aus dem Archiv holen"],
     ["create_schedule", "full", "Geplanten Auftrag anlegen"], ["update_schedule", "full", "Geplanten Auftrag ändern"], ["pause_schedule", "full", "Geplanten Auftrag pausieren"], ["resume_schedule", "full", "Pausierten Auftrag fortsetzen"],
     ["delete_schedule", "full", "Geplanten Auftrag löschen"], ["run_schedule_now", "full", "Geplanten Auftrag einmal sofort ausführen"]];
+  // Browser-Werkzeuge (server/mcpbrowser.ts), eigene Stufe, wirkt höchstens so weit wie die Stufe oben
+  const MCP_BROWSER_TOOLS = [["browser_status, browser_list_tabs, browser_read_tab","read","Zustand, Tabs auflisten und auslesen, ohne den Tab zu wechseln"],["browser_snapshot, browser_find, browser_take_screenshot","read","Seitenstruktur, Suche auf der Seite, Screenshot"],["browser_wait_for, browser_console_messages, browser_network_requests, browser_list_downloads, browser_get_download","read","Warten, Konsole, Netzwerk, Downloads"],["browser_navigate, browser_navigate_back, browser_navigate_forward, browser_reload, browser_new_tab, browser_select_tab, browser_close_tab","full","Adressen öffnen, vor, zurück, neu laden, Tabs öffnen, wechseln, schließen"],["browser_click, browser_type, browser_fill_form, browser_select_option, browser_hover, browser_drag, browser_press_key, browser_scroll","full","Klicken, tippen, Formulare ausfüllen, Tasten, scrollen"],["browser_upload_file, browser_handle_dialog, browser_evaluate, browser_network_request","full","Dateien hochladen, Dialoge beantworten, JavaScript ausführen, Netzwerkdetails"]];
+  const mcpRank = { off: 0, read: 1, full: 2 };
   const MCP_MAX = [10, 20, 30];
   const MCP_AUTO = [[0, "Aus"], [1, "1 Std"], [3, "3 Std"], [6, "6 Std"], [12, "12 Std"], [24, "1 Tag"]];
   let mcpCheck = null, mcpChecking = false;
@@ -964,13 +967,18 @@
     const tools = '<ul class="mcptools">' + MCP_TOOLS.map(([n, lvl, d]) => '<li class="' + (on(lvl) ? "on" : "off") + '"><span>' + (on(lvl) ? "✓" : "·") + '</span><code>' + n + '</code> ' + esc(T(d)) + ' <small>' + esc(lvl === "full" ? T("Lesen und steuern") : T("ab Nur lesen")) + '</small></li>').join("") + '</ul>';
     const mode = '<div class="row col"><div class="lbl">Zugriff von außen<small>Ein eigener Connector, etwa in Claude im Web oder per Sprache, sieht deine Agents, Projekte, Verläufe und offene Fragen und durchsucht Projekte, Verläufe und Dateien. „Lesen und steuern“ erlaubt zusätzlich Nachrichten senden, Fragen beantworten und neue Agents starten. Vorher fragt der Assistent dich, jede Aktion steht in der Aktivität.</small></div>' +
       '<div class="chips">' + MCP_OPTS.map(([m, l]) => '<button type="button" data-mcp-mode="' + m + '" aria-pressed="' + (v.mode === m) + '">' + l + '</button>').join("") + '</div>' + tools + '</div>';
+    const bm = v.browser || "off", eff = mcpRank[bm] <= mcpRank[v.mode || "off"] ? bm : v.mode;
+    const bOn = lvl => eff === "full" || (eff === "read" && lvl === "read");
+    const browser = v.mode && v.mode !== "off" ? '<div class="row col"><div class="lbl">' + esc(T("Browser steuern")) + '<small>' + esc(T("Der Connector kann deinen Browser auf dem Server bedienen, mit deinen Anmeldungen. „Nur lesen“ zeigt Tabs, Seiteninhalte und Screenshots, „Lesen und steuern“ erlaubt zusätzlich Klicken, Tippen, Formulare, Uploads und JavaScript. Wirkt höchstens so weit wie der Zugriff oben, jede steuernde Aktion steht in der Aktivität.")) + '</small></div>' +
+      '<div class="chips">' + MCP_OPTS.map(([m, l]) => '<button type="button" data-mcp-browser="' + m + '" aria-pressed="' + (bm === m) + '">' + l + '</button>').join("") + '</div>' +
+      '<ul class="mcptools mcpbrowser">' + MCP_BROWSER_TOOLS.map(([n, lvl, d]) => '<li class="' + (bOn(lvl) ? "on" : "off") + '"><span>' + (bOn(lvl) ? "✓" : "·") + '</span><code>' + n + '</code> ' + esc(T(d)) + ' <small>' + esc(lvl === "full" ? T("Lesen und steuern") : T("ab Nur lesen")) + '</small></li>').join("") + '</ul></div>' : "";
     const max = v.mode === "full" ? '<div class="row col"><div class="lbl">Höchstens laufende Agents beim Start von außen<small>' + esc(T("start_agent startet keinen weiteren Agent, wenn schon so viele laufen. In der App selbst gilt die Grenze nicht.")) + '</small></div>' +
       '<div class="chips">' + MCP_MAX.map(n => '<button type="button" data-mcp-max="' + n + '" aria-pressed="' + ((v.maxAgents || 20) === n) + '">' + n + '</button>').join("") + '</div></div>' : "";
     const ac = v.autoClose || { hours: 0, scope: "mcp" };
     const auto = '<div class="row col"><div class="lbl">' + esc(T("Erledigte Agents automatisch beenden")) + '<small>' + esc(T("Fertige Agents, die so lange ruhig sind, beendet die App und legt sie archiviert in die Liste der beendeten Agents; dort lassen sie sich fortsetzen. Was arbeitet, fragt oder Nachrichten in der Warteschlange hat, bleibt.")) + '</small></div>' +
       '<div class="chips">' + MCP_AUTO.map(([h, l]) => '<button type="button" data-mcp-auto="' + h + '" aria-pressed="' + (ac.hours === h) + '">' + esc(T(l)) + '</button>').join("") + '</div>' +
       (ac.hours ? '<div class="chips">' + [["mcp", "Nur per Fernsteuerung gestartete"], ["all", "Alle"]].map(([sc, l]) => '<button type="button" data-mcp-auto-scope="' + sc + '" aria-pressed="' + (ac.scope === sc) + '">' + esc(T(l)) + '</button>').join("") + '</div>' : "") + '</div>';
-    return mode + max + auto + status + result + (mcpEdit ? steps + form : "");
+    return mode + browser + max + auto + status + result + (mcpEdit ? steps + form : "");
   }
   function mcpCheckHTML(c) {
     const it = (ok, l) => '<li>' + (ok ? "✓ " : "✗ ") + esc(T(l)) + '</li>';
@@ -1379,6 +1387,7 @@
     }
     if (t.hasAttribute("data-caches-clean")) { cleanCaches(); return true; }
     if (t.dataset.mcpMode !== undefined) { mcpSave({ mode: t.dataset.mcpMode }); return true; }
+    if (t.dataset.mcpBrowser !== undefined) { mcpSave({ browser: t.dataset.mcpBrowser }); return true; }
     if (t.dataset.mcpMax !== undefined) { mcpSave({ maxAgents: Number(t.dataset.mcpMax) }); return true; }
     if (t.dataset.mcpAuto !== undefined) { mcpSave({ autoClose: { hours: Number(t.dataset.mcpAuto), scope: (integ.mcp && integ.mcp.autoClose && integ.mcp.autoClose.scope) || "mcp" } }); return true; }
     if (t.dataset.mcpAutoScope !== undefined) { mcpSave({ autoClose: { hours: (integ.mcp && integ.mcp.autoClose && integ.mcp.autoClose.hours) || 0, scope: t.dataset.mcpAutoScope } }); return true; }

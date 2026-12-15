@@ -1,6 +1,7 @@
 // Web-Oberfläche: Einstellungen. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
 import { toolsFor } from "../server/mcp.ts";
+import { BROWSER_TOOLS } from "../server/mcpbrowser.ts";
 import { join } from "path";
 import { boot, calls, fake, FakeWS, FEAT, key, openSettings, SEC, STATE, tick, useWebServer, voice, WEB } from "./helpers/web.ts";
 
@@ -587,7 +588,17 @@ test("Fernsteuerung (MCP): Anleitung mit Rückruf-Adressen, Speichern, Prüfen, 
     expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ mode: "full" });
     // Werkzeugliste je Stufe, Obergrenze nur bei Lesen und steuern
     // Die Oberfläche nennt jedes Werkzeug des Servers
-    expect([...g().querySelectorAll(".mcptools li code")].map((x: any) => x.textContent)).toEqual(toolsFor("full").map(t => t.name));
+    expect([...g().querySelectorAll(".mcptools:not(.mcpbrowser) li code")].map((x: any) => x.textContent)).toEqual(toolsFor("full").map(t => t.name));
+    // Browser: eigene Stufe, Vorgabe aus, die Oberfläche nennt jedes Browser-Werkzeug
+    expect(g().querySelector('[data-mcp-browser="off"]')!.getAttribute("aria-pressed")).toBe("true");
+    expect([...g().querySelectorAll(".mcpbrowser li code")].flatMap((x: any) => x.textContent.split(", ")).sort()).toEqual(BROWSER_TOOLS.map(t => t.name).sort());
+    expect(g().querySelector(".mcpbrowser li.on")).toBeNull();
+    (g().querySelector('[data-mcp-browser="read"]') as any).click();
+    await tick(40);
+    expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ browser: "read" });
+    const bon = [...g().querySelectorAll(".mcpbrowser li.on code")].map((x: any) => x.textContent).join(", ");
+    expect(bon).toContain("browser_read_tab");
+    expect(bon).not.toContain("browser_click");
     expect(g().querySelector(".mcptools li.on code")).not.toBeNull();
     expect([...g().querySelectorAll(".mcptools li.on code")].map((x: any) => x.textContent)).toContain("start_agent");
     expect([...g().querySelectorAll(".mcptools li.on code")].map((x: any) => x.textContent)).toContain("stop_agent");
