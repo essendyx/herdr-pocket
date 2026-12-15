@@ -76,13 +76,13 @@ test("Eingabefeld optimieren: Opus vorausgewählt, Modell gemerkt, Text ersetzt,
   // Menü, oberster Eintrag optimiert mit der Wahl
   (d.querySelector("[data-optimize]") as any).click();
   items()[0].click();
-  // Solange optimiert wird: Knopf gesperrt, drehender Ring statt ✨, aria-busy
+  // Solange optimiert wird: Knopf gesperrt, ganzer Knopf animiert (Klasse optrun: Schimmer und Ladebalken), aria-busy
   const busyBtn = d.querySelector("[data-optimize]") as any;
   expect(busyBtn.disabled).toBe(true);
   expect(busyBtn.getAttribute("aria-busy")).toBe("true");
-  expect(busyBtn.querySelector(".spin")).not.toBeNull();
+  expect(busyBtn.classList.contains("optrun")).toBe(true);
   await new Promise(r => setTimeout(r, 60));
-  expect(d.querySelector("[data-optimize] .spin")).toBeNull();
+  expect(d.querySelector("[data-optimize]")!.classList.contains("optrun")).toBe(false);
   expect(d.querySelector("[data-optimize]")!.hasAttribute("aria-busy")).toBe(false);
   expect(calls.find(c => c.p === "/api/optimize")!.body).toEqual({ prompt: "mach login [Bild 1]", engine: "claude", model: "haiku", cwd: "/home/alex/src/idlegame", agent: "w1:p2" });
   expect((d.getElementById("msg") as any).value).toBe("Klarer: mach login [Bild 1]");
@@ -1640,4 +1640,17 @@ test("Menü ohne wartenden Agent (z. B. /mcp): Melden geht trotzdem, mit passend
     expect(d.querySelector(".panelreport")!.textContent).toContain("gehört hier keine Karte hin");
     await w.happyDOM.abort(); w.close();
   } finally { fake.withPanel = false; }
+});
+
+test("Angehaltene Nachricht (Cache kalt): Liste zeigt den Agent als wartend, mit Hinweis und Knopf", async () => {
+  const w = await boot();
+  const d = w.document;
+  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map(a => a.id === "w1:p2" ? { ...a, status: "done", held: { title: "Cache ist kalt, Nachricht nicht gesendet" } } : a) } });
+  await new Promise(r => setTimeout(r, 30));
+  const card = d.querySelector('.card[data-card="w1:p2"]')!;
+  expect(card.classList.contains("is-blocked")).toBe(true);
+  expect(card.querySelector(".dot")!.classList.contains("blocked")).toBe(true);
+  expect(card.textContent).toContain("Cache ist kalt");
+  expect(card.querySelector('.ask [data-agent="w1:p2"]')).not.toBeNull();
+  await w.happyDOM.abort(); w.close();
 });

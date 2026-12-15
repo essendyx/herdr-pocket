@@ -234,8 +234,25 @@ svg { display: block; }
 .keys button.optbtn { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px 4px 10px; border-color: color-mix(in srgb, var(--tip) 45%, var(--line)); -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 /* Optimieren läuft: drehender Ring statt ✨, Knopf bleibt gut lesbar (gesperrt, aber nicht ausgegraut) */
 .spin { display: inline-block; width: 0.95em; height: 0.95em; margin-right: 6px; vertical-align: -0.12em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: cispin 0.8s linear infinite; }
-.optbtn .spin { margin-right: 0; }
 button[aria-busy="true"] { cursor: progress; opacity: 1 !important; }
+/* Optimieren läuft: ein Lichtstreifen läuft als Rahmen rund um den Knopf, innen zieht ein Schimmer durch, ✨ atmet.
+   Der Rahmen ist eine sich drehende Farbfläche (::before) hinter der Füllung (::after, 2px eingerückt).
+   Er ist das Zeichen "arbeitet noch" und läuft darum auch bei "Bewegung reduzieren" (langsamer); Schimmer und ✨ stehen dann. */
+button.optrun { position: relative; overflow: hidden; isolation: isolate; color: var(--tip) !important;
+  border-color: transparent !important; background: color-mix(in srgb, var(--tip) 22%, var(--surface)) !important; }
+button.optrun::before { content: ""; position: absolute; z-index: -2; left: 50%; top: 50%; width: max(300%, 160px); aspect-ratio: 1; pointer-events: none;
+  background: conic-gradient(from 0deg, transparent 0deg 200deg, color-mix(in srgb, var(--tip) 40%, transparent) 260deg, var(--tip) 320deg, #fff 345deg, var(--tip) 355deg, transparent 360deg);
+  transform: translate(-50%, -50%) rotate(0deg); animation: optring 1.8s linear infinite; }
+button.optrun::after { content: ""; position: absolute; z-index: -1; inset: 2px; border-radius: inherit; pointer-events: none;
+  background: linear-gradient(100deg, transparent 30%, color-mix(in srgb, var(--tip) 22%, transparent) 48%, color-mix(in srgb, #fff 14%, transparent) 50%, color-mix(in srgb, var(--tip) 22%, transparent) 52%, transparent 70%) 0 0 / 250% 100% no-repeat,
+    color-mix(in srgb, var(--tip) 12%, var(--surface));
+  animation: optsweep 1.8s cubic-bezier(.45, 0, .25, 1) infinite; }
+button.optrun .opt-ic { display: inline-block; margin-right: 6px; animation: optglow 1.8s ease-in-out infinite; }
+button.optbtn.optrun .opt-ic { margin-right: 0; }
+@keyframes optring { to { transform: translate(-50%, -50%) rotate(360deg); } }
+@keyframes optsweep { from { background-position: 130% 0, 0 0; } to { background-position: -30% 0, 0 0; } }
+@keyframes optglow { 50% { transform: scale(1.18) rotate(8deg); opacity: .75; } }
+@media (prefers-reduced-motion: reduce) { button.optrun::before { animation: optring 3s linear infinite !important; } }
 .optk { display: inline-flex; align-items: center; gap: 4px; padding: 1px 6px 1px 4px; border-radius: 6px; background: color-mix(in srgb, var(--tip) 16%, transparent); color: var(--fg); font-size: 11.5px; line-height: 1.5; }
 .optk .ek { display: inline-grid; place-items: center; min-width: 14px; height: 14px; padding: 0 2px; border-radius: 3px; font-family: var(--font-ui); font-size: 9px; font-weight: 700; background: color-mix(in srgb, var(--fg) 14%, transparent); }
 .optk .ek-claude { background: #d9775733; color: #c2532f; }
@@ -861,7 +878,7 @@ input, textarea, select { font-size: 16px !important; }
 .bhead .kbdbtn svg { width: 18px; height: 18px; }
 .bhead .kbdbtn[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg, #fff); border-color: var(--accent); }
 
-/* Einstellungen: Spracheingabe und Browser (MCP) */
+/* Einstellungen: Spracheingabe und Browser */
 .row.col { display: grid; gap: 12px; align-items: stretch; }
 .mcpcheck { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
 #mcpGroup code { word-break: break-all; font-size: 13px; }
@@ -872,6 +889,59 @@ input, textarea, select { font-size: 16px !important; }
 .acctcode { font: 600 17px/1.2 var(--font-mono); letter-spacing: 0.08em; padding: 7px 12px; border: 1px dashed var(--line); border-radius: 10px; align-self: center; user-select: all; }
 .row.col[role="alert"] > small b { color: var(--blocked); }
 .btn.warn { border-color: #d14343; color: #d14343; }
+/* Einstellungen: MCP-Server für die Agents, kompakte Liste. Eine Zeile je Server (am Handy zwei), Editor direkt darunter */
+.mcpl-imp { display: flex; align-items: center; gap: 10px; padding: 7px 14px; border-top: 1px solid var(--line); }
+.mcpl-imp small { flex: 1; min-width: 0; color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcpl-list { border-top: 1px solid var(--line); }
+.mcpl { padding: 7px 14px; border-top: 1px solid var(--line); min-width: 0; }
+.mcpl:first-child { border-top: 0; }
+.mcpl.open { background: var(--surface-2); }
+.mcpl-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.mcpl-name { flex: none; max-width: 34%; font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcpl-tgt { flex: 1 1 0; min-width: 30px; color: var(--muted); font-family: var(--font-mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcpl-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--line); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--muted) 45%, transparent); }
+.mcpl-dot.ok { background: var(--done); box-shadow: none; }
+.mcpl-dot.bad { background: #d14343; box-shadow: none; }
+.mcpl-dot.busy { background: var(--working); box-shadow: none; animation: mcplBlink 0.8s ease-in-out infinite alternate; }
+@keyframes mcplBlink { to { opacity: 0.3; } }
+.mcpl-res { flex: none; color: var(--muted); font-size: 12px; white-space: nowrap; }
+.mcpl-acts { flex: none; display: flex; align-items: center; gap: 8px; }
+.mcpl-chips, .mcpl-btns { display: flex; align-items: center; gap: 4px; }
+.mcpl-chip { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px 2px 5px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--muted); font-size: 12px; line-height: 18px; white-space: nowrap; }
+.mcpl-chip::before { content: ""; width: 11px; height: 11px; box-sizing: border-box; border: 1.5px solid currentColor; border-radius: 3px; font-size: 9px; line-height: 8px; text-align: center; font-weight: 700; }
+.mcpl-chip[aria-checked="true"] { color: var(--fg); border-color: var(--accent); background: var(--accent-soft); }
+.mcpl-chip[aria-checked="true"]::before { content: "✓"; background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
+.mcpl-chip.warn { color: var(--blocked); border-color: var(--blocked); background: var(--blocked-soft); }
+.mcpl-chip.warn::before { background: var(--blocked); border-color: var(--blocked); }
+.mcpl-chip[disabled] { opacity: 0.55; }
+.mcpl .btn.small, .mcpl-imp .btn.small, .mcpl-add .btn.small, .mcpl-ed .btn.small { padding: 3px 10px; font-size: 12.5px; border-radius: 7px; }
+.mcpl-err, .mcpl-prob { display: block; margin-top: 3px; font-size: 12px; overflow-wrap: anywhere; }
+.mcpl-err { color: #d14343; }
+.mcpl-prob { color: var(--blocked); }
+.mcpl-prob .linkbtn { padding: 0 2px; font-size: 12px; font-weight: 600; color: inherit; }
+.mcpl-empty, .mcpl-add { padding: 8px 14px; border-top: 1px solid var(--line); }
+.mcpl-list .mcpl-empty:first-child { border-top: 0; }
+.mcpl-ed { display: grid; gap: 10px; padding: 10px 14px 12px; background: var(--surface-2); border-top: 1px dashed var(--line); }
+.mcpl-ed .field input, .mcpl-ed .field textarea { width: 100%; min-width: 0; font-size: 16px; }
+.mcpl-ed .field input[readonly] { color: var(--muted); background: transparent; }
+.mcpl-ed .seg { justify-self: start; background: var(--bg); }
+.mcpl-ed .linkbtn { padding: 0; }
+.mcpl-edbtns { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mcpl-edbtns .mcpl-del { margin-left: auto; }
+/* Schmales Handy: oben Name, Ziel, Punkt und die Knöpfe, darunter die Haken und das Testergebnis */
+@media (max-width: 560px) {
+  .mcpl-line { flex-wrap: wrap; gap: 6px; }
+  .mcpl-name { max-width: 30%; }
+  .mcpl-tgt { min-width: 0; }
+  .mcpl-acts { display: contents; }
+  .mcpl-btns { order: 1; }
+  .mcpl-line::after { content: ""; order: 2; flex-basis: 100%; height: 0; }
+  .mcpl-chips { order: 3; flex-wrap: wrap; }
+  .mcpl-res { order: 4; }
+  .mcpl-chips { gap: 3px; }
+  .mcpl-chip { padding: 1px 5px 1px 4px; gap: 3px; font-size: 11.5px; }
+  .mcpl-chip::before { width: 10px; height: 10px; }
+}
 
 /* Startkarte einer neuen Sitzung ohne Nachricht */
 .welcomecard { margin: 12px auto; max-width: 420px; display: grid; justify-items: center; gap: 6px; text-align: center; padding: 16px 16px 14px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); }

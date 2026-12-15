@@ -127,7 +127,8 @@
       features:
         sblock("Ein- und ausschalten", sgroup("featGroup", featSetHTML())) +
         sblock("Fernsteuerung (MCP)", sgroup("mcpGroup", mcpSetHTML())) +
-        (H.S.browser ? sblock("Browser (MCP)", sgroup("browserSetGroup", browserSetHTML())) : ""),
+        (H.S.browser ? sblock("Browser", sgroup("browserSetGroup", browserSetHTML())) : "") +
+        sblock("MCP-Server für die Agents", sgroup("mcpsGroup", mcpsSetHTML())),
       data:
         sblock("Anmeldung", sgroup("secGroup", secSetHTML()), ' id="secWrap"' + (integ.sec ? "" : " hidden")) +
         sblock("Sichern und umziehen", sgroup("bkGroup", bkSetHTML())) +
@@ -380,7 +381,7 @@
       '<div class="chips">' + SLEEP_OPTS.map(([h, l]) => '<button type="button" data-sleep-hours="' + h + '" aria-pressed="' + ((H.settings.sleepHours ?? 12) === h) + '">' + l + '</button>').join("") + '</div></div>';
   }
   // Einstellungen der Spracheingabe und der Browser-Integration: vom Server geladen, Gruppen werden einzeln neu gezeichnet
-  const integ = { mcp: null, acct: null, opt: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
+  const integ = { mcps: null, mcp: null, acct: null, opt: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
   // Funktionen an- und abschalten, wie im Installationsassistenten. Was nicht installiert ist, bleibt grau mit Hinweis.
   function featSetHTML() {
     const v = integ.feat;
@@ -913,9 +914,6 @@
     ["archive_project", "full", "Projekt archivieren (nur ausblenden)"], ["unarchive_project", "full", "Projekt aus dem Archiv holen"],
     ["create_schedule", "full", "Geplanten Auftrag anlegen"], ["update_schedule", "full", "Geplanten Auftrag ändern"], ["pause_schedule", "full", "Geplanten Auftrag pausieren"], ["resume_schedule", "full", "Pausierten Auftrag fortsetzen"],
     ["delete_schedule", "full", "Geplanten Auftrag löschen"], ["run_schedule_now", "full", "Geplanten Auftrag einmal sofort ausführen"]];
-  // Browser-Werkzeuge (server/mcpbrowser.ts), eigene Stufe, wirkt höchstens so weit wie die Stufe oben
-  const MCP_BROWSER_TOOLS = [["browser_status, browser_list_tabs, browser_read_tab","read","Zustand, Tabs auflisten und auslesen, ohne den Tab zu wechseln"],["browser_snapshot, browser_find, browser_take_screenshot","read","Seitenstruktur, Suche auf der Seite, Screenshot"],["browser_wait_for, browser_console_messages, browser_network_requests, browser_list_downloads, browser_get_download","read","Warten, Konsole, Netzwerk, Downloads"],["browser_navigate, browser_navigate_back, browser_navigate_forward, browser_reload, browser_new_tab, browser_select_tab, browser_close_tab","full","Adressen öffnen, vor, zurück, neu laden, Tabs öffnen, wechseln, schließen"],["browser_click, browser_type, browser_fill_form, browser_select_option, browser_hover, browser_drag, browser_press_key, browser_scroll","full","Klicken, tippen, Formulare ausfüllen, Tasten, scrollen"],["browser_upload_file, browser_handle_dialog, browser_evaluate, browser_network_request","full","Dateien hochladen, Dialoge beantworten, JavaScript ausführen, Netzwerkdetails"]];
-  const mcpRank = { off: 0, read: 1, full: 2 };
   const MCP_MAX = [10, 20, 30];
   const MCP_AUTO = [[0, "Aus"], [1, "1 Std"], [3, "3 Std"], [6, "6 Std"], [12, "12 Std"], [24, "1 Tag"]];
   let mcpCheck = null, mcpChecking = false;
@@ -967,18 +965,13 @@
     const tools = '<ul class="mcptools">' + MCP_TOOLS.map(([n, lvl, d]) => '<li class="' + (on(lvl) ? "on" : "off") + '"><span>' + (on(lvl) ? "✓" : "·") + '</span><code>' + n + '</code> ' + esc(T(d)) + ' <small>' + esc(lvl === "full" ? T("Lesen und steuern") : T("ab Nur lesen")) + '</small></li>').join("") + '</ul>';
     const mode = '<div class="row col"><div class="lbl">Zugriff von außen<small>Ein eigener Connector, etwa in Claude im Web oder per Sprache, sieht deine Agents, Projekte, Verläufe und offene Fragen und durchsucht Projekte, Verläufe und Dateien. „Lesen und steuern“ erlaubt zusätzlich Nachrichten senden, Fragen beantworten und neue Agents starten. Vorher fragt der Assistent dich, jede Aktion steht in der Aktivität.</small></div>' +
       '<div class="chips">' + MCP_OPTS.map(([m, l]) => '<button type="button" data-mcp-mode="' + m + '" aria-pressed="' + (v.mode === m) + '">' + l + '</button>').join("") + '</div>' + tools + '</div>';
-    const bm = v.browser || "off", eff = mcpRank[bm] <= mcpRank[v.mode || "off"] ? bm : v.mode;
-    const bOn = lvl => eff === "full" || (eff === "read" && lvl === "read");
-    const browser = v.mode && v.mode !== "off" ? '<div class="row col"><div class="lbl">' + esc(T("Browser steuern")) + '<small>' + esc(T("Der Connector kann deinen Browser auf dem Server bedienen, mit deinen Anmeldungen. „Nur lesen“ zeigt Tabs, Seiteninhalte und Screenshots, „Lesen und steuern“ erlaubt zusätzlich Klicken, Tippen, Formulare, Uploads und JavaScript. Wirkt höchstens so weit wie der Zugriff oben, jede steuernde Aktion steht in der Aktivität.")) + '</small></div>' +
-      '<div class="chips">' + MCP_OPTS.map(([m, l]) => '<button type="button" data-mcp-browser="' + m + '" aria-pressed="' + (bm === m) + '">' + l + '</button>').join("") + '</div>' +
-      '<ul class="mcptools mcpbrowser">' + MCP_BROWSER_TOOLS.map(([n, lvl, d]) => '<li class="' + (bOn(lvl) ? "on" : "off") + '"><span>' + (bOn(lvl) ? "✓" : "·") + '</span><code>' + n + '</code> ' + esc(T(d)) + ' <small>' + esc(lvl === "full" ? T("Lesen und steuern") : T("ab Nur lesen")) + '</small></li>').join("") + '</ul></div>' : "";
     const max = v.mode === "full" ? '<div class="row col"><div class="lbl">Höchstens laufende Agents beim Start von außen<small>' + esc(T("start_agent startet keinen weiteren Agent, wenn schon so viele laufen. In der App selbst gilt die Grenze nicht.")) + '</small></div>' +
       '<div class="chips">' + MCP_MAX.map(n => '<button type="button" data-mcp-max="' + n + '" aria-pressed="' + ((v.maxAgents || 20) === n) + '">' + n + '</button>').join("") + '</div></div>' : "";
     const ac = v.autoClose || { hours: 0, scope: "mcp" };
     const auto = '<div class="row col"><div class="lbl">' + esc(T("Erledigte Agents automatisch beenden")) + '<small>' + esc(T("Fertige Agents, die so lange ruhig sind, beendet die App und legt sie archiviert in die Liste der beendeten Agents; dort lassen sie sich fortsetzen. Was arbeitet, fragt oder Nachrichten in der Warteschlange hat, bleibt.")) + '</small></div>' +
       '<div class="chips">' + MCP_AUTO.map(([h, l]) => '<button type="button" data-mcp-auto="' + h + '" aria-pressed="' + (ac.hours === h) + '">' + esc(T(l)) + '</button>').join("") + '</div>' +
       (ac.hours ? '<div class="chips">' + [["mcp", "Nur per Fernsteuerung gestartete"], ["all", "Alle"]].map(([sc, l]) => '<button type="button" data-mcp-auto-scope="' + sc + '" aria-pressed="' + (ac.scope === sc) + '">' + esc(T(l)) + '</button>').join("") + '</div>' : "") + '</div>';
-    return mode + browser + max + auto + status + result + (mcpEdit ? steps + form : "");
+    return mode + max + auto + status + result + (mcpEdit ? steps + form : "");
   }
   function mcpCheckHTML(c) {
     const it = (ok, l) => '<li>' + (ok ? "✓ " : "✗ ") + esc(T(l)) + '</li>';
@@ -1061,7 +1054,7 @@
   function browserSetHTML() {
     const b = integ.browser;
     if (!b) return '<div class="row"><div class="lbl">Lade …</div></div>';
-    const c = b.container, m = b.mcp;
+    const c = b.container;
     const since = c.since ? I18N.dt(new Date(c.since), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
     return '<div class="row"><div class="lbl">Chrome-Container<small>' + (c.state === "running" ? "läuft seit " + esc(since) : esc(c.state)) + '</small></div>' + (b.canRestart === false ? "" : '<button type="button" class="btn" data-brestart>Neu starten</button>') + '</div>' +
       '<div class="row"><div class="lbl">DevTools-Port<small>' + (b.cdp.ok ? esc(b.cdp.browser || "erreichbar") : "nicht erreichbar") + '</small></div></div>' +
@@ -1071,17 +1064,146 @@
         field("bTabsMin", "Nach Minuten (5 bis 1440)", String(b.tabs.minutes), ' inputmode="numeric"') +
         (b.tabs.keep ? '<div class="field"><label for="bTabsKeep">Immer offen lassen</label><textarea id="bTabsKeep" rows="3" autocapitalize="off" spellcheck="false" placeholder="z. B. herdr-app.example.com">' + esc(b.tabs.keep.join("\n")) + '</textarea></div>' +
           '<small class="muted">Eine Adresse pro Zeile. Ohne Pfad gilt sie für die ganze Domain samt Subdomains, mit Pfad für alle Adressen, die so beginnen.</small>' : "") +
-        '<div class="btnrow"><button type="button" class="btn primary" data-btabs-save>Speichern</button></div></div>' : "") +
-      // Je eingerichtetem Agent ein Eintrag; ältere Server liefern nur den von Claude Code
-      (b.mcps || [{ kind: "claude", mcp: m }]).map((x, i) => '<div class="row"><div class="lbl">MCP-Server in ' + esc(x.kind === "opencode" ? "opencode" : KIND_CHIP[x.kind] || x.kind) + '<small>' + (x.mcp ? (x.mcp.connected ? "verbunden" : esc(x.mcp.status || "nicht verbunden")) + (x.mcp.version ? " · @playwright/mcp " + esc(x.mcp.version) : "") : "nicht eingetragen") + '</small></div>' + (i === 0 ? '<button type="button" class="btn" data-brefresh>Prüfen</button>' : "") + '</div>').join("") +
-      // Version und Adresse ändern geht über "claude mcp", also nur mit Claude Code; sonst über install.sh
-      (!(b.mcps || [{ kind: "claude" }]).some(x => x.kind === "claude") ? '<div class="row"><small class="muted">Version und Adresse ändert install.sh, wenn du es erneut ausführst.</small></div>' : '<div class="row col">' +
-        field("bVer", "Version von @playwright/mcp", m && m.version) +
-        (b.latest ? '<div class="btnrow"><small class="muted">Neueste: ' + esc(b.latest) + '</small>' + (m && m.version === b.latest ? "" : '<button type="button" class="btn" data-blatest>Übernehmen</button>') + '</div>' : "") +
-        field("bCdp", "DevTools-Adresse", (m && m.cdp) || "http://127.0.0.1:9222", ' inputmode="url"') +
-        '<div class="btnrow"><button type="button" class="btn primary" data-bsave>MCP-Server neu eintragen</button></div>' +
-        '<small class="muted">Gilt für Claude Code. Neue Agents nutzen das sofort, laufende erst nach einem Neustart.</small>' +
-      '</div>');
+        '<div class="btnrow"><button type="button" class="btn primary" data-btabs-save>Speichern</button></div></div>' : "");
+  }
+  // MCP-Server für die Agents (server/routes/mcpservers.ts): kompakte Liste, eine Zeile je Server. Haken je Agent-Art trägt ein
+  // oder entfernt den Eintrag der App, Tokens und Variablen bleiben auf dem Server. Der Editor öffnet direkt unter seiner Zeile.
+  // mcpsEd: offener Editor ({ name: null } für neu, type), mcpsDel: Name, dessen Löschen scharf ist, mcpsHealth: Testergebnisse
+  // nur im Speicher der Oberfläche ({ busy } oder { ok, tools, error }).
+  let mcpsEd = null, mcpsDel = "";
+  const mcpsHealth = {};
+  const MCPS_KIND = { claude: "Claude", codex: "Codex", opencode: "opencode", agy: "Antigravity" };
+  const mcpsKind = k => MCPS_KIND[k] || k;
+  const mcpsTarget = s => s.type === "remote" ? (s.url || "") : [s.command].concat(s.args || []).join(" ");
+  function mcpsSetHTML() {
+    const v = integ.mcps;
+    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    const head = '<div class="row"><small class="muted">Haken setzen trägt den Server beim Agent ein, Haken weg entfernt ihn dort wieder. Laufende Agents sehen Änderungen erst beim nächsten Start.</small></div>' +
+      (v.broken ? '<div class="row"><small class="muted">mcp-servers.json ist beschädigt, bitte prüfen</small></div>' : "");
+    const imp = v.importable && v.importable.length ? '<div class="mcpl-imp"><small><span>In Claude Code gefunden:</span> <span data-noi18n>' + esc(v.importable.join(", ")) + '</span></small>' +
+      '<button type="button" class="btn small" data-mcps-import>Übernehmen</button></div>' : "";
+    const rows = v.servers.map(s => mcpsRowHTML(s, v.kinds) + (mcpsEd && mcpsEd.name === s.name ? mcpsFormHTML() : "")).join("");
+    const empty = v.servers.length ? "" : '<div class="mcpl-empty"><small class="muted">Noch keine MCP-Server</small></div>';
+    const add = mcpsEd && mcpsEd.name === null ? mcpsFormHTML() : '<div class="mcpl-add"><button type="button" class="btn small" data-mcps-new>+ MCP-Server hinzufügen</button></div>';
+    return head + imp + '<div class="mcpl-list">' + rows + empty + '</div>' + add;
+  }
+  function mcpsRowHTML(s, kinds) {
+    const h = mcpsHealth[s.name], tgt = mcpsTarget(s), n = esc(s.name);
+    const dot = !h || h.busy ? '<span class="mcpl-dot' + (h && h.busy ? " busy" : "") + '" title="' + (h && h.busy ? "Teste …" : "Noch nicht getestet") + '"></span>'
+      : h.ok ? '<span class="mcpl-dot ok" title="Test ok"></span>' : '<span class="mcpl-dot bad" title="' + esc(h.error || "Test fehlgeschlagen") + '"></span>';
+    const res = h && h.ok && !h.busy ? '<small class="mcpl-res">' + esc(typeof h.tools === "number" ? T("ok, {n} Werkzeuge", { n: h.tools }) : "ok") + '</small>' : "";
+    const probs = [];
+    const chips = kinds.map(k => {
+      const on = !!(s.agents || {})[k], st = (s.state || {})[k];
+      const bad = on && (st === "belegt" || st === "fehler");
+      const why = st === "belegt" ? T("Bei {kind} gibt es schon einen eigenen Eintrag mit diesem Namen, die App lässt ihn unverändert", { kind: mcpsKind(k) }) : T("Eintragen bei {kind} ging nicht", { kind: mcpsKind(k) });
+      if (bad) probs.push(st === "belegt"
+        ? '<span>' + esc(T("{kind}: eigener Eintrag gleichen Namens", { kind: mcpsKind(k) })) + '</span> <button type="button" class="linkbtn" data-mcps-take="' + n + '" data-kind="' + k + '">Übernehmen</button>'
+        : '<span>' + esc(T("{kind}: Eintragen ging nicht", { kind: mcpsKind(k) })) + '</span>');
+      return '<button type="button" class="mcpl-chip' + (bad ? " warn" : "") + '" role="checkbox" aria-checked="' + on + '" data-mcps-agent="' + n + '" data-kind="' + k + '"' +
+        (bad ? ' title="' + esc(why) + '"' : "") + '>' + esc(mcpsKind(k)) + '</button>';
+    }).join("");
+    const open = mcpsEd && mcpsEd.name === s.name;
+    return '<div class="mcpl' + (open ? " open" : "") + '" data-mcpl="' + n + '"><div class="mcpl-line">' +
+      '<b class="mcpl-name" data-noi18n>' + n + '</b><span class="mcpl-tgt" data-noi18n title="' + esc(tgt) + '">' + esc(tgt) + '</span>' + dot + res +
+      '<span class="mcpl-acts"><span class="mcpl-chips">' + chips + '</span>' +
+      '<span class="mcpl-btns"><button type="button" class="btn small" data-mcps-test="' + n + '"' + (h && h.busy ? " disabled" : "") + '>Testen</button>' +
+      '<button type="button" class="btn small" data-mcps-edit="' + n + '" aria-expanded="' + open + '">Bearbeiten</button></span></span></div>' +
+      (h && !h.busy && !h.ok ? '<small class="mcpl-err">' + esc(h.error || "Test fehlgeschlagen") + '</small>' : "") +
+      (probs.length ? '<small class="mcpl-prob">' + probs.join(" · ") + '</small>' : "") + '</div>';
+  }
+  function mcpsFormHTML() {
+    const f = mcpsEd, s = (f.name && mcpsFind(f.name)) || {};
+    const typ = (k, l) => '<button type="button" data-mcps-type="' + k + '" aria-pressed="' + (f.type === k) + '">' + l + '</button>';
+    const keys = Object.keys(s.env || {}).concat(s.secretEnv || []);
+    return '<div class="mcpl-ed">' +
+      field("mcpsName", "Name", s.name, f.name ? " readonly" : ' placeholder="z. B. obsidian"') +
+      '<div class="seg" role="group" aria-label="Art">' + typ("remote", "URL") + typ("local", "Befehl") + '</div>' +
+      (f.type === "remote"
+        ? field("mcpsUrl", "Adresse", s.type === "remote" ? s.url : "", ' inputmode="url" placeholder="https://mcp.example.com/mcp"') +
+          field("mcpsToken", "Token", "", ' type="password" placeholder="' + (s.hasSecret && s.type === "remote" ? "leer lassen: bleibt" : "optional") + '"') +
+          (f.name && s.hasSecret && s.type === "remote" ? '<button type="button" class="linkbtn" data-mcps-tokdel>Token entfernen</button>' : "")
+        : field("mcpsCmd", "Befehl", s.type === "local" ? s.command : "", ' placeholder="z. B. npx"') +
+          area("mcpsArgs", "Argumente, eines je Zeile", s.type === "local" ? (s.args || []).join("\n") : "", "") +
+          area("mcpsSecret", "Variablen, KEY=wert je Zeile", "", f.name && s.type === "local" && keys.length ? "leer lassen: bleiben (" + keys.join(", ") + ")" : "optional, geheim, z. B. API_KEY=…")) +
+      '<div class="mcpl-edbtns"><button type="button" class="btn primary small" data-mcps-save>Speichern</button><button type="button" class="btn small" data-mcps-cancel>Abbrechen</button>' +
+      (f.name ? '<button type="button" class="btn small mcpl-del' + (mcpsDel === f.name ? " warn" : "") + '" data-mcps-del="' + esc(f.name) + '">' + (mcpsDel === f.name ? "Wirklich löschen?" : "Löschen") + '</button>' : "") +
+      '</div></div>';
+  }
+  const area = (id, label, value, ph) => '<div class="field"><label for="' + id + '">' + label + '</label><textarea id="' + id + '" rows="3" autocapitalize="off" spellcheck="false" placeholder="' + esc(ph) + '">' + esc(value || "") + '</textarea></div>';
+  const kv = id => { const o = {}; ($("#" + id) ? $("#" + id).value : "").split("\n").forEach(l => { const i = l.indexOf("="); if (i > 0) o[l.slice(0, i).trim()] = l.slice(i + 1).trim(); }); return o; };
+  // fresh: Editor zeigt wieder den Stand vom Server (nach Speichern oder Öffnen); sonst bleiben Eingaben im offenen Editor stehen
+  function mcpsReload(msg, fresh) {
+    return API.get("/api/mcp-servers").then(v => { integ.mcps = v; paintInteg(fresh ? "mcpsGroup" : undefined); if (msg) toast(msg); }, e => toast(e.message));
+  }
+  const mcpsFind = n => integ.mcps && integ.mcps.servers.find(s => s.name === n);
+  function mcpsBody(s, agents) {
+    const b = { name: s.name, type: s.type, agents: agents || s.agents || {} };
+    // Variablen schickt nur der Editor; der Server behält sie sonst (die Oberfläche sieht nur maskierte Werte)
+    if (s.type === "remote") b.url = s.url; else { b.command = s.command; b.args = s.args || []; }
+    return b;
+  }
+  function mcpsClick(t) {
+    const d = t.dataset;
+    if (t.hasAttribute("data-mcps-new")) { mcpsEd = { name: null, type: "remote" }; mcpsDel = ""; paintInteg("mcpsGroup"); return true; }
+    if (t.hasAttribute("data-mcps-cancel")) { mcpsEd = null; mcpsDel = ""; paintInteg("mcpsGroup"); return true; }
+    if (d.mcpsType) { if (mcpsEd && mcpsEd.type !== d.mcpsType) { mcpsEd.type = d.mcpsType; paintInteg(); } return true; }
+    if (d.mcpsEdit) {
+      const s = mcpsFind(d.mcpsEdit); if (!s) return true;
+      mcpsEd = mcpsEd && mcpsEd.name === s.name ? null : { name: s.name, type: s.type }; mcpsDel = "";
+      paintInteg("mcpsGroup"); return true;
+    }
+    if (t.hasAttribute("data-mcps-save")) {
+      const f = mcpsEd; if (!f) return true;
+      const name = f.name || val("mcpsName");
+      const old = f.name ? mcpsFind(f.name) : null;
+      const b = { name, type: f.type, agents: old ? old.agents : Object.fromEntries(integ.mcps.kinds.map(k => [k, true])) };
+      if (f.type === "remote") { b.url = val("mcpsUrl"); const tok = val("mcpsToken"); if (tok) b.token = tok; }
+      else {
+        b.command = val("mcpsCmd");
+        b.args = ($("#mcpsArgs") ? $("#mcpsArgs").value : "").split("\n").map(x => x.trim()).filter(Boolean);
+        // Alle Variablen gelten als geheim; neue Werte ersetzen die bisherigen
+        const sec = kv("mcpsSecret");
+        if (Object.keys(sec).length) { b.env = {}; b.secretEnv = Object.keys(sec); b.secretEnvValues = sec; }
+      }
+      (f.name ? API.put("/api/mcp-servers/" + encodeURIComponent(name), b) : API.post("/api/mcp-servers", b))
+        .then(() => { mcpsEd = null; delete mcpsHealth[name]; return mcpsReload("Gespeichert", true); }, e => toast(e.message));
+      return true;
+    }
+    if (d.mcpsAgent) {
+      const s = mcpsFind(d.mcpsAgent); if (!s) return true;
+      const on = !(s.agents || {})[d.kind];
+      const agents = Object.assign({}, s.agents, { [d.kind]: on });
+      t.setAttribute("aria-checked", String(on)); t.disabled = true;
+      API.put("/api/mcp-servers/" + encodeURIComponent(s.name), mcpsBody(s, agents)).then(() => mcpsReload(on ? "Eingetragen" : "Entfernt"), e => { toast(e.message); mcpsReload(); });
+      return true;
+    }
+    if (t.hasAttribute("data-mcps-tokdel")) {
+      const s = mcpsEd && mcpsFind(mcpsEd.name); if (!s) return true;
+      API.put("/api/mcp-servers/" + encodeURIComponent(s.name), Object.assign(mcpsBody(s), { token: null })).then(() => mcpsReload("Token entfernt"), e => toast(e.message));
+      return true;
+    }
+    if (d.mcpsTake) { API.post("/api/mcp-servers/" + encodeURIComponent(d.mcpsTake) + "/takeover", { kind: d.kind }).then(() => mcpsReload("Übernommen"), e => toast(e.message)); return true; }
+    if (d.mcpsTest) {
+      const n = d.mcpsTest;
+      mcpsHealth[n] = { busy: true }; paintInteg();
+      API.post("/api/mcp-servers/" + encodeURIComponent(n) + "/check").then(r => { mcpsHealth[n] = r.health; paintInteg(); },
+        e => { mcpsHealth[n] = { ok: false, error: e.message }; paintInteg(); });
+      return true;
+    }
+    if (d.mcpsDel) {
+      // Zweimal tippen statt Bestätigungsdialog
+      if (mcpsDel !== d.mcpsDel) { mcpsDel = d.mcpsDel; paintInteg(); setTimeout(() => { if (mcpsDel === d.mcpsDel) { mcpsDel = ""; paintInteg(); } }, 4000); return true; }
+      mcpsDel = "";
+      API.del("/api/mcp-servers/" + encodeURIComponent(d.mcpsDel)).then(() => { mcpsEd = null; delete mcpsHealth[d.mcpsDel]; return mcpsReload("Gelöscht", true); }, e => toast(e.message));
+      return true;
+    }
+    if (t.hasAttribute("data-mcps-import")) {
+      toast("Übernehme …");
+      API.post("/api/mcp-servers/import", { names: integ.mcps.importable }).then(r => mcpsReload("Übernommen: " + (r.imported || []).join(", ")), e => toast(e.message));
+      return true;
+    }
+    return false;
   }
   // E-Mail per SMTP: die App verschickt Ergebnisse von Aufträgen selbst, egal welche KI sie erarbeitet hat
   const MAIL_PRESET = { gmail: ["smtp.gmail.com", 465, "tls"], outlook: ["smtp.office365.com", 587, "starttls"] };
@@ -1292,6 +1414,7 @@
     paintGroup("diskGroup", diskSetHTML, f("diskGroup"));
     paintGroup("statusGroup", statusSetHTML, f("statusGroup"));
     paintGroup("featGroup", featSetHTML, f("featGroup"));
+    paintGroup("mcpsGroup", mcpsSetHTML, f("mcpsGroup"));
   }
   function loadInteg() {
     loadDoctor();
@@ -1302,6 +1425,7 @@
     API.get("/api/settings/telegram").then(v => { integ.tg = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/storage").then(v => { integ.store = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/mcp").then(v => { integ.mcp = v; paintInteg(); }).catch(() => {});
+    API.get("/api/mcp-servers").then(v => { integ.mcps = v; paintInteg(); }).catch(() => {});
     loadDisk();
     API.get("/api/settings/status-prompt").then(v => { integ.status = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/features").then(v => { integ.feat = v; paintInteg(); if (bBusy(v.browserJob)) browserPoll(); }).catch(e => toast(e.message));
@@ -1323,6 +1447,7 @@
   }
   let restartArmed = 0;
   function integClick(t) {
+    if (mcpsClick(t)) return true;
     if (t.hasAttribute("data-doctor-run")) { loadDoctor(); return true; }
     if (t.hasAttribute("data-doctor-brestart")) { doctorRestartBrowser(t.dataset.level); return true; }
     if (acctClick(t)) return true;
@@ -1387,7 +1512,6 @@
     }
     if (t.hasAttribute("data-caches-clean")) { cleanCaches(); return true; }
     if (t.dataset.mcpMode !== undefined) { mcpSave({ mode: t.dataset.mcpMode }); return true; }
-    if (t.dataset.mcpBrowser !== undefined) { mcpSave({ browser: t.dataset.mcpBrowser }); return true; }
     if (t.dataset.mcpMax !== undefined) { mcpSave({ maxAgents: Number(t.dataset.mcpMax) }); return true; }
     if (t.dataset.mcpAuto !== undefined) { mcpSave({ autoClose: { hours: Number(t.dataset.mcpAuto), scope: (integ.mcp && integ.mcp.autoClose && integ.mcp.autoClose.scope) || "mcp" } }); return true; }
     if (t.dataset.mcpAutoScope !== undefined) { mcpSave({ autoClose: { hours: (integ.mcp && integ.mcp.autoClose && integ.mcp.autoClose.hours) || 0, scope: t.dataset.mcpAutoScope } }); return true; }
@@ -1417,21 +1541,12 @@
       saveVoiceSet().then(() => API.post("/api/settings/voice/test")).then(r => toast("Klappt (" + r.ms + " ms)"), e => toast(e.message));
       return true;
     }
-    if (t.hasAttribute("data-blatest")) { $("#bVer").value = integ.browser.latest; return true; }
     if (t.dataset.btabsOn !== undefined || t.hasAttribute("data-btabs-save")) {
       const on = t.dataset.btabsOn !== undefined ? t.dataset.btabsOn === "1" : integ.browser.tabs.on;
       const body = { on, minutes: Number(val("bTabsMin")) };
       if ($("#bTabsKeep")) body.keep = $("#bTabsKeep").value.split("\n").map(x => x.trim()).filter(Boolean);
       API.put("/api/settings/browser/tabs", body).then(r => {
         integ.browser = Object.assign({}, integ.browser, { tabs: r.tabs }); paintInteg("browserSetGroup"); toast("Gespeichert");
-      }, e => toast(e.message));
-      return true;
-    }
-    if (t.hasAttribute("data-brefresh")) { toast("Prüfe …"); API.get("/api/settings/browser").then(b => { integ.browser = b; paintInteg(); toast("Aktualisiert"); }, e => toast(e.message)); return true; }
-    if (t.hasAttribute("data-bsave")) {
-      toast("Trage den MCP-Server ein …");
-      API.put("/api/settings/browser/mcp", { version: val("bVer"), cdp: val("bCdp") }).then(r => {
-        integ.browser = Object.assign({}, integ.browser, { mcp: r.mcp }); paintInteg("browserSetGroup"); toast("MCP-Server eingetragen");
       }, e => toast(e.message));
       return true;
     }

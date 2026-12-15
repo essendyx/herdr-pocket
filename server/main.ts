@@ -10,8 +10,8 @@ import { parseTip, tipInfo, tipStoreFile } from "./tip.ts";
 import { createProject, newProject, ProjectError, setFavorite, cleanFavorites } from "./projects.ts";
 import { scanProjects, projectView, cleanNames, setName, cleanAssign, setAssign, validName, validSession, TEMP_PROJECT, type ProjEntry } from "./projectscan.ts";
 import { AppIcons, IconError, iconLetter, ICON_SIZES, type IconSize } from "./appicon.ts";
-import { statSync, statfsSync, mkdirSync, readFileSync, readdirSync, existsSync, realpathSync, accessSync, constants as fsConst } from "fs";
-import { homedir } from "os";
+import { statSync, statfsSync, mkdirSync, readFileSync, readdirSync, existsSync, realpathSync } from "fs";
+import { homedir, networkInterfaces } from "os";
 import { join, extname, normalize, basename, dirname } from "path";
 import { randomBytes } from "crypto";
 import { Poller } from "./poller.ts";
@@ -26,7 +26,7 @@ import { codexModels } from "./codexmodels.ts";
 import { ocFooter, ocEffort, refreshOcCache } from "./opencode.ts";
 import { catalogs, catalogOf, cleanOptFavs, pick, CLAUDE_MODELS, defaultForArea, withGlobalModel, type ModelArea, type ModelDefaults } from "./models.ts";
 import { nextTip, answerTip } from "./agenttips.ts";
-import { describeDrop, matchSent, pruneDismissed } from "./dropped.ts";
+import { describeDrop, matchSent, pruneDismissed, HeldDrops, heldStatus } from "./dropped.ts";
 import { sessionUsage, codexTokens } from "./cost.ts";
 import { accessVerifier } from "./auth.ts";
 import { allowedHosts, hostOk, originOk, checkCsrf as csrfOk, clientIp, behindTunnel, shareOk, previewSiteOk } from "./security.ts";
@@ -50,6 +50,9 @@ import { PrComments } from "./prcomments.ts";
 import { fileRoutes } from "./routes/files.ts";
 import { previewRoutes } from "./routes/preview.ts";
 import { setupRoutes } from "./routes/setup.ts";
+import { mcpServerRoutes } from "./routes/mcpservers.ts";
+import { ensureLauncher } from "./mcplauncher.ts";
+import type { Kind as McpKind } from "./mcpservers.ts";
 import { webRoutes } from "./routes/web.ts";
 import { agentApiRoutes } from "./routes/agentapi.ts";
 import { backlogRoutes } from "./routes/backlog.ts";
@@ -66,9 +69,7 @@ import { loadSmtp, saveSmtp, smtpPass, sendMail, MailError } from "./mail.ts";
 import { loadAi, saveAi, aiKey, pickProvider, PROVIDERS, type Provider, canRunJobs, JOB_ENGINES, complete as aiComplete, talkStarter, runCodexJob, runOpencodeJob, runAgyJob, AiError, type Ctx as AiCtx, type Ask } from "./ai.ts";
 import { transcribe, MAX_AUDIO, TranscribeError } from "./transcribe.ts";
 import { voiceProvider, voiceView, saveVoice, VoiceError } from "./voice.ts";
-import { browserStatus, setMcp, restartBrowser, toolPath, BrowserCtlError, type Run } from "./browserctl.ts";
-import { BrowserControl, PW_MCP_VERSION, browserLogLabel } from "./mcpbrowser.ts";
-import { PwProcess } from "./pwprocess.ts";
+import { browserStatus, restartBrowser, toolPath, BrowserCtlError, type Run } from "./browserctl.ts";
 import { agentKey, setListed, isListed, followSessions, type PaneSessions } from "./agentlist.ts";
 import { markSeen, isSeen } from "./seen.ts";
 import { pickSleepers, addSleeper, dropAwake, RESUME_KINDS, SLEEP_HOURS, DEFAULT_SLEEP_HOURS, type Sleeper } from "./sleep.ts";
@@ -87,7 +88,7 @@ import { hasNameMaterial, parseAiName, renameAiUser, RENAME_AI_SYSTEM } from "./
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName } from "./store.ts";
 import { call, DEFAULT_SOCKET } from "./herdr.ts";
 import { browserHealth, subPath, proxyHttp, isUpgrade, protocolsOf, targetUrl, openBridge, type Bridge } from "./browser.ts";
-import { PushHub, PushDebounce, HiddenQuestions, shownStatus, setupVapid, shouldNotify, inQuiet, pushPayload as basePayload, blockedPayload, waitingCount, oneLiner } from "./push.ts";
+import { PushHub, PushDebounce, PUSH_DELAY, HiddenQuestions, shownStatus, setupVapid, shouldNotify, inQuiet, pushPayload as basePayload, blockedPayload, heldPayload, waitingCount, oneLiner } from "./push.ts";
 import { addWorktree, dropWorktree, copyIncluded, checkSaved, removeWorktree, forgetWorktree, WorktreeError } from "./worktree.ts";
 import { ownerOf, mainOf, usedDirs, markFree, sweep, prune, costsByMain, type WtEntry } from "./wtstore.ts";
 import { handoffCommand } from "./handoff.ts";
@@ -166,7 +167,7 @@ catch (e) { if (!(e instanceof OidcConfigError)) throw e; MCP_OIDC_ERROR = e.mes
 const verifyMcpOidc = MCP_OIDC ? makeOidcVerifier(MCP_OIDC, discoveryKeys(MCP_OIDC.issuer)) : null;
 if (MCP_OIDC) console.log(`Fernsteuerung (MCP): Anmeldung über ${MCP_OIDC.issuer}, Adresse ${MCP_OIDC.resource}`);
 // browser: Stufe der Browser-Werkzeuge (aus, lesen, voll), Vorgabe aus, wirkt höchstens so weit wie mode
-type McpFile = { mode?: string; aud?: string; url?: string; maxAgents?: number; autoClose?: { hours: number; scope: "mcp" | "all" }; browser?: string };
+type McpFile = { mode?: string; aud?: string; url?: string; maxAgents?: number; autoClose?: { hours: number; scope: "mcp" | "all" } };
 function mcpSetup() {
   const f = readJson<McpFile>("mcp.json", {});
   const aud = typeof f.aud === "string" && validAud(f.aud) ? f.aud : MCP_ENV_AUD;
@@ -464,6 +465,8 @@ const power = DOCKER ? new BrowserPower({
     // Einrichtung wie beim Start von herdr: trägt den MCP-Server browser bei Claude, Codex, Antigravity und opencode ein bzw. aus
     const r = await run(["pocket-setup"], 5 * 60_000);
     if (r.code !== 0) console.log("pocket-setup: " + r.out.slice(-500));
+    // Beim ersten Einschalten trägt pocket-setup den MCP-Server browser ein; die Liste der MCP-Server übernimmt ihn
+    void mcpServersApi.syncAll().catch(e => console.error("MCP-Server abgleichen:", e));
     scheduleState();
   },
 }) : null;
@@ -479,7 +482,6 @@ const run: Run = async (cmd, timeoutMs = 30_000) => {
   const r = await runCmd(cmd, { env: TOOL_ENV, timeoutMs });
   return { code: r.code, out: r.out + r.err };
 };
-const MCP_OUT = join(homedir(), ".cache/playwright-mcp");
 // Wie run, aber stdout und stderr getrennt, mit Arbeitsordner und zusätzlichen Umgebungsvariablen (git, gh, claude -p)
 const exec: Exec = async (cmd, o = {}) => {
   const r = await runCmd(cmd, { cwd: o.cwd, env: { ...TOOL_ENV, ...(o.env || {}) }, timeoutMs: o.timeoutMs ?? 30_000 });
@@ -808,6 +810,9 @@ let seen: Record<string, number> = readJson("seen.json", {});
 let sleeping: Sleeper[] = readJson("sleeping.json", []);
 // Ausgeblendete oder erledigte verworfene Nachrichten (cache-tax), nach uuid des Verlaufseintrags
 let dismissedDrops: Record<string, number> = pruneDismissed(readJson("dropped.json", {}));
+// Agents mit angehaltener Nachricht: warten auf deine Entscheidung (stateJson setzt, effStatus und pushHeld nutzen es)
+const heldDrops = new HeldDrops();
+let pushHeld: (a: Agent, drop: { id: string; title: string }) => void = () => {};
 function dropOf(a: Agent, i: SessionInfo | null) {
   const d = i?.dropped;
   if (!d || a.status === "working" || dismissedDrops[d.id]) return null;
@@ -946,6 +951,9 @@ async function stateJson() {
     const dialog = a.status === "blocked" || hidden ? await actions.dialog(a.id).catch(() => null) : null;
     // Codex mit offener, aber unbekannter Auswahl (Auffangnetz) wartet ebenso auf dich
     if (hidden && (dialog || (a.kind === "codex" && codexWaitPanel(actions.lastScreen(a.id))))) a = { ...a, status: "blocked" };
+    // Von einem Plugin angehaltene Nachricht (cache-tax): wartet auf deine Entscheidung, Liste und Mitteilung wie bei einer Freigabe
+    const drop = dropOf(a, i);
+    if (heldDrops.update(a.id, drop && i?.dropped ? { id: drop.id, at: i.dropped.at } : null)) pushHeld(a, drop!);
     const tip = tipInfo(TIP_FILE, a.sessionId);
     const lastActive = i?.last || mtimeOf(a) || null;
     // Token-Verbrauch der Sitzung samt Subagents; liest nur, was seit dem letzten Mal dazugekommen ist
@@ -953,7 +961,7 @@ async function stateJson() {
     const welcome = !i && a.kind === "claude" ? await welcomeOf(a.id) : null;
     const live = await liveCfg(a, i, welcome);
     const usage = tp ? await sessionUsage(tp, tp.replace(/\.jsonl$/, "") + "/subagents").catch(() => null) : null;
-    return { ...a, title: plainTitle(a.title), origin: originOf(origins, a), autonomous: isAuto(autoAgents, a.id) || undefined, welcome, usage, muted: isListed(mutes, a), projectMuted: projectMuted(a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
+    return { ...a, title: plainTitle(a.title), origin: originOf(origins, a), autonomous: isAuto(autoAgents, a.id) || undefined, welcome, usage, held: drop ? { title: drop.title } : undefined, muted: isListed(mutes, a), projectMuted: projectMuted(a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
   }));
   // Schläfer im Worktree wie laufende Agents dem Hauptprojekt zuordnen; blockierte Worktrees zeigt die App mit Grund
   const sleepers = sleeping.map(x => { const e = groupOf(x.cwd, x.sessionId); return { ...x, origin: originOf(origins, { id: "", sessionId: x.sessionId }), ...(e ? { proj: e.main, project: basename(e.main), ...(e.branch ? { branch: e.branch } : {}) } : {}) }; });
@@ -980,7 +988,7 @@ const dialogWatch = new DialogWatch();
 const maybeBlocked = new Set<string>();
 // Davon die mit sichtbarer Frage: sie warten auf dich, obwohl herdr es nicht meldet (push.ts). Die Mitteilung setzt pushHidden (unten)
 const hiddenQs = new HiddenQuestions(Date.now() + 30_000);
-const effStatus = (a: Agent): Status => shownStatus(a, maybeBlocked.has(a.id), hiddenQs);
+const effStatus = (a: Agent): Status => heldStatus(shownStatus(a, maybeBlocked.has(a.id), hiddenQs), heldDrops.has(a.id));
 let pushHidden: (a: Agent) => void = () => {};
 let dialogBusy = false;
 const trusted = new Set<string>();
@@ -1464,6 +1472,13 @@ function ruleProjects(): string[] {
 }
 const permRuleApi = permRuleRoutes({ kinds: () => FEATURES.kinds || [], projects: ruleProjects });
 const setupApi = setupRoutes({ stateDir: STATE_DIR, setupView, browserView, power, accounts, accountChanged: toolAccountChanged });
+// MCP-Server der Agents (Einstellungen, Abschnitt MCP-Server): die App trägt sie bei allen eingeschalteten Agent-Arten ein.
+// Die Einträge zeigen auf einen festen Starter der Brücke, den die App beim Start auf die laufende Installation setzt.
+let MCP_LAUNCHER = "";
+const mcpLauncher = () => MCP_LAUNCHER || (MCP_LAUNCHER = ensureLauncher({ home: homedir(), appRoot: APP_ROOT, bun: process.execPath, docker: !!DOCKER }));
+const mcpServersApi = mcpServerRoutes({ stateDir: STATE_DIR, home: homedir(), run, launcher: mcpLauncher, toolEnv: () => TOOL_ENV as Record<string, string>, kinds: () => FEATURES.kinds as McpKind[], selfUrls: () => [ORIGIN, mcpSetup().url].filter(Boolean), appPort: PORT,
+  localHosts: () => [hostname(), ...Object.values(networkInterfaces()).flat().map(a => a ? a.address : "").filter(Boolean)] });
+setTimeout(() => { try { mcpLauncher(); } catch (e) { console.error("MCP-Brücke, Starter:", e); } void mcpServersApi.syncAll().catch(e => console.error("MCP-Server abgleichen:", e)); }, 10_000);
 async function route(req: Request, url: URL): Promise<Response> {
   const p = url.pathname;
   const m = (re: RegExp) => matchRoute(p, re);
@@ -1618,6 +1633,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     dismissedDrops = pruneDismissed({ ...dismissedDrops, [d.id]: Date.now() });
     writeJson("dropped.json", dismissedDrops);
     broadcast({ type: "feed", pane: a.id });
+    scheduleState();
     return json({ ok: true, text: b.send ? undefined : d.msg });
   }
   if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/queue\/([\w-]+)\/send$/))) {
@@ -2232,6 +2248,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     }
   }
   { const res = await setupApi(req, url); if (res) return res; }
+  { const res = await mcpServersApi(req, url); if (res) return res; }
   { const res = await permRuleApi(req, url); if (res) return res; }
   // Funktionen an- und abschalten (wie install.sh): features.json, dazu Antwortknöpfe und Abo-Anzeige in Claudes Einstellungen
   if (req.method === "GET" && p === "/api/settings/features") return json(featureView());
@@ -2312,6 +2329,7 @@ async function route(req: Request, url: URL): Promise<Response> {
       if (typeof b.usage === "boolean") setUsage(homedir(), b.usage, "sh " + join(APP_ROOT, "bin", "usage-statusline.sh"));
     } catch (e: any) { return fail(400, e.message || "Ging nicht"); }
     FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool);
+    if (Array.isArray(b.kinds)) void mcpServersApi.syncAll().catch(e => console.error("MCP-Server abgleichen:", e));
     if (Array.isArray(b.kinds) && b.kinds.includes("agy")) void refreshAgy(true);
     if (Array.isArray(b.kinds) && b.kinds.includes("opencode")) void refreshOc(true);
     scheduleState();
@@ -2327,11 +2345,6 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (b.mode !== undefined) {
       if (!MCP_MODES.includes(b.mode as McpMode)) return fail(400, "Unbekannte Stufe");
       next.mode = b.mode;
-    }
-    if (b.browser !== undefined) {
-      if (!MCP_MODES.includes(b.browser as McpMode)) return fail(400, "Unbekannte Stufe für den Browser");
-      next.browser = b.browser;
-      if (b.browser === "off") mcpPw.stop();
     }
     if (b.maxAgents !== undefined) {
       if (!MCP_MAX_AGENTS.includes(Number(b.maxAgents))) return fail(400, "Unbekannte Obergrenze");
@@ -2411,15 +2424,11 @@ async function route(req: Request, url: URL): Promise<Response> {
     try { await transcribe(new Blob([w], { type: "audio/wav" }), prov); return json({ ok: true, ms: Date.now() - t0 }); }
     catch (e) { if (e instanceof TranscribeError) return fail(e.status, e.message); throw e; }
   }
-  // Einstellungen: Browser-Integration (Chrome-Container, DevTools, MCP-Server in Claude Code)
-  if (req.method === "GET" && p === "/api/settings/browser") return json({ ...(await browserStatus(run, fetch, FEATURES.kinds || ["claude"], homedir(), { docker: !!DOCKER })), canRestart: !DOCKER || ctlAvailable(STATE_DIR), tabs: tabsConfig() });
+  // Einstellungen: Browser-Integration (Chrome-Container, DevTools); den MCP-Server browser verwaltet die Liste der MCP-Server
+  if (req.method === "GET" && p === "/api/settings/browser") return json({ ...(await browserStatus(run, fetch, { docker: !!DOCKER, cdpUrl: CDP_BASE })), canRestart: !DOCKER || ctlAvailable(STATE_DIR), tabs: tabsConfig() });
   if (req.method === "PUT" && p === "/api/settings/browser/tabs") {
     try { const tabs = parseTabsConfig(await body(), tabsConfig()); writeJson("browsertabs.json", tabs); return json({ tabs }); }
     catch (e) { if (e instanceof TabsConfigError) return fail(400, e.message); throw e; }
-  }
-  if (req.method === "PUT" && p === "/api/settings/browser/mcp") {
-    try { const mcp = await setMcp(run, await body(), MCP_OUT); return json({ mcp }); }
-    catch (e) { if (e instanceof BrowserCtlError) return fail(400, e.message); throw e; }
   }
   if (req.method === "POST" && p === "/api/settings/browser/restart") {
     try { await restartBrowser(run, DOCKER ? cmd => ctlRequest(STATE_DIR, cmd, undefined, 90_000) : undefined); return json({ ok: true }); }
@@ -2857,50 +2866,23 @@ function mcpMode(): McpMode {
   const m = readJson<McpFile>("mcp.json", {}).mode;
   return MCP_MODES.includes(m as McpMode) ? m as McpMode : "read";
 }
-function mcpBrowserMode(): McpMode {
-  const m = readJson<McpFile>("mcp.json", {}).browser;
-  return MCP_MODES.includes(m as McpMode) ? m as McpMode : "off";
-}
 function mcpView() {
   const s = mcpSetup();
   const team = CFG.auth.kind === "cloudflare" ? CFG.auth.issuer : "";
   // Eigener OIDC-Anmeldeserver: alles aus der Umgebung, in der App nur Stufe, Obergrenze und Prüfung
   if (MCP_OIDC) return {
-    available: true, configured: true, auth: "oidc", mode: mcpMode(), browser: mcpBrowserMode(), maxAgents: mcpMaxAgents(), autoClose: autoCloseOf(readJson<McpFile>("mcp.json", {}).autoClose), url: MCP_OIDC.resource, urlFrom: "env",
+    available: true, configured: true, auth: "oidc", mode: mcpMode(), maxAgents: mcpMaxAgents(), autoClose: autoCloseOf(readJson<McpFile>("mcp.json", {}).autoClose), url: MCP_OIDC.resource, urlFrom: "env",
     oidc: { issuer: MCP_OIDC.issuer, audience: MCP_OIDC.audience, clients: MCP_OIDC.clients, users: MCP_OIDC.users.length },
   };
   return {
     oidcError: MCP_OIDC_ERROR || undefined,
-    available: CFG.auth.kind === "cloudflare", configured: !!(team && s.aud), mode: mcpMode(), browser: mcpBrowserMode(), maxAgents: mcpMaxAgents(), autoClose: autoCloseOf(readJson<McpFile>("mcp.json", {}).autoClose), url: s.url, urlFrom: s.urlFrom,
+    available: CFG.auth.kind === "cloudflare", configured: !!(team && s.aud), mode: mcpMode(), maxAgents: mcpMaxAgents(), autoClose: autoCloseOf(readJson<McpFile>("mcp.json", {}).autoClose), url: s.url, urlFrom: s.urlFrom,
     audHint: s.aud ? "…" + s.aud.slice(-6) : "", audFrom: s.audFrom, team, callbacks: MCP_CALLBACKS,
     target: HOST + ":" + PORT, suggest: ORIGIN.startsWith("https://") ? "https://mcp-" + new URL(ORIGIN).host + "/mcp" : "",
   };
 }
 const mcpWriteLimit = new NotifyLimit(30, 600_000);
 const mcpWrite = () => { if (!mcpWriteLimit.take()) throw new ActionError(429, "Too many write actions, try again in a few minutes"); };
-// Browser per Fernsteuerung (server/mcpbrowser.ts): eigene Instanz von @playwright/mcp am Chrome der Agents, startet beim
-// ersten Aufruf und endet nach 30 Minuten Ruhe. Steuernde Aufrufe höchstens 300 in 10 Minuten (ein Formular braucht viele).
-const MCP_BROWSER_DIR = join(homedir(), ".cache/herdr-mcp-browser");
-for (const d of ["work", "out"]) { try { mkdirSync(join(MCP_BROWSER_DIR, d), { recursive: true }); } catch {} }
-const mcpPw = new PwProcess({
-  cmd: ["npx", "-y", "@playwright/mcp@" + PW_MCP_VERSION, "--cdp-endpoint", CDP_BASE, "--output-dir", join(MCP_BROWSER_DIR, "out")],
-  cwd: join(MCP_BROWSER_DIR, "work"), env: TOOL_ENV,
-  onExit: code => { if (code) console.log("Browser per MCP: Steuerprozess beendet (" + code + ")"); },
-});
-const mcpBrowserLimit = new NotifyLimit(300, 600_000);
-// Download-Ordner von Chrome: eigener Pfad per Umgebung, sonst der Ordner des Containers aus install.sh, wenn lesbar
-function browserDownloads(): string | null {
-  const dirs = [process.env.HERDR_APP_BROWSER_DOWNLOADS, process.env.BROWSER_DIR ? join(process.env.BROWSER_DIR, "config/Downloads") : "", "/opt/browser/config/Downloads"].filter(Boolean) as string[];
-  for (const d of dirs) { try { accessSync(d, fsConst.R_OK | fsConst.X_OK); return d; } catch {} }
-  return null;
-}
-const mcpBrowser = new BrowserControl({
-  pw: mcpPw, cdpBase: CDP_BASE, workDir: join(MCP_BROWSER_DIR, "work"), outDir: join(MCP_BROWSER_DIR, "out"),
-  downloadsDir: browserDownloads,
-  uploadRoots: () => [projectsReal()],
-  limit: () => { if (!mcpBrowserLimit.take()) throw new ActionError(429, "Too many browser actions, try again in a few minutes"); },
-  log: (tool, detail) => broadcast({ type: "activity", entry: activity.add({ s: "mcp", pane: "", project: "Browser", w: LABEL.mcp, d: browserLogLabel(tool) + (detail ? ": " + detail : "") }) }),
-});
 const MCP_CLAUDE_MODES = [
   { id: "default", desc: "asks before changes and commands" }, { id: "acceptEdits", desc: "edits files without asking, asks for commands" },
   { id: "plan", desc: "only plans, changes nothing" }, { id: "auto", desc: "app default: decides itself which actions are safe" },
@@ -3111,7 +3093,6 @@ const saveWatches = (next: Watch[]) => { if (next !== mcpWatches) { mcpWatches =
 poller.addEventListener("snapshot", () => { if (poller.snapshot.ok) saveWatches(pruneWatches(mcpWatches, new Set(poller.snapshot.agents.map(a => a.id)), Date.now())); });
 const mcpDeps: McpDeps = {
   mode: mcpMode,
-  browser: { mode: mcpBrowserMode, call: (name, args) => mcpBrowser.call(name, args) },
   watch(id) {
     const a = mcpAgent(id);
     mcpWrite();
@@ -3576,6 +3557,19 @@ function schedulePush(a: Agent, to: Status) {
 hooks.onStatus.push((a, _from, to) => schedulePush(a, to));
 // Frage erschienen, herdr meldet aber nicht "wartet": ersetzt die geplante "fertig"-Mitteilung
 pushHidden = a => schedulePush(a, "blocked");
+// Nachricht von einem Plugin angehalten (cache-tax): eigener Zeitgeber statt pushDebounce, sonst verdrängt ein "fertig" im
+// selben Moment die Mitteilung. Das "fertig" selbst unterbleibt, weil effStatus den Agent dann als wartend zeigt.
+pushHeld = (a, drop) => {
+  broadcast({ type: "activity", entry: activity.add({ s: "blocked", pane: a.id, project: a.project, w: "Nachricht angehalten", d: drop.title }) });
+  setTimeout(() => {
+    const cur = liveStatus(a.id);
+    if (!cur || cur.status === "working" || !heldDrops.is(a.id, drop.id) || !shouldNotify("blocked", settings, new Date(), isListed(mutes, cur), projectMuted(cur))) return;
+    pushDebounce.cancel(a.id);
+    const waiting = waitingCount(shownAgents(), a.id, "blocked");
+    void pushHub.notifyAll({ ...heldPayload({ id: cur.id, project: cur.project, title: plainTitle(cur.title) }, drop.title, L()), waiting }).catch(e => console.error("Push:", e));
+  }, PUSH_DELAY.blocked ?? 2_500);
+};
+poller.addEventListener("snapshot", () => heldDrops.keepOnly(new Set(poller.snapshot.agents.map(x => x.id))));
 poller.addEventListener("snapshot", () => pushDebounce.forget(new Set(poller.snapshot.agents.map(x => x.id))));
 // Agent-Schnittstelle und Push erst hier: sie brauchen pushHub
 agentRoute = agentApiRoutes({ poller, settings: () => settings, pushHub, activity, limit: agentNotifyLimit, backlog, backlogLimit, projectOf: projectOfDir, end: requestEnd });

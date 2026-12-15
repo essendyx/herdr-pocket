@@ -27,4 +27,11 @@ export FAKE_STATE="$T/state" FAKE_MODE=flaky
 check "claude_mcp_add: Eintrag trotz Fehlercode da, keine falsche Warnung" claude_mcp_add --scope user herdr -- bun x
 rm -f "$FAKE_STATE"; export FAKE_MODE=broken
 if claude_mcp_add --scope user herdr -- bun x 2>/dev/null; then echo "FEHL claude_mcp_add: Fehler verschluckt"; FAIL=1; else echo "ok   claude_mcp_add: Fehler bleibt Fehler"; fi
+
+# mcp_browser: steht browser in der Liste der MCP-Server der App, fasst das Skript keinen Agent-Eintrag an
+eval "$(sed -n '/^mcp_browser() {/,/^}/p' docker/pocket-setup.sh)"
+ok() { echo "OK: $*"; }; warn() { echo "WARN: $*"; }; have() { return 0; }; on() { return 0; }
+STATE="$T/st"; mkdir -p "$STATE"; echo '{"servers":[{"name":"browser","type":"local"}]}' > "$STATE/mcp-servers.json"
+out=$(HOME="$T/h" CODEX_HOME="$T/h/.codex" mcp_browser on 2>&1)
+check "mcp_browser: von der App verwaltet, nichts angefasst" bash -c '[ "$1" = "OK: MCP server browser is managed in the app" ] && [ ! -e "$2/h" ]' _ "$out" "$T"
 exit $FAIL

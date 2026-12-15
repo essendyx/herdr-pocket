@@ -22,7 +22,7 @@ export const STATE = {
   ],
 };
 export const VOICE = { baseUrl: "https://api.groq.com/openai/v1", model: "whisper-large-v3-turbo", language: "de", keyHint: "gsk_…1234", keySource: "dienst" };
-export const BSTAT = { container: { state: "running", since: "2026-11-23T03:00:40Z" }, cdp: { ok: true, browser: "Chrome/158.0.1" }, mcp: { connected: true, status: "Connected", version: "0.0.84", cdp: "http://127.0.0.1:9222", outputDir: "/home/alex/.cache/playwright-mcp" }, latest: "0.0.86" };
+export const BSTAT = { container: { state: "running", since: "2026-11-23T03:00:40Z" }, cdp: { ok: true, browser: "Chrome/158.0.1" } };
 export const CODEX_MODELS = { model: "gpt-6-luna", effort: null, models: [
   { slug: "gpt-6.2-sol", name: "GPT-6.2-Sol", desc: "Am stärksten", efforts: ["low", "medium", "high", "xhigh", "ultra"], effort: "low" },
   { slug: "gpt-6-luna", name: "GPT-6-Luna", desc: "Schnell und günstig", efforts: ["low", "medium", "high"], effort: "medium" },
@@ -56,6 +56,13 @@ function startServer() {
       if (u.pathname === "/api/health/browser" && fake.bhealth) return Response.json(fake.bhealth, { status: fake.bhealth.ok ? 200 : 503 });
       if (u.pathname === "/api/settings/browser/restart" && fake.brestartFail) return Response.json({ error: fake.brestartFail }, { status: 502 });
       if (u.pathname === "/api/settings/browser/restart" && fake.bhealthAfter) { fake.bhealth = fake.bhealthAfter; fake.bhealthAfter = null; return J({ ok: true }); }
+      // MCP-Server für die Agents: fake.MCPS als Liste, alles andere bestätigt
+      if (u.pathname.startsWith("/api/mcp-servers")) {
+        if (req.method === "GET") return J(fake.MCPS || { servers: [], kinds: ["claude"], importable: [] });
+        if (u.pathname.endsWith("/check")) { if (fake.MCPCHECK_DELAY) await new Promise(r => setTimeout(r, fake.MCPCHECK_DELAY)); return J({ health: fake.MCPCHECK || { ok: true, tools: 3, at: 1 } }); }
+        if (u.pathname.endsWith("/import")) return J({ imported: body?.names || [] });
+        return J({ ok: true });
+      }
       if (u.pathname === "/api/browser/power") { const r = browserApi(req.method, body); if (r) return J(r); }
       if (u.pathname.endsWith("/prompt") && body && (body.afterReset || body.at)) { calls.push({ m: req.method, p: decodeURIComponent(u.pathname), body }); return J({ queued: true, at: body.at || Date.now() + 3600_000 }); }
       if (u.pathname.endsWith("/prompt") && body && body.runline) fake.runsentMock[body.text] = Date.now();
@@ -183,7 +190,6 @@ function startServer() {
       if (u.pathname.startsWith("/api/talk/")) return new Response(JSON.stringify({ t: "delta", v: "Hallo! Der Agent baut gerade den Login. " }) + "\n" + JSON.stringify({ t: "done", text: "Hallo! Der Agent baut gerade den Login.", tasks: fake.talkConfirm ? [fake.talkConfirm] : [] }) + "\n" + (fake.talkConfirm ? JSON.stringify({ t: "confirm", v: fake.talkConfirm }) + "\n" : ""), { headers: { "content-type": "application/x-ndjson" } });
       if (u.pathname === "/api/tts") return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "audio/mpeg" } });
       if (u.pathname === "/api/settings/browser") return J(BSTAT);
-      if (u.pathname === "/api/settings/browser/mcp") return J({ mcp: { ...BSTAT.mcp, version: body.version, cdp: body.cdp } });
       if (u.pathname === "/api/settings/browser/restart") return J({ ok: true });
       if (u.pathname === "/api/settings") return J(req.method === "PUT" ? { ...body, name: String(body.name || "").trim() || "herdr" } : { notify: { blocked: true, done: true, working: false }, quiet: true, name: "Werkbank", ...(fake.BRIEF === undefined ? {} : { brief: fake.BRIEF }) });
       if (u.pathname.endsWith("/dropped")) return J(body && body.send ? { ok: true } : { ok: true, text: "Hallo nochmal" });
