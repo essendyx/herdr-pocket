@@ -1,7 +1,8 @@
 #!/usr/bin/env bun
 // MCP-Server "herdr" für die Agents (stdio, JSON-RPC 2.0 zeilenweise): schickt dem Nutzer eine Push-Mitteilung aufs Handy,
 // zeigt, was die anderen Agents gerade tun, legt Folgeaufgaben im Backlog der App ab und beendet auf Wunsch den eigenen
-// Agent (end_session, für den autonomen Start). Das eigene Fenster kennt er aus HERDR_PANE_ID, die herdr jedem Fenster setzt. Spricht mit der App auf diesem Rechner über /api/agent/* mit dem Token aus
+// Agent (end_session, für den autonomen Start). Für Leitagents kommen acht Werkzeuge dazu (list_projects bis finish_plan), mit denen
+// ein Leitagent Teilaufgaben plant, eigene Agents startet, steuert und das Ergebnis meldet. Das eigene Fenster kennt er aus HERDR_PANE_ID, die herdr jedem Fenster setzt. Spricht mit der App auf diesem Rechner über /api/agent/* mit dem Token aus
 // agent-token im Zustandsordner. Adresse: HERDR_APP_URL (Vorgabe http://127.0.0.1:7683), Zustand: HERDR_APP_STATE.
 import { readFileSync } from "fs";
 import { homedir } from "os";
@@ -15,6 +16,9 @@ function token(): string {
   try { return readFileSync(join(STATE, "agent-token"), "utf8").trim(); } catch { return ""; }
 }
 
+// Antwort der App mit Fehlerstatus: der Text der App gilt wörtlich (anders als ein Netzwerkfehler)
+class AppError extends Error {}
+
 async function api(method: string, path: string, body?: unknown): Promise<any> {
   const r = await fetch(URL_BASE + path, {
     method, signal: AbortSignal.timeout(10_000),
@@ -22,8 +26,18 @@ async function api(method: string, path: string, body?: unknown): Promise<any> {
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const j: any = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+  if (!r.ok) throw new AppError(j.error || "HTTP " + r.status);
   return j;
+}
+
+// Leitagent-Werkzeuge als Tabelle: Name, Route unter /api/agent/lead/, Beschreibung, Eingaben, Pflichtfelder, Text der Antwort
+type LeadDef = [string, string, string, Record<string, unknown>, string[], (r: any, args: any) => string];
+const LEAD_ROUTES = new Map<string, { route: string; render: (r: any, args: any) => string }>();
+function leadTools(defs: LeadDef[]) {
+  return defs.map(([name, route, description, properties, required, render]) => {
+    LEAD_ROUTES.set(name, { route, render });
+    return { tool: { name, description, inputSchema: { type: "object", properties, ...(required.length ? { required } : {}) } } };
+  });
 }
 
 export const TOOLS = [
@@ -49,6 +63,46 @@ export const TOOLS = [
     description: "Put a follow-up task into the user's backlog in the herdr app, for later. Use it for work that is out of scope right now but should not be forgotten (the user can start an agent from it with one tap). Do not use it for the current task, and do not duplicate items. Write the text as a self-contained task description, Markdown allowed.",
     inputSchema: { type: "object", properties: { text: { type: "string", description: "The task, self-contained: what and why, with file names or links where useful" }, project: { type: "string", description: "Optional project folder name; defaults to the project you are working in" } }, required: ["text"] },
   },
+  ...leadTools([
+    ["list_projects", "projects",
+      "Lead agents only. List the projects you can give tasks to (name, folder, git or not, running agents). Call it first, before you plan.",
+      {}, [],
+      (r) => (r.projects || []).map((p: any) => `${p.name} (${p.path}, ${p.git ? "git" : "no git"}, ${p.agents} agents running)`).join("\n") || "No projects."],
+    ["propose_plan", "plan",
+      "Lead agents only. Send your plan to the user for one approval: a goal and sub-tasks (project, self-contained task text, optional kind, model, effort, branch, title, autonomous). Then end your turn; the app messages you once the user decided.",
+      { goal: { type: "string", description: "What the whole job should achieve" }, tasks: { type: "array", description: "The sub-tasks, each for one project", items: { type: "object", properties: { project: { type: "string", description: "Project name from list_projects" }, task: { type: "string", description: "Self-contained task text for the agent" }, kind: { type: "string" }, model: { type: "string" }, effort: { type: "string" }, branch: { type: "string" }, title: { type: "string" }, autonomous: { type: "boolean" } }, required: ["project", "task"] } } },
+      ["goal", "tasks"],
+      (r) => `Plan sent to the user (mission ${r.mission}, tasks ${(r.tasks || []).map((t: any) => t.id).join(", ")}). End your turn now. The app sends you a message when the user has decided.`],
+    ["plan_status", "status",
+      "Lead agents only. Show whether you are a lead agent, your current plan and each task with its state, agent id and status. Use it to see what is started, running or done.",
+      {}, [],
+      (r) => {
+        const m = r.mission;
+        if (!m) return `You ${r.lead ? "are" : "are not"} a lead agent (limit ${r.limit} running agents). There is no plan yet.`;
+        const tasks = (m.tasks || []).map((t: any) => `${t.id}: ${t.project}, ${t.kind}, ${t.state}${t.agent ? `, agent ${t.agent}${t.status ? " (" + t.status + ")" : ""}` : ""}`);
+        return [`You ${r.lead ? "are" : "are not"} a lead agent (limit ${r.limit} running agents).`, `Mission ${m.id} (${m.state}): ${m.goal}`, ...tasks].join("\n");
+      }],
+    ["start_task", "start",
+      "Lead agents only. Start an approved task of your plan as its own agent. Pass the task id, optionally context from earlier tasks. Then continue or end your turn; the app reports when it is done or waits for the user.",
+      { task: { type: "string", description: "Task id from the plan, for example t1" }, context: { type: "string", description: "Optional: results of earlier tasks the agent needs" } }, ["task"],
+      (r) => `Started ${r.task} as agent ${r.agent} in ${r.project}. End your turn when you have nothing else to do; the app reports when it is done or waits for the user.` + (r.warnings?.length ? " Warnings: " + r.warnings.join(" ") : "")],
+    ["message_agent", "message",
+      "Lead agents only. Send a message to an agent you started, for example an answer to its question or a correction. If it is busy, the message is queued until its turn is over.",
+      { agent: { type: "string", description: "Agent id from start_task" }, text: { type: "string", description: "The message" } }, ["agent", "text"],
+      (r) => r.result === "queued" ? "Queued, the agent gets it when its current turn is over." : "Sent."],
+    ["agent_result", "result",
+      "Lead agents only. Read what an agent you started did: status, summary lines, pull request link and an open question if it waits for you. Use it when the app reports it is done or blocked.",
+      { agent: { type: "string", description: "Agent id from start_task" } }, ["agent"],
+      (r) => [`Task ${r.task}: ${r.status}`, ...(r.lines || []), ...(r.pr ? ["Pull request: " + r.pr] : []), ...(r.question ? ["Open question: " + r.question] : [])].join("\n")],
+    ["stop_agent", "stop",
+      "Lead agents only. End an agent you started, for example when its task is obsolete or it is stuck. It stays archived among the ended agents.",
+      { agent: { type: "string", description: "Agent id from start_task" } }, ["agent"],
+      (_r, a) => `Agent ${a.agent} was ended.`],
+    ["finish_plan", "finish",
+      "Lead agents only. Report the final result of the whole job to the user once all tasks are done, with the pull request links and anything open. Call it as your last action, then end your turn.",
+      { summary: { type: "string", description: "Result for the user, short, what was done and what is open" } }, ["summary"],
+      () => "The result went to the user. You may end your turn now."],
+  ]).map((t) => t.tool),
 ];
 
 export async function callTool(name: string, args: any): Promise<{ content: { type: "text"; text: string }[]; isError?: boolean }> {
@@ -70,8 +124,14 @@ export async function callTool(name: string, args: any): Promise<{ content: { ty
       const r = await api("POST", "/api/agent/backlog", { text: String(args?.text || ""), project: args?.project ? String(args.project) : undefined, cwd: process.cwd() });
       return { content: [{ type: "text", text: "Added to the backlog" + (r.project ? " for project " + r.project : "") + "." }] };
     }
+    const lead = LEAD_ROUTES.get(name);
+    if (lead) {
+      const r = await api("POST", "/api/agent/lead/" + lead.route, { ...(args || {}), pane: process.env.HERDR_PANE_ID || undefined, cwd: process.cwd() });
+      return { content: [{ type: "text", text: lead.render(r, args || {}) }] };
+    }
     return { content: [{ type: "text", text: "Unknown tool " + name }], isError: true };
   } catch (e: any) {
+    if (e instanceof AppError) return { content: [{ type: "text", text: e.message }], isError: true };
     return { content: [{ type: "text", text: "herdr app not reachable: " + (e?.message || e) }], isError: true };
   }
 }
