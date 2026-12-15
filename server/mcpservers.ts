@@ -62,7 +62,14 @@ export const writeSecretEnv = (stateDir: string, name: string, e: Record<string,
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]", "::1", "0.0.0.0"]);
 function origin(u: string): string | null { try { const x = new URL(u); return x.protocol + "//" + x.host; } catch { return null; } }
 
-export function validateServer(input: unknown, ctx: { existing: McpServer[]; selfUrls: string[]; appPort: number; editing?: string }): McpServer {
+// Zeigt die Adresse auf diesen Rechner? Loopback (127/8, ::1, IPv4-gemappt), 0.0.0.0 und die eigenen Adressen und Namen
+function isLocal(host: string, localHosts: string[]): boolean {
+  const h = host.toLowerCase().replace(/^\[|\]$/g, "");
+  return LOOPBACK.has(host) || LOOPBACK.has(h) || /^127\./.test(h) || /^::ffff:(7f[0-9a-f]{2}:|127\.)/.test(h) || h === "0:0:0:0:0:0:0:1"
+    || localHosts.some(x => x.toLowerCase().replace(/^\[|\]$/g, "") === h);
+}
+
+export function validateServer(input: unknown, ctx: { existing: McpServer[]; selfUrls: string[]; appPort: number; editing?: string; localHosts?: string[] }): McpServer {
   const b: any = input && typeof input === "object" ? input : {};
   const name = String(b.name ?? "").trim();
   if (!NAME_RE.test(name)) throw new McpServerError(400, "Name: Kleinbuchstaben, Ziffern, - und _, höchstens 40 Zeichen");
@@ -70,14 +77,14 @@ export function validateServer(input: unknown, ctx: { existing: McpServer[]; sel
   if (name !== ctx.editing && ctx.existing.some(s => s.name === name)) throw new McpServerError(400, "Den Namen " + name + " gibt es schon");
   const agents: Partial<Record<Kind, boolean>> = {};
   for (const k of KINDS_MCP) if (typeof b.agents?.[k] === "boolean") agents[k] = b.agents[k];
+  // Eigentum kommt nie aus der Eingabe, nur aus dem gespeicherten Stand (die Route setzt es)
   const managed: Partial<Record<Kind, boolean>> = {};
-  for (const k of KINDS_MCP) if (b.managed?.[k] === true) managed[k] = true;
   if (b.type === "remote") {
     const url = String(b.url ?? "").trim();
     let u: URL; try { u = new URL(url); } catch { throw new McpServerError(400, "Adresse ungültig"); }
     if (!/^https?:$/.test(u.protocol)) throw new McpServerError(400, "Nur http und https");
     const port = Number(u.port || (u.protocol === "https:" ? 443 : 80));
-    if (LOOPBACK.has(u.hostname) && port === ctx.appPort) throw new McpServerError(400, "Die Adresse zeigt auf die App selbst");
+    if (isLocal(u.hostname, ctx.localHosts || []) && port === ctx.appPort) throw new McpServerError(400, "Die Adresse zeigt auf die App selbst");
     const o = origin(url);
     if (ctx.selfUrls.some(s => origin(s) === o)) throw new McpServerError(400, "Die Adresse zeigt auf die App selbst");
     return { name, type: "remote", url, agents, managed };
@@ -94,7 +101,17 @@ export function validateServer(input: unknown, ctx: { existing: McpServer[]; sel
   throw new McpServerError(400, "Art fehlt (remote oder local)");
 }
 
+// Für die Oberfläche: nie ein Token, Werte von Variablen nur maskiert
 export function publicView(stateDir: string, s: McpServer): McpServer & { hasSecret: boolean } {
   const hasSecret = s.type === "remote" ? Object.keys(readSecretHeaders(stateDir, s.name)).length > 0 : Object.keys(readSecretEnv(stateDir, s.name)).length > 0;
-  return { ...s, hasSecret };
+  const v: any = { ...s, hasSecret };
+  if (s.env) v.env = Object.fromEntries(Object.keys(s.env).map(k => [k, "***"]));
+  return v;
+}
+
+// Ist die Liste lesbar? Eine beschädigte Datei darf nie durch eine leere Liste ersetzt werden.
+export function serversReadable(stateDir: string): boolean {
+  const f = join(stateDir, LIST);
+  if (!existsSync(f)) return true;
+  try { return Array.isArray(JSON.parse(readFileSync(f, "utf8"))?.servers); } catch { return false; }
 }

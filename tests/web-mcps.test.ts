@@ -56,3 +56,46 @@ test("MCP-Server: neu anlegen ohne Token schickt kein Token, Schalter je Agent, 
   expect(calls.some(c => c.m === "DELETE" && c.p === "/api/mcp-servers/paperless")).toBe(true);
   await w.happyDOM.abort(); w.close();
 });
+
+const LOCAL = { kinds: ["claude", "codex"], importable: [], servers: [
+  { name: "rea", type: "local", command: "rea", args: ["mcp", "--titel mit leer"], env: { A: "***" }, secretEnv: ["K"], agents: { claude: true }, managed: { claude: true }, hasSecret: true, state: { claude: "eingetragen", codex: "fehlt" } },
+  { name: "obsidian", type: "remote", url: "http://192.0.2.12/mcp", agents: { claude: true }, managed: {}, hasSecret: true, state: { claude: "fehlt", codex: "fehlt" } },
+] };
+
+test("Fix: lokaler Server, Argumente je Zeile, Variablen nur wenn ausgefüllt, Schalter ohne env", async () => {
+  fake.MCPS = LOCAL;
+  const w = await openSettings(); await tick();
+  const d = w.document;
+  (d.querySelector('[data-mcps-edit="rea"]') as any).click(); await tick(20);
+  expect((d.getElementById("mcpsArgs") as any).value).toBe("mcp\n--titel mit leer");
+  (d.getElementById("mcpsSecret") as any).value = "K=neu";
+  calls.length = 0;
+  (d.querySelector("[data-mcps-save]") as any).click(); await tick();
+  const b = calls.find(c => c.m === "PUT" && c.p === "/api/mcp-servers/rea")!.body;
+  expect(b.args).toEqual(["mcp", "--titel mit leer"]);
+  expect(b.env).toBeUndefined();
+  expect(b.secretEnv).toEqual(["K"]);
+  expect(b.secretEnvValues).toEqual({ K: "neu" });
+  calls.length = 0;
+  (d.querySelector('[data-mcps-agent="rea"][data-kind="codex"]') as any).click(); await tick();
+  const t = calls.find(c => c.m === "PUT" && c.p === "/api/mcp-servers/rea")!.body;
+  expect(t.env).toBeUndefined();
+  expect(t.secretEnv).toBeUndefined();
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Fix: Token löschen und Einträge einer Agent-Art entfernen (zweimal tippen)", async () => {
+  fake.MCPS = LOCAL;
+  const w = await openSettings(); await tick();
+  const d = w.document;
+  (d.querySelector('[data-mcps-edit="obsidian"]') as any).click(); await tick(20);
+  calls.length = 0;
+  (d.querySelector("[data-mcps-tokdel]") as any).click(); await tick();
+  expect(calls.find(c => c.m === "PUT" && c.p === "/api/mcp-servers/obsidian")!.body.token).toBeNull();
+  calls.length = 0;
+  (d.querySelector('[data-mcps-rmkind="codex"]') as any).click(); await tick(20);
+  expect(calls.some(c => c.p === "/api/mcp-servers/remove-kind")).toBe(false);
+  (d.querySelector('[data-mcps-rmkind="codex"]') as any).click(); await tick();
+  expect(calls.find(c => c.p === "/api/mcp-servers/remove-kind")!.body).toEqual({ kind: "codex" });
+  await w.happyDOM.abort(); w.close();
+});

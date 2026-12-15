@@ -5,18 +5,20 @@
 //   opencode     ~/.config/opencode/opencode.json, Feld mcp
 //   Antigravity  ~/.gemini/config/mcp_config.json, Feld mcpServers
 // Nach dem Schreiben wird der Eintrag geprüft; geht das schief, kommt der vorige Stand zurück.
-import { readFileSync, existsSync, copyFileSync, mkdirSync } from "fs";
+import { readFileSync, existsSync, copyFileSync, mkdirSync, chmodSync } from "fs";
 import { join, dirname } from "path";
 import { writeAtomic } from "./atomic.ts";
 import type { Run } from "./browserctl.ts";
-import { type Kind, type McpServer, NAME_RE, RESERVED, writeSecretHeaders } from "./mcpservers.ts";
+import { type Kind, type McpServer, NAME_RE, RESERVED, writeSecretHeaders, writeSecretEnv } from "./mcpservers.ts";
 
 export type EntryState = "eingetragen" | "fehlt" | "belegt" | "fehler";
 type Entry = { command: string; args: string[]; env?: Record<string, string> };
 
-export function entryFor(s: McpServer, launcher: string): Entry {
-  if (s.type === "remote") return { command: launcher, args: [s.name] };
-  if (s.secretEnv?.length) return { command: launcher, args: ["--local", s.name] };
+// stateDir: Zustandsordner der App, die Brücke bekommt ihn als HERDR_APP_STATE mit (abweichender Ordner, Docker)
+export function entryFor(s: McpServer, launcher: string, stateDir?: string): Entry {
+  const env = stateDir ? { env: { HERDR_APP_STATE: stateDir } } : {};
+  if (s.type === "remote") return { command: launcher, args: [s.name], ...env };
+  if (s.secretEnv?.length) return { command: launcher, args: ["--local", s.name], ...env };
   const e: Entry = { command: s.command || "", args: s.args || [] };
   if (s.env && Object.keys(s.env).length) e.env = s.env;
   return e;
@@ -45,7 +47,27 @@ function claudeOld(home: string, name: string): { ok: boolean; old: any } {
   if (!j) return { ok: false, old: null };
   return { ok: true, old: j.obj?.mcpServers?.[name] ?? null };
 }
-const claudeAdd = (name: string, e: Entry) => ["claude", "mcp", "add", "--scope", "user", ...Object.entries(e.env || {}).flatMap(([k, v]) => ["-e", k + "=" + v]), name, "--", e.command, ...e.args];
+// Name vor -e: -e nimmt mehrere Werte und würde den Namen sonst als Variable lesen
+const claudeAdd = (name: string, e: Entry) => ["claude", "mcp", "add", "--scope", "user", name, ...Object.entries(e.env || {}).flatMap(([k, v]) => ["-e", k + "=" + v]), "--", e.command, ...e.args];
+// Alten Claude-Eintrag wieder eintragen: stdio oder http/sse mit Kopfzeilen
+function claudeRestore(name: string, o: any): string[] | null {
+  if (o && typeof o.url === "string") return ["claude", "mcp", "add", "--scope", "user", "--transport", o.type === "sse" ? "sse" : "http", name, o.url,
+    ...Object.entries<any>(o.headers || {}).flatMap(([k, v]) => ["-H", k + ": " + v])];
+  const e = fromOld(o);
+  return e ? claudeAdd(name, e) : null;
+}
+function codexRestore(name: string, t: any): string[] | null {
+  if (t && typeof t.url === "string") return ["codex", "mcp", "add", name, "--url", t.url, ...(t.bearer_token_env_var ? ["--bearer-token-env-var", String(t.bearer_token_env_var)] : [])];
+  const e = fromOld(t);
+  return e ? codexAdd(name, e) : null;
+}
+// Altzustand vor dem Ersetzen sichern (600), damit nichts verloren geht, was der Rücksprung nicht abdeckt
+function backup(stateDir: string | undefined, kind: Kind, name: string, old: any) {
+  if (!stateDir || !old) return;
+  const dir = join(stateDir, "mcp-backup");
+  mkdirSync(dir, { recursive: true, mode: 0o700 }); chmodSync(dir, 0o700);
+  writeAtomic(join(dir, kind + "-" + name + "-" + new Date().toISOString().replace(/[:.]/g, "-") + ".json"), JSON.stringify(old, null, 2), 0o600, true);
+}
 const codexAdd = (name: string, e: Entry) => ["codex", "mcp", "add", name, ...Object.entries(e.env || {}).flatMap(([k, v]) => ["--env", k + "=" + v]), "--", e.command, ...e.args];
 async function codexOld(run: Run, name: string): Promise<any> {
   const r = await run(["codex", "mcp", "get", name, "--json"], 30_000).catch(() => ({ code: 1, out: "" }));
@@ -55,28 +77,32 @@ async function codexOld(run: Run, name: string): Promise<any> {
 const fromOld = (o: any): Entry | null => o && typeof o.command === "string" ? { command: o.command, args: Array.isArray(o.args) ? o.args.map(String) : [], ...(o.env && Object.keys(o.env).length ? { env: o.env } : {}) } : null;
 
 // Eintrag schreiben, ohne Eigentum zu prüfen (das machen applyServer und takeOver)
-async function write(run: Run, home: string, kind: Kind, name: string, e: Entry): Promise<boolean> {
+async function write(run: Run, home: string, kind: Kind, name: string, e: Entry, stateDir?: string): Promise<boolean> {
   if (kind === "claude") {
     const c = claudeOld(home, name);
     if (!c.ok) return false;
+    const back = c.old ? claudeRestore(name, c.old) : null;
+    if (c.old && !back) return false;   // ohne Rücksprungweg nicht entfernen
+    backup(stateDir, kind, name, c.old);
     if (c.old) await run(["claude", "mcp", "remove", "--scope", "user", name], 30_000);
     const add = await run(claudeAdd(name, e), 30_000);
     const get = add.code === 0 ? await run(["claude", "mcp", "get", name], 30_000) : { code: 1, out: "" };
     if (get.code === 0 && get.out.includes(e.command)) return true;
     await run(["claude", "mcp", "remove", "--scope", "user", name], 30_000).catch(() => {});
-    const back = c.old?.url ? null : fromOld(c.old);
-    if (back) await run(claudeAdd(name, back), 30_000).catch(() => {});
+    if (back) await run(back, 30_000).catch(() => {});
     return false;
   }
   if (kind === "codex") {
     const old = await codexOld(run, name);
+    const back = old ? codexRestore(name, old.transport) : null;
+    if (old && !back) return false;
+    backup(stateDir, kind, name, old);
     if (old) await run(["codex", "mcp", "remove", name], 30_000);
     const add = await run(codexAdd(name, e), 30_000);
     const now = add.code === 0 ? await codexOld(run, name) : null;
     if (now?.transport?.command === e.command && JSON.stringify(now.transport.args || []) === JSON.stringify(e.args)) return true;
     await run(["codex", "mcp", "remove", name], 30_000).catch(() => {});
-    const back = fromOld(old?.transport);
-    if (back) await run(codexAdd(name, back), 30_000).catch(() => {});
+    if (back) await run(back, 30_000).catch(() => {});
     return false;
   }
   const f = filePath(home, kind);
@@ -85,6 +111,7 @@ async function write(run: Run, home: string, kind: Kind, name: string, e: Entry)
   const obj = j.obj;
   const key = FILES[kind].key;
   obj[key] = obj[key] && typeof obj[key] === "object" ? obj[key] : {};
+  backup(stateDir, kind, name, obj[key][name]);
   obj[key][name] = fileEntry(kind, e);
   try {
     mkdirSync(dirname(f), { recursive: true });
@@ -95,6 +122,18 @@ async function write(run: Run, home: string, kind: Kind, name: string, e: Entry)
   if (j.raw !== null) try { writeAtomic(f, j.raw, 0o600); } catch {}
   return false;
 }
+
+// Aktueller Eintrag als {command, args, env}, um unnötiges Neuschreiben zu vermeiden
+async function current(run: Run, home: string, kind: Kind, name: string): Promise<Entry | null> {
+  if (kind === "claude") return fromOld(claudeOld(home, name).old);
+  if (kind === "codex") return fromOld((await codexOld(run, name))?.transport);
+  const o = readJson(filePath(home, kind))?.obj?.[FILES[kind].key]?.[name];
+  if (!o) return null;
+  if (kind === "opencode") return Array.isArray(o.command) ? { command: String(o.command[0]), args: o.command.slice(1).map(String), ...(o.environment ? { env: o.environment } : {}) } : null;
+  return fromOld(o);
+}
+const sameEntry = (a: Entry | null, b: Entry) => !!a && a.command === b.command && JSON.stringify(a.args) === JSON.stringify(b.args)
+  && JSON.stringify(Object.entries(a.env || {}).sort()) === JSON.stringify(Object.entries(b.env || {}).sort());
 
 async function present(run: Run, home: string, kind: Kind, name: string): Promise<boolean | null> {
   if (kind === "claude") { const c = claudeOld(home, name); return c.ok ? !!c.old : null; }
@@ -111,21 +150,23 @@ export async function inspect(run: Run, home: string, kind: Kind, s: McpServer):
   return s.managed[kind] ? "eingetragen" : "belegt";
 }
 
-export async function applyServer(run: Run, home: string, kind: Kind, s: McpServer, launcher: string): Promise<EntryState> {
+export async function applyServer(run: Run, home: string, kind: Kind, s: McpServer, launcher: string, stateDir?: string): Promise<EntryState> {
   const p = await present(run, home, kind, s.name);
   if (p === null) return "fehler";
   if (p && !s.managed[kind]) return "belegt";
-  if (!(await write(run, home, kind, s.name, entryFor(s, launcher)))) return "fehler";
+  const e = entryFor(s, launcher, stateDir);
+  if (p && sameEntry(await current(run, home, kind, s.name), e)) return "eingetragen";
+  if (!(await write(run, home, kind, s.name, e, stateDir))) return "fehler";
   s.managed[kind] = true;
   return "eingetragen";
 }
 
-export async function takeOver(run: Run, home: string, kind: Kind, s: McpServer, launcher: string): Promise<EntryState> {
+export async function takeOver(run: Run, home: string, kind: Kind, s: McpServer, launcher: string, stateDir?: string): Promise<EntryState> {
   if (kind === "opencode" || kind === "agy") {
     const f = filePath(home, kind);
     if (existsSync(f)) copyFileSync(f, f + ".bak-herdr-" + new Date().toISOString().replace(/[:.]/g, "-"));
   }
-  if (!(await write(run, home, kind, s.name, entryFor(s, launcher)))) return "fehler";
+  if (!(await write(run, home, kind, s.name, entryFor(s, launcher, stateDir), stateDir))) return "fehler";
   s.managed[kind] = true;
   return "eingetragen";
 }
@@ -177,7 +218,10 @@ export async function importClaude(home: string, stateDir: string, only?: string
       const hf = at("--header-file");
       writeSecretHeaders(stateDir, name, hf ? headerFile(hf) : null);
     } else if (typeof v.command === "string") {
-      out.push({ ...base, type: "local", command: v.command, args, env: v.env && typeof v.env === "object" ? v.env : {} });
+      // Variablen gelten als geheim: sie gehen nach mcp-secrets/<name>.env, die Brücke setzt sie beim Start (--local)
+      const env = v.env && typeof v.env === "object" ? Object.fromEntries(Object.entries<any>(v.env).map(([k, x]) => [k, String(x)])) : {};
+      writeSecretEnv(stateDir, name, Object.keys(env).length ? env : null);
+      out.push({ ...base, type: "local", command: v.command, args, env: {}, ...(Object.keys(env).length ? { secretEnv: Object.keys(env) } : {}) });
     }
   }
   return out;

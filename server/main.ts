@@ -11,7 +11,7 @@ import { createProject, newProject, ProjectError, setFavorite, cleanFavorites } 
 import { scanProjects, projectView, cleanNames, setName, cleanAssign, setAssign, validName, validSession, TEMP_PROJECT, type ProjEntry } from "./projectscan.ts";
 import { AppIcons, IconError, iconLetter, ICON_SIZES, type IconSize } from "./appicon.ts";
 import { statSync, statfsSync, mkdirSync, readFileSync, readdirSync, existsSync, realpathSync, accessSync, constants as fsConst } from "fs";
-import { homedir } from "os";
+import { homedir, networkInterfaces } from "os";
 import { join, extname, normalize, basename, dirname } from "path";
 import { randomBytes } from "crypto";
 import { Poller } from "./poller.ts";
@@ -1471,7 +1471,8 @@ const setupApi = setupRoutes({ stateDir: STATE_DIR, setupView, browserView, powe
 // Die Einträge zeigen auf einen festen Starter der Brücke, den die App beim Start auf die laufende Installation setzt.
 let MCP_LAUNCHER = "";
 const mcpLauncher = () => MCP_LAUNCHER || (MCP_LAUNCHER = ensureLauncher({ home: homedir(), appRoot: APP_ROOT, bun: process.execPath, docker: !!DOCKER }));
-const mcpServersApi = mcpServerRoutes({ stateDir: STATE_DIR, home: homedir(), run, launcher: mcpLauncher, kinds: () => FEATURES.kinds as McpKind[], selfUrls: () => [ORIGIN, mcpSetup().url].filter(Boolean), appPort: PORT });
+const mcpServersApi = mcpServerRoutes({ stateDir: STATE_DIR, home: homedir(), run, launcher: mcpLauncher, kinds: () => FEATURES.kinds as McpKind[], selfUrls: () => [ORIGIN, mcpSetup().url].filter(Boolean), appPort: PORT,
+  localHosts: () => [hostname(), ...Object.values(networkInterfaces()).flat().map(a => a ? a.address : "").filter(Boolean)] });
 setTimeout(() => { try { mcpLauncher(); } catch (e) { console.error("MCP-Brücke, Starter:", e); } void mcpServersApi.syncAll().catch(e => console.error("MCP-Server abgleichen:", e)); }, 10_000);
 async function route(req: Request, url: URL): Promise<Response> {
   const p = url.pathname;

@@ -94,3 +94,27 @@ test("syncAll trägt bei neu eingeschalteter Agent-Art nach, ausgeschaltete Art 
   await call(api, "POST", "/api/mcp-servers/remove-kind", { kind: "opencode" });
   expect(oc().mcp.obsidian).toBeUndefined();
 });
+
+test("Fix: POST mit managed überschreibt keinen fremden Eintrag", async () => {
+  mkdirSync(join(home, ".config/opencode"), { recursive: true });
+  const raw = JSON.stringify({ mcp: { obsidian: { type: "local", command: ["fremd"] } } });
+  writeFileSync(join(home, ".config/opencode/opencode.json"), raw);
+  const r = await call(mk(), "POST", "/api/mcp-servers", { name: "obsidian", type: "remote", url: "http://192.0.2.1/mcp", agents: { opencode: true }, managed: { opencode: true } });
+  expect(r.j.state.opencode).toBe("belegt");
+  expect(readFileSync(join(home, ".config/opencode/opencode.json"), "utf8")).toBe(raw);
+});
+
+test("Fix: Ändern eines lokalen Servers ohne env behält env und secretEnv", async () => {
+  const api = mk([]);
+  await call(api, "POST", "/api/mcp-servers", { name: "rea", type: "local", command: "rea", args: ["mcp"], env: { A: "1" }, secretEnv: ["K"], agents: {} });
+  await call(api, "PUT", "/api/mcp-servers/rea", { name: "rea", type: "local", command: "rea", args: ["mcp", "--x"], agents: {} });
+  expect(loadServers(state)[0]).toMatchObject({ args: ["mcp", "--x"], env: { A: "1" }, secretEnv: ["K"] });
+});
+
+test("Fix: beschädigte Liste wird nicht überschrieben", async () => {
+  writeFileSync(join(state, "mcp-servers.json"), "{kaputt");
+  const api = mk();
+  await api.syncAll();
+  expect(readFileSync(join(state, "mcp-servers.json"), "utf8")).toBe("{kaputt");
+  expect((await call(api, "POST", "/api/mcp-servers", { name: "x", type: "remote", url: "http://192.0.2.1/mcp", agents: {} })).status).toBe(409);
+});

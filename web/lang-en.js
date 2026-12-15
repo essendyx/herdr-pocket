@@ -2689,5 +2689,12 @@ window.I18N_EN = {
   "Nicht erreichbar": "Not reachable",
   "Übernehme …": "Taking over …",
   "leer lassen: bleibt wie es ist": "leave empty to keep it",
-  "optional": "optional"
+  "optional": "optional",
+  "mcp-servers.json ist beschädigt, bitte prüfen": "mcp-servers.json is damaged, please check",
+  "Chrome der Agents, eingerichtet unter Browser (MCP)": "The agents' Chrome, set up under Browser (MCP)",
+  "Token löschen": "Delete token",
+  "Argumente, eines je Zeile": "Arguments, one per line",
+  "Variablen, KEY=wert je Zeile": "Variables, KEY=value per line",
+  "Geheime Variablen, KEY=wert je Zeile": "Secret variables, KEY=value per line",
+  "Token gelöscht": "Token deleted"
 };

@@ -4,11 +4,11 @@ import type { Route } from "../route.ts";
 import { matchRoute } from "../route.ts";
 import { json, fail } from "../http.ts";
 import type { Run } from "../browserctl.ts";
-import { type Kind, type McpServer, KINDS_MCP, McpServerError, loadServers, saveServers, validateServer, publicView, readSecretHeaders, writeSecretHeaders, writeSecretEnv } from "../mcpservers.ts";
+import { type Kind, type McpServer, KINDS_MCP, McpServerError, loadServers, saveServers, validateServer, publicView, readSecretHeaders, writeSecretHeaders, writeSecretEnv, serversReadable } from "../mcpservers.ts";
 import { applyServer, removeServer, takeOver, inspect, importClaude, claudeNames, type EntryState } from "../mcpwriters.ts";
 import { withSession, listTools } from "../mcpclient.ts";
 
-export type McpServerDeps = { stateDir: string; home: string; run: Run; launcher: () => string; kinds: () => Kind[]; selfUrls: () => string[]; appPort: number; fetchFn?: typeof fetch };
+export type McpServerDeps = { stateDir: string; home: string; run: Run; launcher: () => string; kinds: () => Kind[]; selfUrls: () => string[]; appPort: number; localHosts?: () => string[]; fetchFn?: typeof fetch };
 type Health = { ok: boolean; tools?: number; error?: string; at: number };
 
 export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<void> } {
@@ -16,19 +16,21 @@ export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<
   let chain: Promise<unknown> = Promise.resolve();
   const serial = <T>(fn: () => Promise<T>): Promise<T> => { const p = chain.then(fn, fn); chain = p.catch(() => {}); return p; };
   const kinds = () => d.kinds().filter(k => KINDS_MCP.includes(k));
-  const ctx = (editing?: string) => ({ existing: loadServers(d.stateDir), selfUrls: d.selfUrls(), appPort: d.appPort, editing });
+  const ctx = (editing?: string) => ({ existing: loadServers(d.stateDir), selfUrls: d.selfUrls(), appPort: d.appPort, editing, localHosts: d.localHosts ? d.localHosts() : [] });
+  const BROKEN = "mcp-servers.json ist beschädigt, bitte prüfen";
 
   // Einträge eines Servers an seine Schalter angleichen (nur eingeschaltete Agent-Arten, fremde Einträge bleiben)
   async function reconcile(s: McpServer): Promise<Partial<Record<Kind, EntryState>>> {
     const out: Partial<Record<Kind, EntryState>> = {};
     for (const k of kinds()) {
-      if (s.agents[k]) out[k] = await applyServer(d.run, d.home, k, s, d.launcher());
+      if (s.agents[k]) out[k] = await applyServer(d.run, d.home, k, s, d.launcher(), d.stateDir);
       else if (s.managed[k]) { await removeServer(d.run, d.home, k, s); out[k] = "fehlt"; }
     }
     return out;
   }
   async function syncAll() {
     await serial(async () => {
+      if (!serversReadable(d.stateDir)) { console.error("MCP-Server: " + BROKEN); return; }
       const list = loadServers(d.stateDir);
       for (const s of list) await reconcile(s);
       saveServers(d.stateDir, list);
@@ -62,11 +64,12 @@ export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<
     const p = url.pathname;
     if (!p.startsWith("/api/mcp-servers")) return null;
     const body = async () => { try { return await req.json(); } catch { return {}; } };
+    if (req.method !== "GET" && !serversReadable(d.stateDir)) return fail(409, BROKEN);
     try {
       if (req.method === "GET" && p === "/api/mcp-servers") {
         const list = loadServers(d.stateDir);
         const names = new Set(list.map(s => s.name));
-        return json({ servers: await Promise.all(list.map(view)), kinds: kinds(), importable: claudeNames(d.home).filter(n => !names.has(n)) });
+        return json({ servers: await Promise.all(list.map(view)), kinds: kinds(), importable: claudeNames(d.home).filter(n => !names.has(n)), broken: !serversReadable(d.stateDir) || undefined });
       }
       if (req.method === "POST" && p === "/api/mcp-servers") {
         const b = await body();
@@ -89,9 +92,9 @@ export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<
           for (const s of await importClaude(d.home, d.stateDir, names.filter(n => !have.has(n)))) {
             let v: McpServer;
             try { v = validateServer({ ...s, agents: Object.fromEntries(kinds().map(k => [k, true])) }, ctx()); }
-            catch { writeSecretHeaders(d.stateDir, s.name, null); continue; }
+            catch { writeSecretHeaders(d.stateDir, s.name, null); writeSecretEnv(d.stateDir, s.name, null); continue; }
             list.push(v); saveServers(d.stateDir, list);
-            for (const k of kinds()) await (k === "claude" ? takeOver(d.run, d.home, k, v, d.launcher()) : applyServer(d.run, d.home, k, v, d.launcher()));
+            for (const k of kinds()) await (k === "claude" ? takeOver(d.run, d.home, k, v, d.launcher(), d.stateDir) : applyServer(d.run, d.home, k, v, d.launcher(), d.stateDir));
             saveServers(d.stateDir, list);
             done.push(v.name);
           }
@@ -119,7 +122,7 @@ export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<
         if (!kinds().includes(b.kind)) return fail(400, "Agent-Art ist nicht eingeschaltet");
         return json(await serial(async () => {
           const { list, s } = find();
-          const st = await takeOver(d.run, d.home, b.kind, s!, d.launcher());
+          const st = await takeOver(d.run, d.home, b.kind, s!, d.launcher(), d.stateDir);
           saveServers(d.stateDir, list);
           return { state: st, server: await view(s!) };
         }));
@@ -128,7 +131,13 @@ export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<
         const b = await body();
         return json(await serial(async () => {
           const { list, s } = find();
-          const v = validateServer({ ...b, name, managed: s!.managed }, ctx(name));
+          const v = validateServer({ ...b, name }, ctx(name));
+          v.managed = s!.managed;
+          // Variablen eines lokalen Servers bleiben, wenn die Eingabe sie nicht nennt (Oberfläche sieht nur maskierte Werte)
+          if (v.type === "local" && s!.type === "local") {
+            if (b.env === undefined) v.env = s!.env || {};
+            if (b.secretEnv === undefined && s!.secretEnv) v.secretEnv = s!.secretEnv;
+          }
           list[list.indexOf(s!)] = v; saveServers(d.stateDir, list);
           secrets(v, b);
           await reconcile(v); saveServers(d.stateDir, list);

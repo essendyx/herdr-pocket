@@ -2,7 +2,7 @@ import { test, expect, beforeEach } from "bun:test";
 import { mkdtempSync, statSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { loadServers, saveServers, readSecretHeaders, writeSecretHeaders, readSecretEnv, writeSecretEnv, validateServer, publicView, McpServerError, type McpServer } from "../server/mcpservers.ts";
+import { loadServers, saveServers, readSecretHeaders, writeSecretHeaders, readSecretEnv, writeSecretEnv, validateServer, publicView, McpServerError, serversReadable, type McpServer } from "../server/mcpservers.ts";
 
 let dir = "";
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "mcps-")); });
@@ -58,4 +58,23 @@ test("publicView ohne Token, hasSecret", () => {
   const v = publicView(dir, S());
   expect(v.hasSecret).toBe(true);
   expect(JSON.stringify(v)).not.toContain("geheim");
+});
+
+test("Fix: managed aus der Eingabe wird ignoriert", () => {
+  expect(validateServer(S({ managed: { claude: true } }), ctx).managed).toEqual({});
+});
+
+test("Fix: eigene LAN-Adresse, Hostname, 127/8 und IPv4-gemappt mit App-Port abgelehnt", () => {
+  const c = { ...ctx, localHosts: ["192.0.2.21", "alfred-vm"] };
+  for (const u of ["http://192.0.2.21:7683/mcp", "http://alfred-vm:7683/mcp", "http://127.0.0.2:7683/", "http://[::ffff:127.0.0.1]:7683/"])
+    expect(() => validateServer(S({ url: u }), c)).toThrow(McpServerError);
+  expect(validateServer(S({ url: "http://192.0.2.21:8110/mcp" }), c).url).toBe("http://192.0.2.21:8110/mcp");
+});
+
+test("Fix: env-Werte in publicView maskiert, beschädigte Liste erkennbar", async () => {
+  const v = publicView(dir, { name: "rea", type: "local", command: "rea", args: [], env: { A: "klartext" }, agents: {}, managed: {} });
+  expect(JSON.stringify(v)).not.toContain("klartext");
+  expect(serversReadable(dir)).toBe(true);
+  await Bun.write(join(dir, "mcp-servers.json"), "{kaputt");
+  expect(serversReadable(dir)).toBe(false);
 });

@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, statSync, readdirS
 import { tmpdir } from "os";
 import { join } from "path";
 import { entryFor, applyServer, removeServer, takeOver, importClaude } from "../server/mcpwriters.ts";
-import { writeSecretHeaders, readSecretHeaders, type McpServer } from "../server/mcpservers.ts";
+import { writeSecretHeaders, readSecretHeaders, readSecretEnv, type McpServer } from "../server/mcpservers.ts";
 import type { Run } from "../server/browserctl.ts";
 
 const L = "/home/u/.local/bin/herdr-mcp-bridge";
@@ -90,7 +90,7 @@ test("Claude: eigener Eintrag wird ersetzt, bei Fehler alter Eintrag zurück", a
   expect(await applyServer(run, home, "claude", s, L)).toBe("fehler");
   const j = calls.map(c => c.join(" "));
   expect(j[0]).toBe("claude mcp remove --scope user obsidian");
-  expect(j).toContain("claude mcp add --scope user -e A=1 obsidian -- /alt/uv run x");
+  expect(j).toContain("claude mcp add --scope user obsidian -e A=1 -- /alt/uv run x");
 });
 
 test("Claude: fremder Eintrag in ~/.claude.json gilt als belegt", async () => {
@@ -130,4 +130,52 @@ test("importClaude: Standby-Proxy und http als entfernt, Kopfzeilen nach mcp-sec
   expect(list.find(s => s.name === "rea")).toMatchObject({ type: "local", command: "/n/node", args: ["/r/rea", "mcp"] });
   expect(readSecretHeaders(state, "obsidian")).toEqual({ Authorization: "Bearer abc" });
   expect(readSecretHeaders(state, "web")).toEqual({ Authorization: "Bearer xyz" });
+});
+
+test("Fix: Claude-Rücksprung für http-Einträge mit Kopfzeilen", async () => {
+  put(join(home, ".claude.json"), JSON.stringify({ mcpServers: { obsidian: { type: "http", url: "https://x.example/mcp", headers: { Authorization: "Bearer alt" } } } }));
+  const s = S({ managed: { claude: true } });
+  const { run, calls } = fakeRun({ "claude mcp remove": { out: "" }, "claude mcp add": { out: "" }, "claude mcp get obsidian": { code: 1, out: "No MCP server" } });
+  expect(await applyServer(run, home, "claude", s, L, state)).toBe("fehler");
+  expect(calls.map(c => c.join(" "))).toContain("claude mcp add --scope user --transport http obsidian https://x.example/mcp -H Authorization: Bearer alt");
+});
+
+test("Fix: Codex-Rücksprung für url-Einträge", async () => {
+  const s = S({ managed: { codex: true } });
+  const { run, calls } = fakeRun({ "codex mcp get obsidian --json": [{ out: JSON.stringify({ name: "obsidian", transport: { type: "streamable_http", url: "https://x.example/mcp" } }) }, { out: JSON.stringify({ name: "obsidian", transport: { type: "streamable_http", url: "https://x.example/mcp" } }) }, { out: JSON.stringify({ name: "obsidian", transport: { type: "streamable_http", url: "https://x.example/mcp" } }) }, { code: 1, out: "nein" }], "codex mcp remove": { out: "" }, "codex mcp add": { out: "" } });
+  expect(await applyServer(run, home, "codex", s, L, state)).toBe("fehler");
+  expect(calls.map(c => c.join(" "))).toContain("codex mcp add obsidian --url https://x.example/mcp");
+});
+
+test("Fix: Altzustand wird vor dem Ersetzen gesichert (600)", async () => {
+  put(join(home, ".claude.json"), JSON.stringify({ mcpServers: { obsidian: { type: "http", url: "https://x.example/mcp", headers: { Authorization: "Bearer alt" } } } }));
+  const { run } = fakeRun({ "claude mcp remove": { out: "" }, "claude mcp add": { out: "" }, "claude mcp get obsidian": { out: "obsidian:\n  Command: " + L } });
+  expect(await takeOver(run, home, "claude", S(), L, state)).toBe("eingetragen");
+  const dir = join(state, "mcp-backup");
+  const f = readdirSync(dir).find(x => x.startsWith("claude-obsidian-"))!;
+  expect(JSON.parse(readFileSync(join(dir, f), "utf8")).url).toBe("https://x.example/mcp");
+  expect(statSync(join(dir, f)).mode & 0o777).toBe(0o600);
+});
+
+test("Fix: stimmt der Eintrag schon, wird nichts geschrieben", async () => {
+  put(join(home, ".claude.json"), JSON.stringify({ mcpServers: { obsidian: { type: "stdio", command: L, args: ["obsidian"], env: { HERDR_APP_STATE: state } } } }));
+  put(ocFile(), JSON.stringify({ mcp: { obsidian: { type: "local", command: [L, "obsidian"], enabled: true, environment: { HERDR_APP_STATE: state } } } }));
+  const before = statSync(ocFile()).mtimeMs;
+  const s = S({ managed: { claude: true, opencode: true } });
+  expect(await applyServer(noRun, home, "claude", s, L, state)).toBe("eingetragen");
+  await Bun.sleep(20);
+  expect(await applyServer(noRun, home, "opencode", s, L, state)).toBe("eingetragen");
+  expect(statSync(ocFile()).mtimeMs).toBe(before);
+});
+
+test("Fix: Brücken-Einträge tragen den Zustandsordner mit", () => {
+  expect(entryFor(S(), L, "/st")).toEqual({ command: L, args: ["obsidian"], env: { HERDR_APP_STATE: "/st" } });
+});
+
+test("Fix: Import legt env als Geheimnis ab, nicht im Klartext", async () => {
+  put(join(home, ".claude.json"), JSON.stringify({ mcpServers: { rea: { type: "stdio", command: "rea", args: ["mcp"], env: { API_KEY: "sk-geheim" } } } }));
+  const [s] = await importClaude(home, state);
+  expect(s.env).toEqual({});
+  expect(s.secretEnv).toEqual(["API_KEY"]);
+  expect(readSecretEnv(state, "rea")).toEqual({ API_KEY: "sk-geheim" });
 });
