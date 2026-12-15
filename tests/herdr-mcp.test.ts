@@ -36,6 +36,11 @@ test("MCP: initialize und tools/list", async () => {
   expect(i.result.serverInfo.name).toBe("herdr");
   const l = await handle({ jsonrpc: "2.0", id: 2, method: "tools/list" });
   expect(l.result.tools.map((t: any) => t.name)).toEqual(["notify_user", "list_agents", "end_session", "add_backlog_item", "list_projects", "propose_plan", "plan_status", "start_task", "message_agent", "agent_result", "stop_agent", "finish_plan"]);
+  const byName = (n: string) => l.result.tools.find((x: any) => x.name === n);
+  expect(byName("message_agent").description).not.toContain("answer");
+  expect(byName("agent_result").description).toContain("the user");
+  const taskProps = byName("propose_plan").inputSchema.properties.tasks.items.properties;
+  for (const [k, p] of Object.entries<any>(taskProps)) expect(`${k}:${p.description ? "ok" : "fehlt"}`).toBe(k + ":ok");
   for (const t of l.result.tools.slice(4)) { expect(t.description.startsWith("Lead agents only.")).toBe(true); expect(t.description.length).toBeLessThan(300); }
   expect(await handle({ jsonrpc: "2.0", method: "notifications/initialized" })).toBeNull();
   expect((await handle({ jsonrpc: "2.0", id: 3, method: "unbekannt" })).error.code).toBe(-32601);
@@ -152,7 +157,7 @@ test("MCP: message_agent, agent_result, stop_agent und finish_plan schicken ihre
   lead.result = { body: { task: "t1", status: "done", lines: ["Gebaut", "Getestet"], pr: "https://x/pr/1", question: "Mergen?" } };
   const r = await call("agent_result", { agent: "a7" });
   expect(got.at(-1)).toMatchObject({ agent: "a7" });
-  for (const s of ["done", "Gebaut", "Getestet", "https://x/pr/1", "Mergen?"]) expect(r.content[0].text).toContain(s);
+  for (const s of ["done", "Gebaut", "Getestet", "https://x/pr/1", "Mergen?", "the user answers it, not you"]) expect(r.content[0].text).toContain(s);
   lead.stop = { body: { ok: true } };
   expect((await call("stop_agent", { agent: "a7" })).content[0].text).toContain("a7");
   expect(got.at(-1)).toMatchObject({ agent: "a7" });
