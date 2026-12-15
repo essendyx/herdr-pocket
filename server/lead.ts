@@ -9,16 +9,19 @@ export class LeadError extends Error { constructor(public status: number, msg: s
 
 export type TaskState = "proposed" | "approved" | "dropped" | "running" | "done" | "ended";
 export type Task = { id: string; project: string; kind: string; task: string; title?: string; model?: string; effort?: string; mode?: string; branch?: string; autonomous?: boolean;
-  state: TaskState; pane?: string; cwd?: string; startedAt?: number; reported?: string };
+  state: TaskState; pane?: string; cwd?: string; startedAt?: number; reported?: string; delivered?: string };
 export type Mission = { id: string; lead: string; leadCwd: string; project: string; goal: string; created: number; state: "open" | "finished" | "orphaned"; tasks: Task[]; summary?: string };
 export type Lead = { pane: string; project: string; cwd: string; at: number };
 export type LeadStore = { limit: number; leads: Lead[]; missions: Mission[] };
-export type TaskInput = Omit<Task, "id" | "state" | "pane" | "cwd" | "startedAt" | "reported">;
+export type TaskInput = Omit<Task, "id" | "state" | "pane" | "cwd" | "startedAt" | "reported" | "delivered">;
 export type Report = { lead: string; leadCwd: string; mission: string; task: Task; to: "done" | "blocked" | "ended" };
 
 export const EMPTY_STORE: LeadStore = { limit: LEAD_LIMIT_DEFAULT, leads: [], missions: [] };
 
 const TEXT_MAX = 8000, SHORT_MAX = 200, TASKS_PER_CALL = 50, GRACE_MS = 60_000;
+export const GOAL_MAX = 2000;
+// Abgeschlossene und verwaiste Vorhaben: nur die neuesten bleiben in missions.json, offene immer
+export const KEEP_CLOSED = 50;
 const TASK_STATES = new Set<string>(["proposed", "approved", "dropped", "running", "done", "ended"]);
 const MISSION_STATES = new Set<string>(["open", "finished", "orphaned"]);
 const NOT_LEAD = "Only a lead agent can do this. The user starts one with the switch Leitung in the new agent dialog.";
@@ -29,7 +32,7 @@ const opt = (v: unknown) => (str(v) && v ? (v as string) : undefined);
 function cleanTask(x: any): Task | null {
   if (!x || !str(x.id) || !str(x.project) || !str(x.kind) || !str(x.task) || !TASK_STATES.has(x.state)) return null;
   const t: Task = { id: x.id, project: x.project, kind: x.kind, task: x.task, state: x.state };
-  for (const k of ["title", "model", "effort", "mode", "branch", "cwd", "reported"] as const) { const v = opt(x[k]); if (v) t[k] = v; }
+  for (const k of ["title", "model", "effort", "mode", "branch", "cwd", "reported", "delivered"] as const) { const v = opt(x[k]); if (v) t[k] = v; }
   if (x.autonomous === true) t.autonomous = true;
   if (str(x.pane) && x.pane) t.pane = x.pane;
   if (Number.isFinite(x.startedAt)) t.startedAt = x.startedAt;
@@ -52,7 +55,7 @@ export function cleanStore(raw: unknown): LeadStore {
     .filter((x: any) => x && str(x.pane) && x.pane && Number.isFinite(x.at))
     .map((x: any) => ({ pane: x.pane, project: str(x.project) ? x.project : "", cwd: str(x.cwd) ? x.cwd : "", at: x.at }));
   const missions = (Array.isArray(r.missions) ? r.missions : []).map(cleanMission).filter((m: Mission | null): m is Mission => !!m);
-  return { limit: LEAD_LIMITS.includes(r.limit) ? r.limit : LEAD_LIMIT_DEFAULT, leads, missions };
+  return { limit: LEAD_LIMITS.includes(r.limit) ? r.limit : LEAD_LIMIT_DEFAULT, leads, missions: trimMissions(missions) };
 }
 
 export function setLimit(s: LeadStore, n: number): LeadStore {
@@ -61,6 +64,20 @@ export function setLimit(s: LeadStore, n: number): LeadStore {
 }
 
 export const isLead = (s: LeadStore, pane: string) => s.leads.some(l => l.pane === pane);
+// Derselbe Ordner wie in der Warteschlange: nur ein abschließender Schrägstrich zählt nicht
+export function sameDir(a: string, b: string): boolean {
+  const n = (x: string) => x.length > 1 ? x.replace(/\/+$/, "") : x;
+  return n(a) === n(b);
+}
+// Leitagent nur im eigenen Ordner: ein neuer Agent mit der Fenster-ID eines früheren erbt die Rolle nicht
+export const leadAt = (s: LeadStore, pane: string, home: string) => !!home && s.leads.some(l => l.pane === pane && sameDir(l.cwd, home));
+// Offene Vorhaben alle, von den übrigen die KEEP_CLOSED neuesten
+export function trimMissions(ms: Mission[]): Mission[] {
+  const closed = ms.filter(m => m.state !== "open");
+  if (closed.length <= KEEP_CLOSED) return ms;
+  const keep = new Set(closed.sort((a, b) => b.created - a.created).slice(0, KEEP_CLOSED));
+  return ms.filter(m => m.state === "open" || keep.has(m));
+}
 export const openMission = (s: LeadStore, leadPane: string) => s.missions.find(m => m.lead === leadPane && m.state === "open");
 export const awaiting = (m: Mission | undefined) => !!m && m.state === "open" && m.tasks.some(t => t.state === "proposed");
 const live = (t: Task) => t.state === "running" || t.state === "done";
@@ -93,7 +110,7 @@ export function setLead(s: LeadStore, a: { id: string; project: string; cwd: str
   const rest = s.leads.filter(l => l.pane !== a.id);
   if (!on) {
     // Ohne Leitung bleibt ein offenes Vorhaben nicht stehen
-    return { ...s, leads: rest, missions: s.missions.map(m => m.lead === a.id && m.state === "open" ? { ...m, state: "orphaned" as const } : m) };
+    return { ...s, leads: rest, missions: trimMissions(s.missions.map(m => m.lead === a.id && m.state === "open" ? { ...m, state: "orphaned" as const } : m)) };
   }
   if (childOf(s, a.id)) throw new LeadError(403, "A child agent of a mission cannot be a lead agent itself.");
   return { ...s, leads: [...rest, { pane: a.id, project: a.project, cwd: a.cwd, at: now }] };
@@ -103,7 +120,7 @@ export function propose(s: LeadStore, leadPane: string, goal: string, tasks: Tas
   needLead(s, leadPane);
   if (childOf(s, leadPane)) throw new LeadError(403, "A child agent cannot propose a plan.");
   const g = typeof goal === "string" ? goal.trim() : "";
-  if (!g || g.length > TEXT_MAX) throw new LeadError(400, "goal is required (at most " + TEXT_MAX + " characters)");
+  if (!g || g.length > GOAL_MAX) throw new LeadError(400, "goal is required (at most " + GOAL_MAX + " characters)");
   if (!Array.isArray(tasks) || !tasks.length || tasks.length > TASKS_PER_CALL) throw new LeadError(400, "tasks: give between 1 and " + TASKS_PER_CALL + " sub-tasks");
   for (const t of tasks) {
     if (!t || !str(t.project) || !t.project.trim() || !str(t.kind) || !t.kind.trim() || !str(t.task) || !t.task.trim()) throw new LeadError(400, "each task needs project, kind and task");
@@ -185,7 +202,7 @@ export function noteStatus(s: LeadStore, pane: string, to: Status): { store: Lea
   const { mission, task } = c;
   if (to === "working") {
     if (task.state !== "done" && !task.reported) return { store: s };
-    const { reported, ...rest } = task;
+    const { reported, delivered, ...rest } = task;
     return { store: putTask(s, mission, { ...rest, state: "running" }).store };
   }
   if (to !== "done" && to !== "blocked") return { store: s };
@@ -198,7 +215,8 @@ export function finish(s: LeadStore, leadPane: string, summary: string): { store
   needLead(s, leadPane);
   const m = needOpen(s, leadPane);
   const mission: Mission = { ...m, state: "finished", summary: String(summary ?? "").slice(0, TEXT_MAX) };
-  return { store: putMission(s, mission), mission };
+  const store = putMission(s, mission);
+  return { store: { ...store, missions: trimMissions(store.missions) }, mission };
 }
 
 // Abbruch durch den Nutzer: Fenster der laufenden Teilagents zurückgeben, der Rest ist erledigt oder verworfen
@@ -208,13 +226,14 @@ export function stopMission(s: LeadStore, missionId: string): { store: LeadStore
   const panes = m.tasks.filter(t => live(t) && t.pane).map(t => t.pane!);
   const tasks = m.tasks.map(t => live(t) ? { ...t, state: "ended" as const } : t.state === "proposed" || t.state === "approved" ? { ...t, state: "dropped" as const } : t);
   const mission: Mission = { ...m, state: "finished", tasks };
-  return { store: putMission(s, mission), mission, panes };
+  const store = putMission(s, mission);
+  return { store: { ...store, missions: trimMissions(store.missions) }, mission, panes };
 }
 
 // Verschwundene Fenster nachziehen. Frische Einträge (unter einer Minute) bleiben, bis das Fenster im Stand auftaucht.
 export function prune(s: LeadStore, liveWins: { id: string; cwd: string }[], now: number): { store: LeadStore; orphaned: Mission[]; reports: Report[] } {
   const cwdOf = new Map(liveWins.map(w => [w.id, w.cwd]));
-  const goneLeads = s.leads.filter(l => now - l.at > GRACE_MS && cwdOf.get(l.pane) !== l.cwd).map(l => l.pane);
+  const goneLeads = s.leads.filter(l => now - l.at > GRACE_MS && !(cwdOf.has(l.pane) && sameDir(cwdOf.get(l.pane)!, l.cwd))).map(l => l.pane);
   const orphaned: Mission[] = [], reports: Report[] = [];
   let changed = goneLeads.length > 0;
   const missions = s.missions.map(m => {
@@ -222,8 +241,11 @@ export function prune(s: LeadStore, liveWins: { id: string; cwd: string }[], now
     if (cur.state === "open" && goneLeads.includes(cur.lead)) { cur = { ...cur, state: "orphaned" }; orphaned.push(cur); }
     if (cur.state !== "open") return cur;
     const tasks = cur.tasks.map(t => {
-      if (!live(t) || !t.pane || cwdOf.has(t.pane) || now - (t.startedAt ?? 0) <= GRACE_MS) return t;
-      const ended: Task = { ...t, state: "ended" };
+      // Weg ist der Teilagent, wenn sein Fenster fehlt oder darin ein Agent in einem anderen Ordner läuft
+      const here = !!t.pane && cwdOf.has(t.pane) && (!t.cwd || sameDir(cwdOf.get(t.pane)!, t.cwd));
+      if (!live(t) || !t.pane || here || now - (t.startedAt ?? 0) <= GRACE_MS) return t;
+      const { delivered, ...rest } = t;
+      const ended: Task = { ...rest, state: "ended", reported: "ended" };
       reports.push({ lead: cur.lead, leadCwd: cur.leadCwd, mission: cur.id, task: ended, to: "ended" });
       return ended;
     });
@@ -231,28 +253,65 @@ export function prune(s: LeadStore, liveWins: { id: string; cwd: string }[], now
     return cur;
   });
   if (!changed) return { store: s, orphaned, reports };
-  return { store: { ...s, leads: s.leads.filter(l => !goneLeads.includes(l.pane)), missions }, orphaned, reports };
+  return { store: { ...s, leads: s.leads.filter(l => !goneLeads.includes(l.pane)), missions: orphaned.length ? trimMissions(missions) : missions }, orphaned, reports };
 }
 
 // Für die Oberfläche: Marken eines Agents (Leitung samt wartendem Plan, Teil eines Vorhabens). home: fester Ordner des
 // Fensters; passt er nicht zum eingetragenen, hat ein anderer Agent die Fenster-ID bekommen und es gibt keine Marke.
+// Ein Teilagent ohne bekannten Ordner (Fenster noch nicht im Stand) bekommt noch keine.
 export function marksOf(s: LeadStore, a: { id: string; home: string }): { lead?: true; leadPlan?: { mission: string; count: number }; parent?: string; task?: string } {
   const out: { lead?: true; leadPlan?: { mission: string; count: number }; parent?: string; task?: string } = {};
-  if (s.leads.some(l => l.pane === a.id && l.cwd === a.home)) {
+  if (leadAt(s, a.id, a.home)) {
     out.lead = true;
     const m = openMission(s, a.id);
     if (m && awaiting(m)) out.leadPlan = { mission: m.id, count: m.tasks.filter(t => t.state === "proposed").length };
   }
   const c = childOf(s, a.id);
-  if (c && (!c.task.cwd || c.task.cwd === a.home)) { out.parent = c.mission.lead; out.task = c.task.id; }
+  if (c && c.task.cwd && sameDir(c.task.cwd, a.home)) { out.parent = c.mission.lead; out.task = c.task.id; }
   return out;
 }
 
-// Ordner frisch eingetragener Leitagents aus dem Stand übernehmen: beim Start steht nur der Startordner fest, herdr meldet
-// den festen Ordner des Fensters erst danach. Nach der Schonfrist zählt ein anderer Ordner als anderer Agent (prune).
-export function rehome(s: LeadStore, liveWins: { id: string; cwd: string }[], now: number): LeadStore {
-  const cwdOf = new Map(liveWins.map(w => [w.id, w.cwd]));
-  const fix = (l: Lead) => now - l.at <= GRACE_MS && cwdOf.has(l.pane) && !!cwdOf.get(l.pane) && cwdOf.get(l.pane) !== l.cwd;
-  if (!s.leads.some(fix)) return s;
-  return { ...s, leads: s.leads.map(l => fix(l) ? { ...l, cwd: cwdOf.get(l.pane)! } : l) };
+// Ordner aus dem Stand übernehmen, nur innerhalb der Schonfrist (60 s):
+// - Leitagent: startNewAgent kennt nur den Startordner, herdr meldet den festen Ordner des Fensters erst danach und kann ihn
+//   anders schreiben (Projektordner über einen Symlink, abschließender Schrägstrich). same sagt, ob beides derselbe Ordner ist;
+//   ein anderer Ordner wird nie übernommen. Offene Vorhaben dieses Leitagents bekommen denselben Ordner (leadCwd).
+// - Teilagent ohne Ordner (beim Start noch nicht im Stand): der Ordner seines Fensters, sobald es auftaucht.
+export function rehome(s: LeadStore, liveWins: { id: string; cwd: string }[], now: number, same: (a: string, b: string) => boolean = sameDir): LeadStore {
+  const cwdOf = new Map(liveWins.filter(w => w.cwd).map(w => [w.id, w.cwd]));
+  const moved = new Map<string, string>();
+  for (const l of s.leads) {
+    const c = cwdOf.get(l.pane);
+    if (c && now - l.at <= GRACE_MS && c !== l.cwd && same(l.cwd, c)) moved.set(l.pane, c);
+  }
+  const fill = (t: Task) => live(t) && !!t.pane && !t.cwd && cwdOf.has(t.pane) && now - (t.startedAt ?? 0) <= GRACE_MS;
+  if (!moved.size && !s.missions.some(m => m.state === "open" && m.tasks.some(fill))) return s;
+  return { ...s, leads: s.leads.map(l => moved.has(l.pane) ? { ...l, cwd: moved.get(l.pane)! } : l),
+    missions: s.missions.map(m => {
+      if (m.state !== "open") return m;
+      const leadCwd = moved.has(m.lead) && same(m.leadCwd, moved.get(m.lead)!) ? moved.get(m.lead)! : m.leadCwd;
+      const tasks = m.tasks.some(fill) ? m.tasks.map(t => fill(t) ? { ...t, cwd: cwdOf.get(t.pane!)! } : t) : m.tasks;
+      return leadCwd === m.leadCwd && tasks === m.tasks ? m : { ...m, leadCwd, tasks };
+    }) };
+}
+
+// Vermerkt, aber nicht zugestellt (die App startete neu, bevor der Puffer rausging): diese Berichte noch einmal
+export function undelivered(s: LeadStore): Report[] {
+  const out: Report[] = [];
+  for (const m of s.missions) {
+    if (m.state !== "open") continue;
+    for (const t of m.tasks) {
+      const to = t.reported;
+      if ((to !== "done" && to !== "blocked" && to !== "ended") || t.delivered === to) continue;
+      if (to === "ended" ? t.state !== "ended" : !live(t)) continue;
+      out.push({ lead: m.lead, leadCwd: m.leadCwd, mission: m.id, task: t, to });
+    }
+  }
+  return out;
+}
+
+// Nach dem Zustellen: delivered = reported, damit derselbe Bericht nie zweimal kommt
+export function markDelivered(s: LeadStore, rs: Report[]): LeadStore {
+  let out = s;
+  for (const r of rs) out = change(out, r.mission, r.task.id, t => t.reported === r.to ? { ...t, delivered: r.to } : t);
+  return out;
 }

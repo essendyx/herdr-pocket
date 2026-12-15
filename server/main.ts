@@ -102,8 +102,8 @@ import { autoCloseOf, autoPick, AUTO_CLOSE_HOURS, type CleanCand } from "./mcpcl
 import { prStatus } from "./mcpprs.ts";
 import { listRepos } from "./overview.ts";
 import { autonomousSuffix, autonomousOnPrompt, autonomousOffPrompt, leadSuffix, leadDecisionText, leadReportText, leadStoppedText, type ReportItem } from "./mcpprompts.ts";
-import { cleanStore, setLead, isLead, openMission, awaiting, childOf, claimStart, noteStarted, startFailed, ownChild, noteStatus, stopMission, marksOf, rehome, LeadError, LEAD_LIMITS, prune as pruneLead, propose as proposePlan, decide as decidePlan, finish as finishPlan, setLimit as setLeadLimit, type LeadStore, type TaskInput, type Report } from "./lead.ts";
-import { ReportBuffer, freshReports } from "./leadreports.ts";
+import { cleanStore, setLead, leadAt, sameDir, undelivered, markDelivered, openMission, awaiting, childOf, claimStart, noteStarted, startFailed, ownChild, noteStatus, stopMission, marksOf, rehome, LeadError, LEAD_LIMITS, prune as pruneLead, propose as proposePlan, decide as decidePlan, finish as finishPlan, setLimit as setLeadLimit, type LeadStore, type TaskInput, type Report } from "./lead.ts";
+import { ReportBuffer, freshReports, reportItems, endAll } from "./leadreports.ts";
 import { missionsRoutes, publicMission } from "./routes/missions.ts";
 import type { LeadApi } from "./routes/agentapi.ts";
 import { cleanAuto, isAuto, setAuto, pruneAuto, type AutoAgent } from "./autonomous.ts";
@@ -3637,7 +3637,9 @@ const leadLimit = new NotifyLimit(30, 600_000);
 const leadLang = () => L() === "en" ? "en" : "de";
 const leadLog = (pane: string, project: string, d: string) => broadcast({ type: "activity", entry: activity.add({ s: "lead", pane, project, w: LABEL.lead, d }) });
 // Zustand eines Fensters wie in der App; der Agent muss noch derselbe sein (Ordner wie beim Start), sonst gilt er als weg
-const leadAgent = (pane: string | undefined, cwd: string | undefined) => { const a = pane ? agentOf(pane) : undefined; return a && (!cwd || homeOf(a) === cwd) ? a : undefined; };
+const leadAgent = (pane: string | undefined, cwd: string | undefined) => { const a = pane ? agentOf(pane) : undefined; return a && cwd && sameDir(homeOf(a) || "", cwd) ? a : undefined; };
+// Aufrufer gilt nur als Leitagent, wenn er im eingetragenen Ordner läuft (neu vergebene Fenster-IDs erben die Rolle nicht)
+const leadCheck = (c: { id: string; cwd: string; home?: string }) => { if (!leadAt(leadStore, c.id, homeOf(c) || "")) throw new LeadError(403, "Only a lead agent can do this. The user starts one with the switch Leitung in the new agent dialog."); };
 const leadPaneStatus = (pane: string) => { const a = agentOf(pane); return a ? effStatus(a) : undefined; };
 function openMissions() { return leadStore.missions.filter(m => m.state === "open").map(m => publicMission(m, leadPaneStatus)); }
 // Nachricht an den Leitagent: arbeitet oder wartet er, in die Warteschlange mit seinem Ordner (eine neu vergebene Fenster-ID
@@ -3654,21 +3656,21 @@ async function sendLeadReports(lead: string, leadCwd: string, rs: Report[]) {
   if (!leadAgent(lead, leadCwd)) return;
   const f = freshReports(leadStore, lead, rs);
   if (!f.reports.length) return;
-  const items: ReportItem[] = await Promise.all(f.reports.map(async r => {
-    const child = r.to === "ended" ? undefined : leadAgent(r.task.pane, r.task.cwd);
-    // "fertig" mit offener Frage (effStatus) wartet in Wahrheit auf dich
-    const to = r.to === "done" && child && mcpWaiting(child) ? "blocked" : r.to;
-    const s = child ? await mcpDeps.summary(child.id).catch(() => null) : null;
-    const q = to === "blocked" && child ? (await mcpDeps.dialog(child.id).catch(() => null))?.question : undefined;
-    return { task: r.task, to, lines: s?.lines ?? [], ...(s?.pr_url ? { pr: s.pr_url } : {}), ...(q ? { question: q } : {}) };
-  }));
+  // "fertig" mit offener Frage (effStatus) wartet in Wahrheit auf dich
+  const items: ReportItem[] = await reportItems(f.reports, {
+    child: r => { const a = leadAgent(r.task.pane, r.task.cwd); return a ? { id: a.id, waiting: mcpWaiting(a) } : undefined; },
+    summary: id => mcpDeps.summary(id), question: async id => (await mcpDeps.dialog(id))?.question,
+  });
   await toLead(lead, leadCwd, leadReportText(leadLang(), items, f.open));
+  // Zugestellt (oder in der Warteschlange, die bleibt über einen Neustart): nie ein zweites Mal
+  saveLead(markDelivered(leadStore, f.reports));
 }
 // Statuswechsel eines Teilagents: im Vorhaben vermerken, bei fertig oder wartet einen Bericht in den Puffer
 function leadReport(a: Agent, to: Status) {
   try {
     const c = childOf(leadStore, a.id);
-    if (!c || (c.task.cwd && c.task.cwd !== homeOf(a))) return;
+    // Ordner noch unbekannt (Fenster noch nicht im Stand) oder ein anderer Agent im Fenster: kein Bericht
+    if (!c || !c.task.cwd || !sameDir(c.task.cwd, homeOf(a) || "")) return;
     const r = noteStatus(leadStore, a.id, to);
     saveLead(r.store);
     if (r.report) leadReports.add(r.report);
@@ -3680,7 +3682,7 @@ let leadCaughtUp = false;
 function pruneLeads() {
   if (!poller.snapshot.ok) return;
   const now = Date.now(), wins = poller.snapshot.agents.map(a => ({ id: a.id, cwd: homeOf(a) || "" }));
-  const r = pruneLead(rehome(leadStore, wins, now), wins, now);
+  const r = pruneLead(rehome(leadStore, wins, now, (x, y) => sameDir(canon(x), canon(y))), wins, now);
   saveLead(r.store);
   for (const m of r.orphaned) {
     leadReports.drop(m.lead);
@@ -3688,7 +3690,12 @@ function pruneLeads() {
     void pushHub.notifyAll({ title: m.project, body: tr("Leitagent läuft nicht mehr, Vorhaben abgebrochen", L()) + ": " + m.goal.slice(0, 120), pane: "" }).catch(e => console.error("Push:", e));
   }
   for (const x of r.reports) leadReports.add(x);
-  if (!leadCaughtUp) { leadCaughtUp = true; for (const a of poller.snapshot.agents) if (a.status === "done" || a.status === "blocked") leadReport(a, a.status); }
+  if (!leadCaughtUp) {
+    leadCaughtUp = true;
+    // Vor dem Neustart vermerkt, aber nicht zugestellt
+    for (const x of undelivered(leadStore)) leadReports.add(x);
+    for (const a of poller.snapshot.agents) if (a.status === "done" || a.status === "blocked") leadReport(a, a.status);
+  }
 }
 // Teilaufgabe n eines Vorschlags prüfen wie start_agent; ohne Art die des Leitagents
 function leadTask(rd: Parameters<typeof resolveStart>[0], own: string, t: any, n: number): TaskInput {
@@ -3700,15 +3707,15 @@ function leadTask(rd: Parameters<typeof resolveStart>[0], own: string, t: any, n
   } catch (e) { if (e instanceof McpToolError) throw new LeadError(400, "Task " + n + ": " + e.message); throw e; }
 }
 const leadApi: LeadApi = {
-  projects: () => mcpDeps.projects().filter(p => !p.main && !p.archived).map(p => ({ name: p.name, path: p.path, git: p.git, agents: p.agents })),
+  projects: c => { leadCheck(c); return mcpDeps.projects().filter(p => !p.main && !p.archived).map(p => ({ name: p.name, path: p.path, git: p.git, agents: p.agents })); },
   status(c) {
-    const lead = isLead(leadStore, c.id);
-    const m = lead ? openMission(leadStore, c.id) ?? leadStore.missions.filter(x => x.lead === c.id && x.leadCwd === homeOf(c)).at(-1) : undefined;
+    const lead = leadAt(leadStore, c.id, homeOf(c) || "");
+    const m = lead ? openMission(leadStore, c.id) ?? leadStore.missions.filter(x => x.lead === c.id && sameDir(x.leadCwd, homeOf(c) || "")).at(-1) : undefined;
     return { lead, limit: leadStore.limit, mission: m ? { id: m.id, goal: m.goal, state: m.state,
       tasks: publicMission(m, leadPaneStatus).tasks.map(t => ({ id: t.id, project: t.project, kind: pubKind(t.kind), state: t.state, ...(t.agent ? { agent: t.agent } : {}), ...(t.status ? { status: t.status } : {}) })) } : null };
   },
   async propose(c, goal, tasks) {
-    if (!isLead(leadStore, c.id)) throw new LeadError(403, "Only a lead agent can propose a plan. The user starts one with the switch Leitung in the new agent dialog.");
+    leadCheck(c);
     // Projekte, Arten und Optionen einmal lesen, nicht je Teilaufgabe
     const ps = mcpDeps.projects(), kinds = mcpDeps.kinds(), options = mcpDeps.options();
     const own = pubKind(agentOf(c.id)?.kind || "claude");
@@ -3723,6 +3730,7 @@ const leadApi: LeadApi = {
     return { mission: r.mission.id, tasks: r.added.map(t => ({ id: t.id, project: t.project, kind: pubKind(t.kind) })) };
   },
   async start(c, taskId, context) {
+    leadCheck(c);
     const cl = claimStart(leadStore, c.id, taskId);
     saveLead(cl.store);
     const { mission, task: t } = cl;
@@ -3735,6 +3743,7 @@ const leadApi: LeadApi = {
     } catch (e: any) {
       // Nicht gestartet: die Teilaufgabe bleibt freigegeben und startbar
       saveLead(startFailed(leadStore, mission.id, t.id));
+      leadLog(c.id, mission.project, "Teilaufgabe " + t.id + " nicht gestartet: " + String(e?.message || e).slice(0, 300));
       if (e instanceof LeadError || e instanceof ActionError) throw e;
       console.error("Leitagent, Start:", e);
       throw new LeadError(500, "Starting the sub-task failed: " + String(e?.message || e).slice(0, 200));
@@ -3751,15 +3760,20 @@ const leadApi: LeadApi = {
     return { agent: r.id, task: t.id, project: t.project, ...(r.worktree ? { worktree: r.worktree } : {}), ...(r.warnings?.length ? { warnings: r.warnings } : {}) };
   },
   async message(c, agent, text) {
-    const { task: t } = ownChild(leadStore, c.id, agent);
+    leadCheck(c);
+    const { mission, task: t } = ownChild(leadStore, c.id, agent);
     const a = leadAgent(t.pane, t.cwd);
     if (!a) throw new LeadError(404, "Sub-agent " + agent + " is not running anymore.");
     if (!text) throw new LeadError(400, "text is missing");
     // Wartet er auf dich, nicht in seine Frage tippen: in die Warteschlange, die folgt nach deiner Antwort
-    if (mcpWaiting(a)) { queue.push(a.id, text, undefined, homeOf(a)); scheduleState(); return "queued"; }
-    return mcpDeps.send(a.id, text);
+    let res: "sent" | "queued";
+    if (mcpWaiting(a)) { queue.push(a.id, text, undefined, homeOf(a)); scheduleState(); res = "queued"; }
+    else res = await mcpDeps.send(a.id, text);
+    leadLog(c.id, mission.project, "Nachricht an " + t.id + (res === "queued" ? " (Warteschlange): " : ": ") + text.slice(0, 300));
+    return res;
   },
   async result(c, agent) {
+    leadCheck(c);
     const { task: t } = ownChild(leadStore, c.id, agent);
     const a = leadAgent(t.pane, t.cwd);
     if (!a) return { task: t.id, status: "ended", lines: [] };
@@ -3769,6 +3783,7 @@ const leadApi: LeadApi = {
     return { task: t.id, status, lines: s?.lines ?? [], ...(s?.pr_url ? { pr: s.pr_url } : {}), ...(q ? { question: q } : {}) };
   },
   async stop(c, agent) {
+    leadCheck(c);
     const { mission, task: t } = ownChild(leadStore, c.id, agent);
     const a = leadAgent(t.pane, t.cwd);
     if (!a) throw new LeadError(404, "Sub-agent " + agent + " is not running anymore.");
@@ -3776,6 +3791,7 @@ const leadApi: LeadApi = {
     leadLog(c.id, mission.project, "Teilagent " + t.id + " beendet (" + t.project + ")");
   },
   async finish(c, summary) {
+    leadCheck(c);
     const r = finishPlan(leadStore, c.id, summary);
     saveLead(r.store);
     leadReports.drop(c.id);
@@ -3799,17 +3815,14 @@ const missionsDeps = {
     const r = stopMission(leadStore, id);
     saveLead(r.store);
     leadReports.drop(r.mission.lead);
-    for (const t of r.mission.tasks) {
-      const a = t.pane && r.panes.includes(t.pane) ? leadAgent(t.pane, t.cwd) : undefined;
-      if (!a) continue;
-      try { await endAgentAs(a, { archive: true, force: true }); } catch (e: any) { console.error("Leitagent, Stopp:", a.project, e?.message || e); }
-    }
+    const kids = r.mission.tasks.map(t => t.pane && r.panes.includes(t.pane) ? leadAgent(t.pane, t.cwd) : undefined).filter((a): a is Agent => !!a);
+    for (const f of await endAll(kids, a => endAgentAs(a, { archive: true, force: true }))) console.error("Leitagent, Stopp:", f.item.project, f.error);
     await poller.tick().catch(() => {});
     leadLog(r.mission.lead, r.mission.project, "Vorhaben gestoppt: " + r.panes.length + " Teilagents beendet");
     await toLead(r.mission.lead, r.mission.leadCwd, leadStoppedText(leadLang()));
     scheduleState();
   },
-  setLimit: (n: number) => saveLead(setLeadLimit(leadStore, n)),
+  setLimit: (n: number) => { saveLead(setLeadLimit(leadStore, n)); leadLog("", "", "Teilagents je Vorhaben: " + n); },
 };
 // Agent-Schnittstelle und Push erst hier: sie brauchen pushHub
 agentRoute = agentApiRoutes({ poller, settings: () => settings, pushHub, activity, limit: agentNotifyLimit, backlog, backlogLimit, projectOf: projectOfDir, end: requestEnd, lead: leadApi, leadLimit });

@@ -13,7 +13,7 @@ import { ActionError } from "../actions.ts";
 export type LeadCaller = { id: string; project: string; cwd: string; home?: string };
 // Was der Leitagent über die Schnittstelle darf (umgesetzt in main.ts)
 export type LeadApi = {
-  projects(): { name: string; path: string; git: boolean; agents: number }[];
+  projects(c: LeadCaller): { name: string; path: string; git: boolean; agents: number }[];
   status(c: LeadCaller): { lead: boolean; limit: number; mission: null | { id: string; goal: string; state: string; tasks: { id: string; project: string; kind: string; state: string; agent?: string; status?: string }[] } };
   propose(c: LeadCaller, goal: string, tasks: any[]): Promise<{ mission: string; tasks: { id: string; project: string; kind: string }[] }>;
   start(c: LeadCaller, task: string, context: string): Promise<{ agent: string; task: string; project: string; worktree?: string; warnings?: string[] }>;
@@ -36,7 +36,7 @@ const cut = (v: unknown, n: number) => String(v ?? "").trim().slice(0, n);
 // ohne Kürzung: zu lange Angaben soll das Kernmodul mit 400 ablehnen, damit der Leitagent es erfährt
 const plain = (v: unknown) => String(v ?? "").trim();
 const LEAD_ROUTES: Record<string, { limited: boolean; run: (l: LeadApi, c: LeadCaller, b: any) => unknown }> = {
-  projects: { limited: false, run: l => ({ projects: l.projects() }) },
+  projects: { limited: false, run: (l, c) => ({ projects: l.projects(c) }) },
   status: { limited: false, run: (l, c) => l.status(c) },
   plan: { limited: true, run: (l, c, b) => l.propose(c, plain(b.goal), b.tasks) },
   start: { limited: true, run: (l, c, b) => l.start(c, plain(b.task), cut(b.context, 4000)) },
