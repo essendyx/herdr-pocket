@@ -77,7 +77,7 @@ export function leadDecisionText(lang: Lang, approved: Task[], dropped: Task[], 
     : [approved.length ? "Der Nutzer hat diese Teilaufgaben freigegeben: " + ids(approved) + ". Starte sie jetzt mit `start_task`." : "Der Nutzer hat keine Teilaufgabe freigegeben.",
        dropped.length ? "Diese wurden abgelehnt: " + ids(dropped) + ". Starte sie nicht." : ""];
   const head = sentences.filter(Boolean).join(" ");
-  return n ? head + "\n\n" + (en ? "Note from the user:\n" : "Hinweis des Nutzers:\n") + fenceData(n) : head;
+  return n ? head + "\n\n" + (en ? "Note from the user:\n" : "Hinweis des Nutzers:\n") + n : head;
 }
 
 // Ein Eintrag des Berichts: to ist der neue Zustand des Teilagents, lines das Fazit

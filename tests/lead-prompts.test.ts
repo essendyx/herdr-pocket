@@ -20,7 +20,7 @@ test("leadReportText zäunt fremde Inhalte ein und lässt Marker nicht durch", (
   expect(s.match(/<\/agent_verlauf>/g)?.length).toBe(1);
   expect(s).not.toContain("<<AGENT");
   expect(s).toContain("t2, shop, codex: fertig"); expect(s).toContain("pull/3");
-  expect(s.split("\n").pop()).toContain("1");
+  expect(s.split("\n").pop()).toBe("1 Teilagent(s) laufen noch.");
 });
 test("leadReportText englisch und Zustandswörter", () => {
   const t = { id: "t3", project: "p", kind: "k", task: "x", state: "blocked" } as any;
@@ -32,6 +32,7 @@ test("leadDecisionText nennt freigegebene und verworfene Teilaufgaben und den Hi
   const a = [{ id: "t1" }] as any, d = [{ id: "t2" }] as any;
   const s = leadDecisionText("en", a, d, "Bitte ohne Deployment");
   expect(s).toContain("t1"); expect(s).toContain("t2"); expect(s).toContain("start_task"); expect(s).toContain("Bitte ohne Deployment");
+  expect(s).not.toContain("<agent_verlauf>");
   expect(leadDecisionText("de", [], d, "")).toMatch(/abgelehnt/);
 });
 test("leadStoppedText in beiden Sprachen", () => {
