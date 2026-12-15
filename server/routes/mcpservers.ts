@@ -4,22 +4,26 @@ import type { Route } from "../route.ts";
 import { matchRoute } from "../route.ts";
 import { json, fail } from "../http.ts";
 import type { Run } from "../browserctl.ts";
-import { type Kind, type McpServer, KINDS_MCP, McpServerError, loadServers, saveServers, validateServer, publicView, readSecretHeaders, writeSecretHeaders, writeSecretEnv, serversReadable } from "../mcpservers.ts";
+import { type Kind, type McpServer, KINDS_MCP, McpServerError, loadServers, saveServers, validateServer, publicView, readSecretHeaders, readSecretEnv, writeSecretHeaders, writeSecretEnv, serversReadable } from "../mcpservers.ts";
 import { applyServer, removeServer, takeOver, inspect, importClaude, claudeNames, type EntryState } from "../mcpwriters.ts";
 import { withSession, listTools } from "../mcpclient.ts";
+import { stdioToolCount } from "../mcpstdio.ts";
+import { adoptBrowser } from "../mcpbrowser.ts";
 
-export type McpServerDeps = { stateDir: string; home: string; run: Run; launcher: () => string; kinds: () => Kind[]; selfUrls: () => string[]; appPort: number; localHosts?: () => string[]; fetchFn?: typeof fetch };
+export type McpServerDeps = { stateDir: string; home: string; run: Run; launcher: () => string; kinds: () => Kind[]; selfUrls: () => string[]; appPort: number; localHosts?: () => string[]; fetchFn?: typeof fetch;
+  // Umgebung für "Testen" bei lokalen Servern (PATH mit npx, claude usw.), Vorgabe: die des Prozesses
+  toolEnv?: () => Record<string, string>; testTimeoutMs?: number };
 type Health = { ok: boolean; tools?: number; error?: string; at: number };
 
 export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<void> } {
-  const health = new Map<string, Health>();
   let chain: Promise<unknown> = Promise.resolve();
   const serial = <T>(fn: () => Promise<T>): Promise<T> => { const p = chain.then(fn, fn); chain = p.catch(() => {}); return p; };
   const kinds = () => d.kinds().filter(k => KINDS_MCP.includes(k));
   const ctx = (editing?: string) => ({ existing: loadServers(d.stateDir), selfUrls: d.selfUrls(), appPort: d.appPort, editing, localHosts: d.localHosts ? d.localHosts() : [] });
   const BROKEN = "mcp-servers.json ist beschädigt, bitte prüfen";
 
-  // Einträge eines Servers an seine Schalter angleichen (nur eingeschaltete Agent-Arten, fremde Einträge bleiben)
+  // Einträge eines Servers an seine Haken angleichen (nur eingeschaltete Agent-Arten): Haken gesetzt trägt ein, Haken weg
+  // entfernt den Eintrag der App. Fremde Einträge gleichen Namens bleiben in beiden Fällen unberührt.
   async function reconcile(s: McpServer): Promise<Partial<Record<Kind, EntryState>>> {
     const out: Partial<Record<Kind, EntryState>> = {};
     for (const k of kinds()) {
@@ -31,25 +35,33 @@ export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<
   async function syncAll() {
     await serial(async () => {
       if (!serversReadable(d.stateDir)) { console.error("MCP-Server: " + BROKEN); return; }
+      if (await adoptBrowser(d.run, d.home, d.stateDir, kinds())) console.log("MCP-Server: browser in die Liste übernommen");
       const list = loadServers(d.stateDir);
       for (const s of list) await reconcile(s);
       saveServers(d.stateDir, list);
     });
   }
+  // Testen: entfernte Server per HTTP (initialize, tools/list mit Token), lokale per stdio mit ihren Variablen. Das Ergebnis
+  // merkt sich nur die Oberfläche.
   async function check(s: McpServer): Promise<Health> {
-    let h: Health;
-    if (s.type !== "remote" || !s.url) h = { ok: true, at: Date.now() };
-    else try {
-      const n = await withSession({ url: s.url, headers: readSecretHeaders(d.stateDir, s.name) }, async call => (await listTools(call, 10_000)).length, d.fetchFn);
-      h = { ok: true, tools: n, at: Date.now() };
-    } catch (e: any) { h = { ok: false, error: String(e?.message || e).slice(0, 200), at: Date.now() }; }
-    health.set(s.name, h);
-    return h;
+    const ms = d.testTimeoutMs ?? 20_000;
+    try {
+      let n: number;
+      if (s.type === "remote") {
+        if (!s.url) throw new Error("Adresse fehlt");
+        n = await withSession({ url: s.url, headers: readSecretHeaders(d.stateDir, s.name) }, async call => (await listTools(call, ms)).length, d.fetchFn);
+      } else {
+        if (!s.command) throw new Error("Befehl fehlt");
+        const base = d.toolEnv ? d.toolEnv() : Object.fromEntries(Object.entries(process.env).filter(([, v]) => typeof v === "string")) as Record<string, string>;
+        n = await stdioToolCount({ command: s.command, args: s.args || [], env: { ...base, ...(s.env || {}), ...readSecretEnv(d.stateDir, s.name) }, cwd: d.home }, ms);
+      }
+      return { ok: true, tools: n, at: Date.now() };
+    } catch (e: any) { return { ok: false, error: String(e?.message || e).slice(0, 200), at: Date.now() }; }
   }
   async function view(s: McpServer) {
     const state: Partial<Record<Kind, EntryState>> = {};
     for (const k of kinds()) state[k] = await inspect(d.run, d.home, k, s);
-    return { ...publicView(d.stateDir, s), state, health: health.get(s.name) };
+    return { ...publicView(d.stateDir, s), state };
   }
   function secrets(s: McpServer, b: any) {
     if (s.type === "remote") {
@@ -150,7 +162,6 @@ export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<
           for (const k of KINDS_MCP) await removeServer(d.run, d.home, k, s!);
           saveServers(d.stateDir, list.filter(x => x !== s));
           writeSecretHeaders(d.stateDir, name, null); writeSecretEnv(d.stateDir, name, null);
-          health.delete(name);
           return { ok: true };
         }));
       }

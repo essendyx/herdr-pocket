@@ -116,7 +116,7 @@ test("removeServer lässt fremde Einträge stehen und entfernt eigene", async ()
   expect(s.managed.agy).toBeUndefined();
 });
 
-test("importClaude: Standby-Proxy und http als entfernt, Kopfzeilen nach mcp-secrets, browser übersprungen", async () => {
+test("importClaude: Standby-Proxy und http als entfernt, Kopfzeilen nach mcp-secrets, browser wie jeder andere", async () => {
   const hf = join(home, "hdr"); writeFileSync(hf, "Authorization: Bearer abc\n");
   put(join(home, ".claude.json"), JSON.stringify({ mcpServers: {
     obsidian: { type: "stdio", command: "/u/uv", args: ["run", "--script", "/x/mcp_standby_proxy.py", "--name", "obsidian", "--url", "http://192.0.2.12:8092/mcp", "--header-file", hf] },
@@ -125,7 +125,7 @@ test("importClaude: Standby-Proxy und http als entfernt, Kopfzeilen nach mcp-sec
     browser: { type: "stdio", command: "npx", args: ["@playwright/mcp"] },
   } }));
   const list = await importClaude(home, state);
-  expect(list.map(s => s.name).sort()).toEqual(["obsidian", "rea", "web"]);
+  expect(list.map(s => s.name).sort()).toEqual(["browser", "obsidian", "rea", "web"]);
   expect(list.find(s => s.name === "obsidian")).toMatchObject({ type: "remote", url: "http://192.0.2.12:8092/mcp", agents: { claude: true } });
   expect(list.find(s => s.name === "rea")).toMatchObject({ type: "local", command: "/n/node", args: ["/r/rea", "mcp"] });
   expect(readSecretHeaders(state, "obsidian")).toEqual({ Authorization: "Bearer abc" });
