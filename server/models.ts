@@ -146,3 +146,15 @@ export function engineArgs(engine: string, p: Pick): string[] {
   if (engine === "agy") return [...(model ? ["--model", model] : []), ...(effort ? ["--effort", effort] : [])];
   return [];
 }
+
+// Favoriten fürs Optimieren (Menü am Knopf ✨ im Chat): Liste "ki|modell", ohne Doppelte, höchstens 40. Nicht gegen den
+// Katalog geprüft: ein Modell, das später fehlt, blendet die Oberfläche einfach aus.
+export function cleanOptFavs(v: unknown): string[] | string {
+  if (!Array.isArray(v) || v.length > 40) return "Favoriten sind ungültig";
+  const out: string[] = [];
+  for (const x of v) {
+    if (typeof x !== "string" || x.length > 200 || !/^[a-z]+\|[^\s|]+$/.test(x)) return "Favoriten sind ungültig";
+    if (!out.includes(x)) out.push(x);
+  }
+  return out;
+}

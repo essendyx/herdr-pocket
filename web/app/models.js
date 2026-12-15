@@ -36,7 +36,12 @@
       const current = ds[key], value = current ? current.engine + "|" + current.model : "";
       const available = MC.engines.filter(c => key !== "agent" && key !== "job" || feat().kinds.includes(c.engine));
       return '<div class="row"><div class="field"><label for="md-' + key + '">' + label + '</label><select id="md-' + key + '" data-model-default="' + key + '"><option value="">' + (key === "global" ? "Vorgabe des Anbieters" : "Allgemeiner Standard") + '</option>' + available.map(c => '<optgroup label="' + esc(c.name) + '">' + c.models.map(m => '<option value="' + esc(c.engine + "|" + m.id) + '"' + (value === c.engine + "|" + m.id ? " selected" : "") + ' data-noi18n>' + esc(m.name) + '</option>').join("") + '</optgroup>').join("") + '</select></div></div>';
-    }).join("");
+    }).join("") + optFavRowHTML();
+  }
+  // Einstellungen → Modelle: Favoriten fürs Optimieren (Menü am Knopf), öffnet die ganze Liste mit Sternen
+  function optFavRowHTML() {
+    const n = optFavs().length;
+    return '<div class="row"><div class="field"><label>Favoriten fürs Optimieren</label><button type="button" class="btn" data-optsheet>' + esc(n === 1 ? T("1 Modell") : T("{n} Modelle", { n: String(n) })) + ' ›</button><div class="hint">Stehen im Menü am Knopf ✨ im Chat.</div></div></div>';
   }
   // Gültige Wahl für die Engine: Unbekanntes durch die Vorgabe ersetzt, Effort passend zum Modell (wie pick() im Server)
   function normPick(e, sel) {
@@ -95,13 +100,158 @@
       '<optgroup label="' + esc(H.AI_NAME[c.engine] || c.name) + '">' + c.models.map(x => '<option value="' + esc(c.engine + "|" + x.id) + '"' + (c.engine === cur.engine && x.id === cur.model ? " selected" : "") + ' data-noi18n>' + esc(x.name) + (x.id === c.model && c.models.length > 1 ? " " + T("(Vorgabe)") : "") + '</option>').join("") + '</optgroup>').join("") + '</select>';
   }
   const splitPick = v => { const i = String(v).indexOf("|"); return { engine: v.slice(0, i), model: v.slice(i + 1) }; };
-  // Verbessern: zuletzt gewählte KI samt Modell (gemerkt), sonst die Hintergrund-KI mit dem früher gemerkten Modell
+  // Optimieren: das in den Einstellungen gewählte Modell (Modelle → Optimieren, auch über das Menü am Knopf); leer = Standard
   function optPick() {
-    const saved = store.get("opt", null);
-    if (saved) return engPick(saved);
-    return {};
+    const d = ((H.settings && H.settings.modelDefaults) || {}).optimize;
+    return d && d.engine ? engPick(d) : {};
   }
   const optSelect = (id, busy) => engSelect("data-optmodel", id, optPick(), busy, "KI und Modell zum Verbessern");
+
+  // ---------- Optimieren: ein Knopf mit Kürzel des Modells, Wahl im Menü (Favoriten) ----------
+  // Der Knopf zeigt nur ✨ und ein Kürzel (z. B. F5.2), damit lange Modellnamen die Tastenleiste nicht sprengen.
+  // Tippen öffnet ein Menü: oben sofort optimieren, darunter die Favoriten zum Auswählen (Haken), dann die ganze Liste
+  // mit Suche und Sternen. Langer Druck oder Rechtsklick optimiert sofort. Wahl und Favoriten liegen in den Einstellungen
+  // des Servers (modelDefaults.optimize, optFavs) und gelten so auf allen Geräten.
+  const pkey = p => (p && p.engine ? p.engine + "|" + p.model : "");
+  const engName = e => H.AI_NAME[e] || (catOf(e) || {}).name || e;
+  const optList = () => (MC ? MC.engines.filter(c => c.models.length).flatMap(c => c.models.map(m => ({ engine: c.engine, model: m.id, name: m.name }))) : []);
+  // Einstellungen vom Server schon da (vorher steht in H.settings nur der Platzhalter ohne Namen)
+  const setReady = () => !!(H.settings && "name" in H.settings);
+  // Standard, wenn fürs Optimieren nichts gewählt ist: Allgemein, sonst die Hintergrund-KI (wie aiEngine/aiModel im Server)
+  function optDefault() { const d = areaPick("global"); return d ? { engine: d.engine, model: d.model } : engPick(null); }
+  // Was der Knopf gerade nutzt
+  function optEff() { const p = optPick(); return p.engine ? p : optDefault(); }
+  // Kürzel: Anfangsbuchstabe und erste Versionsnummer (Fable 5.2 → F5.2), ohne Nummer die Anfänge zweier Wörter (Big Pickle → BP)
+  function optShort(name) {
+    const n = String(name || "").replace(/\b(free|preview|latest)\b/gi, "").trim();
+    const v = (n.match(/\d+(?:\.\d+)?/) || [""])[0];
+    const words = n.split(/[\s\-_/:]+/).filter(w => /^[A-Za-z]/.test(w));
+    if (!words.length) return v || "?";
+    return v ? words[0][0].toUpperCase() + v : words.slice(0, 2).map(w => w[0].toUpperCase()).join("");
+  }
+  const ENG_K = { claude: "C", codex: "X", opencode: "O", agy: "A", openai: "API" };
+  // Favoriten: gespeicherte Liste, sonst die Vorgabe jeder KI
+  function optFavKeys() {
+    const s = H.settings && H.settings.optFavs;
+    return Array.isArray(s) ? s : MC ? MC.engines.filter(c => c.models.length).map(c => c.engine + "|" + (c.model || c.models[0].id)) : [];
+  }
+  function optFavs() { const all = optList(); return optFavKeys().map(k => all.find(x => pkey(x) === k)).filter(Boolean); }
+  // Name im Menü; die KI dazu nur, wenn derselbe Name bei mehreren KIs vorkommt
+  function optName(x) { return x.name + (optList().filter(y => y.name === x.name).length > 1 ? " · " + engName(x.engine) : ""); }
+  // Speichern in den Einstellungen: sofort anzeigen, bei Fehler zurück
+  function saveSettings(patch) {
+    if (!setReady()) { H.toast(T("Einstellungen laden noch, bitte gleich nochmal")); return Promise.resolve(false); }
+    const before = H.settings;
+    H.settings = { ...H.settings, ...patch };
+    optRepaint();
+    return API.put("/api/settings", H.settings).then(s => { H.settings = s; optRepaint(); return true; }, e => { H.settings = before; optRepaint(); H.toast(e.message); return false; });
+  }
+  function optRepaint() {
+    H.renderMain();
+    const g = $("#modelDefaultsGroup"); if (g && MC) g.innerHTML = modelDefaultsHTML();
+    const l = $("#optList"), q = $("#optQ"); if (l) l.innerHTML = optListHTML(q ? q.value : "");
+  }
+  // Modell fürs Optimieren wählen (null: zurück zum Standard)
+  function optSave(p) {
+    const defs = { ...((H.settings && H.settings.modelDefaults) || {}) };
+    if (p && p.engine) defs.optimize = { engine: p.engine, model: p.model }; else delete defs.optimize;
+    return saveSettings({ modelDefaults: defs });
+  }
+  function toggleFav(k) { const cur = optFavKeys(); return saveSettings({ optFavs: cur.includes(k) ? cur.filter(x => x !== k) : [...cur, k] }); }
+  // Frühere Wahl, die nur dieses Gerät kannte (herdr:opt): einmal in die Einstellungen übernehmen
+  let migrated = false;
+  function migrateLocal() {
+    if (migrated || !MC || !setReady()) return;
+    migrated = true;
+    const old = store.get("opt", null);
+    if (!old) return;
+    try { localStorage.removeItem("herdr:opt"); } catch (_) {}
+    const d = H.settings.modelDefaults || {};
+    if (!d.optimize && old.engine && catOf(old.engine) && catOf(old.engine).models.some(m => m.id === old.model)) optSave(old);
+  }
+  function optBtnHTML(busy) {
+    if (!MC) loadModels();
+    migrateLocal();
+    const all = optList(), p = MC ? optEff() : {}, m = all.find(x => pkey(x) === pkey(p));
+    if (all.length < 2 || !m) return '<button type="button" class="opt" data-optimize' + (busy ? " disabled" : "") + ' title="Nachricht von der KI verbessern lassen">' + (busy ? "Verbessere …" : "✨ Optimieren") + '</button>';
+    const engs = new Set(all.map(x => x.engine)).size;
+    const tip = T("Optimieren mit {m}. Langer Druck oder Rechtsklick: sofort optimieren", { m: optName(m) });
+    return '<button type="button" class="opt optbtn" data-optimize' + (busy ? " disabled" : "") + ' title="' + esc(tip) + '" aria-label="' + esc(tip) + '" aria-haspopup="menu">' + (busy ? "✨ …" : "✨") +
+      '<span class="optk" data-noi18n>' + (engs > 1 ? '<span class="ek ek-' + esc(m.engine) + '">' + esc(ENG_K[m.engine] || m.engine[0].toUpperCase()) + '</span>' : "") + esc(optShort(m.name)) + '</span></button>';
+  }
+  // Tipp auf den Knopf: mit nur einem Modell sofort, sonst das Menü (am Handy als Sheet). Ein Favorit wird nur
+  // ausgewählt, das Menü kommt danach mit dem neuen Haken wieder.
+  function optMenu(btn, ev, touchWas) {
+    const run = () => H.optimizeMsg();
+    const all = optList(), cur = optEff(), curM = all.find(x => pkey(x) === pkey(cur));
+    if (all.length < 2 || !curM) { run(); return; }
+    const touch = touchWas != null ? touchWas : (ev && ev.pointerType === "touch") || !!(window.matchMedia && matchMedia("(hover: none)").matches) || !H.ctxOpen;
+    const again = () => setTimeout(() => { const b = $("[data-optimize]"); if (b && !b.disabled) optMenu(b, null, touch); }, 0);
+    const favs = optFavs(), list = favs.some(x => pkey(x) === pkey(cur)) ? favs : [curM, ...favs];
+    const items = [{ l: T("✨ Jetzt optimieren mit {m}", { m: optName(curM) }), kind: "primary", act: run }, { head: true, l: T("Optimieren mit"), sep: true }];
+    list.forEach(x => { const on = pkey(x) === pkey(cur); items.push({ l: optName(x), check: on, act: () => { if (on) { again(); return; } optSave(x).then(again); } }); });
+    const def = optDefault(), defM = all.find(x => pkey(x) === pkey(def)), chosen = ((H.settings && H.settings.modelDefaults) || {}).optimize;
+    items.push({ l: T("Alle Modelle und Favoriten …"), sep: true, act: () => optSheet() });
+    if (chosen && defM && pkey(defM) !== pkey(cur)) items.push({ l: T("Zurück zum Standard ({m})", { m: optName(defM) }), act: () => optSave(null).then(again) });
+    if (touch) {
+      H.confirmSheet(T("Optimieren"), T("Modell fürs Optimieren: {m}. Gilt nur für ✨, nicht für den Agenten.", { m: optName(curM) }),
+        [...items.filter(it => !it.head).map(it => ({ l: (it.check ? "✓ " : "") + it.l, kind: it.kind, act: it.act })), { l: T("Abbrechen") }]);
+      return;
+    }
+    const r = btn.getBoundingClientRect();
+    H.ctxOpen(items, r.left, r.top, T("Modell fürs Optimieren"));
+  }
+  // Ganze Liste: Suche, Wahl (nur fürs Optimieren) und Sterne für die Favoriten im Menü
+  function optListHTML(q) {
+    if (!MC) return "";
+    const cur = pkey(optEff()), favs = optFavKeys(), f = String(q || "").trim().toLowerCase();
+    let h = "";
+    for (const c of MC.engines.filter(c => c.models.length)) {
+      const ms = c.models.filter(m => !f || m.name.toLowerCase().includes(f) || m.id.toLowerCase().includes(f));
+      if (!ms.length) continue;
+      h += '<div class="optgrp" data-noi18n>' + esc(engName(c.engine)) + '</div>' + ms.map(m => {
+        const k = c.engine + "|" + m.id, on = k === cur, fav = favs.includes(k);
+        return '<div class="optrow' + (on ? " on" : "") + '"><button type="button" class="optname" data-optset="' + esc(k) + '" aria-pressed="' + on + '"><span class="ck" aria-hidden="true">' + (on ? "✓" : "") + '</span><span class="t" data-noi18n>' + esc(m.name) + '</span>' + (m.id === c.model && c.models.length > 1 ? '<small>Vorgabe</small>' : "") + '</button>' +
+          '<button type="button" class="optstar' + (fav ? " on" : "") + '" data-optfav="' + esc(k) + '" aria-pressed="' + fav + '" title="Favorit" aria-label="Favorit">★</button></div>';
+      }).join("");
+    }
+    return h || '<div class="hint">Nichts gefunden</div>';
+  }
+  function optSheet() {
+    if (!MC) { loadModels().then(optSheet); return; }
+    $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter optsheet" role="dialog" aria-label="Modell fürs Optimieren"><div class="grab"></div><h2>Modell fürs Optimieren</h2>' +
+      '<div class="hint">Gilt nur für ✨ Optimieren, nicht für den Agenten. Mit ★ kommt ein Modell ins Menü des Knopfs.</div>' +
+      '<div class="field"><input id="optQ" type="search" placeholder="Modell suchen …" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Modell suchen"></div>' +
+      '<div class="optlist" id="optList">' + optListHTML("") + '</div></div></div>';
+  }
+  document.addEventListener("click", e => {
+    const t = e.target.closest && e.target.closest("[data-optset], [data-optfav], [data-optsheet]");
+    if (!t) return;
+    if (t.hasAttribute("data-optsheet")) { optSheet(); return; }
+    if (t.dataset.optset) { optSave(splitPick(t.dataset.optset)); H.closeSheet(); return; }
+    toggleFav(t.dataset.optfav);
+  });
+  document.addEventListener("input", e => { if (e.target && e.target.id === "optQ") { const l = $("#optList"); if (l) l.innerHTML = optListHTML(e.target.value); } });
+  // Langer Druck (Finger) oder Rechtsklick auf den Knopf: sofort optimieren, ohne Menü
+  let optT = null, optFired = false, ox = 0, oy = 0;
+  document.addEventListener("pointerdown", e => {
+    const b = e.target.closest && e.target.closest("[data-optimize]");
+    clearTimeout(optT); optT = null; optFired = false;
+    if (!b || b.disabled || e.pointerType === "mouse") return;
+    ox = e.clientX; oy = e.clientY;
+    optT = setTimeout(() => { optT = null; optFired = true; try { if (navigator.vibrate) navigator.vibrate(12); } catch (_) {} H.optimizeMsg(); }, 550);
+  }, true);
+  // Wischen (Tastenleiste seitlich schieben) ist kein langer Druck
+  document.addEventListener("pointermove", e => { if (optT && Math.hypot(e.clientX - ox, e.clientY - oy) > 10) { clearTimeout(optT); optT = null; } }, true);
+  ["pointerup", "pointercancel"].forEach(n => document.addEventListener(n, () => { clearTimeout(optT); optT = null; }, true));
+  document.addEventListener("contextmenu", e => {
+    const b = e.target.closest && e.target.closest("[data-optimize]");
+    if (!b) return;
+    e.preventDefault();
+    if (!optFired && !b.disabled) H.optimizeMsg();
+  });
+  // Nach dem langen Druck öffnet das Loslassen nicht noch das Menü
+  document.addEventListener("click", e => { if (!optFired) return; optFired = false; if (e.target.closest && e.target.closest(".keys")) { e.preventDefault(); e.stopPropagation(); } }, true);
   // Für die anderen Teile: Konstanten
-  Object.assign(H, { catOf, modeField, engModeName, engModes, engModelName, engSelect, mcHooks, optSelect, splitPick });
+  Object.assign(H, { catOf, modeField, engModeName, engModes, engModelName, engSelect, mcHooks, optBtnHTML, optMenu, optSave, optSelect, optShort, splitPick });
 })();

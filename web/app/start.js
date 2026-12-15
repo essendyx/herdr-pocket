@@ -123,7 +123,7 @@
       API.put("/api/settings", { ...H.settings, modelDefaults: defs }).then(s => { H.settings = s; toast("Gespeichert"); }, err => { toast(err.message); const el = $("#modelDefaultsGroup"); if (el) el.innerHTML = modelDefaultsHTML(); }); return;
     }
     if (e.target.id === "fModel") { e.target.blur(); saveFeat({ localModel: e.target.value }); return; }
-    if (e.target && e.target.matches && e.target.matches("[data-optmodel]")) { store.set("opt", e.target.value ? splitPick(e.target.value) : null); return; }
+    if (e.target && e.target.matches && e.target.matches("[data-optmodel]")) { H.optSave(e.target.value ? splitPick(e.target.value) : null); return; }
     if (e.target && e.target.matches && e.target.matches("[data-talkpick]")) {
       if (!e.target.value) { const clear = Object.fromEntries(Object.keys(integ.tts.talkModels || {}).map(k => [k, ""])); saveTtsSet({ talkEngine: "", talkModel: "", talkModels: clear }).catch(err => toast(err.message)); return; }
       const p = splitPick(e.target.value); integ.tts.talkEngine = p.engine; integ.tts.talkModels = Object.assign({}, integ.tts.talkModels, { [p.engine]: p.model }); saveTtsSet({ talkEngine: p.engine, talkModels: { [p.engine]: p.model } }).catch(err => toast(err.message)); return;

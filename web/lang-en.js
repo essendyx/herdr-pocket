@@ -2643,5 +2643,22 @@ window.I18N_EN = {
 "Autonomer Modus": "Autonomous mode",
 "Autonom eingeschaltet": "Autonomous mode switched on",
 "Autonom ausgeschaltet": "Autonomous mode switched off",
-"Autonomen Modus eines laufenden Agents ein- oder ausschalten": "Switch autonomous mode of a running agent on or off"
+"Autonomen Modus eines laufenden Agents ein- oder ausschalten": "Switch autonomous mode of a running agent on or off",
+"Optimieren mit {m}. Langer Druck oder Rechtsklick: sofort optimieren": "Optimize with {m}. Long press or right-click: optimize right away",
+"✨ Jetzt optimieren mit {m}": "✨ Optimize now with {m}",
+"Zurück zum Standard ({m})": "Back to default ({m})",
+"Alle Modelle und Favoriten …": "All models and favorites …",
+"Modell fürs Optimieren: {m}. Gilt nur für ✨, nicht für den Agenten.": "Model for optimizing: {m}. Applies only to ✨, not to the agent.",
+"Modell fürs Optimieren": "Model for optimizing",
+"Gilt nur für ✨ Optimieren, nicht für den Agenten. Mit ★ kommt ein Modell ins Menü des Knopfs.": "Applies only to ✨ Optimize, not to the agent. ★ adds a model to the button's menu.",
+"Modell suchen …": "Search models …",
+"Favorit": "Favorite",
+"Nichts gefunden": "Nothing found",
+"Optimieren mit": "Optimize with",
+"1 Modell": "1 model",
+"{n} Modelle": "{n} models",
+"Einstellungen laden noch, bitte gleich nochmal": "Settings are still loading, please try again in a moment",
+"Favoriten fürs Optimieren": "Favorites for optimizing",
+"Stehen im Menü am Knopf ✨ im Chat.": "Shown in the menu of the ✨ button in the chat.",
+"Favoriten sind ungültig": "Favorites are invalid"
 };

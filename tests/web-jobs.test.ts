@@ -217,15 +217,18 @@ test("Hintergrund-KI Codex: Verbessern startet mit Codex, jede andere KI wählba
     const w = await boot(x => x.localStorage.removeItem("herdr:opt")); const d = w.document;
     (d.querySelector('[data-agent="w1:p2"]') as any).click();
     await new Promise(r => setTimeout(r, 150));
-    const sel = d.querySelector("[data-optmodel]") as any;
-    // happy-dom liest select.value bei optgroup falsch, daher die markierte Option
-    expect(sel.querySelector("option[selected]").value).toBe("");
-    expect([...sel.options].map((o: any) => o.value)).toContain("opencode|ollama/llama");
-    sel.value = "opencode|ollama/llama"; sel.dispatchEvent(new w.Event("change", { bubbles: true }));
+    // Knopf zeigt die Hintergrund-KI (Codex), jede andere KI über „Alle Modelle“ wählbar
+    expect(d.querySelector("[data-optimize] .optk .ek")!.textContent).toBe("X");
+    (d.querySelector("[data-optimize]") as any).click();
+    const cms = () => [...d.querySelectorAll("#ctxHost [data-cm]")] as any[];
+    cms().find(b => b.textContent.includes("Alle Modelle"))!.click();
+    (d.querySelector('[data-optset="opencode|ollama/llama"]') as any).click();
+    await new Promise(r => setTimeout(r, 30));
     const ta = d.getElementById("msg") as any;
     ta.value = "mach was"; ta.dispatchEvent(new w.Event("input", { bubbles: true }));
     calls.length = 0;
     (d.querySelector("[data-optimize]") as any).click();
+    cms()[0].click();
     await new Promise(r => setTimeout(r, 60));
     expect(calls.find(c => c.p === "/api/optimize")!.body).toMatchObject({ engine: "opencode", model: "ollama/llama" });
     (d.querySelector('.tabbar [data-tab="settings"]') as any).click();
