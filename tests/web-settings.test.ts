@@ -1,7 +1,6 @@
 // Web-Oberfläche: Einstellungen. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
 import { toolsFor } from "../server/mcp.ts";
-import { BROWSER_TOOLS } from "../server/mcpbrowser.ts";
 import { join } from "path";
 import { boot, calls, fake, FakeWS, FEAT, key, openSettings, SEC, STATE, tick, useWebServer, voice, WEB } from "./helpers/web.ts";
 
@@ -588,17 +587,7 @@ test("Fernsteuerung (MCP): Anleitung mit Rückruf-Adressen, Speichern, Prüfen, 
     expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ mode: "full" });
     // Werkzeugliste je Stufe, Obergrenze nur bei Lesen und steuern
     // Die Oberfläche nennt jedes Werkzeug des Servers
-    expect([...g().querySelectorAll(".mcptools:not(.mcpbrowser) li code")].map((x: any) => x.textContent)).toEqual(toolsFor("full").map(t => t.name));
-    // Browser: eigene Stufe, Vorgabe aus, die Oberfläche nennt jedes Browser-Werkzeug
-    expect(g().querySelector('[data-mcp-browser="off"]')!.getAttribute("aria-pressed")).toBe("true");
-    expect([...g().querySelectorAll(".mcpbrowser li code")].flatMap((x: any) => x.textContent.split(", ")).sort()).toEqual(BROWSER_TOOLS.map(t => t.name).sort());
-    expect(g().querySelector(".mcpbrowser li.on")).toBeNull();
-    (g().querySelector('[data-mcp-browser="read"]') as any).click();
-    await tick(40);
-    expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ browser: "read" });
-    const bon = [...g().querySelectorAll(".mcpbrowser li.on code")].map((x: any) => x.textContent).join(", ");
-    expect(bon).toContain("browser_read_tab");
-    expect(bon).not.toContain("browser_click");
+    expect([...g().querySelectorAll(".mcptools li code")].map((x: any) => x.textContent)).toEqual(toolsFor("full").map(t => t.name));
     expect(g().querySelector(".mcptools li.on code")).not.toBeNull();
     expect([...g().querySelectorAll(".mcptools li.on code")].map((x: any) => x.textContent)).toContain("start_agent");
     expect([...g().querySelectorAll(".mcptools li.on code")].map((x: any) => x.textContent)).toContain("stop_agent");
@@ -617,6 +606,22 @@ test("Fernsteuerung (MCP): Anleitung mit Rückruf-Adressen, Speichern, Prüfen, 
     (g().querySelector('[data-mcp-auto-scope="all"]') as any).click();
     await tick(40);
     expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ autoClose: { hours: 3, scope: "all" } });
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.MCP = null; }
+});
+
+test("Fernsteuerung (MCP): keine Browser-Steuerung, auch wenn der Server noch browser: full meldet", async () => {
+  fake.MCP = { available: true, configured: true, mode: "full", browser: "full", maxAgents: 20, url: "https://mcp.example.com/mcp", urlFrom: "app", audHint: "…aaaaaa", audFrom: "app", team: "https://team.cloudflareaccess.com", callbacks: [], target: "127.0.0.1:7683", suggest: "" };
+  try {
+    const w = await openSettings();
+    const d = w.document;
+    const g = () => d.getElementById("mcpGroup")!;
+    for (let i = 0; i < 50 && !g().querySelector("[data-mcp-mode]"); i++) await tick(20);
+    expect(g().querySelectorAll("[data-mcp-mode]").length).toBe(3);
+    expect(g().querySelector("[data-mcp-browser]")).toBeNull();
+    expect(g().querySelector(".mcpbrowser")).toBeNull();
+    expect(g().textContent).not.toContain("Browser steuern");
+    expect([...g().querySelectorAll(".mcptools li code")].map((x: any) => x.textContent).filter((n: string) => n.startsWith("browser_"))).toEqual([]);
     await w.happyDOM.abort(); w.close();
   } finally { fake.MCP = null; }
 });
