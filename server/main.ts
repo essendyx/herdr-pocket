@@ -50,6 +50,9 @@ import { PrComments } from "./prcomments.ts";
 import { fileRoutes } from "./routes/files.ts";
 import { previewRoutes } from "./routes/preview.ts";
 import { setupRoutes } from "./routes/setup.ts";
+import { mcpServerRoutes } from "./routes/mcpservers.ts";
+import { ensureLauncher } from "./mcplauncher.ts";
+import type { Kind as McpKind } from "./mcpservers.ts";
 import { webRoutes } from "./routes/web.ts";
 import { agentApiRoutes } from "./routes/agentapi.ts";
 import { backlogRoutes } from "./routes/backlog.ts";
@@ -1464,6 +1467,12 @@ function ruleProjects(): string[] {
 }
 const permRuleApi = permRuleRoutes({ kinds: () => FEATURES.kinds || [], projects: ruleProjects });
 const setupApi = setupRoutes({ stateDir: STATE_DIR, setupView, browserView, power, accounts, accountChanged: toolAccountChanged });
+// MCP-Server der Agents (Einstellungen, Abschnitt MCP-Server): die App trägt sie bei allen eingeschalteten Agent-Arten ein.
+// Die Einträge zeigen auf einen festen Starter der Brücke, den die App beim Start auf die laufende Installation setzt.
+let MCP_LAUNCHER = "";
+const mcpLauncher = () => MCP_LAUNCHER || (MCP_LAUNCHER = ensureLauncher({ home: homedir(), appRoot: APP_ROOT, bun: process.execPath, docker: !!DOCKER }));
+const mcpServersApi = mcpServerRoutes({ stateDir: STATE_DIR, home: homedir(), run, launcher: mcpLauncher, kinds: () => FEATURES.kinds as McpKind[], selfUrls: () => [ORIGIN, mcpSetup().url].filter(Boolean), appPort: PORT });
+setTimeout(() => { try { mcpLauncher(); } catch (e) { console.error("MCP-Brücke, Starter:", e); } void mcpServersApi.syncAll().catch(e => console.error("MCP-Server abgleichen:", e)); }, 10_000);
 async function route(req: Request, url: URL): Promise<Response> {
   const p = url.pathname;
   const m = (re: RegExp) => matchRoute(p, re);
@@ -2232,6 +2241,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     }
   }
   { const res = await setupApi(req, url); if (res) return res; }
+  { const res = await mcpServersApi(req, url); if (res) return res; }
   { const res = await permRuleApi(req, url); if (res) return res; }
   // Funktionen an- und abschalten (wie install.sh): features.json, dazu Antwortknöpfe und Abo-Anzeige in Claudes Einstellungen
   if (req.method === "GET" && p === "/api/settings/features") return json(featureView());
@@ -2312,6 +2322,7 @@ async function route(req: Request, url: URL): Promise<Response> {
       if (typeof b.usage === "boolean") setUsage(homedir(), b.usage, "sh " + join(APP_ROOT, "bin", "usage-statusline.sh"));
     } catch (e: any) { return fail(400, e.message || "Ging nicht"); }
     FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool);
+    if (Array.isArray(b.kinds)) void mcpServersApi.syncAll().catch(e => console.error("MCP-Server abgleichen:", e));
     if (Array.isArray(b.kinds) && b.kinds.includes("agy")) void refreshAgy(true);
     if (Array.isArray(b.kinds) && b.kinds.includes("opencode")) void refreshOc(true);
     scheduleState();

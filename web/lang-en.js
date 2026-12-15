@@ -2660,5 +2660,15 @@ window.I18N_EN = {
 "Einstellungen laden noch, bitte gleich nochmal": "Settings are still loading, please try again in a moment",
 "Favoriten fürs Optimieren": "Favorites for optimizing",
 "Stehen im Menü am Knopf ✨ im Chat.": "Shown in the menu of the ✨ button in the chat.",
-"Favoriten sind ungültig": "Favorites are invalid"
+"Favoriten sind ungültig": "Favorites are invalid",
+  "Ungültige Kopfzeile oder Variable": "Invalid header or variable",
+  "Name: Kleinbuchstaben, Ziffern, - und _, höchstens 40 Zeichen": "Name: lowercase letters, digits, - and _, at most 40 characters",
+  "Adresse ungültig": "Invalid address",
+  "Nur http und https": "Only http and https",
+  "Die Adresse zeigt auf die App selbst": "The address points to the app itself",
+  "Befehl fehlt": "Command missing",
+  "Art fehlt (remote oder local)": "Type missing (remote or local)",
+  "keine Antwort vom Backend": "no answer from the backend",
+  "Unbekannte Agent-Art": "Unknown agent type",
+  "Agent-Art ist nicht eingeschaltet": "Agent type is not enabled"
 };

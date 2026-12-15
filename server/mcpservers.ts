@@ -51,7 +51,7 @@ function readLines(f: string, sep: string): Record<string, string> {
 function writeLines(stateDir: string, file: string, v: Record<string, string> | null, sep: string) {
   const f = join(secretDir(stateDir), file);
   if (!v || !Object.keys(v).length) { try { unlinkSync(f); } catch {} return; }
-  for (const [k, x] of Object.entries(v)) if (/[\r\n]/.test(k + x) || !k.trim()) throw new McpServerError(400, "Ungültige Angabe: " + k);
+  for (const [k, x] of Object.entries(v)) if (/[\r\n]/.test(k + x) || !k.trim()) throw new McpServerError(400, "Ungültige Kopfzeile oder Variable");
   writeAtomic(f, Object.entries(v).map(([k, x]) => k + sep + x).join("\n") + "\n", 0o600, true);
 }
 export const readSecretHeaders = (stateDir: string, name: string) => readLines(join(stateDir, SECRETS, name), ": ");

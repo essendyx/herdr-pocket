@@ -12,6 +12,7 @@ import { appendFileSync, mkdirSync, readFileSync, writeFileSync, renameSync } fr
 import { homedir } from "os";
 import { join } from "path";
 import { loadServers, readSecretHeaders, readSecretEnv } from "../server/mcpservers.ts";
+import { withSession, listTools, PROTO, type Call } from "../server/mcpclient.ts";
 
 const STATE = process.env.HERDR_APP_STATE || join(homedir(), ".config", "herdr-app");
 const argv = process.argv.slice(2);
@@ -27,7 +28,6 @@ if (local) {
   process.exit(await p.exited);
 }
 
-const PROTO = "2025-06-18";
 const FAST = Number(process.env.HERDR_MCP_BRIDGE_POLL_MS || 0);
 const POLL_UP = FAST || 60_000;
 const BACKOFF = FAST ? [FAST] : [5_000, 10_000, 20_000, 30_000];
@@ -47,38 +47,7 @@ function target(): { url: string; headers: Record<string, string> } {
   return { url: s.url, headers: readSecretHeaders(STATE, NAME) };
 }
 
-// Eine Nachricht ans Backend; Antwort als JSON oder als SSE (die Nachricht mit passender id)
-async function post(t: { url: string; headers: Record<string, string> }, session: string | null, msg: any, timeoutMs: number) {
-  const h: Record<string, string> = { ...t.headers, "content-type": "application/json", accept: "application/json, text/event-stream" };
-  if (session) { h["mcp-session-id"] = session; h["mcp-protocol-version"] = PROTO; }
-  const r = await fetch(t.url, { method: "POST", headers: h, body: JSON.stringify(msg), signal: AbortSignal.timeout(timeoutMs) });
-  const sid = r.headers.get("mcp-session-id");
-  if (msg.id === undefined) { await r.body?.cancel(); if (!r.ok) throw new Error("HTTP " + r.status); return { sid, res: null }; }
-  if (!r.ok) throw new Error("HTTP " + r.status);
-  const ct = r.headers.get("content-type") || "";
-  const text = await r.text();
-  let res: any = null;
-  if (ct.includes("text/event-stream")) {
-    for (const ev of text.split(/\r?\n\r?\n/)) {
-      const data = ev.split(/\r?\n/).filter(l => l.startsWith("data:")).map(l => l.slice(5).trimStart()).join("\n");
-      if (!data) continue;
-      try { const m = JSON.parse(data); if (m.id === msg.id) { res = m; break; } } catch {}
-    }
-  } else res = JSON.parse(text);
-  if (!res) throw new Error("keine Antwort vom Backend");
-  if (res.error) throw Object.assign(new Error(res.error.message || "Fehler vom Backend"), { rpc: res.error });
-  return { sid, res: res.result };
-}
-
-let rid = 0;
-async function withBackend<T>(fn: (call: (method: string, params?: any, ms?: number) => Promise<any>, init: any) => Promise<T>): Promise<T> {
-  const t = target();
-  const first = await post(t, null, { jsonrpc: "2.0", id: ++rid, method: "initialize", params: { protocolVersion: PROTO, capabilities: {}, clientInfo: { name: "herdr-mcp-bridge", version: "1" } } }, 10_000);
-  const sid = first.sid;
-  await post(t, sid, { jsonrpc: "2.0", method: "notifications/initialized" }, 10_000);
-  try { return await fn(async (method, params = {}, ms = 300_000) => (await post(t, sid, { jsonrpc: "2.0", id: ++rid, method, params }, ms)).res, first.res); }
-  finally { if (sid) fetch(t.url, { method: "DELETE", headers: { ...t.headers, "mcp-session-id": sid }, signal: AbortSignal.timeout(3000) }).catch(() => {}); }
-}
+const withBackend = <T>(fn: (call: Call, init: any) => Promise<T>) => withSession(target(), fn);
 
 const out = (m: any) => process.stdout.write(JSON.stringify(m) + "\n");
 let clientReady = false;
@@ -92,8 +61,7 @@ async function poller() {
     let delay: number;
     try {
       const fresh = await withBackend(async (call, init) => {
-        const tools: any[] = []; let cursor: string | undefined;
-        do { const r = await call("tools/list", cursor ? { cursor } : {}, 15_000); tools.push(...(r?.tools || [])); cursor = r?.nextCursor; } while (cursor);
+        const tools = await listTools(call);
         return { tools, instructions: init?.instructions, capabilities: init?.capabilities || {} };
       });
       if (!up) log("Backend erreichbar, " + fresh.tools.length + " Werkzeuge");

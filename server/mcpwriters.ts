@@ -143,6 +143,13 @@ export async function removeServer(run: Run, home: string, kind: Kind, s: McpSer
   delete s.managed[kind];
 }
 
+// Namen der Benutzer-Einträge von Claude Code, die sich übernehmen ließen
+export function claudeNames(home: string): string[] {
+  const j = readJson(join(home, ".claude.json"));
+  const all = j?.obj?.mcpServers && typeof j.obj.mcpServers === "object" ? j.obj.mcpServers : {};
+  return Object.keys(all).filter(n => NAME_RE.test(n) && !RESERVED.includes(n));
+}
+
 function headerFile(f: string): Record<string, string> {
   let t = ""; try { t = readFileSync(f.replace(/^~(?=\/)/, process.env.HOME || "~"), "utf8"); } catch { return {}; }
   const h: Record<string, string> = {};
@@ -152,12 +159,13 @@ function headerFile(f: string): Record<string, string> {
 
 // Vorhandene Benutzer-Einträge von Claude Code als Vorschlag zur Übernahme. Schreibt nur Geheimnisse in den Zustandsordner,
 // nichts in Agent-Konfigurationen. Standby-Proxys (--url, --header-file) und http-Einträge werden zu entfernten Servern.
-export async function importClaude(home: string, stateDir: string): Promise<McpServer[]> {
+export async function importClaude(home: string, stateDir: string, only?: string[]): Promise<McpServer[]> {
   const j = readJson(join(home, ".claude.json"));
   const all = j?.obj?.mcpServers && typeof j.obj.mcpServers === "object" ? j.obj.mcpServers : {};
   const out: McpServer[] = [];
   for (const [name, v] of Object.entries<any>(all)) {
     if (!NAME_RE.test(name) || RESERVED.includes(name) || !v || typeof v !== "object") continue;
+    if (only && !only.includes(name)) continue;
     const base = { name, agents: { claude: true }, managed: {} };
     const args: string[] = Array.isArray(v.args) ? v.args.map(String) : [];
     const at = (o: string) => { const i = args.indexOf(o); return i >= 0 ? args[i + 1] : undefined; };
