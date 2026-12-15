@@ -12,6 +12,13 @@ test("Favicon verwendet den ersten Buchstaben und fällt bei ungeeigneten Namen 
   expect(faviconSvg("<script>")).toContain(">H</text>");
 });
 
+test("Favicon zeigt auf Wunsch einen Punkt: orange wartet, grün fertig, sonst keinen", () => {
+  expect(faviconSvg("Alfred", "blocked")).toContain('fill="#f59e0b"');
+  expect(faviconSvg("Alfred", "done")).toContain('fill="#22c55e"');
+  expect(faviconSvg("Alfred")).not.toContain("<circle");
+  expect(faviconSvg("Alfred", "<script>")).not.toContain("<circle");
+});
+
 test("hängt an CSS und Skripte eine Version an, damit das Handy keine alte Fassung aus dem Cache nimmt", () => {
   const html = '<link rel="stylesheet" href="/app.css"><script defer src="/api.js"></script><script defer src="/app.js"></script>';
   const out = versionAssets(html, { "/app.css": "a1", "/api.js": "b2", "/app.js": "c3" });
