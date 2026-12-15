@@ -1,0 +1,3 @@
+#!/bin/sh
+# Fester Starter der MCP-Brücke im Docker-Image (Pfad steht in den Agent-Konfigurationen)
+exec bun "$(dirname "$0")/mcp-bridge.ts" "$@"
