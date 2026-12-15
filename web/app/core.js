@@ -17,7 +17,7 @@
     get pending() { return pending; }, set pending(v) { pending = v; }, runBtnHTML,
     get S() { return S; }, set S(v) { S = v; }, get screens() { return screens; }, set screens(v) { screens = v; },
     get seenDone() { return seenDone; }, set seenDone(v) { seenDone = v; },
-    get settings() { return settings; }, set settings(v) { settings = v; }, showName, syncAppIcon,
+    get settings() { return settings; }, set settings(v) { settings = v; }, setFavDot, showName, syncAppIcon,
     get toastT() { return toastT; }, set toastT(v) { toastT = v; },
     get undoFn() { return undoFn; }, set undoFn(v) { undoFn = v; },
     get undoT() { return undoT; }, set undoT(v) { undoT = v; },
@@ -186,6 +186,15 @@
   let screens = {};        // pane -> Bildschirmtext
   let activity = [];
   let settings = { notify: { blocked: true, done: true, working: false }, quiet: true, sleepHours: 12 };
+  // Punkt im Favicon (Browser-Tab): "blocked" (orange, wartet auf dich), "done" (grün, fertig und ungelesen) oder "".
+  // Der Name in der Adresse hält den Browser-Cache je App-Name auseinander, gezeichnet wird serverseitig.
+  let favName = "herdr", favDot = "";
+  function setFavDot(dot, force) {
+    if (dot === favDot && !force) return;
+    favDot = dot;
+    const icon = document.querySelector('link[rel="icon"][type="image/svg+xml"]');
+    if (icon) icon.href = "/favicon.svg?name=" + encodeURIComponent(favName) + (dot ? "&dot=" + dot : "");
+  }
   // Name der App: vom Server, bis dahin der zuletzt bekannte (sonst springt der Titel beim Laden)
   function showName(n) {
     n = n || "herdr";
@@ -193,8 +202,7 @@
     $("#appName").textContent = n;
     document.querySelectorAll("[data-appname]").forEach(e => { e.textContent = n; });
     document.title = n;
-    const icon = document.querySelector('link[rel="icon"][type="image/svg+xml"]');
-    if (icon) icon.href = "/favicon.svg?name=" + encodeURIComponent(n);
+    favName = n; setFavDot(favDot, true);
     const m = document.querySelector('meta[name="apple-mobile-web-app-title"]'); if (m) m.content = n;
   }
   try { const n = localStorage.getItem("herdr-name"); if (n) showName(n); } catch (_) {}

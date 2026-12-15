@@ -14,7 +14,7 @@ export function webRoutes(d: WebDeps): (p: string, req?: Request) => Promise<Res
   // Gepackte Fassungen der Web-Dateien (nur web/, nicht API, Vorschau oder Datei-Downloads)
   const PACKS = new PackCache();
   return async function serveStatic(p: string, req?: Request): Promise<Response> {
-    if (p === "/favicon.svg") return new Response(faviconSvg(appName()), { headers: { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "no-store" } });
+    if (p === "/favicon.svg") return new Response(faviconSvg(appName(), req ? new URL(req.url).searchParams.get("dot") : null), { headers: { "content-type": "image/svg+xml; charset=utf-8", "cache-control": "no-store" } });
     // App-Icons mit dem Buchstaben des Namens (von der Seite gezeichnet, siehe appicon.ts), sonst die festen aus web/
     const ic = /^\/icon-(192|512)\.png$/.exec(p);
     const own = ic ? appIcons.file(Number(ic[1]) as IconSize, iconLetter(appName())) : null;

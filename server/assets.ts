@@ -5,10 +5,16 @@ import { statSync } from "fs";
 import { join } from "path";
 import { iconLetter } from "./appicon.ts";
 
+// Punkt rechts unten im Favicon (Browser-Tab): orange, wenn ein Agent auf dich wartet, grün, wenn einer fertig und noch
+// nicht gesehen ist. Andere Werte ergeben keinen Punkt.
+const FAVICON_DOT: Record<string, string> = { blocked: "#f59e0b", done: "#22c55e" };
+
 // Der erste Buchstabe wird als Textknoten ausgegeben; nur Unicode-Buchstaben sind erlaubt.
-export function faviconSvg(name: string): string {
+export function faviconSvg(name: string, dot?: string | null): string {
   const letter = iconLetter(name);
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0d7a70"/><text x="16" y="23" text-anchor="middle" font-family="Arial,sans-serif" font-size="23" font-weight="700" fill="#fff">${letter}</text></svg>`;
+  const color = dot ? FAVICON_DOT[dot] : undefined;
+  const mark = color ? `<circle cx="24.5" cy="24.5" r="7" fill="${color}" stroke="#fff" stroke-width="2"/>` : "";
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0d7a70"/><text x="16" y="23" text-anchor="middle" font-family="Arial,sans-serif" font-size="23" font-weight="700" fill="#fff">${letter}</text>${mark}</svg>`;
 }
 
 const REF = /\b(src|href)="(\/[A-Za-z0-9._/-]+\.(?:js|css))"/g;

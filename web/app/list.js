@@ -291,6 +291,9 @@
   function renderList() {
     const c = { blocked: 0, working: 0, done: 0, idle: 0 };
     H.S.agents.forEach(a => c[shown(a)]++);
+    // Punkt im Browser-Tab: wartet einer (orange) geht vor fertig und ungelesen (grün); schlafende zählen nicht
+    const awake = H.S.agents.filter(a => !a.sleeping).map(shown);
+    H.setFavDot(awake.includes("blocked") ? "blocked" : awake.includes("done") ? "done" : "");
     const countsHTML = ["blocked", "working", "done", "idle"].map(s =>
       '<button type="button" class="count" data-filter="' + s + '" aria-pressed="' + (state.filter === s) + '"><span class="dot ' + s + '"></span><span class="n">' + c[s] + '</span>' + SHORT[s] + '</button>').join("");
     mixedKinds = new Set(H.S.agents.map(a => a.kind)).size > 1;
