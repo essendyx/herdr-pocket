@@ -167,6 +167,11 @@ claude_mcp_add() {
 }
 mcp_browser() { # on|off
   local mode=$1 f cur args new
+  # Steht browser in der Liste der MCP-Server der App (Einstellungen), trägt die App ihn ein und aus, nicht dieses Skript.
+  # Den ersten Eintrag hier übernimmt die App beim nächsten Abgleich in die Liste (server/mcpbrowser.ts).
+  if [ -s "$STATE/mcp-servers.json" ] && jq -e '.servers | any(.name == "browser")' "$STATE/mcp-servers.json" >/dev/null 2>&1; then
+    ok "MCP server browser is managed in the app"; return 0
+  fi
   if have claude; then
     if [ "$mode" = on ] && on AG_CLAUDE; then
       cur=$(claude mcp get browser 2>/dev/null || true)

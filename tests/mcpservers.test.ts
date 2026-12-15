@@ -42,12 +42,14 @@ test("validateServer akzeptiert entfernte und lokale Server", () => {
 
 test("validateServer lehnt ab", () => {
   const bad = [
-    S({ name: "Browser" }), S({ name: "browser" }), S({ name: "herdr" }), S({ name: "paperless" }),
+    S({ name: "Browser" }), S({ name: "herdr" }), S({ name: "paperless" }),
     S({ url: "ftp://x/mcp" }), S({ url: "http://localhost:7683/mcp" }), S({ url: "http://127.0.0.1:7683/x" }),
     S({ url: "http://[::1]:7683/" }), S({ url: "https://alfred-mcp.example.org/mcp" }),
     { name: "rea", type: "local", agents: {} },
   ];
   for (const b of bad) expect(() => validateServer(b, ctx)).toThrow(McpServerError);
+  // browser ist ein normaler Name (früher vergeben)
+  expect(validateServer(S({ name: "browser" }), ctx).name).toBe("browser");
   // Ändern unter gleichem Namen ist erlaubt
   expect(validateServer(S({ name: "paperless" }), { ...ctx, editing: "paperless" }).name).toBe("paperless");
 });

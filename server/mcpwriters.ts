@@ -123,8 +123,8 @@ async function write(run: Run, home: string, kind: Kind, name: string, e: Entry,
   return false;
 }
 
-// Aktueller Eintrag als {command, args, env}, um unnötiges Neuschreiben zu vermeiden
-async function current(run: Run, home: string, kind: Kind, name: string): Promise<Entry | null> {
+// Aktueller Eintrag als {command, args, env}, um unnötiges Neuschreiben zu vermeiden (auch für die Übernahme des Browsers)
+export async function current(run: Run, home: string, kind: Kind, name: string): Promise<Entry | null> {
   if (kind === "claude") return fromOld(claudeOld(home, name).old);
   if (kind === "codex") return fromOld((await codexOld(run, name))?.transport);
   const o = readJson(filePath(home, kind))?.obj?.[FILES[kind].key]?.[name];

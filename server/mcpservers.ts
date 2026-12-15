@@ -15,7 +15,8 @@ export type McpServer = {
 export class McpServerError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 
 export const NAME_RE = /^[a-z0-9][a-z0-9_-]{0,39}$/;
-export const RESERVED = ["browser", "herdr"];
+// herdr ist der eigene MCP-Server der App (pocket-setup.sh); browser ist ein ganz normaler Eintrag der Liste
+export const RESERVED = ["herdr"];
 const LIST = "mcp-servers.json";
 const SECRETS = "mcp-secrets";
 

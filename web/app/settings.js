@@ -127,7 +127,7 @@
       features:
         sblock("Ein- und ausschalten", sgroup("featGroup", featSetHTML())) +
         sblock("Fernsteuerung (MCP)", sgroup("mcpGroup", mcpSetHTML())) +
-        (H.S.browser ? sblock("Browser (MCP)", sgroup("browserSetGroup", browserSetHTML())) : "") +
+        (H.S.browser ? sblock("Browser", sgroup("browserSetGroup", browserSetHTML())) : "") +
         sblock("MCP-Server für die Agents", sgroup("mcpsGroup", mcpsSetHTML())),
       data:
         sblock("Anmeldung", sgroup("secGroup", secSetHTML()), ' id="secWrap"' + (integ.sec ? "" : " hidden")) +
@@ -1054,7 +1054,7 @@
   function browserSetHTML() {
     const b = integ.browser;
     if (!b) return '<div class="row"><div class="lbl">Lade …</div></div>';
-    const c = b.container, m = b.mcp;
+    const c = b.container;
     const since = c.since ? I18N.dt(new Date(c.since), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
     return '<div class="row"><div class="lbl">Chrome-Container<small>' + (c.state === "running" ? "läuft seit " + esc(since) : esc(c.state)) + '</small></div>' + (b.canRestart === false ? "" : '<button type="button" class="btn" data-brestart>Neu starten</button>') + '</div>' +
       '<div class="row"><div class="lbl">DevTools-Port<small>' + (b.cdp.ok ? esc(b.cdp.browser || "erreichbar") : "nicht erreichbar") + '</small></div></div>' +
@@ -1064,130 +1064,138 @@
         field("bTabsMin", "Nach Minuten (5 bis 1440)", String(b.tabs.minutes), ' inputmode="numeric"') +
         (b.tabs.keep ? '<div class="field"><label for="bTabsKeep">Immer offen lassen</label><textarea id="bTabsKeep" rows="3" autocapitalize="off" spellcheck="false" placeholder="z. B. herdr-app.example.com">' + esc(b.tabs.keep.join("\n")) + '</textarea></div>' +
           '<small class="muted">Eine Adresse pro Zeile. Ohne Pfad gilt sie für die ganze Domain samt Subdomains, mit Pfad für alle Adressen, die so beginnen.</small>' : "") +
-        '<div class="btnrow"><button type="button" class="btn primary" data-btabs-save>Speichern</button></div></div>' : "") +
-      // Je eingerichtetem Agent ein Eintrag; ältere Server liefern nur den von Claude Code
-      (b.mcps || [{ kind: "claude", mcp: m }]).map((x, i) => '<div class="row"><div class="lbl">MCP-Server in ' + esc(x.kind === "opencode" ? "opencode" : KIND_CHIP[x.kind] || x.kind) + '<small>' + (x.mcp ? (x.mcp.connected ? "verbunden" : esc(x.mcp.status || "nicht verbunden")) + (x.mcp.version ? " · @playwright/mcp " + esc(x.mcp.version) : "") : "nicht eingetragen") + '</small></div>' + (i === 0 ? '<button type="button" class="btn" data-brefresh>Prüfen</button>' : "") + '</div>').join("") +
-      // Version und Adresse ändern geht über "claude mcp", also nur mit Claude Code; sonst über install.sh
-      (!(b.mcps || [{ kind: "claude" }]).some(x => x.kind === "claude") ? '<div class="row"><small class="muted">Version und Adresse ändert install.sh, wenn du es erneut ausführst.</small></div>' : '<div class="row col">' +
-        field("bVer", "Version von @playwright/mcp", m && m.version) +
-        (b.latest ? '<div class="btnrow"><small class="muted">Neueste: ' + esc(b.latest) + '</small>' + (m && m.version === b.latest ? "" : '<button type="button" class="btn" data-blatest>Übernehmen</button>') + '</div>' : "") +
-        field("bCdp", "DevTools-Adresse", (m && m.cdp) || "http://127.0.0.1:9222", ' inputmode="url"') +
-        '<div class="btnrow"><button type="button" class="btn primary" data-bsave>MCP-Server neu eintragen</button></div>' +
-        '<small class="muted">Gilt für Claude Code. Neue Agents nutzen das sofort, laufende erst nach einem Neustart.</small>' +
-      '</div>');
+        '<div class="btnrow"><button type="button" class="btn primary" data-btabs-save>Speichern</button></div></div>' : "");
   }
-  // MCP-Server für die Agents (server/routes/mcpservers.ts): die App trägt sie bei allen eingeschalteten Agent-Arten ein,
-  // Tokens bleiben auf dem Server. mcpsForm: offenes Formular (neu oder Ändern), mcpsDel: Name, dessen Löschen scharf ist.
-  let mcpsForm = null, mcpsDel = "", mcpsRmKind = "";
-  const MCPS_STATE = { eingetragen: "eingetragen", fehlt: "fehlt noch", belegt: "Name belegt", fehler: "Fehler beim Eintragen" };
-  const mcpsKind = k => k === "opencode" ? "opencode" : (KIND_CHIP[k] || k);
+  // MCP-Server für die Agents (server/routes/mcpservers.ts): kompakte Liste, eine Zeile je Server. Haken je Agent-Art trägt ein
+  // oder entfernt den Eintrag der App, Tokens und Variablen bleiben auf dem Server. Der Editor öffnet direkt unter seiner Zeile.
+  // mcpsEd: offener Editor ({ name: null } für neu, type), mcpsDel: Name, dessen Löschen scharf ist, mcpsHealth: Testergebnisse
+  // nur im Speicher der Oberfläche ({ busy } oder { ok, tools, error }).
+  let mcpsEd = null, mcpsDel = "";
+  const mcpsHealth = {};
+  const MCPS_KIND = { claude: "Claude", codex: "Codex", opencode: "opencode", agy: "Antigravity" };
+  const mcpsKind = k => MCPS_KIND[k] || k;
+  const mcpsTarget = s => s.type === "remote" ? (s.url || "") : [s.command].concat(s.args || []).join(" ");
   function mcpsSetHTML() {
     const v = integ.mcps;
     if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
-    const head = '<div class="row"><small class="muted">Die App trägt diese Server bei den eingeschalteten Agents ein, Tokens bleiben in der App. Laufende Agents sehen Änderungen erst beim nächsten Start.</small></div>' +
-      (v.broken ? '<div class="row"><small class="muted">mcp-servers.json ist beschädigt, bitte prüfen</small></div>' : "") +
-      (H.S.browser ? '<div class="row"><div class="lbl">browser<small>Chrome der Agents, eingerichtet unter Browser (MCP)</small></div></div>' : "");
-    const rmk = v.servers.length ? '<div class="btnrow">' + v.kinds.map(k => '<button type="button" class="btn' + (mcpsRmKind === k ? " warn" : "") + '" data-mcps-rmkind="' + k + '">' +
-      (mcpsRmKind === k ? "Wirklich entfernen?" : "Einträge bei " + esc(mcpsKind(k)) + " entfernen") + '</button>').join("") + '</div>' : "";
-    const imp = v.importable && v.importable.length ? '<div class="row"><div class="lbl">In Claude Code gefunden<small>' + esc(v.importable.join(", ")) + '</small></div><button type="button" class="btn" data-mcps-import>Übernehmen</button></div>' : "";
-    const rows = v.servers.map(s => {
-      const h = s.health;
-      const hl = !h ? "" : h.ok ? (typeof h.tools === "number" ? " · erreichbar, " + h.tools + " Werkzeuge" : " · erreichbar") : " · nicht erreichbar: " + h.error;
-      const where = s.type === "remote" ? s.url : [s.command].concat(s.args || []).join(" ");
-      const kinds = v.kinds.map(k => {
-        const stt = (s.state || {})[k];
-        return '<div class="row"><div class="lbl">' + esc(mcpsKind(k)) + '<small>' + esc(MCPS_STATE[stt] || stt || "") + '</small></div>' +
-          (stt === "belegt" ? '<button type="button" class="btn" data-mcps-take="' + esc(s.name) + '" data-kind="' + k + '">Übernehmen</button>' : "") +
-          '<button type="button" class="switch" role="switch" data-mcps-agent="' + esc(s.name) + '" data-kind="' + k + '" aria-checked="' + !!(s.agents || {})[k] + '" aria-label="' + esc(mcpsKind(k)) + '"></button></div>';
-      }).join("");
-      return '<div class="row col"><div class="lbl">' + esc(s.name) + '<small>' + esc(where + hl) + '</small></div>' + kinds +
-        '<div class="btnrow"><button type="button" class="btn" data-mcps-check="' + esc(s.name) + '">Prüfen</button><button type="button" class="btn" data-mcps-edit="' + esc(s.name) + '">Ändern</button>' +
-        '<button type="button" class="btn' + (mcpsDel === s.name ? " warn" : "") + '" data-mcps-del="' + esc(s.name) + '">' + (mcpsDel === s.name ? "Wirklich löschen?" : "Löschen") + '</button></div></div>';
+    const head = '<div class="row"><small class="muted">Haken setzen trägt den Server beim Agent ein, Haken weg entfernt ihn dort wieder. Laufende Agents sehen Änderungen erst beim nächsten Start.</small></div>' +
+      (v.broken ? '<div class="row"><small class="muted">mcp-servers.json ist beschädigt, bitte prüfen</small></div>' : "");
+    const imp = v.importable && v.importable.length ? '<div class="mcpl-imp"><small><span>In Claude Code gefunden:</span> <span data-noi18n>' + esc(v.importable.join(", ")) + '</span></small>' +
+      '<button type="button" class="btn small" data-mcps-import>Übernehmen</button></div>' : "";
+    const rows = v.servers.map(s => mcpsRowHTML(s, v.kinds) + (mcpsEd && mcpsEd.name === s.name ? mcpsFormHTML() : "")).join("");
+    const empty = v.servers.length ? "" : '<div class="mcpl-empty"><small class="muted">Noch keine MCP-Server</small></div>';
+    const add = mcpsEd && mcpsEd.name === null ? mcpsFormHTML() : '<div class="mcpl-add"><button type="button" class="btn small" data-mcps-new>+ MCP-Server hinzufügen</button></div>';
+    return head + imp + '<div class="mcpl-list">' + rows + empty + '</div>' + add;
+  }
+  function mcpsRowHTML(s, kinds) {
+    const h = mcpsHealth[s.name], tgt = mcpsTarget(s), n = esc(s.name);
+    const dot = !h || h.busy ? '<span class="mcpl-dot' + (h && h.busy ? " busy" : "") + '" title="' + (h && h.busy ? "Teste …" : "Noch nicht getestet") + '"></span>'
+      : h.ok ? '<span class="mcpl-dot ok" title="Test ok"></span>' : '<span class="mcpl-dot bad" title="' + esc(h.error || "Test fehlgeschlagen") + '"></span>';
+    const res = h && h.ok && !h.busy ? '<small class="mcpl-res">' + esc(typeof h.tools === "number" ? T("ok, {n} Werkzeuge", { n: h.tools }) : "ok") + '</small>' : "";
+    const probs = [];
+    const chips = kinds.map(k => {
+      const on = !!(s.agents || {})[k], st = (s.state || {})[k];
+      const bad = on && (st === "belegt" || st === "fehler");
+      const why = st === "belegt" ? T("Bei {kind} gibt es schon einen eigenen Eintrag mit diesem Namen, die App lässt ihn unverändert", { kind: mcpsKind(k) }) : T("Eintragen bei {kind} ging nicht", { kind: mcpsKind(k) });
+      if (bad) probs.push(st === "belegt"
+        ? '<span>' + esc(T("{kind}: eigener Eintrag gleichen Namens", { kind: mcpsKind(k) })) + '</span> <button type="button" class="linkbtn" data-mcps-take="' + n + '" data-kind="' + k + '">Übernehmen</button>'
+        : '<span>' + esc(T("{kind}: Eintragen ging nicht", { kind: mcpsKind(k) })) + '</span>');
+      return '<button type="button" class="mcpl-chip' + (bad ? " warn" : "") + '" role="checkbox" aria-checked="' + on + '" data-mcps-agent="' + n + '" data-kind="' + k + '"' +
+        (bad ? ' title="' + esc(why) + '"' : "") + '>' + esc(mcpsKind(k)) + '</button>';
     }).join("");
-    return head + imp + rows + rmk + (mcpsForm ? mcpsFormHTML() : '<div class="row"><button type="button" class="btn" data-mcps-new>Neuer MCP-Server</button></div>');
+    const open = mcpsEd && mcpsEd.name === s.name;
+    return '<div class="mcpl' + (open ? " open" : "") + '" data-mcpl="' + n + '"><div class="mcpl-line">' +
+      '<b class="mcpl-name" data-noi18n>' + n + '</b><span class="mcpl-tgt" data-noi18n title="' + esc(tgt) + '">' + esc(tgt) + '</span>' + dot + res +
+      '<span class="mcpl-acts"><span class="mcpl-chips">' + chips + '</span>' +
+      '<span class="mcpl-btns"><button type="button" class="btn small" data-mcps-test="' + n + '"' + (h && h.busy ? " disabled" : "") + '>Testen</button>' +
+      '<button type="button" class="btn small" data-mcps-edit="' + n + '" aria-expanded="' + open + '">Bearbeiten</button></span></span></div>' +
+      (h && !h.busy && !h.ok ? '<small class="mcpl-err">' + esc(h.error || "Test fehlgeschlagen") + '</small>' : "") +
+      (probs.length ? '<small class="mcpl-prob">' + probs.join(" · ") + '</small>' : "") + '</div>';
   }
   function mcpsFormHTML() {
-    const f = mcpsForm, s = f.server || {};
+    const f = mcpsEd, s = (f.name && mcpsFind(f.name)) || {};
     const typ = (k, l) => '<button type="button" data-mcps-type="' + k + '" aria-pressed="' + (f.type === k) + '">' + l + '</button>';
-    return '<div class="row col"><div class="lbl">' + (f.editing ? "MCP-Server " + esc(f.editing) + " ändern" : "Neuer MCP-Server") + '</div>' +
-      (f.editing ? "" : field("mcpsName", "Name", s.name, ' placeholder="z. B. obsidian"')) +
-      '<div class="chips">' + typ("remote", "Entfernt (HTTP)") + typ("local", "Lokal (Befehl)") + '</div>' +
+    const keys = Object.keys(s.env || {}).concat(s.secretEnv || []);
+    return '<div class="mcpl-ed">' +
+      field("mcpsName", "Name", s.name, f.name ? " readonly" : ' placeholder="z. B. obsidian"') +
+      '<div class="seg" role="group" aria-label="Art">' + typ("remote", "URL") + typ("local", "Befehl") + '</div>' +
       (f.type === "remote"
-        ? field("mcpsUrl", "Adresse", s.url, ' inputmode="url" placeholder="https://mcp.example.com/mcp"') +
-          field("mcpsToken", "Token (Bearer)", "", ' type="password" placeholder="' + (s.hasSecret ? "leer lassen: bleibt wie es ist" : "optional") + '"') +
-          (f.editing && s.hasSecret ? '<div class="btnrow"><button type="button" class="btn" data-mcps-tokdel>Token löschen</button></div>' : "")
-        : field("mcpsCmd", "Befehl", s.command, ' placeholder="z. B. npx"') +
-          area("mcpsArgs", "Argumente, eines je Zeile", (s.args || []).join("\n"), "") +
-          area("mcpsEnv", "Variablen, KEY=wert je Zeile", "", f.editing && s.env && Object.keys(s.env).length ? "leer lassen: bleiben (" + Object.keys(s.env).join(", ") + ")" : "optional") +
-          area("mcpsSecret", "Geheime Variablen, KEY=wert je Zeile", "", f.editing && s.secretEnv && s.secretEnv.length ? "leer lassen: bleiben (" + s.secretEnv.join(", ") + ")" : "optional, z. B. API_KEY=…")) +
-      '<div class="btnrow"><button type="button" class="btn primary" data-mcps-save>Speichern</button><button type="button" class="btn" data-mcps-cancel>Abbrechen</button></div></div>';
+        ? field("mcpsUrl", "Adresse", s.type === "remote" ? s.url : "", ' inputmode="url" placeholder="https://mcp.example.com/mcp"') +
+          field("mcpsToken", "Token", "", ' type="password" placeholder="' + (s.hasSecret && s.type === "remote" ? "leer lassen: bleibt" : "optional") + '"') +
+          (f.name && s.hasSecret && s.type === "remote" ? '<button type="button" class="linkbtn" data-mcps-tokdel>Token entfernen</button>' : "")
+        : field("mcpsCmd", "Befehl", s.type === "local" ? s.command : "", ' placeholder="z. B. npx"') +
+          area("mcpsArgs", "Argumente, eines je Zeile", s.type === "local" ? (s.args || []).join("\n") : "", "") +
+          area("mcpsSecret", "Variablen, KEY=wert je Zeile", "", f.name && s.type === "local" && keys.length ? "leer lassen: bleiben (" + keys.join(", ") + ")" : "optional, geheim, z. B. API_KEY=…")) +
+      '<div class="mcpl-edbtns"><button type="button" class="btn primary small" data-mcps-save>Speichern</button><button type="button" class="btn small" data-mcps-cancel>Abbrechen</button>' +
+      (f.name ? '<button type="button" class="btn small mcpl-del' + (mcpsDel === f.name ? " warn" : "") + '" data-mcps-del="' + esc(f.name) + '">' + (mcpsDel === f.name ? "Wirklich löschen?" : "Löschen") + '</button>' : "") +
+      '</div></div>';
   }
   const area = (id, label, value, ph) => '<div class="field"><label for="' + id + '">' + label + '</label><textarea id="' + id + '" rows="3" autocapitalize="off" spellcheck="false" placeholder="' + esc(ph) + '">' + esc(value || "") + '</textarea></div>';
   const kv = id => { const o = {}; ($("#" + id) ? $("#" + id).value : "").split("\n").forEach(l => { const i = l.indexOf("="); if (i > 0) o[l.slice(0, i).trim()] = l.slice(i + 1).trim(); }); return o; };
-  function mcpsReload(msg) {
-    return API.get("/api/mcp-servers").then(v => { integ.mcps = v; paintInteg("mcpsGroup"); if (msg) toast(msg); }, e => toast(e.message));
+  // fresh: Editor zeigt wieder den Stand vom Server (nach Speichern oder Öffnen); sonst bleiben Eingaben im offenen Editor stehen
+  function mcpsReload(msg, fresh) {
+    return API.get("/api/mcp-servers").then(v => { integ.mcps = v; paintInteg(fresh ? "mcpsGroup" : undefined); if (msg) toast(msg); }, e => toast(e.message));
   }
   const mcpsFind = n => integ.mcps && integ.mcps.servers.find(s => s.name === n);
   function mcpsBody(s, agents) {
     const b = { name: s.name, type: s.type, agents: agents || s.agents || {} };
-    // Variablen schickt nur das Formular; der Server behält sie sonst (die Oberfläche sieht nur maskierte Werte)
+    // Variablen schickt nur der Editor; der Server behält sie sonst (die Oberfläche sieht nur maskierte Werte)
     if (s.type === "remote") b.url = s.url; else { b.command = s.command; b.args = s.args || []; }
     return b;
   }
   function mcpsClick(t) {
     const d = t.dataset;
-    if (t.hasAttribute("data-mcps-new")) { mcpsForm = { editing: null, type: "remote", server: null }; paintInteg("mcpsGroup"); return true; }
-    if (t.hasAttribute("data-mcps-cancel")) { mcpsForm = null; paintInteg("mcpsGroup"); return true; }
-    if (d.mcpsType) { if (mcpsForm) { mcpsForm.type = d.mcpsType; paintInteg("mcpsGroup"); } return true; }
-    if (d.mcpsEdit) { const s = mcpsFind(d.mcpsEdit); if (s) { mcpsForm = { editing: s.name, type: s.type, server: s }; paintInteg("mcpsGroup"); } return true; }
+    if (t.hasAttribute("data-mcps-new")) { mcpsEd = { name: null, type: "remote" }; mcpsDel = ""; paintInteg("mcpsGroup"); return true; }
+    if (t.hasAttribute("data-mcps-cancel")) { mcpsEd = null; mcpsDel = ""; paintInteg("mcpsGroup"); return true; }
+    if (d.mcpsType) { if (mcpsEd && mcpsEd.type !== d.mcpsType) { mcpsEd.type = d.mcpsType; paintInteg(); } return true; }
+    if (d.mcpsEdit) {
+      const s = mcpsFind(d.mcpsEdit); if (!s) return true;
+      mcpsEd = mcpsEd && mcpsEd.name === s.name ? null : { name: s.name, type: s.type }; mcpsDel = "";
+      paintInteg("mcpsGroup"); return true;
+    }
     if (t.hasAttribute("data-mcps-save")) {
-      const f = mcpsForm; if (!f) return true;
-      const name = f.editing || val("mcpsName").trim();
-      const b = { name, type: f.type, agents: f.server ? f.server.agents : Object.fromEntries(integ.mcps.kinds.map(k => [k, true])) };
-      if (f.type === "remote") { b.url = val("mcpsUrl").trim(); const tok = val("mcpsToken"); if (tok.trim()) b.token = tok.trim(); }
+      const f = mcpsEd; if (!f) return true;
+      const name = f.name || val("mcpsName");
+      const old = f.name ? mcpsFind(f.name) : null;
+      const b = { name, type: f.type, agents: old ? old.agents : Object.fromEntries(integ.mcps.kinds.map(k => [k, true])) };
+      if (f.type === "remote") { b.url = val("mcpsUrl"); const tok = val("mcpsToken"); if (tok) b.token = tok; }
       else {
-        b.command = val("mcpsCmd").trim();
-        b.args = $("#mcpsArgs").value.split("\n").map(x => x.trim()).filter(Boolean);
-        const env = kv("mcpsEnv"), sec = kv("mcpsSecret");
-        if (Object.keys(env).length) b.env = env;
-        if (Object.keys(sec).length) { b.secretEnv = Object.keys(sec); b.secretEnvValues = sec; }
+        b.command = val("mcpsCmd");
+        b.args = ($("#mcpsArgs") ? $("#mcpsArgs").value : "").split("\n").map(x => x.trim()).filter(Boolean);
+        // Alle Variablen gelten als geheim; neue Werte ersetzen die bisherigen
+        const sec = kv("mcpsSecret");
+        if (Object.keys(sec).length) { b.env = {}; b.secretEnv = Object.keys(sec); b.secretEnvValues = sec; }
       }
-      (f.editing ? API.put("/api/mcp-servers/" + encodeURIComponent(name), b) : API.post("/api/mcp-servers", b))
-        .then(() => { mcpsForm = null; return mcpsReload("Gespeichert"); }, e => toast(e.message));
+      (f.name ? API.put("/api/mcp-servers/" + encodeURIComponent(name), b) : API.post("/api/mcp-servers", b))
+        .then(() => { mcpsEd = null; delete mcpsHealth[name]; return mcpsReload("Gespeichert", true); }, e => toast(e.message));
       return true;
     }
     if (d.mcpsAgent) {
       const s = mcpsFind(d.mcpsAgent); if (!s) return true;
-      const agents = Object.assign({}, s.agents, { [d.kind]: !(s.agents || {})[d.kind] });
-      toast("Trage ein …");
-      API.put("/api/mcp-servers/" + encodeURIComponent(s.name), mcpsBody(s, agents)).then(() => mcpsReload("Gespeichert"), e => toast(e.message));
+      const on = !(s.agents || {})[d.kind];
+      const agents = Object.assign({}, s.agents, { [d.kind]: on });
+      t.setAttribute("aria-checked", String(on)); t.disabled = true;
+      API.put("/api/mcp-servers/" + encodeURIComponent(s.name), mcpsBody(s, agents)).then(() => mcpsReload(on ? "Eingetragen" : "Entfernt"), e => { toast(e.message); mcpsReload(); });
       return true;
     }
     if (t.hasAttribute("data-mcps-tokdel")) {
-      const s = mcpsForm && mcpsFind(mcpsForm.editing); if (!s) return true;
-      API.put("/api/mcp-servers/" + encodeURIComponent(s.name), Object.assign(mcpsBody(s), { token: null })).then(() => { mcpsForm = null; return mcpsReload("Token gelöscht"); }, e => toast(e.message));
-      return true;
-    }
-    if (d.mcpsRmkind) {
-      if (mcpsRmKind !== d.mcpsRmkind) { mcpsRmKind = d.mcpsRmkind; paintInteg("mcpsGroup"); setTimeout(() => { if (mcpsRmKind === d.mcpsRmkind) { mcpsRmKind = ""; paintInteg("mcpsGroup"); } }, 4000); return true; }
-      mcpsRmKind = "";
-      API.post("/api/mcp-servers/remove-kind", { kind: d.mcpsRmkind }).then(() => mcpsReload("Entfernt"), e => toast(e.message));
+      const s = mcpsEd && mcpsFind(mcpsEd.name); if (!s) return true;
+      API.put("/api/mcp-servers/" + encodeURIComponent(s.name), Object.assign(mcpsBody(s), { token: null })).then(() => mcpsReload("Token entfernt"), e => toast(e.message));
       return true;
     }
     if (d.mcpsTake) { API.post("/api/mcp-servers/" + encodeURIComponent(d.mcpsTake) + "/takeover", { kind: d.kind }).then(() => mcpsReload("Übernommen"), e => toast(e.message)); return true; }
-    if (d.mcpsCheck) {
-      toast("Prüfe …");
-      API.post("/api/mcp-servers/" + encodeURIComponent(d.mcpsCheck) + "/check").then(r => {
-        const s = mcpsFind(d.mcpsCheck); if (s) s.health = r.health;
-        paintInteg("mcpsGroup"); toast(r.health.ok ? "Erreichbar" : "Nicht erreichbar");
-      }, e => toast(e.message));
+    if (d.mcpsTest) {
+      const n = d.mcpsTest;
+      mcpsHealth[n] = { busy: true }; paintInteg();
+      API.post("/api/mcp-servers/" + encodeURIComponent(n) + "/check").then(r => { mcpsHealth[n] = r.health; paintInteg(); },
+        e => { mcpsHealth[n] = { ok: false, error: e.message }; paintInteg(); });
       return true;
     }
     if (d.mcpsDel) {
       // Zweimal tippen statt Bestätigungsdialog
-      if (mcpsDel !== d.mcpsDel) { mcpsDel = d.mcpsDel; paintInteg("mcpsGroup"); setTimeout(() => { if (mcpsDel === d.mcpsDel) { mcpsDel = ""; paintInteg("mcpsGroup"); } }, 4000); return true; }
+      if (mcpsDel !== d.mcpsDel) { mcpsDel = d.mcpsDel; paintInteg(); setTimeout(() => { if (mcpsDel === d.mcpsDel) { mcpsDel = ""; paintInteg(); } }, 4000); return true; }
       mcpsDel = "";
-      API.del("/api/mcp-servers/" + encodeURIComponent(d.mcpsDel)).then(() => mcpsReload("Gelöscht"), e => toast(e.message));
+      API.del("/api/mcp-servers/" + encodeURIComponent(d.mcpsDel)).then(() => { mcpsEd = null; delete mcpsHealth[d.mcpsDel]; return mcpsReload("Gelöscht", true); }, e => toast(e.message));
       return true;
     }
     if (t.hasAttribute("data-mcps-import")) {
@@ -1533,21 +1541,12 @@
       saveVoiceSet().then(() => API.post("/api/settings/voice/test")).then(r => toast("Klappt (" + r.ms + " ms)"), e => toast(e.message));
       return true;
     }
-    if (t.hasAttribute("data-blatest")) { $("#bVer").value = integ.browser.latest; return true; }
     if (t.dataset.btabsOn !== undefined || t.hasAttribute("data-btabs-save")) {
       const on = t.dataset.btabsOn !== undefined ? t.dataset.btabsOn === "1" : integ.browser.tabs.on;
       const body = { on, minutes: Number(val("bTabsMin")) };
       if ($("#bTabsKeep")) body.keep = $("#bTabsKeep").value.split("\n").map(x => x.trim()).filter(Boolean);
       API.put("/api/settings/browser/tabs", body).then(r => {
         integ.browser = Object.assign({}, integ.browser, { tabs: r.tabs }); paintInteg("browserSetGroup"); toast("Gespeichert");
-      }, e => toast(e.message));
-      return true;
-    }
-    if (t.hasAttribute("data-brefresh")) { toast("Prüfe …"); API.get("/api/settings/browser").then(b => { integ.browser = b; paintInteg(); toast("Aktualisiert"); }, e => toast(e.message)); return true; }
-    if (t.hasAttribute("data-bsave")) {
-      toast("Trage den MCP-Server ein …");
-      API.put("/api/settings/browser/mcp", { version: val("bVer"), cdp: val("bCdp") }).then(r => {
-        integ.browser = Object.assign({}, integ.browser, { mcp: r.mcp }); paintInteg("browserSetGroup"); toast("MCP-Server eingetragen");
       }, e => toast(e.message));
       return true;
     }

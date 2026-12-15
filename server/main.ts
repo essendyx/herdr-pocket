@@ -69,7 +69,7 @@ import { loadSmtp, saveSmtp, smtpPass, sendMail, MailError } from "./mail.ts";
 import { loadAi, saveAi, aiKey, pickProvider, PROVIDERS, type Provider, canRunJobs, JOB_ENGINES, complete as aiComplete, talkStarter, runCodexJob, runOpencodeJob, runAgyJob, AiError, type Ctx as AiCtx, type Ask } from "./ai.ts";
 import { transcribe, MAX_AUDIO, TranscribeError } from "./transcribe.ts";
 import { voiceProvider, voiceView, saveVoice, VoiceError } from "./voice.ts";
-import { browserStatus, setMcp, restartBrowser, toolPath, BrowserCtlError, type Run } from "./browserctl.ts";
+import { browserStatus, restartBrowser, toolPath, BrowserCtlError, type Run } from "./browserctl.ts";
 import { agentKey, setListed, isListed, followSessions, type PaneSessions } from "./agentlist.ts";
 import { markSeen, isSeen } from "./seen.ts";
 import { pickSleepers, addSleeper, dropAwake, RESUME_KINDS, SLEEP_HOURS, DEFAULT_SLEEP_HOURS, type Sleeper } from "./sleep.ts";
@@ -465,6 +465,8 @@ const power = DOCKER ? new BrowserPower({
     // Einrichtung wie beim Start von herdr: trägt den MCP-Server browser bei Claude, Codex, Antigravity und opencode ein bzw. aus
     const r = await run(["pocket-setup"], 5 * 60_000);
     if (r.code !== 0) console.log("pocket-setup: " + r.out.slice(-500));
+    // Beim ersten Einschalten trägt pocket-setup den MCP-Server browser ein; die Liste der MCP-Server übernimmt ihn
+    void mcpServersApi.syncAll().catch(e => console.error("MCP-Server abgleichen:", e));
     scheduleState();
   },
 }) : null;
@@ -480,7 +482,6 @@ const run: Run = async (cmd, timeoutMs = 30_000) => {
   const r = await runCmd(cmd, { env: TOOL_ENV, timeoutMs });
   return { code: r.code, out: r.out + r.err };
 };
-const MCP_OUT = join(homedir(), ".cache/playwright-mcp");
 // Wie run, aber stdout und stderr getrennt, mit Arbeitsordner und zusätzlichen Umgebungsvariablen (git, gh, claude -p)
 const exec: Exec = async (cmd, o = {}) => {
   const r = await runCmd(cmd, { cwd: o.cwd, env: { ...TOOL_ENV, ...(o.env || {}) }, timeoutMs: o.timeoutMs ?? 30_000 });
@@ -1475,7 +1476,7 @@ const setupApi = setupRoutes({ stateDir: STATE_DIR, setupView, browserView, powe
 // Die Einträge zeigen auf einen festen Starter der Brücke, den die App beim Start auf die laufende Installation setzt.
 let MCP_LAUNCHER = "";
 const mcpLauncher = () => MCP_LAUNCHER || (MCP_LAUNCHER = ensureLauncher({ home: homedir(), appRoot: APP_ROOT, bun: process.execPath, docker: !!DOCKER }));
-const mcpServersApi = mcpServerRoutes({ stateDir: STATE_DIR, home: homedir(), run, launcher: mcpLauncher, kinds: () => FEATURES.kinds as McpKind[], selfUrls: () => [ORIGIN, mcpSetup().url].filter(Boolean), appPort: PORT,
+const mcpServersApi = mcpServerRoutes({ stateDir: STATE_DIR, home: homedir(), run, launcher: mcpLauncher, toolEnv: () => TOOL_ENV as Record<string, string>, kinds: () => FEATURES.kinds as McpKind[], selfUrls: () => [ORIGIN, mcpSetup().url].filter(Boolean), appPort: PORT,
   localHosts: () => [hostname(), ...Object.values(networkInterfaces()).flat().map(a => a ? a.address : "").filter(Boolean)] });
 setTimeout(() => { try { mcpLauncher(); } catch (e) { console.error("MCP-Brücke, Starter:", e); } void mcpServersApi.syncAll().catch(e => console.error("MCP-Server abgleichen:", e)); }, 10_000);
 async function route(req: Request, url: URL): Promise<Response> {
@@ -2423,15 +2424,11 @@ async function route(req: Request, url: URL): Promise<Response> {
     try { await transcribe(new Blob([w], { type: "audio/wav" }), prov); return json({ ok: true, ms: Date.now() - t0 }); }
     catch (e) { if (e instanceof TranscribeError) return fail(e.status, e.message); throw e; }
   }
-  // Einstellungen: Browser-Integration (Chrome-Container, DevTools, MCP-Server in Claude Code)
-  if (req.method === "GET" && p === "/api/settings/browser") return json({ ...(await browserStatus(run, fetch, FEATURES.kinds || ["claude"], homedir(), { docker: !!DOCKER })), canRestart: !DOCKER || ctlAvailable(STATE_DIR), tabs: tabsConfig() });
+  // Einstellungen: Browser-Integration (Chrome-Container, DevTools); den MCP-Server browser verwaltet die Liste der MCP-Server
+  if (req.method === "GET" && p === "/api/settings/browser") return json({ ...(await browserStatus(run, fetch, { docker: !!DOCKER, cdpUrl: CDP_BASE })), canRestart: !DOCKER || ctlAvailable(STATE_DIR), tabs: tabsConfig() });
   if (req.method === "PUT" && p === "/api/settings/browser/tabs") {
     try { const tabs = parseTabsConfig(await body(), tabsConfig()); writeJson("browsertabs.json", tabs); return json({ tabs }); }
     catch (e) { if (e instanceof TabsConfigError) return fail(400, e.message); throw e; }
-  }
-  if (req.method === "PUT" && p === "/api/settings/browser/mcp") {
-    try { const mcp = await setMcp(run, await body(), MCP_OUT); return json({ mcp }); }
-    catch (e) { if (e instanceof BrowserCtlError) return fail(400, e.message); throw e; }
   }
   if (req.method === "POST" && p === "/api/settings/browser/restart") {
     try { await restartBrowser(run, DOCKER ? cmd => ctlRequest(STATE_DIR, cmd, undefined, 90_000) : undefined); return json({ ok: true }); }

@@ -16,7 +16,6 @@ import { handoffCommand } from "../server/handoff.ts";
 import { listCommands } from "../server/commands.ts";
 import { RESUME_KINDS } from "../server/sleep.ts";
 import { loadFeatures, RULE_FILES, setAnswers, answersState } from "../server/features.ts";
-import { parseAgyMcp } from "../server/browserctl.ts";
 import { nextTip, catalog } from "../server/agenttips.ts";
 import { readAgentLog, agentLogMtime, agentSessionExists } from "../server/agentlogs.ts";
 
@@ -308,12 +307,4 @@ test("Bausteine: Antigravity erkennen; Regeldatei ~/.gemini/GEMINI.md, Antwortkn
   expect(answersState(H, ["agy"]).state).toBe("an");
   setAnswers(H, ["agy"], false, rule);
   expect(existsSync(f) ? readFileSync(f, "utf8") : "").not.toContain("antworten:start");
-});
-
-test("Browser-MCP in Antigravity: aus ~/.gemini/config/mcp_config.json", () => {
-  const j = { mcpServers: { browser: { command: "npx", args: ["-y", "@playwright/mcp@0.0.84", "--cdp-endpoint", "http://127.0.0.1:9222"], disabled: false } } };
-  expect(parseAgyMcp(JSON.stringify(j))).toMatchObject({ status: "eingetragen", version: "0.0.84", cdp: "http://127.0.0.1:9222" });
-  j.mcpServers.browser.disabled = true;
-  expect(parseAgyMcp(JSON.stringify(j))!.status).toBe("aus");
-  expect(parseAgyMcp('{"mcpServers":{}}')).toBeNull();
 });
