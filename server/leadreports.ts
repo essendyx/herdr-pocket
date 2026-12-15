@@ -42,7 +42,8 @@ export function freshReports(s: LeadStore, lead: string, rs: Report[]): { report
     const m = s.missions.find(x => x.id === r.mission);
     const t = m?.tasks.find(x => x.id === r.task.id);
     if (!m || m.state !== "open" || !t) continue;
-    if (t.delivered === r.to) continue;
+    // Nur der aktuelle Bericht der Teilaufgabe zählt (Kennung at), und nur, solange er nicht zugestellt ist
+    if (t.reportedAt !== r.at || t.delivered === r.at) continue;
     if (r.to === "ended" ? t.state === "ended" : t.reported === r.to) reports.push({ ...r, task: t });
   }
   const m = openMission(s, lead);

@@ -3393,7 +3393,7 @@ const mcpDeps: McpDeps = {
     // Erst zurück, wenn der Agent in der Liste steht
     for (let i = 0; i < 20 && !poller.snapshot.agents.some(a => a.id === r.pane); i++) { await poller.tick(); if (!poller.snapshot.agents.some(a => a.id === r.pane)) await Bun.sleep(500); }
     scheduleState();
-    return { id: r.pane, model: r.model, modelId: await startedModelId(r.pane, o.kind), effort: r.effort, mode, worktree: r.worktree, warnings: r.warnings };
+    return { id: r.pane, dir: r.dir, model: r.model, modelId: await startedModelId(r.pane, o.kind), effort: r.effort, mode, worktree: r.worktree, warnings: r.warnings };
   },
   async createProject(o) {
     mcpWrite();
@@ -3419,7 +3419,7 @@ async function startedModelId(pane: string, kind: string): Promise<string | null
 }
 // Neuer Agent wie im Dialog "Neuer Agent" (auch für die Fernsteuerung per MCP): Projekt, optional neues Projekt oder
 // eigener Worktree, Modell und Effort gegen den Katalog des Agents. waitReady: erst zurück, wenn der Agent bereit ist.
-async function startNewAgent(b: any, waitReady = false): Promise<{ pane: string; worktree?: string; model?: string; effort?: string; warnings?: string[]; autonomous?: boolean }> {
+async function startNewAgent(b: any, waitReady = false): Promise<{ pane: string; dir: string; worktree?: string; model?: string; effort?: string; warnings?: string[]; autonomous?: boolean }> {
   if (!b.shell && !(FEATURES.kinds || []).includes(b.agent ? String(b.agent) : "claude")) throw new ActionError(400, "Dieser Agent ist nicht eingerichtet");
   let name = String(b.project || "");
   if (b.newProject) {
@@ -3478,7 +3478,7 @@ async function startNewAgent(b: any, waitReady = false): Promise<{ pane: string;
     try { saveLead(setLead(setLead(leadStore, { id: pane, project: name, cwd }, false, Date.now()), { id: pane, project: name, cwd }, true, Date.now())); }
     catch (e: any) { warnings.push("Leitung: " + String(e?.message || e)); console.error("Leitagent eintragen:", e?.message || e); }
   }
-  return { pane, worktree, model, effort, warnings: warnings.length ? warnings : undefined, autonomous: auto || undefined };
+  return { pane, dir: cwd, worktree, model, effort, warnings: warnings.length ? warnings : undefined, autonomous: auto || undefined };
 }
 // Projekte zum Anlegen eines Agents (Dialog "Neuer Agent" und Fernsteuerung per MCP). projects: Hauptprojekte ohne die
 // archivierten, archived: die archivierten, worktrees: Ordner, die zu einem Hauptprojekt gehören (Git-Worktree,
@@ -3754,7 +3754,8 @@ const leadApi: LeadApi = {
       if (a) await endAgentAs(a, { archive: true, force: true }).catch(e => console.error("Leitagent, Stopp:", e?.message || e));
       throw new LeadError(409, "The mission was stopped by the user while " + t.id + " was starting; the sub-agent was ended.");
     }
-    saveLead(noteStarted(leadStore, mission.id, t.id, r.id, homeOf(agentOf(r.id)) || "", Date.now()));
+    // Ordner aus dem Start selbst (Projekt oder Worktree); fehlt er, trägt rehome ihn aus dem Stand nach, sonst endet die Teilaufgabe nach 60 s
+    saveLead(noteStarted(leadStore, mission.id, t.id, r.id, r.dir || homeOf(agentOf(r.id)) || "", Date.now()));
     if (t.autonomous) { try { mcpDeps.autonomous(r.id); } catch { saveAuto(setAuto(autoAgents, { id: r.id, project: t.project }, true, Date.now())); } }
     leadLog(c.id, mission.project, "Teilaufgabe " + t.id + " gestartet: " + pubKind(t.kind) + " in " + t.project);
     return { agent: r.id, task: t.id, project: t.project, ...(r.worktree ? { worktree: r.worktree } : {}), ...(r.warnings?.length ? { warnings: r.warnings } : {}) };

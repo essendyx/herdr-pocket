@@ -175,3 +175,48 @@ test("ReportBuffer: sammelt je Leitagent 30 s, je Teilaufgabe der letzte Bericht
   expect(timers[2].cleared).toBe(true);
   expect(buf.pending("p1")).toBe(0);
 });
+
+test("Bericht mit eigener Kennung: fertig zugestellt, wartet, wieder fertig gibt einen neuen offenen Bericht", () => {
+  let s = running();
+  const d1 = noteStatus(s, "p2", "done", 5000); s = markDelivered(d1.store, [d1.report!]);
+  s = noteStatus(s, "p2", "blocked", 6000).store;
+  const d2 = noteStatus(s, "p2", "done", 7000); s = d2.store;
+  expect(d2.report).toBeDefined();
+  expect(d2.report!.at).not.toBe(d1.report!.at);
+  expect(undelivered(s).map(r => r.task.id + ":" + r.to)).toEqual(["t1:done"]);
+  expect(freshReports(s, "p1", [d2.report!]).reports.length).toBe(1);
+});
+
+test("Älteren Bericht als zugestellt markieren lässt den neueren mit gleichem Status offen; zugestellt nie zweimal, auch nach JSON", () => {
+  let s = running();
+  const r1 = noteStatus(s, "p2", "done", 5000); s = r1.store;
+  s = noteStatus(s, "p2", "working", 5500).store;
+  const r2 = noteStatus(s, "p2", "done", 5500); s = r2.store;
+  expect(r2.report!.at).toBeGreaterThan(r1.report!.at);
+  s = markDelivered(s, [r1.report!]);
+  expect(undelivered(s).map(r => r.at)).toEqual([r2.report!.at]);
+  expect(freshReports(s, "p1", [r2.report!]).reports.length).toBe(1);
+  expect(freshReports(s, "p1", [r1.report!]).reports.length).toBe(0);
+  s = markDelivered(s, [r2.report!]);
+  const back = cleanStore(JSON.parse(JSON.stringify(s)));
+  expect(undelivered(back)).toEqual([]);
+  expect(freshReports(back, "p1", [r2.report!]).reports).toEqual([]);
+});
+
+test("Teilagent: rehome übernimmt denselben Ordner in anderer Schreibweise; ohne Ordner nach der Schonfrist beendet, einmal berichtet", () => {
+  const same = (a: string, b: string) => a.replace("/real", "/p") === b.replace("/real", "/p");
+  const p = propose(setLead(EMPTY_STORE, lead, true, 1000), "p1", "Ziel", [T("a")], 2000);
+  const ok = decide(p.store, p.mission.id, ["t1"]).store;
+  const c = noteStarted(claimStart(ok, "p1", "t1").store, p.mission.id, "t1", "p2", "/p/a", 3000);
+  expect(rehome(c, [{ id: "p2", cwd: "/real/a" }], 4000, same).missions[0].tasks[0].cwd).toBe("/real/a");
+  expect(rehome(c, [{ id: "p2", cwd: "/p/x" }], 4000, same)).toBe(c);
+  expect(rehome(c, [{ id: "p2", cwd: "/real/a" }], 70_000, same)).toBe(c);
+  const e = noteStarted(claimStart(ok, "p1", "t1").store, p.mission.id, "t1", "p2", "", 3000);
+  const wins = [{ id: "p1", cwd: "/p/shop" }, { id: "p2", cwd: "/p/a" }];
+  expect(prune(e, wins, 3000 + 30_000).reports).toEqual([]);
+  const gone = prune(e, wins, 3000 + 61_000);
+  expect(gone.reports.map(x => x.task.id + ":" + x.to)).toEqual(["t1:ended"]);
+  expect(gone.store.missions[0].tasks[0].state).toBe("ended");
+  expect(undelivered(gone.store).length).toBe(1);
+  expect(prune(gone.store, wins, 3000 + 62_000).reports).toEqual([]);
+});

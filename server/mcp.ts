@@ -36,7 +36,8 @@ export type McpDialog = { question: string; options: { n: number; label: string;
 export type McpProject = { name: string; path: string; agents: number; git?: boolean; archived?: boolean; main?: string; branch?: string };
 export type McpStart = { project: string; kind: string; prompt?: string; title?: string; model?: string; effort?: string; mode?: string; branch?: string; origin?: "mcp" | "lead" };
 // modelId: genaue ID, wie die neue Sitzung sie meldet
-export type McpStarted = { id: string; modelId?: string | null; model?: string; effort?: string; mode?: string; worktree?: string; warnings?: string[] };
+// dir: Ordner, in dem der Agent gestartet wurde (Projekt oder Worktree)
+export type McpStarted = { id: string; dir?: string; modelId?: string | null; model?: string; effort?: string; mode?: string; worktree?: string; warnings?: string[] };
 // modelId: in Claude Code für dieses Alias fest eingestellte Version
 export type McpModel = { id: string; name: string; efforts: string[]; effort: string | null; modelId?: string };
 // Abo-Verbrauch je Agent-Art wie in der App (server/usage.ts): Prozent und Zeitpunkt des Zurücksetzens in ms
