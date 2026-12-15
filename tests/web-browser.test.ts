@@ -134,21 +134,20 @@ test("Browser-Tab: Knopf Tastatur fokussiert das Eingabefeld von Selkies, zweite
   await w.happyDOM.abort(); w.close();
 });
 
-test("Einstellungen Browser: Status, Version übernehmen, Neustart erst nach zweitem Tippen", async () => {
+test("Einstellungen Browser: Status, keine MCP-Felder mehr, Neustart erst nach zweitem Tippen", async () => {
   (STATE as any).browser = true;
   const w = await openSettings();
   (STATE as any).browser = false;
   const d = w.document;
   const g = d.getElementById("browserSetGroup")!;
   expect(g.textContent).toContain("Chrome/158.0.1");
-  expect(g.textContent).toContain("verbunden");
-  expect((d.getElementById("bVer") as any).value).toBe("0.0.84");
-  (d.querySelector("[data-blatest]") as any).click();
-  expect((d.getElementById("bVer") as any).value).toBe("0.0.86");
-  calls.length = 0;
-  (d.querySelector("[data-bsave]") as any).click();
-  await new Promise(r => setTimeout(r, 80));
-  expect(calls.find(c => c.p === "/api/settings/browser/mcp")!.body).toEqual({ version: "0.0.86", cdp: "http://127.0.0.1:9222" });
+  // Den MCP-Server browser verwaltet die Liste der MCP-Server; hier nur Container, DevTools-Port, Neustart und Tabs
+  expect(g.textContent).not.toContain("MCP-Server");
+  expect(d.getElementById("bVer")).toBeNull();
+  expect(d.getElementById("bCdp")).toBeNull();
+  expect(d.querySelector("[data-bsave]")).toBeNull();
+  expect(g.closest(".sblock")!.textContent).toContain("Browser");
+  expect(g.closest(".sblock")!.textContent).not.toContain("Browser (MCP)");
   calls.length = 0;
   (d.querySelector("[data-brestart]") as any).click();
   await new Promise(r => setTimeout(r, 50));

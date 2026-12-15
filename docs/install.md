@@ -88,11 +88,13 @@ services:
     shm_size: "1gb"
 ```
 
-Chrome only listens on 127.0.0.1 inside the container, so a tiny forwarder (any TCP proxy, e.g. a few lines of Python as a linuxserver custom service) has to pass port 9223 on to it. Then add the MCP server to Claude Code under the name `browser`:
+Chrome only listens on 127.0.0.1 inside the container, so a tiny forwarder (any TCP proxy, e.g. a few lines of Python as a linuxserver custom service) has to pass port 9223 on to it. Then add the MCP server under the name `browser`, either in the app under *Settings > Features > MCP servers for the agents* (command `npx`, arguments `-y`, `@playwright/mcp@<version>`, `--cdp-endpoint`, `http://127.0.0.1:9222`, one per line, then tick the agents) or by hand in Claude Code:
 
 ```sh
 claude mcp add --scope user browser -- npx -y @playwright/mcp@<version> --cdp-endpoint http://127.0.0.1:9222
 ```
+
+An entry added by hand (or by the installer) is taken over into the app's list on the next start and from then on managed there like any other MCP server.
 
 Set `HERDR_APP_BROWSER_UPSTREAM=http://127.0.0.1:7684`. The app then proxies the UI under `/browser/` (pages and WebSocket, behind the same login, cookies and access headers are not passed on) and shows it in a **Browser** tab. Agents that used a browser tool (`mcp__browser__*`, older transcripts with Claude in Chrome too) in the last three minutes get a "Browser" mark, their browser steps show up in the chat with a "Live" button. `/api/health/browser` answers 200 or 503 without login, for monitoring.
 

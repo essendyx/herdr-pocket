@@ -5,6 +5,7 @@ import { join } from "path";
 import { mcpServerRoutes } from "../server/routes/mcpservers.ts";
 import { loadServers, readSecretHeaders } from "../server/mcpservers.ts";
 import { startTestServer, type TestServer } from "./helpers/mcptestserver.ts";
+import { adoptBrowser } from "../server/mcpbrowser.ts";
 import type { Run } from "../server/browserctl.ts";
 
 let state = "", home = "", srv: TestServer | null = null;
@@ -117,4 +118,91 @@ test("Fix: beschädigte Liste wird nicht überschrieben", async () => {
   await api.syncAll();
   expect(readFileSync(join(state, "mcp-servers.json"), "utf8")).toBe("{kaputt");
   expect((await call(api, "POST", "/api/mcp-servers", { name: "x", type: "remote", url: "http://192.0.2.1/mcp", agents: {} })).status).toBe(409);
+});
+
+// Haken weg entfernt nur den eigenen Eintrag; ein fremder Eintrag gleichen Namens bleibt, auch beim Löschen
+test("Haken weg: eigener Eintrag weg, fremder Eintrag bei einer anderen Art bleibt", async () => {
+  mkdirSync(join(home, ".gemini/config"), { recursive: true });
+  const fremd = { mcpServers: { obsidian: { command: "fremd", args: [] } } };
+  writeFileSync(join(home, ".gemini/config/mcp_config.json"), JSON.stringify(fremd));
+  const api = mk(["opencode", "agy"]);
+  const r = await call(api, "POST", "/api/mcp-servers", { name: "obsidian", type: "remote", url: "http://192.0.2.1/mcp", agents: { opencode: true, agy: true } });
+  expect(r.j.state).toEqual({ opencode: "eingetragen", agy: "belegt" });
+  const off = await call(api, "PUT", "/api/mcp-servers/obsidian", { name: "obsidian", type: "remote", url: "http://192.0.2.1/mcp", agents: { opencode: false, agy: false } });
+  expect(off.j.state).toEqual({ opencode: "fehlt", agy: "belegt" });
+  expect(oc().mcp.obsidian).toBeUndefined();
+  expect(loadServers(state)[0].managed).toEqual({});
+  expect(JSON.parse(readFileSync(join(home, ".gemini/config/mcp_config.json"), "utf8"))).toEqual(fremd);
+  // wieder ein: trägt neu ein
+  await call(api, "PUT", "/api/mcp-servers/obsidian", { name: "obsidian", type: "remote", url: "http://192.0.2.1/mcp", agents: { opencode: true } });
+  expect(oc().mcp.obsidian.command).toEqual([L, "obsidian"]);
+});
+
+const FAKE = join(import.meta.dir, "helpers", "mcpstdioserver.ts");
+test("Testen bei lokalen Servern: stdio mit Variablen, Fehler mit Grund", async () => {
+  const api = mcpServerRoutes({ stateDir: state, home, run: noRun, launcher: () => L, kinds: () => [], selfUrls: () => [], appPort: 7683, testTimeoutMs: 3000 });
+  await call(api, "POST", "/api/mcp-servers", { name: "lok", type: "local", command: process.execPath, args: [FAKE, "--tools", "a,b,c", "--need-env", "GEHEIM"], secretEnv: ["GEHEIM"], secretEnvValues: { GEHEIM: "x" }, agents: {} });
+  expect((await call(api, "POST", "/api/mcp-servers/lok/check")).j.health).toMatchObject({ ok: true, tools: 3 });
+  // ohne die geheime Variable meldet der Server einen Fehler
+  await call(api, "PUT", "/api/mcp-servers/lok", { name: "lok", type: "local", command: process.execPath, args: [FAKE, "--need-env", "GEHEIM"], secretEnv: [], secretEnvValues: {}, agents: {} });
+  const h = (await call(api, "POST", "/api/mcp-servers/lok/check")).j.health;
+  expect(h.ok).toBe(false);
+  expect(h.error).toContain("GEHEIM fehlt");
+  await call(api, "PUT", "/api/mcp-servers/lok", { name: "lok", type: "local", command: process.execPath, args: [FAKE, "--crash"], agents: {} });
+  expect((await call(api, "POST", "/api/mcp-servers/lok/check")).j.health.error).toContain("Code 3");
+  await call(api, "PUT", "/api/mcp-servers/lok", { name: "lok", type: "local", command: process.execPath, args: [FAKE, "--hang"], agents: {} });
+  const t0 = Date.now();
+  expect((await call(api, "POST", "/api/mcp-servers/lok/check")).j.health.error).toContain("Keine Antwort nach 3 s");
+  expect(Date.now() - t0).toBeLessThan(6000);
+  await call(api, "PUT", "/api/mcp-servers/lok", { name: "lok", type: "local", command: "gibt-es-nicht-xyz", args: [], agents: {} });
+  expect((await call(api, "POST", "/api/mcp-servers/lok/check")).j.health.error).toContain("nicht gefunden");
+});
+
+const PW = ["-y", "@playwright/mcp@0.0.84", "--cdp-endpoint", "http://127.0.0.1:9222", "--output-dir", "/h/.cache/playwright-mcp"];
+test("browser: Name frei, Übernahme des Eintrags von pocket-setup als normaler Eintrag, idempotent", async () => {
+  mkdirSync(join(home, ".config/opencode"), { recursive: true });
+  writeFileSync(join(home, ".config/opencode/opencode.json"), JSON.stringify({ mcp: { browser: { type: "local", command: ["npx", ...PW], enabled: true } } }));
+  writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: { browser: { type: "stdio", command: "npx", args: PW, env: { DEBUG: "pw" } } } }));
+  const api = mk(["opencode", "agy"]);
+  await api.syncAll();
+  const s = loadServers(state);
+  expect(s).toEqual([{ name: "browser", type: "local", command: "npx", args: PW, env: {}, agents: { opencode: true }, managed: { opencode: true } }]);
+  // Eintrag bei opencode bleibt wie er war (gleicher Befehl), Antigravity hatte keinen
+  expect(oc().mcp.browser.command).toEqual(["npx", ...PW]);
+  expect(existsSync(join(home, ".gemini/config/mcp_config.json"))).toBe(false);
+  // zweiter Lauf ändert nichts
+  const before = readFileSync(join(state, "mcp-servers.json"), "utf8");
+  await api.syncAll();
+  expect(readFileSync(join(state, "mcp-servers.json"), "utf8")).toBe(before);
+  // Haken bei Antigravity: wie bei jedem anderen Server
+  await call(api, "PUT", "/api/mcp-servers/browser", { name: "browser", type: "local", command: "npx", args: PW, agents: { opencode: true, agy: true } });
+  expect(JSON.parse(readFileSync(join(home, ".gemini/config/mcp_config.json"), "utf8")).mcpServers.browser).toEqual({ command: "npx", args: PW });
+  // Haken weg bei opencode: Eintrag weg
+  await call(api, "PUT", "/api/mcp-servers/browser", { name: "browser", type: "local", command: "npx", args: PW, agents: { agy: true } });
+  expect(oc().mcp.browser).toBeUndefined();
+});
+
+test("browser: Variablen werden geheim, Claude bevorzugt; fremder browser ohne Playwright wird nicht übernommen", async () => {
+  writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: { browser: { type: "stdio", command: "npx", args: PW, env: { DEBUG: "pw" } } } }));
+  expect(await adoptBrowser(noRun, home, state, ["claude"])).toBe(true);
+  expect(loadServers(state)[0]).toMatchObject({ name: "browser", command: "npx", args: PW, env: {}, secretEnv: ["DEBUG"], agents: { claude: true }, managed: { claude: true } });
+  expect(readFileSync(join(state, "mcp-secrets", "browser.env"), "utf8")).toBe("DEBUG=pw\n");
+  expect(await adoptBrowser(noRun, home, state, ["claude"])).toBe(false);
+  const state2 = mkdtempSync(join(tmpdir(), "mr-s-"));
+  writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: { browser: { type: "stdio", command: "mein-browser", args: [] } } }));
+  expect(await adoptBrowser(noRun, home, state2, ["claude"])).toBe(false);
+  expect(loadServers(state2)).toEqual([]);
+  // ausgeschaltete Agent-Art zählt nicht
+  writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: { browser: { type: "stdio", command: "npx", args: PW } } }));
+  expect(await adoptBrowser(noRun, home, state2, [])).toBe(false);
+  // beschädigte Liste: nichts schreiben
+  writeFileSync(join(state2, "mcp-servers.json"), "{kaputt");
+  expect(await adoptBrowser(noRun, home, state2, ["claude"])).toBe(false);
+  expect(readFileSync(join(state2, "mcp-servers.json"), "utf8")).toBe("{kaputt");
+});
+
+test("browser lässt sich auch von Hand anlegen, herdr bleibt vergeben", async () => {
+  const api = mk([]);
+  expect((await call(api, "POST", "/api/mcp-servers", { name: "browser", type: "local", command: "npx", args: PW, agents: {} })).status).toBe(200);
+  expect((await call(api, "POST", "/api/mcp-servers", { name: "herdr", type: "local", command: "x", agents: {} })).status).toBe(400);
 });

@@ -87,36 +87,9 @@ Times come back in local time with the offset (`2026-12-15T07:00:00+01:00`) and 
 - **Pages:** `limit` (1 to 50, default 10) and `offset`; the result has `total` and `next_offset`. Results are kept for a minute, so further pages are quick.
 - **Limits and safety:** read only. Only the projects folder (`HERDR_APP_PROJECTS`, default `~/src`); chats only if their working folder lies in it; symbolic links are not followed. Never searched: `node_modules`, `.git`, hidden files and folders (such as `.env`), files ignored by `.gitignore`, binary files, files over 1 MB, lock and minified files, and files that look like keys or secrets (`*.pem`, `*.key`, `id_rsa*`, `*secret*`, `*credential*`, ...). Searches run with ripgrep with a time and size limit; if one is hit, `notes` says so.
 
-### Browser
+### No browser tools
 
-With *Browser* in the remote control settings (its own level, default *Off*), the connector can also use the browser on the server: the same Chrome the coding agents drive, logged in to your accounts, and the one you watch in the app's **Browser** tab. "Open my mail in a new tab and read me the newest message", "Fill in the form on this page with my address", "Take a screenshot of the shop's checkout".
-
-| Tool | Level | What it does |
-|---|---|---|
-| `browser_status` | read | Is Chrome running, version, open tabs, whether it draws frames right now, whether downloads can be read |
-| `browser_list_tabs` | read | Open tabs with index, title and URL; the current tab (the one the other tools act on) is marked |
-| `browser_read_tab` | read | Title, URL and visible text of any tab without switching to it (straight over DevTools), in pages with `offset` |
-| `browser_snapshot`, `browser_find` | read | Accessibility snapshot of the current tab with element refs (`e12`), or a search in it |
-| `browser_take_screenshot` | read | Screenshot (visible part, full page or one element) as an image, JPEG by default |
-| `browser_wait_for` | read | Wait for a text to appear or disappear, or up to 30 seconds |
-| `browser_console_messages`, `browser_network_requests` | read | Console messages and the list of network requests of the current tab |
-| `browser_list_downloads`, `browser_get_download` | read | Files Chrome downloaded; text files up to 1 MB as text, other files up to 5 MB embedded |
-| `browser_navigate`, `browser_navigate_back`, `browser_navigate_forward`, `browser_reload` | control | Open an address (only `http`, `https` and `about:blank`), back, forward, reload |
-| `browser_new_tab`, `browser_select_tab`, `browser_close_tab` | control | Open, switch and close tabs; the last tab is never closed (Chrome would quit) |
-| `browser_click`, `browser_type`, `browser_fill_form`, `browser_select_option`, `browser_hover`, `browser_drag`, `browser_press_key`, `browser_scroll` | control | Act on the page with refs from the latest snapshot |
-| `browser_handle_dialog` | control | Answer an alert, confirm or prompt |
-| `browser_upload_file` | control | Fill an open file chooser: files sent along as base64 (at most 10 MB in all) or files from the projects folder |
-| `browser_evaluate` | control | Run a JavaScript function in the page |
-| `browser_network_request` | control | Headers and body of one request (can contain login data) |
-
-How it works: the app starts its own instance of [`@playwright/mcp`](https://github.com/microsoft/playwright-mcp) (version pinned in `server/mcpbrowser.ts`, run with `npx`) on the first browser call, connected to Chrome's DevTools port (`CDP_PORT`), and stops it after 30 minutes without calls. Most tools are passed through to it; reading a tab without switching, forward, reload, scrolling, uploads and downloads are the app's own. Answers never point to files on the server: where Playwright saves a snapshot to a file after an action, the answer says to call `browser_snapshot`.
-
-- **Tab numbers and refs** belong to one run of that process. After it restarted (idle, crash), tools that need a tab number or a ref refuse once and return the current tabs instead of acting on the wrong page.
-- **Nobody watching:** while no one has the Browser tab open, the display in the container draws no frames and Playwright's clicks wait in vain for the page to be "stable". `browser_click` then clicks the element inside the page instead (`element.click()`) and says so; `browser_status` shows `rendering: paused`. Hover and drag need the view open.
-- **Downloads** are read from Chrome's download folder: `HERDR_APP_BROWSER_DOWNLOADS`, else `$BROWSER_DIR/config/Downloads` or `/opt/browser/config/Downloads` if the app can read it. Otherwise the two download tools say they are not available.
-- **Uploads** are written to `~/.cache/herdr-mcp-browser/work/uploads` (removed after an hour); Playwright only accepts files from that folder. Paths must lie in the projects folder (`HERDR_APP_PROJECTS`), symbolic links are resolved first.
-
-Every controlling browser call shows up in the activity with what was done (address, element, field names; never the typed text or form values). Controlling browser calls have their own limit: 300 in 10 minutes.
+The remote endpoint has no `browser_*` tools and no browser setting. Remote clients reach the browser on the server only through a separate MCP gateway, not through `/mcp`. An old `browser` entry in `mcp.json` is ignored. The browser for the coding agents (their own MCP server `browser`, the app's **Browser** tab) is not affected, see [Agent browser](install.md#agent-browser-optional).
 
 Under *Settings > Features > Remote control (MCP)* you choose *Off*, *Read only* (the default) or *Read and control*. Every message, answer and start this way shows up in the activity. Write actions are limited to 30 in 10 minutes.
 
@@ -240,4 +213,3 @@ If a client cannot find the authorization server: Keycloak serves its metadata u
 - Requests with an `Origin` header from other pages are refused (`HERDR_APP_MCP_ORIGINS`), POST bodies must be JSON.
 - The agents on your machine do not get this endpoint. Their own MCP server (`bin/herdr-mcp.ts`) has no tools to answer questions or approvals.
 - Anyone who can use the connector can steer your agents. Keep *Read only* unless you need more.
-- The browser tools act with your logins on every site open in that Chrome. They are off until you choose a level under *Browser*, and never go beyond the level of the remote control. With OIDC, `alfred:read` only gives the reading browser tools. The assistant is told to treat page content as untrusted and to ask before buying, sending, posting, deleting or changing account settings, but that is an instruction, not a lock: choose *Read only* for the browser unless you want the connector to act there. Playwright's own tools to run code in its process, to close the browser or to save files are not offered.

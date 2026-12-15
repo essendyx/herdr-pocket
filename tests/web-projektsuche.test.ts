@@ -1,6 +1,7 @@
-// Web-Oberfläche: Suchfeld über der Projektwahl (Neuer Agent, Projekt zuordnen). Server-Attrappe in helpers/web.ts
+// Web-Oberfläche: Auswahlliste mit Suchfeld im aufgeklappten Menü (picker.js), in "Neuer Agent" und "Projekt zuordnen".
+// Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, change, fake, STATE, tick, until, useWebServer } from "./helpers/web.ts";
+import { boot, calls, fake, key, STATE, tick, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -11,43 +12,56 @@ const PROJ = {
   repos: ["idlegame", "smarthome", "idlegame-live"],
 };
 const type = (w: any, el: any, v: string) => { el.value = v; el.dispatchEvent(new w.Event("input", { bubbles: true })); };
+const shown = (d: any) => [...d.querySelectorAll(".pk-pop:not([hidden]) .pk-opt")].map((o: any) => [...o.children].map((c: any) => c.textContent.trim()).filter(Boolean).join(" "));
 
-test("Neuer Agent: Suchfeld filtert die Projektwahl, findet Worktrees und Archiv, ohne Treffer neues Projekt", async () => {
+test("Neuer Agent: Projektwahl klappt mit Suchfeld auf, filtert, Enter wählt, Escape schließt nur die Liste", async () => {
   const st = STATE as any, was = st.projectsRoot;
   fake.PROJ = PROJ; st.projectsRoot = "/home/alex/src";
   try {
     const w = await boot(); const d = w.document;
     (d.querySelector("[data-new]") as any).click();
-    const q = await until(() => d.getElementById("npQ") as any);
+    const btn = await until(() => d.querySelector(".pk-btn") as any);
     const np = d.getElementById("np") as any;
-    const vals = () => [...np.querySelectorAll("option")].map((o: any) => o.value);
-    // Worktree per Branch: Hauptprojekt bleibt als Eltern stehen, gewählt wird der Treffer selbst
+    expect(np.hidden).toBe(true);
+    expect(d.querySelector(".pk-pop")!.hasAttribute("hidden")).toBe(true);
+    // Kein Suchfeld mehr außerhalb der Liste
+    expect(d.getElementById("npQ")).toBeNull();
+    btn.click();
+    const q = d.querySelector(".pk-q") as any;
+    expect(d.querySelector(".pk-pop")!.hasAttribute("hidden")).toBe(false);
+    expect(btn.getAttribute("aria-expanded")).toBe("true");
+    expect(d.activeElement).toBe(q);
+    expect(shown(d)).toEqual(["__TEMP__", "idlegame", "idlegame-live live", "BB-wt", "smarthome", "+ Neues Projekt …"]);
+    // Branch eines Worktrees: Hauptprojekt bleibt als Rahmen, der Treffer ist markiert
     type(w, q, "LIVE");
-    expect(vals()).toEqual(["idlegame", "idlegame-live", "__new__"]);
-    expect(np.value).toBe("idlegame-live");
-    // Archiv wird beim Suchen mit durchsucht, auch ohne "Archiv anzeigen"
+    expect(shown(d)).toEqual(["idlegame", "idlegame-live live", "+ Neues Projekt „LIVE“"]);
+    expect(d.querySelector(".pk-opt.on")!.textContent).toContain("idlegame-live");
+    // Archiv wird beim Suchen mit durchsucht
     type(w, q, "steu");
-    expect(vals()).toEqual(["steuer", "steuer-wt", "__new__"]);
-    expect([...np.querySelectorAll("optgroup")].map((g: any) => g.label)).toEqual(["Archiv"]);
-    // Kein Treffer: "+ Neues Projekt" mit dem Suchtext als Namen
-    type(w, q, "mein tool");
-    expect(vals()).toEqual(["__new__"]);
+    expect(shown(d)).toEqual(["steuer", "steuer-wt", "+ Neues Projekt „steu“"]);
+    // Enter wählt den markierten Treffer, die Liste geht zu, der Dialog bleibt
+    type(w, q, "smart");
+    key(w, q, "Enter");
+    expect(np.value).toBe("smarthome");
+    expect(d.querySelector(".pk-pop")!.hasAttribute("hidden")).toBe(true);
+    expect(d.querySelector(".pk-val")!.textContent).toBe("smarthome");
+    btn.click();
+    key(w, d.querySelector(".pk-q"), "Escape");
+    expect(d.querySelector(".pk-pop")!.hasAttribute("hidden")).toBe(true);
+    expect(d.querySelector('#sheetHost [aria-label="Neuer Agent"]')).not.toBeNull();
+    // Kein Treffer: "+ Neues Projekt „…“" legt den Suchtext als Namen an
+    btn.click();
+    type(w, d.querySelector(".pk-q"), "mein tool");
+    expect(shown(d)).toEqual(["+ Neues Projekt „mein-tool“"]);
+    expect(d.querySelector(".pk-none")!.textContent).toBe("Keine Treffer");
+    (d.querySelector(".pk-opt.act") as any).click();
     expect(np.value).toBe("__new__");
     expect(d.getElementById("newProjectBox")!.classList.contains("on")).toBe(true);
     expect((d.getElementById("newProjectName") as any).value).toBe("mein-tool");
-    // Suchtext leer: alles wieder da (Archiv wieder zu), Wahl bleibt
-    type(w, q, "smart");
+    // Klick in eine Option wählt sie; Starten schickt das Projekt
+    btn.click();
+    ([...d.querySelectorAll(".pk-opt")].find((o: any) => o.textContent.trim() === "smarthome") as any).click();
     expect(np.value).toBe("smarthome");
-    expect(d.getElementById("newProjectBox")!.classList.contains("on")).toBe(false);
-    type(w, q, "");
-    expect(vals()).toEqual(["__TEMP__", "idlegame", "idlegame-live", "BB-wt", "smarthome", "__new__"]);
-    expect(np.value).toBe("smarthome");
-    // Von Hand "+ Neues Projekt" gewählt: Tippen springt nicht auf einen Treffer zurück
-    change(w, np, "__new__");
-    type(w, q, "idle");
-    expect(np.value).toBe("__new__");
-    type(w, q, "");
-    change(w, np, "smarthome");
     calls.length = 0;
     (d.querySelector("[data-start]") as any).click();
     await tick(80);
@@ -56,15 +70,19 @@ test("Neuer Agent: Suchfeld filtert die Projektwahl, findet Worktrees und Archiv
   } finally { fake.PROJ = null; st.projectsRoot = was; }
 });
 
-test("Neuer Agent: bei wenigen Projekten kein Suchfeld", async () => {
+test("Neuer Agent: wenige Projekte, Liste ohne Suchfeld; Klick daneben schließt", async () => {
   const w = await boot(); const d = w.document;
   (d.querySelector("[data-new]") as any).click();
-  await until(() => d.getElementById("np"));
-  expect(d.getElementById("npQ")).toBeNull();
+  const btn = await until(() => d.querySelector(".pk-btn") as any);
+  btn.click();
+  expect(d.querySelector(".pk-search")!.hasAttribute("hidden")).toBe(true);
+  expect(shown(d)).toEqual(["idlegame", "smarthome", "+ Neues Projekt …"]);
+  (d.querySelector(".na-head h2") as any).click();
+  expect(d.querySelector(".pk-pop")!.hasAttribute("hidden")).toBe(true);
   await w.happyDOM.abort(); w.close();
 });
 
-test("Projekt zuordnen: Suchfeld filtert, ohne Treffer ist Zuordnen gesperrt", async () => {
+test("Projekt zuordnen: Liste mit Suchfeld, Treffer wählen und zuordnen", async () => {
   const st = STATE as any, was = { r: st.projectsRoot, a: st.agents };
   const temp = { id: "w3:p1", ws: "w3", tab: "w3:t1", project: "__TEMP__", cwd: "/home/alex/src/__TEMP__", title: "Alt", status: "idle", sessionId: "t1", since: 1, lastActive: 1, dialog: null, ctx: 1, model: "claude-opus-5-5", effort: "high", mode: "default", plan: [], subs: 0, queue: [], hasHistory: true };
   fake.PROJ = { ...PROJ, projects: ["__TEMP__", "alpha", "beta", "gamma", "idlegame", "smarthome", "steuerkram"] };
@@ -78,18 +96,20 @@ test("Projekt zuordnen: Suchfeld filtert, ohne Treffer ist Zuordnen gesperrt", a
     (d.querySelector('[data-card="w3:p1"]') as any).dispatchEvent(new w.MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
     await tick(40);
     ([...d.querySelectorAll(".ctxmenu button")].find((b: any) => b.textContent.includes("Projekt zuordnen")) as any).click();
-    const q = await until(() => d.getElementById("sheetInQ") as any);
-    const sel = d.getElementById("sheetIn") as any, btn = d.querySelector('#sheetHost [data-act="0"]') as any;
-    type(w, q, "home");
-    expect([...sel.querySelectorAll("option")].map((o: any) => o.value)).toEqual(["smarthome"]);
-    expect(sel.value).toBe("smarthome");
-    type(w, q, "zzz");
-    expect(sel.querySelectorAll("option").length).toBe(0);
-    expect(btn.disabled).toBe(true);
-    type(w, q, "steuer");
-    expect(btn.disabled).toBe(false);
-    calls.length = 0;
+    const btn = await until(() => d.querySelector("#sheetHost .pk-btn") as any);
+    expect(d.getElementById("sheetInQ")).toBeNull();
     btn.click();
+    const q = d.querySelector(".pk-q") as any;
+    expect(d.querySelector(".pk-search")!.hasAttribute("hidden")).toBe(false);
+    type(w, q, "home");
+    expect(shown(d)).toEqual(["smarthome"]);
+    type(w, q, "zzz");
+    expect(shown(d)).toEqual([]);
+    type(w, q, "steuer");
+    key(w, q, "Enter");
+    expect((d.getElementById("sheetIn") as any).value).toBe("steuerkram");
+    calls.length = 0;
+    (d.querySelector('#sheetHost [data-act="0"]') as any).click();
     await tick(60);
     expect(calls.find(c => c.p === "/api/chats/project")!.body).toEqual({ session: "t1", project: "steuerkram" });
     await w.happyDOM.abort(); w.close();
