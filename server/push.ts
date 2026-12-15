@@ -162,6 +162,14 @@ export function blockedPayload(a: { id: string; project: string; title?: string 
   return p;
 }
 
+// Von einem Plugin angehaltene Nachricht (cache-tax bei kaltem Cache): Projekt im Titel, im Text Agent-Titel und was los ist
+export function heldPayload(a: { id: string; project: string; title?: string }, what: string, lang: Lang = "de"): Payload {
+  const p = pushPayload(a, "blocked", lang);
+  const agent = plainReply(a.title || "");
+  p.body = clip([agent && agent !== a.project ? agent : "", tr(what, lang)].filter(Boolean).join("\n"), ASK_BODY_MAX);
+  return p;
+}
+
 // Wartende Agents nach dem Wechsel von pane auf to; zählt pane genau einmal, auch wenn der Schnappschuss noch den alten Stand hat
 export function waitingCount(agents: { id: string; status: string }[], pane: string, to: Status): number {
   return agents.filter(x => x.id !== pane && x.status === "blocked").length + (to === "blocked" ? 1 : 0);

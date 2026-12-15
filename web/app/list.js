@@ -101,7 +101,8 @@
   // Letzte Nachricht, bei neuen Agents ohne Nachricht die Startzeit
   const recency = a => a.lastActive || a.since || 0;
   // "fertig" gilt als gesehen, wenn der Server es meldet (alle Geräte) oder hier gerade markiert wurde
-  const shown = a => (a.status === "done" && (a.seen || H.seenDone[a.id] === a.since) ? "idle" : a.status);
+  // Von einem Plugin angehaltene Nachricht (cache-tax): wartet auf deine Entscheidung wie bei einer Freigabe
+  const shown = a => (a.held && a.status !== "working" && a.status !== "blocked" ? "blocked" : a.status === "done" && (a.seen || H.seenDone[a.id] === a.since) ? "idle" : a.status);
 
   function ago(ms, status) {
     if (!ms) return "";
@@ -182,12 +183,15 @@
         // Option des Agents, die eine Regel anlegt ("Yes, and don't ask again ...", "Allow always"), als eigener Knopf
         (al ? '<button type="button" class="btn" data-always="' + esc(a.id) + '" data-n="' + Number(al.n) + '"' + hh + ' title="' + esc(a.dialog.options[al.n - 1] || "") + '">' + esc(I18N.t(al.scope === "persist" ? "Immer erlauben" : "Für die Sitzung erlauben")) + '</button>' : "") +
         '<button type="button" class="btn" data-deny="' + esc(a.id) + '"' + hh + '>' + esc(I18N.t("Ablehnen")) + '</button></div></div>';
+    } else if (a.held && st === "blocked") {
+      // Nachricht angehalten (Cache kalt): im Chat senden oder verwerfen
+      ask = '<div class="ask"><code>' + esc(I18N.t(a.held.title)) + '</code><div class="btnrow"><button type="button" class="btn primary" data-agent="' + esc(a.id) + '">' + esc(I18N.t("Entscheiden")) + '</button></div></div>';
     }
     // Lange nichts mehr passiert: die Zeile tritt zurück
     const old = st === "idle" && Date.now() - recency(a) > 86400000;
     // Ordner und Branch stehen nur beim offenen Agent in der Zeile, bei allen anderen im Tooltip
     const where = home(projDir(a)) + (a.branch ? " · " + a.branch : "");
-    return '<div class="card arow' + (a.status === "blocked" ? " is-blocked" : "") + (cur ? " cur" : "") + (old ? " old" : "") + (inGroup ? " noproj" : "") + '" data-card="' + esc(a.id) + '">' +
+    return '<div class="card arow' + (st === "blocked" ? " is-blocked" : "") + (cur ? " cur" : "") + (old ? " old" : "") + (inGroup ? " noproj" : "") + '" data-card="' + esc(a.id) + '">' +
       '<button type="button" class="cardhit" data-agent="' + esc(a.id) + '"' + (cur ? ' aria-current="true"' : "") + ' title="' + esc(where) + '" data-noi18n aria-labelledby="' + labelIds(cid, inGroup) + '"></button>' +
       '<span class="dot ' + esc(st) + '"></span>' + projHTML(a, cid, inGroup) +
       '<span class="title" id="' + cid + 't">' + (a.tip ? '<span class="tipmark" title="' + esc(I18N.t("Offener Tipp")) + '">✦</span> ' : "") + esc(titleOf(a, inGroup)) + '</span>' +

@@ -1641,3 +1641,16 @@ test("Menü ohne wartenden Agent (z. B. /mcp): Melden geht trotzdem, mit passend
     await w.happyDOM.abort(); w.close();
   } finally { fake.withPanel = false; }
 });
+
+test("Angehaltene Nachricht (Cache kalt): Liste zeigt den Agent als wartend, mit Hinweis und Knopf", async () => {
+  const w = await boot();
+  const d = w.document;
+  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map(a => a.id === "w1:p2" ? { ...a, status: "done", held: { title: "Cache ist kalt, Nachricht nicht gesendet" } } : a) } });
+  await new Promise(r => setTimeout(r, 30));
+  const card = d.querySelector('.card[data-card="w1:p2"]')!;
+  expect(card.classList.contains("is-blocked")).toBe(true);
+  expect(card.querySelector(".dot")!.classList.contains("blocked")).toBe(true);
+  expect(card.textContent).toContain("Cache ist kalt");
+  expect(card.querySelector('.ask [data-agent="w1:p2"]')).not.toBeNull();
+  await w.happyDOM.abort(); w.close();
+});

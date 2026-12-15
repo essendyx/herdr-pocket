@@ -26,7 +26,7 @@ import { codexModels } from "./codexmodels.ts";
 import { ocFooter, ocEffort, refreshOcCache } from "./opencode.ts";
 import { catalogs, catalogOf, cleanOptFavs, pick, CLAUDE_MODELS, defaultForArea, withGlobalModel, type ModelArea, type ModelDefaults } from "./models.ts";
 import { nextTip, answerTip } from "./agenttips.ts";
-import { describeDrop, matchSent, pruneDismissed } from "./dropped.ts";
+import { describeDrop, matchSent, pruneDismissed, HeldDrops, heldStatus } from "./dropped.ts";
 import { sessionUsage, codexTokens } from "./cost.ts";
 import { accessVerifier } from "./auth.ts";
 import { allowedHosts, hostOk, originOk, checkCsrf as csrfOk, clientIp, behindTunnel, shareOk, previewSiteOk } from "./security.ts";
@@ -90,7 +90,7 @@ import { hasNameMaterial, parseAiName, renameAiUser, RENAME_AI_SYSTEM } from "./
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName } from "./store.ts";
 import { call, DEFAULT_SOCKET } from "./herdr.ts";
 import { browserHealth, subPath, proxyHttp, isUpgrade, protocolsOf, targetUrl, openBridge, type Bridge } from "./browser.ts";
-import { PushHub, PushDebounce, HiddenQuestions, shownStatus, setupVapid, shouldNotify, inQuiet, pushPayload as basePayload, blockedPayload, waitingCount, oneLiner } from "./push.ts";
+import { PushHub, PushDebounce, PUSH_DELAY, HiddenQuestions, shownStatus, setupVapid, shouldNotify, inQuiet, pushPayload as basePayload, blockedPayload, heldPayload, waitingCount, oneLiner } from "./push.ts";
 import { addWorktree, dropWorktree, copyIncluded, checkSaved, removeWorktree, forgetWorktree, WorktreeError } from "./worktree.ts";
 import { ownerOf, mainOf, usedDirs, markFree, sweep, prune, costsByMain, type WtEntry } from "./wtstore.ts";
 import { handoffCommand } from "./handoff.ts";
@@ -811,6 +811,9 @@ let seen: Record<string, number> = readJson("seen.json", {});
 let sleeping: Sleeper[] = readJson("sleeping.json", []);
 // Ausgeblendete oder erledigte verworfene Nachrichten (cache-tax), nach uuid des Verlaufseintrags
 let dismissedDrops: Record<string, number> = pruneDismissed(readJson("dropped.json", {}));
+// Agents mit angehaltener Nachricht: warten auf deine Entscheidung (stateJson setzt, effStatus und pushHeld nutzen es)
+const heldDrops = new HeldDrops();
+let pushHeld: (a: Agent, drop: { id: string; title: string }) => void = () => {};
 function dropOf(a: Agent, i: SessionInfo | null) {
   const d = i?.dropped;
   if (!d || a.status === "working" || dismissedDrops[d.id]) return null;
@@ -949,6 +952,9 @@ async function stateJson() {
     const dialog = a.status === "blocked" || hidden ? await actions.dialog(a.id).catch(() => null) : null;
     // Codex mit offener, aber unbekannter Auswahl (Auffangnetz) wartet ebenso auf dich
     if (hidden && (dialog || (a.kind === "codex" && codexWaitPanel(actions.lastScreen(a.id))))) a = { ...a, status: "blocked" };
+    // Von einem Plugin angehaltene Nachricht (cache-tax): wartet auf deine Entscheidung, Liste und Mitteilung wie bei einer Freigabe
+    const drop = dropOf(a, i);
+    if (heldDrops.update(a.id, drop && i?.dropped ? { id: drop.id, at: i.dropped.at } : null)) pushHeld(a, drop!);
     const tip = tipInfo(TIP_FILE, a.sessionId);
     const lastActive = i?.last || mtimeOf(a) || null;
     // Token-Verbrauch der Sitzung samt Subagents; liest nur, was seit dem letzten Mal dazugekommen ist
@@ -956,7 +962,7 @@ async function stateJson() {
     const welcome = !i && a.kind === "claude" ? await welcomeOf(a.id) : null;
     const live = await liveCfg(a, i, welcome);
     const usage = tp ? await sessionUsage(tp, tp.replace(/\.jsonl$/, "") + "/subagents").catch(() => null) : null;
-    return { ...a, title: plainTitle(a.title), origin: originOf(origins, a), autonomous: isAuto(autoAgents, a.id) || undefined, welcome, usage, muted: isListed(mutes, a), projectMuted: projectMuted(a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
+    return { ...a, title: plainTitle(a.title), origin: originOf(origins, a), autonomous: isAuto(autoAgents, a.id) || undefined, welcome, usage, held: drop ? { title: drop.title } : undefined, muted: isListed(mutes, a), projectMuted: projectMuted(a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()) };
   }));
   // Schläfer im Worktree wie laufende Agents dem Hauptprojekt zuordnen; blockierte Worktrees zeigt die App mit Grund
   const sleepers = sleeping.map(x => { const e = groupOf(x.cwd, x.sessionId); return { ...x, origin: originOf(origins, { id: "", sessionId: x.sessionId }), ...(e ? { proj: e.main, project: basename(e.main), ...(e.branch ? { branch: e.branch } : {}) } : {}) }; });
@@ -983,7 +989,7 @@ const dialogWatch = new DialogWatch();
 const maybeBlocked = new Set<string>();
 // Davon die mit sichtbarer Frage: sie warten auf dich, obwohl herdr es nicht meldet (push.ts). Die Mitteilung setzt pushHidden (unten)
 const hiddenQs = new HiddenQuestions(Date.now() + 30_000);
-const effStatus = (a: Agent): Status => shownStatus(a, maybeBlocked.has(a.id), hiddenQs);
+const effStatus = (a: Agent): Status => heldStatus(shownStatus(a, maybeBlocked.has(a.id), hiddenQs), heldDrops.has(a.id));
 let pushHidden: (a: Agent) => void = () => {};
 let dialogBusy = false;
 const trusted = new Set<string>();
@@ -1628,6 +1634,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     dismissedDrops = pruneDismissed({ ...dismissedDrops, [d.id]: Date.now() });
     writeJson("dropped.json", dismissedDrops);
     broadcast({ type: "feed", pane: a.id });
+    scheduleState();
     return json({ ok: true, text: b.send ? undefined : d.msg });
   }
   if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/queue\/([\w-]+)\/send$/))) {
@@ -3588,6 +3595,19 @@ function schedulePush(a: Agent, to: Status) {
 hooks.onStatus.push((a, _from, to) => schedulePush(a, to));
 // Frage erschienen, herdr meldet aber nicht "wartet": ersetzt die geplante "fertig"-Mitteilung
 pushHidden = a => schedulePush(a, "blocked");
+// Nachricht von einem Plugin angehalten (cache-tax): eigener Zeitgeber statt pushDebounce, sonst verdrängt ein "fertig" im
+// selben Moment die Mitteilung. Das "fertig" selbst unterbleibt, weil effStatus den Agent dann als wartend zeigt.
+pushHeld = (a, drop) => {
+  broadcast({ type: "activity", entry: activity.add({ s: "blocked", pane: a.id, project: a.project, w: "Nachricht angehalten", d: drop.title }) });
+  setTimeout(() => {
+    const cur = liveStatus(a.id);
+    if (!cur || cur.status === "working" || !heldDrops.is(a.id, drop.id) || !shouldNotify("blocked", settings, new Date(), isListed(mutes, cur), projectMuted(cur))) return;
+    pushDebounce.cancel(a.id);
+    const waiting = waitingCount(shownAgents(), a.id, "blocked");
+    void pushHub.notifyAll({ ...heldPayload({ id: cur.id, project: cur.project, title: plainTitle(cur.title) }, drop.title, L()), waiting }).catch(e => console.error("Push:", e));
+  }, PUSH_DELAY.blocked ?? 2_500);
+};
+poller.addEventListener("snapshot", () => heldDrops.keepOnly(new Set(poller.snapshot.agents.map(x => x.id))));
 poller.addEventListener("snapshot", () => pushDebounce.forget(new Set(poller.snapshot.agents.map(x => x.id))));
 // Agent-Schnittstelle und Push erst hier: sie brauchen pushHub
 agentRoute = agentApiRoutes({ poller, settings: () => settings, pushHub, activity, limit: agentNotifyLimit, backlog, backlogLimit, projectOf: projectOfDir, end: requestEnd });
