@@ -127,7 +127,7 @@
       '<div class="field"><label for="jName">Name</label><input id="jName" value="' + esc(e.name) + '" placeholder="z. B. Morgen-Briefing"></div>' +
       '<div class="field"><label for="jPrompt">Aufgabe</label><textarea id="jPrompt" rows="5"' + (e.optBusy ? " readonly" : "") + ' placeholder="Was soll ' + esc(engName(e.engine)) + ' tun? Zum Beispiel: Sieh meine ungelesenen Mails von heute durch und fasse das Wichtige zusammen.">' + esc(e.prompt) + '</textarea>' +
         '<div class="jopt">' + U().optSelect("jOptModel", e.optBusy) +
-        '<button type="button" class="btn" data-jopt' + (e.optBusy ? " disabled" : "") + '>' + (e.optBusy ? "Verbessere …" : "✨ Mit KI verbessern") + '</button>' +
+        '<button type="button" class="btn" data-jopt' + (e.optBusy ? ' disabled aria-busy="true"' : "") + '>' + (e.optBusy ? '<span class="spin" aria-hidden="true"></span>Verbessere …' : "✨ Mit KI verbessern") + '</button>' +
         (e.promptBefore !== null && !e.optBusy ? '<button type="button" class="btn ghost" data-jopt-undo>Rückgängig</button>' : "") + '</div></div>' +
       '<div class="field"><label for="jProj">Ordner</label><select id="jProj">' + e.projects.map(p => { const full = root + "/" + p; return '<option value="' + esc(full) + '"' + (e.cwd === full ? " selected" : "") + '>' + esc(p) + '</option>'; }).join("") +
         '<option value="__other__"' + (e.cwd && !inList ? " selected" : "") + '>Anderer Ordner …</option></select>' +
