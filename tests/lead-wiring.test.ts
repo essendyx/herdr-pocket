@@ -35,13 +35,17 @@ test("main.ts: jede Mitteilung zu Vorhaben beachtet Ruhezeit und Stummschaltung"
   expect(section.match(/if \(leadMayPush\(/g)?.length ?? 0).toBe(pushes);
 });
 test("main.ts: Plan-Push über planPayload, hinter derselben Regel wie eine Freigabe", () => {
-  expect(section).toMatch(/async propose\(c, goal, tasks\) \{[\s\S]*?if \(leadMayPush\(a, r\.mission\.project, "blocked"\)\)\s*void pushHub\.notifyAll\(planPayload\(\{ id: c\.id, project: r\.mission\.project/);
+  expect(section).toMatch(/async propose\(c, goal, tasks\) \{[\s\S]*?if \(leadMayPush\(a, r\.mission\.project, "blocked"\)\)\s*void pushHub\.notifyAll\(\{ \.\.\.planPayload\(\{ id: c\.id, project: r\.mission\.project[^;]*waiting: waitingCount\(shownAgents\(\), c\.id, "blocked"\) \}\)/);
 });
 test("main.ts: list_projects liefert git als boolean", () => {
   expect(section).toMatch(/projects: c => \{ leadCheck\(c\); return [^\n]*git: !!p\.git/);
 });
-test("main.ts: stop_agent des Leitagents vermerkt den Stopp vorher und nimmt ihn zurück, wenn das Beenden scheitert", () => {
-  expect(section).toMatch(/async stop\(c, agent\) \{[\s\S]*?saveLead\(noteStopped\(leadStore, mission\.id, t\.id, true\)\)[\s\S]*?mcpDeps\.stop\([\s\S]*?saveLead\(noteStopped\(leadStore, mission\.id, t\.id, false\)\)/);
+test("main.ts: stop_agent des Leitagents setzt die Teilaufgabe erst nach dem Beenden auf beendet, ohne Marke vorher", () => {
+  expect(section).toMatch(/async stop\(c, agent\) \{[\s\S]*?await mcpDeps\.stop\([^;]*;\s*saveLead\(stoppedByLead\(leadStore, mission\.id, t\.id, t\)\)/);
+  expect(src).not.toMatch(/noteStopped/);
+});
+test("main.ts: die Oberfläche gibt shown an decide weiter", () => {
+  expect(section).toMatch(/async decide\(id: string, approve: string\[\], note: string, shown\?: string\[\]\) \{\s*const r = decidePlan\(leadStore, id, approve, shown\)/);
 });
 test("main.ts: pruneLeads läuft zusätzlich alle 30 s, der Zeitgeber hält den Prozess nicht am Leben", () => {
   expect(src).toMatch(/poller\.addEventListener\("snapshot", \(\) => pruneLeads\(\)\);/);

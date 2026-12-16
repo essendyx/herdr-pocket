@@ -100,7 +100,7 @@ import { autoCloseOf, autoPick, AUTO_CLOSE_HOURS, type CleanCand } from "./mcpcl
 import { prStatus } from "./mcpprs.ts";
 import { listRepos } from "./overview.ts";
 import { autonomousSuffix, autonomousOnPrompt, autonomousOffPrompt, leadSuffix, leadDecisionText, leadReportText, leadStoppedText, type ReportItem } from "./mcpprompts.ts";
-import { cleanStore, setLead, leadAt, sameDir, undelivered, markDelivered, openMission, awaiting, childOf, claimStart, noteStarted, startFailed, ownChild, resultChild, noteSummary, leadBusy, noteStopped, startedNote, noteStatus, stopMission, marksOf, rehome, LeadError, LEAD_LIMITS, prune as pruneLead, propose as proposePlan, decide as decidePlan, finish as finishPlan, setLimit as setLeadLimit, type LeadStore, type TaskInput, type Report } from "./lead.ts";
+import { cleanStore, setLead, leadAt, sameDir, undelivered, markDelivered, openMission, awaiting, childOf, claimStart, noteStarted, startFailed, ownChild, resultChild, noteSummary, leadBusy, stoppedByLead, startedNote, noteStatus, stopMission, marksOf, rehome, LeadError, LEAD_LIMITS, prune as pruneLead, propose as proposePlan, decide as decidePlan, finish as finishPlan, setLimit as setLeadLimit, type LeadStore, type TaskInput, type Report } from "./lead.ts";
 import { ReportBuffer, freshReports, reportItems, endAll } from "./leadreports.ts";
 import { missionsRoutes, publicMission } from "./routes/missions.ts";
 import type { LeadApi } from "./routes/agentapi.ts";
@@ -3693,10 +3693,10 @@ const leadApi: LeadApi = {
     const r = proposePlan(leadStore, c.id, goal, input, Date.now());
     saveLead(r.store);
     leadLog(c.id, r.mission.project, "Plan vorgeschlagen (" + r.added.length + " Teilaufgaben): " + r.mission.goal.slice(0, 300));
-    // Push wie bei einer wartenden Freigabe (planPayload), Tipp öffnet den Chat des Leitagents
+    // Push wie bei einer wartenden Freigabe (planPayload, mit Zahl am App-Symbol), Tipp öffnet den Chat des Leitagents
     const a = agentOf(c.id);
     if (leadMayPush(a, r.mission.project, "blocked"))
-      void pushHub.notifyAll(planPayload({ id: c.id, project: r.mission.project, title: plainTitle(a?.title || "") }, r.mission.goal, r.added.length, L())).catch(e => console.error("Push:", e));
+      void pushHub.notifyAll({ ...planPayload({ id: c.id, project: r.mission.project, title: plainTitle(a?.title || "") }, r.mission.goal, r.added.length, L()), waiting: waitingCount(shownAgents(), c.id, "blocked") }).catch(e => console.error("Push:", e));
     return { mission: r.mission.id, tasks: r.added.map(t => ({ id: t.id, project: t.project, kind: pubKind(t.kind) })) };
   },
   async start(c, taskId, context) {
@@ -3759,10 +3759,10 @@ const leadApi: LeadApi = {
     const { mission, task: t } = ownChild(leadStore, c.id, agent);
     const a = leadAgent(t.pane, t.cwd);
     if (!a) throw new LeadError(404, "Sub-agent " + agent + " is not running anymore.");
-    // Vorher vermerken: verschwindet das Fenster, meldet pruneLeads es nicht als "beendet" (noteStopped)
-    saveLead(noteStopped(leadStore, mission.id, t.id, true));
-    try { await mcpDeps.stop(a.id, { archive: true, force: true }); }
-    catch (e) { saveLead(noteStopped(leadStore, mission.id, t.id, false)); throw e; }
+    // Erst nach dem Beenden vermerken: sofort "beendet", ohne Bericht (stoppedByLead). Scheitert es, bleibt alles, wie es war;
+    // stürzt die App mitten im Stopp ab, meldet pruneLeads das verschwundene Fenster wie sonst als "beendet".
+    await mcpDeps.stop(a.id, { archive: true, force: true });
+    saveLead(stoppedByLead(leadStore, mission.id, t.id, t));
     leadLog(c.id, mission.project, "Teilagent " + t.id + " beendet (" + t.project + ")");
   },
   async finish(c, summary) {
@@ -3777,8 +3777,8 @@ const leadApi: LeadApi = {
 // Oberfläche (routes/missions.ts): Plan entscheiden, alles stoppen, Limit je Vorhaben
 const missionsDeps = {
   list: () => ({ limit: leadStore.limit, limits: LEAD_LIMITS, missions: openMissions() }),
-  async decide(id: string, approve: string[], note: string) {
-    const r = decidePlan(leadStore, id, approve);
+  async decide(id: string, approve: string[], note: string, shown?: string[]) {
+    const r = decidePlan(leadStore, id, approve, shown);
     saveLead(r.store);
     leadLog(r.mission.lead, r.mission.project, "Plan entschieden: " + (r.approved.length ? "freigegeben " + r.approved.map(t => t.id).join(", ") : "nichts freigegeben") +
       (r.dropped.length ? ", abgelehnt " + r.dropped.map(t => t.id).join(", ") : "") + (note ? "\n\n" + note : ""));

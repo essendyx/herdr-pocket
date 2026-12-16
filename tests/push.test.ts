@@ -174,6 +174,8 @@ test("planPayload: Projekt als Titel, Ziel gekürzt, Zahl der Teilaufgaben, engl
 test("planPayload: eigenes Tag je Leitagent, keine Knöpfe, das Ziel selbst bleibt unübersetzt", () => {
   const p = planPayload({ id: "w1:p4", project: "shop", title: "Leitung" }, "Tests und Doku für den Warenkorb", 2, "en");
   expect(p.tag).toBe("plan:w1:p4");
+  // Wie eine Freigabe: Zustand blocked, damit der Service Worker einen zweiten Vorschlag erneut meldet (renotify)
+  expect(p.status).toBe("blocked");
   expect(p.body).toBe("Plan waits for approval: Tests und Doku für den Warenkorb (2 sub-tasks)");
   expect("actions" in p || "hash" in p).toBe(false);
   expect(planPayload({ id: "w1:p4", project: "shop", title: "" }, "Ziel", 1, "de").body).toBe("Plan wartet auf Freigabe: Ziel (1 Teilaufgabe)");

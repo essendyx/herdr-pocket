@@ -8,7 +8,8 @@ export type PublicMission = { id: string; lead: string; project: string; goal: s
   tasks: { id: string; project: string; kind: string; task: string; title?: string; model?: string; effort?: string; mode?: string; branch?: string; autonomous?: boolean; state: string; agent?: string; status?: string }[] };
 export type MissionsDeps = {
   list(): { limit: number; limits: number[]; missions: PublicMission[] };
-  decide(id: string, approve: string[], note: string): Promise<void>;
+  // shown: IDs der vorgeschlagenen Teilaufgaben, die die Karte zeigte (lead.ts checkShown); fehlt bei älteren Oberflächen
+  decide(id: string, approve: string[], note: string, shown?: string[]): Promise<void>;
   stop(id: string): Promise<void>;
   setLimit(n: number): void;
 };
@@ -47,7 +48,9 @@ export function missionsRoutes(d: MissionsDeps): Route {
         const b = await body();
         if (!Array.isArray(b.approve) || !b.approve.every((x: unknown) => typeof x === "string")) return fail(400, "Auswahl muss eine Liste von Teilaufgaben sein");
         if (b.note !== undefined && typeof b.note !== "string") return fail(400, "Hinweis muss Text sein");
-        await d.decide(m[1], b.approve, String(b.note ?? "").trim().slice(0, NOTE_MAX));
+        if (b.shown !== undefined && (!Array.isArray(b.shown) || !b.shown.every((x: unknown) => typeof x === "string"))) return fail(400, "Angezeigte Teilaufgaben müssen eine Liste sein");
+        const note = String(b.note ?? "").trim().slice(0, NOTE_MAX);
+        if (b.shown === undefined) await d.decide(m[1], b.approve, note); else await d.decide(m[1], b.approve, note, b.shown);
         return json({ ok: true });
       }
       if (m && req.method === "POST" && m[2] === "stop") { await d.stop(m[1]); return json({ ok: true }); }

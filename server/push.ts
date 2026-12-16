@@ -173,10 +173,12 @@ export function heldPayload(a: { id: string; project: string; title?: string }, 
 
 // Plan eines Leitagents wartet auf deine Freigabe: Projekt im Titel, im Text Ziel (gekürzt) und Zahl der Teilaufgaben. Keine
 // Knöpfe, entschieden wird in der Karte im Chat; Antippen öffnet den Leitagent. Übersetzt werden nur die festen Teile, nie das Ziel.
+// Zustand blocked wie bei einer Freigabe: der Service Worker meldet einen neuen Vorschlag erneut (renotify); die Zahl am
+// App-Symbol (waiting) setzt main.ts dazu.
 export const PLAN_GOAL_MAX = 120;
-export function planPayload(a: { id: string; project: string; title: string }, goal: string, count: number, lang: Lang): { title: string; body: string; pane: string; tag: string } {
+export function planPayload(a: { id: string; project: string; title: string }, goal: string, count: number, lang: Lang): { title: string; body: string; pane: string; tag: string; status: "blocked" } {
   const n = tr(count === 1 ? "{n} Teilaufgabe" : "{n} Teilaufgaben", lang).replace("{n}", String(count));
-  return { title: a.project, body: tr("Plan wartet auf Freigabe", lang) + ": " + clip(plainReply(goal), PLAN_GOAL_MAX) + " (" + n + ")", pane: a.id, tag: "plan:" + a.id };
+  return { title: a.project, body: tr("Plan wartet auf Freigabe", lang) + ": " + clip(plainReply(goal), PLAN_GOAL_MAX) + " (" + n + ")", pane: a.id, tag: "plan:" + a.id, status: "blocked" };
 }
 
 // Wartende Agents nach dem Wechsel von pane auf to; zählt pane genau einmal, auch wenn der Schnappschuss noch den alten Stand hat
