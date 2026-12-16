@@ -27,8 +27,29 @@ const agents = [
     dialog: null, ctx: 0, model: null, effort: null, mode: null, hasHistory: false },
   { ...base, id: "w1:p4", kind: "claude", ws: "w1", tab: "w1:t4", project: "webshop", cwd: "/home/alex/src/webshop", title: "Tests für den Warenkorb", status: "idle", sessionId: "s7", since: now - 5 * H, lastActive: now - 5 * H,
     dialog: null, ctx: 18, model: "claude-haiku-5-5", effort: "low", mode: "auto" },
+  // Leitagent mit Plan, der auf die Freigabe wartet (Marke "Leitung", Karte im Chat)
+  { ...base, id: "w1:p5", kind: "claude", ws: "w1", tab: "w1:t5", project: "webshop", cwd: "/home/alex/src/webshop", title: "Newsletter-Anmeldung einbauen", status: "done", sessionId: "s8", since: now - 4 * min, lastActive: now - min,
+    dialog: null, ctx: 12, model: "claude-opus-5-5", effort: "high", mode: "default", lead: true, leadPlan: { mission: "m1", count: 3 } },
+  // Zweiter Leitagent mit freigegebenem Vorhaben und ein Teilagent davon (Marke "von homelab", Stand-Karte)
+  { ...base, id: "w2:p4", kind: "codex", ws: "w2", tab: "w2:t4", project: "homelab", cwd: "/home/alex/src/homelab", title: "Backups auf allen Rechnern prüfen", status: "done", sessionId: "s9", since: now - 30 * min, lastActive: now - 9 * min,
+    dialog: null, ctx: 20, model: "gpt-5.5", effort: "medium", mode: null, lead: true },
+  { ...base, id: "w2:p5", kind: "codex", ws: "w2", tab: "w2:t5", project: "dotfiles", cwd: "/home/alex/src/dotfiles-backup", title: "Backup-Ordner in dotfiles ergänzen", status: "working", sessionId: "s10", since: now - 8 * min, lastActive: now,
+    dialog: null, ctx: 31, model: "gpt-5.5", effort: "medium", mode: null, parent: "w2:p4", task: "t1" },
 ];
-const STATE = { ok: true, spaces: [{ id: "w1", label: "Arbeit", number: 1 }, { id: "w2", label: "Privat", number: 2 }], shells: [{ id: "w2:p9", ws: "w2", cwd: "/home/alex/src/homelab", title: "" }], agents,
+// Vorhaben der Leitagents (wie GET /api/missions bzw. missions im Zustand)
+const missions = [
+  { id: "m1", lead: "w1:p5", project: "webshop", goal: "Newsletter-Anmeldung im Shop und im Blog einbauen, mit Bestätigungsmail und Tests", state: "open", awaiting: true, cost: null, tasks: [
+    { id: "t1", project: "webshop", kind: "claude", task: "Anmeldeformular im Checkout und im Fußbereich einbauen, Adresse prüfen und mit Double-Opt-in speichern.", title: "Formular im Shop", model: "claude-opus-5-5", effort: "high", branch: "feature/newsletter", state: "proposed" },
+    { id: "t2", project: "blog", kind: "codex", task: "Im Blog unter jedem Artikel ein kurzes Anmeldefeld zeigen, das dieselbe Schnittstelle wie der Shop nutzt.", title: "Anmeldefeld im Blog", autonomous: true, state: "proposed" },
+    { id: "t3", project: "webshop", kind: "claude", task: "Tests für Anmeldung, Bestätigung und Abmeldung schreiben.", model: "claude-sonnet-5-5", state: "proposed" },
+  ] },
+  { id: "m2", lead: "w2:p4", project: "homelab", goal: "Backups auf allen Rechnern prüfen und fehlende Ordner ergänzen", state: "open", awaiting: false, cost: 1.86, tasks: [
+    { id: "t1", project: "dotfiles", kind: "codex", task: "Backup-Ordner in dotfiles ergänzen", state: "running", agent: "w2:p5", status: "working" },
+    { id: "t2", project: "homelab", kind: "codex", task: "Zeitplan der Sicherung auf dem NAS prüfen", state: "done" },
+    { id: "t3", project: "recipes", kind: "codex", task: "Datenbank der Rezepte in die Sicherung aufnehmen", state: "dropped" },
+  ] },
+];
+const STATE = { ok: true, spaces: [{ id: "w1", label: "Arbeit", number: 1 }, { id: "w2", label: "Privat", number: 2 }], shells: [{ id: "w2:p9", ws: "w2", cwd: "/home/alex/src/homelab", title: "" }], agents, missions,
   usage: { at: now, five: { pct: 34, resetsAt: now + 2 * H + 20 * min }, week: { pct: 58, resetsAt: now + 3 * 24 * H } } };
 
 const FEEDS = {
@@ -44,6 +65,9 @@ const FEEDS = {
   ],
   "w1:p2": [{ t: "user", v: "Plane das Datenmodell für die Beete. Noch nichts ändern." }, { t: "text", v: "Ich brauche vorher eine Entscheidung zur Datenbank." }],
   "w1:p1": [{ t: "user", v: "Bitte auf Staging ausrollen." }, { t: "text", v: "Die Tests sind grün. Ich rolle jetzt auf Staging aus." }],
+  "w1:p5": [{ t: "user", v: "Bau eine Newsletter-Anmeldung in Shop und Blog ein, mit Bestätigungsmail und Tests." }, { t: "text", v: "Ich habe dir einen Plan mit drei Teilaufgaben vorgelegt. Sobald du ihn freigibst, starte ich die Agents." }],
+  "w2:p4": [{ t: "user", v: "Prüf die Backups auf allen Rechnern und ergänze, was fehlt." }, { t: "text", v: "Der Plan ist freigegeben, der erste Teilagent läuft. Ich melde mich, sobald alle Berichte da sind." }],
+  "w2:p5": [{ t: "user", v: "Backup-Ordner in dotfiles ergänzen" }, { t: "text", v: "Ich ergänze die fehlenden Ordner in der Liste der Sicherung." }],
   "w2:p1": [{ t: "user", v: "Prüf bitte das Backup-Skript, ob alle Ordner drin sind." }, { t: "text", v: "Zwei Pfade fehlten, ich habe sie ergänzt. Das Skript läuft jetzt sauber durch." }, { t: "user", v: "/usage" }],
 };
 // Offenes Menü im Terminal (hier /usage), wird im Chat als Karte gezeigt
@@ -84,6 +108,7 @@ async function page(b, opts) {
       if (u.pathname === "/api/state") return J(STATE);
       if (u.pathname === "/api/activity") return J({ entries: ACT });
       if (u.pathname === "/api/settings") return J({ notify: { blocked: true, done: true, working: false }, quiet: true });
+      if (u.pathname === "/api/missions") return J({ limit: 5, limits: [3, 5, 10], missions });
       if (u.pathname === "/api/projects") return J({ root: "/home/alex/src", projects: ["blog", "dotfiles", "garden-planner", "homelab", "recipes", "webshop"] });
       if (u.pathname.endsWith("/commands")) return J({ commands: COMMANDS });
       const m = u.pathname.match(/^\/api\/agents\/([^/]+)\/feed$/);
@@ -188,6 +213,36 @@ async function shootPhone(p, b, name, scheme) {
   await p.click("[data-usage]"); await p.waitForTimeout(300);
   await shootPhone(p, b, "mobile-usage", "dark");
   await p.context().close();
+
+  // Leitagent: Marken in der Liste, Plan-Karte zur Freigabe und Stand-Karte des freigegebenen Vorhabens, hell und dunkel
+  const toCard = async p => { await p.evaluate(() => { const c = document.querySelector("[data-vh-host] .vhcard"); if (c) c.scrollIntoView({ block: "start" }); }); await p.waitForTimeout(200); };
+  for (const scheme of ["dark", "light"]) {
+    p = await fresh(scheme);
+    await p.evaluate(() => { const c = document.querySelector('.cardhit[data-agent="w2:p5"]'); if (c) c.scrollIntoView({ block: "center" }); });
+    await p.waitForTimeout(200);
+    await shootPhone(p, b, "mobile-lead-list-" + scheme, scheme);
+    await p.context().close();
+
+    p = await fresh(scheme);
+    await p.click('.cardhit[data-agent="w1:p5"]', { position: { x: 20, y: 10 } }); await p.waitForTimeout(600);
+    await toCard(p);
+    await shootPhone(p, b, "mobile-lead-plan-" + scheme, scheme);
+    await p.context().close();
+
+    p = await fresh(scheme);
+    await p.click('.cardhit[data-agent="w2:p4"]', { position: { x: 20, y: 10 } }); await p.waitForTimeout(600);
+    await toCard(p);
+    await shootPhone(p, b, "mobile-lead-status-" + scheme, scheme);
+    await p.context().close();
+
+    for (const [id, name] of [["w1:p5", "plan"], ["w2:p4", "status"]]) {
+      p = await page(b, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: scheme });
+      await p.click('.cardhit[data-agent="' + id + '"]', { position: { x: 20, y: 10 } }); await p.waitForTimeout(600);
+      await toCard(p);
+      await p.screenshot({ path: path.join(OUT, "desktop-lead-" + name + "-" + scheme + ".png") });
+      await p.context().close();
+    }
+  }
 
   await b.close();
 })().catch(e => { console.error(e); process.exit(1); });

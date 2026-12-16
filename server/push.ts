@@ -6,8 +6,9 @@ import type { Status } from "./model.ts";
 
 // status: neuer Zustand des Agents; waiting: so viele Agents warten gerade (Zähler am App-Symbol, Service Worker)
 // hash/actions: offene Freigabe, die der Service Worker per Knopf direkt beantworten kann (action "opt:<Nummer>")
+// tag: eigene Kennung der Mitteilung (sonst das Fenster), damit sie eine andere desselben Agents nicht ersetzt
 export type PushAction = { action: string; title: string };
-export type Payload = { title: string; body: string; pane: string; status?: Status; waiting?: number; hash?: string; actions?: PushAction[] };
+export type Payload = { title: string; body: string; pane: string; status?: Status; waiting?: number; hash?: string; actions?: PushAction[]; tag?: string };
 type Sub = { endpoint: string; keys: { p256dh: string; auth: string } };
 type Sender = (sub: Sub, data: string) => Promise<unknown>;
 
@@ -168,6 +169,14 @@ export function heldPayload(a: { id: string; project: string; title?: string }, 
   const agent = plainReply(a.title || "");
   p.body = clip([agent && agent !== a.project ? agent : "", tr(what, lang)].filter(Boolean).join("\n"), ASK_BODY_MAX);
   return p;
+}
+
+// Plan eines Leitagents wartet auf deine Freigabe: Projekt im Titel, im Text Ziel (gekürzt) und Zahl der Teilaufgaben. Keine
+// Knöpfe, entschieden wird in der Karte im Chat; Antippen öffnet den Leitagent. Übersetzt werden nur die festen Teile, nie das Ziel.
+export const PLAN_GOAL_MAX = 120;
+export function planPayload(a: { id: string; project: string; title: string }, goal: string, count: number, lang: Lang): { title: string; body: string; pane: string; tag: string } {
+  const n = tr(count === 1 ? "{n} Teilaufgabe" : "{n} Teilaufgaben", lang).replace("{n}", String(count));
+  return { title: a.project, body: tr("Plan wartet auf Freigabe", lang) + ": " + clip(plainReply(goal), PLAN_GOAL_MAX) + " (" + n + ")", pane: a.id, tag: "plan:" + a.id };
 }
 
 // Wartende Agents nach dem Wechsel von pane auf to; zählt pane genau einmal, auch wenn der Schnappschuss noch den alten Stand hat

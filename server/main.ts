@@ -88,7 +88,7 @@ import { hasNameMaterial, parseAiName, renameAiUser, RENAME_AI_SYSTEM } from "./
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName } from "./store.ts";
 import { call, DEFAULT_SOCKET } from "./herdr.ts";
 import { browserHealth, subPath, proxyHttp, isUpgrade, protocolsOf, targetUrl, openBridge, type Bridge } from "./browser.ts";
-import { PushHub, PushDebounce, PUSH_DELAY, HiddenQuestions, shownStatus, setupVapid, shouldNotify, inQuiet, pushPayload as basePayload, blockedPayload, heldPayload, waitingCount, oneLiner } from "./push.ts";
+import { PushHub, PushDebounce, PUSH_DELAY, HiddenQuestions, shownStatus, setupVapid, shouldNotify, inQuiet, pushPayload as basePayload, blockedPayload, heldPayload, planPayload, waitingCount, oneLiner } from "./push.ts";
 import { addWorktree, dropWorktree, copyIncluded, checkSaved, removeWorktree, forgetWorktree, WorktreeError } from "./worktree.ts";
 import { ownerOf, mainOf, usedDirs, markFree, sweep, prune, costsByMain, type WtEntry } from "./wtstore.ts";
 import { handoffCommand } from "./handoff.ts";
@@ -3691,10 +3691,10 @@ const leadApi: LeadApi = {
     const r = proposePlan(leadStore, c.id, goal, input, Date.now());
     saveLead(r.store);
     leadLog(c.id, r.mission.project, "Plan vorgeschlagen (" + r.added.length + " Teilaufgaben): " + r.mission.goal.slice(0, 300));
-    // Push wie bei einer wartenden Freigabe, Tipp öffnet den Chat des Leitagents
+    // Push wie bei einer wartenden Freigabe (planPayload), Tipp öffnet den Chat des Leitagents
     const a = agentOf(c.id);
     if (leadMayPush(a, r.mission.project, "blocked"))
-      void pushHub.notifyAll({ title: r.mission.project, body: r.mission.goal.slice(0, 120) + " (" + tr("{n} Teilaufgaben", L()).replace("{n}", String(r.added.length)) + ")", pane: c.id }).catch(e => console.error("Push:", e));
+      void pushHub.notifyAll(planPayload({ id: c.id, project: r.mission.project, title: plainTitle(a?.title || "") }, r.mission.goal, r.added.length, L())).catch(e => console.error("Push:", e));
     return { mission: r.mission.id, tasks: r.added.map(t => ({ id: t.id, project: t.project, kind: pubKind(t.kind) })) };
   },
   async start(c, taskId, context) {

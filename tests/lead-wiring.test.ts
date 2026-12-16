@@ -34,3 +34,6 @@ test("main.ts: jede Mitteilung zu Vorhaben beachtet Ruhezeit und Stummschaltung"
   expect(pushes).toBeGreaterThanOrEqual(3);
   expect(section.match(/if \(leadMayPush\(/g)?.length ?? 0).toBe(pushes);
 });
+test("main.ts: Plan-Push über planPayload, hinter derselben Regel wie eine Freigabe", () => {
+  expect(section).toMatch(/async propose\(c, goal, tasks\) \{[\s\S]*?if \(leadMayPush\(a, r\.mission\.project, "blocked"\)\)\s*void pushHub\.notifyAll\(planPayload\(\{ id: c\.id, project: r\.mission\.project/);
+});

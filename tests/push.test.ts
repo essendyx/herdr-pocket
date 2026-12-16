@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { shouldNotify, PushHub, pushPayload } from "../server/push.ts";
+import { shouldNotify, PushHub, pushPayload, planPayload } from "../server/push.ts";
 import { DEFAULT_SETTINGS, type Settings } from "../server/store.ts";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -164,4 +164,17 @@ test("shownStatus: bloßer Verdacht (offenes Werkzeug, Codex fertig) ist nicht w
   // Nicht mehr verdächtig: eine alte Merkung zählt nicht
   h.update("p5", false, "x");
   expect(shownStatus({ id: "p5", status: "done" }, false, h)).toBe("done");
+});
+
+test("planPayload: Projekt als Titel, Ziel gekürzt, Zahl der Teilaufgaben, englisch übersetzt", () => {
+  const p = planPayload({ id: "p1", project: "shop", title: "" }, "Z".repeat(200), 3, "de");
+  expect(p.title).toBe("shop"); expect(p.body).toContain("(3 Teilaufgaben)"); expect(p.body.length).toBeLessThan(180); expect(p.pane).toBe("p1");
+  expect(planPayload({ id: "p1", project: "shop", title: "" }, "Goal", 1, "en").body).toMatch(/Plan waits for approval/);
+});
+test("planPayload: eigenes Tag je Leitagent, keine Knöpfe, das Ziel selbst bleibt unübersetzt", () => {
+  const p = planPayload({ id: "w1:p4", project: "shop", title: "Leitung" }, "Tests und Doku für den Warenkorb", 2, "en");
+  expect(p.tag).toBe("plan:w1:p4");
+  expect(p.body).toBe("Plan waits for approval: Tests und Doku für den Warenkorb (2 sub-tasks)");
+  expect("actions" in p || "hash" in p).toBe(false);
+  expect(planPayload({ id: "w1:p4", project: "shop", title: "" }, "Ziel", 1, "de").body).toBe("Plan wartet auf Freigabe: Ziel (1 Teilaufgabe)");
 });
