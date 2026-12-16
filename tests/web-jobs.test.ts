@@ -119,6 +119,21 @@ test("Löschen auf der Karte fragt einmal nach", async () => {
   await w.happyDOM.abort(); w.close();
 });
 
+test("Telegram in den Funktionen aus: die Karte nennt Telegram nicht mehr als Ziel", async () => {
+  const st = STATE as any, was = st.features;
+  const open = async () => {
+    const w = await boot();
+    (w.document.querySelector('.tabbar [data-tab="jobs"]') as any).click();
+    await new Promise(r => setTimeout(r, 80));
+    const text = w.document.querySelector(".jcard")!.textContent || "";
+    await w.happyDOM.abort(); w.close();
+    return text;
+  };
+  expect(await open()).toContain("Telegram");
+  st.features = { kinds: ["claude", "codex", "agy", "opencode"], localModel: "", telegram: false, mail: true, search: true, gh: true };
+  try { expect(await open()).not.toContain("Telegram"); } finally { st.features = was; }
+});
+
 test("Ohne Claude: Aufträge-Tab und Optimieren ausgeblendet", async () => {
   const st = STATE as any, was = st.features;
   st.features = { kinds: ["codex", "opencode"], localModel: "", telegram: true, mail: false, search: true, gh: true };

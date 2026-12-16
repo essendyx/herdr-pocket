@@ -693,6 +693,8 @@ const jobs = new JobStore(STATE_DIR, jobSpawn, async (j, r) => {
 // Nur vollständig eingerichtet (mit Passwort, wenn ein Benutzer eingetragen ist); sonst schickt der Agent wie früher selbst
 const smtpReady = () => { const s = loadSmtp(STATE_DIR); return !!s && (!s.user || !!smtpPass(STATE_DIR)); };
 jobs.appMail = () => !!FEATURES.mail && smtpReady();
+// Funktionsschalter Telegram aus: Aufträge schicken nichts per Telegram, auch wenn ihr eigener Schalter an ist
+jobs.appTelegram = () => FEATURES.telegram !== false;
 setInterval(() => jobs.tick(), 30_000);
 
 // Hintergrund-KI (Stufe 3): Anbieter für Optimierer, Zusammenfassung, Gespräch und Aufträge, siehe ai.ts
@@ -2028,7 +2030,7 @@ async function route(req: Request, url: URL): Promise<Response> {
   if (req.method === "POST" && p === "/api/jobs/optimize") {
     try { const b = await body(); const e = aiEngine(b.optEngine); if (!PROVIDERS.includes(e as Provider)) return fail(400, e);
       const mo = aiModel(b.optModel, true, e); if (typeof mo === "string") return fail(400, mo);
-      return json({ prompt: await optimizePrompt(jobSpawn, b, mo.model || "opus", "job", aiAsk(e as Provider), loadOptPrompts(STATE_DIR).job) }); }
+      return json({ prompt: await optimizePrompt(jobSpawn, { ...b, telegram: !!b.telegram && jobs.appTelegram() }, mo.model || "opus", "job", aiAsk(e as Provider), loadOptPrompts(STATE_DIR).job) }); }
     catch (e: any) { if (e instanceof JobError) return fail(e.status, e.message); return fail(502, e?.message || String(e)); }
   }
   if ((r = m(/^\/api\/jobs\/([\w-]+)(\/run|\/runs)?$/))) {
@@ -3302,7 +3304,7 @@ const mcpDeps: McpDeps = {
     canRun: () => canRunJobs(FEATURES.kinds || []),
     engines: jobEngines,
     root: () => PROJECTS_ROOT,
-    telegram: () => { const g = telegramGroups(STATE_DIR); return { ready: !!telegramToken(STATE_DIR) && g.length > 0, groups: g.map(x => x.id) }; },
+    telegram: () => { const g = telegramGroups(STATE_DIR); return { on: jobs.appTelegram(), ready: !!telegramToken(STATE_DIR) && g.length > 0, groups: g.map(x => x.id) }; },
   },
   unschedule(id) {
     const it = mcpAfter.find(x => x.id === id);

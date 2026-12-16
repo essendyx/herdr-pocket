@@ -198,6 +198,9 @@ test("scheduleBody, localIso, jobErrorText", () => {
   const o = { partial: true, projects: [{ name: "Shop" }], root: "/r/", engines: ["claude", "agy"], telegram: { ready: true, groups: ["-1"] } };
   expect(scheduleBody({ project: "shop", kind: "Antigravity", email: ["a@b.de", " c@d.de "], cron: " 0   7 * * * " }, o).body).toEqual({ cwd: "/r/Shop", engine: "agy", email: "a@b.de, c@d.de", cron: "0 7 * * *" });
   expect(scheduleBody({ telegram_group: "-2" }, o).warnings[0]).toContain("not among the groups");
+  // Telegram in den Funktionen ausgeschaltet: der Auftrag wird angelegt, aber es geht nichts raus
+  expect(scheduleBody({ telegram: true }, o).warnings).toEqual([]);
+  expect(scheduleBody({ telegram: true }, { ...o, telegram: { on: false, ready: true, groups: ["-1"] } }).warnings).toEqual(["Telegram is switched off in the app (Settings, Features): results are not sent by Telegram until it is switched on."]);
   expect(() => scheduleBody({ name: "" }, o)).toThrow(ScheduleArgError);
   expect(localIso(new Date(2026, 11, 15, 7, 0, 0).getTime())).toMatch(/^2026-12-15T07:00:00[+-]\d\d:\d\d$/);
   expect(jobErrorText("Läuft schon")).toBe("it is already running");

@@ -43,7 +43,7 @@ The app only shows what is set up. The wizard writes `~/.config/herdr-app/featur
 |---|---|---|
 | `kinds` | agents offered under "new agent" (`claude`, `codex`, `agy`, `opencode`) | installed commands |
 | `localModel` | name shown for opencode, e.g. `Qwen 3.5 9B` | empty |
-| `telegram` | Telegram in settings and jobs | on |
+| `telegram` | Telegram in settings and jobs; switched off, jobs send nothing by Telegram even if their own switch is on | on |
 | `mail` | e-mail field in jobs | an SMTP server (Settings, E-Mail, or the installer) |
 | `search` | search across all transcripts | `rg` installed |
 | `gh` | pull requests and CI | `gh` installed |
