@@ -591,7 +591,27 @@ test("Neuer Agent: Leitung gibt es auch, wenn nur Codex eingerichtet ist, bei Sh
   const w2 = await boot(); const d2 = w2.document;
   (d2.querySelector("[data-new]") as any).click();
   await tick(150);
+  const box = d2.getElementById("leadBox") as any;
+  expect(box.hidden).toBe(false);
+  // Shell: kein Schalter Leitung (die Prüfung darf nicht still entfallen)
   const shell = d2.querySelector('#kindChips [data-kind="shell"]') as any;
-  if (shell) { shell.click(); expect((d2.getElementById("leadBox") as any).hidden).toBe(true); }
+  expect(shell).not.toBeNull();
+  shell.click(); expect(box.hidden).toBe(true);
+  (d2.querySelector('#kindChips [data-kind="claude"]') as any).click(); expect(box.hidden).toBe(false);
+  // Neues Projekt: auch nicht
+  const np = d2.getElementById("np") as any;
+  np.value = "__new__"; np.dispatchEvent(new (w2 as any).Event("change", { bubbles: true }));
+  expect(box.hidden).toBe(true);
+  np.value = "idlegame"; np.dispatchEvent(new (w2 as any).Event("change", { bubbles: true }));
+  expect(box.hidden).toBe(false);
   await w2.happyDOM.abort(); w2.close();
+});
+
+test("Neuer Agent: der Hinweis am Schalter Leitung sagt, dass eine erste Nachricht nötig ist (wie bei Autonom)", async () => {
+  const w = await boot(); const d = w.document;
+  (d.querySelector("[data-new]") as any).click();
+  await tick(150);
+  expect(d.getElementById("leadBox")!.textContent).toContain("Braucht eine erste Nachricht.");
+  expect(d.getElementById("autoBox")!.textContent).toContain("Braucht eine erste Nachricht.");
+  await w.happyDOM.abort(); w.close();
 });

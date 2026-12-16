@@ -97,7 +97,7 @@
         // Autonom: nur für Projekte mit Git und echte Agents (keine Shell); sichtbar schaltet autoSync
         '<div id="autoBox" hidden>' + naRow("autoL", "Autonom", "Ohne Rückfragen bis zum gemergten PR, dann beendet er sich. Braucht eine erste Nachricht.", "data-autonom-new") + '</div>' +
         // Leitung: auch ohne Git und für jede Agent-Art, nur nicht für eine Shell und nicht im Formular fürs neue Projekt
-        '<div id="leadBox" hidden>' + naRow("leadL", "Leitung", "Zerlegt die Aufgabe, legt dir einen Plan vor und steuert danach eigene Agents", "data-lead-new") + '</div>' +
+        '<div id="leadBox" hidden>' + naRow("leadL", "Leitung", "Zerlegt die Aufgabe, legt dir einen Plan vor und steuert danach eigene Agents. Braucht eine erste Nachricht.", "data-lead-new") + '</div>' +
       '</div>' +
       // Modell, Modus, Effort, Name: eingeklappt, die Zusammenfassung zeigt die aktuelle Wahl
       '<details class="na-more" id="naMore"><summary><span class="na-st">Modell und Optionen</span><span class="na-sum" id="naSum"></span></summary><div class="na-body">' +

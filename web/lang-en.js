@@ -2721,7 +2721,7 @@ window.I18N_EN = {
   "Vorhaben abgeschlossen": "Mission finished",
   "Leitagent läuft nicht mehr, Vorhaben abgebrochen": "Lead agent is gone, mission aborted",
   "Leitung": "Lead",
-  "Zerlegt die Aufgabe, legt dir einen Plan vor und steuert danach eigene Agents": "Splits the task, shows you a plan and then steers its own agents",
+  "Zerlegt die Aufgabe, legt dir einen Plan vor und steuert danach eigene Agents. Braucht eine erste Nachricht.": "Splits the task, shows you a plan and then steers its own agents. Needs a first message.",
   "Leitung: zerlegt die Aufgabe und steuert eigene Agents": "Lead: splits the task and steers its own agents",
   "Teilagent eines Leitagents, gestartet nach dem Plan": "Sub-agent of a lead agent, started after the plan",
   "von {projekt}": "by {projekt}",
