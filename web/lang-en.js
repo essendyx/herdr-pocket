@@ -2717,5 +2717,20 @@ window.I18N_EN = {
   "von {projekt}": "by {projekt}",
   "Teilagent": "Sub-agent",
   "Plan mit {n} Teilaufgabe": "Plan with {n} sub-task",
-  "Plan mit {n} Teilaufgaben": "Plan with {n} sub-tasks"
+  "Plan mit {n} Teilaufgaben": "Plan with {n} sub-tasks",
+  "Plan zur Freigabe": "Plan for approval",
+  "Vorhaben": "Mission",
+  "Hinweis an den Leitagent (optional)": "Note for the lead agent (optional)",
+  "{n} freigeben": "Approve {n}",
+  "Freigeben": "Approve",
+  "freigegeben": "approved",
+  "abgelehnt": "declined",
+  "beendet": "ended",
+  "Weniger": "Less",
+  "Kosten: {betrag}": "Cost: {betrag}",
+  "Alle stoppen": "Stop all",
+  "Alle stoppen?": "Stop all?",
+  "Die laufenden Teilagents werden beendet, offene Teilaufgaben verworfen und das Vorhaben endet. Der Leitagent selbst bleibt.": "The running sub-agents are ended, open sub-tasks are dropped and the mission ends. The lead agent itself stays.",
+  "Alles gestoppt": "Everything stopped",
+  "Teil von: {ziel}": "Part of: {ziel}"
 };

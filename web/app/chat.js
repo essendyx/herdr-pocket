@@ -307,8 +307,10 @@
   // neuen Einträgen nur Neues eingelesen
   function feedParts(a) {
     const F = feeds[a.id];
-    if (!F) return ['<div class="loading">Lade Verlauf …</div>'];
-    const h = [];
+    // Karte des Vorhabens bzw. Zeile "Teil von" über dem Verlauf (vorhaben.js)
+    const vh = H.vorhabenParts ? H.vorhabenParts(a) : [];
+    if (!F) return [...vh, '<div class="loading">Lade Verlauf …</div>'];
+    const h = [...vh];
     let grp = [];
     const seenGk = {};
     const flush = (live) => {

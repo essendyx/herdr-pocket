@@ -36,6 +36,8 @@
     if ((state.tab === "browser" && !H.S.browser) || (state.tab === "jobs" && !hasJobs())) { setTab(state.list); return; }
     renderConn(); renderList(); renderBrowser();
     const a = byId(state.agent);
+    // Karte des Vorhabens im Chat nachführen (vorhaben.js); erscheint oder verschwindet sie, wird der Chat neu gezeichnet
+    if (H.vorhabenSync && H.vorhabenSync() && (state.tab === "agents" || state.tab === "projects")) renderMain();
     const pa = prev.agents.find(x => x.id === state.agent);
     const keyOf = x => x ? JSON.stringify([x.status, x.ctx, x.mode, x.model, x.effort, x.plan, x.subs, x.queue, x.title, x.dialog && x.dialog.hash, x.dialog && x.dialog.checked, x.dialog && x.dialog.options]) : "";
     if (state.tab === "agents" || state.tab === "projects") {
