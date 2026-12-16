@@ -43,7 +43,7 @@ const missions = [
     { id: "t2", project: "blog", kind: "codex", task: "Im Blog unter jedem Artikel ein kurzes Anmeldefeld zeigen, das dieselbe Schnittstelle wie der Shop nutzt.", title: "Anmeldefeld im Blog", autonomous: true, state: "proposed" },
     { id: "t3", project: "webshop", kind: "claude", task: "Tests für Anmeldung, Bestätigung und Abmeldung schreiben.", model: "claude-sonnet-5-5", state: "proposed" },
   ] },
-  { id: "m2", lead: "w2:p4", project: "homelab", goal: "Backups auf allen Rechnern prüfen und fehlende Ordner ergänzen", state: "open", awaiting: false, cost: 1.86, tasks: [
+  { id: "m2", lead: "w2:p4", project: "homelab", goal: "Backups auf allen Rechnern prüfen und fehlende Ordner ergänzen", state: "open", awaiting: false, cost: null, tasks: [
     { id: "t1", project: "dotfiles", kind: "codex", task: "Backup-Ordner in dotfiles ergänzen", state: "running", agent: "w2:p5", status: "working" },
     { id: "t2", project: "homelab", kind: "codex", task: "Zeitplan der Sicherung auf dem NAS prüfen", state: "done" },
     { id: "t3", project: "recipes", kind: "codex", task: "Datenbank der Rezepte in die Sicherung aufnehmen", state: "dropped" },
@@ -214,7 +214,8 @@ async function shootPhone(p, b, name, scheme) {
   await shootPhone(p, b, "mobile-usage", "dark");
   await p.context().close();
 
-  // Leitagent: Marken in der Liste, Plan-Karte zur Freigabe und Stand-Karte des freigegebenen Vorhabens, hell und dunkel
+  // Leitagent: Marken in der Liste, Plan-Karte zur Freigabe und Stand-Karte des freigegebenen Vorhabens, hell und dunkel.
+  // Die Plan-Karte steht am Ende des Verlaufs, dort öffnet der Chat; nur die Stand-Karte (oben) braucht toCard.
   const toCard = async p => { await p.evaluate(() => { const c = document.querySelector("[data-vh-host] .vhcard"); if (c) c.scrollIntoView({ block: "start" }); }); await p.waitForTimeout(200); };
   for (const scheme of ["dark", "light"]) {
     p = await fresh(scheme);
@@ -225,7 +226,6 @@ async function shootPhone(p, b, name, scheme) {
 
     p = await fresh(scheme);
     await p.click('.cardhit[data-agent="w1:p5"]', { position: { x: 20, y: 10 } }); await p.waitForTimeout(600);
-    await toCard(p);
     await shootPhone(p, b, "mobile-lead-plan-" + scheme, scheme);
     await p.context().close();
 
@@ -238,7 +238,7 @@ async function shootPhone(p, b, name, scheme) {
     for (const [id, name] of [["w1:p5", "plan"], ["w2:p4", "status"]]) {
       p = await page(b, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: scheme });
       await p.click('.cardhit[data-agent="' + id + '"]', { position: { x: 20, y: 10 } }); await p.waitForTimeout(600);
-      await toCard(p);
+      if (name === "status") await toCard(p);
       await p.screenshot({ path: path.join(OUT, "desktop-lead-" + name + "-" + scheme + ".png") });
       await p.context().close();
     }

@@ -2709,6 +2709,9 @@ window.I18N_EN = {
   "Vorhaben nicht gefunden": "Mission not found",
   "Kein Plan wartet auf eine Entscheidung": "No plan is waiting for a decision",
   "Angezeigte Teilaufgaben müssen eine Liste sein": "Shown sub-tasks must be a list",
+  "Neuer Vorschlag": "New proposal",
+  "Teilaufgabe {n}": "Sub-task {n}",
+  "{name}, Projekt {projekt}": "{name}, project {projekt}",
   "Leitagent": "Lead agent",
   "{n} Teilaufgaben": "{n} sub-tasks",
   "{n} Teilaufgabe": "{n} sub-task",
@@ -2737,7 +2740,7 @@ window.I18N_EN = {
   "Kosten: {betrag}": "Cost: {betrag}",
   "Alle stoppen": "Stop all",
   "Alle stoppen?": "Stop all?",
-  "Die laufenden Teilagents werden beendet, offene Teilaufgaben verworfen und das Vorhaben endet. Der Leitagent selbst bleibt.": "The running sub-agents are ended, open sub-tasks are dropped and the mission ends. The lead agent itself stays.",
+  "Alle gestarteten Teilagents, deren Fenster noch offen ist, werden beendet (auch fertige), offene Teilaufgaben verworfen und das Vorhaben endet. Der Leitagent selbst bleibt.": "All started sub-agents whose window is still open are ended (also finished ones), open sub-tasks are dropped and the mission ends. The lead agent itself stays.",
   "Alles gestoppt": "Everything stopped",
   "Teil von: {ziel}": "Part of: {ziel}"
 };
