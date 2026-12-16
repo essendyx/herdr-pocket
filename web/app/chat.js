@@ -76,7 +76,21 @@
   }
   // Text eigener Nachrichten zum Kopieren und Wiederverwenden (ctxmenu.js), wie quoteTexts bei den Antworten
   function userKey(v) { const k = hashStr(String(v)); delete H.userTexts[k]; H.userTexts[k] = String(v); cap(H.userTexts, 600); return k; }
+  // Systemereignis von Claude Code (z. B. <event kind="repl-eval" ...>): reiht der Harness ein, stammt nicht vom Menschen.
+  // Nur als dezente Zeile zeigen, nicht als eigene Nachricht
+  function sysEvent(v) {
+    const m = /^\s*<event\b([^>]*)>/.exec(String(v || ""));
+    if (!m) return null;
+    const attr = n => { const r = new RegExp("\\b" + n + '="([^"]*)"').exec(m[1]); return r ? r[1] : ""; };
+    return { kind: attr("kind") || "event", status: attr("status") };
+  }
+  function sysHTML(evs, waiting) {
+    const kinds = [...new Set(evs.map(e => e.kind))].join(", ");
+    const label = evs.length === 1 ? T("Systemmeldung: {art}", { art: kinds }) : T("{n} Systemmeldungen: {art}", { n: evs.length, art: kinds });
+    return '<div class="msg-sys" title="' + esc(evs.map(e => e.raw).join("\n")) + '"><span>' + esc(label) + (waiting ? " · " + esc(T("wartet")) : "") + '</span></div>';
+  }
   function itemHTML(x, speakable) {
+    if (x.t === "user" && sysEvent(x.v)) return sysHTML([{ ...sysEvent(x.v), raw: x.v }], false);
     if (x.t === "user") return '<div class="msg-user" data-uk="' + userKey(x.v) + '">' + imgHTML(x.v) + msgTime(x.at) + '</div>';
     if (x.t === "bash") {
       const tm = x.at ? new Date(x.at).toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) : "";
@@ -337,7 +351,9 @@
       else { const q = quickQuestion(lastIt.v); if (q) h.push(quickHTML(yesNo(q))); }
     }
     // Während der Arbeit geschickt: Claude Code hat sie eingereiht und nimmt sie nach dem laufenden Schritt auf
-    (F.pending || []).forEach(v => { h.push('<div class="msg-user pending" data-uk="' + userKey(v) + '">' + imgHTML(v) + '<small data-i18n>' + esc(T("wartet, {agent} liest sie nach dem laufenden Schritt", { agent: kindName(a) })) + '</small></div>'); });
+    const pendEv = (F.pending || []).filter(v => sysEvent(v)).map(v => ({ ...sysEvent(v), raw: v }));
+    if (pendEv.length) h.push(sysHTML(pendEv, true));
+    (F.pending || []).filter(v => !sysEvent(v)).forEach(v => { h.push('<div class="msg-user pending" data-uk="' + userKey(v) + '">' + imgHTML(v) + '<small data-i18n>' + esc(T("wartet, {agent} liest sie nach dem laufenden Schritt", { agent: kindName(a) })) + '</small></div>'); });
     if (a.status === "blocked" && a.dialog) h.push(dialogHTML(a.dialog, a));
     if (F.auth) h.push(authHTML(F.auth));
     if (F.panel) h.push(panelHTML(F.panel));
