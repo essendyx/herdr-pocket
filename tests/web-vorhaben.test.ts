@@ -7,7 +7,7 @@ useWebServer();
 
 const task = (id: string, o: any = {}) => ({ id, project: "idlegame", kind: "claude", task: "Aufgabe " + id, state: "proposed", ...o });
 const plan = (o: any = {}) => ({ id: "m1", lead: "w1:p2", project: "idlegame", goal: "Login bauen", state: "open", awaiting: true, cost: null,
-  tasks: [task("t1", { title: "Maske", model: "sonnet" }), task("t2", { project: "smarthome", kind: "codex" }), task("t3", { autonomous: true, branch: "feat/api" })], ...o });
+  tasks: [task("t1", { title: "Maske", model: "sonnet" }), task("t2", { project: "smarthome", kind: "codex" }), task("t3", { autonomous: true, branch: "feat/api", task: "Langer Text " + "x".repeat(200) })], ...o });
 
 // Läuft mit einem Zustand, in dem w1:p2 der Leitagent (und w1:p1 sein Teilagent) ist; stellt alles danach zurück
 async function mit(missions: any[], fn: (w: any, d: Document) => Promise<void>, opts: { child?: boolean } = {}) {
@@ -138,6 +138,14 @@ test("Zustandsmeldungen lassen Haken, Hinweis, Fokus und aufgeklappten Text steh
     expect(d.activeElement).toBe(q(d, "[data-vh-note]"));
     expect(q(d, '[data-vh-task="t3"]').classList.contains("open")).toBe(true);
     expect(q(d, "[data-vh-go]").textContent).toBe("2 freigeben");
+    // Der Leitagent wechselt den Status: der Chat zeichnet neu (feedParts, chunks), die Karte muss dasselbe Element bleiben
+    FakeWS.last!.push({ type: "state", data: { ...STATE, missions: [plan()], agents: (STATE as any).agents.map((x: any) => x.id === "w1:p2" ? { ...x, status: "done" } : x) } });
+    await tick(80);
+    expect(q(d, ".vhform")).toBe(form);
+    expect(d.activeElement).toBe(q(d, "[data-vh-note]"));
+    expect(q(d, "[data-vh-note]").value).toBe("bitte vorsichtig");
+    expect(q(d, '[data-vh-tick="t2"]').checked).toBe(false);
+    expect(q(d, '[data-vh-task="t3"]').classList.contains("open")).toBe(true);
     // Eine Teilaufgabe läuft schon, der Plan (die vorgeschlagenen) bleibt gleich: Stand erscheint, Eingaben bleiben
     await push([plan({ tasks: [task("t0", { state: "running", agent: "w1:p1", status: "working" }), task("t1", { title: "Maske", model: "sonnet" }), task("t2", { project: "smarthome", kind: "codex" }), task("t3", { autonomous: true, branch: "feat/api" })] })]);
     expect(q(d, "[data-vh-note]").value).toBe("bitte vorsichtig");
@@ -190,4 +198,45 @@ test("englische Oberfläche: alle Texte der Karte sind übersetzt", async () => 
     });
     await mit([m], async (_w, d) => { expect(d.querySelector(".vhparent")!.textContent).toBe("Part of: Login bauen"); }, { child: true });
   } finally { fake.LANG = "de"; }
+});
+
+test("Karte entsperrt sich wieder, wenn der Plan nach dem Freigeben noch dasteht", async () => {
+  calls.length = 0;
+  await mit([plan()], async (w, d) => {
+    (w as any).HerdrApp.vhUnlockMs = 100;
+    q(d, "[data-vh-go]").click();
+    await until(() => decides().length);
+    expect(q(d, "[data-vh-go]").disabled).toBe(true);
+    await until(() => !q(d, "[data-vh-go]").disabled, 1500);
+    expect(q(d, "[data-vh-no]").disabled).toBe(false);
+  });
+});
+
+test("Mehr gibt es nur bei Texten, die gekürzt werden", async () => {
+  await mit([plan()], async (_w, d) => {
+    expect(d.querySelector('[data-vh-more="t1"]') === null).toBe(true);
+    expect(d.querySelector('[data-vh-more="t3"]') !== null).toBe(true);
+    expect(d.querySelector('[data-vh-task="t1"] .vhtext')!.textContent).toBe("Aufgabe t1");
+  });
+  await mit([plan({ tasks: [task("t1", { task: "a\nb\nc\nd" })] })], async (_w, d) => {
+    expect(d.querySelector('[data-vh-more="t1"]') !== null).toBe(true);
+  });
+});
+
+test("Modellname je Art: Codex zeigt sein Modell wie angegeben, nicht als Claude-Name", async () => {
+  await mit([plan({ tasks: [task("t1", { kind: "codex", model: "sonnet" })] })], async (_w, d) => {
+    expect(q(d, '[data-vh-task="t1"] .vhmeta').textContent).toContain("sonnet");
+    expect(q(d, '[data-vh-task="t1"] .vhmeta').textContent).not.toContain("Sonnet");
+  });
+});
+
+test("Alle stoppen: zweiter Tipp auf die Rückfrage schickt nur eine Anfrage", async () => {
+  calls.length = 0; fake.missionDelay = 150;
+  const m = { ...plan({ awaiting: false }), tasks: [task("t1", { state: "running", agent: "w1:p1", status: "working" })] };
+  await mit([m], async (_w, d) => {
+    q(d, "[data-vh-stop]").click();
+    const b = q(d, "#sheetHost [data-act].danger"); b.click(); b.click();
+    await tick(350);
+    expect(calls.filter(c => c.p === "/api/missions/m1/stop").length).toBe(1);
+  });
 });

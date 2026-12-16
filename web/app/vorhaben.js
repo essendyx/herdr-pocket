@@ -19,7 +19,10 @@
   const enc = encodeURIComponent;
   const missions = () => (H.S && H.S.missions) || [];
   const kindName = k => (H.KIND_CHIP || {})[k] || (H.KIND_NAME || {})[k] || k || "";
-  const modelOf = m => (H.modelName ? H.modelName(m) : m);
+  // Modellname der Art entsprechend (agent-neutral, wie im Chat)
+  const modelOf = (kind, m) => (H.engModelName ? H.engModelName(kind || "claude", m) : m);
+  // Text, der in der Karte gekürzt wird (drei Zeilen): nur dann gibt es Mehr
+  const cut = s => String(s || "").length > 160 || String(s || "").split("\n").length > 3;
 
   // Eingaben je Vorhaben: { key, off: abgewählte Teilaufgaben, note, open: aufgeklappte, busy }
   const ui = {};
@@ -48,14 +51,14 @@
   function taskHTML(t, u) {
     const id = "vhT" + esc(u.key.split(":")[0]) + "-" + esc(t.id), open = u.open.has(t.id);
     const title = t.title || t.project;
-    const meta = [t.title ? t.project : "", kindName(t.kind), t.model ? modelOf(t.model) : ""].filter(Boolean).join(" · ");
+    const meta = [t.title ? t.project : "", kindName(t.kind), t.model ? modelOf(t.kind, t.model) : ""].filter(Boolean).join(" · ");
     return '<div class="vhtask' + (open ? " open" : "") + '" data-vh-task="' + esc(t.id) + '">' +
       '<label class="vhtick"><input type="checkbox" data-vh-tick="' + esc(t.id) + '" id="' + id + 'c" aria-labelledby="' + id + 'h"' + (u.off.has(t.id) ? "" : " checked") + (u.busy ? " disabled" : "") + '></label>' +
       '<div class="vhbody"><div class="vhhead2" id="' + id + 'h" data-noi18n><b>' + esc(title) + '</b>' +
         (t.autonomous ? ' <span class="originmark automark" data-i18n title="' + esc(T("Autonom: arbeitet ohne Rückfragen bis zum gemergten PR und beendet sich dann selbst")) + '">' + esc(T("Autonom")) + '</span>' : "") + '</div>' +
       '<div class="vhmeta" data-noi18n>' + esc(meta) + (t.branch ? (meta ? " · " : "") + '<code>' + esc(t.branch) + '</code>' : "") + '</div>' +
       '<div class="vhtext" data-noi18n>' + esc(t.task) + '</div>' +
-      '<button type="button" class="vhmore" data-vh-more="' + esc(t.id) + '" aria-expanded="' + open + '">' + esc(T(open ? "Weniger" : "Mehr")) + '</button></div></div>';
+      (cut(t.task) ? '<button type="button" class="vhmore" data-vh-more="' + esc(t.id) + '" aria-expanded="' + open + '">' + esc(T(open ? "Weniger" : "Mehr")) + '</button>' : "") + '</div></div>';
   }
   const goLabel = n => (n ? T("{n} freigeben", { n }) : T("Freigeben"));
   // Formular des Plans: bleibt stehen, solange es derselbe Plan ist
@@ -161,14 +164,25 @@
     try {
       await API.post("/api/missions/" + enc(m.id) + "/decide", { approve, note: u.note });
       if (H.refreshState) H.refreshState();
+      // Steht der Plan nach kurzer Zeit noch da (Aktualisierung gescheitert, Server unverändert): wieder freigeben
+      setTimeout(() => {
+        const cur = missions().find(x => x.id === m.id);
+        if (!u.busy || ui[m.id] !== u || !cur || !isPlan(cur) || planKey(cur) !== u.key) return;
+        u.busy = false;
+        const c = [...document.querySelectorAll("[data-vh]")].find(x => x.dataset.vh === m.id); if (c) paintButtons(c, cur, u);
+      }, H.vhUnlockMs || 8000);
     } catch (e) {
       u.busy = false; toast(e.message);
       const c = [...document.querySelectorAll("[data-vh]")].find(x => x.dataset.vh === m.id); if (c) paintButtons(c, m, u);
     }
   }
+  const stopping = new Set();
   async function stop(m) {
+    if (stopping.has(m.id)) return;
+    stopping.add(m.id);
     try { await API.post("/api/missions/" + enc(m.id) + "/stop"); toast(T("Alles gestoppt")); if (H.refreshState) H.refreshState(); }
     catch (e) { toast(e.message); }
+    finally { stopping.delete(m.id); }
   }
 
   // Ereignisse, einmal für das ganze Dokument (die Karte wird nur eingesetzt, nie neu gebunden)
