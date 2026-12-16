@@ -1,12 +1,15 @@
 // herdr App, Teil waechter.js. Hänger-Wächter und Budget je Agent (server/waechter.ts): Hinweis „keine Ausgabe seit …“
 // in Chat und Liste, Budget im Agent-Menü setzen, Anzeige am Kopf und auf der Karte, Karte „Budget erreicht“ im Chat,
-// Schwelle des Wächters in den Einstellungen unter Benachrichtigungen.
+// Schwelle des Wächters und der Budget-Warnung je Agent (Anteil am Wochenlimit) in den Einstellungen unter Benachrichtigungen.
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
   const { $, API, byId, esc, T, toast } = H;
   const enc = encodeURIComponent;
   const HANG_OPTS = [0, 5, 10, 15, 30, 60];
+  // Budget-Warnung je Agent (server/weekshare.ts): Anteil einer Sitzung am Wochenlimit, Vorgabe 5 %
+  const WEEK_OPTS = [0, 2, 5, 10, 20];
+  const weekWarn = () => { const n = Number(H.settings && H.settings.weekWarn); return H.settings && H.settings.weekWarn != null && WEEK_OPTS.includes(n) ? n : 5; };
   const hangMin = () => { const n = Number(H.settings && H.settings.hangMin); return H.settings && H.settings.hangMin != null && HANG_OPTS.includes(n) ? n : 15; };
   const isClaude = a => !a.kind || a.kind === "claude";
   const de = (x, d) => I18N.num(x, { minimumFractionDigits: d, maximumFractionDigits: d, useGrouping: false });
@@ -78,8 +81,18 @@
   const setHTML = () => '<div class="row col"><div class="lbl">' + esc(T("Agent scheint zu hängen")) + '<small>' + esc(T("Mitteilung, wenn ein arbeitender Agent so lange weder Verlauf noch Bildschirm ändert. Ruhezeit und stummgeschaltete Agents gelten.")) + '</small></div><div class="chips">' +
     HANG_OPTS.map(m => '<button type="button" data-hang-min="' + m + '" aria-pressed="' + (hangMin() === m) + '">' + esc(m ? T("{n} Min", { n: String(m) }) : T("Aus")) + '</button>').join("") + '</div></div>';
 
+  // Einstellungen > Benachrichtigungen: Schwelle der Budget-Warnung je Agent
+  const weekSetHTML = () => '<div class="row col"><div class="lbl">' + esc(T("Agent verbraucht viel vom Wochenlimit")) + '<small>' + esc(T("Mitteilung, sobald eine einzelne Agent-Sitzung diesen Anteil des Wochenlimits verbraucht hat, einmal je Sitzung und Schwelle. Geschätzt aus dem Anstieg des Abo-Verbrauchs, verteilt nach den Kosten (Claude) bzw. der Arbeitszeit (Codex) der arbeitenden Sitzungen. Ruhezeit und stummgeschaltete Agents gelten.")) + '</small></div><div class="chips">' +
+    WEEK_OPTS.map(p => '<button type="button" data-week-warn="' + p + '" aria-pressed="' + (weekWarn() === p) + '">' + esc(p ? p + " %" : T("Aus")) + '</button>').join("") + '</div></div>';
+
   // Klicks aus events.js: true, wenn erledigt
   function click(t) {
+    if (t.dataset.weekWarn != null) {
+      H.settings.weekWarn = Number(t.dataset.weekWarn);
+      const g = $("#weekGroup"); if (g) g.innerHTML = weekSetHTML();
+      API.put("/api/settings", H.settings).catch(e => toast(e.message));
+      return true;
+    }
     if (t.dataset.hangMin != null) {
       H.settings.hangMin = Number(t.dataset.hangMin);
       const g = $("#hangGroup"); if (g) g.innerHTML = setHTML();
@@ -111,5 +124,5 @@
     document.querySelectorAll(".stalltx[data-at]").forEach(el => { el.textContent = T(el.dataset.k, { n: String(stallMin(Number(el.dataset.at))) }); });
   }, 30_000);
 
-  Object.assign(H, { watchHead: head, watchCard: card, watchChat: chat, budgetCard: hitCard, budgetSheet: sheet, hangSetHTML: setHTML, watchClick: click });
+  Object.assign(H, { watchHead: head, watchCard: card, watchChat: chat, budgetCard: hitCard, budgetSheet: sheet, hangSetHTML: setHTML, weekSetHTML, watchClick: click });
 })();

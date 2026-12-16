@@ -85,6 +85,13 @@ function fakeDeps(mode: McpMode = "full", extra: McpProject[] = []) {
       ] };
     },
     ghRepo: async o => { calls.push(["repo", o]); return o.project === "leer" ? null : "a/" + (o.project || "agent"); },
+    mergePr: async (p, o) => {
+      calls.push(["merge", p, o]);
+      if (p.number === 5) return { merged: false, repo: p.repo, number: 5, reason: "CI failed (Tests): it needs a fix first.", failed_checks: ["Tests"] };
+      if (p.number === 6) return { merged: true, already_merged: true, repo: p.repo, number: 6, commit: "c0ffee" };
+      return { merged: true, repo: p.repo, number: p.number, title: "Export", method: o.method || "squash", commit: "fff999",
+        release: { workflow: "Release", bump: "patch", latest: "v1.0.0", hint: "The workflow Release usually publishes a new patch version after the merge." } };
+    },
     prState: async p => ({ 1: "open", 2: "merged", 3: "closed" } as Record<number, any>)[p.number] || "unknown",
     schedule: it => { const x = { ...it, id: "s" + (sched.length + 1), created: 0 }; sched.push(x); calls.push(["schedule", x]); return x; },
     scheduled: () => sched,
@@ -116,7 +123,7 @@ test("Werkzeuge je Stufe: aus keine, lesen ohne Schreibwerkzeuge, voll alle", as
   expect(toolsFor("off")).toEqual([]);
   const READ = ["list_agents", "read_chat", "list_projects", "agent_summary", "agent_diff", "usage", "agent_options", "search", "wait_for_agent", "get_usage", "pr_status", "list_scheduled", "daily_overview", "list_schedules", "pending_questions"];
   expect(toolsFor("read").map(t => t.name)).toEqual(READ);
-  expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "stop_agent", "close_finished_agents", "rebase_agent", "cancel_scheduled", "watch_agent", "set_autonomous", "create_project", "archive_project", "unarchive_project", "create_schedule", "update_schedule", "pause_schedule", "resume_schedule", "delete_schedule", "run_schedule_now"]);
+  expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "stop_agent", "close_finished_agents", "rebase_agent", "merge_pr", "cancel_scheduled", "watch_agent", "set_autonomous", "create_project", "archive_project", "unarchive_project", "create_schedule", "update_schedule", "pause_schedule", "resume_schedule", "delete_schedule", "run_schedule_now"]);
   for (const t of toolsFor("read")) expect(t.annotations).toEqual({ readOnlyHint: true });
   const { d, calls } = fakeDeps("read");
   const l = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/list" });
@@ -982,6 +989,38 @@ test("pr_status: alle Projekte, ein Projekt, PR des Agents; Fehler bei falschen 
   expect(text(await call(d, "pr_status", { project: "blog" }))).toContain("not a git repository");
   expect(text(await call(d, "pr_status", { project: "x", agent: "shop" }))).toContain("either agent or project");
   expect(text(await call(d, "pr_status", { since: "gestern" }))).toContain("Invalid since");
+});
+
+test("merge_pr: URL, owner/repo#n, #n mit Projekt oder Agent; Ablehnung mit Begründung; Fehler bei falschen Angaben", async () => {
+  const { d, calls } = fakeDeps();
+  const r = JSON.parse(text(await call(d, "merge_pr", { pr: "https://github.com/a/b/pull/7" })));
+  expect(r).toMatchObject({ merged: true, commit: "fff999", method: "squash" });
+  expect(r.note).toContain("Merged. The workflow Release");
+  expect(calls.find(c => c[0] === "merge")).toEqual(["merge", { repo: "a/b", number: 7 }, { method: undefined }]);
+  expect(calls.find(c => c[0] === "log")).toEqual(["log", "merge", "", "a/b#7 Export (squash)"]);
+  expect(JSON.parse(text(await call(d, "merge_pr", { pr: "a/b#8", method: "Rebase" }))).method).toBe("rebase");
+  JSON.parse(text(await call(d, "merge_pr", { pr: "#9", project: "API" })));
+  expect(calls.filter(c => c[0] === "merge").at(-1)[1]).toEqual({ repo: "a/api", number: 9 });
+  JSON.parse(text(await call(d, "merge_pr", { pr: "10", agent: "shop" })));
+  expect(calls.filter(c => c[0] === "repo").at(-1)[1]).toEqual({ agent: "w1:p1" });
+  // Nicht grün: kein Fehler, sondern merged false mit Begründung, nichts im Protokoll
+  const logs = calls.filter(c => c[0] === "log").length;
+  const red = JSON.parse(text(await call(d, "merge_pr", { pr: "a/b#5" })));
+  expect(red).toMatchObject({ merged: false, failed_checks: ["Tests"] });
+  expect(red.note).toBe("Not merged: CI failed (Tests): it needs a fix first.");
+  expect(JSON.parse(text(await call(d, "merge_pr", { pr: "a/b#6" }))).note).toContain("Already merged");
+  expect(calls.filter(c => c[0] === "log").length).toBe(logs);
+  expect(text(await call(d, "merge_pr", {}))).toContain("pr is missing");
+  expect(text(await call(d, "merge_pr", { pr: "#9" }))).toContain("needs project or agent");
+  expect(text(await call(d, "merge_pr", { pr: "#9", project: "leer" }))).toContain("pr: give the pull request as URL");
+  expect(text(await call(d, "merge_pr", { pr: "kaputt" }))).toContain("pr: use a pull request URL");
+  expect(text(await call(d, "merge_pr", { pr: "a/b#7", method: "fast-forward" }))).toContain("squash, merge or rebase");
+  expect(text(await call(d, "merge_pr", { pr: "#9", project: "x", agent: "shop" }))).toContain("either agent or project");
+  // Nur mit voller Stufe
+  expect((await call(fakeDeps("read").d, "merge_pr", { pr: "a/b#7" })).result.isError).toBe(true);
+  // Fehler aus gh gehen als Werkzeugfehler zurück
+  d.mergePr = async () => { throw new Error("gh missing"); };
+  expect(text(await call(d, "merge_pr", { pr: "a/b#7" }))).toBe("Could not merge a/b#7: gh missing");
 });
 
 test("start_agent autonomous: Zusatz zum Auftrag, eigener Branch, Markierung; Fehler ohne Auftrag, ohne Git, mit anderem Modus", async () => {

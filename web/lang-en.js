@@ -2742,5 +2742,12 @@ window.I18N_EN = {
   "Alle stoppen?": "Stop all?",
   "Alle gestarteten Teilagents, deren Fenster noch offen ist, werden beendet (auch fertige), offene Teilaufgaben verworfen und das Vorhaben endet. Der Leitagent selbst bleibt.": "All started sub-agents whose window is still open are ended (also finished ones), open sub-tasks are dropped and the mission ends. The lead agent itself stays.",
   "Alles gestoppt": "Everything stopped",
-  "Teil von: {ziel}": "Part of: {ziel}"
+  "Teil von: {ziel}": "Part of: {ziel}",
+  "Wochenlimit je Agent": "Weekly limit per agent",
+  "Agent verbraucht viel vom Wochenlimit": "Agent uses a lot of the weekly limit",
+  "Mitteilung, sobald eine einzelne Agent-Sitzung diesen Anteil des Wochenlimits verbraucht hat, einmal je Sitzung und Schwelle. Geschätzt aus dem Anstieg des Abo-Verbrauchs, verteilt nach den Kosten (Claude) bzw. der Arbeitszeit (Codex) der arbeitenden Sitzungen. Ruhezeit und stummgeschaltete Agents gelten.": "Notification as soon as a single agent session has used this share of the weekly limit, once per session and threshold. Estimated from the rise in subscription usage, split by the cost (Claude) or working time (Codex) of the sessions that were working. Quiet hours and muted agents apply.",
+  "{name}: {n} % des Wochenlimits": "{name}: {n} % of the weekly limit",
+  "Diese Sitzung hat etwa {x} % des Claude-Wochenlimits verbraucht (insgesamt {y} %).": "This session has used about {x} % of the Claude weekly limit ({y} % in total).",
+  "Diese Sitzung hat etwa {x} % des Codex-Wochenlimits verbraucht (insgesamt {y} %).": "This session has used about {x} % of the Codex weekly limit ({y} % in total).",
+  "PR mergen, nur mit grüner CI und ohne Konflikte": "Merge a pull request, only with green CI and no conflicts"
 };

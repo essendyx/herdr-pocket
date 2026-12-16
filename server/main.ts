@@ -97,7 +97,8 @@ import { SummaryCache, type Ask as SumAsk, type SumMsg } from "./mcpsummary.ts";
 import { agentDiff } from "./mcpdiff.ts";
 import { usageResult, type CodexPart } from "./mcpusage.ts";
 import { autoCloseOf, autoPick, AUTO_CLOSE_HOURS, type CleanCand } from "./mcpcleanup.ts";
-import { prStatus } from "./mcpprs.ts";
+import { prStatus, clearPrCache } from "./mcpprs.ts";
+import { mergePr } from "./mcpmerge.ts";
 import { listRepos } from "./overview.ts";
 import { autonomousSuffix, autonomousOnPrompt, autonomousOffPrompt, leadSuffix, leadDecisionText, leadReportText, leadStoppedText, type ReportItem } from "./mcpprompts.ts";
 import { cleanStore, setLead, leadAt, sameDir, undelivered, markDelivered, openMission, awaiting, childOf, claimStart, noteStarted, startFailed, ownChild, resultChild, noteSummary, leadBusy, stoppedByLead, startedNote, noteStatus, stopMission, marksOf, rehome, LeadError, LEAD_LIMITS, prune as pruneLead, propose as proposePlan, decide as decidePlan, finish as finishPlan, setLimit as setLeadLimit, type LeadStore, type TaskInput, type Report } from "./lead.ts";
@@ -143,7 +144,8 @@ import { ctlRequest, ctlAvailable, ctlFailure } from "./ctlclient.ts";
 import { BrowserPower } from "./browserpower.ts";
 import { Accounts } from "./accounts.ts";
 import { setupSteps, setupDone, shouldShow } from "./setup.ts";
-import { Waechter, hangMinOf, HANG_MINUTES } from "./waechter.ts";
+import { Waechter, hangMinOf, HANG_MINUTES, quietNow } from "./waechter.ts";
+import { WeekShare, weekWarnOf, WEEK_WARN_OPTS } from "./weekshare.ts";
 import { budgetRoutes } from "./routes/waechter.ts";
 import { loadFeatures, saveFeatures, availability, answersState, setAnswers, usageState, setUsage, tipsState, setTips } from "./features.ts";
 
@@ -2658,7 +2660,8 @@ async function route(req: Request, url: URL): Promise<Response> {
     const hour = (v: unknown, old: number | undefined) => (v != null && Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 23 ? Number(v) : old);
     settings = { notify: { blocked: !!b.notify?.blocked, done: !!b.notify?.done, working: !!b.notify?.working, detail: typeof b.notify?.detail === "boolean" ? b.notify.detail : settings.notify.detail === true, ask: typeof b.notify?.ask === "boolean" ? b.notify.ask : settings.notify.ask !== false, buttons: typeof b.notify?.buttons === "boolean" ? b.notify.buttons : settings.notify.buttons !== false },
       quiet: !!b.quiet, quietFrom: hour(b.quietFrom, settings.quietFrom), quietTo: hour(b.quietTo, settings.quietTo), quietAll: typeof b.quietAll === "boolean" ? b.quietAll : settings.quietAll === true, sleepHours, lang, name: cleanName(b.name, settings.name || "herdr"), autoTrust: typeof b.autoTrust === "boolean" ? b.autoTrust : !!settings.autoTrust, modelDefaults,
-      hangMin: b.hangMin != null && HANG_MINUTES.includes(Number(b.hangMin)) ? Number(b.hangMin) : hangMinOf(settings), brief: typeof b.brief === "boolean" ? b.brief : settings.brief === true, ...(optFavs ? { optFavs } : {}) };
+      hangMin: b.hangMin != null && HANG_MINUTES.includes(Number(b.hangMin)) ? Number(b.hangMin) : hangMinOf(settings),
+      weekWarn: b.weekWarn != null && WEEK_WARN_OPTS.includes(Number(b.weekWarn)) ? Number(b.weekWarn) : weekWarnOf(settings), brief: typeof b.brief === "boolean" ? b.brief : settings.brief === true, ...(optFavs ? { optFavs } : {}) };
     setAppLang(lang);
     writeJson("settings.json", settings);
     return json(settings);
@@ -2927,7 +2930,7 @@ const mcpSummaryAsk = (): SumAsk | null => {
   };
 };
 // Vorspann im Aktivitätsprotokoll je Schreibaktion per MCP
-const MCP_LOG: Record<string, string> = { job: "Auftrag ", watch: "Push mit Fazit, wenn fertig: ", schedule: "Vorgemerkt: ", unschedule: "Vormerkung verworfen: ", stop: "Agent beendet, ", send: "Nachricht: ", force: "Unterbrochen, dann Nachricht: ", cancel: "Abgebrochen: ", start: "Agent gestartet: ", project: "Projekt angelegt: ", archive: "Archiv: " };
+const MCP_LOG: Record<string, string> = { job: "Auftrag ", watch: "Push mit Fazit, wenn fertig: ", schedule: "Vorgemerkt: ", unschedule: "Vormerkung verworfen: ", stop: "Agent beendet, ", send: "Nachricht: ", force: "Unterbrochen, dann Nachricht: ", cancel: "Abgebrochen: ", start: "Agent gestartet: ", project: "Projekt angelegt: ", archive: "Archiv: ", merge: "PR gemergt: " };
 const mcpAgent = (id: string) => { const a = agentOf(id); if (!a) throw new ActionError(404, "Agent not found"); return a; };
 // Wie "Agent beenden" in der App: /exit, Fenster zu. Mit force zuerst unterbrechen (Esc), sonst nähme Claude /exit
 // erst nach dem laufenden Schritt an. Ob der Agent in der Liste der beendeten bleibt, sagt endMarks dem Poller.
@@ -3269,6 +3272,13 @@ const mcpDeps: McpDeps = {
     return o.project && isProjectDir(o.project) ? ghRepoOf(join(PROJECTS_ROOT, o.project)) : null;
   },
   prState: ghPrState,
+  async mergePr(p, o) {
+    if (!FEATURES.gh) throw new ActionError(409, "The GitHub CLI (gh) is not set up on the server");
+    mcpWrite();
+    const r = await mergePr(exec, p, o);
+    if (r.merged) clearPrCache(p.repo);
+    return r;
+  },
   schedule(it) {
     mcpWrite();
     const x: AfterItem = { ...it, id: "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), created: Date.now() };
@@ -3821,6 +3831,15 @@ waechter = new Waechter({
   log: (a, w) => broadcast({ type: "activity", entry: activity.add({ s: "end", pane: a.id, project: a.project, w, d: a.title }) }),
 });
 setInterval(() => { void waechter.tick().catch(e => console.error("Wächter:", e)); }, 15_000);
+// Budget-Warnung je Agent (weekshare.ts): geschätzter Anteil einer Sitzung am Wochenlimit, Push ab der Schwelle der Einstellungen
+const weekShare = new WeekShare({
+  agents: () => poller.snapshot.agents, usage: kind => usageFor(kind, USAGE_SRC),
+  acct: kind => kind === "codex" ? codexUsageAcct : claudeUsageAcct, cost: claudeCost,
+  threshold: () => weekWarnOf(settings), quiet: a => quietNow(settings, new Date(), isListed(mutes, a) || projectMuted(a)),
+  notify: p => pushHub.notifyAll(p).catch(e => console.error("Push:", e)), lang: L,
+  log: (a, w) => broadcast({ type: "activity", entry: activity.add({ s: "end", pane: a.id, project: a.project, w, d: a.title }) }),
+});
+setInterval(() => { void weekShare.tick().catch(e => console.error("Wochenanteil:", e)); }, 30_000);
 extraRoutes.push(budgetRoutes({ agentOf, waechter, cost: claudeCost }));
 
 poller.start(1000);

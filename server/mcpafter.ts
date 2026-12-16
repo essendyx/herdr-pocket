@@ -19,7 +19,7 @@ export const AFTER_TTL_MS = 7 * 86_400_000;
 export class PrRefError extends Error {}
 
 // PR-Angabe: URL (https://github.com/o/r/pull/12), o/r#12, oder #12 bzw. 12 im Repository des Projekts (repo)
-export function parsePrRef(v: unknown, repo: string | null): PrRef {
+export function parsePrRef(v: unknown, repo: string | null, field = "after_pr"): PrRef {
   const s = String(v ?? "").trim();
   let m = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d{1,7})(?:[/?#].*)?$/.exec(s);
   if (m) return { repo: m[1] + "/" + m[2], number: Number(m[3]) };
@@ -27,10 +27,10 @@ export function parsePrRef(v: unknown, repo: string | null): PrRef {
   if (m) return { repo: m[1] + "/" + m[2], number: Number(m[3]) };
   m = /^#?(\d{1,7})$/.exec(s);
   if (m) {
-    if (!repo) throw new PrRefError("after_pr: give the pull request as URL or owner/repo#number; the project has no GitHub remote");
+    if (!repo) throw new PrRefError(field + ": give the pull request as URL or owner/repo#number; the project has no GitHub remote");
     return { repo, number: Number(m[1]) };
   }
-  throw new PrRefError("after_pr: use a pull request URL (https://github.com/owner/repo/pull/12), owner/repo#12, or #12 for the project's repository");
+  throw new PrRefError(field + ": use a pull request URL (https://github.com/owner/repo/pull/12), owner/repo#12, or #12 for the project's repository");
 }
 
 export const prTag = (p: PrRef) => p.repo + "#" + p.number;
