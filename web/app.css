@@ -1713,3 +1713,28 @@ body.loginpage { overflow: auto; min-height: 100dvh; display: grid; place-items:
 .na-foot .btn { min-width: 110px; }
 .na-foot .btn.primary { flex: 0 1 200px; }
 @media (max-width: 520px) { .na-foot .btn { flex: 1; min-width: 0; } .na-foot .btn.primary { flex: 2; } }
+
+/* Vorhaben (vorhaben.js): Plan zur Freigabe und Stand im Chat des Leitagents, Zeile "Teil von" im Chat eines Teilagents */
+.vhcard { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 10px 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-width: 0; max-width: 100%; box-sizing: border-box; }
+.vhhost { min-width: 0; max-width: 100%; }
+.vhtitle b { font-size: 14px; } .vhnew { margin-left: 8px; font-size: 12px; font-weight: 600; color: var(--blocked); } .vhgoal { font-size: 14px; overflow-wrap: anywhere; }
+.vhtask { display: flex; gap: 4px; border-top: 1px solid var(--line); padding-top: 8px; }
+.vhtick { flex: none; width: 44px; margin: -6px 0 -6px -12px; display: grid; place-items: center; }
+.vhtick input { width: 20px; height: 20px; margin: 0; }
+.vhbody { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
+.vhhead2 { font-size: 14px; overflow-wrap: anywhere; } .vhhead2 .originmark { vertical-align: 1px; margin-left: 4px; }
+.vhmeta { color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; } .vhmeta code { font-size: 11.5px; }
+.vhtext { font-size: 13.5px; overflow-wrap: anywhere; min-width: 0; white-space: pre-wrap; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.vhtask.open .vhtext { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.vhmore { justify-self: start; min-height: 44px; min-width: 44px; margin: -6px 0; padding: 0; border: 0; text-align: left; background: none; color: var(--accent); font: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+.vhlabel { font-size: 13px; color: var(--muted); }
+.vhnote { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; font-size: 16px; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.vhbtns { margin-top: 2px; } .vhbtns .btn { min-height: 44px; } .vhbtns .btn[disabled] { opacity: 0.55; }
+.vhstatus { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; }
+.vhrow { display: flex; gap: 8px; align-items: center; justify-content: space-between; min-height: 44px; padding: 6px 0; border-top: 1px solid var(--line); font: inherit; font-size: 13.5px; color: var(--fg); text-align: left; background: none; border-left: 0; border-right: 0; border-bottom: 0; width: 100%; box-sizing: border-box; }
+button.vhrow { cursor: pointer; }
+.vhname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vhstate { flex: none; white-space: nowrap; font-size: 12px; font-weight: 600; color: var(--muted); }
+.vhs-running { color: var(--working); } .vhs-done { color: var(--done); }
+.vhcost { color: var(--muted); font-size: 12.5px; }
+.vhparent { display: block; width: 100%; box-sizing: border-box; min-height: 40px; padding: 8px 12px; margin: 10px 0 0; text-align: left; font: inherit; font-size: 13px; color: var(--accent); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }

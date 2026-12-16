@@ -120,6 +120,7 @@
         sblock("Statusabfrage", sgroup("statusGroup", statusSetHTML())) +
         sblock("Vertrauen", sgroup("trustGroup", trustSetHTML())) +
         (feat().kinds.some(k => k === "claude" || k === "codex" || k === "opencode") ? sblock("Freigabe-Regeln", '<div class="group"><div class="row"><div class="lbl">Immer erlaubt<small>Regeln, mit denen die Agents Routinebefehle ohne Nachfrage ausführen. Ansehen, löschen, von Hand ergänzen.</small></div><button type="button" class="btn" data-permrules>Verwalten</button></div></div>') : "") +
+        sblock("Leitagent", sgroup("leadGroup", leadSetHTML())) +
         sblock("Arbeitsspeicher", sgroup("sleepGroup", sleepSetHTML())),
       voice:
         sblock("Spracheingabe", sgroup("voiceGroup", voiceSetHTML())) +
@@ -380,8 +381,16 @@
     return '<div class="row col"><div class="lbl">Untätige Agents schlafen legen nach<small>Beendet den Agent, wenn so lange keine Nachricht kam (je Agent etwa 300 MB). Arbeitende bleiben. Sie bleiben ausgegraut in der Liste, Tippen weckt sie auf' + (n ? " (gerade " + n + " schlafend)" : "") + '.</small></div>' +
       '<div class="chips">' + SLEEP_OPTS.map(([h, l]) => '<button type="button" data-sleep-hours="' + h + '" aria-pressed="' + ((H.settings.sleepHours ?? 12) === h) + '">' + l + '</button>').join("") + '</div></div>';
   }
+  // Leitagent (Schalter „Leitung“ im Startdialog): höchstens so viele Teilaufgaben je Vorhaben. Wert und erlaubte Werte
+  // kommen vom Server (GET /api/missions), gespeichert wird mit PUT /api/missions/limit
+  function leadSetHTML() {
+    const v = integ.lead;
+    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    return '<div class="row col"><div class="lbl">Teilagents je Vorhaben<small>So viele Teilaufgaben darf ein Leitagent in einem Vorhaben planen und starten. Seine Teilagents zählen zusätzlich zur Grenze laufender Agents der Fernsteuerung.</small></div>' +
+      '<div class="chips">' + v.limits.map(n => '<button type="button" data-lead-limit="' + n + '" aria-pressed="' + (v.limit === n) + '">' + n + '</button>').join("") + '</div></div>';
+  }
   // Einstellungen der Spracheingabe und der Browser-Integration: vom Server geladen, Gruppen werden einzeln neu gezeichnet
-  const integ = { mcps: null, mcp: null, acct: null, opt: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
+  const integ = { lead: null, mcps: null, mcp: null, acct: null, opt: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
   // Funktionen an- und abschalten, wie im Installationsassistenten. Was nicht installiert ist, bleibt grau mit Hinweis.
   function featSetHTML() {
     const v = integ.feat;
@@ -1415,6 +1424,7 @@
     paintGroup("statusGroup", statusSetHTML, f("statusGroup"));
     paintGroup("featGroup", featSetHTML, f("featGroup"));
     paintGroup("mcpsGroup", mcpsSetHTML, f("mcpsGroup"));
+    paintGroup("leadGroup", leadSetHTML, f("leadGroup"));
   }
   function loadInteg() {
     loadDoctor();
@@ -1426,6 +1436,7 @@
     API.get("/api/settings/storage").then(v => { integ.store = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/mcp").then(v => { integ.mcp = v; paintInteg(); }).catch(() => {});
     API.get("/api/mcp-servers").then(v => { integ.mcps = v; paintInteg(); }).catch(() => {});
+    API.get("/api/missions").then(v => { integ.lead = { limit: Number(v.limit), limits: (Array.isArray(v.limits) ? v.limits : []).map(Number).filter(n => n > 0) }; paintInteg(); }).catch(() => {});
     loadDisk();
     API.get("/api/settings/status-prompt").then(v => { integ.status = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/features").then(v => { integ.feat = v; paintInteg(); if (bBusy(v.browserJob)) browserPoll(); }).catch(e => toast(e.message));
@@ -1511,6 +1522,11 @@
       return true;
     }
     if (t.hasAttribute("data-caches-clean")) { cleanCaches(); return true; }
+    if (t.dataset.leadLimit !== undefined) {
+      const n = Number(t.dataset.leadLimit);
+      API.put("/api/missions/limit", { limit: n }).then(r => { integ.lead = Object.assign({}, integ.lead, { limit: Number(r && r.limit) || n }); paintInteg("leadGroup"); toast("Gespeichert"); }, e => toast(e.message));
+      return true;
+    }
     if (t.dataset.mcpMode !== undefined) { mcpSave({ mode: t.dataset.mcpMode }); return true; }
     if (t.dataset.mcpMax !== undefined) { mcpSave({ maxAgents: Number(t.dataset.mcpMax) }); return true; }
     if (t.dataset.mcpAuto !== undefined) { mcpSave({ autoClose: { hours: Number(t.dataset.mcpAuto), scope: (integ.mcp && integ.mcp.autoClose && integ.mcp.autoClose.scope) || "mcp" } }); return true; }

@@ -234,7 +234,8 @@ mcp_herdr() {
   f="${CODEX_HOME:-$HOME/.codex}/config.toml"
   if on AG_CODEX; then
     if [ -f "$f" ] && grep -q '^\[mcp_servers\.herdr\]' "$f" && ! grep -q '# herdr-pocket:herdr:start' "$f"; then warn "Codex: own entry [mcp_servers.herdr], left unchanged"
-    else toml_block "$f" "$(printf '[mcp_servers.herdr]\ncommand = "bun"\nargs = ["%s"]\nenv = { HERDR_APP_URL = "%s", HERDR_APP_STATE = "%s" }' "$HMCP" "$APP_URL" "$STATE")" herdr && ok "Codex: MCP server herdr added" || ok "Codex: MCP server herdr up to date"; fi
+    # env_vars: Codex gibt MCP-Servern sonst nur HOME, PATH und wenige andere Werte weiter, das Werkzeug braucht sein Fenster
+    else toml_block "$f" "$(printf '[mcp_servers.herdr]\ncommand = "bun"\nargs = ["%s"]\nenv = { HERDR_APP_URL = "%s", HERDR_APP_STATE = "%s" }\nenv_vars = ["HERDR_PANE_ID"]' "$HMCP" "$APP_URL" "$STATE")" herdr && ok "Codex: MCP server herdr added" || ok "Codex: MCP server herdr up to date"; fi
   else toml_block "$f" "" herdr && ok "Codex: MCP server herdr removed" || true; fi
   f="$HOME/.gemini/config/mcp_config.json"
   if on AG_AGY; then

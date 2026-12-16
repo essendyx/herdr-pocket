@@ -11,11 +11,14 @@ export type TaskState = "proposed" | "approved" | "dropped" | "running" | "done"
 export type Task = { id: string; project: string; kind: string; task: string; title?: string; model?: string; effort?: string; mode?: string; branch?: string; autonomous?: boolean;
   state: TaskState; pane?: string; cwd?: string; startedAt?: number; reported?: string; reportedAt?: number; delivered?: number;
   // summary: Fazit, das der Teilagent end_session mitgab (fremder Text, höchstens SUMMARY_MAX Zeichen)
-  summary?: string };
-export type Mission = { id: string; lead: string; leadCwd: string; project: string; goal: string; created: number; state: "open" | "finished" | "orphaned"; tasks: Task[]; summary?: string };
+  // stopped: Marke älterer Versionen (stop_agent des Leitagents vor dem Beenden), wird nur noch gelesen: endet ohne Bericht
+  summary?: string; stopped?: true };
+// seq: höchste je vergebene Endung einer Teilaufgaben-ID (t7: 7). Ersetzte Vorschläge verschwinden, ihre IDs dürfen trotzdem
+// nie wiederkommen, sonst passte der Schlüssel einer offenen Karte zu einem anderen Plan. Fehlt in älteren Dateien.
+export type Mission = { id: string; lead: string; leadCwd: string; project: string; goal: string; created: number; state: "open" | "finished" | "orphaned"; tasks: Task[]; summary?: string; seq?: number };
 export type Lead = { pane: string; project: string; cwd: string; at: number };
 export type LeadStore = { limit: number; leads: Lead[]; missions: Mission[] };
-export type TaskInput = Omit<Task, "id" | "state" | "pane" | "cwd" | "startedAt" | "reported" | "reportedAt" | "delivered" | "summary">;
+export type TaskInput = Omit<Task, "id" | "state" | "pane" | "cwd" | "startedAt" | "reported" | "reportedAt" | "delivered" | "summary" | "stopped">;
 // at: Kennung des Berichts (Zeit, zu der er vermerkt wurde, je Teilaufgabe streng steigend); delivered der Teilaufgabe nennt die zugestellte
 export type Report = { lead: string; leadCwd: string; mission: string; task: Task; to: "done" | "blocked" | "ended"; at: number };
 
@@ -25,9 +28,13 @@ const TEXT_MAX = 8000, SHORT_MAX = 200, TASKS_PER_CALL = 50, GRACE_MS = 60_000;
 export const GOAL_MAX = 2000, SUMMARY_MAX = 600;
 // Abgeschlossene und verwaiste Vorhaben: nur die neuesten bleiben in missions.json, offene immer
 export const KEEP_CLOSED = 50;
+// Vom Nutzer abgelehnte Teilaufgaben: je Vorhaben nur die neuesten
+export const KEEP_DROPPED = 20;
 const TASK_STATES = new Set<string>(["proposed", "approved", "dropped", "running", "done", "ended"]);
 const MISSION_STATES = new Set<string>(["open", "finished", "orphaned"]);
+// Texte für die Oberfläche (decide, stopMission) auf Deutsch, übersetzt in web/lang-en.js; Texte für Agents englisch
 const PLAN_CHANGED = "Der Plan hat sich geändert, bitte neu ansehen";
+const NO_MISSION = "Vorhaben nicht gefunden";
 const NOT_LEAD = "Only a lead agent can do this. The user starts one with the switch Leitung in the new agent dialog.";
 
 const str = (v: unknown) => typeof v === "string";
@@ -40,6 +47,7 @@ function cleanTask(x: any): Task | null {
   for (const k of ["reportedAt", "delivered"] as const) if (Number.isFinite(x[k])) t[k] = x[k];
   if (opt(x.summary)) t.summary = x.summary.slice(0, SUMMARY_MAX);
   if (x.autonomous === true) t.autonomous = true;
+  if (x.stopped === true) t.stopped = true;
   if (str(x.pane) && x.pane) t.pane = x.pane;
   if (Number.isFinite(x.startedAt)) t.startedAt = x.startedAt;
   // Ohne Fenster kann nichts laufen: der Start ist nicht angekommen, die Teilaufgabe bleibt startbar
@@ -52,6 +60,7 @@ function cleanMission(x: any): Mission | null {
   const m: Mission = { id: x.id, lead: x.lead, leadCwd: x.leadCwd, project: x.project, goal: x.goal, created: x.created, state: x.state,
     tasks: x.tasks.map(cleanTask).filter((t: Task | null): t is Task => !!t) };
   if (str(x.summary)) m.summary = x.summary;
+  if (Number.isInteger(x.seq) && x.seq > 0) m.seq = x.seq;
   return m;
 }
 
@@ -124,12 +133,28 @@ export function setLead(s: LeadStore, a: { id: string; project: string; cwd: str
   return { ...s, leads: [...rest, { pane: a.id, project: a.project, cwd: a.cwd, at: now }] };
 }
 
-export function propose(s: LeadStore, leadPane: string, goal: string, tasks: TaskInput[], now: number): { store: LeadStore; mission: Mission; added: Task[] } {
+// Fremder Text für die Karte: Unicode-Richtungssteuerzeichen weg (sie drehen den sichtbaren Text um), mehr als eine
+// Leerzeile hintereinander wird zu einer (sonst stünde die eigentliche Anweisung hinter "Mehr")
+const BIDI = /[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]/g;
+export const cleanText = (v: string) => v.replace(BIDI, "").replace(/\n(?:[ \t\r]*\n){2,}/g, "\n\n");
+const cleanIn = <T>(v: T): T => (str(v) ? cleanText(v as string) as T : v);
+
+// Vom Nutzer abgelehnte über KEEP_DROPPED hinaus fallen weg (die ältesten zuerst, neue stehen hinten)
+function trimDropped(tasks: Task[]): Task[] {
+  const dropped = tasks.filter(t => t.state === "dropped");
+  if (dropped.length <= KEEP_DROPPED) return tasks;
+  const gone = new Set(dropped.slice(0, dropped.length - KEEP_DROPPED));
+  return tasks.filter(t => !gone.has(t));
+}
+const idNum = (t: Task) => Number(/^t(\d+)$/.exec(t.id)?.[1] ?? 0);
+
+export function propose(s: LeadStore, leadPane: string, goal: string, tasks0: TaskInput[], now: number): { store: LeadStore; mission: Mission; added: Task[] } {
   needLead(s, leadPane);
   if (childOf(s, leadPane)) throw new LeadError(403, "A child agent cannot propose a plan.");
-  const g = typeof goal === "string" ? goal.trim() : "";
+  const g = typeof goal === "string" ? cleanText(goal).trim() : "";
   if (!g || g.length > GOAL_MAX) throw new LeadError(400, "goal is required (at most " + GOAL_MAX + " characters)");
-  if (!Array.isArray(tasks) || !tasks.length || tasks.length > TASKS_PER_CALL) throw new LeadError(400, "tasks: give between 1 and " + TASKS_PER_CALL + " sub-tasks");
+  if (!Array.isArray(tasks0) || !tasks0.length || tasks0.length > TASKS_PER_CALL) throw new LeadError(400, "tasks: give between 1 and " + TASKS_PER_CALL + " sub-tasks");
+  const tasks = tasks0.map(t => t && typeof t === "object" ? { ...t, task: cleanIn(t.task), title: cleanIn(t.title) } : t);
   for (const t of tasks) {
     if (!t || !str(t.project) || !t.project.trim() || !str(t.kind) || !t.kind.trim() || !str(t.task) || !t.task.trim()) throw new LeadError(400, "each task needs project, kind and task");
     if (t.task.length > TEXT_MAX) throw new LeadError(400, "task text is too long (at most " + TEXT_MAX + " characters)");
@@ -139,29 +164,40 @@ export function propose(s: LeadStore, leadPane: string, goal: string, tasks: Tas
   const lead = s.leads.find(l => l.pane === leadPane)!;
   const old = openMission(s, leadPane);
   const mission0: Mission = old ?? { id: "m" + now.toString(36), lead: leadPane, leadCwd: lead.cwd, project: lead.project, goal: g, created: now, state: "open", tasks: [] };
-  // Was noch auf eine Entscheidung wartet, ersetzt der neue Vorschlag
-  const kept = mission0.tasks.map(t => t.state === "proposed" ? { ...t, state: "dropped" as const } : t);
+  // Was noch auf eine Entscheidung wartet, ersetzt der neue Vorschlag: es fällt weg (der Nutzer hat es nie abgelehnt)
+  const kept = mission0.tasks.filter(t => t.state !== "proposed");
   const counted = kept.filter(t => t.state !== "dropped").length;
   if (counted + tasks.length > s.limit)
     throw new LeadError(409, "Too many sub-tasks: " + counted + " already planned or running plus " + tasks.length + " new is more than the limit of " + s.limit + ".");
-  // Höchste Endung plus eins: fiel eine Teilaufgabe beim Lesen weg, entstünde aus der Länge eine doppelte ID
-  let n = Math.max(0, ...kept.map(t => Number(/^t(\d+)$/.exec(t.id)?.[1] ?? 0)));
+  // Zähler oder höchste Endung (auch der ersetzten) plus eins: fiel eine Teilaufgabe weg, entstünde sonst eine doppelte ID
+  let n = Math.max(0, mission0.seq ?? 0, ...mission0.tasks.map(idNum));
   const added: Task[] = tasks.map(t => {
     const task: Task = { id: "t" + ++n, project: t.project, kind: t.kind, task: t.task, state: "proposed" };
     for (const k of ["title", "model", "effort", "mode", "branch"] as const) { const v = opt(t[k]); if (v) task[k] = v; }
     if (t.autonomous === true) task.autonomous = true;
     return task;
   });
-  const mission: Mission = { ...mission0, goal: g, tasks: [...kept, ...added] };
+  const mission: Mission = { ...mission0, goal: g, tasks: [...kept, ...added], seq: n };
   const store = old ? putMission(s, mission) : { ...s, missions: [...s.missions, mission] };
   return { store, mission, added };
 }
 
-export function decide(s: LeadStore, missionId: string, approve: string[]): { store: LeadStore; mission: Mission; approved: Task[]; dropped: Task[] } {
+// shown: IDs der vorgeschlagenen Teilaufgaben, die die Karte beim Tippen zeigte. Fehlt die Angabe, gilt das wie bisher;
+// sonst muss es genau die Menge der gerade vorgeschlagenen sein, damit eine veraltete Karte keinen Plan freigibt oder
+// ablehnt, den sie nie gezeigt hat.
+export function checkShown(m: Mission, shown: string[] | undefined): void {
+  if (shown === undefined) return;
+  const now = m.tasks.filter(t => t.state === "proposed").map(t => t.id);
+  const set = new Set(shown);
+  if (set.size !== shown.length || set.size !== now.length || now.some(id => !set.has(id))) throw new LeadError(409, PLAN_CHANGED);
+}
+
+export function decide(s: LeadStore, missionId: string, approve: string[], shown?: string[]): { store: LeadStore; mission: Mission; approved: Task[]; dropped: Task[] } {
   const m = s.missions.find(x => x.id === missionId);
-  if (!m) throw new LeadError(404, "Unknown mission " + missionId);
-  if (m.state !== "open" || !m.tasks.some(t => t.state === "proposed")) throw new LeadError(409, "Nothing is waiting for a decision.");
+  if (!m) throw new LeadError(404, NO_MISSION);
+  if (m.state !== "open" || !m.tasks.some(t => t.state === "proposed")) throw new LeadError(409, "Kein Plan wartet auf eine Entscheidung");
   if (!Array.isArray(approve) || !approve.every(str)) throw new LeadError(400, "Auswahl muss eine Liste von Teilaufgaben sein");
+  checkShown(m, shown);
   // Eine ID, die gerade nicht zur Entscheidung steht: die Karte zeigt einen älteren Plan, nichts ändern
   if (approve.some(id => !m.tasks.some(t => t.id === id && t.state === "proposed"))) throw new LeadError(409, PLAN_CHANGED);
   const approved: Task[] = [], dropped: Task[] = [];
@@ -171,7 +207,7 @@ export function decide(s: LeadStore, missionId: string, approve: string[]): { st
     (n.state === "approved" ? approved : dropped).push(n);
     return n;
   });
-  const mission = { ...m, tasks };
+  const mission = { ...m, tasks: trimDropped(tasks) };
   return { store: putMission(s, mission), mission, approved, dropped };
 }
 
@@ -233,6 +269,8 @@ export function noteStatus(s: LeadStore, pane: string, to: Status, now = Date.no
   const c = childOf(s, pane);
   if (!c) return { store: s };
   const { mission, task } = c;
+  // Vom Leitagent gestoppt: Zustände beim Beenden meldet niemand, er weiß es schon
+  if (task.stopped) return { store: s };
   if (to === "working") {
     if (task.state !== "done" && !task.reported) return { store: s };
     const { reported, ...rest } = task;
@@ -256,12 +294,12 @@ export function finish(s: LeadStore, leadPane: string, summary: string): { store
 // Abbruch durch den Nutzer: Fenster der laufenden Teilagents zurückgeben, der Rest ist erledigt oder verworfen
 export function stopMission(s: LeadStore, missionId: string): { store: LeadStore; mission: Mission; panes: string[] } {
   const m = s.missions.find(x => x.id === missionId);
-  if (!m) throw new LeadError(404, "Unknown mission " + missionId);
+  if (!m) throw new LeadError(404, NO_MISSION);
   // Abgeschlossen oder verwaist: die Fenster-IDs der Teilaufgaben können längst anderen Agents gehören
   if (m.state !== "open") throw new LeadError(409, "Das Vorhaben läuft nicht mehr");
   const panes = m.tasks.filter(t => live(t) && t.pane).map(t => t.pane!);
   const tasks = m.tasks.map(t => live(t) ? { ...t, state: "ended" as const } : t.state === "proposed" || t.state === "approved" ? { ...t, state: "dropped" as const } : t);
-  const mission: Mission = { ...m, state: "finished", tasks };
+  const mission: Mission = { ...m, state: "finished", tasks: trimDropped(tasks) };
   const store = putMission(s, mission);
   return { store: { ...store, missions: trimMissions(store.missions) }, mission, panes };
 }
@@ -281,6 +319,7 @@ export function prune(s: LeadStore, liveWins: { id: string; cwd: string }[], now
       // oder sein Ordner immer noch unbekannt ist (sonst hinge die Teilaufgabe für immer)
       const here = !!t.pane && !!t.cwd && cwdOf.has(t.pane) && sameDir(cwdOf.get(t.pane)!, t.cwd);
       if (!live(t) || !t.pane || here || now - (t.startedAt ?? 0) <= GRACE_MS) return t;
+      if (t.stopped) return { ...t, state: "ended" as const };
       const at = nextAt(t, now);
       const ended: Task = { ...t, state: "ended", reported: "ended", reportedAt: at };
       reports.push({ lead: cur.lead, leadCwd: cur.leadCwd, mission: cur.id, task: ended, to: "ended", at });
@@ -295,7 +334,25 @@ export function prune(s: LeadStore, liveWins: { id: string; cwd: string }[], now
 
 // Nicht schlafen legen und nicht automatisch aufräumen: Leitagent mit offenem Vorhaben (wartet auf Berichte) und
 // laufender Teilagent, sonst verwaist das Vorhaben oder ein Bericht fehlt
-export const leadBusy = (s: LeadStore, pane: string): boolean => !!openMission(s, pane) || childOf(s, pane)?.task.state === "running";
+// Ordner wie bei marksOf: ein anderer Agent in einer neu vergebenen Fenster-ID zählt nicht
+export function leadBusy(s: LeadStore, a: { id: string; home: string }): boolean {
+  if (leadAt(s, a.id, a.home) && openMission(s, a.id)) return true;
+  const c = childOf(s, a.id);
+  return !!c && c.task.state === "running" && !!c.task.cwd && !!a.home && sameDir(c.task.cwd, a.home);
+}
+
+// stop_agent des Leitagents hat den Teilagent beendet: Teilaufgabe sofort "beendet", ohne Bericht, der Leitagent weiß es
+// schon. before: die Teilaufgabe vor dem Stopp. Berichte, die erst während des Stopps entstanden (Fenster weg, Zustand beim
+// Beenden), entfallen, ebenso ein offener "wartet" (die Frage gibt es nicht mehr); ein vorher vermerktes "fertig" wird
+// weiter zugestellt. Beendet der Nutzer den Teilagent in der App, kommt der Bericht "beendet" wie bisher (prune).
+export const stoppedByLead = (s: LeadStore, missionId: string, taskId: string, before: Task): LeadStore =>
+  change(s, missionId, taskId, t => {
+    const { stopped, ...rest } = t;
+    const out: Task = { ...rest, state: "ended" };
+    if (out.reportedAt === undefined || out.delivered === out.reportedAt) return out;
+    if (before.reported === "done" && before.reportedAt !== undefined) return { ...out, reported: "done", reportedAt: before.reportedAt };
+    return { ...out, delivered: out.reportedAt };
+  });
 
 // Eintrag der Aktivität beim Start einer Teilaufgabe; der Zusatzkontext ist nicht freigegebener Text, sein Anfang steht mit drin
 export function startedNote(id: string, kind: string, project: string, context: string): string {
@@ -352,7 +409,8 @@ export function undelivered(s: LeadStore): Report[] {
     for (const t of m.tasks) {
       const to = t.reported;
       if ((to !== "done" && to !== "blocked" && to !== "ended") || t.reportedAt === undefined || t.delivered === t.reportedAt) continue;
-      if (to === "ended" ? t.state !== "ended" : !live(t)) continue;
+      // "fertig" oder "wartet" gilt, solange der Teilagent läuft; "fertig" auch nach einem Stopp durch den Leitagent (stoppedByLead)
+      if (to === "ended" ? t.state !== "ended" : !live(t) && t.state !== "ended") continue;
       out.push({ lead: m.lead, leadCwd: m.leadCwd, mission: m.id, task: t, to, at: t.reportedAt });
     }
   }

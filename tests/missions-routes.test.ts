@@ -9,7 +9,7 @@ function setup() {
     tasks: [{ id: "t1", project: "a", kind: "codex", task: "x", state: "proposed" }] };
   const d: MissionsDeps = {
     list: () => ({ limit: 5, limits: [3, 5, 10], missions: [m] }),
-    decide: async (id, approve, note) => { seen.push(["decide", id, approve, note]); if (id !== "m1") throw new LeadError(404, "Unknown mission " + id); },
+    decide: async (id, approve, note, shown) => { seen.push(shown === undefined ? ["decide", id, approve, note] : ["decide", id, approve, note, shown]); if (id !== "m1") throw new LeadError(404, "Unknown mission " + id); },
     stop: async id => { seen.push(["stop", id]); if (id !== "m1") throw new LeadError(404, "Unknown mission " + id); },
     setLimit: n => { seen.push(["limit", n]); },
   };
@@ -75,4 +75,16 @@ test("publicMission: Felder für die Oberfläche, Zustand des Fensters nur bei g
     { id: "t3", project: "c", kind: "codex", task: "z", state: "ended" },
   ] });
   expect(asked).toEqual(["p2:/p/a"]);
+});
+
+test("decide: shown (was die Karte zeigte) kommt mit, ohne bleibt es wie bisher, keine Liste aus Texten gibt 400", async () => {
+  const { call, seen } = setup();
+  expect((await call("POST", "/api/missions/m1/decide", { approve: [], shown: ["t1"] }))!.status).toBe(200);
+  expect(seen.at(-1)).toEqual(["decide", "m1", [], "", ["t1"]]);
+  const n = seen.length;
+  for (const bad of ["t1", [1], null, {}]) {
+    const r = (await call("POST", "/api/missions/m1/decide", { approve: [], shown: bad }))!;
+    expect(r.status).toBe(400); expect((await r.json()).error).toBe("Angezeigte Teilaufgaben müssen eine Liste sein");
+  }
+  expect(seen.length).toBe(n);
 });

@@ -154,6 +154,9 @@ function startServer() {
       if (u.pathname === "/api/search") { lastQuery = u.search; return J(SEARCH); }
       if (u.pathname.endsWith("/resume")) return J({ pane: "w1:p2" });
       if (u.pathname === "/api/costs") { lastQuery = u.search; const d = Number(u.searchParams.get("days")); return J({ ...COSTS, days: d, byDay: COSTS.byDay.slice(-d) }); }
+      // Vorhaben (vorhaben.js): fake.missionReply { status, body } stellt eine Antwort ein, sonst { ok: true }, nach fake.missionDelay ms
+      if (u.pathname === "/api/missions" && req.method === "GET") return J(fake.MISSIONS || { limit: 5, limits: [3, 5, 10], missions: [] });
+      if (u.pathname.startsWith("/api/missions/")) { if (fake.missionDelay) await new Promise(r => setTimeout(r, fake.missionDelay)); if (fake.missionReply) return Response.json(fake.missionReply.body, { status: fake.missionReply.status }); return J({ ok: true }); }
       if (u.pathname === "/api/state") return J(STATE);
       if (u.pathname === "/api/history" && req.method === "GET") return J(fake.HISTORY || { rev: 0, items: [] });
       if (u.pathname.endsWith("/wake")) return J({ pane: "w1:p2" });

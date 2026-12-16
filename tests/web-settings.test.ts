@@ -684,3 +684,37 @@ test("Fernsteuerung (MCP): eingerichtet über den Server zeigt nur Status, Einri
     await w.happyDOM.abort(); w.close();
   } finally { fake.MCP = null; }
 });
+
+test("Einstellungen: Teilagents je Vorhaben wählt 3, 5 oder 10 und speichert mit PUT /api/missions/limit", async () => {
+  fake.MISSIONS = { limit: 5, limits: [3, 5, 10], missions: [] };
+  try {
+    const w = await openSettings();
+    const d = w.document;
+    await tick(60);
+    const g = () => d.getElementById("leadGroup")!;
+    expect(g().closest(".ssec")!.getAttribute("data-sec")).toBe("agents");
+    expect([...g().querySelectorAll("[data-lead-limit]")].map((b: any) => b.textContent)).toEqual(["3", "5", "10"]);
+    expect(g().querySelector('[data-lead-limit="5"]')!.getAttribute("aria-pressed")).toBe("true");
+    (g().querySelector('[data-lead-limit="10"]') as any).click();
+    await tick(60);
+    expect(calls.filter(c => c.m === "PUT" && c.p === "/api/missions/limit").at(-1)!.body).toEqual({ limit: 10 });
+    expect(g().querySelector('[data-lead-limit="10"]')!.getAttribute("aria-pressed")).toBe("true");
+    expect(g().querySelector('[data-lead-limit="5"]')!.getAttribute("aria-pressed")).toBe("false");
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.MISSIONS = null; }
+});
+
+test("Einstellungen auf Englisch: Teilagents je Vorhaben übersetzt", async () => {
+  fake.MISSIONS = { limit: 3, limits: [3, 5, 10], missions: [] };
+  fake.LANG = "en";
+  try {
+    const w = await openSettings();
+    const d = w.document;
+    await tick(60);
+    const g = d.getElementById("leadGroup")!;
+    expect(g.closest(".sblock")!.querySelector(".gh")!.textContent).toBe("Lead agent");
+    expect(g.querySelector(".lbl")!.childNodes[0].textContent).toBe("Sub-agents per mission");
+    expect(g.querySelector('[data-lead-limit="3"]')!.getAttribute("aria-pressed")).toBe("true");
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.MISSIONS = null; fake.LANG = "de"; }
+});

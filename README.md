@@ -35,7 +35,7 @@ Coding agents stop whenever they need an approval or an answer. Once you leave t
 - **Unblock:** approve or deny tool calls, answer multiple-choice and free-text questions, and drive any terminal menu (`/model`, `/mcp`, ...) from the chat.
 - **Chat:** full transcript with tool calls, diffs and plans; send prompts, images and voice messages; slash command autocomplete; prompt queue.
 - **Review:** git changes with inline review comments, commit and push, pull requests with CI status, a file browser and editor, dev server preview.
-- **Agents:** start Claude Code, Codex, Antigravity CLI or opencode in any project, in a separate git worktree when needed; idle agents sleep and resume on tap.
+- **Agents:** start Claude Code, Codex, Antigravity CLI or opencode in any project, in a separate git worktree when needed; idle agents sleep and resume on tap. A lead agent splits a task into sub-tasks, you approve its plan once, then it steers its own agents.
 - **Notifications:** web push when an agent waits or finishes (approve right from the notification), usage limit alerts, a briefing of what happened while you were away.
 - **More:** scheduled jobs, voice conversations about an agent's work, cost tracking at API prices, cross-session search, backup and restore.
 

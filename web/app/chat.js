@@ -307,8 +307,10 @@
   // neuen Einträgen nur Neues eingelesen
   function feedParts(a) {
     const F = feeds[a.id];
-    if (!F) return ['<div class="loading">Lade Verlauf …</div>'];
-    const h = [];
+    // Vorhaben (vorhaben.js): Stand bzw. Zeile "Teil von" über dem Verlauf, ein Plan zur Freigabe am Ende
+    const vh = H.vorhabenParts ? H.vorhabenParts(a) : { top: [], end: [] };
+    if (!F) return [...vh.top, '<div class="loading">Lade Verlauf …</div>', ...vh.end];
+    const h = [...vh.top];
     let grp = [];
     const seenGk = {};
     const flush = (live) => {
@@ -341,6 +343,8 @@
     if (F.panel) h.push(panelHTML(F.panel));
     if (F.tip) h.push(tipHTML(F.tip));
     if (F.dropped && a.status !== "working") h.push(dropHTML(F.dropped));
+    // Plan des Leitagents zur Freigabe: bei den anderen Entscheidungskarten, dort öffnet der Chat
+    h.push(...vh.end);
     if (a.budget && a.budget.hit && H.budgetCard) h.push(H.budgetCard(a));
     // Neue Kommentare zum PR (prkommentare.js)
     const prc = H.prcCardHTML ? H.prcCardHTML(a) : ""; if (prc) h.push(prc);

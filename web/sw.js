@@ -36,7 +36,7 @@ self.addEventListener("push", e => {
     body: d.body || "",
     icon: "/icon-192.png",
     badge: "/icon-192.png",
-    tag: d.pane || "herdr",
+    tag: d.tag || d.pane || "herdr",
     // Neue Freigabe im selben Agent: noch einmal melden, nicht still ersetzen
     renotify: !!(d.pane && d.status === "blocked"),
     data: { pane: d.pane || "", hash: d.hash || "", actions },

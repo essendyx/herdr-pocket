@@ -96,6 +96,8 @@
         '<div class="na-row" id="wtWith" hidden><div class="na-l"><label for="wtAgent">Mit Agent zusammen</label><small>Im selben Ordner wie ein laufender Agent</small></div><select id="wtAgent"></select></div>' +
         // Autonom: nur für Projekte mit Git und echte Agents (keine Shell); sichtbar schaltet autoSync
         '<div id="autoBox" hidden>' + naRow("autoL", "Autonom", "Ohne Rückfragen bis zum gemergten PR, dann beendet er sich. Braucht eine erste Nachricht.", "data-autonom-new") + '</div>' +
+        // Leitung: auch ohne Git und für jede Agent-Art, nur nicht für eine Shell und nicht im Formular fürs neue Projekt
+        '<div id="leadBox" hidden>' + naRow("leadL", "Leitung", "Zerlegt die Aufgabe, legt dir einen Plan vor und steuert danach eigene Agents. Braucht eine erste Nachricht.", "data-lead-new") + '</div>' +
       '</div>' +
       // Modell, Modus, Effort, Name: eingeklappt, die Zusammenfassung zeigt die aktuelle Wahl
       '<details class="na-more" id="naMore"><summary><span class="na-st">Modell und Optionen</span><span class="na-sum" id="naSum"></span></summary><div class="na-body">' +
@@ -147,10 +149,11 @@
     withBox.hidden = !list.length;
     $("#wtAgent").innerHTML = '<option value="">' + esc(wtAlone(on)) + '</option>' + list.map(a => '<option value="' + esc(a.id) + '" data-noi18n>' + esc((a.title || a.project) + (a.branch ? " (" + a.branch + ")" : "")) + '</option>').join("");
   }
-  // Schalter "Autonom": nur bei Git-Projekten und nicht für eine Shell
+  // Schalter "Autonom": nur bei Git-Projekten und nicht für eine Shell; "Leitung" überall außer Shell und neuem Projekt
   function autoSync() {
     const b = $("#autoBox"), np = $("#np"); if (!b || !np) return;
     b.hidden = !(np.value !== "__new__" && repos.includes(np.value)) || newKind === "shell";
+    const l = $("#leadBox"); if (l) l.hidden = np.value === "__new__" || newKind === "shell";
   }
   // Mit einem Agent zusammen: kein eigener Worktree, also Schalter aus und gesperrt; zurück auf "Eigener Worktree" wie beim Öffnen
   function wtWithSync() {

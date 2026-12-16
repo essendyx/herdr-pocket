@@ -272,6 +272,8 @@
         '</div>', a.id, keepFeed);
       const fe = parts && m.querySelector("#feedScroll > .feed");
       if (fe) { fe._feedKey = a.id; chunks(fe, parts); }
+      // Karte des Vorhabens füllen, bevor keepComposer die Scroll-Position setzt (vorhaben.js)
+      if (fe && H.vorhabenMount) H.vorhabenMount(a);
       return kept;
     });
     if (state.view === "term") scrollTerm();

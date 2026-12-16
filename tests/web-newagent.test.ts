@@ -543,3 +543,75 @@ test("Claude-Kopf: Modus, Modell und Effort öffnen je nur ihre Wahl, das Agent-
   await w.happyDOM.abort(); w.close();
   } finally { ag.status = was; }
 });
+
+test("Neuer Agent: Leitung schickt lead true, schließt Autonom aus, verlangt eine erste Nachricht", async () => {
+  const w = await boot(); const d = w.document;
+  (d.querySelector("[data-new]") as any).click();
+  await tick(150);
+  const click = (el: any) => el.dispatchEvent(new (w as any).MouseEvent("click", { bubbles: true }));
+  const lead = d.querySelector("[data-lead-new]")!, auto = d.querySelector("[data-autonom-new]")!;
+  expect((d.getElementById("leadBox") as any).hidden).toBe(false);
+  expect(lead.getAttribute("aria-checked")).toBe("false");
+  // Autonom an, dann Leitung an: Autonom geht aus, und umgekehrt
+  click(auto); expect(auto.getAttribute("aria-checked")).toBe("true");
+  click(lead); expect(lead.getAttribute("aria-checked")).toBe("true"); expect(auto.getAttribute("aria-checked")).toBe("false");
+  click(auto); expect(auto.getAttribute("aria-checked")).toBe("true"); expect(lead.getAttribute("aria-checked")).toBe("false");
+  click(lead);
+  calls.length = 0;
+  (d.querySelector("[data-start]") as any).click();
+  await tick(50);
+  expect(d.querySelector("#toast")!.textContent).toBe("Leitung braucht eine erste Nachricht");
+  expect(calls.find(c => c.m === "POST" && c.p === "/api/agents")).toBeUndefined();
+  (d.getElementById("nt") as any).value = "Baue den Export";
+  (d.querySelector("[data-start]") as any).click();
+  await until(() => calls.find(c => c.m === "POST" && c.p === "/api/agents") || null);
+  const post = calls.find(c => c.m === "POST" && c.p === "/api/agents")!;
+  expect(post.body).toMatchObject({ agent: "claude", project: "idlegame", prompt: "Baue den Export", lead: true });
+  expect(post.body.autonomous).toBeUndefined();
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Neuer Agent: Leitung gibt es auch, wenn nur Codex eingerichtet ist, bei Shell und neuem Projekt nicht", async () => {
+  const st = STATE as any, was = st.features;
+  st.features = { kinds: ["codex"], localModel: "", telegram: false, mail: false, search: false, gh: false };
+  try {
+    const w = await boot(); const d = w.document;
+    (d.querySelector("[data-new]") as any).click();
+    await tick(150);
+    expect((d.getElementById("leadBox") as any).hidden).toBe(false);
+    const lead = d.querySelector("[data-lead-new]")!;
+    lead.dispatchEvent(new (w as any).MouseEvent("click", { bubbles: true }));
+    (d.getElementById("nt") as any).value = "Zerlege das";
+    calls.length = 0;
+    (d.querySelector("[data-start]") as any).click();
+    await until(() => calls.find(c => c.m === "POST" && c.p === "/api/agents") || null);
+    expect(calls.find(c => c.p === "/api/agents")!.body).toMatchObject({ agent: "codex", lead: true });
+    await w.happyDOM.abort(); w.close();
+  } finally { st.features = was; }
+  const w2 = await boot(); const d2 = w2.document;
+  (d2.querySelector("[data-new]") as any).click();
+  await tick(150);
+  const box = d2.getElementById("leadBox") as any;
+  expect(box.hidden).toBe(false);
+  // Shell: kein Schalter Leitung (die Prüfung darf nicht still entfallen)
+  const shell = d2.querySelector('#kindChips [data-kind="shell"]') as any;
+  expect(shell).not.toBeNull();
+  shell.click(); expect(box.hidden).toBe(true);
+  (d2.querySelector('#kindChips [data-kind="claude"]') as any).click(); expect(box.hidden).toBe(false);
+  // Neues Projekt: auch nicht
+  const np = d2.getElementById("np") as any;
+  np.value = "__new__"; np.dispatchEvent(new (w2 as any).Event("change", { bubbles: true }));
+  expect(box.hidden).toBe(true);
+  np.value = "idlegame"; np.dispatchEvent(new (w2 as any).Event("change", { bubbles: true }));
+  expect(box.hidden).toBe(false);
+  await w2.happyDOM.abort(); w2.close();
+});
+
+test("Neuer Agent: der Hinweis am Schalter Leitung sagt, dass eine erste Nachricht nötig ist (wie bei Autonom)", async () => {
+  const w = await boot(); const d = w.document;
+  (d.querySelector("[data-new]") as any).click();
+  await tick(150);
+  expect(d.getElementById("leadBox")!.textContent).toContain("Braucht eine erste Nachricht.");
+  expect(d.getElementById("autoBox")!.textContent).toContain("Braucht eine erste Nachricht.");
+  await w.happyDOM.abort(); w.close();
+});

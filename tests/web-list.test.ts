@@ -413,3 +413,29 @@ test("Neue Anfrage: nach kurzer Zeit ist der Knopf nicht mehr scharf, ein späte
   expect(btn().classList.contains("armed")).toBe(true);
   await w.happyDOM.abort(); w.close();
 });
+
+test("Liste: Marke Leitung, Marke von <Projekt>, wartender Plan mit Knopf Entscheiden", async () => {
+  const st = STATE as any, [a1, a2] = st.agents, was = [{ ...a1 }, { ...a2 }];
+  try {
+    // p2 ist Leitagent mit wartendem Plan (Status unverändert), p1 sein Teilagent
+    Object.assign(a2, { status: "done", lead: true, leadPlan: { mission: "m1", count: 3 } });
+    Object.assign(a1, { status: "idle", dialog: null, parent: "w1:p2", task: "t1", origin: "lead" });
+    const w = await boot(); const d = w.document;
+    const lead = d.querySelector('[data-card="w1:p2"]')!, child = d.querySelector('[data-card="w1:p1"]')!;
+    expect(lead.querySelector(".leadmark")!.textContent).toBe("Leitung");
+    expect(child.querySelector(".leadmark")).toBeNull();
+    expect(child.querySelector(".childmark")!.textContent).toBe("von idlegame");
+    expect(child.querySelector(".originmark")).not.toBeNull();
+    expect(lead.classList.contains("is-blocked")).toBe(true);
+    expect(lead.querySelector(".ask code")!.textContent).toBe("Plan mit 3 Teilaufgaben");
+    expect(lead.querySelector(".ask [data-agent]")!.textContent).toBe("Entscheiden");
+    expect(d.querySelector("#tabBadge")!.textContent).toBe("1");
+    await w.happyDOM.abort(); w.close();
+    // Lead nicht in der Liste: Teilagent ohne Namen; ohne Plan keine Entscheidungszeile
+    delete a2.leadPlan; a1.parent = "w9:p9"; a2.status = "idle";
+    const w2 = await boot(); const d2 = w2.document;
+    expect(d2.querySelector('[data-card="w1:p1"] .childmark')!.textContent).toBe("Teilagent");
+    expect(d2.querySelector('[data-card="w1:p2"] .ask')).toBeNull();
+    await w2.happyDOM.abort(); w2.close();
+  } finally { Object.keys(a1).forEach(k => delete a1[k]); Object.keys(a2).forEach(k => delete a2[k]); Object.assign(a1, was[0]); Object.assign(a2, was[1]); }
+});
