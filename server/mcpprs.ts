@@ -102,6 +102,8 @@ export function parseRuns(out: string): MainRun[] {
 
 export type PrStatusOpts = { since: number; details: boolean };
 const cache = new Map<string, { at: number; v: RepoStatus }>();
+// Nach einem Merge (merge_pr) soll pr_status gleich den neuen Stand zeigen
+export function clearPrCache(repo?: string) { for (const k of [...cache.keys()]) if (!repo || k.startsWith(repo + "|")) cache.delete(k); }
 
 // Stand eines Repositories: offene und gemergte PRs; Releases und Läufe auf dem Hauptbranch nur mit details oder wenn
 // seit since etwas gemergt wurde (zwei Aufrufe mehr)

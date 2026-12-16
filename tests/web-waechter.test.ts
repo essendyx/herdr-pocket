@@ -33,3 +33,25 @@ test("Hänger-Hinweis mit Stopp, Budget auf der Karte, Karte bei erreichtem Budg
   H.API.put = orig;
   await w.happyDOM.abort(); w.close();
 });
+
+test("Einstellungen: Schwelle der Budget-Warnung je Agent, Vorgabe 5 %, Wechsel speichert weekWarn", async () => {
+  const w = await boot();
+  const d = w.document, H = (w as any).HerdrApp;
+  const host = d.createElement("div");
+  host.id = "weekGroup";
+  host.innerHTML = H.weekSetHTML();
+  d.body.appendChild(host);
+  const pressed = () => [...host.querySelectorAll("[data-week-warn]")].filter((b: any) => b.getAttribute("aria-pressed") === "true").map((b: any) => b.dataset.weekWarn);
+  expect([...host.querySelectorAll("[data-week-warn]")].map((b: any) => b.dataset.weekWarn)).toEqual(["0", "2", "5", "10", "20"]);
+  expect(pressed()).toEqual(["5"]);
+  const puts: any[] = [];
+  const orig = H.API.put;
+  H.API.put = (p: string, b: any) => { puts.push({ p, b: { ...b } }); return Promise.resolve({}); };
+  (host.querySelector('[data-week-warn="10"]') as any).click();
+  await new Promise(r => setTimeout(r, 50));
+  expect(puts.at(-1).p).toBe("/api/settings");
+  expect(puts.at(-1).b.weekWarn).toBe(10);
+  expect(pressed()).toEqual(["10"]);
+  H.API.put = orig;
+  await w.happyDOM.abort(); w.close();
+});

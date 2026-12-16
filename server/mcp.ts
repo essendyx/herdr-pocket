@@ -4,7 +4,7 @@
 // Nicht für die Agents auf diesem Rechner: die nutzen bin/herdr-mcp.ts und bekommen nie Werkzeuge zum Freigeben.
 // Alternativ (nur per Umgebung): ein eigener OAuth-2.1/OIDC-Anmeldeserver wie Keycloak, siehe server/mcpauth.ts. Dann tragen die
 // Tokens Scopes: alfred:read für lesende Werkzeuge, alfred:write für alle übrigen; Werkzeuge ohne passenden Scope gibt es nicht.
-// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, Zusammenfassung, Diff, Token-Verbrauch, offene Fragen, Suche, auf einen Agent warten, Abo-Verbrauch, PR-Status, vorgemerkte Aktionen, Tagesübersicht, geplante Aufträge), voll (zusätzlich geplante Aufträge anlegen, ändern, pausieren, löschen und sofort ausführen, Agent starten und beenden, erledigte Agents aufräumen, Nachricht senden, beides auch erst nach dem Merge eines PRs und mit Push samt Fazit, wenn der Agent fertig ist, auch mit Unterbrechen oder als Notstopp,
+// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, Zusammenfassung, Diff, Token-Verbrauch, offene Fragen, Suche, auf einen Agent warten, Abo-Verbrauch, PR-Status, vorgemerkte Aktionen, Tagesübersicht, geplante Aufträge), voll (zusätzlich geplante Aufträge anlegen, ändern, pausieren, löschen und sofort ausführen, Agent starten und beenden, erledigte Agents aufräumen, PR mergen (nur mit grüner CI), Nachricht senden, beides auch erst nach dem Merge eines PRs und mit Push samt Fazit, wenn der Agent fertig ist, auch mit Unterbrechen oder als Notstopp,
 // und Fragen beantworten).
 // Browser-Werkzeuge gibt es hier nicht: entfernte Clients erreichen den Browser nur über ein eigenes MCP-Gateway.
 
@@ -17,6 +17,7 @@ import { autonomousSuffix } from "./mcpprompts.ts";
 import { START_QUEUED } from "./model.ts";
 import { pickCleanup, type CleanCand } from "./mcpcleanup.ts";
 import { prSummary, type RepoStatus } from "./mcpprs.ts";
+import { MERGE_METHODS, type MergeMethod, type MergeResult } from "./mcpmerge.ts";
 import type { Urgent, UrgentMode } from "./urgent.ts";
 import { rebasePrompt } from "./mcpprompts.ts";
 import { exactModelId, modelAlias, newestPerAlias, MODEL_ID_UNKNOWN } from "./mcpmodel.ts";
@@ -64,7 +65,7 @@ export type McpDeps = {
   // send_message mit mode force oder cancel: unterbrechen, dann senden bzw. nur abbrechen (urgent.ts)
   urgent(id: string, o: { mode: UrgentMode; text?: string; dropQueued: boolean }): Promise<Urgent>;
   answer(id: string, option: number, hash: string): Promise<void>;
-  log(what: "send" | "force" | "cancel" | "answer" | "start" | "stop" | "project" | "schedule" | "unschedule" | "watch" | "archive" | "job", agent: McpAgent, detail: string): void;
+  log(what: "send" | "force" | "cancel" | "answer" | "start" | "stop" | "project" | "schedule" | "unschedule" | "watch" | "archive" | "job" | "merge", agent: McpAgent, detail: string): void;
   // Alle Ordner im Projektordner: Hauptprojekte (auch archivierte) und ihre Worktrees (mit main), eingerichtete
   // Agent-Arten, Obergrenze laufender Agents
   projects(): McpProject[];
@@ -112,6 +113,8 @@ export type McpDeps = {
   lang?(): "de" | "en";
   // PR- und Merge-Status über gh (mcpprs.ts): ein Projekt, das Projekt eines Agents (dazu sein Branch) oder alle
   prStatus(o: { project?: string; agent?: string; since: number }): Promise<{ repos: RepoStatus[]; branch?: string | null }>;
+  // Offenen PR mergen (mcpmerge.ts): nur mit grüner CI und ohne Konflikte, sonst merged false mit Begründung
+  mergePr?(p: PrRef, o: { method?: MergeMethod }): Promise<MergeResult>;
   // Autonom gestartet (start_agent mit autonomous): die App beendet ihn nach end_session oder nach dem Merge seines PRs
   autonomous(id: string): void;
   // Geplante Aufträge der App (mcpjobs.ts, jobs.ts): auflisten, anlegen, ändern, pausieren, löschen, sofort ausführen
@@ -383,6 +386,25 @@ const WRITE_TOOLS = [
         note: S("Optional extra instruction appended to the message"),
       },
       required: ["agent"],
+    },
+    annotations: { destructiveHint: true },
+  },
+  {
+    name: "merge_pr",
+    description: "Merge an open pull request on GitHub, only if its CI is green (every check passed, none running or failed), it has no merge conflicts and GitHub reports it ready to merge; "
+      + "otherwise nothing is merged and the result says why (merged false with reason, failed_checks). Branch rules are never bypassed. "
+      + "The merge method follows the repository: the method of its auto-merge if set, else squash, else what the repository allows. "
+      + "Returns merged, the merge commit, the method and a release hint (whether a release workflow publishes a new version and which bump its labels ask for). "
+      + "Before calling, tell the user which pull request (repository, number, title) will be merged and wait for a clear yes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        pr: S("The pull request: URL (https://github.com/owner/repo/pull/12), owner/repo#12, or #12 together with project or agent"),
+        project: S("For #12: the project whose GitHub repository is meant (name from list_projects)"),
+        agent: S("For #12: the repository of this agent (id from list_agents or a unique project name)"),
+        method: { type: "string", enum: MERGE_METHODS, description: "Optional: squash, merge or rebase; default as described above" },
+      },
+      required: ["pr"],
     },
     annotations: { destructiveHint: true },
   },
@@ -1035,6 +1057,34 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
         note: all ? `${r.repos.length} repositories checked, ${r.repos.length - repos.length} without open or recently merged pull requests are left out.` : undefined,
       });
     }
+    case "merge_pr": {
+      if (!d.mergePr) throw new McpToolError("Merging is not available on this server");
+      const raw = String(args.pr ?? "").trim();
+      if (!raw) throw new McpToolError("pr is missing: a pull request URL, owner/repo#12, or #12 with project or agent");
+      const agentKey = String(args.agent ?? "").trim(), projKey = String(args.project ?? "").trim();
+      if (agentKey && projKey) throw new McpToolError("Use either agent or project, not both");
+      const where: { project?: string; agent?: string } = {};
+      if (agentKey) where.agent = findAgent(list, agentKey).id;
+      if (projKey) {
+        const p = d.projects().find(x => x.name.toLowerCase() === projKey.toLowerCase());
+        if (!p) throw new McpToolError(`Unknown project ${projKey}. Call list_projects.`);
+        where.project = p.name;
+      }
+      const bare = /^#?\d+$/.test(raw);
+      if (bare && !where.project && !where.agent) throw new McpToolError("pr: #" + raw.replace("#", "") + " needs project or agent to know the repository; or give owner/repo#number or the URL");
+      let pr: PrRef;
+      try { pr = parsePrRef(raw, bare ? await d.ghRepo(where) : null, "pr"); } catch (e) { throw new McpToolError(e instanceof PrRefError ? e.message : "Invalid pr"); }
+      const m = low(args.method);
+      if (m && !MERGE_METHODS.includes(m as MergeMethod)) throw new McpToolError("method: squash, merge or rebase");
+      let r: MergeResult;
+      try { r = await d.mergePr(pr, { method: (m || undefined) as MergeMethod | undefined }); }
+      catch (e: any) { throw new McpToolError(`Could not merge ${prTag(pr)}: ` + (e?.message ? String(e.message) : "internal error")); }
+      if (r.merged && !r.already_merged) d.log("merge", { id: "", project: where.project || "", kind: "", status: "", title: "", waiting: false }, prTag(pr) + (r.title ? " " + r.title : "") + (r.method ? " (" + r.method + ")" : ""));
+      const note = r.already_merged ? "Already merged before; nothing was done."
+        : r.merged ? "Merged." + (r.release ? " " + r.release.hint : "")
+        : "Not merged: " + r.reason;
+      return JSON.stringify({ ...r, note });
+    }
     case "list_scheduled": {
       const all = d.scheduled();
       if (!all.length) return "Nothing is scheduled.";
@@ -1311,7 +1361,7 @@ export async function handleMcp(d: McpDeps, msg: any, appName = "herdr", ctx: Mc
         protocolVersion: v,
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: "herdr-pocket", title: appName, version: "1" },
-        instructions: `Remote control for ${appName}, the user's coding agents. Read freely; search finds projects, chats (also ended ones) and file contents without starting an agent; agent_summary tells briefly what an agent did, agent_diff what it changed. list_schedules shows the timed schedules (jobs). Before start_agent, create_project, send_message, answer_question or changing, deleting or running a schedule, always say what you will do and wait for the user's clear yes.`      });
+        instructions: `Remote control for ${appName}, the user's coding agents. Read freely; search finds projects, chats (also ended ones) and file contents without starting an agent; agent_summary tells briefly what an agent did, agent_diff what it changed. list_schedules shows the timed schedules (jobs). Before start_agent, create_project, send_message, answer_question, merge_pr or changing, deleting or running a schedule, always say what you will do and wait for the user's clear yes.`      });
     }
     case "ping":
       return ok({});
