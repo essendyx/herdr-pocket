@@ -34,7 +34,10 @@ export function feedDigest(feed: FeedItem[], max = MAX_CTX, full = false): strin
 // Text im Verlauf die Abgrenzung beenden oder einen fertigen Auftrag <<AGENT: …>> vorgeben.
 export const DATA_OPEN = "<agent_verlauf>", DATA_CLOSE = "</agent_verlauf>";
 export function fenceData(s: string): string {
-  return DATA_OPEN + "\n" + s.replace(/<\s*\/?\s*agent_verlauf[^>]*>/gi, "").replace(/<</g, "‹‹").replace(/>>/g, "››") + "\n" + DATA_CLOSE;
+  // Wiederholt entfernen, bis nichts mehr passt: sonst setzt sich aus </agent_</agent_verlauf>verlauf> ein neuer Marker zusammen
+  let t = s, prev: string;
+  do { prev = t; t = t.replace(/<\s*\/?\s*agent_verlauf[^>]*>/gi, ""); } while (t !== prev);
+  return DATA_OPEN + "\n" + t.replace(/<</g, "‹‹").replace(/>>/g, "››") + "\n" + DATA_CLOSE;
 }
 // Enthält der Verlauf etwas, das nicht vom Nutzer stammt (Text, Werkzeuge, Zusammenfassung des Agents)?
 export const untrusted = (feed: FeedItem[]): boolean => feed.some(x => x.t !== "user");

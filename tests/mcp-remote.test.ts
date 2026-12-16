@@ -1,6 +1,6 @@
 // Fernsteuerung per MCP (server/mcp.ts): Werkzeuge je Stufe, Agent-Suche, Schutz beim Beantworten, HTTP-Teil
 import { test, expect } from "bun:test";
-import { handleMcp, mcpHttp, findAgent, toolsFor, autoBranch, WAIT_MAX_JSON, type McpDeps, type McpMode, type McpAgent, type McpDialog, type McpProject } from "../server/mcp.ts";
+import { handleMcp, mcpHttp, findAgent, toolsFor, autoBranch, resolveStart, WAIT_MAX_JSON, type McpDeps, type McpMode, type McpAgent, type McpDialog, type McpProject } from "../server/mcp.ts";
 import { mcpAudience, ConfigError } from "../server/config.ts";
 import { mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -1072,4 +1072,15 @@ test("set_autonomous: an und aus, Git nötig, list_agents zeigt autonomous, Fehl
   const r = fakeDeps("read");
   expect(JSON.stringify(await call(r.d, "set_autonomous", { agent: "shop", on: true }))).not.toContain("Sent");
   expect(r.calls.find(c => c[0] === "setAutonomous")).toBeUndefined();
+});
+
+test("resolveStart: dieselben Prüfungen wie start_agent, ohne zu starten", () => {
+  const { d, calls } = fakeDeps();
+  const r = resolveStart(d, { project: "shop", kind: "codex", prompt: "Tests" });
+  expect(r.project.name).toBe("shop"); expect(r.kind).toBe("codex"); expect(r.auto).toBe(false);
+  expect(() => resolveStart(d, { project: "gibtsnicht" })).toThrow(/Unknown project/);
+  expect(() => resolveStart(d, { project: "shop", kind: "foo" })).toThrow(/Unknown kind/);
+  expect(() => resolveStart(d, { project: "shop", prompt: "x".repeat(8001) })).toThrow(/too long/);
+  expect(resolveStart(d, { project: "shop", prompt: "Feature bauen", autonomous: true }).opts.branch).toMatch(/^auto\//);
+  expect(calls).toEqual([]);
 });

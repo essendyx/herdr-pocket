@@ -2698,5 +2698,16 @@ window.I18N_EN = {
   "Befehl nicht gefunden:": "Command not found:",
   "Server beendet": "Server exited",
   "Keine Antwort nach": "No answer after",
-  "Fehler vom Server": "Error from the server"
+  "Fehler vom Server": "Error from the server",
+  "Leitung braucht eine erste Nachricht": "Lead needs a first message",
+  "Leitung und Autonom gehen nicht zusammen": "Lead and autonomous cannot be combined",
+  "Limit muss 3, 5 oder 10 sein": "Limit must be 3, 5 or 10",
+  "Auswahl muss eine Liste von Teilaufgaben sein": "Selection must be a list of sub-tasks",
+  "Hinweis muss Text sein": "Note must be text",
+  "Der Plan hat sich geändert, bitte neu ansehen": "The plan has changed, please look at it again",
+  "Das Vorhaben läuft nicht mehr": "The mission is no longer running",
+  "Leitagent": "Lead agent",
+  "{n} Teilaufgaben": "{n} sub-tasks",
+  "Vorhaben abgeschlossen": "Mission finished",
+  "Leitagent läuft nicht mehr, Vorhaben abgebrochen": "Lead agent is gone, mission aborted"
 };

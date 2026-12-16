@@ -6,12 +6,45 @@ import { PushHub } from "../push.ts";
 import { NotifyLimit } from "../agentapi.ts";
 import { Backlog, BacklogError, cleanProject, cleanText } from "../backlog.ts";
 import { json, fail } from "../http.ts";
+import { LeadError } from "../lead.ts";
+import { ActionError } from "../actions.ts";
+
+// Aufrufer des Leitagents: das Fenster, das ruft
+export type LeadCaller = { id: string; project: string; cwd: string; home?: string };
+// Was der Leitagent über die Schnittstelle darf (umgesetzt in main.ts)
+export type LeadApi = {
+  projects(c: LeadCaller): { name: string; path: string; git: boolean; agents: number }[];
+  status(c: LeadCaller): { lead: boolean; limit: number; mission: null | { id: string; goal: string; state: string; tasks: { id: string; project: string; kind: string; state: string; agent?: string; status?: string }[] } };
+  propose(c: LeadCaller, goal: string, tasks: any[]): Promise<{ mission: string; tasks: { id: string; project: string; kind: string }[] }>;
+  start(c: LeadCaller, task: string, context: string): Promise<{ agent: string; task: string; project: string; worktree?: string; warnings?: string[] }>;
+  message(c: LeadCaller, agent: string, text: string): Promise<"sent" | "queued">;
+  result(c: LeadCaller, agent: string): Promise<{ task: string; status: string; lines: string[]; pr?: string; question?: string }>;
+  stop(c: LeadCaller, agent: string): Promise<void>;
+  finish(c: LeadCaller, summary: string): Promise<void>;
+};
 
 // backlog: Liste für add_backlog_item, backlogLimit wie limit bei notify_user, projectOf: Projektordner zu einem Arbeitsordner
 export type AgentApiDeps = { poller: Poller; settings: () => Settings; pushHub: PushHub; activity: Activity; limit: NotifyLimit;
   backlog?: Backlog; backlogLimit?: NotifyLimit; projectOf?: (cwd: string) => string;
   // end_session: den Agent nach seinem laufenden Schritt beenden (archiviert) und das Fazit melden
-  end?: (pane: string, summary: string) => void };
+  end?: (pane: string, summary: string) => void;
+  // lead: Schnittstelle des Leitagents, leadLimit begrenzt plan, start, message, stop und finish
+  lead?: LeadApi; leadLimit?: NotifyLimit };
+
+// Die acht Routen des Leitagents: limited zählt gegen leadLimit, run ruft die LeadApi mit gekürzten Texten
+const cut = (v: unknown, n: number) => String(v ?? "").trim().slice(0, n);
+// ohne Kürzung: zu lange Angaben soll das Kernmodul mit 400 ablehnen, damit der Leitagent es erfährt
+const plain = (v: unknown) => String(v ?? "").trim();
+const LEAD_ROUTES: Record<string, { limited: boolean; run: (l: LeadApi, c: LeadCaller, b: any) => unknown }> = {
+  projects: { limited: false, run: (l, c) => ({ projects: l.projects(c) }) },
+  status: { limited: false, run: (l, c) => l.status(c) },
+  plan: { limited: true, run: (l, c, b) => l.propose(c, plain(b.goal), b.tasks) },
+  start: { limited: true, run: (l, c, b) => l.start(c, plain(b.task), cut(b.context, 4000)) },
+  message: { limited: true, run: async (l, c, b) => ({ result: await l.message(c, plain(b.agent), cut(b.text, 8000)) }) },
+  result: { limited: false, run: (l, c, b) => l.result(c, plain(b.agent)) },
+  stop: { limited: true, run: async (l, c, b) => { await l.stop(c, plain(b.agent)); return { ok: true }; } },
+  finish: { limited: true, run: async (l, c, b) => { await l.finish(c, cut(b.summary, 600)); return { ok: true }; } },
+};
 
 // Fenster des Agents, der ruft: HERDR_PANE_ID, wenn es zum Ordner passt, sonst der einzige Agent in diesem Ordner
 export function callerOf<A extends { id: string; cwd: string; home?: string }>(agents: A[], pane: string, cwd: string): A | null {
@@ -59,6 +92,17 @@ export function agentApiRoutes(d: AgentApiDeps): (req: Request, url: URL) => Pro
         const item = d.backlog.add({ text, project, by: a?.project || project || "Agent" });
         return json({ ok: true, id: item.id, project: item.project });
       } catch (e) { if (e instanceof BacklogError) return fail(e.status, e.message); throw e; }
+    }
+    const lr = req.method === "POST" && d.lead && url.pathname.startsWith("/api/agent/lead/") ? (n => Object.hasOwn(LEAD_ROUTES, n) ? LEAD_ROUTES[n] : undefined)(url.pathname.slice("/api/agent/lead/".length)) : undefined;
+    if (lr && d.lead) {
+      const b: any = await req.json().catch(() => null);
+      if (!b || typeof b !== "object") return fail(400, "Kein JSON");
+      if (url.pathname.endsWith("/plan") && !Array.isArray(b.tasks)) return fail(400, "tasks muss eine Liste sein");
+      const a = callerOf(poller.snapshot.agents, typeof b.pane === "string" ? b.pane : "", String(b.cwd || ""));
+      if (!a) return fail(404, "Agent nicht gefunden");
+      if (lr.limited && d.leadLimit && !d.leadLimit.take()) return fail(429, "Zu viele Aufrufe, bitte später");
+      try { return json(await lr.run(d.lead, { id: a.id, project: a.project, cwd: a.cwd, home: a.home }, b)); }
+      catch (e) { if (e instanceof LeadError || e instanceof ActionError) return fail(e.status, e.message); throw e; }
     }
     return fail(404, "Nicht gefunden");
   };
