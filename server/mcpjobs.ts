@@ -21,7 +21,8 @@ export type McpJobs = {
   engines(): string[];
   // Echter Projektordner: Projektnamen werden zu Pfaden darin
   root(): string;
-  telegram(): { ready: boolean; groups: string[] };
+  // on: Funktionsschalter Telegram der App (fehlt = an)
+  telegram(): { on?: boolean; ready: boolean; groups: string[] };
 };
 
 export class ScheduleArgError extends Error {}
@@ -48,7 +49,7 @@ function bool(args: any, k: string): boolean | undefined {
 }
 
 // Argumente von create_schedule und update_schedule in den Körper von POST/PUT /api/jobs; partial: nur Übergebenes
-export function scheduleBody(args: any, o: { partial: boolean; projects: { name: string }[]; root: string; engines: string[]; telegram: { ready: boolean; groups: string[] } }): { body: Record<string, unknown>; warnings: string[] } {
+export function scheduleBody(args: any, o: { partial: boolean; projects: { name: string }[]; root: string; engines: string[]; telegram: { on?: boolean; ready: boolean; groups: string[] } }): { body: Record<string, unknown>; warnings: string[] } {
   const b: Record<string, unknown> = {}, warnings: string[] = [];
   const need = (k: string, what: string) => { if (!o.partial && !str(args[k])) throw new ScheduleArgError(k + " is missing: " + what); };
   need("name", "a short name for the schedule");
@@ -96,7 +97,8 @@ export function scheduleBody(args: any, o: { partial: boolean; projects: { name:
   if (has(args, "telegram_group")) b.tgChat = str(args.telegram_group);
   if (has(args, "email")) b.email = Array.isArray(args.email) ? args.email.map(str).filter(Boolean).join(", ") : str(args.email);
   if (!o.partial) { const en = bool(args, "enabled"); if (en !== undefined) b.enabled = en; }
-  if (tg && !o.telegram.ready) warnings.push("Telegram is not set up in the app (Settings, Telegram): runs will report a delivery error until it is.");
+  if (tg && o.telegram.on === false) warnings.push("Telegram is switched off in the app (Settings, Features): results are not sent by Telegram until it is switched on.");
+  else if (tg && !o.telegram.ready) warnings.push("Telegram is not set up in the app (Settings, Telegram): runs will report a delivery error until it is.");
   if (b.tgChat && o.telegram.ready && !o.telegram.groups.includes(String(b.tgChat))) warnings.push(`Telegram group ${b.tgChat} is not among the groups set up in the app (${o.telegram.groups.join(", ") || "none"}); add it there or messages may not arrive.`);
   return { body: b, warnings };
 }

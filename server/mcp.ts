@@ -900,7 +900,7 @@ async function scheduleTool(d: McpDeps, name: string, args: any): Promise<string
         j.run(v0.id);
         d.log("job", who(v0), "„" + v0.name + "“ jetzt ausgeführt");
         return JSON.stringify({ started: v0.id, name: v0.name, kind: out(v0).kind, paused: !v0.enabled || undefined,
-          note: "Runs in the background now (up to 30 minutes). The result is delivered like a scheduled run (push" + (v0.telegram ? ", Telegram" : "") + (v0.email ? ", e-mail" : "") + "); list_schedules with id " + v0.id + " shows it as last_run when done." });
+          note: "Runs in the background now (up to 30 minutes). The result is delivered like a scheduled run (push" + (v0.telegram && j.telegram().on !== false ? ", Telegram" : "") + (v0.email ? ", e-mail" : "") + "); list_schedules with id " + v0.id + " shows it as last_run when done." });
       }
     }
   } catch (e) {

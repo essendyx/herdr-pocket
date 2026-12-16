@@ -35,7 +35,7 @@
     const state = j.running ? '<span class="jstate run" data-noi18n>' + esc(I18N.t("läuft seit {zeit}", { zeit: new Date(j.running).toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) })) + '</span>'
       : last ? '<span class="jstate ' + (last.ok ? "ok" : "err") + '" data-noi18n>' + esc((last.ok ? "✓" : "⚠") + " " + when(last.at) + " · " + dur(last.ms) + (last.cost ? " · " + U().usd(last.cost) : "") + (last.silent ? " · " + I18N.t("still") : "")) + '</span>' : '<span class="jstate">noch nie gelaufen</span>';
     const tg = j.tgChat && data.tgGroups ? (data.tgGroups.find(g => g.id === j.tgChat) || {}).title || j.tgChat : "";
-    const to = [j.telegram ? "Telegram" + (tg ? " (" + tg + ")" : "") : "", j.email ? I18N.t("Mail an {an}", { an: j.email }) : ""].filter(Boolean).join(", ");
+    const to = [j.telegram && F().telegram ? "Telegram" + (tg ? " (" + tg + ")" : "") : "", j.email ? I18N.t("Mail an {an}", { an: j.email }) : ""].filter(Boolean).join(", ");
     return '<div class="jcard' + (j.enabled ? "" : " off") + '">' +
       '<div class="jtop"><div class="jname"><b data-noi18n>' + esc(j.name) + '</b><small>' + esc(I18N.tr(j.when)) + '<span data-noi18n>' + esc(j.enabled && j.next ? " · " + I18N.t("nächster Lauf {wann}", { wann: when(j.next) }) : j.enabled ? "" : " · " + I18N.t("pausiert")) + '</span></small></div>' +
         '<button type="button" class="switch" role="switch" aria-checked="' + !!j.enabled + '" data-job-toggle="' + esc(j.id) + '" title="' + (j.enabled ? "Pausieren" : "Aktivieren") + '"></button></div>' +

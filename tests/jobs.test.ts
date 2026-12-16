@@ -1,5 +1,5 @@
 import { test, expect, afterAll } from "bun:test";
-import { mkdtempSync, rmSync } from "fs";
+import { mkdtempSync, readFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { parseCron, cronMatches, nextRun, describeCron, validateJob, jobPrompt, claudeArgs, parseResult, silentNote, SILENT, telegramChunks, sendTelegram, mdToTelegram, runMessage, optimizePrompt, JobStore, JobError } from "../server/jobs.ts";
@@ -365,4 +365,28 @@ test("Optimierer für Agenten bekommt den ganzen Chatverlauf, bei Überlänge oh
   // Aufträge bekommen keinen Verlauf
   await optimizePrompt(spawn, { prompt: "weiter", cwd: dir, feed }, "sonnet", "job");
   expect(user).not.toContain("agent_verlauf");
+});
+
+test("JobStore: Telegram in den Funktionen aus heißt keine Zustellung per Telegram und kein Formathinweis, der Auftrag behält seinen Schalter", async () => {
+  const prompts: string[] = [];
+  const seen: boolean[] = [];
+  const s = new JobStore(join(dir, "tgaus"), async cmd => { prompts.push(cmd.at(-1)!); return { code: 0, out: '{"result":"Fertig","total_cost_usd":0}', err: "" }; },
+    async j => { seen.push(j.telegram); return j.telegram ? ["telegram"] : []; });
+  const j = s.upsert({ name: "Tg", prompt: "x", cwd: dir, cron: "0 7 * * *", telegram: true });
+  expect((await s.run(j.id)).delivered).toEqual(["telegram"]);
+  expect(prompts[0]).toContain("Telegram-Nachricht");
+  s.appTelegram = () => false;
+  expect((await s.run(j.id)).delivered).toEqual([]);
+  expect(prompts[1]).not.toContain("Telegram");
+  expect(seen).toEqual([true, false]);
+  // Nur der Lauf sieht den Schalter als aus: gespeichert bleibt er, wieder einschalten genügt
+  expect(s.get(j.id)!.telegram).toBe(true);
+  expect(new JobStore(join(dir, "tgaus"), async () => ({ code: 0, out: "", err: "" }), async () => []).jobs[0].telegram).toBe(true);
+});
+
+test("main.ts: der Funktionsschalter Telegram gilt für Lauf, Optimierer und Fernsteuerung", () => {
+  const src = readFileSync(join(import.meta.dir, "../server/main.ts"), "utf8");
+  expect(src).toMatch(/jobs\.appTelegram = \(\) => FEATURES\.telegram !== false;/);
+  expect(src).toMatch(/optimizePrompt\(jobSpawn, \{ \.\.\.b, telegram: !!b\.telegram && jobs\.appTelegram\(\) \}/);
+  expect(src).toMatch(/telegram: \(\) => \{[^}]*on: jobs\.appTelegram\(\)/);
 });

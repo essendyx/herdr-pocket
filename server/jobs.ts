@@ -225,6 +225,8 @@ export class JobStore {
   running = new Map<string, number>();
   // Verschickt die App Mails selbst (SMTP eingerichtet)? Dann bekommt der Agent keinen Mailauftrag
   appMail: () => boolean = () => false;
+  // Telegram in den Funktionen ausgeschaltet? Dann gilt der Schalter am Auftrag für den Lauf als aus: keine Zustellung, kein Formathinweis
+  appTelegram: () => boolean = () => true;
   // Läufe mit Codex, Antigravity oder opencode (je nach engine des Auftrags); null = claude -p
   runner: ((j: Job, prompt: string, timeoutMs: number) => Promise<{ code: number; text: string; cost: number; ok: boolean; err: string } | null>) | null = null;
   // Prüfung gegen den Modellkatalog und Agent für neue Aufträge ohne Angabe (setzt main.ts)
@@ -289,8 +291,10 @@ export class JobStore {
     });
   }
   async run(id: string, manual = false): Promise<Run> {
-    const j = this.get(id);
-    if (!j) throw new JobError(404, "Auftrag nicht gefunden");
+    const saved = this.get(id);
+    if (!saved) throw new JobError(404, "Auftrag nicht gefunden");
+    // Gespeichert bleibt der Schalter des Auftrags, damit Wiedereinschalten in den Funktionen genügt
+    const j = saved.telegram && !this.appTelegram() ? { ...saved, telegram: false } : saved;
     if (this.running.has(id)) throw new JobError(409, "Läuft schon");
     if (!existsSync(j.cwd)) throw new JobError(400, "Ordner gibt es nicht mehr");
     const at = Date.now();
