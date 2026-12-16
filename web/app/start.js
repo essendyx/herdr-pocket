@@ -15,7 +15,7 @@
   function refreshState() { API.get("/api/state").then(onState).catch(() => {}); }
   // Zähler am App-Symbol: so viele Agents warten auf dich (nur wo der Browser das kann)
   function appBadge() {
-    const n = H.S.agents.filter(a => a.status === "blocked" || (a.held && a.status !== "working")).length;
+    const n = H.S.agents.filter(a => a.status === "blocked" || ((a.held || a.leadPlan) && a.status !== "working")).length;
     try {
       if (n && navigator.setAppBadge) navigator.setAppBadge(n).catch(() => {});
       else if (!n && navigator.clearAppBadge) navigator.clearAppBadge().catch(() => {});

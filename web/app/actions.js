@@ -362,6 +362,9 @@
     const autoOn = kind !== "shell" && !np && !!$("#autoBox") && !$("#autoBox").hidden && !!document.querySelector('[data-autonom-new][aria-checked="true"]');
     if (autoOn && !$("#nt").value.trim()) { toast("Autonom braucht eine erste Nachricht"); return; }
     if (autoOn && mate) { toast("Autonom braucht einen eigenen Branch, nicht den Ordner eines anderen Agents"); return; }
+    // Leitung: braucht den Auftrag, sonst nichts (kein Git, kein Branch, kein Modus); schließt Autonom aus
+    const leadOn = !autoOn && kind !== "shell" && !np && !!$("#leadBox") && !$("#leadBox").hidden && !!document.querySelector('[data-lead-new][aria-checked="true"]');
+    if (leadOn && !$("#nt").value.trim()) { toast("Leitung braucht eine erste Nachricht"); return; }
     if (wtOn && !wt) { toast("Name für den Branch fehlt"); return; }
     if (wt && (wt.length > 100 || wt.startsWith("-") || !/^[A-Za-z0-9._\/-]+$/.test(wt))) { toast("Branch-Name ungültig"); return; }
     // Zusammen mit einem Agent: in dessen Ordner (Hauptordner oder sein Worktree), der Server kennt ihn als Ordner unter root
@@ -370,6 +373,7 @@
     if (wt) body.worktree = wt;
     if (kind !== "claude" && kind !== "shell") { const mo = (draft.eng[kind] || {}).mode, p = pickOf(kind, draft.eng[kind]); draft.eng[kind] = Object.assign(p, mo ? { mode: mo } : {}); Object.assign(body, { mode: kind === "opencode" ? mo : undefined, model: p.model, effort: p.effort }); }
     if (autoOn) { body.autonomous = true; if (kind === "claude") body.mode = "auto"; }
+    if (leadOn) body.lead = true;
     store.set("newDraft", draft);
     // Aus dem Backlog geöffnet (backlog.js): Eintrag nach dem Start mit dem Agent verknüpfen
     const fromBacklog = kind === "shell" ? "" : ($("#sheetHost .sheet") || { dataset: {} }).dataset.backlog || "";

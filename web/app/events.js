@@ -490,7 +490,14 @@
       if (on) $("#wtBranch").focus();
       return;
     }
-    if (t.hasAttribute("data-autonom-new")) { t.setAttribute("aria-checked", String(t.getAttribute("aria-checked") !== "true")); return; }
+    // Autonom und Leitung schließen sich aus: der eine Schalter schaltet den anderen aus
+    if (t.hasAttribute("data-autonom-new") || t.hasAttribute("data-lead-new")) {
+      const on = t.getAttribute("aria-checked") !== "true";
+      t.setAttribute("aria-checked", String(on));
+      const other = document.querySelector(t.hasAttribute("data-lead-new") ? "[data-autonom-new]" : "[data-lead-new]");
+      if (on && other) other.setAttribute("aria-checked", "false");
+      return;
+    }
     if (t.hasAttribute("data-autonom")) { const a = byId(state.agent); if (a) H.autonomAsk(a); return; }
     if (t.hasAttribute("data-start")) { startNew(); return; }
     if (t.hasAttribute("data-close-btn") || (t.hasAttribute("data-close") && e.target === t)) { closeSheet(); return; }

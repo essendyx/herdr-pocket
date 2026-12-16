@@ -97,7 +97,7 @@
   const recency = a => a.lastActive || a.since || 0;
   // "fertig" gilt als gesehen, wenn der Server es meldet (alle Geräte) oder hier gerade markiert wurde
   // Von einem Plugin angehaltene Nachricht (cache-tax): wartet auf deine Entscheidung wie bei einer Freigabe
-  const shown = a => (a.held && a.status !== "working" && a.status !== "blocked" ? "blocked" : a.status === "done" && (a.seen || H.seenDone[a.id] === a.since) ? "idle" : a.status);
+  const shown = a => ((a.held || a.leadPlan) && a.status !== "working" && a.status !== "blocked" ? "blocked" : a.status === "done" && (a.seen || H.seenDone[a.id] === a.since) ? "idle" : a.status);
 
   function ago(ms, status) {
     if (!ms) return "";
@@ -138,6 +138,14 @@
   const originHTML = a => a.origin === "mcp" ? '<span class="originmark" title="Über die Fernsteuerung (MCP) gestartet">MCP</span>' : "";
   // Autonom (bis zum gemergten PR, beendet sich selbst): eigene Marke in der Zeile laufender Agents
   const autoHTML = a => a.autonomous ? '<span class="originmark automark" title="Autonom: arbeitet ohne Rückfragen bis zum gemergten PR und beendet sich dann selbst">Autonom</span>' : "";
+  // Leitagent: Marke "Leitung"; Teilagent: "von <Projekt des Leitagents>", ohne gefundenen Leitagent nur "Teilagent".
+  // Eine Marke, wie die anderen, also ändert sich die Zeilenhöhe nicht. Teilagents bekommen nicht zusätzlich die Marke MCP.
+  function leadHTML(a) {
+    if (a.lead) return '<span class="originmark leadmark" title="' + esc(I18N.t("Leitung: zerlegt die Aufgabe und steuert eigene Agents")) + '">' + esc(I18N.t("Leitung")) + '</span>';
+    if (!a.parent) return "";
+    const p = byId(a.parent);
+    return '<span class="originmark childmark" data-noi18n title="' + esc(I18N.t("Teilagent eines Leitagents, gestartet nach dem Plan")) + '">' + esc(p ? T("von {projekt}", { projekt: p.project }) : T("Teilagent")) + '</span>';
+  }
   // Laufen Agents verschiedener Art, trägt jede Zeile ohne Claude ihre Art (gesetzt in renderList)
   let mixedKinds = false;
   // Schlafender Agent: ausgegraut mit hohlem Punkt, Tippen weckt ihn auf und öffnet den Chat
@@ -178,6 +186,9 @@
         // Option des Agents, die eine Regel anlegt ("Yes, and don't ask again ...", "Allow always"), als eigener Knopf
         (al ? '<button type="button" class="btn" data-always="' + esc(a.id) + '" data-n="' + Number(al.n) + '"' + hh + ' title="' + esc(a.dialog.options[al.n - 1] || "") + '">' + esc(I18N.t(al.scope === "persist" ? "Immer erlauben" : "Für die Sitzung erlauben")) + '</button>' : "") +
         '<button type="button" class="btn" data-deny="' + esc(a.id) + '"' + hh + '>' + esc(I18N.t("Ablehnen")) + '</button></div></div>';
+    } else if (a.leadPlan && !a.held && st === "blocked") {
+      // Plan des Leitagents wartet auf die Entscheidung: im Chat ansehen und freigeben
+      ask = '<div class="ask"><code>' + esc(PL(a.leadPlan.count, "Plan mit {n} Teilaufgabe", "Plan mit {n} Teilaufgaben")) + '</code><div class="btnrow"><button type="button" class="btn primary" data-agent="' + esc(a.id) + '">' + esc(I18N.t("Entscheiden")) + '</button></div></div>';
     } else if (a.held && st === "blocked") {
       // Nachricht angehalten (Cache kalt): im Chat senden oder verwerfen
       ask = '<div class="ask"><code>' + esc(I18N.t(a.held.title)) + '</code><div class="btnrow"><button type="button" class="btn primary" data-agent="' + esc(a.id) + '">' + esc(I18N.t("Entscheiden")) + '</button></div></div>';
@@ -197,7 +208,7 @@
       (usesBrowser(a) && H.S.browser ? '<button type="button" class="bmark" data-open-browser title="Browser live ansehen" aria-label="Browser live ansehen">' + GLOBE_SVG + '</button>' : "") +
       (a.prNew > 0 ? '<span class="bmark prcmark" data-noi18n title="' + esc(PL(a.prNew, "{n} neuer PR-Kommentar", "{n} neue PR-Kommentare")) + '">PR ' + Number(a.prNew) + '</span>' : "") +
       previewsOf(a).slice(0, 1).map(p => '<button type="button" class="bmark pmark" data-preview="' + Number(p.port) + '" title="Dev-Server ansehen">:' + Number(p.port) + '</button>').join("") +
-      autoHTML(a) + originHTML(a) + '<span class="ago" id="' + cid + 's">' + esc(ago(st === "working" ? a.since : a.lastActive || a.since, st)) + '</span>' +
+      autoHTML(a) + leadHTML(a) + (a.parent ? "" : originHTML(a)) + '<span class="ago" id="' + cid + 's">' + esc(ago(st === "working" ? a.since : a.lastActive || a.since, st)) + '</span>' +
       // Neue Anfrage (Verlauf leeren): beim Überfahren anstelle der Zeit, im selben Platz. Nur wenn der Agent nichts tut.
       (H.canNewChat(a) ? '<button type="button" class="rownew hov' + (H.armed === "newchat:" + a.id ? " armed" : "") + '" data-newchat="' + esc(a.id) + '" title="Verlauf leeren und neue Anfrage stellen">Neu</button>' : "") + '</span>' +
       (cur ? '<span class="meta">' + (a.branch ? '<code data-noi18n>' + esc(a.branch) + '</code> · ' : "") + cfgHTML(a) + '</span>' : "") +
