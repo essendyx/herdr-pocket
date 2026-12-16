@@ -702,6 +702,12 @@ test("Arbeitender Agent: Dauer läuft sichtbar mit, Tokens stehen dabei, letzte 
     const pend = d.querySelector(".feed .msg-user.pending") as any;
     expect(pend.textContent).toContain("Und das <hier> bitte auch");
     expect(pend.textContent).toContain("wartet");
+    // Systemereignisse von Claude Code: eine dezente Zeile, keine Nachricht
+    expect(d.querySelectorAll(".feed .msg-user.pending").length).toBe(1);
+    const sys = d.querySelectorAll(".feed .msg-sys") as any;
+    expect(sys.length).toBe(1);
+    expect(sys[0].textContent).toContain("2 Systemmeldungen: repl-eval");
+    expect(d.querySelector(".feed")!.textContent).not.toContain("<event");
     expect(d.querySelector(".feed")!.innerHTML.indexOf("pending")).toBeGreaterThan(d.querySelector(".feed")!.innerHTML.indexOf("thinking"));
     await new Promise(r => setTimeout(r, 2100));
     expect((d.querySelector(".feed .thinking") as any).textContent).not.toContain("10 Min 47 s");

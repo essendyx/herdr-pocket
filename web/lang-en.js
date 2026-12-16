@@ -1973,6 +1973,8 @@ window.I18N_EN = {
 "vor, sobald opencode fertig ist.": "aloud as soon as opencode is done.",
 "vorgemerkt": "staged",
 "wartet": "waiting",
+"Systemmeldung: {art}": "System notice: {art}",
+"{n} Systemmeldungen: {art}": "{n} system notices: {art}",
 "wartet auf Freigabe:": "waiting for approval:",
 "wartet auf dich": "waiting for you",
 "wartet, Claude liest sie nach dem laufenden Schritt": "queued, Claude reads it after the current step",

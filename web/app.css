@@ -211,6 +211,8 @@ svg { display: block; }
 .msgtime { display: block; margin-top: 4px; font-size: 11px; line-height: 1; opacity: 0.55; white-space: nowrap; -webkit-user-select: none; user-select: none; }
 .msg-user .msgtime { text-align: right; }
 .msg-text .msgtime { display: inline-block; margin: 0 0 0 6px; vertical-align: middle; }
+/* Systemereignis von Claude Code (repl-eval u. a.): kleine graue Zeile statt Nachricht */
+.msg-sys { align-self: center; max-width: 100%; color: var(--muted); font-size: 11px; line-height: 1.3; text-align: center; opacity: 0.8; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .msg-user.pending small { display: block; margin-top: 4px; font-size: 12px; opacity: 0.85; }
 .thinking { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; color: var(--working); font-size: 14px; font-weight: 500; }
 .thinking small { color: var(--muted); font-weight: 400; font-size: 13px; }
