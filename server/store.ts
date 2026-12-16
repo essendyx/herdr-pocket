@@ -28,7 +28,26 @@ export function writeJson(name: string, value: unknown, dir = STATE_DIR) {
 // name: Name der App (oben links, Titel des Tabs, Push), für alle Geräte gleich
 // notify.ask: Freigaben mit Agent-Titel und Frage, notify.buttons: dazu Antwort-Knöpfe (beide: fehlt = an). quietFrom/quietTo: Ruhezeit in vollen Stunden
 // (fehlt = 22 bis 7), quietAll: in der Ruhezeit auch keine Freigaben
-export type Settings = { notify: { blocked: boolean; done: boolean; working: boolean; detail?: boolean; ask?: boolean; buttons?: boolean }; quiet: boolean; quietFrom?: number; quietTo?: number; quietAll?: boolean; sleepHours: number; lang: "en" | "de"; name: string; autoTrust?: boolean; modelDefaults?: ModelDefaults; hangMin?: number; weekWarn?: number; brief?: boolean; optFavs?: string[] };
+export type Settings = { notify: { blocked: boolean; done: boolean; working: boolean; detail?: boolean; ask?: boolean; buttons?: boolean }; quiet: boolean; quietFrom?: number; quietTo?: number; quietAll?: boolean; sleepHours: number; lang: "en" | "de"; name: string; autoTrust?: boolean; modelDefaults?: ModelDefaults; hangMin?: number; weekWarn?: number; brief?: boolean; optFavs?: string[]; clock?: Clock; datefmt?: DateFmt; theme?: Theme };
+// Anzeige für alle Geräte: clock (12h, 24h, leer = wie die Sprache), datefmt (leer = wie die Sprache), theme (Hell, Dunkel, auto).
+// Fehlt clock, hat noch keine Version mit dieser Synchronisierung gespeichert: dann gibt der Server der Seite nichts vor,
+// und das erste Gerät überträgt seine bisherigen Werte (start.js).
+export type Clock = "" | "12" | "24";
+export type DateFmt = "" | "dmy." | "dmy/" | "mdy/" | "ymd-";
+export type Theme = "auto" | "light" | "dark";
+const CLOCKS: Clock[] = ["", "12", "24"], DATEFMTS: DateFmt[] = ["", "dmy.", "dmy/", "mdy/", "ymd-"], THEMES: Theme[] = ["auto", "light", "dark"];
+// Aus einer Anfrage: gültige Werte übernehmen, sonst bleibt der bisherige (auch "nicht gesetzt")
+export function pickPrefs(b: any, prev: Pick<Settings, "clock" | "datefmt" | "theme">): Pick<Settings, "clock" | "datefmt" | "theme"> {
+  const clock = CLOCKS.includes(b?.clock) ? b.clock : prev.clock;
+  const datefmt = DATEFMTS.includes(b?.datefmt) ? b.datefmt : prev.datefmt;
+  const theme = THEMES.includes(b?.theme) ? b.theme : prev.theme;
+  return { ...(clock !== undefined ? { clock } : {}), ...(datefmt !== undefined ? { datefmt } : {}), ...(theme !== undefined ? { theme } : {}) };
+}
+// Vorgaben für die Seite (Attribute data-pref-* an <html>), erst wenn ein Gerät sie übertragen hat
+export function pagePrefs(s: Settings): Record<string, string> | null {
+  if (s.clock === undefined) return null;
+  return { lang: s.lang === "de" ? "de" : "en", clock: s.clock, datefmt: s.datefmt || "", theme: s.theme || "auto" };
+}
 // brief: Zusammenfassung oben in der Liste zeigen; fehlt das Feld, ist sie aus
 // autoTrust: Frage "Diesem Ordner vertrauen?" von Claude Code selbst beantworten. Aus: die Frage schützt vor Hooks und
 // MCP-Servern aus fremden Repos, deshalb erscheint sie standardmäßig als Karte in der App.

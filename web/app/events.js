@@ -450,21 +450,22 @@
       return;
     }
     if (t.dataset.clock !== undefined && t.closest(".set")) {
-      if (t.dataset.clock !== I18N.clock) I18N.setClock(t.dataset.clock);
+      if (t.dataset.clock !== I18N.clock) { const c = t.dataset.clock; H.savePrefs({ clock: c }, () => I18N.setClock(c)); }
       return;
     }
     if (t.dataset.datefmt !== undefined && t.closest(".set")) {
-      if (t.dataset.datefmt !== I18N.datefmt) I18N.setDateFmt(t.dataset.datefmt);
+      if (t.dataset.datefmt !== I18N.datefmt) { const f = t.dataset.datefmt; H.savePrefs({ datefmt: f }, () => I18N.setDateFmt(f)); }
       return;
     }
     if (t.dataset.themeSet) {
       THEME.set(t.dataset.themeSet);
+      H.savePrefs({ theme: THEME.value });
       t.parentNode.querySelectorAll("[data-theme-set]").forEach(b => b.setAttribute("aria-pressed", String(b === t)));
       return;
     }
     if (t.dataset.lang) {
-      // Der Server schickt Push-Nachrichten und Mails in der zuletzt gewählten Sprache
-      if (t.dataset.lang !== I18N.lang) { const l = t.dataset.lang; H.settings.lang = l; API.put("/api/settings", H.settings).catch(() => {}).finally(() => I18N.set(l)); }
+      // Gilt für alle Geräte; der Server schickt auch Push-Nachrichten und Mails in dieser Sprache
+      if (t.dataset.lang !== I18N.lang) { const l = t.dataset.lang; H.savePrefs({ lang: l }, () => I18N.set(l)); }
       return;
     }
     if (bkClick(t)) return;

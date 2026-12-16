@@ -355,7 +355,7 @@ test("Sichern: Import prüft erst und fragt nach dem Passwort für Geheimnisse, 
   expect(calls.find(c => c.p === "/api/backup/export")!.body).toEqual({ secrets: true, password: "dateipasswort1" });
 });
 
-test("Darstellung: Automatisch, Hell oder Dunkel in den Einstellungen, je Gerät gemerkt", async () => {
+test("Darstellung: Automatisch, Hell oder Dunkel in den Einstellungen, für alle Geräte gemerkt", async () => {
   const w = await boot();
   const d = w.document, root = d.documentElement;
   (d.querySelector('[data-tab="settings"]') as any).click();
@@ -365,6 +365,8 @@ test("Darstellung: Automatisch, Hell oder Dunkel in den Einstellungen, je Gerät
   (d.querySelector('[data-theme-set="dark"]') as any).click();
   expect(root.dataset.theme).toBe("dark");
   expect(w.localStorage.getItem("herdr-theme")).toBe("dark");
+  await new Promise(r => setTimeout(r, 50));
+  expect([...calls].reverse().find(c => c.p === "/api/settings" && c.m === "PUT")!.body.theme).toBe("dark");
   expect(d.querySelector('[data-theme-set="dark"]')!.getAttribute("aria-pressed")).toBe("true");
   expect(d.querySelector('[data-theme-set="auto"]')!.getAttribute("aria-pressed")).toBe("false");
   (d.querySelector('[data-theme-set="light"]') as any).click();

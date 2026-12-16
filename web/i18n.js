@@ -6,9 +6,15 @@
 // den Klassen von SKIP oder trägt data-noi18n; App-Texte innerhalb solcher Inhalte (Knöpfe an einer Antwort) tragen data-i18n.
 // Texte, die der Code mit Zahlen oder Namen zusammensetzt, kommen fertig aus t() mit Platzhaltern.
 (function () {
+  // Sprache, Zeit- und Datumsformat gelten für alle Geräte: der Server schreibt sie als data-pref-* an <html> (routes/web.ts).
+  // Fehlen sie (älterer Server, noch nichts übertragen), gilt der Zwischenspeicher im localStorage.
+  const pref = (name, key) => {
+    const v = document.documentElement.getAttribute("data-pref-" + name);
+    if (v !== null) { try { if (v) localStorage.setItem(key, v); else localStorage.removeItem(key); } catch (_) {} return v; }
+    try { return localStorage.getItem(key) || ""; } catch (_) { return ""; }
+  };
   const KEY = "herdr-lang";
-  let lang = "en";
-  try { lang = localStorage.getItem(KEY) || "en"; } catch (_) {}
+  let lang = pref("lang", KEY) || "en";
   if (lang !== "de") lang = "en";
   document.documentElement.lang = lang;
   // Die englischen Texte (lang-en.js, gut 100 KB) lädt nur, wer Englisch nutzt. Die Seite nennt die Datei in
@@ -59,18 +65,18 @@
   }
   // Für Code: t("Noch {n} Minuten", { n: 5 }). Zahlen in den Platzhaltern werden nach der Sprache formatiert.
   const loc = () => (lang === "de" ? "de-DE" : "en-US");
-  // Zeitformat je Gerät: "12" oder "24" erzwingt die Stundenzählung, sonst gilt die der Sprache (de 24h, en 12h)
+  // Zeitformat: "12" oder "24" erzwingt die Stundenzählung, sonst gilt die der Sprache (de 24h, en 12h)
   const CKEY = "herdr-clock";
   let clock = "";
-  try { clock = localStorage.getItem(CKEY) || ""; } catch (_) {}
+  clock = pref("clock", CKEY);
   if (clock !== "12" && clock !== "24") clock = "";
   const dtloc = () => loc() + (clock === "12" ? "-u-hc-h12" : clock === "24" ? "-u-hc-h23" : "");
-  // Datumsformat je Gerät: Reihenfolge und Trenner der Zahlen (Tag, Monat, Jahr); leer heißt wie die Sprache.
+  // Datumsformat: Reihenfolge und Trenner der Zahlen (Tag, Monat, Jahr); leer heißt wie die Sprache.
   // Nur Daten mit Monat als Zahl ändern sich, ausgeschriebene Monate ("6. Dez.") und Wochentage bleiben, wie die Sprache sie setzt.
   const DKEY = "herdr-datefmt";
   const DFMT = { "dmy.": ["dmy", "."], "dmy/": ["dmy", "/"], "mdy/": ["mdy", "/"], "ymd-": ["ymd", "-"] };
   let datefmt = "";
-  try { datefmt = localStorage.getItem(DKEY) || ""; } catch (_) {}
+  datefmt = pref("datefmt", DKEY);
   if (!DFMT[datefmt]) datefmt = "";
   const FIELDS = ["weekday", "year", "month", "day", "hour", "minute", "second"];
   const dtf = {};

@@ -106,6 +106,14 @@
     get(k, d) { try { const v = localStorage.getItem("herdr:" + k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } },
     set(k, v) { try { localStorage.setItem("herdr:" + k, JSON.stringify(v)); } catch (_) {} },
   };
+  // Anzeige-Einstellungen, wie diese Seite sie gerade nutzt; der Server merkt sie sich für alle Geräte
+  H.uiPrefs = () => ({ lang: I18N.lang, clock: I18N.clock, datefmt: I18N.datefmt, theme: window.THEME ? THEME.value : "auto" });
+  // Eine davon ändern: erst beim Server speichern (die ganzen Einstellungen, PUT ersetzt sie), dann then (meist neu laden)
+  H.savePrefs = (patch, then) => {
+    if (!H.settings) { if (then) then(); return; }
+    Object.assign(H.settings, H.uiPrefs(), patch);
+    API.put("/api/settings", H.settings).then(s => { H.settings = s; }, () => {}).finally(() => { if (then) then(); });
+  };
 
   // Anzeige-Texte
   const MODES = [

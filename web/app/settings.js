@@ -84,16 +84,16 @@
     const ex = H.S.agents[0] ? H.S.agents[0].project : "Projekt";
     const secs = {
       general:
-        sblock("Sprache, Zeit und Name", '<div class="group"><div class="row"><div class="lbl">Sprache der App<small>Gilt für dieses Gerät</small></div><div class="chips">' +
+        sblock("Sprache, Zeit und Name", '<div class="group"><div class="row"><div class="lbl">Sprache der App<small>Gilt für alle Geräte</small></div><div class="chips">' +
           '<button type="button" data-lang="en" aria-pressed="' + (I18N.lang === "en") + '">English</button><button type="button" data-lang="de" aria-pressed="' + (I18N.lang === "de") + '">Deutsch</button></div></div>' +
-          '<div class="row"><div class="lbl">Zeitformat<small>Gilt für dieses Gerät</small></div><div class="chips">' +
+          '<div class="row"><div class="lbl">Zeitformat<small>Gilt für alle Geräte</small></div><div class="chips">' +
           [["", "Automatisch"], ["24", "24h"], ["12", "12h"]].map(([v, l]) => '<button type="button" data-clock="' + v + '" aria-pressed="' + (I18N.clock === v) + '">' + l + '</button>').join("") + '</div></div>' +
-          '<div class="row col"><div class="lbl">Datumsformat<small>Gilt für dieses Gerät</small></div><div class="chips">' +
+          '<div class="row col"><div class="lbl">Datumsformat<small>Gilt für alle Geräte</small></div><div class="chips">' +
           [["", "Automatisch"], ["dmy.", "31.12.2026"], ["dmy/", "31/12/2026"], ["mdy/", "12/31/2026"], ["ymd-", "2026-12-31"]].map(([v, l]) => '<button type="button" data-datefmt="' + v + '" aria-pressed="' + (I18N.datefmt === v) + '">' + l + '</button>').join("") + '</div></div>' +
           '<div class="row"><div class="field" style="flex:1;margin:0"><label for="sName">Name der App</label><input id="sName" maxlength="30" autocomplete="off" value="' + esc(H.settings.name || "herdr") + '"><small>Oben links, im Titel des Tabs und in Push-Nachrichten, auf allen Geräten</small></div><button type="button" class="btn" data-name-save>Speichern</button></div></div>') +
         sblock("Liste", '<div class="group" id="briefGroup">' + briefSetHTML() + '</div>') +
-        sblock("Dieses Gerät", '<div class="group">' +
-          '<div class="row"><div class="lbl">Darstellung<small>Hell oder dunkel, gilt für dieses Gerät</small></div><div class="chips">' +
+        sblock("Darstellung", '<div class="group">' +
+          '<div class="row"><div class="lbl">Hell oder dunkel<small>Gilt für alle Geräte</small></div><div class="chips">' +
           [["auto", "Automatisch"], ["light", "Hell"], ["dark", "Dunkel"]].map(([v, l]) => '<button type="button" data-theme-set="' + v + '" aria-pressed="' + (THEME.value === v) + '">' + l + '</button>').join("") + '</div></div></div>'),
       notify:
         sblock("Push auf diesem Gerät", '<div class="group" id="pushGroup"><div class="row"><div class="lbl">Push-Nachrichten<small id="pushInfo">Prüfe …</small></div><span id="pushAction"></span></div></div>') +
