@@ -483,7 +483,7 @@ async function browserView() {
   const on = available && FEATURES.browser;
   return { docker: !!DOCKER, available, reason, on, running: on ? await cdpReady() : false, job: power?.job() ?? null, ctl: !!DOCKER && ctlAvailable(STATE_DIR) };
 }
-const featureView = () => ({ docker: DOCKER, codexContainer: CODEX_CONTAINER, browserJob: power?.job() ?? null, browserX64: process.arch === "x64", features: FEATURES, avail: availability(homedir(), whichTool, !!BROWSER, STATE_DIR), answers: answersState(homedir(), FEATURES.kinds), usage: usageState(homedir()), tips: tipsState(homedir()) });
+const featureView = () => ({ docker: DOCKER, codexContainer: CODEX_CONTAINER, browserJob: power?.job() ?? null, browserX64: process.arch === "x64", features: FEATURES, telegramJobs: jobs.telegramJobs(), avail: availability(homedir(), whichTool, !!BROWSER, STATE_DIR), answers: answersState(homedir(), FEATURES.kinds), usage: usageState(homedir()), tips: tipsState(homedir()) });
 const run: Run = async (cmd, timeoutMs = 30_000) => {
   const r = await runCmd(cmd, { env: TOOL_ENV, timeoutMs });
   return { code: r.code, out: r.out + r.err };
@@ -2332,6 +2332,8 @@ async function route(req: Request, url: URL): Promise<Response> {
   }
   if (req.method === "PUT" && p === "/api/settings/features") {
     const b = await body();
+    // Erst die Aufträge, dann die Funktion: sonst bliebe Telegram an Aufträgen an, die nichts mehr schicken
+    if (b.telegram === false && jobs.appTelegram() && jobs.telegramJobs().length) return fail(409, "Telegram ist noch in Aufträgen an, erst dort ausschalten");
     try {
       const was = answersState(homedir(), FEATURES.kinds).state !== "aus";
       saveFeatures(STATE_DIR, b);

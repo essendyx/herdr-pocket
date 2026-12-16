@@ -204,6 +204,7 @@ test("scheduleBody, localIso, jobErrorText", () => {
   expect(() => scheduleBody({ name: "" }, o)).toThrow(ScheduleArgError);
   expect(localIso(new Date(2026, 11, 15, 7, 0, 0).getTime())).toMatch(/^2026-12-15T07:00:00[+-]\d\d:\d\d$/);
   expect(jobErrorText("Läuft schon")).toBe("it is already running");
+  expect(jobErrorText("Telegram ist in den Funktionen ausgeschaltet, erst dort einschalten")).toBe("Telegram is switched off in the app (Settings, Features); the user has to switch it on there before a schedule can use it");
   expect(jobErrorText("Etwas anderes")).toBe("Etwas anderes");
 });
 

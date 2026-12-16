@@ -420,6 +420,14 @@
     if (t.dataset.feat && integ.feat && !t.disabled) {
       const k = t.dataset.feat, on = t.getAttribute("aria-checked") !== "true";
       if (k === "browser" && integ.feat.docker) { t.disabled = true; browserPower(on); return; }
+      // Telegram geht erst aus, wenn kein Auftrag es mehr nutzt (der Server lehnt es sonst auch ab)
+      const tgJobs = k === "telegram" && !on ? integ.feat.telegramJobs || [] : [];
+      if (tgJobs.length) {
+        confirmSheet(tgJobs.length === 1 ? T("Telegram ist noch in einem Auftrag an") : T("Telegram ist noch in {n} Aufträgen an", { n: tgJobs.length }),
+          T("Per Telegram schicken noch: {namen}. Schalte Telegram erst dort aus, dann lässt es sich hier abschalten.", { namen: tgJobs.join(", ") }),
+          [{ l: "Zu den Aufträgen", kind: "primary", act: () => setTab("jobs") }, { l: "Abbrechen" }]);
+        return;
+      }
       if (k.startsWith("kind:")) {
         const kind = k.slice(5), cur = integ.feat.features.kinds;
         saveFeat({ kinds: on ? [...cur, kind] : cur.filter(x => x !== kind) });

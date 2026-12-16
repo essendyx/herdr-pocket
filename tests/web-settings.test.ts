@@ -240,6 +240,37 @@ test("Nicht eingerichtete Bausteine sind ausgeblendet: Agents, Telegram, Browser
   } finally { st.features = was; st.browser = wb; }
 });
 
+test("Einstellungen Funktionen: Telegram geht erst aus, wenn kein Auftrag es mehr nutzt", async () => {
+  const f = FEAT as any;
+  f.telegramJobs = ["Morgen-Briefing", "Radios"];
+  try {
+    const w = await openSettings();
+    const d = w.document;
+    const sw = () => d.querySelector('#featGroup [data-feat="telegram"]') as any;
+    calls.length = 0;
+    sw().click();
+    await new Promise(r => setTimeout(r, 50));
+    expect(calls.some(c => c.p === "/api/settings/features" && c.m === "PUT")).toBe(false);
+    expect(sw().getAttribute("aria-checked")).toBe("true");
+    const sheet = d.querySelector("#sheetHost .sheet")!;
+    expect(sheet.textContent).toContain("Telegram ist noch in 2 Aufträgen an");
+    expect(sheet.textContent).toContain("Morgen-Briefing, Radios");
+    // Der Knopf führt zu den Aufträgen
+    ([...sheet.querySelectorAll("button")].find((b: any) => b.textContent === "Zu den Aufträgen") as any).click();
+    await new Promise(r => setTimeout(r, 80));
+    expect(d.querySelector(".jcard")).not.toBeNull();
+    await w.happyDOM.abort(); w.close();
+    // Kein Auftrag mehr mit Telegram: der Schalter speichert wie sonst
+    f.telegramJobs = [];
+    const w2 = await openSettings();
+    calls.length = 0;
+    (w2.document.querySelector('#featGroup [data-feat="telegram"]') as any).click();
+    await new Promise(r => setTimeout(r, 50));
+    expect(calls.find(c => c.p === "/api/settings/features" && c.m === "PUT")!.body).toEqual({ telegram: false });
+    await w2.happyDOM.abort(); w2.close();
+  } finally { delete f.telegramJobs; f.features.telegram = true; }
+});
+
 test("Einstellungen Funktionen: an- und abschalten, nicht Installiertes grau", async () => {
   const w = await openSettings();
   const d = w.document;

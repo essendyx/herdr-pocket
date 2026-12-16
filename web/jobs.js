@@ -86,8 +86,8 @@
     let pr = { root: "", projects: [] };
     try { pr = await U().API.get("/api/projects"); } catch (_) {}
     await U().loadModels(true);
-    ed = j ? { id: copy ? null : j.id, copy: !!copy, name: copy ? j.name + " (Kopie)" : j.name, cwd: j.cwd, prompt: j.prompt, engine: j.engine || "claude", model: j.model, effort: j.effort, telegram: j.telegram, tgChat: j.tgChat || "", email: j.email, enabled: j.enabled, ...fromCron(j.cron) }
-      : { id: null, name: "", cwd: "", prompt: "", engine: defEngine(), model: "", effort: "", telegram: !!(data && data.telegram), tgChat: "", email: "", enabled: true, kind: "daily", time: "07:00", days: [1], minute: 0, cron: "0 7 * * *" };
+    ed = j ? { id: copy ? null : j.id, copy: !!copy, name: copy ? j.name + " (Kopie)" : j.name, cwd: j.cwd, prompt: j.prompt, engine: j.engine || "claude", model: j.model, effort: j.effort, telegram: copy ? j.telegram && F().telegram : j.telegram, tgChat: j.tgChat || "", email: j.email, enabled: j.enabled, ...fromCron(j.cron) }
+      : { id: null, name: "", cwd: "", prompt: "", engine: defEngine(), model: "", effort: "", telegram: !!(data && data.telegram) && F().telegram, tgChat: "", email: "", enabled: true, kind: "daily", time: "07:00", days: [1], minute: 0, cron: "0 7 * * *" };
     if (ed.model) Object.assign(ed, U().normPick(ed.engine, ed));
     ed.projects = pr.projects; ed.root = pr.root; ed.optBusy = false; ed.promptBefore = null;
     paintEditor();
@@ -138,8 +138,10 @@
       U().pickFields("job", e.engine, e) +
       '<div class="field" role="group" aria-labelledby="jToL"><label id="jToL">Ergebnis schicken an</label>' +
         // Telegram und Mail nur, wenn eingerichtet (features vom Server); Push geht immer
+        // Funktion aus, am Auftrag aber noch an (Stand von früher): Schalter bleibt da, damit man ihn ausschalten kann
         (F().telegram ? '<div class="row jrow"><div class="lbl">Telegram<small>' + (data && data.telegram ? "Kurzfassung als Nachricht" : "Erst in den Einstellungen einrichten") + '</small></div><button type="button" class="switch" role="switch" aria-checked="' + !!e.telegram + '" aria-label="Telegram" data-jtg></button></div>' +
-        tgSelect(e, esc) : "") +
+        tgSelect(e, esc)
+        : e.telegram ? '<div class="row jrow"><div class="lbl">Telegram<small>In den Einstellungen unter Funktionen ausgeschaltet, es wird nichts geschickt</small></div><button type="button" class="switch" role="switch" aria-checked="true" aria-label="Telegram" data-jtg></button></div>' : "") +
         (F().mail ? '<input id="jEmail" type="text" inputmode="email" value="' + esc(e.email) + '" placeholder="E-Mail-Adressen (optional, mehrere mit Komma trennen)" autocapitalize="off" spellcheck="false">' : "") +
         (!F().telegram && !F().mail ? '<div class="hint">Das Ergebnis kommt als Push-Nachricht.</div>' : "") + '</div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-jsave style="flex:1"' + (e.saving ? " disabled" : "") + '>' + (e.saving ? "Speichere …" : "Speichern") + '</button>' + (e.id ? '<button type="button" class="btn danger" data-jdel>Löschen</button>' : "") + '<button type="button" class="btn" data-close-btn>Abbrechen</button></div></div></div>';

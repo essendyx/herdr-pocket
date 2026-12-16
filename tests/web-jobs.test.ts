@@ -131,7 +131,32 @@ test("Telegram in den Funktionen aus: die Karte nennt Telegram nicht mehr als Zi
   };
   expect(await open()).toContain("Telegram");
   st.features = { kinds: ["claude", "codex", "agy", "opencode"], localModel: "", telegram: false, mail: true, search: true, gh: true };
-  try { expect(await open()).not.toContain("Telegram"); } finally { st.features = was; }
+  try {
+    expect(await open()).not.toContain("Telegram");
+    // Formular: neuer Auftrag ohne Telegram-Schalter; ein Auftrag, der es von früher noch an hat, zeigt ihn zum Ausschalten
+    const w = await boot();
+    const d = w.document;
+    (d.querySelector('.tabbar [data-tab="jobs"]') as any).click();
+    await new Promise(r => setTimeout(r, 80));
+    (d.querySelector("[data-job-new]") as any).click();
+    await new Promise(r => setTimeout(r, 60));
+    expect(!!d.querySelector("[data-jtg]")).toBe(false);
+    // Neu und Kopie fangen ohne Telegram an: der Server nähme es bei ausgeschalteter Funktion nicht an
+    (d.getElementById("jName") as any).value = "Ohne Telegram";
+    (d.getElementById("jPrompt") as any).value = "x";
+    calls.length = 0;
+    (d.querySelector("[data-jsave]") as any).click();
+    await new Promise(r => setTimeout(r, 40));
+    expect(calls.find(c => c.m === "POST" && c.p === "/api/jobs")!.body.telegram).toBe(false);
+    (d.querySelector('.tabbar [data-tab="jobs"]') as any).click();
+    await new Promise(r => setTimeout(r, 80));
+    (d.querySelector("[data-job-edit]") as any).click();
+    await new Promise(r => setTimeout(r, 60));
+    expect(d.querySelector("[data-jtg]")!.getAttribute("aria-checked")).toBe("true");
+    expect(d.querySelector(".jrow")!.textContent).toContain("In den Einstellungen unter Funktionen ausgeschaltet, es wird nichts geschickt");
+    expect(!!d.getElementById("jTgChat")).toBe(false);
+    await w.happyDOM.abort(); w.close();
+  } finally { st.features = was; }
 });
 
 test("Ohne Claude: Aufträge-Tab und Optimieren ausgeblendet", async () => {
