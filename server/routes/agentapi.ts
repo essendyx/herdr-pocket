@@ -8,6 +8,7 @@ import { Backlog, BacklogError, cleanProject, cleanText } from "../backlog.ts";
 import { json, fail } from "../http.ts";
 import { LeadError } from "../lead.ts";
 import { ActionError } from "../actions.ts";
+import { leadResultText } from "../mcpprompts.ts";
 
 // Aufrufer des Leitagents: das Fenster, das ruft
 export type LeadCaller = { id: string; project: string; cwd: string; home?: string };
@@ -41,7 +42,8 @@ const LEAD_ROUTES: Record<string, { limited: boolean; run: (l: LeadApi, c: LeadC
   plan: { limited: true, run: (l, c, b) => l.propose(c, plain(b.goal), b.tasks) },
   start: { limited: true, run: (l, c, b) => l.start(c, plain(b.task), cut(b.context, 4000)) },
   message: { limited: true, run: async (l, c, b) => ({ result: await l.message(c, plain(b.agent), cut(b.text, 8000)) }) },
-  result: { limited: false, run: (l, c, b) => l.result(c, plain(b.agent)) },
+  // Fertiger Text fürs Werkzeug, fremde Teile eingezäunt (leadResultText)
+  result: { limited: false, run: async (l, c, b) => { const r = await l.result(c, plain(b.agent)); return { ...r, text: leadResultText(r) }; } },
   stop: { limited: true, run: async (l, c, b) => { await l.stop(c, plain(b.agent)); return { ok: true }; } },
   finish: { limited: true, run: async (l, c, b) => { await l.finish(c, cut(b.summary, 600)); return { ok: true }; } },
 };

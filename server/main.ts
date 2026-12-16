@@ -100,7 +100,7 @@ import { autoCloseOf, autoPick, AUTO_CLOSE_HOURS, type CleanCand } from "./mcpcl
 import { prStatus } from "./mcpprs.ts";
 import { listRepos } from "./overview.ts";
 import { autonomousSuffix, autonomousOnPrompt, autonomousOffPrompt, leadSuffix, leadDecisionText, leadReportText, leadStoppedText, type ReportItem } from "./mcpprompts.ts";
-import { cleanStore, setLead, leadAt, sameDir, undelivered, markDelivered, openMission, awaiting, childOf, claimStart, noteStarted, startFailed, ownChild, resultChild, noteSummary, leadBusy, startedNote, noteStatus, stopMission, marksOf, rehome, LeadError, LEAD_LIMITS, prune as pruneLead, propose as proposePlan, decide as decidePlan, finish as finishPlan, setLimit as setLeadLimit, type LeadStore, type TaskInput, type Report } from "./lead.ts";
+import { cleanStore, setLead, leadAt, sameDir, undelivered, markDelivered, openMission, awaiting, childOf, claimStart, noteStarted, startFailed, ownChild, resultChild, noteSummary, leadBusy, noteStopped, startedNote, noteStatus, stopMission, marksOf, rehome, LeadError, LEAD_LIMITS, prune as pruneLead, propose as proposePlan, decide as decidePlan, finish as finishPlan, setLimit as setLeadLimit, type LeadStore, type TaskInput, type Report } from "./lead.ts";
 import { ReportBuffer, freshReports, reportItems, endAll } from "./leadreports.ts";
 import { missionsRoutes, publicMission } from "./routes/missions.ts";
 import type { LeadApi } from "./routes/agentapi.ts";
@@ -1247,7 +1247,7 @@ async function sweepIdle() {
       // In der App gerade angesehen zählt wie eine Nachricht
       lastActive: Math.max((await session(a))?.last || mtimeOf(a) || 0, viewed.get(a.id) || 0) || null })));
     // Leitagents mit offenem Vorhaben und laufende Teilagents schlafen nicht: sonst fehlen Berichte und Zustellung
-    for (const a of pickSleepers(cands.filter(a => !leadBusy(leadStore, a.id)), settings.sleepHours, now)) {
+    for (const a of pickSleepers(cands.filter(a => !leadBusy(leadStore, { id: a.id, home: homeOf(a) || "" })), settings.sleepHours, now)) {
       const cur = agentOf(a.id);
       if (!cur || cur.status !== a.status) continue;
       await putToSleep(cur, true).catch(e => console.error("Schlafen legen:", a.project, e?.message || e));
@@ -2952,7 +2952,7 @@ async function autoCloseTick() {
   autoCloseBusy = true;
   try {
     // Leitagents mit offenem Vorhaben und laufende Teilagents nicht (wie beim Schlafenlegen), sonst verwaist das Vorhaben
-    for (const c of autoPick(cleanupCands().filter(c => !leadBusy(leadStore, c.id)), ac, Date.now())) {
+    for (const c of autoPick(cleanupCands().filter(c => !leadBusy(leadStore, { id: c.id, home: homeOf(agentOf(c.id)) || "" })), ac, Date.now())) {
       const a = agentOf(c.id);
       if (!a || mcpWaiting(a) || await actions.liveStatus(a.id) === "working") continue;
       try {
@@ -2967,8 +2967,10 @@ setInterval(() => { void autoCloseTick().catch(e => console.error("Aufräumen:",
 poller.addEventListener("snapshot", () => {
   if (poller.snapshot.ok) saveAuto(pruneAuto(autoAgents, new Set(poller.snapshot.agents.map(a => a.id)), Date.now()));
 });
-// Leitagents und Teilagents (leadStore): verschwundene Fenster nachziehen, siehe pruneLeads
+// Leitagents und Teilagents (leadStore): verschwundene Fenster nachziehen, siehe pruneLeads. Zusätzlich alle 30 s, denn ohne
+// geänderten Stand kommt kein Ereignis, und Teilaufgaben eines gestorbenen Teilagents blieben sonst "running" (Schonfrist 60 s)
 poller.addEventListener("snapshot", () => pruneLeads());
+setInterval(() => pruneLeads(), 30_000).unref?.();
 // Autonomen Modus bei einem laufenden Agent ein- oder ausschalten (App und set_autonomous): Register ändern und dem Agent
 // sagen, wie er ab jetzt arbeitet. Wartet er auf eine Antwort oder arbeitet er, kommt die Nachricht in die Warteschlange.
 async function setAutonomous(a: Agent, on: boolean, via: "app" | "mcp"): Promise<"sent" | "queued" | "unchanged"> {
@@ -3675,7 +3677,7 @@ function leadTask(rd: Parameters<typeof resolveStart>[0], own: string, t: any, n
   } catch (e) { if (e instanceof McpToolError) throw new LeadError(400, "Task " + n + ": " + e.message); throw e; }
 }
 const leadApi: LeadApi = {
-  projects: c => { leadCheck(c); return mcpDeps.projects().filter(p => !p.main && !p.archived).map(p => ({ name: p.name, path: p.path, git: p.git, agents: p.agents })); },
+  projects: c => { leadCheck(c); return mcpDeps.projects().filter(p => !p.main && !p.archived).map(p => ({ name: p.name, path: p.path, git: !!p.git, agents: p.agents })); },
   status(c) {
     const lead = leadAt(leadStore, c.id, homeOf(c) || "");
     const m = lead ? openMission(leadStore, c.id) ?? leadStore.missions.filter(x => x.lead === c.id && sameDir(x.leadCwd, homeOf(c) || "")).at(-1) : undefined;
@@ -3757,7 +3759,10 @@ const leadApi: LeadApi = {
     const { mission, task: t } = ownChild(leadStore, c.id, agent);
     const a = leadAgent(t.pane, t.cwd);
     if (!a) throw new LeadError(404, "Sub-agent " + agent + " is not running anymore.");
-    await mcpDeps.stop(a.id, { archive: true, force: true });
+    // Vorher vermerken: verschwindet das Fenster, meldet pruneLeads es nicht als "beendet" (noteStopped)
+    saveLead(noteStopped(leadStore, mission.id, t.id, true));
+    try { await mcpDeps.stop(a.id, { archive: true, force: true }); }
+    catch (e) { saveLead(noteStopped(leadStore, mission.id, t.id, false)); throw e; }
     leadLog(c.id, mission.project, "Teilagent " + t.id + " beendet (" + t.project + ")");
   },
   async finish(c, summary) {

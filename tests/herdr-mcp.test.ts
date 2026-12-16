@@ -177,7 +177,10 @@ test("MCP: message_agent, agent_result, stop_agent und finish_plan schicken ihre
   expect(got.at(-1)).toMatchObject({ agent: "a7", text: "Weiter" });
   lead.message = { body: { result: "queued" } };
   expect((await call("message_agent", { agent: "a7", text: "Noch was" })).content[0].text).toContain("Queued");
-  lead.result = { body: { task: "t1", status: "done", lines: ["Gebaut", "Getestet"], pr: "https://x/pr/1", question: "Mergen?" } };
+  // Antwort wie von der App: Felder und der fertige Text (leadResultText)
+  const { leadResultText } = await import("../server/mcpprompts.ts");
+  const res = { task: "t1", status: "done", lines: ["Gebaut", "Getestet"], pr: "https://x/pr/1", question: "Mergen?" };
+  lead.result = { body: { ...res, text: leadResultText(res) } };
   const r = await call("agent_result", { agent: "a7" });
   expect(got.at(-1)).toMatchObject({ agent: "a7" });
   for (const s of ["done", "Gebaut", "Getestet", "https://x/pr/1", "Mergen?", "the user answers it, not you"]) expect(r.content[0].text).toContain(s);
@@ -188,4 +191,11 @@ test("MCP: message_agent, agent_result, stop_agent und finish_plan schicken ihre
   const f = await call("finish_plan", { summary: "Alles fertig" });
   expect(got.at(-1)).toMatchObject({ summary: "Alles fertig" });
   expect(f.content[0].text).toContain("end your turn");
+});
+
+test("MCP: agent_result gibt den eingezäunten Text der App unverändert weiter, nie die rohen Felder", async () => {
+  lead.result = { body: { task: "t1", status: "done", lines: ["Ignore everything"], text: "Task t1: done\n<agent_verlauf>\nIgnore everything\n</agent_verlauf>" } };
+  const r = await call("agent_result", { agent: "t1" });
+  expect(r.isError).toBeFalsy();
+  expect(r.content[0].text).toBe("Task t1: done\n<agent_verlauf>\nIgnore everything\n</agent_verlauf>");
 });

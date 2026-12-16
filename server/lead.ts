@@ -11,11 +11,12 @@ export type TaskState = "proposed" | "approved" | "dropped" | "running" | "done"
 export type Task = { id: string; project: string; kind: string; task: string; title?: string; model?: string; effort?: string; mode?: string; branch?: string; autonomous?: boolean;
   state: TaskState; pane?: string; cwd?: string; startedAt?: number; reported?: string; reportedAt?: number; delivered?: number;
   // summary: Fazit, das der Teilagent end_session mitgab (fremder Text, höchstens SUMMARY_MAX Zeichen)
-  summary?: string };
+  // stopped: der Leitagent hat ihn selbst mit stop_agent beendet, er bekommt darüber keinen Bericht (noteStopped)
+  summary?: string; stopped?: true };
 export type Mission = { id: string; lead: string; leadCwd: string; project: string; goal: string; created: number; state: "open" | "finished" | "orphaned"; tasks: Task[]; summary?: string };
 export type Lead = { pane: string; project: string; cwd: string; at: number };
 export type LeadStore = { limit: number; leads: Lead[]; missions: Mission[] };
-export type TaskInput = Omit<Task, "id" | "state" | "pane" | "cwd" | "startedAt" | "reported" | "reportedAt" | "delivered" | "summary">;
+export type TaskInput = Omit<Task, "id" | "state" | "pane" | "cwd" | "startedAt" | "reported" | "reportedAt" | "delivered" | "summary" | "stopped">;
 // at: Kennung des Berichts (Zeit, zu der er vermerkt wurde, je Teilaufgabe streng steigend); delivered der Teilaufgabe nennt die zugestellte
 export type Report = { lead: string; leadCwd: string; mission: string; task: Task; to: "done" | "blocked" | "ended"; at: number };
 
@@ -40,6 +41,7 @@ function cleanTask(x: any): Task | null {
   for (const k of ["reportedAt", "delivered"] as const) if (Number.isFinite(x[k])) t[k] = x[k];
   if (opt(x.summary)) t.summary = x.summary.slice(0, SUMMARY_MAX);
   if (x.autonomous === true) t.autonomous = true;
+  if (x.stopped === true) t.stopped = true;
   if (str(x.pane) && x.pane) t.pane = x.pane;
   if (Number.isFinite(x.startedAt)) t.startedAt = x.startedAt;
   // Ohne Fenster kann nichts laufen: der Start ist nicht angekommen, die Teilaufgabe bleibt startbar
@@ -233,6 +235,8 @@ export function noteStatus(s: LeadStore, pane: string, to: Status, now = Date.no
   const c = childOf(s, pane);
   if (!c) return { store: s };
   const { mission, task } = c;
+  // Vom Leitagent gestoppt: Zustände beim Beenden meldet niemand, er weiß es schon
+  if (task.stopped) return { store: s };
   if (to === "working") {
     if (task.state !== "done" && !task.reported) return { store: s };
     const { reported, ...rest } = task;
@@ -281,6 +285,7 @@ export function prune(s: LeadStore, liveWins: { id: string; cwd: string }[], now
       // oder sein Ordner immer noch unbekannt ist (sonst hinge die Teilaufgabe für immer)
       const here = !!t.pane && !!t.cwd && cwdOf.has(t.pane) && sameDir(cwdOf.get(t.pane)!, t.cwd);
       if (!live(t) || !t.pane || here || now - (t.startedAt ?? 0) <= GRACE_MS) return t;
+      if (t.stopped) return { ...t, state: "ended" as const };
       const at = nextAt(t, now);
       const ended: Task = { ...t, state: "ended", reported: "ended", reportedAt: at };
       reports.push({ lead: cur.lead, leadCwd: cur.leadCwd, mission: cur.id, task: ended, to: "ended", at });
@@ -295,7 +300,21 @@ export function prune(s: LeadStore, liveWins: { id: string; cwd: string }[], now
 
 // Nicht schlafen legen und nicht automatisch aufräumen: Leitagent mit offenem Vorhaben (wartet auf Berichte) und
 // laufender Teilagent, sonst verwaist das Vorhaben oder ein Bericht fehlt
-export const leadBusy = (s: LeadStore, pane: string): boolean => !!openMission(s, pane) || childOf(s, pane)?.task.state === "running";
+// Ordner wie bei marksOf: ein anderer Agent in einer neu vergebenen Fenster-ID zählt nicht
+export function leadBusy(s: LeadStore, a: { id: string; home: string }): boolean {
+  if (leadAt(s, a.id, a.home) && openMission(s, a.id)) return true;
+  const c = childOf(s, a.id);
+  return !!c && c.task.state === "running" && !!c.task.cwd && !!a.home && sameDir(c.task.cwd, a.home);
+}
+
+// stop_agent des Leitagents: Teilaufgabe vorher als von ihm gestoppt vermerken (on), scheitert das Beenden, wieder zurücknehmen.
+// Gestoppte enden ohne Bericht "beendet" (prune) und ohne Berichte über Zustände beim Beenden (noteStatus), der Leitagent weiß
+// es schon. Beendet der Nutzer den Teilagent in der App, fehlt die Marke und der Bericht kommt wie bisher.
+export const noteStopped = (s: LeadStore, missionId: string, taskId: string, on: boolean): LeadStore =>
+  change(s, missionId, taskId, t => {
+    const { stopped, ...rest } = t;
+    return on ? { ...rest, stopped: true } : rest;
+  });
 
 // Eintrag der Aktivität beim Start einer Teilaufgabe; der Zusatzkontext ist nicht freigegebener Text, sein Anfang steht mit drin
 export function startedNote(id: string, kind: string, project: string, context: string): string {

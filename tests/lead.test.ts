@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { EMPTY_STORE, LeadError, cleanStore, setLead, isLead, propose, decide, awaiting, openMission, claimStart, noteStarted, startFailed, ownChild, childOf, noteStatus, finish, prune, setLimit, stopMission, leadBusy, noteSummary, resultChild, startedNote } from "../server/lead.ts";
+import { EMPTY_STORE, LeadError, cleanStore, setLead, isLead, propose, decide, awaiting, openMission, claimStart, noteStarted, startFailed, ownChild, childOf, noteStatus, finish, prune, setLimit, stopMission, leadBusy, noteSummary, resultChild, startedNote, noteStopped } from "../server/lead.ts";
 const lead = { id: "p1", project: "shop", cwd: "/p/shop" };
 const T = (project: string, task = "Tests reparieren") => ({ project, kind: "codex", task });
 const base = () => setLead(EMPTY_STORE, lead, true, 1000);
@@ -120,11 +120,36 @@ test("stopMission: nur offene Vorhaben, sonst 409 mit deutschem Text", () => {
 });
 test("leadBusy: Leitagent mit offenem Vorhaben und laufender Teilagent bleiben, andere nicht", () => {
   const { s } = started();
-  expect(leadBusy(s, "p1")).toBe(true);
-  expect(leadBusy(s, "c1")).toBe(true);
-  expect(leadBusy(s, "x9")).toBe(false);
-  expect(leadBusy(noteStatus(s, "c1", "done").store, "c1")).toBe(false);
-  expect(leadBusy(base(), "p1")).toBe(false);
+  expect(leadBusy(s, { id: "p1", home: "/p/shop" })).toBe(true);
+  expect(leadBusy(s, { id: "c1", home: "/p/a" })).toBe(true);
+  expect(leadBusy(s, { id: "x9", home: "/p/a" })).toBe(false);
+  expect(leadBusy(noteStatus(s, "c1", "done").store, { id: "c1", home: "/p/a" })).toBe(false);
+  expect(leadBusy(base(), { id: "p1", home: "/p/shop" })).toBe(false);
+});
+test("leadBusy: ein fremder Agent in einer neu vergebenen Fenster-ID (anderer Ordner) zählt nicht", () => {
+  const { s } = started();
+  expect(leadBusy(s, { id: "p1", home: "/p/anders" })).toBe(false);
+  expect(leadBusy(s, { id: "c1", home: "/p/anders" })).toBe(false);
+  expect(leadBusy(s, { id: "c1", home: "" })).toBe(false);
+  expect(leadBusy(s, { id: "c1", home: "/p/a/" })).toBe(true);
+});
+test("noteStopped: vom Leitagent gestoppt meldet weder beendet noch Zustände beim Beenden, vom Nutzer gestoppt schon", () => {
+  const { s, id } = started();
+  const live = [{ id: "p1", cwd: "/p/shop" }];
+  // Nutzer beendet den Teilagent in der App: Bericht "ended"
+  expect(prune(s, live, 100_000).reports.map(r => r.to)).toEqual(["ended"]);
+  // Leitagent stoppt ihn selbst: Teilaufgabe endet ohne Bericht
+  const own = noteStopped(s, id, "t1", true);
+  expect(noteStatus(own, "c1", "done").report).toBeUndefined();
+  const gone = prune(own, live, 100_000);
+  expect(gone.reports).toEqual([]);
+  expect(gone.store.missions[0].tasks[0].state).toBe("ended");
+  // Beenden gescheitert: Marke wieder weg, Berichte wie vorher
+  const back = noteStopped(own, id, "t1", false);
+  expect(back.missions[0].tasks[0]).toEqual(s.missions[0].tasks[0]);
+  expect(prune(back, live, 100_000).reports.map(r => r.to)).toEqual(["ended"]);
+  // Übersteht das Lesen von missions.json
+  expect(prune(cleanStore(JSON.parse(JSON.stringify(own))), live, 100_000).reports).toEqual([]);
 });
 test("noteSummary: Fazit von end_session nur für einen Teilagent im eigenen Ordner, auf 600 Zeichen gekürzt, übersteht das Lesen", () => {
   const { s } = started();

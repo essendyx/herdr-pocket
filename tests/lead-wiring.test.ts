@@ -16,8 +16,8 @@ test("main.ts: offener Plan zählt als wartend, Berichte gehen mit Ordner in die
 
 const section = src.slice(src.indexOf("// Leitagent (lead.ts): Werkzeuge"), src.indexOf("agentRoute = agentApiRoutes("));
 test("main.ts: Leitagent mit offenem Vorhaben und laufende Teilagents werden weder schlafen gelegt noch automatisch aufgeräumt", () => {
-  expect(src).toMatch(/async function sweepIdle\(\)[\s\S]*?pickSleepers\(cands\.filter\(a => !leadBusy\(leadStore, a\.id\)\)/);
-  expect(src).toMatch(/async function autoCloseTick\(\)[\s\S]*?autoPick\(cleanupCands\(\)\.filter\(c => !leadBusy\(leadStore, c\.id\)\)/);
+  expect(src).toMatch(/async function sweepIdle\(\)[\s\S]*?pickSleepers\(cands\.filter\(a => !leadBusy\(leadStore, \{ id: a\.id, home: homeOf\(a\) \|\| "" \}\)\)/);
+  expect(src).toMatch(/async function autoCloseTick\(\)[\s\S]*?autoPick\(cleanupCands\(\)\.filter\(c => !leadBusy\(leadStore, \{ id: c\.id, home: homeOf\(agentOf\(c\.id\)\) \|\| "" \}\)\)/);
 });
 test("main.ts: end_session eines Teilagents vermerkt sein Fazit, agent_result liest über resultChild", () => {
   expect(src).toMatch(/function requestEnd\([^)]*\) \{[\s\S]*?saveLead\(noteSummary\(leadStore,[^;]*summary\)\)/);
@@ -36,4 +36,14 @@ test("main.ts: jede Mitteilung zu Vorhaben beachtet Ruhezeit und Stummschaltung"
 });
 test("main.ts: Plan-Push über planPayload, hinter derselben Regel wie eine Freigabe", () => {
   expect(section).toMatch(/async propose\(c, goal, tasks\) \{[\s\S]*?if \(leadMayPush\(a, r\.mission\.project, "blocked"\)\)\s*void pushHub\.notifyAll\(planPayload\(\{ id: c\.id, project: r\.mission\.project/);
+});
+test("main.ts: list_projects liefert git als boolean", () => {
+  expect(section).toMatch(/projects: c => \{ leadCheck\(c\); return [^\n]*git: !!p\.git/);
+});
+test("main.ts: stop_agent des Leitagents vermerkt den Stopp vorher und nimmt ihn zurück, wenn das Beenden scheitert", () => {
+  expect(section).toMatch(/async stop\(c, agent\) \{[\s\S]*?saveLead\(noteStopped\(leadStore, mission\.id, t\.id, true\)\)[\s\S]*?mcpDeps\.stop\([\s\S]*?saveLead\(noteStopped\(leadStore, mission\.id, t\.id, false\)\)/);
+});
+test("main.ts: pruneLeads läuft zusätzlich alle 30 s, der Zeitgeber hält den Prozess nicht am Leben", () => {
+  expect(src).toMatch(/poller\.addEventListener\("snapshot", \(\) => pruneLeads\(\)\);/);
+  expect(src).toMatch(/setInterval\(\(\) => pruneLeads\(\), 30_000\)\.unref\?\.\(\)/);
 });

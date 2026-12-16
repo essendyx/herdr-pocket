@@ -34,4 +34,13 @@ ok() { echo "OK: $*"; }; warn() { echo "WARN: $*"; }; have() { return 0; }; on()
 STATE="$T/st"; mkdir -p "$STATE"; echo '{"servers":[{"name":"browser","type":"local"}]}' > "$STATE/mcp-servers.json"
 out=$(HOME="$T/h" CODEX_HOME="$T/h/.codex" mcp_browser on 2>&1)
 check "mcp_browser: von der App verwaltet, nichts angefasst" bash -c '[ "$1" = "OK: MCP server browser is managed in the app" ] && [ ! -e "$2/h" ]' _ "$out" "$T"
+
+# mcp_herdr: Codex gibt einem MCP-Server nur wenige Umgebungswerte weiter (HOME, PATH, ...); HERDR_PANE_ID muss ausdrücklich
+# in env_vars stehen, sonst kennt das Werkzeug sein Fenster nicht (end_session, Werkzeuge des Leitagents)
+eval "$(sed -n '/^toml_block() {/,/^}/p' docker/pocket-setup.sh)"
+eval "$(sed -n '/^mcp_herdr() {/,/^}/p' docker/pocket-setup.sh)"
+HMCP="$T/herdr-mcp.ts"; touch "$HMCP"; APP_URL="http://127.0.0.1:7683"
+have() { return 1; }; on() { [ "$1" = AG_CODEX ]; }
+HOME="$T/h2" CODEX_HOME="$T/h2/.codex" mcp_herdr >/dev/null 2>&1
+check "mcp_herdr: Codex reicht HERDR_PANE_ID an den MCP-Server herdr durch" grep -qxF 'env_vars = ["HERDR_PANE_ID"]' "$T/h2/.codex/config.toml"
 exit $FAIL

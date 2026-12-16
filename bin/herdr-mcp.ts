@@ -100,7 +100,8 @@ export const TOOLS = [
     ["agent_result", "result",
       "Lead agents only. Read what an agent you started did: status, summary lines, pull request link and an open question the user has to answer. Use it when the app reports it is done, blocked or ended. The task id (t1) works too, also after the agent ended.",
       { agent: { type: "string", description: "Agent id from start_task, or the task id such as t1" } }, ["agent"],
-      (r) => [`Task ${r.task}: ${r.status}`, ...(r.lines || []), ...(r.pr ? ["Pull request: " + r.pr] : []), ...(r.question ? ["Open question (the user answers it, not you): " + r.question] : [])].join("\n"),
+      // Fertiger Text der App: Fazit und Frage des Teilagents eingezäunt wie im Bericht (leadResultText)
+      (r) => typeof r.text === "string" ? r.text : `Task ${r.task}: ${r.status}`,
       60_000],
     ["stop_agent", "stop",
       "Lead agents only. End an agent you started, for example when its task is obsolete or it is stuck. It stays archived among the ended agents.",
