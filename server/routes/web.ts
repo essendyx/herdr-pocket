@@ -7,10 +7,19 @@ import { pageHeaders } from "../security.ts";
 import { readWebFile, webFileResponse, textResponse, PackCache } from "../static.ts";
 import { MIME } from "../http.ts";
 
-export type WebDeps = { webDir: string; previewOrigin: string; inboxOrigin?: string; appName: () => string; appIcons: AppIcons };
+export type WebDeps = { webDir: string; previewOrigin: string; inboxOrigin?: string; appName: () => string; appIcons: AppIcons; prefs?: () => Record<string, string> | null };
+
+// Anzeige-Einstellungen (Sprache, Zeit- und Datumsformat, Darstellung) als data-pref-* an <html>: theme.js und i18n.js
+// lesen sie, bevor etwas gezeichnet wird. So gelten sie auf jedem Gerät, auch wenn der Browser seinen Speicher verliert.
+export function withPrefs(html: string, prefs: Record<string, string> | null | undefined): string {
+  if (!prefs) return html;
+  const attr = (v: string) => v.replace(/[&"<>]/g, c => ({ "&": "&amp;", '"': "&quot;", "<": "&lt;", ">": "&gt;" }[c]!));
+  const extra = Object.entries(prefs).filter(([k]) => /^[a-z]+$/.test(k)).map(([k, v]) => " data-pref-" + k + '="' + attr(String(v)) + '"').join("");
+  return html.replace(/<html\b([^>]*)>/, (_, a) => "<html" + a + extra + ">");
+}
 
 export function webRoutes(d: WebDeps): (p: string, req?: Request) => Promise<Response> {
-  const { webDir, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN = "", appName, appIcons } = d;
+  const { webDir, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN = "", appName, appIcons, prefs } = d;
   // Gepackte Fassungen der Web-Dateien (nur web/, nicht API, Vorschau oder Datei-Downloads)
   const PACKS = new PackCache();
   return async function serveStatic(p: string, req?: Request): Promise<Response> {
@@ -33,7 +42,8 @@ export function webRoutes(d: WebDeps): (p: string, req?: Request) => Promise<Res
     const f = rel.startsWith("/") ? await readWebFile(join(webDir, rel)) : null;
     if (!f) return new Response("Nicht gefunden", { status: 404 });
     if (rel.endsWith(".html")) {
-      const html = versionPage(new TextDecoder().decode(f.body), webDir);
+      let html = versionPage(new TextDecoder().decode(f.body), webDir);
+      if (rel === "/index.html" && prefs) html = withPrefs(html, prefs());
       return textResponse(req, rel, html, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...pageHeaders(PREVIEW_ORIGIN, INBOX_ORIGIN) }, PACKS, false);
     }
     return webFileResponse(req, rel, f, MIME[extname(rel)] || "application/octet-stream", PACKS);

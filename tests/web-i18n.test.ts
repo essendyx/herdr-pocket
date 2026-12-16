@@ -38,10 +38,12 @@ test("Englisch ist Standard: Oberfläche übersetzt, Chat-Inhalte bleiben, Umsch
     await new Promise(r => setTimeout(r, 100));
     expect(w.localStorage.getItem("herdr-lang")).toBe("de");
     expect(reloaded).toBe(true);
+    // Gilt für alle Geräte: der Server bekommt die Sprache mit den übrigen Anzeige-Einstellungen
+    expect(calls.find(c => c.p === "/api/settings" && c.m === "PUT")!.body).toMatchObject({ lang: "de", clock: "", datefmt: "", theme: "auto" });
   } finally { fake.LANG = "de"; }
 });
 
-test("Zeitformat 12h/24h: pro Gerät umschaltbar, Uhrzeiten folgen der Wahl", async () => {
+test("Zeitformat 12h/24h: für alle Geräte umschaltbar, Uhrzeiten folgen der Wahl", async () => {
   const w = await boot();
   const d = w.document;
   (d.querySelector('[data-tab="settings"]') as any).click();
@@ -49,7 +51,11 @@ test("Zeitformat 12h/24h: pro Gerät umschaltbar, Uhrzeiten folgen der Wahl", as
   expect(d.querySelector('[data-clock=""]')!.getAttribute("aria-pressed")).toBe("true");
   let reloaded = 0;
   (w as any).location.reload = () => { reloaded++; };
+  calls.length = 0;
   (d.querySelector('[data-clock="12"]') as any).click();
+  await new Promise(r => setTimeout(r, 100));
+  // Erst beim Server gespeichert, dann neu geladen
+  expect(calls.find(c => c.p === "/api/settings" && c.m === "PUT")!.body.clock).toBe("12");
   expect(w.localStorage.getItem("herdr-clock")).toBe("12");
   (d.querySelector('[data-clock=""]') as any).click();   // schon aktiv (kein echter Reload im Test): nichts passiert
   expect(reloaded).toBe(1);
@@ -261,4 +267,51 @@ test("Englisch: Platzhalter der Auftragsaufgabe nennt den gewählten Agent, auch
     expect(ph.startsWith("What should Codex do?")).toBe(true);
     await w.happyDOM.abort(); w.close();
   } finally { fake.LANG = "de"; }
+});
+
+
+test("Anzeige-Einstellungen vom Server (data-pref-* an <html>) gehen vor dem Speicher des Geräts", async () => {
+  const w = await boot();
+  const root = w.document.documentElement;
+  w.localStorage.setItem("herdr-clock", "12");
+  w.localStorage.setItem("herdr-datefmt", "mdy/");
+  root.setAttribute("data-pref-lang", "de");
+  root.setAttribute("data-pref-clock", "24");
+  root.setAttribute("data-pref-datefmt", "");
+  root.setAttribute("data-pref-theme", "dark");
+  (w as any).eval(await Bun.file(join(WEB, "theme.js")).text());
+  (w as any).eval(await Bun.file(join(WEB, "i18n.js")).text());
+  expect((w as any).I18N.clock).toBe("24");
+  expect((w as any).I18N.datefmt).toBe("");
+  expect((w as any).I18N.lang).toBe("de");
+  expect((w as any).THEME.value).toBe("dark");
+  expect(root.dataset.theme).toBe("dark");
+  // Der Zwischenspeicher folgt dem Server (für den Fall, dass der einmal nichts mitschickt)
+  expect(w.localStorage.getItem("herdr-clock")).toBe("24");
+  expect(w.localStorage.getItem("herdr-datefmt")).toBeNull();
+  expect(w.localStorage.getItem("herdr-theme")).toBe("dark");
+  for (const a of ["lang", "clock", "datefmt", "theme"]) root.removeAttribute("data-pref-" + a);
+  w.localStorage.removeItem("herdr-clock"); w.localStorage.removeItem("herdr-theme");
+});
+
+test("Server ohne Anzeige-Einstellungen: das erste Gerät überträgt seine bisherigen Werte", async () => {
+  fake.PREFS_UNSYNCED = true;
+  calls.length = 0;
+  try {
+    const w = await boot(x => { x.localStorage.setItem("herdr-clock", "24"); x.localStorage.setItem("herdr-datefmt", "ymd-"); });
+    // boot wertet i18n.js vor pre aus: einmal neu, wie beim echten Laden mit diesen Werten
+    (w as any).eval(await Bun.file(join(WEB, "i18n.js")).text());
+    calls.length = 0;
+    (w as any).HerdrApp.savePrefs({});
+    await new Promise(r => setTimeout(r, 100));
+    expect(calls.find(c => c.p === "/api/settings" && c.m === "PUT")!.body).toMatchObject({ lang: "de", clock: "24", datefmt: "ymd-", theme: "auto", name: "Werkbank" });
+    w.localStorage.removeItem("herdr-clock"); w.localStorage.removeItem("herdr-datefmt");
+  } finally { fake.PREFS_UNSYNCED = false; }
+});
+
+test("Server mit Anzeige-Einstellungen: beim Start wird nichts übertragen", async () => {
+  calls.length = 0;
+  await boot();
+  await new Promise(r => setTimeout(r, 100));
+  expect(calls.some(c => c.p === "/api/settings" && c.m === "PUT")).toBe(false);
 });

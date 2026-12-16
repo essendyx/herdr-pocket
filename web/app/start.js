@@ -73,6 +73,8 @@
     wsSeen = true;
   });
   API.get("/api/settings").then(s => { H.settings = s; showName(s.name); syncAppIcon(); const g = $("#trustGroup"); if (g) g.innerHTML = trustSetHTML();
+    // Anzeige-Einstellungen noch nie beim Server: die dieses Geräts übertragen, ab dann gelten sie überall
+    if (s.clock === undefined) H.savePrefs({});
     // Zusammenfassung über der Liste: ohne Angabe aus, darum erst laden, wenn die Einstellungen da sind
     const bg = $("#briefGroup"); if (bg) bg.innerHTML = briefSetHTML();
     loadBrief(); }).catch(() => {});

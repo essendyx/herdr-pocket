@@ -194,7 +194,7 @@ function startServer() {
       if (u.pathname === "/api/tts") return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "audio/mpeg" } });
       if (u.pathname === "/api/settings/browser") return J(BSTAT);
       if (u.pathname === "/api/settings/browser/restart") return J({ ok: true });
-      if (u.pathname === "/api/settings") return J(req.method === "PUT" ? { ...body, name: String(body.name || "").trim() || "herdr" } : { notify: { blocked: true, done: true, working: false }, quiet: true, name: "Werkbank", ...(fake.BRIEF === undefined ? {} : { brief: fake.BRIEF }) });
+      if (u.pathname === "/api/settings") return J(req.method === "PUT" ? { ...body, name: String(body.name || "").trim() || "herdr" } : { notify: { blocked: true, done: true, working: false }, quiet: true, name: "Werkbank", ...(fake.BRIEF === undefined ? {} : { brief: fake.BRIEF }), ...(fake.PREFS_UNSYNCED ? {} : { clock: "" }) });
       if (u.pathname.endsWith("/dropped")) return J(body && body.send ? { ok: true } : { ok: true, text: "Hallo nochmal" });
       if (u.pathname.endsWith("/feed") && fake.withWelcome) return J({ feed: [], screen: " ▐▛███▛█   Claude Code v2.1.330\n reflect · roher Text", dialog: null, pending: [] });
       if (u.pathname.endsWith("/feed") && fake.withDrop) return J({ feed: [{ t: "user", v: "Vorher" }], screen: null, dialog: null, pending: [],
@@ -380,6 +380,8 @@ fake.BRIEF = undefined;
 // Hintergrund-KI für einzelne Tests (null: Antwort wie bisher)
 fake.AI_SET = null;
 fake.noProjects = false;
+// Server ohne gespeicherte Anzeige-Einstellungen (clock fehlt): die Seite überträgt die des Geräts
+fake.PREFS_UNSYNCED = false;
 fake.PROJ = null;
 // Skripte mit defer aus index.html nach api.js, in ihrer Reihenfolge (so fehlt kein neuer Teil)
 export let appScriptList: string[] | null = null;
