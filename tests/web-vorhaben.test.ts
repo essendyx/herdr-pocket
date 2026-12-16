@@ -1,7 +1,8 @@
 // Web-Oberfläche: Vorhaben: Plan-Karte und Stand-Karte im Chat des Leitagents, Zeile "Teil von" im Chat eines Teilagents.
 // Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, fake, FakeWS, STATE, tick, until, useWebServer } from "./helpers/web.ts";
+import { join } from "path";
+import { boot, calls, fake, FakeWS, STATE, tick, until, useWebServer, WEB } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -239,4 +240,17 @@ test("Alle stoppen: zweiter Tipp auf die Rückfrage schickt nur eine Anfrage", a
     await tick(350);
     expect(calls.filter(c => c.p === "/api/missions/m1/stop").length).toBe(1);
   });
+});
+
+test("Stand-Zeile: Titel und Zustand sind getrennte Elemente (.vhname, .vhstate), auf denen die Umbruch-Regeln im CSS beruhen", async () => {
+  const m = { ...plan({ awaiting: false }), tasks: [task("t1", { state: "running", agent: "w1:p1", status: "working", title: "Sehr langer Titel ".repeat(10) })] };
+  await mit([m], async (_w, d) => {
+    const row = q(d, ".vhrow");
+    expect([...row.children].map((c: any) => c.className.split(" ")[0])).toEqual(["vhname", "vhstate"]);
+    expect(row.querySelector(".vhstate").textContent).toBe("läuft");
+  });
+  const css = await Bun.file(join(WEB, "app.css")).text();
+  expect(css).toMatch(/\.vhcard \{[^}]*grid-template-columns: minmax\(0, 1fr\)/);
+  expect(css).toMatch(/\.vhname \{[^}]*min-width: 0/);
+  expect(css).toMatch(/\.vhstate \{[^}]*flex: none/);
 });
