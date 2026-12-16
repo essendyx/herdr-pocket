@@ -271,10 +271,14 @@ export class JobStore {
     writeAtomic(this.runsFile(id), JSON.stringify([r, ...this.runs(id)].slice(0, 20)), 0o600, true);
   }
   get(id: string) { return this.jobs.find(j => j.id === id) || null; }
+  // Namen der Aufträge mit Telegram, auch pausierte: solange es welche gibt, lässt sich die Funktion nicht ausschalten
+  telegramJobs(): string[] { return this.jobs.filter(j => j.telegram).map(j => j.name); }
   upsert(b: any, id?: string): Job {
     const prev = id ? this.get(id) : undefined;
     if (id && !prev) throw new JobError(404, "Auftrag nicht gefunden");
     const j = validateJob(b, prev || undefined, this.check, this.defaultEngine());
+    // Einschalten nur, wenn Telegram in den Funktionen an ist. War es am Auftrag schon an, bleibt er änderbar.
+    if (j.telegram && !prev?.telegram && !this.appTelegram()) throw new JobError(409, "Telegram ist in den Funktionen ausgeschaltet, erst dort einschalten");
     this.jobs = prev ? this.jobs.map(x => x.id === id ? j : x) : [...this.jobs, j];
     this.save(); this.onChange();
     return j;

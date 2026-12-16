@@ -390,3 +390,27 @@ test("main.ts: der Funktionsschalter Telegram gilt für Lauf, Optimierer und Fer
   expect(src).toMatch(/optimizePrompt\(jobSpawn, \{ \.\.\.b, telegram: !!b\.telegram && jobs\.appTelegram\(\) \}/);
   expect(src).toMatch(/telegram: \(\) => \{[^}]*on: jobs\.appTelegram\(\)/);
 });
+
+test("JobStore: Telegram am Auftrag lässt sich nur einschalten, wenn die Funktion an ist; telegramJobs nennt die Aufträge mit Telegram", () => {
+  const s = new JobStore(join(dir, "tgsperre"), async () => ({ code: 0, out: "", err: "" }), async () => []);
+  const base = { prompt: "x", cwd: dir, cron: "0 7 * * *" };
+  const a = s.upsert({ ...base, name: "Mit", telegram: true }), b = s.upsert({ ...base, name: "Ohne" });
+  expect(s.telegramJobs()).toEqual(["Mit"]);
+  s.appTelegram = () => false;
+  const off = "Telegram ist in den Funktionen ausgeschaltet, erst dort einschalten";
+  expect(() => s.upsert({ ...base, name: "Neu", telegram: true })).toThrow(off);
+  expect(() => s.upsert({ telegram: true }, b.id)).toThrow(off);
+  expect(s.jobs).toHaveLength(2);
+  // Schon an (Stand von früher): andere Felder ändern geht weiter, ausschalten auch
+  expect(s.upsert({ name: "Mit Telegram", telegram: true }, a.id).telegram).toBe(true);
+  expect(s.upsert({ telegram: false }, a.id).telegram).toBe(false);
+  expect(s.telegramJobs()).toEqual([]);
+  s.appTelegram = () => true;
+  expect(s.upsert({ telegram: true }, b.id).telegram).toBe(true);
+});
+
+test("main.ts: Telegram lässt sich in den Funktionen erst ausschalten, wenn kein Auftrag es mehr nutzt", () => {
+  const src = readFileSync(join(import.meta.dir, "../server/main.ts"), "utf8");
+  expect(src).toMatch(/b\.telegram === false && jobs\.appTelegram\(\) && jobs\.telegramJobs\(\)\.length\) return fail\(409, "Telegram ist noch in Aufträgen an, erst dort ausschalten"\)/);
+  expect(src).toMatch(/const featureView = \(\) => \(\{[^\n]*telegramJobs: jobs\.telegramJobs\(\)/);
+});

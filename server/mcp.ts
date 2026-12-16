@@ -139,7 +139,7 @@ const SCHED_PROPS = {
         kind: { type: "string", enum: ["claude", "codex", "antigravity", "opencode"], description: "Kind of agent that runs it; only kinds set up on the server. Default for new schedules: the app's default for schedules" },
         model: S("Model id for this kind (agent_options lists them); empty means the app's default for schedules"),
         effort: S("Reasoning effort of the model, e.g. low, medium, high (agent_options lists them per model); empty means the default"),
-        telegram: { type: "boolean", description: "Also send the result as a Telegram message (needs Telegram set up in the app)" },
+        telegram: { type: "boolean", description: "Also send the result as a Telegram message (needs Telegram set up and switched on in the app)" },
         telegram_group: S("Optional Telegram chat id of one of the groups set up in the app; empty means the default group"),
         email: S("Optional e-mail addresses for the result, comma separated; empty sends none"),
       };

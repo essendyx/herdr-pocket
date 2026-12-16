@@ -140,6 +140,7 @@ const JOB_ERR: Record<string, string> = {
   "Auftrag nicht gefunden": "schedule not found", "Läuft schon": "it is already running", "Unbekannter Agent": "unknown kind of agent",
   "Unbekanntes Modell": "unknown model (agent_options lists the models)", "Unbekannter Effort": "unknown effort (agent_options lists them per model)",
   "Dieser Agent ist hier nicht eingerichtet": "this kind of agent is not set up on the server", "Telegram-Gruppe ist ungültig": "telegram_group is invalid: a chat id like -5119708328 or @channelname",
+  "Telegram ist in den Funktionen ausgeschaltet, erst dort einschalten": "Telegram is switched off in the app (Settings, Features); the user has to switch it on there before a schedule can use it",
 };
 export const jobErrorText = (m: string) => JOB_ERR[m] || (/^E-Mail-Adresse „(.*)“ ist ungültig$/.exec(m) ? "invalid e-mail address " + /„(.*)“/.exec(m)![1] : m);
 
