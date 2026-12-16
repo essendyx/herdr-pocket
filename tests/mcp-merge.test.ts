@@ -1,6 +1,6 @@
 // Merge eines PRs für merge_pr (server/mcpmerge.ts): Prüfung vor dem Merge, Methode, Release-Hinweis, Ablauf über gh
 import { test, expect } from "bun:test";
-import { mergeBlock, pickMethod, releaseHint, mergePr, MergeError } from "../server/mcpmerge.ts";
+import { mergeBlock, pickMethod, releaseHint, mergePr, ghErr, MergeError } from "../server/mcpmerge.ts";
 import type { Exec } from "../server/git.ts";
 
 const GREEN = [{ name: "Tests", conclusion: "SUCCESS", status: "COMPLETED" }, { name: "CI grün", conclusion: "SUCCESS", status: "COMPLETED" }];
@@ -107,6 +107,12 @@ test("mergePr: gh meldet Erfolg, PR aber noch nicht gemergt (Merge-Queue): ehrli
   const r = await mergePr(q.exec, REF, {}, nowait);
   expect(r.merged).toBe(false);
   expect(r.reason).toContain("does not show the pull request as merged");
+});
+
+test("ghErr: letzte Fehlerzeile ohne den angehängten Hinweis neuerer gh-Versionen", () => {
+  expect(ghErr("X Pull request a/b#7 is not mergeable: the base branch policy prohibits the merge.\nhint: if you need to wait\n    gh event listen --resource x\n  - See `gh event listen --help`")).toBe("X Pull request a/b#7 is not mergeable: the base branch policy prohibits the merge.");
+  expect(ghErr("eins\nzwei\n")).toBe("zwei");
+  expect(ghErr("")).toBe("");
 });
 
 test("mergePr: gh fehlt oder PR unlesbar: Fehler", async () => {

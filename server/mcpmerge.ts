@@ -20,6 +20,13 @@ export type MergeResult = {
 
 export class MergeError extends Error {}
 
+// Letzte Fehlerzeile von gh; neuere Versionen hängen einen Hinweis an (ab "hint:", eingerückt), der gehört nicht dazu
+export function ghErr(err: string): string {
+  const lines = err.split("\n");
+  const cut = lines.findIndex(l => /^hint:/i.test(l.trim()));
+  return (cut >= 0 ? lines.slice(0, cut) : lines).map(l => l.trim()).filter(Boolean).pop() || "";
+}
+
 // Warum (noch) nicht gemergt werden darf; null: alles grün und sauber
 export function mergeBlock(v: any): { reason: string; failed?: string[] } | null {
   const state = String(v?.state || "").toUpperCase();
@@ -74,7 +81,7 @@ const FIELDS = "number,title,url,state,isDraft,mergeable,mergeStateStatus,status
 export async function mergePr(exec: Exec, p: PrRef, o: { method?: MergeMethod } = {}, wait = (ms: number) => new Promise(r => setTimeout(r, ms))): Promise<MergeResult> {
   const gh = async (args: string[], must = true, r = true) => {
     const x = await exec(["gh", ...args, ...(r ? ["-R", p.repo] : [])], { timeoutMs: 30_000, env: ENV }).catch((e: any) => ({ code: 127, out: "", err: String(e?.message || e) }));
-    if (x.code !== 0 && must) throw new MergeError((x.code === 127 ? "gh missing" : x.err.trim().split("\n").filter(Boolean).pop() || "gh: exit " + x.code).slice(0, 300));
+    if (x.code !== 0 && must) throw new MergeError((x.code === 127 ? "gh missing" : ghErr(x.err) || "gh: exit " + x.code).slice(0, 300));
     return x;
   };
   const view = async () => { const x = await gh(["pr", "view", String(p.number), "--json", FIELDS]); try { return JSON.parse(x.out); } catch { throw new MergeError("Unreadable answer from gh"); } };
@@ -100,7 +107,7 @@ export async function mergePr(exec: Exec, p: PrRef, o: { method?: MergeMethod } 
   const args = ["pr", "merge", String(p.number), "--" + method];
   if (v.headRefOid) args.push("--match-head-commit", String(v.headRefOid));
   const m = await gh(args, false);
-  if (m.code !== 0) return { ...head, method, reason: "GitHub refused the merge: " + (m.err.trim().split("\n").filter(Boolean).pop() || "exit " + m.code).slice(0, 300) };
+  if (m.code !== 0) return { ...head, method, reason: "GitHub refused the merge: " + (ghErr(m.err) || "exit " + m.code).slice(0, 300) };
   // Der Merge-Commit steht manchmal erst einen Moment später in der Antwort
   let after = await view().catch(() => null);
   if (!after || String(after.state).toUpperCase() !== "MERGED" || !after.mergeCommit?.oid) { await wait(2000); after = await view().catch(() => after); }
