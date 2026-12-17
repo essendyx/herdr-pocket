@@ -101,7 +101,7 @@
     }
     if (t.dataset.wstop) {
       const id = t.dataset.wstop;
-      H.confirmSheet("Den Agent unterbrechen?", "Er hört mitten im Schritt auf.", [{ l: "Unterbrechen", kind: "danger", act: () => H.stopAgent(id) }, { l: "Abbrechen" }]);
+      H.stopAsk(id);
       return true;
     }
     if (t.dataset.budget) { sheet(t.dataset.budget); return true; }

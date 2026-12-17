@@ -262,6 +262,7 @@
     return [
       open ? { l: "Öffnen", act: () => H.openAgent(a.id) } : null,
       busy ? { l: "Stoppen", act: () => H.stopAgent(a.id) } : null,
+      busy && a.bg ? { l: "Alles stoppen (mit Hintergrund-Agents)", act: () => H.stopAgent(a.id, true) } : null,
       H.canNewChat(a) ? { l: "Neue Anfrage (Verlauf leeren)", act: () => H.newChat(a) } : null,
       dir ? { l: "Weiterer Agent im Projekt", act: () => H.openSheet(H.projName(dir)) } : null,
       ...tempItems(a),

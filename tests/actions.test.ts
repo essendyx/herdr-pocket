@@ -917,6 +917,32 @@ function interruptFake(kind: string, statuses: string[], screens: { text: string
 const LINE = "─".repeat(40);
 const claudeBox = (text: string, ansiText = text) => ({ text: `${LINE}\n❯ ${text}\n${LINE}\n`, ansi: `${LINE}\n❯ ${ansiText}\n${LINE}\n` });
 
+const BG_HEAD = LINE + "\n❯ \n" + LINE + "\n  ⏵⏵ auto mode on · ↓ to manage\n\n  ● main\n";
+const bgRow = (t: string) => "  ◯ general-purpose  Tests                          " + t + " · ↓ 2.1k tokens\n";
+
+test("stopBackground: Strg+X Strg+K zweimal, fertig sobald keine Hintergrund-Agents mehr laufen", async () => {
+  const t = interruptFake("claude", ["working"], [{ text: BG_HEAD + bgRow("7m 10s") + bgRow("12s") }, { text: BG_HEAD + bgRow("stopped · 7m 11s") + bgRow("stopped · 13s") }]);
+  expect(await t.a.stopBackground("w1:p1")).toEqual({ stopped: 2 });
+  expect(t.keys()).toEqual([["ctrl+x", "ctrl+k", "ctrl+x", "ctrl+k"]]);
+});
+
+test("stopBackground: keine laufenden, nichts gedrückt; laufen weiter: 504; nicht Claude: 400", async () => {
+  const none = interruptFake("claude", ["working"], [{ text: BG_HEAD + bgRow("stopped · 20s") }]);
+  expect(await none.a.stopBackground("w1:p1")).toEqual({ stopped: 0 });
+  expect(none.keys()).toEqual([]);
+  const stuck = interruptFake("claude", ["working"], [{ text: BG_HEAD + bgRow("20s") }]);
+  expect(((await stuck.a.stopBackground("w1:p1").catch(e => e)) as any).status).toBe(504);
+  const cx = interruptFake("codex", ["working"]);
+  expect(((await cx.a.stopBackground("w1:p1").catch(e => e)) as any).status).toBe(400);
+  expect(cx.keys()).toEqual([]);
+});
+
+test("interrupt: laufen Hintergrund-Agents, bleibt herdr bei working; Hauptagent ohne Statuszeile gilt als unterbrochen", async () => {
+  const t = interruptFake("claude", ["working"], [{ text: "✻ Pondering… (12s · ↓ 1k tokens)\n" + BG_HEAD + bgRow("2m") }, { text: BG_HEAD + bgRow("2m") }]);
+  expect(await t.a.interrupt("w1:p1")).toEqual({ result: "interrupted", bg: 1 });
+  expect(t.keys()).toEqual([["esc"]]);
+});
+
 test("interrupt: Claude bei der Arbeit bekommt ein Esc, fertig sobald herdr nicht mehr working meldet", async () => {
   const t = interruptFake("claude", ["working", "working", "done"], [claudeBox("")]);
   expect(await t.a.interrupt("w1:p1")).toEqual({ result: "interrupted" });

@@ -68,6 +68,7 @@ function startServer() {
       if (u.pathname.endsWith("/prompt") && body && body.runline) fake.runsentMock[body.text] = Date.now();
       if (u.pathname.endsWith("/prompt") && fake.promptDelay) await new Promise(r => setTimeout(r, fake.promptDelay));
       if ((u.pathname.endsWith("/file") || u.pathname.endsWith("/image")) && fake.uploadDelay) await new Promise(r => setTimeout(r, fake.uploadDelay));
+      if (u.pathname.endsWith("/stop-background")) return J(fake.stopBg || { ok: true, stopped: 2 });
       if (u.pathname.endsWith("/interrupt")) return fake.interrupt && fake.interrupt.error ? Response.json(fake.interrupt, { status: 409 }) : J(fake.interrupt || { ok: true, result: "interrupted" });
       if (u.pathname.endsWith("/rewind")) return fake.rewindErr ? Response.json({ error: fake.rewindErr }, { status: 409 }) : J({ ok: true, cleared: true, text: body?.text });
       if (u.pathname === "/api/update") return J(fake.UPD);

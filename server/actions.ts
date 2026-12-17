@@ -2,7 +2,7 @@
 import { basename } from "path";
 import { parseTip } from "./tip.ts";
 import { call as herdrCall, HerdrError, DEFAULT_SOCKET } from "./herdr.ts";
-import { parseDialog, denyOption, parseAuth, parsePanel, markCurrentTab, ASK_TABS, markOpencodeCursor, isOpencodeAlways, TRUST_YES, type Dialog } from "./prompt.ts";
+import { parseDialog, denyOption, parseAuth, parsePanel, parseBgAgents, parseSpinner, markCurrentTab, ASK_TABS, markOpencodeCursor, isOpencodeAlways, TRUST_YES, type Dialog } from "./prompt.ts";
 import { START_QUEUED, type Snapshot, type Agent, type Status } from "./model.ts";
 import { readFileSync, readdirSync } from "fs";
 import { catalogOf, engineArgs, pick, ENGINE_NAME, CLAUDE_MODELS, CLAUDE_EFFORTS, type Catalog, type Engine } from "./models.ts";
@@ -291,7 +291,7 @@ export class Actions {
   // Bricht Claude ab, bevor es geantwortet hat, legt es die Nachricht zurück ins Eingabefeld, und die nächste Nachricht
   // hinge dahinter (herdr tippt sie nur an). Den Text leert die App mit Strg+C und meldet ihn als cleared.
   // idle: der Agent arbeitete nicht, nichts gedrückt. Fehler: 404 kein Agent, 409 wartet auf eine Antwort, 504 hört nicht auf.
-  async interrupt(pane: string): Promise<{ result: "interrupted" | "idle"; cleared?: string }> {
+  async interrupt(pane: string): Promise<{ result: "interrupted" | "idle"; cleared?: string; bg?: number }> {
     const a = this.agent(pane);
     const kind = a.kind || "claude";
     return this.wrap((async () => {
@@ -305,19 +305,44 @@ export class Actions {
         const again = /esc again to interrupt/i.test(await this.screen(pane).catch(() => "")) || await this.liveStatus(pane) === "working";
         if (again) await this.callFn("pane.send_keys", { pane_id: pane, keys: ["esc"] });
       }
-      // herdr meldet das Ende meist nach einer halben Sekunde; höchstens etwa 10 s warten
+      // herdr meldet das Ende meist nach einer halben Sekunde; höchstens etwa 10 s warten. Laufen bei Claude
+      // Hintergrund-Agents, bleibt herdr bei "working": dann zählt, dass der Hauptagent keine Statuszeile mehr zeigt.
       let now: Status | null = "working";
+      let bg = 0;
       for (let i = 0; i < 25 && now === "working"; i++) {
         await this.sleep(this.waitMs ? 400 : 0);
         now = await this.liveStatus(pane);
+        if (now === "working" && kind === "claude") {
+          const s = await this.screen(pane).catch(() => "");
+          bg = parseBgAgents(s);
+          if (bg && !parseSpinner(s)) break;
+        }
       }
       if (now === null) throw new ActionError(404, "Agent nicht gefunden");
-      if (now === "working") throw new ActionError(504, "Esc ist angekommen, aber der Agent arbeitet nach 10 Sekunden noch.");
+      if (now === "working" && !bg) throw new ActionError(504, "Esc ist angekommen, aber der Agent arbeitet nach 10 Sekunden noch.");
+      if (now !== "working") bg = 0;
       if (kind !== "claude") return { result: "interrupted" as const };
       // Den zurückgelegten Text zeichnet Claude erst nach dem Statuswechsel sicher hin
       await this.sleep(this.waitMs ? 300 : 0);
       const cleared = await this.clearClaudeDraft(pane);
-      return { result: "interrupted" as const, ...(cleared ? { cleared } : {}) };
+      return { result: "interrupted" as const, ...(cleared ? { cleared } : {}), ...(bg ? { bg } : {}) };
+    })());
+  }
+  // Hintergrund-Agents von Claude beenden: Esc unterbricht nur den Hauptagent. Strg+X Strg+K, zur Bestätigung ein zweites Mal
+  // (Claude zeigt nach dem ersten "ctrl+x ctrl+k again to stop background agents"). Fertig, wenn der Bildschirm keine
+  // laufenden mehr zeigt. Rückgabe: wie viele liefen. Fehler: 404 kein Agent, 400 kein Claude, 504 laufen weiter.
+  async stopBackground(pane: string): Promise<{ stopped: number }> {
+    const a = this.agent(pane);
+    if ((a.kind || "claude") !== "claude") throw new ActionError(400, "Hintergrund-Agents stoppen geht nur bei Claude");
+    return this.wrap((async () => {
+      const before = parseBgAgents(await this.screen(pane).catch(() => ""));
+      if (!before) return { stopped: 0 };
+      await this.callFn("pane.send_keys", { pane_id: pane, keys: ["ctrl+x", "ctrl+k", "ctrl+x", "ctrl+k"] });
+      for (let i = 0; i < 20; i++) {
+        await this.sleep(this.waitMs ? 250 : 0);
+        if (!parseBgAgents(await this.screen(pane).catch(() => ""))) return { stopped: before };
+      }
+      throw new ActionError(504, "Strg+X Strg+K ist angekommen, aber die Hintergrund-Agents laufen nach 5 Sekunden noch.");
     })());
   }
   // Echten Text im Eingabefeld von Claude leeren (Strg+C), einen grauen Vorschlag nicht anfassen. Rückgabe: der geleerte Text

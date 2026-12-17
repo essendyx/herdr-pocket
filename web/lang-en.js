@@ -2757,5 +2757,16 @@ window.I18N_EN = {
   "{name}: {n} % des Wochenlimits": "{name}: {n} % of the weekly limit",
   "Diese Sitzung hat etwa {x} % des Claude-Wochenlimits verbraucht (insgesamt {y} %).": "This session has used about {x} % of the Claude weekly limit ({y} % in total).",
   "Diese Sitzung hat etwa {x} % des Codex-Wochenlimits verbraucht (insgesamt {y} %).": "This session has used about {x} % of the Codex weekly limit ({y} % in total).",
-  "PR mergen, nur mit grüner CI und ohne Konflikte": "Merge a pull request, only with green CI and no conflicts"
+  "PR mergen, nur mit grüner CI und ohne Konflikte": "Merge a pull request, only with green CI and no conflicts",
+"Dazu läuft {n} Hintergrund-Agent. Den erreicht ein einfaches Unterbrechen nicht.": "{n} background agent is running as well. A plain interrupt does not reach it.",
+"Dazu laufen {n} Hintergrund-Agents. Die erreicht ein einfaches Unterbrechen nicht.": "{n} background agents are running as well. A plain interrupt does not reach them.",
+"Alles stoppen": "Stop everything",
+"Nur Hauptagent": "Main agent only",
+"Alles stoppen (mit Hintergrund-Agents)": "Stop everything (including background agents)",
+"Gestoppt, dazu {n} Hintergrund-Agent": "Stopped, along with {n} background agent",
+"Gestoppt, dazu {n} Hintergrund-Agents": "Stopped, along with {n} background agents",
+"Unterbrochen, {n} Hintergrund-Agent läuft weiter": "Interrupted, {n} background agent is still running",
+"Unterbrochen, {n} Hintergrund-Agents laufen weiter": "Interrupted, {n} background agents are still running",
+"Hintergrund-Agents stoppen geht nur bei Claude": "Stopping background agents only works with Claude",
+"Strg+X Strg+K ist angekommen, aber die Hintergrund-Agents laufen nach 5 Sekunden noch.": "Ctrl+X Ctrl+K arrived, but the background agents are still running after 5 seconds."
 };
