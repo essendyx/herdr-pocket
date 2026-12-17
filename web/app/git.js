@@ -2,7 +2,7 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, act, ago, API, byId, CHEV, diffBody, diffMode, esc, home, IOS_APP, PL, state, store, T, toast,
+  const { $, act, ago, API, byId, CHEV, diffBody, diffMode, esc, home, PL, state, store, T, toast,
     webUrl } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const closeSheet = (...a) => H.closeSheet(...a);
@@ -142,7 +142,7 @@
       (s.upstream ? (s.ahead ? '<span class="pill working">' + esc(T("{n} zum Pushen", { n: Number(s.ahead) })) + '</span>' : "") + (s.behind ? '<span class="pill blocked">' + esc(T("{n} hinterher", { n: Number(s.behind) })) + '</span>' : "") + (!s.ahead && !s.behind ? '<span class="pill done">aktuell</span>' : "")
         : '<span class="pill">ohne Upstream</span>') +
       '<button type="button" class="iconbtn greload" data-git-reload title="Neu laden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button></div>';
-    if (pr) h += (webUrl(pr.url) ? '<a class="prrow" href="' + (IOS_APP ? "x-safari-" : "") + esc(webUrl(pr.url)) + '" target="_blank" rel="noopener noreferrer">' : '<div class="prrow">') + '<span class="prn">#' + esc(pr.number) + '</span><span class="prt">' + esc(pr.title) + '</span>' +
+    if (pr) h += (webUrl(pr.url) ? '<a class="prrow" href="' + esc(webUrl(pr.url)) + '" target="_blank" rel="noopener noreferrer">' : '<div class="prrow">') + '<span class="prn">#' + esc(pr.number) + '</span><span class="prt">' + esc(pr.title) + '</span>' +
       '<span class="pill' + (pr.state === "OPEN" ? " working" : pr.state === "MERGED" ? " done" : "") + '">' + esc(T(PR_STATE[pr.state] || pr.state) + (pr.draft ? " · " + T("Entwurf") : "")) + '</span>' +
       (ck.length ? '<span class="checks" title="CI-Checks">' + (cnt("fail") ? '<span class="cf">✗ ' + cnt("fail") + '</span>' : "") + (cnt("run") ? '<span class="cr">● ' + cnt("run") + '</span>' : "") + (cnt("ok") ? '<span class="co">✓ ' + cnt("ok") + '</span>' : "") + '</span>' : "") + (webUrl(pr.url) ? '</a>' : '</div>');
     const btns = [];

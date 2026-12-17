@@ -19,6 +19,20 @@ test("iPhone-App vom Home-Bildschirm: Agent öffnen ändert die Adresse nicht (i
   await w.happyDOM.abort(); w.close();
 });
 
+test("iPhone-App vom Home-Bildschirm: Links im Chat sind normale https-Adressen (x-safari- meldet Safari als ungültig)", async () => {
+  const w = await boot(w => {
+    Object.defineProperty(w.navigator, "userAgent", { value: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", configurable: true });
+    Object.defineProperty(w.navigator, "standalone", { value: true, configurable: true });
+  });
+  const d = w.document;
+  (d.querySelector('[data-agent="w1:p2"]') as any).click();
+  await new Promise(r => setTimeout(r, 100));
+  const hrefs = [...d.querySelectorAll(".feed .msg-text a")].map(x => x.getAttribute("href"));
+  expect(hrefs.length).toBeGreaterThan(0);
+  for (const h of hrefs) expect(h).toMatch(/^https:\/\//);
+  await w.happyDOM.abort(); w.close();
+});
+
 test("Im normalen Browser steht der offene Agent weiter in der Adresse", async () => {
   const w = await boot();
   (w.document.querySelector('[data-agent="w1:p2"]') as any).click();

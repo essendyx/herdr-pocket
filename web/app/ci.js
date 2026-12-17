@@ -5,7 +5,7 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, API, byId, CHEV, esc, IOS_APP, kindName, state, store, T, webUrl } = H;
+  const { $, API, byId, CHEV, esc, kindName, state, store, T, webUrl } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const ago = (...a) => H.ago(...a);
   const closeSheet = (...a) => H.closeSheet(...a);
@@ -19,7 +19,7 @@
   const ICON = { ok: '<span class="cic ok" aria-label="Erfolgreich">✓</span>', fail: '<span class="cic bad" aria-label="Fehlgeschlagen">✕</span>', run: '<span class="cic run" aria-label="Läuft"></span>', skip: '<span class="cic skip" aria-label="Übersprungen">−</span>' };
   const EVENT = { push: "Push", pull_request: "Pull Request", pull_request_target: "Pull Request", workflow_dispatch: "Von Hand", schedule: "Zeitplan", workflow_run: "Workflow-Lauf", release: "Release" };
   const dur = ms => { if (!ms) return ""; const s = Math.round(ms / 1000); return s < 60 ? s + " s" : Math.floor(s / 60) + " m " + String(s % 60).padStart(2, "0") + " s"; };
-  const link = (u, label) => webUrl(u) ? '<a class="btn" href="' + (IOS_APP ? "x-safari-" : "") + esc(webUrl(u)) + '" target="_blank" rel="noopener noreferrer">' + esc(T(label)) + '</a>' : "";
+  const link = (u, label) => webUrl(u) ? '<a class="btn" href="' + esc(webUrl(u)) + '" target="_blank" rel="noopener noreferrer">' + esc(T(label)) + '</a>' : "";
   // Tab nur mit GitHub-Verbindung
   function ciTab() { return !!(H.S && H.S.features ? H.S.features.gh !== false : true); }
 
