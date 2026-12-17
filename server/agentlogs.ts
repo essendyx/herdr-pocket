@@ -16,6 +16,12 @@ import { ctxPercent, opencodeWindow } from "./ctxwin.ts";
 
 const MAX_DIFF_LINES = 300;
 const MAX_FEED = 600;
+// git push eines Agents (für die CI im Chat, git.ts pushTargets)
+const PUSH_RE = /\bgit\s+(?:-C\s+\S+\s+)?push\b/;
+function notePush(info: SessionInfo, cmd: unknown, at: number, out?: unknown) {
+  if (typeof cmd !== "string" || !PUSH_RE.test(cmd)) return;
+  (info.pushes ||= []).push({ cmd: cmd.slice(0, 20_000), at, ...(typeof out === "string" ? { out: out.slice(0, 20_000) } : {}) });
+}
 
 function blank(): SessionInfo {
   return { last: 0, pending: [], feed: [], plan: [], subs: 0, ctx: 0, ctxTok: 0, ctxWin: 0, model: null, effort: null, cfgAt: 0, mode: null, changes: [], browserAt: 0, openTool: null, dropped: null, workDir: "" };
@@ -171,6 +177,7 @@ function parseCodexLines(lines: any[], cwd = ""): SessionInfo {
         const cmd = Array.isArray(it.command) ? it.command.join(" ") : it.command;
         const bad = (it.exit_code ?? it.exitCode ?? 0) !== 0 || /fail|declin/i.test(String(it.status || ""));
         feed.push({ t: "tool", k: "Bash", a: oneLine(cmd), s: bad ? "err" : "ok" });
+        notePush(info, cmd, at, it.aggregated_output ?? it.aggregatedOutput ?? it.output);
       } else if (/mcp/i.test(ty)) {
         feed.push({ t: "tool", k: (it.server ? it.server + ": " : "") + (it.tool || "MCP"), a: oneLine(JSON.stringify(it.arguments ?? "")), s: it.error || /fail/i.test(String(it.status || "")) ? "err" : "ok" });
       } else if (/websearch/i.test(ty)) {
@@ -203,6 +210,7 @@ function parseCodexLines(lines: any[], cwd = ""): SessionInfo {
       else if (p.type === "local_shell_call") a = oneLine((p.action?.command || []).join(" "));
       else { try { const x = JSON.parse(p.arguments || "{}"); a = oneLine(Array.isArray(x.command) ? x.command.join(" ") : x.command ?? x.cmd ?? x.path ?? p.arguments); } catch { a = oneLine(p.arguments); } }
       if (a === "apply_patch") continue;   // Dateiänderungen kommen als FileChange
+      if (PUSH_RE.test(a)) { calls.set("push:" + p.call_id, (info.pushes ||= []).length); notePush(info, a, at); }
       calls.set(p.call_id, feed.length);
       feed.push({ t: "tool", k: p.name === "exec" || p.name === "shell" || p.type === "local_shell_call" ? "Bash" : p.name, a, s: "run" });
       continue;
@@ -210,6 +218,7 @@ function parseCodexLines(lines: any[], cwd = ""): SessionInfo {
     if (p.type === "function_call_output" || p.type === "custom_tool_call_output" || p.type === "local_shell_call_output") {
       const i = calls.get(p.call_id); if (i === undefined) continue;
       const out = typeof p.output === "string" ? p.output : codexText(p.output);
+      const pi = calls.get("push:" + p.call_id); if (pi !== undefined && info.pushes?.[pi]) info.pushes[pi].out = out.slice(0, 20_000);
       (feed[i] as any).s = /^Script failed|"exit_code":\s*[1-9]|Exit code: [1-9]|error/i.test(out.slice(0, 400)) ? "err" : "ok";
     }
   }
@@ -345,6 +354,7 @@ export function readOpencode(sessionId: string, cwd = "", path?: string): Sessio
           const rel = fp && dir && fp.startsWith(dir + "/") ? fp.slice(dir.length + 1) : fp;
           const k = TOOL_NAME[p.tool] || p.tool;
           if (p.tool === "todowrite" && Array.isArray(inp.todos)) info.plan = planOf(inp.todos.map((t: any) => ({ text: t.content, status: t.status })));
+          if (p.tool === "bash") notePush(info, inp.command, Number(st.time?.start) || mAt, typeof st.output === "string" ? st.output : st.metadata?.output);
           const a = p.tool === "bash" ? oneLine(inp.command) : rel ? oneLine(rel) : oneLine(st.title || inp.pattern || inp.url || inp.query || inp.description || "");
           feed.push({ t: "tool", k, a, s: st.status === "error" ? "err" : st.status === "completed" ? "ok" : "run" });
           if (st.status === "completed" && typeof st.metadata?.diff === "string") {

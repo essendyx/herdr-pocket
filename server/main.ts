@@ -92,7 +92,8 @@ import { PushHub, PushDebounce, PUSH_DELAY, HiddenQuestions, shownStatus, setupV
 import { addWorktree, dropWorktree, copyIncluded, checkSaved, removeWorktree, forgetWorktree, WorktreeError } from "./worktree.ts";
 import { ownerOf, mainOf, usedDirs, markFree, sweep, prune, costsByMain, type WtEntry } from "./wtstore.ts";
 import { handoffCommand } from "./handoff.ts";
-import { GitError, SAFE, hardened, pushedBranches, gitInfo, type Exec } from "./git.ts";
+import { GitError, SAFE, hardened, feedPushes, pushedBranches, pushTargets, gitInfo, type Exec } from "./git.ts";
+import { AgentBranches } from "./agentbranches.ts";
 import { SummaryCache, type Ask as SumAsk, type SumMsg } from "./mcpsummary.ts";
 import { agentDiff } from "./mcpdiff.ts";
 import { usageResult, type CodexPart } from "./mcpusage.ts";
@@ -1417,7 +1418,14 @@ const agentWorkDir = async (a: Agent): Promise<string | undefined> => {
   const rw = realpathSync(w), rh = realpathSync(h);
   return rw.startsWith(rh.replace(/\/$/, "") + "/") ? rw : undefined;
 };
-const gitApi = gitRoutes({ agentOf, exec, activity, features: () => FEATURES, workDir: agentWorkDir, pushed: async a => pushedBranches((await session(a))?.feed ?? []) });
+// Gepushte Branches je Agent: aus dem Verlauf (Werkzeuge und "!"-Befehle), über /clear hinweg gemerkt (agentbranches.ts)
+const agentBranches = new AgentBranches();
+const gitApi = gitRoutes({ agentOf, exec, activity, features: () => FEATURES, workDir: agentWorkDir, pushed: async a => {
+  const s = await session(a);
+  const targets = pushTargets([...(s?.pushes ?? []), ...feedPushes(s?.feed ?? [])]);
+  // Je Pane und Projekt: eine später neu vergebene Pane-ID erbt keine fremden Branches
+  return agentBranches.merge(a.id + "\0" + (a.project || ""), await pushedBranches(exec, targets, homedir()));
+} });
 // Zweitmeinung (zweitmeinung.ts): ein anderer Agent prüft headless und nur lesend die Änderungen, im selben Ordner wie Git
 const zm = new SecondOpinions({ exec, stateDir: STATE_DIR, lang: L, gh: () => !!FEATURES.gh,
   run: (cmd, o) => runCmd(cmd, { cwd: o.cwd, env: { ...TOOL_ENV, ...(o.env || {}) }, timeoutMs: o.timeoutMs, signal: o.signal }),

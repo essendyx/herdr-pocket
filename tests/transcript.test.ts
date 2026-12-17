@@ -322,3 +322,23 @@ test("awaitsReply: letzte Nachricht ist deine (Claude 2.1.346 schreibt eine offe
   const side = L({ type: "user", isSidechain: true, timestamp: "2026-12-14T13:56:06Z", message: { role: "user", content: "x" } });
   expect(parseTranscript([use, res, text, side].join("\n")).awaitsReply).toBe(false);
 });
+
+test("Pushes: git push aus Bash und REPL samt Ausgabe, andere Befehle nicht", () => {
+  const ts = "2026-12-17T09:00:00.000Z";
+  const line = (o: any) => JSON.stringify({ timestamp: ts, ...o });
+  const use = (id: string, name: string, input: any) => line({ type: "assistant", message: { model: "claude-opus-5-5", content: [{ type: "tool_use", id, name, input }] } });
+  const res = (id: string, content: any) => line({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content }] } });
+  const text = [
+    use("t1", "Bash", { command: "cd /w && git push -u origin HEAD" }),
+    res("t1", " * [new branch]      HEAD -> feat/x"),
+    use("t2", "REPL", { code: "await $`git push -q -u origin feat/y`.cwd('/w2')" }),
+    res("t2", [{ type: "text", text: "ok" }]),
+    use("t3", "Bash", { command: "git status" }),
+    res("t3", "sauber"),
+  ].join("\n");
+  const s = parseTranscript(text);
+  expect(s.pushes).toEqual([
+    { cmd: "cd /w && git push -u origin HEAD", at: Date.parse(ts), out: " * [new branch]      HEAD -> feat/x" },
+    { cmd: "await $`git push -q -u origin feat/y`.cwd('/w2')", at: Date.parse(ts), out: "ok" },
+  ]);
+});

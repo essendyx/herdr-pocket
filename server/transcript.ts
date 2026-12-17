@@ -21,9 +21,13 @@ export type PlanStep = [string, "done" | "run" | "todo"];
 export type SessionInfo = { last: number; pending: string[]; feed: FeedItem[]; plan: PlanStep[]; subs: number; ctx: number; ctxTok: number; ctxWin: number; model: string | null; effort: string | null; cfgAt: number; mode: string | null; changes: FeedItem[]; browserAt: number; openTool: string | null; dropped: { id: string; at: number; reason: string } | null; workDir: string; turnDone?: boolean;
   // Letzte Nachricht ist von dir (Auftrag oder Werkzeug-Ergebnis), Claudes Antwort steht noch aus. Claude Code 2.1.346 schreibt
   // eine Antwort mit offener Frage (AskUserQuestion) erst nach deiner Antwort in den Verlauf, offen ist dann kein Werkzeug
-  awaitsReply?: boolean };
+  awaitsReply?: boolean;
+  // Pushes des Agents (git push im Bash-Werkzeug oder REPL-Code) samt Ausgabe, für die CI im Chat (git.ts, pushTargets)
+  pushes?: { cmd: string; at: number; out?: string }[] };
 
 const MAX_DIFF_LINES = 300;
+// Ein git push im Befehl (wie git.ts, PUSH_RE; hier eigen, damit transcript.ts nichts aus git.ts lädt)
+const PUSH_RE = /\bgit\s+(?:-C\s+\S+\s+)?push\b/;
 
 // Bearbeitung als Unified-Diff wie bei git: "@@ -a,b +c,d @@" je Abschnitt, Kontextzeilen mit Leerzeichen.
 // Neu angelegte Datei (Write) hat keinen Patch, dann der ganze Inhalt als hinzugefügt.
@@ -130,6 +134,8 @@ export function parseTranscript(text: string): SessionInfo {
   const feed: FeedItem[] = [];
   const toolIndex = new Map<string, number>();
   const editTool = new Map<string, string>();
+  const pushes: NonNullable<SessionInfo["pushes"]> = [];
+  const pushIdx = new Map<string, number>();
   let plan: PlanStep[] = [];
   const tasks = new Map<string, { title: string; status: string }>();
   // Kontext: Token der letzten Antwort (nach einer Kompaktierung der neue Stand), Fenstergröße siehe ctxwin.ts
@@ -243,6 +249,8 @@ export function parseTranscript(text: string): SessionInfo {
         if (!c || typeof c !== "object") continue;
         if (c.type === "text" && typeof c.text === "string" && c.text.trim()) { const sa = splitAnswers(c.text); if (sa.v.trim() || sa.opts) feed.push({ t: "text", ...sa, ...stamp(o.timestamp) }); }
         if (c?.type !== "tool_use") continue;
+        const pc = c.name === "Bash" ? c.input?.command : c.name === "REPL" ? c.input?.code : null;
+        if (typeof pc === "string" && PUSH_RE.test(pc)) { pushIdx.set(c.id, pushes.length); pushes.push({ cmd: pc.slice(0, 20_000), at: Date.parse(o.timestamp) || 0 }); }
         if (c.name === "TodoWrite" && Array.isArray(c.input?.todos)) {
           plan = c.input.todos.filter((x: any) => x && typeof x === "object").map((x: any) => [String(x.content ?? x.activeForm ?? ""), x.status === "completed" ? "done" : x.status === "in_progress" ? "run" : "todo"]);
         }
@@ -267,6 +275,8 @@ export function parseTranscript(text: string): SessionInfo {
         for (const c of content) {
           if (!c || c.type !== "tool_result") continue;
           openAgents.delete(c.tool_use_id);
+          const pi = pushIdx.get(c.tool_use_id);
+          if (pi !== undefined) pushes[pi].out = (typeof c.content === "string" ? c.content : userText(c.content) || "").slice(0, 20_000);
           const i = toolIndex.get(c.tool_use_id);
           if (i === undefined) continue;
           const item = feed[i] as any;
@@ -334,7 +344,7 @@ export function parseTranscript(text: string): SessionInfo {
   const lastTool = [...feed].reverse().find(x => x.t === "tool") as Extract<FeedItem, { t: "tool" }> | undefined;
   const openTool = lastTool && lastTool.s === "run" ? lastTool.k : null;
   const ctxWin = claudeWindow(longCtx || isLongModel(model), maxSeen);
-  return { last, pending, feed, plan, subs: openAgents.size, ctx: ctxPercent(ctxTok, ctxWin), ctxTok, ctxWin, model, effort, cfgAt, mode, changes: feed.filter(x => x.t === "diff"), browserAt, openTool, dropped, workDir, turnDone, awaitsReply };
+  return { last, pending, feed, plan, subs: openAgents.size, ctx: ctxPercent(ctxTok, ctxWin), ctxTok, ctxWin, model, effort, cfgAt, mode, changes: feed.filter(x => x.t === "diff"), browserAt, openTool, dropped, workDir, turnDone, awaitsReply, pushes };
 }
 
 // Große Verläufe nur ab dem Ende lesen (ab einer Zeilengrenze), damit der Server nicht blockiert
