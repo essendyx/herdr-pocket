@@ -112,7 +112,7 @@
     if (!ciTab()) return;
     const s = S(a.id);
     // Solange etwas läuft öfter nachsehen, damit der Chip bald nach dem Ende verschwindet
-    if (s.bFetching || Date.now() - s.bAt < (s.running ? 20_000 : 60_000)) return;
+    if (s.bFetching || Date.now() - s.bAt < (s.running ? 20_000 : 30_000)) return;
     s.bFetching = true; s.bAt = Date.now();
     try {
       const r = await API.get(base(a.id) + "?scope=branch&status=all");
@@ -120,10 +120,11 @@
       if ((before !== s.badge || wasRunning !== s.running) && state.agent === a.id) renderMain();
     } catch (_) {}
     s.bFetching = false;
-    // Ohne neues Zeichnen käme kein weiterer Abruf: bei laufender CI selbst nachfassen, solange der Agent offen ist
-    clearTimeout(s.bT);
-    if (s.running) s.bT = setTimeout(() => { if (state.agent === a.id && document.visibilityState === "visible") ciPrefetch(a); }, 20_500);
   }
+  // Ohne neues Zeichnen käme kein weiterer Abruf: der offene Agent wird regelmäßig nachgefragt, auch im Leerlauf (ein Push,
+  // ein Merge oder ein Lauf von Hand startet CI, ohne dass sich im Chat etwas tut). Wie oft, regelt ciPrefetch (20 s/30 s).
+  // Ein festes Intervall statt einer Kette aus setTimeout: kein Abruf stellt nach seinem Ende einen neuen Timer.
+  setInterval(() => { if (state.agent && document.visibilityState === "visible") ciPrefetch({ id: state.agent }); }, 5_000);
 
   // Liste
   function runRow(r) {

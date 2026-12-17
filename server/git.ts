@@ -374,25 +374,72 @@ export async function afterMerge(exec: Exec, cwd: string, runs: CiRun[], me: str
   const have = new Set(runs.map(r => r.id));
   return parseRuns(out, me, now).filter(r => !have.has(r.id));
 }
-// Branches, die der Agent in den letzten 24 Stunden selbst gepusht hat ("git push -u origin x", auch mit -C oder Flags),
-// neueste zuerst, höchstens drei. Arbeitet er in einem eigenen Worktree oder Branch neben dem Startordner, gehört deren CI
-// trotzdem zu seiner Arbeit. main/master und HEAD nicht: die laufen ohnehin über "nach dem Merge" mit.
 const BRANCH_OK = /^[A-Za-z0-9._\/-]{1,100}$/;
-export function pushedBranches(feed: { t: string; cmd?: string; at?: number }[], now = Date.now()): string[] {
-  const out: string[] = [];
-  for (let i = feed.length - 1; i >= 0 && out.length < 3; i--) {
-    const f = feed[i];
-    if (f.t !== "bash" || typeof f.cmd !== "string" || !f.at || now - f.at > 24 * 3600_000) continue;
-    const found: string[] = [];
-    for (const m of f.cmd.matchAll(/\bgit\s+(?:-C\s+\S+\s+)?push\b([^;&|\n]*)/g)) {
-      const words = m[1].trim().split(/\s+/).filter(w => w && !w.startsWith("-") && !/^[<>2]/.test(w));
-      const ref = words[1]?.split(":").pop()?.replace(/^refs\/heads\//, "").replace(/^\+/, "") || "";
-      if (ref && BRANCH_OK.test(ref) && !ref.startsWith("-") && !/^(HEAD|main|master)$/.test(ref)) found.push(ref);
+// Pushes eines Agents aus seinem Verlauf (transcript.ts, agentlogs.ts): Befehl samt Zeit, Ausgabe wenn bekannt.
+// Gilt für alle Agents: Bash-Werkzeug, REPL-Code, Codex- und opencode-Befehle, "!"-Befehle des Nutzers.
+export type Push = { cmd: string; at: number; out?: string };
+export const PUSH_RE = /\bgit\s+(?:-C\s+\S+\s+)?push\b/;
+// Ausgabe eines Pushes in eine Zielzeile: " * [new branch]  HEAD -> fix-a", "   1a2b3c4..5d6e7f8  fix-a -> fix-a"
+const PUSH_OUT = /^\s*[-+*!=t ]?\s*(?:\[new branch\]|\[up to date\]|[0-9a-f]{7,40}\.{2,3}[0-9a-f]{7,40})\s+\S+\s+->\s+(\S+)/gm;
+// Ordner, aus dem ein Push lief: "git -C pfad push", vorangehendes "cd pfad" oder im REPL ".cwd('pfad')". Nur feste Pfade.
+const unq = (s: string) => s.replace(/^(['"])(.*)\1$/, "$2");
+function pushDir(before: string, cOpt: string | undefined): string {
+  if (cOpt) return unq(cOpt);
+  const cds = [...before.matchAll(/(?:^|[;&|\n(]\s*)cd\s+('[^']+'|"[^"]+"|[^\s;&|)]+)/g)];
+  if (cds.length) return unq(cds[cds.length - 1][1]);
+  return "";
+}
+const okRef = (ref: string) => !!ref && BRANCH_OK.test(ref) && !ref.startsWith("-") && !/^(HEAD|main|master)$/.test(ref);
+// Ziele der Pushes der letzten 24 Stunden, neueste zuerst: ein Branch, oder bei "HEAD" bzw. ohne Ziel der Ordner, dessen
+// ausgecheckter Branch gemeint ist (löst pushedBranches auf). main/master nicht: die laufen über "nach dem Merge" mit.
+export type PushTarget = { at: number; branch?: string; dir?: string };
+export function pushTargets(pushes: Push[], now = Date.now()): PushTarget[] {
+  const out: PushTarget[] = [];
+  // Neueste zuerst; bei gleicher Zeit gilt die spätere Zeile im Verlauf
+  for (const p of pushes.map((p, i) => ({ p, i })).sort((a, b) => (b.p.at - a.p.at) || (b.i - a.i)).map(x => x.p)) {
+    if (!p.at || now - p.at > 24 * 3600_000 || typeof p.cmd !== "string") continue;
+    // Ausgabe nennt den Ziel-Branch sicher, auch bei "HEAD" (fehlt bei "git push -q")
+    const named = typeof p.out === "string" ? [...p.out.matchAll(PUSH_OUT)].map(m => m[1].replace(/^refs\/heads\//, "")).filter(okRef) : [];
+    if (named.length) { for (const b of named.reverse()) out.push({ at: p.at, branch: b }); continue; }
+    const found: PushTarget[] = [];
+    // REPL-Code: .cwd('pfad') gilt für den Befehl davor
+    const replCwd = /\.cwd\(\s*(['"])([^'"`$]+)\1\s*\)/.exec(p.cmd)?.[2] || "";
+    for (const m of p.cmd.matchAll(/\bgit\s+(?:-C\s+(\S+)\s+)?push\b([^;&|\n`]*)/g)) {
+      const words = m[2].trim().split(/\s+/).filter(w => w && !w.startsWith("-") && !/^[<>2]/.test(w));
+      const ref = (words[1]?.split(":").pop() || "").replace(/^refs\/heads\//, "").replace(/^\+/, "");
+      if (okRef(ref)) { found.push({ at: p.at, branch: ref }); continue; }
+      if (ref && ref !== "HEAD") continue;   // main, master oder ein ungültiger Name
+      const dir = pushDir(p.cmd.slice(0, m.index), m[1]) || replCwd;
+      if (dir.startsWith("/") || dir.startsWith("~/")) found.push({ at: p.at, dir });
     }
-    for (const b of found.reverse()) if (!out.includes(b) && out.length < 3) out.push(b);
+    out.push(...found.reverse());
   }
   return out;
 }
+// Gepushte Branches eines Agents, neueste zuerst, höchstens drei. Arbeitet er in einem eigenen Worktree oder Branch neben
+// dem Startordner, gehört deren CI trotzdem zu seiner Arbeit. Ordner-Ziele fragt git nach dem ausgecheckten Branch.
+export async function pushedBranches(exec: Exec, targets: PushTarget[], home = ""): Promise<{ branch: string; at: number }[]> {
+  const out: { branch: string; at: number }[] = [];
+  const dirs = new Map<string, string>();
+  for (const t of targets) {
+    if (out.length >= 3) break;
+    let b = t.branch || "";
+    if (!b && t.dir) {
+      const dir = t.dir.startsWith("~/") ? (home ? home.replace(/\/$/, "") + t.dir.slice(1) : "") : t.dir;
+      if (!dir) continue;
+      if (!dirs.has(dir)) {
+        const r = await exec(["git", "-C", dir, ...SAFE, "rev-parse", "--abbrev-ref", "HEAD"], { timeoutMs: 5000 }).catch(() => ({ code: 1, out: "", err: "" }));
+        dirs.set(dir, r.code === 0 ? r.out.trim() : "");
+      }
+      b = dirs.get(dir)!;
+    }
+    if (okRef(b) && !out.some(x => x.branch === b)) out.push({ branch: b, at: t.at });
+  }
+  return out;
+}
+// Wie oben, aber aus dem Feed (nur "!"-Befehle mit Zeit): für Verläufe ohne eigene Push-Liste
+export const feedPushes = (feed: { t: string; cmd?: string; at?: number; out?: string }[]): Push[] =>
+  feed.filter(f => f.t === "bash" && typeof f.cmd === "string" && PUSH_RE.test(f.cmd)).map(f => ({ cmd: f.cmd!, at: f.at || 0, ...(f.out ? { out: f.out } : {}) }));
 const runCache = new Map<string, { at: number; v: { branch: string; me: string; runs: CiRun[]; also?: string[] } }>();
 // also: weitere Branches des Agents (pushedBranches), nur bei scope "branch"
 export async function ciRuns(exec: Exec, cwd: string, scope: "all" | "branch" = "all", status = "all", now = Date.now(), also: string[] = []): Promise<{ branch: string; me: string; runs: CiRun[]; also?: string[] }> {

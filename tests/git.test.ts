@@ -343,8 +343,8 @@ test("CI: nach dem Merge kommen die Läufe des Merge-Commits auf main dazu, offe
   expect(await afterMerge(exec as any, "/m", [{ id: 1, pr: null } as any], "alex")).toEqual([]);
 });
 
-test("pushedBranches: selbst gepushte Branches der letzten 24 Stunden, neueste zuerst, ohne main und Flags", async () => {
-  const { pushedBranches } = await import("../server/git.ts");
+test("pushTargets/pushedBranches: selbst gepushte Branches der letzten 24 Stunden, neueste zuerst, ohne main und Flags", async () => {
+  const { pushTargets, pushedBranches, feedPushes } = await import("../server/git.ts");
   const now = Date.parse("2026-12-09T22:00:00Z"), h = 3600_000;
   const b = (cmd: string, ago: number) => ({ t: "bash", cmd, at: now - ago });
   const feed = [
@@ -356,8 +356,44 @@ test("pushedBranches: selbst gepushte Branches der letzten 24 Stunden, neueste z
     b("git push", 0.5 * h),
     b("git push origin 'bad;name'", 0.2 * h),
   ];
-  expect(pushedBranches(feed, now)).toEqual(["fix-a", "fix-b"]);
-  expect(pushedBranches([b("git push -u origin a", 1), b("git push -u origin b", 1), b("git push -u origin c", 1), b("git push -u origin d", 1)], now)).toEqual(["d", "c", "b"]);
+  const none = (async () => ({ code: 1, out: "", err: "" })) as any;
+  const names = async (p: any[]) => (await pushedBranches(none, pushTargets(p, now))).map(x => x.branch);
+  expect(await names(feedPushes(feed))).toEqual(["fix-a", "fix-b"]);
+  expect(await names([b("git push -u origin a", 1), b("git push -u origin b", 1), b("git push -u origin c", 1), b("git push -u origin d", 1)].map(x => ({ cmd: x.cmd, at: x.at })))).toEqual(["d", "c", "b"]);
+});
+
+test("pushTargets: Ausgabe nennt den Branch, HEAD über den Ordner, REPL-Code mit .cwd", async () => {
+  const { pushTargets, pushedBranches } = await import("../server/git.ts");
+  const now = Date.parse("2026-12-17T10:00:00Z");
+  // "HEAD -> branch" in der Ausgabe gewinnt, auch ohne Branch im Befehl
+  expect(pushTargets([{ cmd: "git push -u origin HEAD", at: now - 5, out: "To github.com:a/b.git\n * [new branch]      HEAD -> feat/x\nbranch 'feat/x' set up" }], now)).toEqual([{ at: now - 5, branch: "feat/x" }]);
+  expect(pushTargets([{ cmd: "git push", at: now - 5, out: "   3ba5134..ade2680  fix/y -> fix/y" }], now)).toEqual([{ at: now - 5, branch: "fix/y" }]);
+  // HEAD ohne Ausgabe (-q): der Ordner aus cd, -C oder .cwd
+  expect(pushTargets([{ cmd: "cd '/home/u/w t' && git push -q -u origin HEAD", at: now - 4 }], now)).toEqual([{ at: now - 4, dir: "/home/u/w t" }]);
+  expect(pushTargets([{ cmd: "git -C /home/u/w2 push -u origin HEAD", at: now - 3 }], now)).toEqual([{ at: now - 3, dir: "/home/u/w2" }]);
+  expect(pushTargets([{ cmd: "await $`git push -q -u origin HEAD`.cwd('/home/u/w3');", at: now - 2 }], now)).toEqual([{ at: now - 2, dir: "/home/u/w3" }]);
+  // REPL mit festem Branch, Variable im Befehl zählt nicht, relativer Ordner auch nicht
+  expect(pushTargets([{ cmd: "await $`git push -u origin feat/repl`.cwd(W)", at: now - 1 }], now)).toEqual([{ at: now - 1, branch: "feat/repl" }]);
+  expect(pushTargets([{ cmd: "await $`git push -u origin ${br}`", at: now - 1 }, { cmd: "cd rel && git push origin HEAD", at: now - 1 }], now)).toEqual([]);
+  // Ordner-Ziele fragt git nach dem Branch, main zählt nicht, jeder Ordner nur einmal
+  const asked: string[] = [];
+  const exec = (async (cmd: string[]) => { asked.push(cmd[2]); return { code: 0, out: cmd[2] === "/home/u/w2" ? "main\n" : "feat/aus-ordner\n", err: "" }; }) as any;
+  const r = await pushedBranches(exec, [{ at: 3, dir: "/home/u/w" }, { at: 2, dir: "/home/u/w" }, { at: 1, dir: "/home/u/w2" }, { at: 1, dir: "~/w4" }], "/home/u");
+  expect(r).toEqual([{ branch: "feat/aus-ordner", at: 3 }]);
+  expect(asked).toEqual(["/home/u/w", "/home/u/w2", "/home/u/w4"]);
+});
+
+test("AgentBranches: gepushte Branches überstehen einen leeren Verlauf (/clear), 24 Stunden lang", async () => {
+  const { AgentBranches } = await import("../server/agentbranches.ts");
+  const ab = new AgentBranches(), now = Date.parse("2026-12-17T10:00:00Z"), h = 3600_000;
+  expect(ab.merge("p1", [{ branch: "feat/a", at: now - 2 * h }], now)).toEqual(["feat/a"]);
+  // neuer Verlauf ohne Pushes: feat/a bleibt
+  expect(ab.merge("p1", [], now)).toEqual(["feat/a"]);
+  expect(ab.merge("p2", [], now)).toEqual([]);
+  expect(ab.merge("p1", [{ branch: "b", at: now - h }, { branch: "c", at: now - 3 * h }, { branch: "d", at: now - 4 * h }], now)).toEqual(["b", "feat/a", "c"]);
+  // nach 24 Stunden vergessen
+  expect(ab.merge("p1", [], now + 23 * h)).toEqual(["b"]);
+  expect(ab.merge("p1", [], now + 25 * h)).toEqual([]);
 });
 
 test("CI: Läufe gepushter Branches kommen bei scope branch dazu, ohne doppelte", async () => {
