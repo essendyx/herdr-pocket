@@ -210,7 +210,7 @@ test("Englisch: neue Oberflächen (Worktree, Vorlagen, Systemzustand, Push-Detai
     expect(d.querySelector("#naMore .na-st")!.textContent).toBe("Model and options");
     expect(d.querySelector(".pk-q")!.getAttribute("placeholder")).toBe("Search projects");
     expect(d.querySelector('label[for="wtAgent"]')!.textContent).toBe("Together with agent");
-    expect((d.getElementById("wtAgent") as any).options[0].textContent).toBe("Own worktree");
+    expect((d.getElementById("wtAgent") as any).options[0].textContent).toBe("None");
     expect(I.t("{n} Commits nicht gepusht", { n: 2 })).toBe("2 commits not pushed");
     for (const k of ["Übrige Worktrees", "Agent darin starten", "Trotzdem löschen", "Worktree gelöscht", "Prüfung fehlgeschlagen", "Der gewählte Agent läuft nicht mehr"]) expect(I.tr(k)).not.toBe(k);
     (d.querySelector("[data-close-btn]") as any).click();

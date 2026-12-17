@@ -3,7 +3,7 @@
 (function () {
   const H = window.HerdrApp;
   const { $, API, app, areaPick, byId, cfgFields, closePreview, draft, esc, feat, focusSel, kindChips, kindHint,
-    loadModels, mcHooks, pickFields, projDir, projName, renderMain, sleepers, state, T, toast } = H;
+    loadModels, mcHooks, pickFields, projDir, projName, renderMain, state, T, toast } = H;
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ archNp, banner, confirmSheet, favNp, favSync, knownProject, get newKind() { return newKind; }, set newKind(v) { newKind = v; }, openModal,
     openSheet, get projects() { return projects; }, set projects(v) { projects = v; }, get projList() { return projList; }, setProjects,
@@ -132,16 +132,14 @@
     const np = e.target; if (!np || np.id !== "np" || np.value !== "__new__" || !np.dataset.q) return;
     const nn = $("#newProjectName"); if (nn && !nn.value.trim()) nn.value = slug(np.dataset.q);
   }, true);
-  // Belegt: ein Agent ohne eigenen Worktree oder ein Schläfer genau in diesem Ordner (voller Pfad, kein Präfix: idlegame-x
-  // belegt idlegame nicht). Dann startet ein neuer Agent standardmäßig in einem eigenen Worktree.
+  // Eigener Worktree ist anfangs immer aus, auch wenn im Projektordner schon ein Agent läuft: wer einen will, schaltet ihn ein.
   // Erster Eintrag von "Mit Agent zusammen" folgt dem Schalter: eigener Worktree oder allein im Projektordner
   const wtAlone = on => T(on ? "Eigener Worktree" : "Keiner");
-  const occupied = dir => H.S.agents.some(a => (a.home || a.cwd) === dir && !a.proj) || sleepers().some(x => x.cwd === dir);
   // Startdialog nach dem gewählten Projekt einstellen: beim Öffnen und bei jedem Projektwechsel
   function wtSync() {
     const v = $("#np").value, box = $("#wtBox"), withBox = $("#wtWith"), sw = document.querySelector("[data-wt]");
     const git = v !== "__new__" && repos.includes(v), dir = projRootAbs + "/" + v;
-    const on = git && occupied(dir);
+    const on = false;
     box.hidden = !git;
     autoSync();
     sw.disabled = false; sw.setAttribute("aria-checked", String(on)); $("#wtNameBox").classList.toggle("on", on);
@@ -155,7 +153,7 @@
     b.hidden = !(np.value !== "__new__" && repos.includes(np.value)) || newKind === "shell";
     const l = $("#leadBox"); if (l) l.hidden = np.value === "__new__" || newKind === "shell";
   }
-  // Mit einem Agent zusammen: kein eigener Worktree, also Schalter aus und gesperrt; zurück auf "Eigener Worktree" wie beim Öffnen
+  // Mit einem Agent zusammen: kein eigener Worktree, also Schalter aus und gesperrt; zurück auf den ersten Eintrag wie beim Öffnen
   function wtWithSync() {
     if (!$("#wtAgent").value) { wtSync(); return; }
     const sw = document.querySelector("[data-wt]");
