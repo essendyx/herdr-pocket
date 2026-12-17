@@ -13,7 +13,7 @@
     renderAll, renderBrowser, renderList, renderMain, renderSide, renameAgent, reportStep, restartAgent, RESUMABLE, reviewOf,
     reviewSave, reviewSend, runBtnHTML, runSearch, saveFeat, saveReviews, secClick, send, sendKey, setCfg, setSearch,
     setTab, setUpd, showImage, shown, showName, sleepAgent, sleepers, sleepSetHTML, snipClick, speak, speakTexts,
-    stale, startNew, state, stopAgent, stopSpeak, store, syncAppIcon, syncClear, T, tipOpen, toast, toggleBZoom,
+    stale, startNew, state, stopSpeak, store, syncAppIcon, syncClear, T, tipOpen, toast, toggleBZoom,
     toggleKbd, unqueue, uploading, usageSheet, usd, wake, wtAlone, showUndo } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const refreshState = (...a) => H.refreshState(...a);
@@ -187,7 +187,7 @@
     }
     if (t.hasAttribute("data-stop")) {
       const id = state.agent; if (!id) return;
-      confirmSheet("Den Agent unterbrechen?", "Er hört mitten im Schritt auf.", [{ l: "Unterbrechen", kind: "danger", act: () => stopAgent(id) }, { l: "Abbrechen" }]);
+      H.stopAsk(id);
       return;
     }
     if (t.hasAttribute("data-agent-menu")) {

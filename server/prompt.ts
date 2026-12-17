@@ -362,6 +362,26 @@ export function parseSpinner(screen: string): Spinner | null {
   return null;
 }
 
+// Hintergrund-Agents von Claude Code: Liste unter der Fußzeile, solange welche laufen oder gerade liefen, z. B.
+//   ● main
+//   ◯ general-purpose  Tests prüfen                                   7m 10s · ↓ 253.2k tokens
+//   ◯ general-purpose  Schlaf eins                          stopped · 20s · ↓ 39.3k tokens
+// Gezählt werden nur laufende: im letzten Feld steht die Dauer vorn, ohne Zustandswort wie "stopped".
+const BG_MAIN = /^\s*[●◯]\s+main\s*$/;
+const BG_RUNNING = /^(\d+[hms]\s*)+·\s*[↑↓]\s*[\d.,]+k?\s+tokens?$/;
+export function parseBgAgents(screen: string): number {
+  const lines = screen.split("\n");
+  const i = lines.findLastIndex(l => BG_MAIN.test(l));
+  if (i < 0) return 0;
+  let n = 0;
+  for (const l of lines.slice(i + 1)) {
+    if (!/^\s*[●◯]\s/.test(l)) continue;
+    const parts = l.trim().split(/\s{2,}/);
+    if (parts.length >= 3 && BG_RUNNING.test(parts[parts.length - 1])) n++;
+  }
+  return n;
+}
+
 // Startbildschirm von Claude Code, solange noch keine Nachricht geschickt wurde:
 //  ▐▛███▛█   Claude Code v2.1.330
 // ▝▜██████▀  Haiku 5.5 with low effort · Claude Ultra

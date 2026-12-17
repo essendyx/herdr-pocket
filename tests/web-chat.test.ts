@@ -1393,6 +1393,36 @@ test("Verlauf als Markdown: ohne Steuerzeichen, Geheimnisse maskiert, Hinweis be
   } finally { fake.quickFeed = null; fake.quickFeedExtra = {}; }
 });
 
+test("Stopp-Knopf mit Hintergrund-Agents: Rückfrage bietet Alles stoppen, erst Hintergrund-Agents, dann Hauptagent", async () => {
+  const w = await boot(); const d = w.document;
+  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map(a => a.id === "w1:p2" ? { ...a, bg: 2 } : a) } });
+  await tick(30);
+  (d.querySelector('[data-agent="w1:p2"]') as any).click();
+  await tick(100);
+  calls.length = 0;
+  (d.querySelector(".dhead [data-stop]") as any).click();
+  await tick(20);
+  expect(d.querySelector("#sheetHost .hint")!.textContent).toBe("Dazu laufen 2 Hintergrund-Agents. Die erreicht ein einfaches Unterbrechen nicht.");
+  const btns = [...d.querySelectorAll("#sheetHost button")].map((b: any) => b.textContent);
+  expect(btns).toEqual(["Alles stoppen", "Nur Hauptagent", "Abbrechen"]);
+  ([...d.querySelectorAll("#sheetHost button")].find((b: any) => b.textContent === "Alles stoppen") as any).click();
+  await tick(60);
+  expect(calls.filter(c => c.p.startsWith("/api/agents/w1:p2/")).map(c => c.p)).toEqual(["/api/agents/w1:p2/stop-background", "/api/agents/w1:p2/interrupt"]);
+  expect(d.getElementById("toast")!.textContent).toBe("Gestoppt, dazu 2 Hintergrund-Agents");
+  // Nur Hauptagent: kein stop-background, Hinweis, dass sie weiterlaufen
+  fake.interrupt = { ok: true, result: "interrupted", bg: 1 };
+  try {
+    calls.length = 0;
+    (d.querySelector(".dhead [data-stop]") as any).click();
+    await tick(20);
+    ([...d.querySelectorAll("#sheetHost button")].find((b: any) => b.textContent === "Nur Hauptagent") as any).click();
+    await tick(60);
+    expect(calls.some(c => c.p.endsWith("/stop-background"))).toBe(false);
+    expect(d.getElementById("toast")!.textContent).toBe("Unterbrochen, 1 Hintergrund-Agent läuft weiter");
+  } finally { delete fake.interrupt; }
+  await w.happyDOM.abort(); w.close();
+});
+
 test("Stopp-Knopf: nur solange der Agent arbeitet, nach Rückfrage unterbricht der Server (gleiche Logik wie MCP force/cancel)", async () => {
   try {
     const w = await boot(); const d = w.document;

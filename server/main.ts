@@ -77,7 +77,7 @@ import { cleanOrigins, restartOrigins, noteOrigin, originOf, syncOrigins, cleanE
 import { prepareClaude } from "./claudeprep.ts";
 import { claudePaneSession, classicTuiSettings } from "./claudesessions.ts";
 import { claudeIdent, codexIdent, trackSince, staleAgents, sessionOwner, type Since, type Stale } from "./accountswitch.ts";
-import { parseAuth, parsePanel, parseSpinner, parseWelcome, codexWaitPanel, type Welcome, type Dialog } from "./prompt.ts";
+import { parseAuth, parsePanel, parseSpinner, parseBgAgents, parseWelcome, codexWaitPanel, type Welcome, type Dialog } from "./prompt.ts";
 import { UnknownScreens, agentVersion, codexVersion } from "./unknownscreen.ts";
 import { runSelftest, selftestMessage, screenSaver, type SelftestResult } from "./codexselftest.ts";
 import { listCommands, newChatCmd, type Cmd } from "./commands.ts";
@@ -944,6 +944,16 @@ async function ocFootOf(id: string): Promise<{ mode: string; effort: string } | 
   ocFootCache.set(id, { at: Date.now(), f });
   return f;
 }
+// Laufende Hintergrund-Agents von Claude (Liste unter der Fußzeile), 5 s zwischengespeichert. Für den Stopp-Knopf:
+// Esc erreicht sie nicht, die App bietet dann an, sie mitzustoppen.
+const bgCache = new Map<string, { at: number; n: number }>();
+async function bgOf(id: string): Promise<number> {
+  const c = bgCache.get(id);
+  if (c && Date.now() - c.at < 5_000) return c.n;
+  const n = parseBgAgents(await readVisible(id));
+  bgCache.set(id, { at: Date.now(), n });
+  return n;
+}
 // Modus und Effort eines laufenden Agents: Codex und opencode vom Bildschirm, sonst aus dem Verlauf
 async function liveCfg(a: Agent, i: SessionInfo | null, welcome?: { effort?: string | null } | null): Promise<{ mode: string | null; effort: string | null }> {
   const effort = cfgOf(a.sessionId, i, "effort") ?? i?.effort ?? welcome?.effort ?? null;
@@ -971,8 +981,9 @@ async function stateJson() {
     const tp = a.kind === "claude" ? claudeFile(a) || "" : "";
     const welcome = !i && a.kind === "claude" ? await welcomeOf(a.id) : null;
     const live = await liveCfg(a, i, welcome);
+    const bg = a.kind === "claude" && a.status === "working" ? await bgOf(a.id) : 0;
     const usage = tp ? await sessionUsage(tp, tp.replace(/\.jsonl$/, "") + "/subagents").catch(() => null) : null;
-    return { ...a, title: plainTitle(a.title), origin: originOf(origins, a), autonomous: isAuto(autoAgents, a.id) || undefined, welcome, usage, held: drop ? { title: drop.title } : undefined, muted: isListed(mutes, a), projectMuted: projectMuted(a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, queue: queue.list(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()), ...marksOf(leadStore, { id: a.id, home: homeOf(a) || "" }) };
+    return { ...a, title: plainTitle(a.title), origin: originOf(origins, a), autonomous: isAuto(autoAgents, a.id) || undefined, welcome, usage, held: drop ? { title: drop.title } : undefined, muted: isListed(mutes, a), projectMuted: projectMuted(a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, ...(bg ? { bg } : {}), queue: queue.list(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()), ...marksOf(leadStore, { id: a.id, home: homeOf(a) || "" }) };
   }));
   // Schläfer im Worktree wie laufende Agents dem Hauptprojekt zuordnen; blockierte Worktrees zeigt die App mit Grund
   const sleepers = sleeping.map(x => { const e = groupOf(x.cwd, x.sessionId); return { ...x, origin: originOf(origins, { id: "", sessionId: x.sessionId }), ...(e ? { proj: e.main, project: basename(e.main), ...(e.branch ? { branch: e.branch } : {}) } : {}) }; });
@@ -1671,6 +1682,14 @@ async function route(req: Request, url: URL): Promise<Response> {
     let res: Awaited<ReturnType<typeof actions.interrupt>>;
     try { res = await actions.interrupt(a.id); } finally { release(); }
     if (res.result === "interrupted") deliverQueued(a.id, "done");
+    broadcast({ type: "feed", pane: a.id }); scheduleState();
+    return json({ ok: true, ...res });
+  }
+  // Stopp mit Hintergrund-Agents (Claude): Esc erreicht nur den Hauptagent, die im Hintergrund beendet actions.stopBackground
+  if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/stop-background$/))) {
+    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
+    const res = await actions.stopBackground(a.id);
+    bgCache.delete(a.id);
     broadcast({ type: "feed", pane: a.id }); scheduleState();
     return json({ ok: true, ...res });
   }

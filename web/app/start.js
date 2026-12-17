@@ -39,7 +39,7 @@
     // Karte des Vorhabens im Chat nachführen (vorhaben.js); erscheint oder verschwindet sie, wird der Chat neu gezeichnet
     if (H.vorhabenSync && H.vorhabenSync() && (state.tab === "agents" || state.tab === "projects")) renderMain();
     const pa = prev.agents.find(x => x.id === state.agent);
-    const keyOf = x => x ? JSON.stringify([x.status, x.ctx, x.mode, x.model, x.effort, x.plan, x.subs, x.queue, x.title, x.dialog && x.dialog.hash, x.dialog && x.dialog.checked, x.dialog && x.dialog.options]) : "";
+    const keyOf = x => x ? JSON.stringify([x.status, x.ctx, x.mode, x.model, x.effort, x.plan, x.subs, x.bg, x.queue, x.title, x.dialog && x.dialog.hash, x.dialog && x.dialog.checked, x.dialog && x.dialog.options]) : "";
     if (state.tab === "agents" || state.tab === "projects") {
       if (!a || keyOf(a) !== keyOf(pa) || (state.shell && !shellById(state.shell))) renderMain();
     }

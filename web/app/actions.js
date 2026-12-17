@@ -4,7 +4,7 @@
   const H = window.HerdrApp;
   const { $, act, API, autoGrow, byId, closeSheet, confirmSheet, draft, EFF, engModelName, esc, feat, feeds, goBack,
     imgs, isClaude, KEYMAP, KIND_CHIP, KIND_NAME, loadFeed, loadModels, MODE, MODELS, normPick, openAgent, openShell,
-    optPick, pickOf, projName, renderList, renderMain, setProjects, shellById, showUndo, state, store, syncClear, T,
+    optPick, pickOf, PL, projName, renderList, renderMain, setProjects, shellById, showUndo, state, store, syncClear, T,
     toast, uploading, withPaths } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const closeSlash = (...a) => H.closeSlash(...a);
@@ -15,7 +15,7 @@
     get handoffCmd() { return handoffCmd; }, set handoffCmd(v) { handoffCmd = v; }, handoffSheet,
     get laterFired() { return laterFired; }, set laterFired(v) { laterFired = v; }, laterPick, markVoice, newChat, newChatNow, noteDialogs,
     optimizeMsg, get rec() { return rec; }, set rec(v) { rec = v; }, renameAgent, restartAgent, oldAcctHTML, oldAcctAsk, send, sendKey, setCfg, sleepAgent,
-    startNew, stopAgent, unqueue, autonomAsk, setAutonom, get voice() { return voice; }, set voice(v) { voice = v; },
+    startNew, stopAgent, stopAsk, unqueue, autonomAsk, setAutonom, get voice() { return voice; }, set voice(v) { voice = v; },
     get voiceBusy() { return voiceBusy; }, set voiceBusy(v) { voiceBusy = v; }, whenShort });
   // Aktionen
   const enc = encodeURIComponent;
@@ -194,15 +194,28 @@
       toast("Gesendet: " + label);
     } catch (e) { toast(e.message); }
   }
+  // Stopp-Knopf: erst fragen. Laufen bei Claude Hintergrund-Agents (a.bg vom Server), erreicht Esc sie nicht: dann
+  // wahlweise alles stoppen oder nur den Hauptagent
+  function stopAsk(id) {
+    const a = byId(id); if (!a) return;
+    const n = Number(a.bg) || 0;
+    if (!n) { confirmSheet("Den Agent unterbrechen?", "Er hört mitten im Schritt auf.", [{ l: "Unterbrechen", kind: "danger", act: () => stopAgent(id) }, { l: "Abbrechen" }]); return; }
+    confirmSheet("Den Agent unterbrechen?", PL(n, "Dazu läuft {n} Hintergrund-Agent. Den erreicht ein einfaches Unterbrechen nicht.", "Dazu laufen {n} Hintergrund-Agents. Die erreicht ein einfaches Unterbrechen nicht."), [
+      { l: "Alles stoppen", kind: "danger", act: () => stopAgent(id, true) }, { l: "Nur Hauptagent", act: () => stopAgent(id) }, { l: "Abbrechen" }]);
+  }
   // Stopp: unterbricht den laufenden Schritt. Der Server (POST /interrupt, actions.interrupt) prüft den Status frisch und
   // drückt nur Esc, solange der Agent arbeitet (opencode zweimal), und leert bei Claude die zurückgelegte Nachricht im
   // Eingabefeld. Dieselbe Logik nutzt send_message mit force/cancel per MCP.
-  async function stopAgent(id) {
+  // all: vorher die Hintergrund-Agents beenden (POST /stop-background, Claude: Strg+X Strg+K zweimal)
+  async function stopAgent(id, all) {
     const a = byId(id); if (!a) return;
     try {
+      const bg = all ? ((await API.post("/api/agents/" + enc(id) + "/stop-background")) || {}).stopped || 0 : 0;
       const r = await API.post("/api/agents/" + enc(id) + "/interrupt");
-      if (r && r.result === "idle") { toast("Der Agent arbeitet nicht mehr"); refreshState(); return; }
-      toast(r && r.cleared ? "Unterbrochen, Nachricht aus dem Eingabefeld entfernt" : "Unterbrochen");
+      if (r && r.result === "idle" && !bg) { toast("Der Agent arbeitet nicht mehr"); refreshState(); return; }
+      toast(bg ? PL(bg, "Gestoppt, dazu {n} Hintergrund-Agent", "Gestoppt, dazu {n} Hintergrund-Agents")
+        : r && r.bg ? PL(r.bg, "Unterbrochen, {n} Hintergrund-Agent läuft weiter", "Unterbrochen, {n} Hintergrund-Agents laufen weiter")
+        : r && r.cleared ? "Unterbrochen, Nachricht aus dem Eingabefeld entfernt" : "Unterbrochen");
       setTimeout(() => loadFeed(id), 600); setTimeout(refreshState, 1200);
     } catch (e) { toast(e.message); }
   }

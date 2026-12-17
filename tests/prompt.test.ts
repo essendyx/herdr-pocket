@@ -122,6 +122,18 @@ test("Vollbild-Anzeige ohne Fußzeile (z. B. /usage): erkannt, weil das Eingabef
   expect(parsePanel(await read("screen-tip-explained.txt"), true)).toBeNull();
 });
 
+test("Hintergrund-Agents von Claude: nur laufende zählen (Liste unter der Fußzeile)", async () => {
+  const { parseBgAgents } = await import("../server/prompt.ts");
+  const box = "\n────────────────────\n❯\n────────────────────\n\n  ⏵⏵ auto mode on (shift+tab to cycle) · ↓ to manage\n\n  ● main\n";
+  const run = (d: string, t: string) => "  ◯ general-purpose  " + d + "                                         " + t + " · ↓ 253.2k tokens";
+  expect(parseBgAgents(box + run("Polling background agent status", "7m 10s") + "\n" + run("Tests", "14s"))).toBe(2);
+  expect(parseBgAgents(box + run("Schlaf eins", "stopped · 20s") + "\n" + run("Schlaf zwei", "1h 2m 3s"))).toBe(1);
+  expect(parseBgAgents(box + run("Schlaf eins", "stopped · 20s"))).toBe(0);
+  // Ohne Liste (keine Hintergrund-Agents) oder eine Zeile im Chat, die nur so aussieht
+  expect(parseBgAgents("  ◯ general-purpose  Tests        7m · ↓ 2k tokens" + box)).toBe(0);
+  expect(parseBgAgents(box.replace("  ● main\n", ""))).toBe(0);
+});
+
 test("Statuszeile beim Arbeiten: Dauer, Tokens und Hinweis aus dem Terminal", async () => {
   const { parseSpinner } = await import("../server/prompt.ts");
   const box = "\n────────────────────\n❯\n────────────────────\n  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt";
