@@ -414,3 +414,19 @@ test("main.ts: Telegram lässt sich in den Funktionen erst ausschalten, wenn kei
   expect(src).toMatch(/b\.telegram === false && jobs\.appTelegram\(\) && jobs\.telegramJobs\(\)\.length\) return fail\(409, "Telegram ist noch in Aufträgen an, erst dort ausschalten"\)/);
   expect(src).toMatch(/const featureView = \(\) => \(\{[^\n]*telegramJobs: jobs\.telegramJobs\(\)/);
 });
+
+test("restartBlock und hold: kein Neustart während eines Laufs, kein neuer Lauf vor dem Neustart", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(r => { release = r; });
+  const s = new JobStore(join(dir, "hold"), async () => { await gate; return { code: 0, out: '{"result":"fertig"}', err: "" }; }, async () => []);
+  const j = s.upsert({ name: "Kurse", prompt: "Kurse machen", cwd: dir, cron: "45 10 * * *", model: "sonnet", effort: "medium" });
+  expect(s.restartBlock()).toBeNull();
+  const p = s.run(j.id);
+  expect(s.restartBlock()).toBe("Der Auftrag „Kurse“ läuft gerade, die App startet erst danach neu");
+  release(); await p;
+  expect(s.restartBlock()).toBeNull();
+  s.hold = () => true;
+  await expect(s.run(j.id)).rejects.toThrow("startet gleich neu");
+  s.tick(new Date(2026, 11, 17, 10, 45));
+  expect(s.running.size).toBe(0);
+});

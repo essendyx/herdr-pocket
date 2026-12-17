@@ -233,6 +233,8 @@ export class JobStore {
   check: JobCheck | undefined = undefined;
   defaultEngine: () => string = () => "claude";
   resolveModel: (j: Job) => Job = j => j;
+  // true, solange die App gleich neu startet (setzt main.ts): dann beginnt kein Lauf mehr
+  hold: () => boolean = () => false;
   private lastMinute = new Map<string, string>();
   private prevTick: Date | null = null;
   // Zustellung (Telegram, Mail, Push) darf den Auftrag nicht ewig als "läuft" festhalten
@@ -283,6 +285,13 @@ export class JobStore {
     this.save(); this.onChange();
     return j;
   }
+  // Läuft gerade ein Auftrag, darf die App nicht neu starten (Update, Versionswechsel, PR-Test, Import): der Lauf
+  // bräche ab, ohne gespeichert oder gemeldet zu werden. null = Neustart frei, sonst der Grund für die Ablehnung
+  restartBlock(): string | null {
+    const names = [...this.running.keys()].map(id => this.get(id)?.name || id);
+    if (!names.length) return null;
+    return (names.length === 1 ? "Der Auftrag „" + names[0] + "“ läuft gerade" : "Die Aufträge „" + names.join("“, „") + "“ laufen gerade") + ", die App startet erst danach neu";
+  }
   remove(id: string) {
     if (!this.get(id)) throw new JobError(404, "Auftrag nicht gefunden");
     this.jobs = this.jobs.filter(j => j.id !== id); this.save(); this.onChange();
@@ -300,6 +309,7 @@ export class JobStore {
     // Gespeichert bleibt der Schalter des Auftrags, damit Wiedereinschalten in den Funktionen genügt
     const j = saved.telegram && !this.appTelegram() ? { ...saved, telegram: false } : saved;
     if (this.running.has(id)) throw new JobError(409, "Läuft schon");
+    if (this.hold()) throw new JobError(409, "Die App startet gleich neu, danach noch einmal versuchen");
     if (!existsSync(j.cwd)) throw new JobError(400, "Ordner gibt es nicht mehr");
     const at = Date.now();
     const lastOk = this.runs(id).find(x => x.ok)?.at ?? null;
@@ -335,6 +345,9 @@ export class JobStore {
   // im Frühling vor, werden die übersprungenen Minuten wie bei cron gleich nach dem Sprung nachgeholt.
   tick(now = new Date()) {
     const prev = this.prevTick; this.prevTick = now;
+    // Startet die App gleich neu, nichts beginnen: die Minute bleibt offen und läuft nach dem Neustart nicht nach,
+    // aber ein halb gelaufener Auftrag wäre schlimmer
+    if (this.hold()) return;
     const wall = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60_000);   // UTC-Felder = Ortszeit
     const cands: { key: string; at: WallDate }[] = [{ key: localKey(now), at: now }];
     const gap = prev && now.getTime() - prev.getTime() < 2 * 3600_000 ? prev.getTimezoneOffset() - now.getTimezoneOffset() : 0;
