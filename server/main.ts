@@ -356,9 +356,12 @@ async function checkNow(): Promise<UpdateInfo> {
 // Wechsel auf den Kopf eines PRs (Endpunkt /api/prtest/switch und Update im PR-Test): frische Berechtigung, Wächter,
 // Sperre, CI grün, dann switchPr mit dem geprüften Stand. Fremde PRs (Autor ohne Schreibrecht oder Fork) nur mit
 // confirmForeign gleich der PR-Nummer; fehlt sie, antwortet die Route mit foreignPr, damit die Oberfläche nachfragt.
+// Läuft ein Auftrag, startet die App nicht neu: sonst bricht der Lauf ab und taucht nirgends auf
+function jobsBusy(): Response | null { const m = jobs.restartBlock(); return m ? fail(409, m) : null; }
 async function prSwitch(number: number, sha: string, confirmForeign?: number): Promise<Response> {
   // Sperre sofort, vor dem ersten await: zwei gleichzeitige Anfragen dürfen nicht beide durchkommen
   if (updateBusy) return fail(409, "Update läuft schon");
+  { const busy = jobsBusy(); if (busy) return busy; }
   updateBusy = true;
   try {
     const gate = await switchGate(number, sha, { allowed: () => prAllowed(true), unit: unitOf, guardOk: u => guardReady(homedir(), u), lock: () => worktreeLock(exec, APP_ROOT) });
@@ -699,6 +702,8 @@ const smtpReady = () => { const s = loadSmtp(STATE_DIR); return !!s && (!s.user 
 jobs.appMail = () => !!FEATURES.mail && smtpReady();
 // Funktionsschalter Telegram aus: Aufträge schicken nichts per Telegram, auch wenn ihr eigener Schalter an ist
 jobs.appTelegram = () => FEATURES.telegram !== false;
+// Steht ein Neustart der App bevor (Update, Versionswechsel, PR-Test, Import), startet kein neuer Lauf mehr
+jobs.hold = () => updateBusy;
 setInterval(() => jobs.tick(), 30_000);
 
 // Hintergrund-KI (Stufe 3): Anbieter für Optimierer, Zusammenfassung, Gespräch und Aufträge, siehe ai.ts
@@ -2156,6 +2161,7 @@ async function route(req: Request, url: URL): Promise<Response> {
       // Nach dem await oben erneut prüfen: ein Wechsel kann inzwischen begonnen haben
       if (updateBusy) return fail(409, "Update läuft schon");
     }
+    { const busy = jobsBusy(); if (busy) return busy; }
     updateBusy = true; broadcast({ type: "update", data: updateView() });
     if (DOCKER === "image") {
       try {
@@ -2200,6 +2206,7 @@ async function route(req: Request, url: URL): Promise<Response> {
       if (st.kind !== "production") return fail(409, "Versionen wechseln geht nur auf Production");
       if (updateBusy) return fail(409, "Update läuft schon");
     }
+    { const busy = jobsBusy(); if (busy) return busy; }
     updateBusy = true; broadcast({ type: "update", data: updateView() });
     // Vor einem Rücksprung den Zustandsordner sichern (ersetzt eine ältere Sicherung)
     const backupFirst = (older: boolean) => {
@@ -2228,6 +2235,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (updateBusy) return fail(409, "Update läuft schon");
     if (!rollbackInfo(STATE_DIR)) return fail(404, "Keine Sicherung vorhanden");
     if (rollbackInfo(STATE_DIR)!.format > STATE_FORMAT) return fail(409, "Diese Sicherung ist in einem neueren Format, erst die Version installieren, von der sie stammt");
+    { const busy = jobsBusy(); if (busy) return busy; }
     updateBusy = true; broadcast({ type: "update", data: updateView() });
     // Antwort raus, dann in einem Zug zurückspielen und beenden: kein anderer Schreiber kommt dazwischen.
     // Neustart: systemd (Restart=on-failure) bzw. Docker (restart: unless-stopped)
@@ -2271,6 +2279,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (req.method === "POST" && p === "/api/prtest/leave") {
       // Sperre sofort, vor dem ersten await; bei einem Fehler unten wieder frei
       if (updateBusy) return fail(409, "Update läuft schon");
+      { const busy = jobsBusy(); if (busy) return busy; }
       updateBusy = true;
       try {
         const b = await body();
@@ -2316,6 +2325,7 @@ async function route(req: Request, url: URL): Promise<Response> {
       const summary = { files: Object.keys(r.files), secret: r.secret, hasSecrets: r.hasSecrets, created: r.created, jobs: r.files["jobs.json"] ? ((j: unknown) => Array.isArray(j) ? j.length : 0)(JSON.parse(r.files["jobs.json"])) : 0 };
       if (p === "/api/backup/check") return json(summary);
       if (p === "/api/backup/import") {
+        { const busy = jobsBusy(); if (busy) return busy; }
         const done = applyImport(STATE_DIR, r.files);
         console.log("Import: " + done.join(", ") + ", Neustart");
         setTimeout(() => process.exit(75), 800);
