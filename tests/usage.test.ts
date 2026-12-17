@@ -89,3 +89,15 @@ test("keepHigher: im selben Fenster zählt der höchste Stand, neues Fenster gil
   expect(keepHigher(u(90, now - 1), { at: now, five: null, week: null }, now)?.five ?? null).toBeNull();
   expect(keepHigher(null, u(3, now + 5000), now)!.five!.pct).toBe(3);
 });
+
+test("keepHigher: niedrigerer Stand aus der zuletzt aktiven Sitzung gilt (Limit von Anthropic zurückgesetzt)", async () => {
+  const { keepHigher } = await import("../server/usage.ts");
+  const now = 1_000_000, at = now + 9e8;
+  const w = (pct: number, src?: number) => ({ at: now, five: null, week: { pct, resetsAt: at, src } });
+  // Aktivere Sitzung meldet nach dem Zurücksetzen 61 statt 93: gilt
+  expect(keepHigher(w(93, 100), w(61, 200), now)!.week!.pct).toBe(61);
+  // Ruhende Sitzung (älter) mit altem Stand: bleibt beim höheren
+  expect(keepHigher(w(93, 200), w(61, 100), now)!.week!.pct).toBe(93);
+  // Ohne src (Codex): wie bisher der höchste
+  expect(keepHigher(w(93), w(61), now)!.week!.pct).toBe(93);
+});

@@ -581,7 +581,8 @@ function staleNow(force = false): Stale[] {
 }
 // Claude: usage.json schreibt die Statuszeile jeder laufenden Sitzung; stammt der Stand aus einer Sitzung mit
 // vorherigem Konto (tp: ihr Verlauf), gilt der letzte passende
-// Ältere Stände anderer Sitzungen desselben Fensters drücken die Anzeige nicht nach unten (keepHigher)
+// Ältere Stände anderer Sitzungen desselben Fensters drücken die Anzeige nicht nach unten (keepHigher), wohl aber der
+// Stand der zuletzt aktiven Sitzung (src: Änderungszeit ihres Verlaufs), etwa nach einem Zurücksetzen des Limits
 let claudeUsageGood: ReturnType<typeof usageView> = null, claudeUsageAcct = "";
 function claudeUsage() {
   const raw = readJson<any>("usage.json", null);
@@ -591,7 +592,9 @@ function claudeUsage() {
   if ((me?.id || "") !== claudeUsageAcct) { claudeUsageAcct = me?.id || ""; claudeUsageGood = null; }
   const owner = tp && me ? sessionOwner(tp) : null;
   if (owner && me && owner !== me.id) return claudeUsageGood;
-  return (claudeUsageGood = keepHigher(claudeUsageGood, usageView(raw)));
+  const v = usageView(raw);
+  if (v && tp) { let src = 0; try { src = statSync(tp).mtimeMs; } catch {} if (src) for (const w of [v.five, v.week]) if (w) w.src = src; }
+  return (claudeUsageGood = keepHigher(claudeUsageGood, v));
 }
 let codexUsageGood: ReturnType<typeof usageView> = null, codexUsageAcct = "";
 function codexUsageNow() {

@@ -1,5 +1,6 @@
 // Abo-Verbrauch (5 Stunden, Woche). Kommt aus usage.json, die bin/usage-statusline.sh als Statuszeile von Claude Code schreibt.
-export type Window = { pct: number; resetsAt: number } | null;
+// src: Zeitpunkt der letzten Aktivität der Sitzung, von der der Stand stammt (Änderungszeit ihres Verlaufs), nur Claude
+export type Window = { pct: number; resetsAt: number; src?: number } | null;
 export type Usage = { at: number; five: Window; week: Window };
 
 function win(w: any, nowSec: number): Window {
@@ -20,14 +21,16 @@ export function usageView(raw: any, nowSec = Date.now() / 1000): Usage | null {
 // Innerhalb eines Fensters (gleicher Zeitpunkt des Zurücksetzens) steigt der Verbrauch nur. Claude Code merkt sich den Stand
 // aber je Sitzung aus deren letzter Anfrage, und ruhende Sitzungen schreiben diesen alten Stand beim Neuzeichnen der
 // Statuszeile erneut (5-Stunden-Anzeige springt z. B. zwischen 4 und 9 %). Deshalb gilt je Fenster der höchste gesehene
-// Wert. prev nur vom selben Konto übergeben; abgelaufene Fenster fallen weg.
+// Wert. Ausnahme: Stammt der niedrigere Stand aus einer Sitzung, die zuletzt aktiver war (src neuer), ist er der aktuelle
+// Stand des Servers, z. B. nachdem das Limit von Anthropic zurückgesetzt wurde, ohne dass sich das Fenster ändert.
+// prev nur vom selben Konto übergeben; abgelaufene Fenster fallen weg.
 const SAME_WINDOW_MS = 10 * 60_000;   // Codex meldet den Zeitpunkt mit ein paar Sekunden Abweichung
 export function keepHigher(prev: Usage | null, next: Usage | null, now = Date.now()): Usage | null {
   if (!prev) return next;
   const pick = (p: Window, n: Window): Window => {
     const pv = p && p.resetsAt > now ? p : null;
     if (!n) return pv;
-    if (pv && Math.abs(pv.resetsAt - n.resetsAt) < SAME_WINDOW_MS && pv.pct > n.pct) return pv;
+    if (pv && Math.abs(pv.resetsAt - n.resetsAt) < SAME_WINDOW_MS && pv.pct > n.pct && !((n.src || 0) > (pv.src || 0))) return pv;
     return n;
   };
   const five = pick(prev.five, next?.five ?? null), week = pick(prev.week, next?.week ?? null);
