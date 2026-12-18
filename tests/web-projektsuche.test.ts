@@ -115,3 +115,32 @@ test("Projekt zuordnen: Liste mit Suchfeld, Treffer wählen und zuordnen", async
     await w.happyDOM.abort(); w.close();
   } finally { fake.PROJ = null; st.projectsRoot = was.r; st.agents = was.a; }
 });
+
+test("Neuer Agent am Handy: Projektwahl öffnet ohne Tastatur, Wischen in der Liste bewegt die Seite nicht", async () => {
+  const st = STATE as any, was = st.projectsRoot;
+  fake.PROJ = PROJ; st.projectsRoot = "/home/alex/src";
+  try {
+    const w = await boot(); const d = w.document;
+    const mm = w.matchMedia.bind(w);
+    (w as any).matchMedia = (q: string) => q.includes("pointer: coarse") ? { matches: true, media: q, addEventListener() {}, removeEventListener() {} } : mm(q);
+    (d.querySelector("[data-new]") as any).click();
+    const btn = await until(() => d.querySelector(".pk-btn") as any);
+    btn.click();
+    const q = d.querySelector(".pk-q") as any;
+    expect(d.querySelector(".pk-search")!.hasAttribute("hidden")).toBe(false);
+    expect(d.activeElement).not.toBe(q);
+    // Suchen geht weiter, wenn man selbst ins Feld tippt
+    type(w, q, "smart");
+    expect(shown(d)).toEqual(["smarthome", "+ Neues Projekt „smart“"]);
+    // Wischen über das Suchfeld: die Geste bleibt in der Liste (kein Scrollen der Seite)
+    const touch = (name: string, y: number) => {
+      const ev = new w.Event(name, { bubbles: true, cancelable: true }) as any;
+      ev.touches = [{ clientX: 50, clientY: y }];
+      q.dispatchEvent(ev);
+      return ev.defaultPrevented;
+    };
+    touch("touchstart", 300);
+    expect(touch("touchmove", 260)).toBe(true);
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.PROJ = null; st.projectsRoot = was; }
+});
