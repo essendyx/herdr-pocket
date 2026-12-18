@@ -2,7 +2,7 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, BROWSER_VERB, browserTool, byId, CHEV, EFF, esc, feeds, GLOBE_SVG, home, IOS_APP, kindName, md, mdText,
+  const { $, BROWSER_VERB, browserTool, byId, CHEV, EFF, esc, feeds, GLOBE_SVG, home, kindName, md, mdText,
     MODE, PL, state, store, T, usesBrowser, webUrl } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const autoGrow = (...a) => H.autoGrow(...a);
@@ -216,7 +216,7 @@
   }
   // MCP-Anmeldung: Link öffnen, bestätigen, danach die Adresse aus der Adresszeile hier einfügen
   function authHTML(au) {
-    const href = webUrl(au.url) ? (IOS_APP ? "x-safari-" : "") + webUrl(au.url) : "#";
+    const href = webUrl(au.url) ? webUrl(au.url) : "#";
     return '<div class="perm authcard"><div class="q"><span data-noi18n>' + esc(T("{server} anmelden", { server: au.server })) + '</span><small>MCP-Dienst braucht eine Anmeldung im Browser</small></div>' +
       '<div class="opts"><a class="btn primary" href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">Anmeldung öffnen</a></div>' +
       (au.paste ? '<ol class="authsteps"><li>Oben auf „Anmeldung öffnen“ tippen und den Zugriff bestätigen.</li><li>Danach zeigt der Browser eine Fehlerseite (localhost). Das ist normal.</li><li>Die komplette Adresse aus der Adresszeile kopieren, unten ins Eingabefeld einfügen und senden.</li></ol>' : '<div class="hint">Nach dem Bestätigen im Browser geht es hier von selbst weiter.</div>') +

@@ -4,7 +4,7 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { API, esc, IOS_APP, state, T, PL, webUrl } = H;
+  const { API, esc, state, T, PL, webUrl } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const ago = (...a) => H.ago(...a);
   const confirmSheet = (...a) => H.confirmSheet(...a);
@@ -29,7 +29,7 @@
   const home = p => String(p || "").replace(/^\/home\/[^/]+/, "~");
   const base = p => String(p || "").split("/").pop();
   const CI = { ok: '<span class="cic ok" aria-label="Erfolgreich">✓</span>', fail: '<span class="cic bad" aria-label="Fehlgeschlagen">✕</span>', run: '<span class="cic run" aria-label="Läuft"></span>', none: "" };
-  const link = (u, inner) => webUrl(u) ? '<a href="' + (IOS_APP ? "x-safari-" : "") + esc(webUrl(u)) + '" target="_blank" rel="noopener noreferrer">' + inner + '</a>' : inner;
+  const link = (u, inner) => webUrl(u) ? '<a href="' + esc(webUrl(u)) + '" target="_blank" rel="noopener noreferrer">' + inner + '</a>' : inner;
   const orphans = () => data ? data.projects.flatMap(p => p.worktrees.filter(w => w.orphan).map(w => ({ project: p.name, dir: w.dir }))) : [];
 
   function agentsHTML(ids) {

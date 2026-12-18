@@ -190,7 +190,7 @@
     const href = el.href || el.getAttribute("href") || "";
     if (!href || /^javascript:/i.test(href)) return [];
     if (el.hasAttribute("download")) return [{ l: "Herunterladen", act: () => el.click() }, { l: "Dateiname kopieren", act: () => copy(el.getAttribute("download")) }];
-    return [{ l: "Link öffnen", act: () => el.click() }, { l: "Link kopieren", act: () => copy(href.replace(/^x-safari-/, ""), "Link kopiert") }];
+    return [{ l: "Link öffnen", act: () => el.click() }, { l: "Link kopieren", act: () => copy(href, "Link kopiert") }];
   } });
   // Bild im Chat
   ctxAdd({ sel: "[data-img]", items: el => [{ l: "Bild ansehen", act: () => el.click() }, { l: "Pfad kopieren", act: () => copy(el.dataset.img) }] });
