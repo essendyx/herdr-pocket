@@ -25,12 +25,12 @@ RUN apt-get update -qq \
 # Node (für Codex, opencode und npx), Bun, herdr, gh, uv: feste Versionen
 RUN set -eu; \
     case "${TARGETARCH:-amd64}" in amd64) NA=x64; BA=x64; HA=x86_64; GA=amd64; UA=x86_64 ;; arm64) NA=arm64; BA=aarch64; HA=aarch64; GA=arm64; UA=aarch64 ;; *) echo "Architektur $TARGETARCH fehlt"; exit 1 ;; esac; \
-    curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NA}.tar.xz" | tar -xJ -C /usr/local --strip-components=1 --exclude='*.md' --exclude=LICENSE; \
-    curl -fsSL -o /tmp/bun.zip "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-${BA}.zip"; \
+    curl -fsSL --retry 5 --retry-delay 5 --retry-connrefused "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${NA}.tar.xz" | tar -xJ -C /usr/local --strip-components=1 --exclude='*.md' --exclude=LICENSE; \
+    curl -fsSL --retry 5 --retry-delay 5 --retry-connrefused -o /tmp/bun.zip "https://github.com/oven-sh/bun/releases/download/bun-v${BUN_VERSION}/bun-linux-${BA}.zip"; \
     unzip -q -j /tmp/bun.zip -d /usr/local/bin; rm /tmp/bun.zip; chmod 755 /usr/local/bin/bun; \
-    curl -fsSL -o /usr/local/bin/herdr "https://github.com/herdrdev/herdr/releases/download/v${HERDR_VERSION}/herdr-linux-${HA}"; chmod 755 /usr/local/bin/herdr; \
-    curl -fsSL "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${GA}.tar.gz" | tar -xz -C /usr/local --strip-components=1 --wildcards '*/bin/gh'; \
-    curl -fsSL "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${UA}-unknown-linux-gnu.tar.gz" | tar -xz -C /usr/local/bin --strip-components=1; \
+    curl -fsSL --retry 5 --retry-delay 5 --retry-connrefused -o /usr/local/bin/herdr "https://github.com/herdrdev/herdr/releases/download/v${HERDR_VERSION}/herdr-linux-${HA}"; chmod 755 /usr/local/bin/herdr; \
+    curl -fsSL --retry 5 --retry-delay 5 --retry-connrefused "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_${GA}.tar.gz" | tar -xz -C /usr/local --strip-components=1 --wildcards '*/bin/gh'; \
+    curl -fsSL --retry 5 --retry-delay 5 --retry-connrefused "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-${UA}-unknown-linux-gnu.tar.gz" | tar -xz -C /usr/local/bin --strip-components=1; \
     npm install -g --no-fund --no-audit "@openai/codex@${CODEX_VERSION}" "opencode-ai@${OPENCODE_VERSION}" >/dev/null; \
     npm cache clean --force >/dev/null 2>&1; \
     herdr --version; bun --version; node --version; gh --version | head -1; uv --version; codex --version; opencode --version
