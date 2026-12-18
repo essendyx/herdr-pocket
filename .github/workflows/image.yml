@@ -41,7 +41,8 @@ jobs:
             --label org.opencontainers.image.source="https://github.com/${{ github.repository }}" \
             --label org.opencontainers.image.revision="$SHA" \
             -f docker/Dockerfile -t "$IMG:sha-$SHA-${{ matrix.arch }}" .
-          docker push "$IMG:sha-$SHA-${{ matrix.arch }}"
+          # GHCR antwortet ab und zu mit "unknown blob": hochladen bis zu dreimal versuchen
+          for i in 1 2 3; do docker push "$IMG:sha-$SHA-${{ matrix.arch }}" && exit 0; echo "Hochladen fehlgeschlagen ($i/3)"; sleep 20; done; exit 1
 
   manifest:
     name: sha
