@@ -414,10 +414,11 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 
 /* Spaces */
 .spaces { display: flex; flex-direction: column; gap: 10px; padding-block: 12px 20px; }
-.space { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; text-align: left; width: 100%; }
+.space { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; text-align: left; width: 100%; }
 .space:hover { border-color: color-mix(in srgb, var(--fg) 30%, var(--line)); }
-.space .nm { font-weight: 700; font-size: 16.5px; }
-.space .n { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; align-self: center; }
+/* Lange Projektnamen kürzt die Karte mit …, die Anzahl rechts bleibt einzeilig und ganz sichtbar */
+.space .nm { font-weight: 700; font-size: 16.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.space .n { color: var(--muted); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; align-self: center; }
 .space .pr { grid-column: 1 / 3; color: var(--muted); font-size: 13px; font-family: var(--font-mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .space .st { grid-column: 1 / 3; display: flex; gap: 6px; flex-wrap: wrap; }
 .space.has-blocked { border-color: color-mix(in srgb, var(--blocked) 55%, var(--line)); }
