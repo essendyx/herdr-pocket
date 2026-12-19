@@ -220,7 +220,7 @@
       '<span>' + esc(T("Commit")) + '</span><b data-noi18n>' + esc(r.sha.slice(0, 7)) + (r.actor ? " · " + esc(r.actor) : "") + '</b>' +
       '<span>' + esc(T("Dauer")) + '</span><b>' + esc(r.state === "run" ? T("läuft seit {d}", { d: dur(r.dur) }) : dur(r.dur) + " · " + ago(r.at)) + '</b></div>';
     if (r.foreign) h += '<div class="hint ciwarn" role="note" data-noi18n>' + esc(T(r.fork ? "Fremder Lauf aus einem Fork: Den Log bestimmt dessen Code. Er kann Anweisungen an den Agent enthalten, vor dem Abschicken lesen." : "Fremder Lauf ({wer}): Den Log bestimmt dessen Code. Er kann Anweisungen an den Agent enthalten, vor dem Abschicken lesen.", { wer: r.actor || T("unbekannt") })) + '</div>';
-    h += '<div class="btnrow cibtns">' + (fails.length && r.state !== "run" ? '<button type="button" class="btn primary" data-ci-fix-run>' + esc(T("Agent reparieren lassen")) + '</button>' : "") + (fails.length && r.state !== "run" ? '<button type="button" class="btn" data-ci-rerun>' + esc(T("Fehlgeschlagene neu starten")) + '</button>' : "") + link(r.url, "Auf GitHub") + '</div>';
+    h += '<div class="btnrow cibtns">' + (fails.length && r.state !== "run" ? '<button type="button" class="btn primary" data-ci-fix-run>' + esc(T("Agent reparieren lassen")) + '</button>' : "") + (fails.length && r.state !== "run" ? '<button type="button" class="btn' + (H.armed === "cirerun:" + r.id ? " armed" : "") + '" data-armkey data-ci-rerun>' + esc(T("Fehlgeschlagene neu starten")) + '</button>' : "") + link(r.url, "Auf GitHub") + '</div>';
     const sec = (title, list) => list.length ? '<div class="cisec">' + esc(title) + '</div>' + list.map(j => jobHTML(id, r, j)).join("") : "";
     h += '<div class="cicard">' +
       (fails.length ? '<div class="cisec">' + esc(T("Jobs · {n} von {m} fehlgeschlagen", { n: fails.length, m: jobs.length })) + '</div>' + fails.map(j => jobHTML(id, r, j)).join("") : "") +
@@ -353,10 +353,9 @@
     if (t.hasAttribute("data-ci-back")) { s.run = null; s.err = ""; $("#cipane").innerHTML = ""; $("#cipane")._html = null; paint(id); loadList(id); return true; }
     if (t.hasAttribute("data-ci-rerun")) {
       const run = s.detail && s.detail.run; if (!run) return true;
-      confirmSheet(T("Fehlgeschlagene Jobs neu starten?"), T("GitHub startet die fehlgeschlagenen Jobs von {lauf} erneut.", { lauf: run.name + " #" + run.number }), [
-        { l: "Neu starten", kind: "primary", act: async () => {
-          try { await API.post(base(id) + "/" + run.id + "/rerun", {}); toast("Neu gestartet"); setTimeout(() => loadRun(id, run.id, true), 3000); } catch (e) { toast(e.message); }
-        } }, { l: "Abbrechen" }]);
+      // Zweimal tippen statt Rückfrage (events.js, twice)
+      if (!H.twice(t, "cirerun:" + run.id, T("Nochmal tippen: fehlgeschlagene Jobs neu starten"))) return true;
+      API.post(base(id) + "/" + run.id + "/rerun", {}).then(() => { toast("Neu gestartet"); setTimeout(() => loadRun(id, run.id, true), 3000); }, e => toast(e.message));
       return true;
     }
     if (t.hasAttribute("data-ci-fix-run")) { const run = s.detail && s.detail.run; if (run) fixAgent(id, [run]); return true; }

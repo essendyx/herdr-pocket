@@ -288,7 +288,7 @@
         wake ? { l: "Aufwecken", act: () => wake.click() } : null,
         z && z.sessionId ? { l: "Sitzungs-ID kopieren", act: () => copy(z.sessionId) } : null,
         ...tempItems(z),
-        rm ? { l: "Aus der Liste entfernen", kind: "danger", act: () => rm.click() } : null,
+        rm ? { l: "Aus der Liste entfernen", kind: "danger", act: () => H.forgetSleeper(rm.dataset.forget) } : null,
       ];
     }
     if (el.classList.contains("ended")) {
@@ -297,7 +297,7 @@
         go && x && x.sessionId ? { l: "Fortsetzen", act: () => go.click() } : null,
         x && x.cwd ? { l: "Ordner kopieren", act: () => copy(x.cwd) } : null,
         x && x.sessionId ? { l: "Sitzungs-ID kopieren", act: () => copy(x.sessionId) } : null,
-        rm ? { l: "Aus der Liste entfernen", kind: "danger", act: () => rm.click() } : null,
+        rm ? { l: "Aus der Liste entfernen", kind: "danger", act: () => H.forgetEnded(rm.dataset.endedForget) } : null,
       ];
     }
     return agentItems(byId(el.dataset.card), true);
@@ -336,7 +336,7 @@
       { l: box && box.classList.contains("open") ? "Änderungen zuklappen" : "Änderungen ansehen", act: () => el.click() },
       { l: "Pfad kopieren", act: () => copy(p) },
       relToChat(p),
-      dis ? { l: "Verwerfen", kind: "danger", act: () => dis.click() } : null,
+      dis && state.agent ? { l: "Verwerfen", kind: "danger", act: () => H.discardFile(state.agent, p) } : null,
     ];
   } });
   // Idee im Backlog (am Handy nur über den Rahmen der Karte, der Text öffnet das Bearbeiten)

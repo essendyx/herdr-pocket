@@ -50,7 +50,7 @@
     if (!list.length) return "";
     return '<div class="rvbar"><div class="rvhint">' + esc(PL(list.length, "{n} Kommentar zu Zeilen", "{n} Kommentare zu Zeilen")) + '</div>' +
       (H.zmListHTML ? H.zmListHTML(a, list) : "") +
-      '<div class="btnrow"><button type="button" class="btn primary" data-rv-send>' + esc(T("Review senden ({n})", { n: list.length })) + '</button><button type="button" class="btn ghost" data-rv-clear>Alle verwerfen</button></div></div>';
+      '<div class="btnrow"><button type="button" class="btn primary" data-rv-send>' + esc(T("Review senden ({n})", { n: list.length })) + '</button><button type="button" class="btn ghost' + (H.armed === "rvclear:" + a.id ? " armed" : "") + '" data-armkey data-rv-clear>Alle verwerfen</button></div></div>';
   }
   // Nachricht an den Agent: je Kommentar Ort, die Diff-Zeile als Zitat und der Kommentar
   function reviewText(list) {
@@ -154,7 +154,7 @@
     h += s.files.map(f => {
       const d = gdiff[a.id + "\0" + f.path];
       return '<div class="gfile' + (d ? " open" : "") + '"><button type="button" data-gfile="' + esc(f.path) + '"><span class="gk ' + (KIND_CLS[f.kind] || "") + '">' + esc(T(f.kind)) + '</span><code>' + esc(f.path) + '</code>' + (f.staged ? '<small>' + esc(T("vorgemerkt")) + '</small>' : "") + CHEV + '</button>' +
-        (d ? '<div class="diff gdiff">' + gdiffHTML(d, f.path) + '</div><div class="gdact"><button type="button" class="btn ghost danger" data-gdiscard="' + esc(f.path) + '">Verwerfen</button></div>' : "") + '</div>';
+        (d ? '<div class="diff gdiff">' + gdiffHTML(d, f.path) + '</div><div class="gdact"><button type="button" class="btn ghost danger' + (H.armed === "gdiscard:" + a.id + "\0" + f.path ? " armed" : "") + '" data-armkey data-gdiscard="' + esc(f.path) + '">Verwerfen</button></div>' : "") + '</div>';
     }).join("");
     if (g.commits.length) h += '<div class="gsec">Letzte Commits</div><div class="gcommits">' + g.commits.map(c => '<div class="gcommit"><code>' + esc(c.hash.slice(0, 7)) + '</code><span data-noi18n>' + esc(c.subject) + '</span><small>' + (c.pushed ? "" : '<b title="Noch nicht gepusht">↑ </b>') + esc(ago(c.at)) + '</small></div>').join("") + '</div>';
     return h + '</div>';

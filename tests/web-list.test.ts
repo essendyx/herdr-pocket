@@ -217,15 +217,21 @@ test("Schlafende Agents stehen ausgegraut in der normalen Liste, nach letzter Na
   await w.happyDOM.abort(); w.close();
 });
 
-test("Schlafende: Entfernen fragt nach und schickt DELETE, ohne aufzuwecken", async () => {
+test("Schlafende: das X will zweimal getippt werden, dann DELETE, ohne aufzuwecken", async () => {
   const w = await boot();
   const d = w.document;
   FakeWS.last!.push({ type: "state", data: { ...STATE, sleeping: [SLEEPER] } });
   await new Promise(r => setTimeout(r, 20));
   calls.length = 0;
   (d.querySelector('[data-forget="s9"]') as any).click();
-  const b = [...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Entfernen") as any;
-  b.click();
+  await new Promise(r => setTimeout(r, 20));
+  // Erstes Tippen: scharf (bleibt beim Neuzeichnen), keine Rückfrage, nichts geht raus
+  expect(d.querySelector("#sheetHost h2")).toBeNull();
+  expect(calls.some(c => c.m === "DELETE")).toBe(false);
+  FakeWS.last!.push({ type: "state", data: { ...STATE, sleeping: [SLEEPER] } });
+  await new Promise(r => setTimeout(r, 20));
+  expect(d.querySelector('[data-forget="s9"]')!.classList.contains("armed")).toBe(true);
+  (d.querySelector('[data-forget="s9"]') as any).click();
   await new Promise(r => setTimeout(r, 50));
   expect(calls.find(c => c.p === "/api/sleeping/s9")?.m).toBe("DELETE");
   expect(calls.some(c => c.p.endsWith("/wake"))).toBe(false);

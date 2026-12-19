@@ -735,6 +735,10 @@ input, textarea, select { font-size: 16px !important; }
 .card.arow .rownew:hover { border-color: var(--accent); color: var(--accent); }
 /* Scharf nach dem ersten Tippen (wie die Tasten im Chat): rot und sichtbar, auch wenn die Maus die Zeile verlässt */
 .card.arow .rownew.armed { opacity: 1; background: #d14343; color: #fff; border-color: #d14343; }
+.card.arow .rowx.armed { opacity: 1; background: #d14343; color: #fff; }
+.card.arow .rowx.armed:hover { color: #fff; }
+/* Andere Knöpfe mit zweitem Tippen (events.js, twice): rot, solange sie scharf sind */
+.btn.armed, .btn.armed:hover { background: #d14343; color: #fff; border-color: #d14343; }
 @media (hover: hover) { .card.arow .hasnew:has(.rownew.armed) .ago { visibility: hidden; } }
 @media (hover: hover) { .card.arow:hover .hasnew .ago, .card.arow .hasnew:has(.rownew:focus-visible) .ago { visibility: hidden; } }
 /* Ohne Maus gibt es kein Überfahren: Neue Anfrage und Entfernen stehen dort im Menü (langer Druck) */
