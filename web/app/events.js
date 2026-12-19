@@ -18,7 +18,32 @@
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const refreshState = (...a) => H.refreshState(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
-  H.share({ closeSlash, loadShare });
+  H.share({ closeSlash, discardFile, forgetSleeper, loadShare, twice });
+  // Änderungen an einer Datei verwerfen; sure = schon bestätigt (zweites Tippen), sonst mit Rückfrage (Menü)
+  function discardFile(id, path, sure) {
+    const go = () => act(() => API.post("/api/agents/" + enc(id) + "/git/discard", { path }), "Änderung verworfen").then(() => { delete gdiff[id + "\0" + path]; loadGit(id, true); }).catch(() => loadGit(id, true));
+    if (sure) { go(); return; }
+    confirmSheet(T("Änderungen an {datei} verwerfen?", { datei: path }), "Das lässt sich nicht rückgängig machen.", [
+      { l: "Verwerfen", kind: "danger", act: go }, { l: "Abbrechen" }]);
+  }
+  // Schlafenden Agent aus der Liste nehmen; sure = schon bestätigt (zweites Tippen auf das X), sonst mit Rückfrage
+  function forgetSleeper(sid, sure) {
+    const x = sleepers().find(y => y.sessionId === sid); if (!x) return;
+    const go = () => act(() => API.del("/api/sleeping/" + enc(x.sessionId))).then(refreshState).catch(() => {});
+    if (sure) { go(); return; }
+    confirmSheet("Aus der Liste entfernen?", "„" + (x.title || x.project) + "“ verschwindet aus der Liste. Die Sitzung selbst bleibt erhalten, fortsetzen geht dann nur noch im Terminal mit claude --resume.", [
+      { l: "Entfernen", kind: "danger", act: go }, { l: "Abbrechen" }]);
+  }
+  // Zweimal tippen statt Rückfrage: das erste Tippen macht den Knopf scharf (rot, Hinweis), das zweite innerhalb von
+  // 2,5 s löst aus (true). k ist der Schlüssel in H.armed; Listen zeichnen damit den scharfen Zustand nach (data-armkey).
+  function twice(t, k, msg) {
+    if (H.armed === k) { H.armed = null; clearTimeout(H.armT); t.classList.remove("armed"); return true; }
+    const clear = () => document.querySelectorAll(".keys .armed, [data-armkey].armed").forEach(b => b.classList.remove("armed"));
+    clear();
+    H.armed = k; t.classList.add("armed"); toast(msg);
+    clearTimeout(H.armT); H.armT = setTimeout(() => { if (H.armed === k) { H.armed = null; clear(); } }, 2500);
+    return false;
+  }
   document.addEventListener("click", e => {
     const c = e.target.closest && e.target.closest(".msg-text code, .tipcard code");
     if (!c || c.closest("pre") || e.target.closest("a")) return;
@@ -68,8 +93,7 @@
     if (t.dataset.rvdel) { const id = state.agent; saveReviews(id, reviewOf(id).filter(c => c.id !== t.dataset.rvdel)); renderMain(); return; }
     if (t.hasAttribute("data-rv-clear")) {
       const id = state.agent, n = reviewOf(id).length;
-      confirmSheet(PL(n, "{n} Kommentar verwerfen?", "{n} Kommentare verwerfen?"), "", [
-        { l: "Verwerfen", kind: "danger", act: () => { saveReviews(id, []); renderMain(); } }, { l: "Abbrechen" }]);
+      if (twice(t, "rvclear:" + id, PL(n, "Nochmal tippen: {n} Kommentar verwerfen", "Nochmal tippen: {n} Kommentare verwerfen"))) { saveReviews(id, []); renderMain(); }
       return;
     }
     if (t.hasAttribute("data-git-reload")) { loadGit(state.agent, true); return; }
@@ -82,9 +106,7 @@
     if (snipClick(t)) return;
     if (t.dataset.gdiscard != null) {
       const id = state.agent, path = t.dataset.gdiscard; if (!id) return;
-      confirmSheet(T("Änderungen an {datei} verwerfen?", { datei: path }), "Das lässt sich nicht rückgängig machen.", [
-        { l: "Verwerfen", kind: "danger", act: () => act(() => API.post("/api/agents/" + enc(id) + "/git/discard", { path }), "Änderung verworfen").then(() => { delete gdiff[id + "\0" + path]; loadGit(id, true); }).catch(() => loadGit(id, true)) },
-        { l: "Abbrechen" }]);
+      if (twice(t, "gdiscard:" + id + "\0" + path, T("Nochmal tippen: Änderungen an {datei} verwerfen", { datei: path }))) discardFile(id, path, true);
       return;
     }
     if (t.hasAttribute("data-git-selfcommit")) { gitCommitSheet(state.agent); return; }
@@ -138,28 +160,24 @@
     }
     if (t.id === "undoBtn") { $("#undo").hidden = true; if (H.undoFn) H.undoFn(); H.undoFn = null; return; }
     if (t.dataset.newchat) {
-      // Verlauf leeren aus der Zeile: wie die Tasten im Chat erst beim zweiten Tippen (H.armed, list.js zeichnet es nach)
+      // Verlauf leeren aus der Zeile: wie die Tasten im Chat erst beim zweiten Tippen (list.js zeichnet es nach)
       e.stopPropagation();
-      const k = "newchat:" + t.dataset.newchat;
-      if (H.armed !== k) {
-        document.querySelectorAll(".keys .armed, [data-newchat].armed").forEach(b => b.classList.remove("armed"));
-        H.armed = k; t.classList.add("armed"); toast(T("Nochmal tippen: Verlauf leeren"));
-        clearTimeout(H.armT); H.armT = setTimeout(() => { if (H.armed === k) H.armed = null; document.querySelectorAll("[data-newchat].armed").forEach(b => b.classList.remove("armed")); }, 2500);
-        return;
-      }
-      H.armed = null; clearTimeout(H.armT); t.classList.remove("armed");
-      H.newChatNow(byId(t.dataset.newchat)); return;
+      if (twice(t, "newchat:" + t.dataset.newchat, T("Nochmal tippen: Verlauf leeren"))) H.newChatNow(byId(t.dataset.newchat));
+      return;
     }
     if (t.dataset.wake) { wake(t.dataset.wake, t.closest(".card") || t); return; }
     // Beendete Agents (list.js): fortsetzen, aus der Liste nehmen, Abschnitt auf- und zuklappen
     if (t.dataset.endedOpen) { H.openEnded(t.dataset.endedOpen); return; }
-    if (t.dataset.endedForget) { e.stopPropagation(); H.forgetEnded(t.dataset.endedForget); return; }
+    // Das X in der Zeile will zweimal getippt werden, das Menü (ctxmenu.js) fragt weiter nach
+    if (t.dataset.endedForget) {
+      e.stopPropagation();
+      if (twice(t, "forget:" + t.dataset.endedForget, T("Nochmal tippen: aus der Liste entfernen"))) H.forgetEnded(t.dataset.endedForget, true);
+      return;
+    }
     if (t.hasAttribute("data-ended-toggle")) { H.toggleEnded(); return; }
     if (t.dataset.forget) {
       e.stopPropagation();
-      const x = sleepers().find(y => y.sessionId === t.dataset.forget); if (!x) return;
-      confirmSheet("Aus der Liste entfernen?", "„" + (x.title || x.project) + "“ verschwindet aus der Liste. Die Sitzung selbst bleibt erhalten, fortsetzen geht dann nur noch im Terminal mit claude --resume.", [
-        { l: "Entfernen", kind: "danger", act: () => act(() => API.del("/api/sleeping/" + enc(x.sessionId))).then(refreshState).catch(() => {}) }, { l: "Abbrechen" }]);
+      if (twice(t, "forget:" + t.dataset.forget, T("Nochmal tippen: aus der Liste entfernen"))) forgetSleeper(t.dataset.forget, true);
       return;
     }
     if (t.dataset.sleepHours != null) {
@@ -290,7 +308,7 @@
     if (t.dataset.qdel != null) { unqueue(state.agent, t.dataset.qdel); return; }
     if (t.dataset.key && CAPPED.test(t.dataset.key) && H.armed !== t.dataset.key) {
       // Gefährliche Tasten brauchen ein zweites Tippen
-      document.querySelectorAll(".keys .armed, [data-newchat].armed").forEach(b => b.classList.remove("armed"));
+      document.querySelectorAll(".keys .armed, [data-armkey].armed").forEach(b => b.classList.remove("armed"));
       H.armed = t.dataset.key; t.classList.add("armed"); toast("Nochmal tippen: " + t.dataset.key);
       clearTimeout(H.armT); H.armT = setTimeout(() => { H.armed = null; t.classList.remove("armed"); }, 2500);
       return;

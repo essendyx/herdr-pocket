@@ -7,7 +7,6 @@
   const { API, esc, state, T, PL, webUrl } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const ago = (...a) => H.ago(...a);
-  const confirmSheet = (...a) => H.confirmSheet(...a);
   const renderMain = (...a) => H.renderMain(...a);
   const toast = (...a) => H.toast(...a);
   H.share({ loadOverview, overviewHTML });
@@ -59,7 +58,7 @@
     if (w.app) tags.push('<span class="ovtag">von der App</span>');
     const why = !w.orphan && w.why && !w.agents.length && w.why !== "Geänderte Dateien" && w.why !== "Nicht gepusht" ? '<div class="ovline muted">' + esc(w.why) + '</div>' : "";
     return '<div class="ovwt' + (w.orphan ? " orphan" : "") + '"><div class="ovwthead"><span class="ovbr" data-noi18n>' + esc(w.branch || T("(losgelöst)")) + '</span><span class="ovdir" data-noi18n>' + esc(home(w.dir)) + '</span></div>' +
-      '<div class="ovtags">' + tags.join("") + (w.orphan ? '<button type="button" class="btn small" data-ov-clean="' + esc(p.name) + '" data-ov-dir="' + esc(w.dir) + '"' + (cleaning ? " disabled" : "") + '>Aufräumen</button>' : "") + '</div>' +
+      '<div class="ovtags">' + tags.join("") + (w.orphan ? '<button type="button" class="btn small' + (H.armed === "ovclean:" + w.dir ? " armed" : "") + '" data-armkey data-ov-clean="' + esc(p.name) + '" data-ov-dir="' + esc(w.dir) + '"' + (cleaning ? " disabled" : "") + '>Aufräumen</button>' : "") + '</div>' +
       why + agentsHTML(w.agents) + '</div>';
   }
   function projHTML(p) {
@@ -82,7 +81,7 @@
     if (!data) return '<div class="empty" data-noi18n>' + esc(err) + '</div>';
     const n = orphans().length;
     const head = '<div class="ovtop"><span class="muted" data-noi18n>' + esc(home(data.root)) + '</span><span class="ovgap"></span>' +
-      (n ? '<button type="button" class="btn small" data-ov-clean-all' + (cleaning ? " disabled" : "") + '>' + esc(T("Alle verwaisten aufräumen ({n})", { n })) + '</button>' : "") +
+      (n ? '<button type="button" class="btn small' + (H.armed === "ovclean:*" ? " armed" : "") + '" data-armkey data-ov-clean-all' + (cleaning ? " disabled" : "") + '>' + esc(T("Alle verwaisten aufräumen ({n})", { n })) + '</button>' : "") +
       '<button type="button" class="btn small" data-ov-reload' + (loading ? " disabled" : "") + '>Neu laden</button></div>';
     if (!data.projects.length) return head + '<div class="empty">Keine Git-Projekte im Projektordner.</div>';
     return head + data.projects.map(projHTML).join("");
@@ -110,9 +109,9 @@
     if (t.hasAttribute("data-ov-reload")) { loadOverview(true); return; }
     const items = t.hasAttribute("data-ov-clean-all") ? orphans() : [{ project: t.dataset.ovClean, dir: t.dataset.ovDir }];
     if (!items.length) return;
-    const names = items.map(x => base(x.dir)).join(", ");
-    confirmSheet(items.length > 1 ? T("{n} verwaiste Worktrees aufräumen?", { n: items.length }) : "Worktree aufräumen?",
-      T("Entfernt: {liste}. Vorher prüft die App noch einmal, dass nichts geändert oder ungepusht ist; sonst bleibt der Worktree. Den Branch löscht sie nur, wenn er schon im Hauptzweig steckt.", { liste: names }), [
-        { l: "Aufräumen", kind: "primary", act: () => clean(items) }, { l: "Abbrechen" }]);
+    // Zweimal tippen statt Rückfrage (events.js, twice). Vor dem Entfernen prüft der Server noch einmal, dass nichts
+    // geändert oder ungepusht ist; den Branch löscht er nur, wenn er schon im Hauptzweig steckt.
+    const all = t.hasAttribute("data-ov-clean-all");
+    if (H.twice(t, all ? "ovclean:*" : "ovclean:" + t.dataset.ovDir, all ? T("Nochmal tippen: {n} verwaiste Worktrees aufräumen", { n: items.length }) : T("Nochmal tippen: {name} aufräumen", { name: base(items[0].dir) }))) clean(items);
   }, true);
 })();

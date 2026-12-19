@@ -43,12 +43,13 @@ test("Projekt-Übersicht: Grunddaten, Agents antippbar, PRs mit CI und Fehler je
     await until(() => d.querySelector("#np"));
     expect((d.querySelector("#np") as any).value).toBe("smarthome");
     (d.querySelector("#sheetHost [data-close-btn]") as any).click();
-    // Alle verwaisten: Liste in der Bestätigung, Ergebnis mit Grund
+    // Alle verwaisten: zweimal tippen (das erste macht nur scharf), Ergebnis mit Grund
     calls.length = 0;
     (d.querySelector("[data-ov-clean-all]") as any).click();
-    expect(d.querySelector("#sheetHost h2")!.textContent).toBe("2 verwaiste Worktrees aufräumen?");
-    expect(d.querySelector("#sheetHost .hint")!.textContent).toContain("idlegame-fertig, idlegame-nein");
-    (d.querySelector("#sheetHost [data-act='0']") as any).click();
+    expect(d.querySelector("#sheetHost h2")).toBeNull();
+    expect(d.getElementById("toast")!.textContent).toContain("Nochmal tippen: 2 verwaiste Worktrees aufräumen");
+    expect(calls.some(c => c.p === "/api/overview/cleanup")).toBe(false);
+    (d.querySelector("[data-ov-clean-all]") as any).click();
     await until(() => calls.some(c => c.p === "/api/overview/cleanup"));
     const c = calls.find(c => c.p === "/api/overview/cleanup")!;
     expect(c.body.items).toEqual([{ project: "idlegame", dir: "/home/alex/src/idlegame-fertig" }, { project: "idlegame", dir: "/home/alex/src/idlegame-nein" }]);

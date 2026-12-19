@@ -71,7 +71,7 @@ test("Beendete Agents: Abschnitt zugeklappt mit Anzahl, aufgeklappt geladen; Tip
   } finally { delete fake.HISTORY; }
 });
 
-test("Beendete Agents: Entfernen fragt nach und schickt DELETE; Projektansicht zeigt nur die des Projekts", async () => {
+test("Beendete Agents: Entfernen nach zweitem Tippen schickt DELETE; Projektansicht zeigt nur die des Projekts", async () => {
   fake.HISTORY = { rev: 1, items: ENDED };
   try {
     const w = await boot();
@@ -80,9 +80,12 @@ test("Beendete Agents: Entfernen fragt nach und schickt DELETE; Projektansicht z
     FakeWS.last!.push({ type: "state", data: { ...STATE, ended: { n: 2, rev: 1 } } });
     await wait();
     calls.length = 0;
+    // Das X will zweimal getippt werden: das erste macht nur scharf, keine Rückfrage
     (d.querySelector('[data-ended-forget="s:s7"]') as any).click();
-    const b = [...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Entfernen") as any;
-    b.click();
+    expect(d.querySelector("#sheetHost h2")).toBeNull();
+    expect(d.querySelector('[data-ended-forget="s:s7"]')!.classList.contains("armed")).toBe(true);
+    expect(calls.some(c => c.m === "DELETE")).toBe(false);
+    (d.querySelector('[data-ended-forget="s:s7"]') as any).click();
     await wait();
     expect(calls.find(c => c.p === "/api/history/s:s7")?.m).toBe("DELETE");
     expect(d.querySelector('[data-ended-open="s:s7"]')).toBeNull();

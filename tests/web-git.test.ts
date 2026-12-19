@@ -262,25 +262,25 @@ test("Git: Datei verwerfen nur nach Rückfrage, danach lädt Git neu, Fehler als
   (d.querySelector('[data-gfile="src/a.ts"]') as any).click();
   await tick(60);
   calls.length = 0;
+  // Erstes Tippen macht nur scharf (rot, Hinweis), keine Rückfrage, nichts geht raus
   (d.querySelector('[data-gdiscard="src/a.ts"]') as any).click();
-  expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Änderungen an src/a.ts verwerfen?");
-  expect(d.querySelector("#sheetHost .hint")!.textContent).toBe("Das lässt sich nicht rückgängig machen.");
+  expect(d.querySelector("#sheetHost h2")).toBeNull();
+  expect(d.querySelector('[data-gdiscard="src/a.ts"]')!.classList.contains("armed")).toBe(true);
+  expect(d.querySelector("#toast")!.textContent).toContain("Nochmal tippen");
   expect(calls.some(c => c.p.endsWith("/git/discard"))).toBe(false);
-  ([...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Verwerfen") as any).click();
+  (d.querySelector('[data-gdiscard="src/a.ts"]') as any).click();
   await tick(80);
   expect(calls.find(c => c.p === "/api/agents/w1:p2/git/discard")).toEqual({ m: "POST", p: "/api/agents/w1:p2/git/discard", body: { path: "src/a.ts" } });
   expect(calls.some(c => c.m === "GET" && c.p === "/api/agents/w1:p2/git")).toBe(true);
   expect(d.querySelector("#toast")!.textContent).toBe("Änderung verworfen");
-  // Abbrechen schickt nichts, Fehler erscheint als Toast
+  // Scharf ist nur der getippte Knopf: ein anderer verwirft nicht gleich, Fehler erscheint als Toast
   (d.querySelector('[data-gfile="neu.md"]') as any).click();
   await tick(60);
   calls.length = 0;
   (d.querySelector('[data-gdiscard="neu.md"]') as any).click();
-  ([...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Abbrechen") as any).click();
   await tick(30);
   expect(calls.some(c => c.p.endsWith("/git/discard"))).toBe(false);
   (d.querySelector('[data-gdiscard="neu.md"]') as any).click();
-  ([...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Verwerfen") as any).click();
   await tick(80);
   expect(d.querySelector("#toast")!.textContent).toBe("Konflikte bitte den Agent lösen lassen");
   await w.happyDOM.abort(); w.close();
@@ -370,8 +370,12 @@ test("Tab CI: alle Läufe mit Status, Filter, Lauf mit Jobs und Fehlerzeilen, an
     await tick(60);
     expect(d.querySelector("#cipane")).toBe(pane);
     calls.length = 0;
+    // Zweimal tippen: das erste macht nur scharf
     (d.querySelector("[data-ci-rerun]") as any).click();
-    ([...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Neu starten") as any).click();
+    await tick(30);
+    expect(d.querySelector("#sheetHost h2")).toBeNull();
+    expect(calls.some(c => c.p.endsWith("/rerun"))).toBe(false);
+    (d.querySelector("[data-ci-rerun]") as any).click();
     await tick(60);
     expect(calls.some(c => c.m === "POST" && c.p === "/api/agents/w1:p2/git/ci/7/rerun")).toBe(true);
     (d.querySelector('[data-ci-agent="70"]') as any).click();
