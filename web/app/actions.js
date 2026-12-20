@@ -15,7 +15,7 @@
     get handoffCmd() { return handoffCmd; }, set handoffCmd(v) { handoffCmd = v; }, handoffSheet,
     get laterFired() { return laterFired; }, set laterFired(v) { laterFired = v; }, laterPick, markVoice, newChat, newChatNow, noteDialogs,
     optimizeMsg, get rec() { return rec; }, set rec(v) { rec = v; }, renameAgent, restartAgent, oldAcctHTML, oldAcctAsk, send, sendKey, setCfg, sleepAgent,
-    startNew, stopAgent, stopAsk, unqueue, autonomAsk, setAutonom, get voice() { return voice; }, set voice(v) { voice = v; },
+    startNew, stopAgent, unqueue, autonomAsk, setAutonom, get voice() { return voice; }, set voice(v) { voice = v; },
     get voiceBusy() { return voiceBusy; }, set voiceBusy(v) { voiceBusy = v; }, whenShort });
   // Aktionen
   const enc = encodeURIComponent;
@@ -193,15 +193,6 @@
       else await API.post("/api/panes/" + enc(id) + "/keys", { keys: [KEYMAP[label] || label] });
       toast("Gesendet: " + label);
     } catch (e) { toast(e.message); }
-  }
-  // Stopp-Knopf: erst fragen. Laufen bei Claude Hintergrund-Agents (a.bg vom Server), erreicht Esc sie nicht: dann
-  // wahlweise alles stoppen oder nur den Hauptagent
-  function stopAsk(id) {
-    const a = byId(id); if (!a) return;
-    const n = Number(a.bg) || 0;
-    if (!n) { confirmSheet("Den Agent unterbrechen?", "Er hört mitten im Schritt auf.", [{ l: "Unterbrechen", kind: "danger", act: () => stopAgent(id) }, { l: "Abbrechen" }]); return; }
-    confirmSheet("Den Agent unterbrechen?", PL(n, "Dazu läuft {n} Hintergrund-Agent. Den erreicht ein einfaches Unterbrechen nicht.", "Dazu laufen {n} Hintergrund-Agents. Die erreicht ein einfaches Unterbrechen nicht."), [
-      { l: "Alles stoppen", kind: "danger", act: () => stopAgent(id, true) }, { l: "Nur Hauptagent", act: () => stopAgent(id) }, { l: "Abbrechen" }]);
   }
   // Stopp: unterbricht den laufenden Schritt. Der Server (POST /interrupt, actions.interrupt) prüft den Status frisch und
   // drückt nur Esc, solange der Agent arbeitet (opencode zweimal), und leert bei Claude die zurückgelegte Nachricht im
