@@ -1088,6 +1088,44 @@ test("Antwortknöpfe auch, wenn nur noch Hintergrund-Agents laufen (Runde beende
   } finally { ag.status = was; fake.quickFeed = null; fake.quickFeedExtra = {}; }
 });
 
+test("Antwortknöpfe bleiben an ihrer Antwort, zeigen die Wahl und senden später mit Verweis", async () => {
+  const ag = STATE.agents[1] as any, was = ag.status;
+  ag.status = "idle";
+  const t1 = { t: "text", v: "Erledigt.\n\n**Soll ich A machen?**", opts: [{ label: "Ja", text: "Ja, mach A." }, { label: "Nein", text: "Nein, lass A." }] };
+  const t2 = { t: "text", v: "A ist fertig. Noch B?", opts: [{ label: "Ja", text: "Ja, mach B." }, { label: "Nein", text: "Nein, lass B." }] };
+  const open = async (feed: any[]) => {
+    fake.quickFeed = feed;
+    const w = await boot();
+    (w.document.querySelector('[data-agent="w1:p2"]') as any).click();
+    await new Promise(r => setTimeout(r, 100));
+    return w;
+  };
+  try {
+    let w = await open([t1, { t: "user", v: "Ja, mach A." }, t2]);
+    let q = [...w.document.querySelectorAll(".feed .quick")] as any[];
+    expect(q.length).toBe(2);
+    expect(q[0].dataset.qref).toBe("Soll ich A machen?");
+    expect([...q[0].querySelectorAll("button")].map((b: any) => b.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
+    expect(q[1].dataset.qref).toBeUndefined();
+    expect(q[1].querySelector("button")!.classList.contains("primary")).toBe(true);
+    calls.length = 0;
+    (q[0].querySelectorAll("button")[1] as any).click();
+    await new Promise(r => setTimeout(r, 50));
+    expect(calls.find(c => c.p.endsWith("/prompt"))!.body).toEqual({ text: "> Soll ich A machen?\n\nNein, lass A." });
+    await w.happyDOM.abort(); w.close();
+    // Die nachträgliche Antwort steht mit Verweis im Chat und markiert den Knopf an der alten Antwort
+    w = await open([t1, { t: "user", v: "Ja, mach A." }, t2, { t: "user", v: "> Soll ich A machen?\n\nNein, lass A." }]);
+    q = [...w.document.querySelectorAll(".feed .quick")] as any[];
+    expect([...q[0].querySelectorAll("button")].map((b: any) => b.getAttribute("aria-pressed"))).toEqual(["true", "true"]);
+    expect([...q[1].querySelectorAll("button")].map((b: any) => b.getAttribute("aria-pressed"))).toEqual(["false", "false"]);
+    expect(q[1].dataset.qref).toBe("A ist fertig. Noch B?");
+    const u = [...w.document.querySelectorAll(".feed .msg-user")].pop() as any;
+    expect(u.querySelector(".uref")!.textContent).toBe("Soll ich A machen?");
+    expect(u.textContent).toContain("Nein, lass A.");
+    await w.happyDOM.abort(); w.close();
+  } finally { ag.status = was; fake.quickFeed = null; }
+});
+
 test("Zitieren: ganze Antwort oder markierter Teil landet als Zitat im Eingabefeld", async () => {
   const long = "Erster Absatz.\n" + "x".repeat(700);
   fake.quickFeed = [{ t: "text", v: "Soll ich A oder B machen?\nZweite Zeile." }, { t: "user", v: "weiter" }, { t: "text", v: long }];

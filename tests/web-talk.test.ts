@@ -36,6 +36,48 @@ test("Sprachnachricht: Mikrofon nimmt auf, zweites Tippen schickt an /api/transc
   await w.happyDOM.abort(); w.close();
 });
 
+test("Sprachnachricht: Pegel im Eingabefeld, nach 3 s Stille Warnung, mit Ton wieder normal", async () => {
+  const w = await boot();
+  const d = w.document;
+  (w as any).navigator.mediaDevices = { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) };
+  class FakeMR {
+    static isTypeSupported(t: string) { return t === "audio/mp4"; }
+    mimeType = "audio/mp4"; ondataavailable: any; onstop: any;
+    start() {}
+    stop() { this.ondataavailable?.({ data: new (w as any).Blob(["abc"], { type: "audio/mp4" }) }); setTimeout(() => this.onstop?.(), 0); }
+  }
+  (w as any).MediaRecorder = FakeMR;
+  let level = 0, closed = false;
+  (w as any).AudioContext = class {
+    state = "running";
+    createAnalyser() { return { fftSize: 0, getFloatTimeDomainData(b: Float32Array) { b.fill(level); } }; }
+    createMediaStreamSource() { return { connect() {} }; }
+    close() { closed = true; }
+  };
+  FakeWS.last!.push({ type: "state", data: { ...STATE, voice: true } });
+  await new Promise(r => setTimeout(r, 20));
+  (d.querySelector('[data-agent="w1:p2"]') as any).click();
+  await new Promise(r => setTimeout(r, 100));
+  (d.querySelector("[data-mic]") as any).click();
+  await new Promise(r => setTimeout(r, 300));
+  const wrap = () => d.getElementById("msg")!.parentNode as any;
+  expect(wrap().querySelectorAll(".vu i").length).toBe(18);
+  expect(wrap().classList.contains("vumute")).toBe(false);
+  await new Promise(r => setTimeout(r, 3000));
+  expect(wrap().classList.contains("vumute")).toBe(true);
+  expect((d.getElementById("msg") as any).placeholder).toContain("kein Ton vom Mikrofon");
+  expect(d.body.textContent).toContain("Ist es stummgeschaltet?");
+  level = 0.1;
+  await new Promise(r => setTimeout(r, 200));
+  expect(wrap().classList.contains("vumute")).toBe(false);
+  expect(parseInt((wrap().querySelector(".vu i:last-child") as any).style.height)).toBeGreaterThan(12);
+  (d.querySelector("[data-mic]") as any).click();
+  await new Promise(r => setTimeout(r, 150));
+  expect(wrap().querySelector(".vu")).toBeNull();
+  expect(closed).toBe(true);
+  await w.happyDOM.abort(); w.close();
+});
+
 test("Sprachnachricht: Senden während der Aufnahme beendet sie, wartet auf den Text und schickt alles zusammen", async () => {
   const w = await boot();
   const d = w.document;

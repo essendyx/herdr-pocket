@@ -429,7 +429,43 @@
     const b = document.querySelector("[data-mic]"); if (b) { b.classList.toggle("rec", !!voice); b.classList.toggle("busy", voiceBusy); }
     const ta = $("#msg"); if (!ta) return;
     if (!ta.dataset.ph) ta.dataset.ph = ta.placeholder;
-    ta.placeholder = voice ? "Aufnahme " + fmtSecs(Math.floor((Date.now() - voice.start) / 1000)) + ", nochmal tippen zum Beenden" : voiceBusy ? "Wird in Text umgewandelt …" : voiceFailed && voiceFailed.key === state.agent ? "Umwandeln ging nicht, Mikrofon tippen sendet die Aufnahme nochmal" : ta.dataset.ph;
+    drawVu();
+    ta.placeholder = voice ? "Aufnahme " + fmtSecs(Math.floor((Date.now() - voice.start) / 1000)) + (voice.silent ? ", kein Ton vom Mikrofon" : ", nochmal tippen zum Beenden") : voiceBusy ? "Wird in Text umgewandelt …" : voiceFailed && voiceFailed.key === state.agent ? "Umwandeln ging nicht, Mikrofon tippen sendet die Aufnahme nochmal" : ta.dataset.ph;
+  }
+  // Pegel während der Aufnahme: laufende Balken im Eingabefeld. Kommt nach 3 s kein Ton an (Mikrofon stumm, falsches
+  // Gerät), warnt die App einmal und färbt Balken und Hinweis rot, bis doch etwas zu hören ist.
+  const VU_N = 18;
+  function drawVu() {
+    const w = $("#msg") && $("#msg").parentNode; if (!w) return;
+    let vu = w.querySelector(".vu");
+    w.classList.toggle("vurec", !!(voice && voice.levels));
+    w.classList.toggle("vumute", !!(voice && voice.silent));
+    if (!voice || !voice.levels) { if (vu) vu.remove(); return; }
+    if (!vu) { vu = document.createElement("div"); vu.className = "vu"; vu.setAttribute("aria-hidden", "true"); vu.innerHTML = "<i></i>".repeat(VU_N); w.appendChild(vu); }
+    [...vu.children].forEach((b, i) => { b.style.height = Math.round(3 + 19 * (voice.levels[i] || 0)) + "px"; });
+  }
+  function meter(stream, v) {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    let ctx, an;
+    try { ctx = new AC(); an = ctx.createAnalyser(); an.fftSize = 1024; ctx.createMediaStreamSource(stream).connect(an); }
+    catch (_) { try { ctx && ctx.close(); } catch (_) {} return; }
+    if (ctx.state === "suspended" && ctx.resume) ctx.resume().catch(() => {});
+    const buf = new Float32Array(an.fftSize);
+    v.levels = new Array(VU_N).fill(0);
+    v.vuStop = () => { clearInterval(v.vuT); try { ctx.close(); } catch (_) {} };
+    v.vuT = setInterval(() => {
+      an.getFloatTimeDomainData(buf);
+      let s = 0; for (let i = 0; i < buf.length; i++) s += buf[i] * buf[i];
+      const rms = Math.sqrt(s / buf.length), db = 20 * Math.log10(rms || 1e-9);
+      v.levels.shift(); v.levels.push(Math.max(0, Math.min(1, (db + 55) / 45)));
+      if (rms > 0.01) { v.heard = Date.now(); if (v.silent) { v.silent = false; markVoice(); } }
+      // Nur bei laufendem Audio warnen: ein noch angehaltener Kontext liefert Stille, obwohl das Mikrofon geht
+      else if (!v.silent && ctx.state === "running" && Date.now() - (v.heard || v.start) > 3000) {
+        v.silent = true; markVoice();
+        if (!v.warned) { v.warned = true; toast("Kein Ton vom Mikrofon. Ist es stummgeschaltet?"); }
+      }
+      if (voice === v) drawVu();
+    }, 80);
   }
   async function voiceToggle() {
     if (voice) { voice.stop(); return; }
@@ -449,14 +485,15 @@
     const v = voice = { start: Date.now(), key, done: new Promise(r => { done = r; }), stop: () => { try { mr.stop(); } catch (_) {} } };
     mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
     mr.onstop = () => {
-      clearInterval(v.tick); stream.getTracks().forEach(t => t.stop());
+      clearInterval(v.tick); if (v.vuStop) v.vuStop(); stream.getTracks().forEach(t => t.stop());
       if (voice === v) voice = null;
       const blob = new Blob(chunks, { type: mr.mimeType || type || "audio/webm" });
       if (Date.now() - v.start < 700 || !blob.size) { markVoice(); toast("Zu kurz, nichts aufgenommen"); done(true); return; }
       done(sendVoice(blob, key));
     };
     v.tick = setInterval(markVoice, 500);
-    try { mr.start(1000); } catch (e) { clearInterval(v.tick); voice = null; stream.getTracks().forEach(t => t.stop()); toast("Aufnehmen ging nicht"); done(true); }
+    meter(stream, v);
+    try { mr.start(1000); } catch (e) { clearInterval(v.tick); if (v.vuStop) v.vuStop(); voice = null; stream.getTracks().forEach(t => t.stop()); toast("Aufnehmen ging nicht"); done(true); }
     markVoice();
   }
   function sendVoice(blob, key) {
