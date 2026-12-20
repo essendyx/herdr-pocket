@@ -87,7 +87,7 @@
     const chip = (k, l) => '<button type="button" data-blkind="' + esc(k) + '" aria-pressed="' + (ed.kind === k) + '">' + esc(l) + '</button>';
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter bledit" role="dialog" aria-label="Idee"><div class="grab"></div><h2>' + (x ? "Idee bearbeiten" : "Neue Idee") + '</h2>' +
       '<div class="field"><label for="blText">Aufgabe</label><textarea id="blText" rows="6" placeholder="Was soll ein Agent später tun? Markdown geht.">' + esc(text) + '</textarea>' +
-        (H.S.voice ? '<div class="blvoice"><button type="button" class="btn" data-bl-mic>Diktieren</button></div>' : "") + '</div>' +
+        H.dictBtn("blText") + '</div>' +
       '<div class="field"><label for="blProj">Projekt</label><select id="blProj"><option value="">Ohne Projekt</option>' + opts.map(p => '<option' + (p === proj ? " selected" : "") + ' data-noi18n>' + esc(p) + '</option>').join("") + '</select></div>' +
       (kinds.length > 1 || (ed.kind && !kinds.includes(ed.kind)) ? '<div class="field" role="group" aria-labelledby="blKindL"><label id="blKindL">Agent</label><div class="chips">' + chip("", T("Beliebig")) + kinds.map(k => chip(k, kindName(k))).join("") + '</div></div>' : "") +
       '<div class="btnrow"><button type="button" class="btn primary" data-bl-save style="flex:1">Speichern</button>' + '<button type="button" class="btn" data-bl-save="start">Speichern und starten</button><button type="button" class="btn" data-close-btn>Abbrechen</button></div></div></div>';
@@ -186,35 +186,6 @@
   document.addEventListener("pointercancel", endDrag);
   document.addEventListener("toggle", e => { if (e.target && e.target.hasAttribute && e.target.hasAttribute("data-bl-doneopen")) doneOpen = e.target.open; }, true);
 
-  // ---------- Diktieren über die eingerichtete Transkription ----------
-  let rec = null;
-  async function mic(btn) {
-    if (rec) { rec.stop(); return; }
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { toast("Aufnehmen geht in diesem Browser nicht"); return; }
-    let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
-    catch (_) { toast("Mikrofon nicht erlaubt (Einstellungen > Safari > Mikrofon)"); return; }
-    const type = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
-    const mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined), chunks = [], t0 = Date.now();
-    const label = s => { const b = document.querySelector("[data-bl-mic]"); if (b) { b.textContent = T(s); b.classList.toggle("rec", s === "Stopp"); } };
-    rec = mr;
-    mr.ondataavailable = ev => { if (ev.data && ev.data.size) chunks.push(ev.data); };
-    mr.onstop = () => {
-      rec = null; stream.getTracks().forEach(t => t.stop());
-      const blob = new Blob(chunks, { type: mr.mimeType || type || "audio/webm" });
-      if (Date.now() - t0 < 700 || !blob.size) { label("Diktieren"); toast("Zu kurz, nichts aufgenommen"); return; }
-      label("Wird in Text umgewandelt …");
-      const ext = (/(webm|mp4|ogg|wav|mpeg|aac)/.exec(blob.type || "") || [, "mp4"])[1];
-      const form = new FormData(); form.append("audio", blob, "aufnahme." + ext);
-      API.upload("/api/transcribe", form).then(r => {
-        const text = String((r && r.text) || "").trim(), ta = $("#blText");
-        if (!text) { toast("Nichts verstanden"); return; }
-        if (ta) { ta.value = (ta.value ? ta.value.replace(/\s*$/, " ") : "") + text; ta.focus(); if (ed && !ed.id) H.store.set("blDraft", ta.value); }
-      }, err => toast(err.message)).finally(() => label("Diktieren"));
-    };
-    try { mr.start(1000); label("Stopp"); } catch (_) { rec = null; stream.getTracks().forEach(t => t.stop()); toast("Aufnehmen ging nicht"); }
-  }
-
   // Neue Idee anlegen, optional vorbelegt (Teilen-Menü) und mit Wechsel in den Backlog (Kurzbefehl am App-Symbol)
   function openNew(pre) {
     if (pre && pre.tab && state.tab !== "backlog") H.setTab("backlog");
@@ -223,7 +194,7 @@
 
   document.addEventListener("input", e => { if (e.target && e.target.id === "blText" && ed && !ed.id) H.store.set("blDraft", e.target.value); });
   document.addEventListener("click", e => {
-    const t = e.target.closest && e.target.closest("[data-bl-new], [data-bl-back], [data-bl-edit], [data-bl-start], [data-bl-up], [data-bl-down], [data-bl-del], [data-bl-done], [data-bl-goto], [data-bl-save], [data-bl-mic], [data-blkind]");
+    const t = e.target.closest && e.target.closest("[data-bl-new], [data-bl-back], [data-bl-edit], [data-bl-start], [data-bl-up], [data-bl-down], [data-bl-del], [data-bl-done], [data-bl-goto], [data-bl-save], [data-blkind]");
     if (!t || (e.target.closest("a") && !t.matches("button"))) return;
     const d = t.dataset;
     if (t.hasAttribute("data-bl-new")) { openNew(); return; }
@@ -236,7 +207,6 @@
     if (d.blDone) { setDone(d.blDone, t.getAttribute("aria-checked") !== "true"); return; }
     if (d.blGoto) { gotoAgent(d.blGoto); return; }
     if (t.hasAttribute("data-bl-save")) { save(d.blSave === "start"); return; }
-    if (t.hasAttribute("data-bl-mic")) { mic(t); return; }
     if (t.hasAttribute("data-blkind") && ed) {
       ed.kind = d.blkind;
       t.parentElement.querySelectorAll("[data-blkind]").forEach(c => c.setAttribute("aria-pressed", String(c === t)));

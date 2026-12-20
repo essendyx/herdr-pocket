@@ -1,6 +1,6 @@
 // Web-Oberfläche: Aufgaben-Backlog. Server-Attrappe und Hilfen in helpers/web.ts, die Backlog-API spielt dieser Test selbst.
 import { test, expect, beforeEach, afterAll } from "bun:test";
-import { boot, calls, fake, FakeWS, tick, until, useWebServer } from "./helpers/web.ts";
+import { boot, calls, fake, FakeWS, STATE, tick, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -182,5 +182,46 @@ test("Teilen-Menü und Kurzbefehl #idea landen im Backlog", async () => {
   d = w.document;
   await until(() => d.getElementById("blText"));
   expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Neue Idee");
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Backlog: Diktieren zeigt Pegel neben dem Knopf und warnt nach 3 s Stille", async () => {
+  const w = await boot();
+  const d = w.document;
+  FakeWS.last!.push({ type: "state", data: { ...STATE, voice: true } });
+  await tick(20);
+  (w as any).navigator.mediaDevices = { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) };
+  (w as any).MediaRecorder = class {
+    static isTypeSupported(t: string) { return t === "audio/mp4"; }
+    mimeType = "audio/mp4"; ondataavailable: any; onstop: any;
+    start() {}
+    stop() { setTimeout(() => this.onstop?.(), 0); }
+  };
+  let level = 0, closed = false;
+  (w as any).AudioContext = class {
+    state = "running";
+    createAnalyser() { return { fftSize: 0, getFloatTimeDomainData(b: Float32Array) { b.fill(level); } }; }
+    createMediaStreamSource() { return { connect() {} }; }
+    close() { closed = true; }
+  };
+  await openBacklog(d);
+  (d.querySelector("[data-bl-new]") as any).click();
+  const mic = await until(() => d.querySelector('[data-dictate="blText"]') as any);
+  mic.click();
+  const box = () => d.querySelector(".dictrow") as any;
+  await until(() => box().querySelector(".vu"));
+  expect(box().querySelectorAll(".vu i").length).toBe(18);
+  expect(box().querySelector(".vuhint")).toBeNull();
+  await tick(3100);
+  expect(box().classList.contains("vumute")).toBe(true);
+  expect(box().querySelector(".vuhint")!.textContent).toBe("Kein Ton vom Mikrofon");
+  level = 0.1;
+  await tick(200);
+  expect(box().querySelector(".vuhint")).toBeNull();
+  expect(mic.textContent).toBe("Stopp");
+  (d.querySelector('[data-dictate="blText"]') as any).click();
+  await tick(100);
+  expect(box().querySelector(".vu")).toBeNull();
+  expect(closed).toBe(true);
   await w.happyDOM.abort(); w.close();
 });

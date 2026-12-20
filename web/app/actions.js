@@ -15,7 +15,7 @@
     get handoffCmd() { return handoffCmd; }, set handoffCmd(v) { handoffCmd = v; }, handoffSheet,
     get laterFired() { return laterFired; }, set laterFired(v) { laterFired = v; }, laterPick, markVoice, newChat, newChatNow, noteDialogs,
     optimizeMsg, get rec() { return rec; }, set rec(v) { rec = v; }, renameAgent, restartAgent, oldAcctHTML, oldAcctAsk, send, sendKey, setCfg, sleepAgent,
-    startNew, stopAgent, unqueue, autonomAsk, setAutonom, get voice() { return voice; }, set voice(v) { voice = v; },
+    startNew, stopAgent, unqueue, autonomAsk, setAutonom, canDictate, dictBtn, vuBars, vuMeter: meter, get voice() { return voice; }, set voice(v) { voice = v; },
     get voiceBusy() { return voiceBusy; }, set voiceBusy(v) { voiceBusy = v; }, whenShort });
   // Aktionen
   const enc = encodeURIComponent;
@@ -429,7 +429,48 @@
     const b = document.querySelector("[data-mic]"); if (b) { b.classList.toggle("rec", !!voice); b.classList.toggle("busy", voiceBusy); }
     const ta = $("#msg"); if (!ta) return;
     if (!ta.dataset.ph) ta.dataset.ph = ta.placeholder;
-    ta.placeholder = voice ? "Aufnahme " + fmtSecs(Math.floor((Date.now() - voice.start) / 1000)) + ", nochmal tippen zum Beenden" : voiceBusy ? "Wird in Text umgewandelt …" : voiceFailed && voiceFailed.key === state.agent ? "Umwandeln ging nicht, Mikrofon tippen sendet die Aufnahme nochmal" : ta.dataset.ph;
+    drawVu();
+    ta.placeholder = voice ? "Aufnahme " + fmtSecs(Math.floor((Date.now() - voice.start) / 1000)) + (voice.silent ? ", kein Ton vom Mikrofon" : ", nochmal tippen zum Beenden") : voiceBusy ? "Wird in Text umgewandelt …" : voiceFailed && voiceFailed.key === state.agent ? "Umwandeln ging nicht, Mikrofon tippen sendet die Aufnahme nochmal" : ta.dataset.ph;
+  }
+  // Pegel während der Aufnahme: laufende Balken im Eingabefeld. Kommt nach 3 s kein Ton an (Mikrofon stumm, falsches
+  // Gerät), warnt die App einmal und färbt Balken und Hinweis rot, bis doch etwas zu hören ist.
+  const VU_N = 18;
+  // Balken in host einsetzen bzw. nachführen (Eingabefeld im Chat, Diktieren im Backlog)
+  function vuBars(host, levels) {
+    let vu = host.querySelector(".vu");
+    if (!levels) { if (vu) vu.remove(); return; }
+    if (!vu) { vu = document.createElement("div"); vu.className = "vu"; vu.setAttribute("aria-hidden", "true"); vu.innerHTML = "<i></i>".repeat(VU_N); host.appendChild(vu); }
+    [...vu.children].forEach((b, i) => { b.style.height = Math.round(3 + 19 * (levels[i] || 0)) + "px"; });
+  }
+  function drawVu() {
+    const w = $("#msg") && $("#msg").parentNode; if (!w) return;
+    w.classList.toggle("vurec", !!(voice && voice.levels));
+    w.classList.toggle("vumute", !!(voice && voice.silent));
+    vuBars(w, voice && voice.levels);
+  }
+  // Misst den Pegel von stream in v.levels, setzt v.silent und ruft draw bei jedem Messwert und bei Wechsel der Stille
+  function meter(stream, v, draw) {
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    let ctx, an;
+    try { ctx = new AC(); an = ctx.createAnalyser(); an.fftSize = 1024; ctx.createMediaStreamSource(stream).connect(an); }
+    catch (_) { try { ctx && ctx.close(); } catch (_) {} return; }
+    if (ctx.state === "suspended" && ctx.resume) ctx.resume().catch(() => {});
+    const buf = new Float32Array(an.fftSize);
+    v.levels = new Array(VU_N).fill(0);
+    v.vuStop = () => { clearInterval(v.vuT); v.levels = null; v.silent = false; try { ctx.close(); } catch (_) {} };
+    v.vuT = setInterval(() => {
+      an.getFloatTimeDomainData(buf);
+      let s = 0; for (let i = 0; i < buf.length; i++) s += buf[i] * buf[i];
+      const rms = Math.sqrt(s / buf.length), db = 20 * Math.log10(rms || 1e-9);
+      v.levels.shift(); v.levels.push(Math.max(0, Math.min(1, (db + 55) / 45)));
+      if (rms > 0.01) { v.heard = Date.now(); v.silent = false; }
+      // Nur bei laufendem Audio warnen: ein noch angehaltener Kontext liefert Stille, obwohl das Mikrofon geht
+      else if (!v.silent && ctx.state === "running" && Date.now() - (v.heard || v.start) > 3000) {
+        v.silent = true;
+        if (!v.warned) { v.warned = true; toast("Kein Ton vom Mikrofon. Ist es stummgeschaltet?"); }
+      }
+      draw();
+    }, 80);
   }
   async function voiceToggle() {
     if (voice) { voice.stop(); return; }
@@ -449,14 +490,15 @@
     const v = voice = { start: Date.now(), key, done: new Promise(r => { done = r; }), stop: () => { try { mr.stop(); } catch (_) {} } };
     mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
     mr.onstop = () => {
-      clearInterval(v.tick); stream.getTracks().forEach(t => t.stop());
+      clearInterval(v.tick); if (v.vuStop) v.vuStop(); stream.getTracks().forEach(t => t.stop());
       if (voice === v) voice = null;
       const blob = new Blob(chunks, { type: mr.mimeType || type || "audio/webm" });
       if (Date.now() - v.start < 700 || !blob.size) { markVoice(); toast("Zu kurz, nichts aufgenommen"); done(true); return; }
       done(sendVoice(blob, key));
     };
     v.tick = setInterval(markVoice, 500);
-    try { mr.start(1000); } catch (e) { clearInterval(v.tick); voice = null; stream.getTracks().forEach(t => t.stop()); toast("Aufnehmen ging nicht"); done(true); }
+    meter(stream, v, () => { if (voice !== v) return; drawVu(); markVoice(); });
+    try { mr.start(1000); } catch (e) { clearInterval(v.tick); if (v.vuStop) v.vuStop(); voice = null; stream.getTracks().forEach(t => t.stop()); toast("Aufnehmen ging nicht"); done(true); }
     markVoice();
   }
   function sendVoice(blob, key) {
@@ -474,6 +516,93 @@
       return true;
     }, err => { voiceFailed = { blob, key }; toast(err.message); return false; }).finally(() => { voiceBusy = false; voiceJob = null; markVoice(); });
   }
+
+  // ---------- Diktieren in Textfelder außerhalb des Chats (neuer Agent, Aufträge, Backlog, Kommentare, Pläne, Meldungen) ----------
+  // Knopf data-dictate="<id des Felds>" unter dem Feld (dictBtn). Mit Transkription auf dem Server Aufnahme mit Pegel und
+  // Stille-Warnung, sonst die Spracherkennung des Browsers. Der Text kommt hinter das schon Getippte.
+  const SR_ERR = { "not-allowed": "Mikrofon nicht erlaubt (Einstellungen > Safari > Mikrofon)", "service-not-allowed": "Diktieren ist in dieser Ansicht gesperrt, nimm das Mikrofon der Tastatur", "no-speech": "Nichts gehört", "audio-capture": "Kein Mikrofon gefunden", "network": "Diktieren braucht Internet" };
+  const srClass = () => window.SpeechRecognition || window.webkitSpeechRecognition;
+  const iosStandalone = () => /iPhone|iPad|iPod/.test(navigator.userAgent) && !!(navigator.standalone || (window.matchMedia && matchMedia("(display-mode: standalone)").matches));
+  function canDictate() { return !!(H.S && H.S.voice) || (!!srClass() && !iosStandalone()); }
+  let dict = null;
+  function dictBtn(id) { return canDictate() ? '<div class="dictrow"><button type="button" class="btn dictbtn" data-dictate="' + esc(id) + '">' + esc(T("Diktieren")) + '</button></div>' : ""; }
+  function dictDraw() {
+    // Feld geschlossen (Fenster zu): Aufnahme beenden statt ins Leere weiterzuhören
+    if (dict && !dict.busy && !document.getElementById(dict.id)) dict.stop();
+    document.querySelectorAll("[data-dictate]").forEach(b => {
+      const on = !!dict && dict.id === b.dataset.dictate, busy = on && !!dict.busy, row = b.parentNode, v = on ? dict.v : {};
+      b.textContent = T(busy ? "Wird in Text umgewandelt …" : on ? "Stopp" : "Diktieren");
+      b.classList.toggle("rec", on && !busy); b.disabled = busy;
+      row.classList.toggle("vumute", !!(on && !busy && v.silent));
+      vuBars(row, on && !busy && v.levels);
+      let hint = row.querySelector(".vuhint");
+      if (on && !busy && v.silent) { if (!hint) { hint = document.createElement("span"); hint.className = "vuhint"; row.appendChild(hint); } hint.textContent = T("Kein Ton vom Mikrofon"); }
+      else if (hint) hint.remove();
+    });
+  }
+  function dictInsert(id, text, base) {
+    const ta = document.getElementById(id);
+    if (!ta) { toast("Das Feld ist schon zu, nichts eingefügt"); return; }
+    ta.value = base !== undefined ? base + text : (ta.value ? ta.value.replace(/\s*$/, " ") : "") + text;
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  function dictToggle(id) {
+    if (dict) {
+      if (dict.busy) { toast("Die letzte Aufnahme wird noch umgewandelt"); return; }
+      dict.stop(); return;
+    }
+    if (H.S.voice) dictRecord(id); else dictBrowser(id);
+  }
+  async function dictRecord(id) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { toast("Aufnehmen geht in diesem Browser nicht"); return; }
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+    catch (e) { toast(e && e.name === "NotAllowedError" ? "Mikrofon nicht erlaubt (Einstellungen > Safari > Mikrofon)" : "Kein Mikrofon (" + ((e && e.message) || e) + ")"); return; }
+    const type = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
+    let mr;
+    try { mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined); }
+    catch (_) { stream.getTracks().forEach(t => t.stop()); toast("Aufnehmen ging nicht"); return; }
+    const chunks = [], v = { start: Date.now() };
+    const me = dict = { id, v, stop: () => { try { mr.stop(); } catch (_) {} } };
+    mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    mr.onstop = () => {
+      if (v.vuStop) v.vuStop(); stream.getTracks().forEach(t => t.stop());
+      const blob = new Blob(chunks, { type: mr.mimeType || type || "audio/webm" });
+      if (Date.now() - v.start < 700 || !blob.size) { if (dict === me) dict = null; dictDraw(); toast("Zu kurz, nichts aufgenommen"); return; }
+      me.busy = true; dictDraw();
+      const ext = (/(webm|mp4|ogg|wav|mpeg|aac)/.exec(blob.type || "") || [, "mp4"])[1];
+      const form = new FormData(); form.append("audio", blob, "aufnahme." + ext);
+      API.upload("/api/transcribe", form).then(r => {
+        const text = String((r && r.text) || "").trim();
+        if (!text) toast("Nichts verstanden"); else dictInsert(id, text);
+      }, err => toast(err.message)).finally(() => { if (dict === me) dict = null; dictDraw(); });
+    };
+    try { mr.start(1000); } catch (_) { dict = null; stream.getTracks().forEach(t => t.stop()); toast("Aufnehmen ging nicht"); return; }
+    meter(stream, v, dictDraw);
+    dictDraw();
+  }
+  function dictBrowser(id) {
+    const SR = srClass(), ta = document.getElementById(id);
+    if (!SR || !ta) return;
+    const base = ta.value ? ta.value.replace(/\s*$/, " ") : "";
+    let fin = "";
+    const r = new SR();
+    r.lang = I18N.locale(); r.continuous = true; r.interimResults = true;
+    const me = dict = { id, v: {}, stop: () => { try { r.stop(); } catch (_) {} if (dict === me) dict = null; dictDraw(); } };
+    r.onresult = ev => {
+      let interim = "";
+      for (let i = ev.resultIndex; i < ev.results.length; i++) { const x = ev.results[i]; if (x.isFinal) fin += x[0].transcript; else interim += x[0].transcript; }
+      dictInsert(id, (fin + interim).replace(/^\s+/, ""), base);
+    };
+    r.onerror = ev => { if (ev.error !== "aborted") toast(SR_ERR[ev.error] || "Diktieren ging nicht (" + ev.error + ")"); };
+    r.onend = () => { if (dict === me) dict = null; dictDraw(); };
+    try { r.start(); dictDraw(); toast("Sprich jetzt, nochmal tippen zum Beenden"); }
+    catch (_) { dict = null; dictDraw(); toast("Diktieren ging nicht"); }
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest && e.target.closest("[data-dictate]");
+    if (b && !b.disabled) { e.preventDefault(); dictToggle(b.dataset.dictate); }
+  });
 
   // Diktieren über die Spracherkennung des Browsers (iPhone: Apple-Diktat). Tippen startet, nochmal tippen stoppt.
   // Nur noch ohne Groq-Schlüssel auf dem Server; mit Schlüssel nimmt der Knopf eine Sprachnachricht auf.
@@ -508,7 +637,7 @@
     };
     rec.onerror = ev => {
       if (ev.error === "aborted") return;
-      const msg = { "not-allowed": "Mikrofon nicht erlaubt (Einstellungen > Safari > Mikrofon)", "service-not-allowed": "Diktieren ist in dieser Ansicht gesperrt, nimm das Mikrofon der Tastatur", "no-speech": "Nichts gehört", "audio-capture": "Kein Mikrofon gefunden", "network": "Diktieren braucht Internet" }[ev.error];
+      const msg = SR_ERR[ev.error];
       toast(msg || "Diktieren ging nicht (" + ev.error + ")");
     };
     const self = rec;

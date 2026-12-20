@@ -368,9 +368,18 @@
       act(() => API.post("/api/agents/" + enc(id) + "/tip", tip && tip.own ? { key, own: true, id: tip.id } : { key })).then(() => { setTimeout(() => loadFeed(id), 700); setTimeout(() => loadFeed(id), 2000); }).catch(() => {});
       return;
     }
+    if (t.dataset.qjump !== undefined) {
+      const k = H.qrefKeys[t.dataset.qjump], el = k && document.querySelector('.feed .msg-text[data-qk="' + k + '"]');
+      if (!el) { toast("Die Nachricht ist nicht mehr im Verlauf"); return; }
+      el.scrollIntoView({ block: "center", behavior: "smooth" });
+      el.classList.remove("qflash"); void el.offsetWidth; el.classList.add("qflash");
+      return;
+    }
     if (t.dataset.quick) {
-      const id = state.agent, v = t.dataset.quick; if (!id || t.disabled) return;
-      t.closest(".quick").querySelectorAll("button").forEach(b => { b.disabled = true; });
+      // Knopf an einer älteren Antwort: mit Verweis auf sie senden, damit der Agent weiß, worauf er sich bezieht
+      const id = state.agent, box = t.closest(".quick"), ref = box && box.dataset.qref; if (!id || t.disabled) return;
+      const v = ref ? H.withRef(ref, t.dataset.quick) : t.dataset.quick;
+      box.querySelectorAll("button").forEach(b => { b.disabled = true; b.classList.toggle("picked", b === t); b.classList.remove("primary"); });
       t.textContent = "Sende …";
       act(() => API.post("/api/agents/" + enc(id) + "/prompt", feeds[id] && feeds[id].turnDone ? { text: v, now: true } : { text: v }), "Gesendet: " + (t.dataset.qlabel || v))
         .then(() => { setTimeout(() => loadFeed(id), 700); })

@@ -89,9 +89,15 @@
     const label = evs.length === 1 ? T("Systemmeldung: {art}", { art: kinds }) : T("{n} Systemmeldungen: {art}", { n: evs.length, art: kinds });
     return '<div class="msg-sys" title="' + esc(evs.map(e => e.raw).join("\n")) + '"><span>' + esc(label) + (waiting ? " · " + esc(T("wartet")) : "") + '</span></div>';
   }
+  // Eigene Nachricht; mit Verweis auf eine frühere Antwort (Antwortknopf nachträglich gedrückt) steht der als Zitat
+  // darüber, Tippen springt zur Antwort
+  function userBody(v) {
+    const r = splitRef(v);
+    return r ? '<button type="button" class="uref" data-qjump="' + esc(r.ref) + '" title="Zur Nachricht springen">' + esc(r.ref) + '</button>' + imgHTML(r.text) : imgHTML(v);
+  }
   function itemHTML(x, speakable) {
     if (x.t === "user" && sysEvent(x.v)) return sysHTML([{ ...sysEvent(x.v), raw: x.v }], false);
-    if (x.t === "user") return '<div class="msg-user" data-uk="' + userKey(x.v) + '">' + imgHTML(x.v) + msgTime(x.at) + '</div>';
+    if (x.t === "user") return '<div class="msg-user" data-uk="' + userKey(x.v) + '">' + userBody(x.v) + msgTime(x.at) + '</div>';
     if (x.t === "bash") {
       const tm = x.at ? new Date(x.at).toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) : "";
       const out = [x.out || "", x.err || ""].filter(Boolean).join("\n"), n = out ? out.split("\n").length : 0;
@@ -313,8 +319,34 @@
     return YESNO.test(q) ? q : null;
   }
   // opts: [{label, text}] aus dem antworten-Block der Antwort; sonst Ja/Nein mit der Frage als Zusammenhang
-  function quickHTML(opts) {
-    return '<div class="quick" data-noi18n>' + opts.map((o, i) => '<button type="button" class="btn' + (i === 0 ? " primary" : "") + '" data-quick="' + esc(o.text) + '" data-qlabel="' + esc(o.label) + '" title="' + esc(o.text) + '">' + esc(o.label) + '</button>').join("") + '</div>';
+  // used: Texte der schon gedrückten Knöpfe (markiert). ref: Verweis auf die Nachricht, wenn danach schon etwas kam;
+  // ein später gedrückter Knopf schickt seinen Text dann mit diesem Verweis (withRef)
+  function quickHTML(opts, used, ref) {
+    return '<div class="quick"' + (ref ? ' data-qref="' + esc(ref) + '"' : "") + ' data-noi18n>' + opts.map((o, i) => {
+      const on = !!(used && used.has(o.text));
+      return '<button type="button" class="btn' + (on ? " picked" : i === 0 && !ref && !(used && used.size) ? " primary" : "") + '" aria-pressed="' + on + '" data-quick="' + esc(o.text) + '" data-qlabel="' + esc(o.label) + '" title="' + esc(o.text) + '">' + esc(o.label) + '</button>';
+    }).join("") + '</div>';
+  }
+  // Verweis auf eine frühere Antwort: ihre letzte Zeile (meist die Frage), gekürzt, als Zitat vor der Nachricht
+  function qref(v) {
+    const ls = String(v || "").split("\n").map(l => l.replace(/[*_`#>]/g, "").trim()).filter(Boolean);
+    let s = ls[ls.length - 1] || "";
+    if (s.length > 120) { const c = s.slice(0, 110), sp = c.search(/\s\S*$/); s = (sp > 60 ? c.slice(0, sp) : c) + " …"; }
+    return s;
+  }
+  const withRef = (ref, text) => "> " + ref + "\n\n" + text;
+  function splitRef(v) { const m = /^> ([^\n]+)\n\n([\s\S]+)$/.exec(String(v || "").trim()); return m ? { ref: m[1].trim(), text: m[2].trim() } : null; }
+  // Knöpfe einer Antwort mit Markierung: gedrückt ist, was die nächste eigene Nachricht genau sagt oder eine spätere
+  // mit Verweis auf genau diese Antwort
+  function quickFor(x, later) {
+    const ref = qref(x.v), used = new Set(), texts = new Set(x.opts.map(o => o.text));
+    later.forEach((v, j) => {
+      const s = String(v || "").trim(), r = splitRef(s);
+      if (j === 0 && texts.has(s)) used.add(s);
+      if (r && r.ref === ref && texts.has(r.text)) used.add(r.text);
+    });
+    if (ref) { delete H.qrefKeys[ref]; H.qrefKeys[ref] = hashStr(x.v); cap(H.qrefKeys, 300); }
+    return quickHTML(x.opts, used, later.length ? ref : "");
   }
   const yesNo = q => [{ label: T("Ja"), text: T("Ja (zu: „{q}“)", { q }) }, { label: T("Nein"), text: T("Nein (zu: „{q}“)", { q }) }];
   // Verlauf als Liste von Stücken (je eine Nachricht, Gruppe, Karte): renderMain gleicht sie einzeln ab, so wird bei
@@ -341,19 +373,28 @@
     if (!F.feed.length && !F.screen) h.push('<div class="empty">Noch kein Verlauf. Schreib die erste Nachricht.</div>');
     // Vorlese-Knopf an der letzten Antwort jeder Runde (danach kommt deine nächste Nachricht oder nichts mehr)
     const endsTurn = i => { for (let j = i + 1; j < F.feed.length; j++) { const t = F.feed[j].t; if (t === "user" || t === "compact") return true; if (t === "text") return false; } return a.status !== "working"; };
-    F.feed.forEach((x, i) => { if (x.t === "tool" || x.t === "diff") grp.push(x); else { flush(); h.push(itemHTML(x, x.t === "text" && endsTurn(i))); } });
+    // Eigene Nachrichten nach jeder Stelle (Verlauf, dann wartende und eingereihte) für die Markierung der Antwortknöpfe
+    const pendU = [...(F.pending || []).filter(v => !sysEvent(v)), ...(a.queue || []).map(q => q.text)];
+    const users = F.feed.map((x, i) => (x.t === "user" && !sysEvent(x.v) ? i : -1)).filter(i => i >= 0);
+    const laterUsers = i => [...users.filter(j => j > i).map(j => F.feed[j].v), ...pendU];
+    const last = F.feed.length - 1, live = a.status === "working" && !F.turnDone;
+    F.feed.forEach((x, i) => {
+      if (x.t === "tool" || x.t === "diff") { grp.push(x); return; }
+      flush(); h.push(itemHTML(x, x.t === "text" && endsTurn(i)));
+      // Antwortknöpfe bleiben an ihrer Antwort stehen, nur an der gerade entstehenden noch nicht
+      if (x.t === "text" && x.opts && x.opts.length && !(i === last && live)) h.push(quickFor(x, laterUsers(i)));
+    });
     // Die letzte Gruppe gehört zur laufenden Runde, auch wenn gerade kein Werkzeug läuft (Claude denkt zwischen zwei Schritten)
     flush(a.status === "working" && F.feed.length && (F.feed[F.feed.length - 1].t === "tool" || F.feed[F.feed.length - 1].t === "diff"));
     if (a.status === "working") h.push(thinkingHTML(a, F) + (H.watchChat ? H.watchChat(a) : ""));
     const lastIt = F.feed[F.feed.length - 1];
     if (lastIt && lastIt.t === "text" && (a.status !== "working" || F.turnDone) && a.status !== "blocked" && !(F.pending || []).length && !(a.queue || []).length) {
-      if (lastIt.opts && lastIt.opts.length) h.push(quickHTML(lastIt.opts));
-      else { const q = quickQuestion(lastIt.v); if (q) h.push(quickHTML(yesNo(q))); }
+      if (!(lastIt.opts && lastIt.opts.length)) { const q = quickQuestion(lastIt.v); if (q) h.push(quickHTML(yesNo(q))); }
     }
     // Während der Arbeit geschickt: Claude Code hat sie eingereiht und nimmt sie nach dem laufenden Schritt auf
     const pendEv = (F.pending || []).filter(v => sysEvent(v)).map(v => ({ ...sysEvent(v), raw: v }));
     if (pendEv.length) h.push(sysHTML(pendEv, true));
-    (F.pending || []).filter(v => !sysEvent(v)).forEach(v => { h.push('<div class="msg-user pending" data-uk="' + userKey(v) + '">' + imgHTML(v) + '<small data-i18n>' + esc(T("wartet, {agent} liest sie nach dem laufenden Schritt", { agent: kindName(a) })) + '</small></div>'); });
+    (F.pending || []).filter(v => !sysEvent(v)).forEach(v => { h.push('<div class="msg-user pending" data-uk="' + userKey(v) + '">' + userBody(v) + '<small data-i18n>' + esc(T("wartet, {agent} liest sie nach dem laufenden Schritt", { agent: kindName(a) })) + '</small></div>'); });
     if (a.status === "blocked" && a.dialog) h.push(dialogHTML(a.dialog, a));
     if (F.auth) h.push(authHTML(F.auth));
     if (F.panel) h.push(panelHTML(F.panel));
@@ -378,5 +419,5 @@
       d.map(x => diffHTML(x, true, relPath(a, x.f))).join("") + '</div>';
   }
   // Für die anderen Teile: Konstanten
-  Object.assign(H, { diffMode, imgs, mmss, tipOpen, uploading, withPaths });
+  Object.assign(H, { diffMode, imgs, mmss, qrefKeys: {}, tipOpen, uploading, withPaths, withRef });
 })();

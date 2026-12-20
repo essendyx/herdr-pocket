@@ -2778,5 +2778,11 @@ window.I18N_EN = {
 "Unterbrochen, {n} Hintergrund-Agent läuft weiter": "Interrupted, {n} background agent is still running",
 "Unterbrochen, {n} Hintergrund-Agents laufen weiter": "Interrupted, {n} background agents are still running",
 "Hintergrund-Agents stoppen geht nur bei Claude": "Stopping background agents only works with Claude",
-"Strg+X Strg+K ist angekommen, aber die Hintergrund-Agents laufen nach 5 Sekunden noch.": "Ctrl+X Ctrl+K arrived, but the background agents are still running after 5 seconds."
+"Strg+X Strg+K ist angekommen, aber die Hintergrund-Agents laufen nach 5 Sekunden noch.": "Ctrl+X Ctrl+K arrived, but the background agents are still running after 5 seconds.",
+"Zur Nachricht springen": "Jump to the message",
+"Die Nachricht ist nicht mehr im Verlauf": "The message is no longer in the history",
+", kein Ton vom Mikrofon": ", no sound from the microphone",
+"Kein Ton vom Mikrofon. Ist es stummgeschaltet?": "No sound from the microphone. Is it muted?",
+"Kein Ton vom Mikrofon": "No sound from the microphone",
+"Das Feld ist schon zu, nichts eingefügt": "The field is already closed, nothing inserted"
 };
