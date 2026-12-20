@@ -28,8 +28,6 @@
 
   <button class="prbanner" id="prBanner" type="button" hidden><span id="prBannerText" data-noi18n></span></button>
   <div class="connbar" id="connbar" role="status" aria-live="polite" hidden></div>
-  <!-- Aktivität wieder einblenden: Lasche am rechten Rand, nur am Rechner und nur wenn sie zu ist (app/panes.js) -->
-  <button class="act-reopen" type="button" data-pane-toggle="act" aria-controls="p-side" aria-expanded="false" title="Aktivität einblenden (Strg+Alt+B)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 6-6 6 6 6"/></svg></button>
   <div class="panes">
     <!-- Agent-Liste -->
     <section class="pane" id="p-list" aria-label="Agents">
@@ -79,6 +77,10 @@
       <div class="gutter actseg"><div class="segw" id="sideSeg"><button type="button" data-sideview="tl" aria-pressed="true">Zeitleiste</button><button type="button" data-sideview="costs" aria-pressed="false">Kosten</button></div></div>
       <div class="scroll gutter" id="sideScroll"><div class="tl" id="sideTl"></div><div id="sideCosts" hidden></div></div>
     </section>
+    <!-- Aktivität zugeklappt: schmale Leiste wie links, oben derselbe Knopf zum Ausklappen (nur am Rechner, app/panes.js) -->
+    <div class="rail rail-act" role="toolbar" aria-label="Aktivität">
+      <button class="iconbtn" type="button" data-pane-toggle="act" aria-controls="p-side" aria-expanded="false" title="Aktivität einblenden (Strg+Alt+B)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/></svg></button>
+    </div>
   </div>
 
   <nav class="tabbar" aria-label="Navigation">
