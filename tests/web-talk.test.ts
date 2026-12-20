@@ -103,14 +103,16 @@ test("Diktieren in Prompt-Feldern: neuer Agent und neuer Auftrag haben den Knopf
   const b = d.querySelector('[data-dictate="jPrompt"]') as any;
   b.click();
   await new Promise(r => setTimeout(r, 50));
-  expect(b.textContent).toBe("Stopp");
+  expect(b.title).toBe("Stopp");
+  expect(b.classList.contains("rec")).toBe(true);
   await new Promise(r => setTimeout(r, 800));
   calls.length = 0;
   b.click();
   await new Promise(r => setTimeout(r, 150));
   expect(calls.some(c => c.p === "/api/transcribe")).toBe(true);
   expect(ta.value).toBe("Räum auf Hallo aus Groq");
-  expect(b.textContent).toBe("Diktieren");
+  expect(b.title).toBe("Diktieren");
+  expect(b.querySelector("svg")).not.toBeNull();
   await w.happyDOM.abort(); w.close();
 });
 

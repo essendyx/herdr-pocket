@@ -218,7 +218,7 @@ test("Backlog: Diktieren zeigt Pegel neben dem Knopf und warnt nach 3 s Stille",
   level = 0.1;
   await tick(200);
   expect(box().querySelector(".vuhint")).toBeNull();
-  expect(mic.textContent).toBe("Stopp");
+  expect(mic.title).toBe("Stopp");
   (d.querySelector('[data-dictate="blText"]') as any).click();
   await tick(100);
   expect(box().querySelector(".vu")).toBeNull();

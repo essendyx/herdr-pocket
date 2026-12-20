@@ -1230,7 +1230,7 @@ input, textarea, select { font-size: 16px !important; }
 /* Diktier-Knopf unter Textfeldern (actions.js dictBtn) mit Pegel und Stille-Hinweis */
 .dictrow { margin-top: 8px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .dictrow .vuhint { color: #d14343; font-size: 13px; }
-.dictrow .btn.rec { border-color: var(--blocked); color: var(--blocked); }
+.dictrow .dictbtn { border: 1px solid var(--line); }
 .jedit .jopt select { width: auto; flex: 0 1 auto; min-width: 0; padding: 8px 10px; }
 .jedit .jopt .btn { flex: 1 1 auto; }
 .jrun { border-top: 1px solid var(--line); padding-block: 10px; }
