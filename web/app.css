@@ -1626,6 +1626,9 @@ body.loginpage { overflow: auto; min-height: 100dvh; display: grid; place-items:
 @media (pointer: coarse) {
   .msg-user, .card, .shell, .queued, .space, .frow, .tool, .bash-cmd { -webkit-touch-callout: none; }
   .msg-user, .bash-cmd { -webkit-user-select: none; user-select: none; }
+  /* Listen (Agents, Shells, Projekte, Dateien): Android markiert sonst beim langen Druck ein Wort, und weil dann Text
+     ausgewählt ist, geht das Menü nicht auf */
+  .card, .shell, .space, .frow, [data-gfile] { -webkit-user-select: none; user-select: none; }
 }
 /* Zum Neuesten: schwebt über dem Eingabefeld, sobald man im Chat hochgescrollt hat (app/main.js) */
 .composer { position: relative; }
