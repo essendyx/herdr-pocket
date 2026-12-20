@@ -525,14 +525,16 @@
   const iosStandalone = () => /iPhone|iPad|iPod/.test(navigator.userAgent) && !!(navigator.standalone || (window.matchMedia && matchMedia("(display-mode: standalone)").matches));
   function canDictate() { return !!(H.S && H.S.voice) || (!!srClass() && !iosStandalone()); }
   let dict = null;
-  function dictBtn(id) { return canDictate() ? '<div class="dictrow"><button type="button" class="btn dictbtn" data-dictate="' + esc(id) + '">' + esc(T("Diktieren")) + '</button></div>' : ""; }
+  const MIC_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+  function dictBtn(id) { const l = esc(T("Diktieren")); return canDictate() ? '<div class="dictrow"><button type="button" class="round dictbtn" data-dictate="' + esc(id) + '" title="' + l + '" aria-label="' + l + '">' + MIC_SVG + '</button></div>' : ""; }
   function dictDraw() {
     // Feld geschlossen (Fenster zu): Aufnahme beenden statt ins Leere weiterzuhören
     if (dict && !dict.busy && !document.getElementById(dict.id)) dict.stop();
     document.querySelectorAll("[data-dictate]").forEach(b => {
       const on = !!dict && dict.id === b.dataset.dictate, busy = on && !!dict.busy, row = b.parentNode, v = on ? dict.v : {};
-      b.textContent = T(busy ? "Wird in Text umgewandelt …" : on ? "Stopp" : "Diktieren");
-      b.classList.toggle("rec", on && !busy); b.disabled = busy;
+      const l = T(busy ? "Wird in Text umgewandelt …" : on ? "Stopp" : "Diktieren");
+      b.title = l; b.setAttribute("aria-label", l);
+      b.classList.toggle("rec", on && !busy); b.classList.toggle("busy", busy); b.disabled = busy;
       row.classList.toggle("vumute", !!(on && !busy && v.silent));
       vuBars(row, on && !busy && v.levels);
       let hint = row.querySelector(".vuhint");
