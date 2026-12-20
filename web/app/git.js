@@ -67,7 +67,7 @@
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Kommentar zur Zeile"><div class="grab"></div><h2>Kommentar zur Zeile</h2>' +
       '<div class="hint" data-noi18n><code>' + esc(where) + '</code></div>' +
       '<pre class="rvline" data-noi18n>' + esc((rvTarget.k === " " ? " " : rvTarget.k) + rvTarget.line) + '</pre>' +
-      '<div class="field"><label for="rvText">Kommentar</label><textarea id="rvText" rows="3" maxlength="4000" placeholder="Was soll der Agent hier ändern?"></textarea></div>' +
+      '<div class="field"><label for="rvText">Kommentar</label><textarea id="rvText" rows="3" maxlength="4000" placeholder="Was soll der Agent hier ändern?"></textarea>' + H.dictBtn("rvText") + '</div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-rv-save style="flex:1">Merken</button><button type="button" class="btn" data-close-btn>Abbrechen</button></div></div></div>';
     const ta = $("#rvText"); if (ta) try { ta.focus(); } catch (_) {}
   }

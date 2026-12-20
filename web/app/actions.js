@@ -15,7 +15,7 @@
     get handoffCmd() { return handoffCmd; }, set handoffCmd(v) { handoffCmd = v; }, handoffSheet,
     get laterFired() { return laterFired; }, set laterFired(v) { laterFired = v; }, laterPick, markVoice, newChat, newChatNow, noteDialogs,
     optimizeMsg, get rec() { return rec; }, set rec(v) { rec = v; }, renameAgent, restartAgent, oldAcctHTML, oldAcctAsk, send, sendKey, setCfg, sleepAgent,
-    startNew, stopAgent, unqueue, autonomAsk, setAutonom, vuBars, vuMeter: meter, get voice() { return voice; }, set voice(v) { voice = v; },
+    startNew, stopAgent, unqueue, autonomAsk, setAutonom, canDictate, dictBtn, vuBars, vuMeter: meter, get voice() { return voice; }, set voice(v) { voice = v; },
     get voiceBusy() { return voiceBusy; }, set voiceBusy(v) { voiceBusy = v; }, whenShort });
   // Aktionen
   const enc = encodeURIComponent;
@@ -517,6 +517,93 @@
     }, err => { voiceFailed = { blob, key }; toast(err.message); return false; }).finally(() => { voiceBusy = false; voiceJob = null; markVoice(); });
   }
 
+  // ---------- Diktieren in Textfelder außerhalb des Chats (neuer Agent, Aufträge, Backlog, Kommentare, Pläne, Meldungen) ----------
+  // Knopf data-dictate="<id des Felds>" unter dem Feld (dictBtn). Mit Transkription auf dem Server Aufnahme mit Pegel und
+  // Stille-Warnung, sonst die Spracherkennung des Browsers. Der Text kommt hinter das schon Getippte.
+  const SR_ERR = { "not-allowed": "Mikrofon nicht erlaubt (Einstellungen > Safari > Mikrofon)", "service-not-allowed": "Diktieren ist in dieser Ansicht gesperrt, nimm das Mikrofon der Tastatur", "no-speech": "Nichts gehört", "audio-capture": "Kein Mikrofon gefunden", "network": "Diktieren braucht Internet" };
+  const srClass = () => window.SpeechRecognition || window.webkitSpeechRecognition;
+  const iosStandalone = () => /iPhone|iPad|iPod/.test(navigator.userAgent) && !!(navigator.standalone || (window.matchMedia && matchMedia("(display-mode: standalone)").matches));
+  function canDictate() { return !!(H.S && H.S.voice) || (!!srClass() && !iosStandalone()); }
+  let dict = null;
+  function dictBtn(id) { return canDictate() ? '<div class="dictrow"><button type="button" class="btn dictbtn" data-dictate="' + esc(id) + '">' + esc(T("Diktieren")) + '</button></div>' : ""; }
+  function dictDraw() {
+    // Feld geschlossen (Fenster zu): Aufnahme beenden statt ins Leere weiterzuhören
+    if (dict && !dict.busy && !document.getElementById(dict.id)) dict.stop();
+    document.querySelectorAll("[data-dictate]").forEach(b => {
+      const on = !!dict && dict.id === b.dataset.dictate, busy = on && !!dict.busy, row = b.parentNode, v = on ? dict.v : {};
+      b.textContent = T(busy ? "Wird in Text umgewandelt …" : on ? "Stopp" : "Diktieren");
+      b.classList.toggle("rec", on && !busy); b.disabled = busy;
+      row.classList.toggle("vumute", !!(on && !busy && v.silent));
+      vuBars(row, on && !busy && v.levels);
+      let hint = row.querySelector(".vuhint");
+      if (on && !busy && v.silent) { if (!hint) { hint = document.createElement("span"); hint.className = "vuhint"; row.appendChild(hint); } hint.textContent = T("Kein Ton vom Mikrofon"); }
+      else if (hint) hint.remove();
+    });
+  }
+  function dictInsert(id, text, base) {
+    const ta = document.getElementById(id);
+    if (!ta) { toast("Das Feld ist schon zu, nichts eingefügt"); return; }
+    ta.value = base !== undefined ? base + text : (ta.value ? ta.value.replace(/\s*$/, " ") : "") + text;
+    ta.dispatchEvent(new Event("input", { bubbles: true }));
+  }
+  function dictToggle(id) {
+    if (dict) {
+      if (dict.busy) { toast("Die letzte Aufnahme wird noch umgewandelt"); return; }
+      dict.stop(); return;
+    }
+    if (H.S.voice) dictRecord(id); else dictBrowser(id);
+  }
+  async function dictRecord(id) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { toast("Aufnehmen geht in diesem Browser nicht"); return; }
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+    catch (e) { toast(e && e.name === "NotAllowedError" ? "Mikrofon nicht erlaubt (Einstellungen > Safari > Mikrofon)" : "Kein Mikrofon (" + ((e && e.message) || e) + ")"); return; }
+    const type = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
+    let mr;
+    try { mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined); }
+    catch (_) { stream.getTracks().forEach(t => t.stop()); toast("Aufnehmen ging nicht"); return; }
+    const chunks = [], v = { start: Date.now() };
+    const me = dict = { id, v, stop: () => { try { mr.stop(); } catch (_) {} } };
+    mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+    mr.onstop = () => {
+      if (v.vuStop) v.vuStop(); stream.getTracks().forEach(t => t.stop());
+      const blob = new Blob(chunks, { type: mr.mimeType || type || "audio/webm" });
+      if (Date.now() - v.start < 700 || !blob.size) { if (dict === me) dict = null; dictDraw(); toast("Zu kurz, nichts aufgenommen"); return; }
+      me.busy = true; dictDraw();
+      const ext = (/(webm|mp4|ogg|wav|mpeg|aac)/.exec(blob.type || "") || [, "mp4"])[1];
+      const form = new FormData(); form.append("audio", blob, "aufnahme." + ext);
+      API.upload("/api/transcribe", form).then(r => {
+        const text = String((r && r.text) || "").trim();
+        if (!text) toast("Nichts verstanden"); else dictInsert(id, text);
+      }, err => toast(err.message)).finally(() => { if (dict === me) dict = null; dictDraw(); });
+    };
+    try { mr.start(1000); } catch (_) { dict = null; stream.getTracks().forEach(t => t.stop()); toast("Aufnehmen ging nicht"); return; }
+    meter(stream, v, dictDraw);
+    dictDraw();
+  }
+  function dictBrowser(id) {
+    const SR = srClass(), ta = document.getElementById(id);
+    if (!SR || !ta) return;
+    const base = ta.value ? ta.value.replace(/\s*$/, " ") : "";
+    let fin = "";
+    const r = new SR();
+    r.lang = I18N.locale(); r.continuous = true; r.interimResults = true;
+    const me = dict = { id, v: {}, stop: () => { try { r.stop(); } catch (_) {} if (dict === me) dict = null; dictDraw(); } };
+    r.onresult = ev => {
+      let interim = "";
+      for (let i = ev.resultIndex; i < ev.results.length; i++) { const x = ev.results[i]; if (x.isFinal) fin += x[0].transcript; else interim += x[0].transcript; }
+      dictInsert(id, (fin + interim).replace(/^\s+/, ""), base);
+    };
+    r.onerror = ev => { if (ev.error !== "aborted") toast(SR_ERR[ev.error] || "Diktieren ging nicht (" + ev.error + ")"); };
+    r.onend = () => { if (dict === me) dict = null; dictDraw(); };
+    try { r.start(); dictDraw(); toast("Sprich jetzt, nochmal tippen zum Beenden"); }
+    catch (_) { dict = null; dictDraw(); toast("Diktieren ging nicht"); }
+  }
+  document.addEventListener("click", e => {
+    const b = e.target.closest && e.target.closest("[data-dictate]");
+    if (b && !b.disabled) { e.preventDefault(); dictToggle(b.dataset.dictate); }
+  });
+
   // Diktieren über die Spracherkennung des Browsers (iPhone: Apple-Diktat). Tippen startet, nochmal tippen stoppt.
   // Nur noch ohne Groq-Schlüssel auf dem Server; mit Schlüssel nimmt der Knopf eine Sprachnachricht auf.
   let rec = null, recWatch = 0;
@@ -550,7 +637,7 @@
     };
     rec.onerror = ev => {
       if (ev.error === "aborted") return;
-      const msg = { "not-allowed": "Mikrofon nicht erlaubt (Einstellungen > Safari > Mikrofon)", "service-not-allowed": "Diktieren ist in dieser Ansicht gesperrt, nimm das Mikrofon der Tastatur", "no-speech": "Nichts gehört", "audio-capture": "Kein Mikrofon gefunden", "network": "Diktieren braucht Internet" }[ev.error];
+      const msg = SR_ERR[ev.error];
       toast(msg || "Diktieren ging nicht (" + ev.error + ")");
     };
     const self = rec;

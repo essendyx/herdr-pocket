@@ -87,7 +87,7 @@
         // Noch kein Projekt: "+ Neues Projekt" ist schon gewählt, ohne Wechsel kommt kein change-Ereignis, also Feld gleich zeigen
         '<div class="newspace' + (projects.length ? "" : " on") + '" id="newProjectBox"><input id="newProjectName" placeholder="Name des Projekts, z. B. mein-tool" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="hint">Legt den Ordner ' + esc(projRoot) + '/&lt;Name&gt; an. Erlaubt: Buchstaben, Ziffern, Punkt, - und _.</div></div></div>' +
       '<div class="field"><label>Agent</label><div class="chips na-kinds" id="kindChips">' + kindChips(initialKind) + '</div><div class="hint" id="kindHint">' + esc(kindHint(initialKind)) + '</div></div>' +
-      '<div class="field" id="firstMsg"' + (initialKind === "shell" ? " hidden" : "") + '><label for="nt">Erste Nachricht <span class="opt-l">optional</span></label><textarea id="nt" rows="4" placeholder="Was soll der Agent tun?"></textarea></div>' +
+      '<div class="field" id="firstMsg"' + (initialKind === "shell" ? " hidden" : "") + '><label for="nt">Erste Nachricht <span class="opt-l">optional</span></label><textarea id="nt" rows="4" placeholder="Was soll der Agent tun?"></textarea>' + H.dictBtn("nt") + '</div>' +
       // Arbeitsweise: nur für Projekte mit Git; welche Zeilen sichtbar sind, setzen wtSync und autoSync
       '<div class="na-card" id="naWork">' +
         // Eigener Worktree: Schalter, Branch und "Mit Agent zusammen" setzt wtSync
@@ -290,7 +290,7 @@
         '<button type="button" class="btn" data-report-edit' + (r.busy ? " disabled" : "") + '>Zurück und ändern</button></div>');
     }
     return wrap('<div class="field"><label for="rpTitle">Titel</label><input id="rpTitle" maxlength="200" placeholder="' + (idea ? "Kurz: was soll die App können?" : "Kurz: was geht nicht?") + '" value="' + esc(r.title) + '"></div>' +
-      '<div class="field"><label for="rpText">' + (idea ? "Was wünschst du dir?" : "Was ist passiert?") + '</label><textarea id="rpText" rows="6" placeholder="' + (idea ? "Was möchtest du tun können, und wofür brauchst du es?" : "Was hast du gemacht, was hast du erwartet, was kam stattdessen?") + '">' + esc(r.text) + '</textarea></div>' +
+      '<div class="field"><label for="rpText">' + (idea ? "Was wünschst du dir?" : "Was ist passiert?") + '</label><textarea id="rpText" rows="6" placeholder="' + (idea ? "Was möchtest du tun können, und wofür brauchst du es?" : "Was hast du gemacht, was hast du erwartet, was kam stattdessen?") + '">' + esc(r.text) + '</textarea>' + H.dictBtn("rpText") + '</div>' +
       '<div class="field"><label for="rpKontakt">Kontakt für Rückfragen (optional)</label><input id="rpKontakt" maxlength="200" autocomplete="off" value="' + esc(r.kontakt) + '">' +
         '<div class="hint">Nur wenn du eine Antwort möchtest. Geht mit dieser Meldung mit und wird in der App nicht gespeichert.</div></div>' +
       '<label class="rp-diag"><input type="checkbox" id="rpDiag"' + (r.diag ? " checked" : "") + '> Diagnosedaten anhängen (App-Stand, System, Versionen, eingeschaltete Funktionen, letzte Serverfehler)</label>' +

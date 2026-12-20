@@ -78,6 +78,42 @@ test("Sprachnachricht: Pegel im Eingabefeld, nach 3 s Stille Warnung, mit Ton wi
   await w.happyDOM.abort(); w.close();
 });
 
+test("Diktieren in Prompt-Feldern: neuer Agent und neuer Auftrag haben den Knopf, der Text kommt hinter das Getippte", async () => {
+  const w = await boot();
+  const d = w.document;
+  (w as any).navigator.mediaDevices = { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) };
+  (w as any).MediaRecorder = class {
+    static isTypeSupported(t: string) { return t === "audio/mp4"; }
+    mimeType = "audio/mp4"; ondataavailable: any; onstop: any;
+    start() {}
+    stop() { this.ondataavailable?.({ data: new (w as any).Blob(["abc"], { type: "audio/mp4" }) }); setTimeout(() => this.onstop?.(), 0); }
+  };
+  FakeWS.last!.push({ type: "state", data: { ...STATE, voice: true } });
+  await new Promise(r => setTimeout(r, 20));
+  (d.querySelector("[data-new]") as any).click();
+  await new Promise(r => setTimeout(r, 150));
+  expect(d.querySelector('[data-dictate="nt"]')).not.toBeNull();
+  (d.querySelector("#sheetHost [data-close-btn]") as any)?.click();
+  (d.querySelector('.tabbar [data-tab="jobs"]') as any).click();
+  await new Promise(r => setTimeout(r, 80));
+  (d.querySelector("[data-job-new]") as any).click();
+  await new Promise(r => setTimeout(r, 60));
+  const ta = d.getElementById("jPrompt") as any;
+  ta.value = "Räum auf";
+  const b = d.querySelector('[data-dictate="jPrompt"]') as any;
+  b.click();
+  await new Promise(r => setTimeout(r, 50));
+  expect(b.textContent).toBe("Stopp");
+  await new Promise(r => setTimeout(r, 800));
+  calls.length = 0;
+  b.click();
+  await new Promise(r => setTimeout(r, 150));
+  expect(calls.some(c => c.p === "/api/transcribe")).toBe(true);
+  expect(ta.value).toBe("Räum auf Hallo aus Groq");
+  expect(b.textContent).toBe("Diktieren");
+  await w.happyDOM.abort(); w.close();
+});
+
 test("Sprachnachricht: Senden während der Aufnahme beendet sie, wartet auf den Text und schickt alles zusammen", async () => {
   const w = await boot();
   const d = w.document;

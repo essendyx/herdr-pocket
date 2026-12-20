@@ -125,7 +125,7 @@
         (e.kind === "weekly" ? '<div class="chips">' + DAYS().map(([d, l]) => chip("data-jday", d, l, e.days.includes(d))).join("") + '</div>' : "");
     const html = '<div class="sheet-wrap" data-close><div class="sheet gutter jedit" role="dialog" aria-label="Auftrag"><div class="grab"></div><h2>' + (e.id ? "Auftrag bearbeiten" : e.copy ? "Auftrag kopieren" : "Neuer Auftrag") + '</h2>' +
       '<div class="field"><label for="jName">Name</label><input id="jName" value="' + esc(e.name) + '" placeholder="z. B. Morgen-Briefing"></div>' +
-      '<div class="field"><label for="jPrompt">Aufgabe</label><textarea id="jPrompt" rows="5"' + (e.optBusy ? " readonly" : "") + ' placeholder="Was soll ' + esc(engName(e.engine)) + ' tun? Zum Beispiel: Sieh meine ungelesenen Mails von heute durch und fasse das Wichtige zusammen.">' + esc(e.prompt) + '</textarea>' +
+      '<div class="field"><label for="jPrompt">Aufgabe</label><textarea id="jPrompt" rows="5"' + (e.optBusy ? " readonly" : "") + ' placeholder="Was soll ' + esc(engName(e.engine)) + ' tun? Zum Beispiel: Sieh meine ungelesenen Mails von heute durch und fasse das Wichtige zusammen.">' + esc(e.prompt) + '</textarea>' + (window.HerdrApp && window.HerdrApp.dictBtn ? window.HerdrApp.dictBtn("jPrompt") : "") +
         '<div class="jopt">' + U().optSelect("jOptModel", e.optBusy) +
         '<button type="button" class="btn' + (e.optBusy ? " optrun" : "") + '" data-jopt' + (e.optBusy ? ' disabled aria-busy="true"' : "") + '>' + (e.optBusy ? '<span class="opt-ic" aria-hidden="true">✨</span>Verbessere …' : "✨ Mit KI verbessern") + '</button>' +
         (e.promptBefore !== null && !e.optBusy ? '<button type="button" class="btn ghost" data-jopt-undo>Rückgängig</button>' : "") + '</div></div>' +

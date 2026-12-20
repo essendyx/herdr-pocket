@@ -2783,5 +2783,6 @@ window.I18N_EN = {
 "Die Nachricht ist nicht mehr im Verlauf": "The message is no longer in the history",
 ", kein Ton vom Mikrofon": ", no sound from the microphone",
 "Kein Ton vom Mikrofon. Ist es stummgeschaltet?": "No sound from the microphone. Is it muted?",
-"Kein Ton vom Mikrofon": "No sound from the microphone"
+"Kein Ton vom Mikrofon": "No sound from the microphone",
+"Das Feld ist schon zu, nichts eingefügt": "The field is already closed, nothing inserted"
 };
