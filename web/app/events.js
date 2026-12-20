@@ -18,7 +18,16 @@
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const refreshState = (...a) => H.refreshState(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
-  H.share({ closeSlash, discardFile, forgetSleeper, loadShare, twice });
+  H.share({ closeSlash, discardFile, forgetSleeper, loadShare, stopTwice, twice });
+  // Stopp-Knopf (Kopf des Chats, Hänger-Hinweis, Karte in der Liste): zweimal tippen. Laufen bei Claude
+  // Hintergrund-Agents (a.bg), stoppt das zweite Tippen sie mit, denn Esc allein erreicht sie nicht. Nur den
+  // Hauptagent stoppt das Menü (ctxmenu.js, „Stoppen“).
+  function stopTwice(t, id) {
+    const a = byId(id); if (!a) return;
+    const n = Number(a.bg) || 0;
+    const msg = n ? PL(n, "Nochmal tippen: alles stoppen, mit {n} Hintergrund-Agent", "Nochmal tippen: alles stoppen, mit {n} Hintergrund-Agents") : T("Nochmal tippen: Agent unterbrechen");
+    if (twice(t, "stop:" + id, msg)) H.stopAgent(id, n > 0);
+  }
   // Änderungen an einer Datei verwerfen; sure = schon bestätigt (zweites Tippen), sonst mit Rückfrage (Menü)
   function discardFile(id, path, sure) {
     const go = () => act(() => API.post("/api/agents/" + enc(id) + "/git/discard", { path }), "Änderung verworfen").then(() => { delete gdiff[id + "\0" + path]; loadGit(id, true); }).catch(() => loadGit(id, true));
@@ -205,7 +214,7 @@
     }
     if (t.hasAttribute("data-stop")) {
       const id = state.agent; if (!id) return;
-      H.stopAsk(id);
+      stopTwice(t, id);
       return;
     }
     if (t.hasAttribute("data-agent-menu")) {
