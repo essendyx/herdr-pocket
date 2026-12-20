@@ -165,7 +165,7 @@
     const g = gits[id]; if (!g || !g.repo) return;
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter gcsheet" role="dialog" aria-label="Selbst committen"><div class="grab"></div><h2>Selbst committen</h2>' +
       '<div class="hint">Direkt im Repository, ohne den Agent. Hooks laufen wie bei einem normalen Commit.</div>' +
-      '<div class="field"><label for="gcMsg">Nachricht</label><textarea id="gcMsg" rows="3" maxlength="2000" placeholder="Was wurde geändert?"></textarea></div>' +
+      '<div class="field"><label for="gcMsg">Nachricht</label><textarea id="gcMsg" rows="3" maxlength="2000" placeholder="Was wurde geändert?"></textarea>' + H.dictBtn("gcMsg") + '</div>' +
       '<div class="field" role="group" aria-labelledby="gcFilesL"><label id="gcFilesL">Dateien</label><div class="gcfiles">' +
         g.status.files.map(f => '<label class="gcf"><input type="checkbox" data-gc-path="' + esc(f.path) + '" checked><span class="gk ' + (KIND_CLS[f.kind] || "") + '">' + esc(T(f.kind)) + '</span><code data-noi18n>' + esc(f.path) + '</code></label>').join("") +
       '</div></div>' +
