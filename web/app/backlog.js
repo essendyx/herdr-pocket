@@ -197,10 +197,20 @@
     const type = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
     const mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined), chunks = [], t0 = Date.now();
     const label = s => { const b = document.querySelector("[data-bl-mic]"); if (b) { b.textContent = T(s); b.classList.toggle("rec", s === "Stopp"); } };
+    // Pegel und Stille-Warnung wie im Chat (actions.js meter), neben dem Knopf
+    const v = { start: t0 };
+    const draw = () => {
+      const box = document.querySelector(".blvoice"); if (!box) return;
+      box.classList.toggle("vumute", !!v.silent);
+      H.vuBars(box, rec === mr && v.levels);
+      let hint = box.querySelector(".vuhint");
+      if (v.silent && rec === mr) { if (!hint) { hint = document.createElement("span"); hint.className = "vuhint"; box.appendChild(hint); } hint.textContent = T("Kein Ton vom Mikrofon"); }
+      else if (hint) hint.remove();
+    };
     rec = mr;
     mr.ondataavailable = ev => { if (ev.data && ev.data.size) chunks.push(ev.data); };
     mr.onstop = () => {
-      rec = null; stream.getTracks().forEach(t => t.stop());
+      rec = null; if (v.vuStop) v.vuStop(); draw(); stream.getTracks().forEach(t => t.stop());
       const blob = new Blob(chunks, { type: mr.mimeType || type || "audio/webm" });
       if (Date.now() - t0 < 700 || !blob.size) { label("Diktieren"); toast("Zu kurz, nichts aufgenommen"); return; }
       label("Wird in Text umgewandelt …");
@@ -212,7 +222,7 @@
         if (ta) { ta.value = (ta.value ? ta.value.replace(/\s*$/, " ") : "") + text; ta.focus(); if (ed && !ed.id) H.store.set("blDraft", ta.value); }
       }, err => toast(err.message)).finally(() => label("Diktieren"));
     };
-    try { mr.start(1000); label("Stopp"); } catch (_) { rec = null; stream.getTracks().forEach(t => t.stop()); toast("Aufnehmen ging nicht"); }
+    try { mr.start(1000); label("Stopp"); H.vuMeter(stream, v, draw); } catch (_) { rec = null; stream.getTracks().forEach(t => t.stop()); toast("Aufnehmen ging nicht"); }
   }
 
   // Neue Idee anlegen, optional vorbelegt (Teilen-Menü) und mit Wechsel in den Backlog (Kurzbefehl am App-Symbol)
