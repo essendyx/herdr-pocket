@@ -1,6 +1,7 @@
 // Prompt bei jeder Nachricht: ein Text aus den Einstellungen, den die Agents bei JEDER Nachricht als zusätzlichen
 // Kontext bekommen, nicht nur einmal beim Start wie CLAUDE.md oder AGENTS.md. Der Text liegt in every-prompt.md im
 // Zustandsordner und wird je Nachricht frisch gelesen: Änderungen gelten sofort für alle laufenden Agents.
+// Ein Schalter (every-prompt.json, {"on": false}) nimmt die Einträge heraus, der Text bleibt dabei gespeichert.
 // Weg je Agent (jeweils nur für die eingeschalteten):
 // - Claude Code: UserPromptSubmit-Hook in ~/.claude/settings.json, gibt die Datei aus (live geprüft)
 // - Codex: UserPromptSubmit-Hook in ~/.codex/hooks.json, gleiche Ausgabe (live geprüft). Codex führt neue Hooks erst
@@ -17,6 +18,7 @@ import { editClaudeSettings } from "./features.ts";
 
 export const EVERY_PROMPT_FILE = "every-prompt.md";
 export const EVERY_PROMPT_JSON = "every-prompt.hook.json";
+export const EVERY_PROMPT_STATE = "every-prompt.json";
 export const MAX_EVERY_PROMPT = 8000;
 export const EVERY_KINDS = ["claude", "codex", "agy", "opencode"];
 export class EveryPromptError extends Error { constructor(public status: number, msg: string) { super(msg); } }
@@ -27,6 +29,11 @@ const tag = (dir: string) => createHash("sha256").update(dir).digest("hex").slic
 
 export function loadEveryPrompt(dir: string): string {
   try { return readFileSync(join(dir, EVERY_PROMPT_FILE), "utf8").trim().slice(0, MAX_EVERY_PROMPT); } catch { return ""; }
+}
+
+// Schalter: an, solange nicht ausdrücklich {"on": false} gespeichert ist (ältere Stände kennen nur den Text)
+export function everyPromptOn(dir: string): boolean {
+  return readObj(join(dir, EVERY_PROMPT_STATE)).on !== false;
 }
 
 // Hook-Befehle: nur cat, kein Skript aus dem App-Ordner (überlebt Updates, PR-Tests und Umzüge des Ordners)
@@ -128,24 +135,34 @@ function writeText(dir: string, t: string): void {
   } else for (const f of [EVERY_PROMPT_FILE, EVERY_PROMPT_JSON]) if (existsSync(join(dir, f))) rmSync(join(dir, f));
 }
 
-export function saveEveryPrompt(home: string, dir: string, kinds: string[], text: unknown): { text: string; errors: string[] } {
-  if (typeof text !== "string") throw new EveryPromptError(400, "Text fehlt");
-  const t = text.replace(/\r\n/g, "\n").trim();
-  if (t.length > MAX_EVERY_PROMPT) throw new EveryPromptError(400, "Text ist länger als 8000 Zeichen");
-  writeText(dir, t);
-  return { text: t, errors: applyEveryPrompt(home, dir, kinds, !!t) };
+// Body: { text?: string, on?: boolean }. Text und Schalter getrennt: Ausschalten behält den Text.
+export function saveEveryPrompt(home: string, dir: string, kinds: string[], body: unknown): { text: string; on: boolean; errors: string[] } {
+  const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  if (!("text" in b) && !("on" in b)) throw new EveryPromptError(400, "Text fehlt");
+  if ("on" in b && typeof b.on !== "boolean") throw new EveryPromptError(400, "Schalter muss an oder aus sein");
+  let t = loadEveryPrompt(dir);
+  if ("text" in b) {
+    if (typeof b.text !== "string") throw new EveryPromptError(400, "Text fehlt");
+    t = b.text.replace(/\r\n/g, "\n").trim();
+    if (t.length > MAX_EVERY_PROMPT) throw new EveryPromptError(400, "Text ist länger als 8000 Zeichen");
+    writeText(dir, t);
+  }
+  if (typeof b.on === "boolean") writeAtomic(join(dir, EVERY_PROMPT_STATE), JSON.stringify({ on: b.on }) + "\n", 0o600);
+  const on = everyPromptOn(dir);
+  return { text: t, on, errors: applyEveryPrompt(home, dir, kinds, !!t && on) };
 }
 
-// Beim Start und wenn Agents an- oder abgeschaltet werden: Einträge passend zum gespeicherten Text.
-// Ohne Text wird beim Start nichts angefasst (eine zweite Instanz mit leerem Ordner ändert so nichts).
+// Beim Start und wenn Agents an- oder abgeschaltet werden: Einträge passend zu Text und Schalter.
+// Ohne Text wird nichts angefasst (eine zweite Instanz mit leerem Ordner ändert so nichts; die Einträge
+// hängen ohnehin am Zustandsordner, fremde bleiben also auch beim Ausschalten unberührt).
 export function syncEveryPrompt(home: string, dir: string, kinds: string[]): void {
   const t = loadEveryPrompt(dir);
   if (!t) return;
   try { if (!existsSync(join(dir, EVERY_PROMPT_JSON))) writeText(dir, t); } catch (e) { console.error("Prompt bei jeder Nachricht:", e); }
-  for (const e of applyEveryPrompt(home, dir, kinds, true)) console.error("Prompt bei jeder Nachricht:", e);
+  for (const e of applyEveryPrompt(home, dir, kinds, everyPromptOn(dir))) console.error("Prompt bei jeder Nachricht:", e);
 }
 
 export function everyPromptView(home: string, dir: string, kinds: string[], errors: string[] = []) {
   const st = everyPromptState(home, dir);
-  return { text: loadEveryPrompt(dir), agents: Object.fromEntries(kinds.filter(k => EVERY_KINDS.includes(k)).map(k => [k, st[k]])), errors, max: MAX_EVERY_PROMPT };
+  return { text: loadEveryPrompt(dir), on: everyPromptOn(dir), agents: Object.fromEntries(kinds.filter(k => EVERY_KINDS.includes(k)).map(k => [k, st[k]])), errors, max: MAX_EVERY_PROMPT };
 }
