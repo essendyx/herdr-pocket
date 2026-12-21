@@ -117,8 +117,7 @@
         sblock("Konten", sgroup("acctGroup", acctSetHTML())) +
         sblock("KI-Standardmodelle", sgroup("modelDefaultsGroup", modelDefaultsHTML())) +
         sblock("Hintergrund-KI", sgroup("aiGroup", aiSetHTML())) +
-        sblock("Prompts fürs Optimieren", sgroup("optGroup", optSetHTML())) +
-        sblock("Statusabfrage", sgroup("statusGroup", statusSetHTML())) +
+        sblock("Prompts", sgroup("optGroup", optSetHTML()) + sgroup("statusGroup", statusSetHTML())) +
         sblock("Vertrauen", sgroup("trustGroup", trustSetHTML())) +
         (feat().kinds.some(k => k === "claude" || k === "codex" || k === "opencode") ? sblock("Freigabe-Regeln", '<div class="group"><div class="row"><div class="lbl">Immer erlaubt<small>Regeln, mit denen die Agents Routinebefehle ohne Nachfrage ausführen. Ansehen, löschen, von Hand ergänzen.</small></div><button type="button" class="btn" data-permrules>Verwalten</button></div></div>') : "") +
         sblock("Leitagent", sgroup("leadGroup", leadSetHTML())) +
@@ -1047,19 +1046,59 @@
   function statusSetHTML() {
     const v = integ.status;
     if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
-    return '<div class="row col"><div class="lbl">Prompt für den Lagebericht<small>Der Knopf „Status“ im Chat eines arbeitenden Agents schickt diesen Prompt mit Verlauf und Bildschirm an das Modell des Agents oder das im Fenster gewählte. Der Agent wird nicht unterbrochen.</small></div>' +
-      '<div class="field"><label for="stPrompt">Prompt</label><textarea id="stPrompt" rows="12" spellcheck="false" data-noi18n>' + esc(v.prompt) + '</textarea></div>' +
-      '<div class="btnrow"><button type="button" class="btn primary" data-stp-save>Speichern</button>' + (v.isDefault ? "" : '<button type="button" class="btn" data-stp-reset>Standard wiederherstellen</button>') + '</div></div>';
+    return promptRow("status", PROMPTS.status.title, PROMPTS.status.info, v.isDefault);
+  }
+  // Prompts (Optimieren, Statusabfrage): in der Liste nur eine Zeile mit Stand und Knopf, bearbeitet wird im Dialog
+  const PROMPTS = {
+    agent: { title: "Optimieren: Nachricht an einen Agent", info: "Knopf „Optimieren“ im Chat. Schickt den Prompt an die gewählte KI." },
+    job: { title: "Optimieren: Aufgabe eines Auftrags", info: "Knopf „Mit KI verbessern“ bei einem geplanten Auftrag." },
+    status: { title: "Statusabfrage", info: "Knopf „Status“ im Chat eines arbeitenden Agents. Geht mit Verlauf und Bildschirm an das Modell, der Agent wird nicht unterbrochen." },
+  };
+  const promptRow = (k, title, info, isDef) => '<div class="row prow"><div class="lbl">' + esc(title) + '<small>' + esc(info) + '</small></div>' +
+    '<span class="pill' + (isDef ? "" : " done") + '">' + (isDef ? "Standard" : "Angepasst") + '</span><button type="button" class="btn" data-pedit="' + k + '">Bearbeiten</button></div>';
+  // Bearbeiten: Textfeld, Variablen zum Einfügen an der Cursorposition, Speichern, Abbrechen, Standard wiederherstellen
+  function promptOf(k) {
+    if (k === "status") { const v = integ.status || {}; return { text: v.prompt || "", standard: v.standard || "", vars: [] }; }
+    const v = integ.opt || {}; return { text: (v.prompts || {})[k] || "", standard: (v.standard || {})[k] || "", vars: (v.vars || {})[k] || [] };
+  }
+  const varRe = /\{\{\s*([a-zäöü]+)\s*\}\}/gi;
+  const usesVar = (text, vars) => [...String(text).matchAll(varRe)].some(m => vars.some(x => x.name === m[1].toLowerCase()));
+  function promptHint(k) {
+    const p = promptOf(k), ta = $("#peText"), el = document.querySelector("[data-pehint]");
+    if (!ta || !el || !p.vars.length) return;
+    el.hidden = usesVar(ta.value, p.vars);
+  }
+  function openPromptEditor(k) {
+    const P = PROMPTS[k], p = promptOf(k);
+    if (!P) return;
+    const vars = p.vars.length ? '<div class="pvars"><div class="hint">Variablen, tippen fügt an der Cursorposition ein. Beim Optimieren setzt die App die Werte ein.</div><div class="chips">' +
+      p.vars.map(x => '<button type="button" data-pvar="' + esc(x.name) + '" title="' + esc(x.desc) + '"><code data-noi18n>{{' + esc(x.name) + '}}</code> <span>' + esc(x.desc) + '</span></button>').join("") + '</div>' +
+      '<div class="hint pewarn" data-pehint>Ohne Variablen hängt die App Ordner, Verlauf und Text wie bisher automatisch an.</div></div>' : "";
+    $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter psheet" role="dialog" aria-label="' + esc(P.title) + '" data-pe="' + k + '"><div class="grab"></div><h2>' + esc(P.title) + '</h2><div class="hint">' + esc(P.info) + '</div>' +
+      '<div class="field"><label for="peText">Prompt</label><textarea id="peText" rows="14" spellcheck="false" data-noi18n>' + esc(p.text) + '</textarea></div>' + vars +
+      '<div class="btnrow"><button type="button" class="btn primary" data-pe-save>Speichern</button><button type="button" class="btn" data-close-btn>Abbrechen</button>' +
+      (p.text !== p.standard ? '<button type="button" class="btn pe-reset" data-pe-reset>Standard wiederherstellen</button>' : "") + '</div></div></div>';
+    promptHint(k);
+  }
+  document.addEventListener("input", e => { const s = e.target && e.target.id === "peText" && e.target.closest("[data-pe]"); if (s) promptHint(s.dataset.pe); });
+  function insertVar(name) {
+    const ta = $("#peText"); if (!ta) return;
+    const s = ta.selectionStart ?? ta.value.length, en = ta.selectionEnd ?? s, ins = "{{" + name + "}}";
+    ta.value = ta.value.slice(0, s) + ins + ta.value.slice(en);
+    ta.focus(); try { ta.setSelectionRange(s + ins.length, s + ins.length); } catch (_) {}
+    const sh = ta.closest("[data-pe]"); if (sh) promptHint(sh.dataset.pe);
+  }
+  function savePrompt(k, reset) {
+    const prompt = reset ? "" : ($("#peText") || {}).value || "";
+    const done = () => { H.closeSheet(); toast(reset ? "Standard wiederhergestellt" : "Gespeichert"); };
+    if (k === "status") return API.put("/api/settings/status-prompt", { prompt }).then(v => { integ.status = v; paintInteg("statusGroup"); done(); }, e => toast(e.message));
+    API.put("/api/settings/optimize-prompts", { [k]: prompt }).then(v => { integ.opt = v; paintInteg("optGroup"); done(); }, e => toast(e.message));
   }
   // Prompts fürs Optimieren: Nachricht an einen Agent und Aufgabe eines Auftrags, vorausgefüllt mit dem Standard
   function optSetHTML() {
     const v = integ.opt;
     if (!v || !v.prompts) return '<div class="row"><div class="lbl">Lade …</div></div>';
-    const one = (k, title, info) => '<div class="row col"><div class="lbl">' + title + '<small>' + info + '</small></div>' +
-      '<div class="field"><label for="opt-' + k + '">Prompt</label><textarea id="opt-' + k + '" rows="12" spellcheck="false" data-noi18n>' + esc(v.prompts[k]) + '</textarea></div>' +
-      '<div class="btnrow"><button type="button" class="btn primary" data-opt-save="' + k + '">Speichern</button>' + (v.isDefault[k] ? "" : '<button type="button" class="btn" data-opt-reset="' + k + '">Standard wiederherstellen</button>') + '</div></div>';
-    return one("agent", "Nachricht an einen Agent", "Der Knopf „Optimieren“ im Chat schickt diesen Prompt mit deiner Nachricht, dem Ordner und dem bisherigen Verlauf an die gewählte KI.") +
-      one("job", "Aufgabe eines Auftrags", "Der Knopf „Mit KI verbessern“ bei einem geplanten Auftrag. Die KI bekommt dazu Name, Ordner, Zustellweg und die Aufgabe.");
+    return ["agent", "job"].map(k => promptRow(k, PROMPTS[k].title, PROMPTS[k].info, v.isDefault[k])).join("");
   }
   function browserSetHTML() {
     const b = integ.browser;
@@ -1511,17 +1550,9 @@
       API.del("/api/settings/telegram/groups/" + encodeURIComponent(t.dataset.gdel)).then(v => { setTg(v); toast("Entfernt"); }).catch(e => toast(e.message));
       return true;
     }
-    if (t.dataset.optSave || t.dataset.optReset) {
-      const k = t.dataset.optSave || t.dataset.optReset;
-      const prompt = t.dataset.optReset ? "" : $("#opt-" + k).value;
-      API.put("/api/settings/optimize-prompts", { [k]: prompt }).then(v => { integ.opt = v; paintInteg("optGroup"); toast(t.dataset.optReset ? "Standard wiederhergestellt" : "Gespeichert"); }, e => toast(e.message));
-      return true;
-    }
-    if (t.hasAttribute("data-stp-save") || t.hasAttribute("data-stp-reset")) {
-      const prompt = t.hasAttribute("data-stp-reset") ? "" : $("#stPrompt").value;
-      API.put("/api/settings/status-prompt", { prompt }).then(v => { integ.status = v; paintInteg("statusGroup"); toast("Gespeichert"); }, e => toast(e.message));
-      return true;
-    }
+    if (t.dataset.pedit) { openPromptEditor(t.dataset.pedit); return true; }
+    if (t.dataset.pvar) { insertVar(t.dataset.pvar); return true; }
+    if (t.hasAttribute("data-pe-save") || t.hasAttribute("data-pe-reset")) { const sh = t.closest("[data-pe]"); if (sh) savePrompt(sh.dataset.pe, t.hasAttribute("data-pe-reset")); return true; }
     if (t.hasAttribute("data-caches-clean")) { cleanCaches(); return true; }
     if (t.dataset.leadLimit !== undefined) {
       const n = Number(t.dataset.leadLimit);

@@ -121,10 +121,14 @@ test("Aufgabe optimieren: Modell wählbar, ohne Werkzeuge, kennt Zustellung, Feh
   expect(cmd.slice(0, 4)).toEqual(["claude", "-p", "--model", "opus"]);
   expect(cmd).toContain("--strict-mcp-config");
   expect(cmd[cmd.indexOf("--tools") + 1]).toBe("");
+  // Standard mit Variablen: die Anleitung geht samt eingesetzten Werten als Nachricht, der Systemprompt schützt nur
   const sys = cmd[cmd.indexOf("--system-prompt") + 1];
-  expect(sys).toContain("Gib nur die überarbeitete Aufgabe zurück");
+  expect(sys).toContain("nur Material");
   const user = cmd[cmd.length - 1];
-  expect(user).toContain("such radios");
+  expect(user).toContain("Gib nur die überarbeitete Aufgabe zurück");
+  expect(user).toContain("Name des Auftrags: Kleinanzeigen");
+  expect(user).not.toContain("{{");
+  expect(user).toContain("<<<\nsuch radios\n>>>");
   expect(user).toContain("Telegram");
   expect(user).toContain("a@b.de");
   expect(seen[0].cwd).toBe(dir);
@@ -142,11 +146,12 @@ test("Nachricht an einen Agenten optimieren: eigene Anweisung, Anhang-Marken ble
   expect(await optimizePrompt(spawn, { prompt: "mach login [Bild 1]", cwd: dir }, "sonnet", "agent")).toBe("Bau den Login");
   const cmd: string[] = seen[0].cmd;
   expect(cmd[3]).toBe("sonnet");
-  const sys = cmd[cmd.indexOf("--system-prompt") + 1];
-  expect(sys).toContain("interaktiven KI-Coding-Agenten");
-  expect(sys).toContain("[Bild 1]");
-  expect(sys).not.toContain("geplante Aufträge");
   const user = cmd[cmd.length - 1];
+  expect(user).toContain("interaktiven KI-Coding-Agenten");
+  expect(user).toContain("[Bild 1]");
+  expect(user).not.toContain("geplante Aufträge");
+  expect(user).toContain("Ordner des Agenten: " + dir);
+  expect(user).toContain("(kein Verlauf)");
   expect(user).toContain("mach login [Bild 1]");
   expect(user).not.toContain("Ergebnis geht automatisch");
   expect(seen[0].cwd).toBe(dir);

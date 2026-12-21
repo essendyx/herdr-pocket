@@ -1441,10 +1441,12 @@ test("Stopp-Knopf mit Hintergrund-Agents: zweimal tippen stoppt alles, erst Hint
   await tick(20);
   expect(d.querySelector("#sheetHost h2")).toBeNull();
   expect(d.getElementById("toast")!.textContent).toBe("Nochmal tippen: alles stoppen, mit 2 Hintergrund-Agents");
-  expect(calls.some(c => c.p.startsWith("/api/agents/w1:p2/"))).toBe(false);
+  // Nur Aufrufe zählen, die etwas tun: ein noch laufendes Nachladen des Verlaufs (GET) vom Öffnen ist kein Stopp
+  const acts = () => calls.filter(c => c.m !== "GET" && c.p.startsWith("/api/agents/w1:p2/")).map(c => c.p);
+  expect(acts()).toEqual([]);
   (d.querySelector(".dhead [data-stop]") as any).click();
-  await tick(60);
-  expect(calls.filter(c => c.p.startsWith("/api/agents/w1:p2/")).map(c => c.p)).toEqual(["/api/agents/w1:p2/stop-background", "/api/agents/w1:p2/interrupt"]);
+  await until(() => acts().length >= 2);
+  expect(acts()).toEqual(["/api/agents/w1:p2/stop-background", "/api/agents/w1:p2/interrupt"]);
   expect(d.getElementById("toast")!.textContent).toBe("Gestoppt, dazu 2 Hintergrund-Agents");
   // Nur Hauptagent (Menü „Stoppen“): kein stop-background, Hinweis, dass sie weiterlaufen
   fake.interrupt = { ok: true, result: "interrupted", bg: 1 };

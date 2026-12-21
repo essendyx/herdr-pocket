@@ -89,7 +89,8 @@ function startServer() {
         const D = { agent: "Standard Agent", job: "Standard Auftrag" };
         fake.OPT ||= { ...D };
         if (req.method === "PUT") for (const k of ["agent", "job"]) if (k in body) fake.OPT[k] = body[k] || D[k as "agent"];
-        return J({ prompts: fake.OPT, standard: D, isDefault: { agent: fake.OPT.agent === D.agent, job: fake.OPT.job === D.job } });
+        const vars = { agent: [{ name: "nachricht", desc: "Deine Nachricht" }, { name: "verlauf", desc: "Chatverlauf" }], job: [{ name: "aufgabe", desc: "Die Aufgabe" }] };
+        return J({ prompts: fake.OPT, standard: D, vars, isDefault: { agent: fake.OPT.agent === D.agent, job: fake.OPT.job === D.job } });
       }
       if (u.pathname === "/api/agents" && req.method === "POST") return body && body.worktree === "dup" ? Response.json({ error: "Den Ordner idlegame-dup gibt es schon" }, { status: 409 }) : J({ pane: "w1:p9", ...(body && body.worktree ? { worktree: "idlegame-" + body.worktree.replace(/\//g, "-") } : {}) });
       if (u.pathname === "/api/preview/ticket") return J({ url: "http://localhost:" + srv.port + "/__herdr/auth?t=tk&to=%2Fpreview%2F" + body.port + "%2F" });
