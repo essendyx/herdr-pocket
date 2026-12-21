@@ -15,7 +15,8 @@ import { readAgy, agyMtime, agySessionExists } from "./agy.ts";
 import { ctxPercent, opencodeWindow } from "./ctxwin.ts";
 
 const MAX_DIFF_LINES = 300;
-const MAX_FEED = 600;
+// Genug für das Nachladen älterer Einträge im Chat (bis FEED_MAX in main.ts)
+const MAX_FEED = 6000;
 // git push eines Agents (für die CI im Chat, git.ts pushTargets)
 const PUSH_RE = /\bgit\s+(?:-C\s+\S+\s+)?push\b/;
 function notePush(info: SessionInfo, cmd: unknown, at: number, out?: unknown) {

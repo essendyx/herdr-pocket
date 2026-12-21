@@ -16,7 +16,8 @@ import { splitAnswers, stamp, type FeedItem, type PlanStep, type SessionInfo } f
 import { snippet, type SessionHits } from "./search.ts";
 import { runCmd } from "./proc.ts";
 
-const MAX_FEED = 600;
+// Genug für das Nachladen älterer Einträge im Chat (bis FEED_MAX in main.ts)
+const MAX_FEED = 6000;
 const MAX_DIFF_LINES = 300;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

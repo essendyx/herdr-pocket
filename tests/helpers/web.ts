@@ -205,6 +205,8 @@ function startServer() {
       if (u.pathname.endsWith("/prompt") && fake.blockSend) { calls.push({ m: req.method, p: decodeURIComponent(u.pathname), body: await req.json().catch(() => null) }); return new Response(JSON.stringify({ error: "Im Terminal ist ein Menü offen. Erst bedienen oder mit Esc schließen, dann senden." }), { status: 409, headers: { "content-type": "application/json" } }); }
       if (u.pathname.endsWith("/commands") && fake.manyCmds) return J({ commands: Array.from({ length: 20 }, (_, i) => ({ name: "cmd" + i, desc: "" })) });
       if (u.pathname.endsWith("/commands")) return J({ commands: [{ name: "clear", desc: "Leeren" }, { name: "compact", desc: "Zusammenfassen" }, { name: "commit-commands:commit", desc: "Commit" }, { name: "mcp", desc: "MCP" }] });
+      // Langer Verlauf: wie der Server nur die letzten n Einträge (?n=, Vorgabe 300), more sagt, ob es ältere gibt
+      if (u.pathname.endsWith("/feed") && fake.longFeed) { const n = Number(u.searchParams.get("n")) || 300; fake.feedNs.push(n); return J({ feed: fake.longFeed.slice(-n), more: fake.longFeed.length > n, screen: null, dialog: null }); }
       if (u.pathname.endsWith("/feed") && fake.quickFeed) return J({ feed: fake.quickFeed, screen: null, dialog: null, tip: fake.quickTip, ...fake.quickFeedExtra });
       if (u.pathname.endsWith("/feed") && fake.withBash) return J({ feed: [{ t: "text", v: "Bitte so:\n```\n! ping -c 1 gw\n```" }, { t: "bash", cmd: "ping -c 1 gw", at: Date.parse("2026-12-02T22:47:17Z"), out: "PING gw\n1 received", err: "warn <x>" }, { t: "bash", cmd: "sleep 9", at: Date.parse("2026-12-02T22:50:00Z") }, { t: "text", v: "Ok" }], screen: null, dialog: null });
       if (u.pathname.endsWith("/feed") && fake.withHist) return J({ feed: [{ t: "user", v: "erste" }, { t: "text", v: "Antwort" }, { t: "user", v: "zweite\nmit Zeile" }, { t: "user", v: "dritte" }], screen: null, dialog: null, tip: null, auth: null, panel: null });
@@ -308,6 +310,8 @@ fake.withSpinner = false;
 fake.withHist = false;
 fake.withBash = false;
 fake.quickFeed = null;
+fake.longFeed = null;
+fake.feedNs = [] as number[];
 fake.quickFeedExtra = {};
 fake.quickTip = null;
 fake.manyCmds = false;

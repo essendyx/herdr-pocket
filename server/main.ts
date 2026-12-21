@@ -890,6 +890,12 @@ async function session(a: Agent): Promise<SessionInfo | null> {
   sessionCache.set(a.id, key, m, info);
   return info;
 }
+// Fenster des Chats: so viele Einträge vom Ende schickt /feed (Vorgabe 300, in Schritten von 300 bis höchstens 6000)
+const FEED_STEP = 300, FEED_MAX = 6000;
+function feedWindow(v: string | null): number {
+  const n = Math.floor(Number(v));
+  return Number.isFinite(n) && n > FEED_STEP ? Math.min(n, FEED_MAX) : FEED_STEP;
+}
 // Chat zeigt den Bildschirm statt des Verlaufs, obwohl der Agent eine Sitzung hat: protokollieren (chatfallback.ts)
 const chatFallbacks = new ChatFallbacks(join(STATE_DIR, "chat-fallbacks.jsonl"));
 function noteFallback(a: Agent, reason: FallbackReason, screen: string) {
@@ -1555,7 +1561,9 @@ async function route(req: Request, url: URL): Promise<Response> {
     const ownTip = (a.kind === "codex" || a.kind === "agy" || a.kind === "opencode") && FEATURES.agentTips && i && a.status !== "working" && a.status !== "blocked" ? nextTip(APP_ROOT, STATE_DIR, a.kind) : null;
     const rw = i ? rewoundFeed(i.feed, rewound.get(a.id), a.sessionId, i.last) : null;
     if (!rw) rewound.delete(a.id);
-    return json({ feed: (rw ?? i?.feed ?? []).slice(-300), screen, fallback, dialog, runsent: runSentOf(a), tip: ownTip || (tipInfoNow && tipScreen ? { ...tipInfoNow, options: tipScreen.options } : null), auth,
+    // Nur das Ende des Verlaufs; ältere Einträge holt der Chat beim Hochscrollen mit ?n= nach (more: es gibt noch mehr)
+    const all = rw ?? i?.feed ?? [], n = feedWindow(url.searchParams.get("n"));
+    return json({ feed: all.slice(-n), more: all.length > n, screen, fallback, dialog, runsent: runSentOf(a), tip: ownTip || (tipInfoNow && tipScreen ? { ...tipInfoNow, options: tipScreen.options } : null), auth,
       panel,
       // Statuszeile beim Arbeiten (Dauer, Tokens), damit man sieht, dass wirklich noch etwas passiert
       spinner: a.status === "working" ? parseSpinner(visible) : null,

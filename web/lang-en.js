@@ -12,6 +12,7 @@ window.I18N_EN = {
 "Eingabe geleert": "Input cleared",
 "Im Eingabefeld steht schon etwas Neues": "The input already has new text",
 "Zum Neuesten": "Jump to latest",
+"Ältere Nachrichten laden": "Load older messages",
 "Kontextmenü": "Context menu",
 "Aktionen": "Actions",
 "Antwort": "Reply",

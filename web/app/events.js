@@ -84,6 +84,7 @@
     if (t.hasAttribute("data-pv-reload")) { if ($(".pview .pvbody")) previewLogin(); else { const f = $(".pview iframe"); if (f) f.src = f.src; } return; }
     if (t.hasAttribute("data-pv-signin")) { previewSignin(); return; }
     if (t.hasAttribute("data-tobottom")) { H.feedBottom(); return; }
+    if (t.hasAttribute("data-feedmore")) { H.loadOlder(state.agent); return; }
     if (t.dataset.quote) { quoteInto(t.dataset.quote); return; }
     if (t.dataset.copymsg) { const v = H.quoteTexts[t.dataset.copymsg]; if (v != null) copyText(v, "Antwort kopiert"); return; }
     if (t.dataset.speak) { if (H.speaking === t.dataset.speak) stopSpeak(); else speak(speakTexts[t.dataset.speak] || "", t.dataset.speak); return; }
