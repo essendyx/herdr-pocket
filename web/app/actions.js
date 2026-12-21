@@ -3,7 +3,7 @@
 (function () {
   const H = window.HerdrApp;
   const { $, act, API, autoGrow, byId, closeSheet, confirmSheet, draft, EFF, engModelName, esc, feat, feeds, goBack,
-    imgs, isClaude, KEYMAP, KIND_CHIP, KIND_NAME, loadFeed, loadModels, MODE, MODELS, normPick, openAgent, openShell,
+    aliasName, imgs, isClaude, KEYMAP, KIND_CHIP, KIND_NAME, loadFeed, loadModels, MODE, MODELS, normPick, openAgent, openShell,
     optPick, pickOf, PL, projName, renderList, renderMain, setProjects, shellById, showUndo, state, store, syncClear, T,
     toast, uploading, withPaths } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
@@ -322,7 +322,7 @@
     }
     try {
       await API.post("/api/agents/" + enc(id) + "/config", { [k]: v });
-      toast(k === "mode" ? "Modus: " + MODE[v].l : k === "model" ? "Modell: " + MODELS.find(m => m.v === v).n : "Effort: " + EFF[v]);
+      toast(k === "mode" ? "Modus: " + MODE[v].l : k === "model" ? "Modell: " + aliasName(v) : "Effort: " + EFF[v]);
     } catch (e) { toast(e.message); }
   }
   // Unterhaltung umbenennen ("/rename"), Claude, Codex, Antigravity und opencode (dort erst mit Sitzung).

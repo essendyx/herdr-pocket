@@ -128,10 +128,10 @@
     { v: "plan", s: "Plan", d: "Liest und plant, ändert nichts. Codex nimmt dafür einen eigenen Effort (Vorgabe mittel, in config.toml plan_mode_reasoning_effort)." },
   ];
   const MODELS = [
-    { v: "opus", n: "Opus 5.5", d: "Standard für anspruchsvolle Aufgaben" },
-    { v: "sonnet", n: "Sonnet 5.5", d: "Schneller, für Routinearbeit" },
-    { v: "haiku", n: "Haiku 5.5", d: "Am schnellsten, für Kleinkram" },
-    { v: "fable", n: "Fable 5.2", d: "" },
+    { v: "opus", n: "Opus", d: "Standard für anspruchsvolle Aufgaben" },
+    { v: "sonnet", n: "Sonnet", d: "Schneller, für Routinearbeit" },
+    { v: "haiku", n: "Haiku", d: "Am schnellsten, für Kleinkram" },
+    { v: "fable", n: "Fable", d: "" },
   ];
   const EFFORTS = [["low", "niedrig"], ["medium", "mittel"], ["high", "hoch"], ["xhigh", "sehr hoch"], ["max", "max"]];
   const EFF = Object.fromEntries(EFFORTS);
@@ -151,7 +151,16 @@
   const GLOBE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>';
   const TERM_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="m7 9 3 3-3 3M13 15h4"/></svg>';
   const countText = (a, sh) => (a ? PL(a, "{n} Agent", "{n} Agents") : T("keine Agents")) + (sh ? " · " + PL(sh, "{n} Shell", "{n} Shells") : "");
-  const modelName = id => { if (!id) return "unbekannt"; const m = MODELS.find(x => id.includes(x.v)); return m ? m.n : id.replace(/^claude-/, ""); };
+  // Echte Namen: aus der vollen ID ("claude-opus-5-6" → "Opus 5.6", wie claudeModelName im Server), für ein Alias ("opus")
+  // der Name aus dem Katalog des Servers (Version, die Claude Code dafür nimmt), sonst nur die Familie. Keine Nummer im Code.
+  const idName = id => {
+    const m = /^claude-(?:(\d+(?:-\d+)*)-)?([a-z]+)(?:-(\d+(?:-\d+)*))?/.exec(id);
+    if (!m) return null;
+    const nums = (m[1] || m[3] || "").split("-").filter(n => n && n.length < 8);
+    return m[2][0].toUpperCase() + m[2].slice(1) + (nums.length ? " " + nums.join(".") : "");
+  };
+  const aliasName = v => { const c = H.MC && H.MC.engines.find(x => x.engine === "claude"), m = c && c.models.find(x => x.id === v); return m ? m.name : (MODELS.find(x => x.v === v) || { n: v }).n; };
+  const modelName = id => { if (!id) return "unbekannt"; const n = idName(id); if (n) return n; const m = MODELS.find(x => id.includes(x.v)); return m ? aliasName(m.v) : id; };
   const modelKey = id => { const m = MODELS.find(x => (id || "").includes(x.v)); return m ? m.v : "opus"; };
   // Agent-Arten: Claude, Codex (ChatGPT-Abo), Antigravity (Google-Konto), opencode mit lokalem Modell
   const KIND_NAME = { claude: "Claude", codex: "Codex", agy: "Antigravity", opencode: "Lokale KI" };
@@ -252,6 +261,6 @@
   // Für die anderen Teile: Konstanten
   Object.assign(H, { halte, haelt, losgelassen, $, aiProv, API, app, BACK, BROWSER_VERB, browserTool, CAPPED, CHEV, CLEARX, countText, draft, EFF,
     EFFORTS, esc, feat, feeds, GLOBE_SVG, hasAi, hasChat, hasJobs, home, IOS_APP, isClaude, isDesk, KEYMAP, KIND_LONG,
-    CODEX_MODES, KIND_NAME, kindName, md, MODE, modelKey, modelName, MODELS, MODES, MUTE_SVG, PL, RANK, RESUMABLE, safeSvg,
+    aliasName, CODEX_MODES, KIND_NAME, kindName, md, MODE, modelKey, modelName, MODELS, MODES, MUTE_SVG, PL, RANK, RESUMABLE, safeSvg,
     SEND, SHORT, ST, state, store, T, TERM_SVG, usesBrowser, webUrl });
 })();
