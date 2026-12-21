@@ -63,7 +63,13 @@ run_cmd() {
       if ! printf '%s' "$img" | grep -Eqx '[a-z0-9][a-z0-9./_-]*(:[A-Za-z0-9._-]+)?'; then result "$id" false "Kein gültiges Browser-Image in .env, install.sh erneut ausführen"; return 0; fi
       old=$(sed -n 's/^COMPOSE_PROFILES=//p' "$ENVF" | head -1)
       log="$CTL_DIR/browser.log"; echo "phase pull" > "$log"; chmod 600 "$log"
-      if ! docker pull "$img" >> "$log" 2>&1; then result "$id" false "Chrome ließ sich nicht herunterladen"; return 0; fi
+      # Die Registry bremst gelegentlich (toomanyrequests) oder der Download bricht ab: mit Pausen erneut versuchen
+      pulled=n
+      for w in ${CTL_PULL_WAIT-5 15 30} end; do
+        if docker pull "$img" >> "$log" 2>&1; then pulled=j; break; fi
+        [ "$w" = end ] || sleep "$w"
+      done
+      if [ "$pulled" != j ]; then result "$id" false "Chrome ließ sich nicht herunterladen"; return 0; fi
       echo "phase start" >> "$log"
       set_env COMPOSE_PROFILES "$(profiles_with "$old" browser)" || { result "$id" false "Einstellung ließ sich nicht speichern"; return 0; }
       if ! dc --profile browser up -d --no-deps browser >> "$log" 2>&1; then set_env COMPOSE_PROFILES "$old"; result "$id" false "Chrome ließ sich nicht starten"; return 0; fi

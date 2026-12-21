@@ -24,7 +24,7 @@ X
 chmod +x "$T/bin/docker"
 # Rechnerarchitektur fälschen: Chrome gibt es nur auf x86_64
 printf '#!/bin/sh\necho "${FAKE_ARCH:-x86_64}"\n' > "$T/bin/uname"; chmod +x "$T/bin/uname"
-export PATH="$T/bin:$PATH" FAKE_LOG="$T/log" FAKE_FAIL="" CTL_DIR="$T/ctl" POCKET_DIR="$T/pocket" COMPOSE_PROJECT_NAME=testpocket CTL_HEALTH_WAIT=3
+export PATH="$T/bin:$PATH" FAKE_LOG="$T/log" FAKE_FAIL="" CTL_DIR="$T/ctl" POCKET_DIR="$T/pocket" COMPOSE_PROJECT_NAME=testpocket CTL_HEALTH_WAIT=3 CTL_PULL_WAIT="0 0"
 FAIL=0
 check() { local name=$1; shift; if "$@"; then echo "ok   $name"; else echo "FEHL $name"; FAIL=1; fi; }
 reset() { : > "$T/log"; rm -f "$T/ctl/"*; printf 'POCKET_IMAGE=ghcr.io/x/herdr-pocket\nPOCKET_TAG=sha-1111111\nPORT=7683\nCOMPOSE_PROFILES=cloudflare\nBROWSER_IMAGE=lscr.io/linuxserver/chrome:158.0-ls141\n' > "$T/pocket/.env"; : > "$T/pocket/compose.yaml"; FAKE_FAIL=""; export FAKE_ARCH=x86_64 FAKE_STATE="running 0 healthy" FAKE_IMAGES="" FAKE_FILES="" FAKE_IMG_ID=0000000000aa; }
@@ -110,6 +110,7 @@ check "browser-on zweimal: Profil einmal" grep -qx 'COMPOSE_PROFILES=cloudflare,
 
 reset; FAKE_FAIL="pull lscr"; req '{"id":"b1b2c3d7","cmd":"browser-on"}'
 check "Download scheitert: Ergebnis false" has '"ok":false'
+check "Download scheitert: drei Versuche" test "$(grep -c 'pull lscr' "$T/log")" -eq 3
 check "Download scheitert: Profil unverändert" grep -qx 'COMPOSE_PROFILES=cloudflare' "$T/pocket/.env"
 check "Download scheitert: kein up" bash -c "! grep -q 'up -d' '$T/log'"
 

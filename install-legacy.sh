@@ -688,9 +688,15 @@ services:
     security_opt:
       - seccomp:unconfined
 EOF
-  # Zweiter Versuch nach kurzer Pause (Laden des Images bricht gelegentlich ab); bei Misserfolg den Grund zeigen
+  # Weitere Versuche mit Pausen (Laden des Images bricht gelegentlich ab, oder die Registry bremst mit toomanyrequests);
+  # bei Misserfolg den Grund zeigen
   need_sudo
-  if cout=$(sudo docker compose -f "$BROWSER_DIR/compose.yaml" up -d 2>&1) || { sleep 5; cout=$(sudo docker compose -f "$BROWSER_DIR/compose.yaml" up -d 2>&1); }; then
+  bup=n
+  for w in 5 15 30 end; do
+    if cout=$(sudo docker compose -f "$BROWSER_DIR/compose.yaml" up -d 2>&1); then bup=j; break; fi
+    [ "$w" = end ] || sleep "$w"
+  done
+  if [ "$bup" = j ]; then
     ok "Chrome-Container läuft (nur 127.0.0.1:7684 und :9222)"
   else
     warn "Chrome-Container startet nicht: sudo docker compose -f $BROWSER_DIR/compose.yaml up"

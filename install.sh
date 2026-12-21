@@ -797,6 +797,14 @@ fi
 # Für Rückgriff und Aufräumen: das bisherige Image heißt danach <image>:previous
 PREV_ID=$OLD_APP_ID; [ -n "$PREV_ID" ] || PREV_ID=$OLD_HERDR_ID
 if [ -n "$PREV_ID" ] && [ "$PREV_ID" != "$NEW_ID" ]; then docker tag "$PREV_ID" "$IMAGE:previous" >/dev/null 2>&1 || true; fi
+# Chrome vorab laden, mit Pausen und weiteren Versuchen: die Registry bremst gelegentlich (toomanyrequests).
+# Klappt es gar nicht, versucht es "up" unten noch einmal und zeigt den Fehler
+if on BROWSER && ! docker image inspect "$BROWSER_IMAGE" >/dev/null 2>&1; then
+  for w in 5 15 30 end; do
+    docker pull -q "$BROWSER_IMAGE" >/dev/null 2>&1 && break
+    [ "$w" = end ] || { echo "   Chrome download failed, trying again in ${w}s"; sleep "$w"; }
+  done
+fi
 upout() { local out; out=$("$@" 2>&1) || { printf '%s\n' "$out" | tail -20 | sed 's/^/   | /'; die "Start failed: docker compose -p $PROJECT --project-directory $D up -d"; }; }
 if [ "$KEEP_HERDR" = j ]; then
   upout dc up -d --no-recreate herdr
