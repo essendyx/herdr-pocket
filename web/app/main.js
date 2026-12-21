@@ -76,6 +76,8 @@
     if (!fs || fs.id !== "feedScroll" || !feedVisible(fs)) return;
     feedStick = fs.scrollHeight - fs.scrollTop - fs.clientHeight < 60; feedTop = fs.scrollTop;
     syncToBottom();
+    // Fast oben angekommen: ältere Einträge nachladen, falls es welche gibt (nav.js, loadOlder)
+    if (fs.scrollTop < 300 && state.agent && (H.feeds[state.agent] || {}).more) H.loadOlder(state.agent);
   }, true);
   // Knopf "Zum Neuesten" über dem Eingabefeld: sichtbar, sobald man im Chat hochgescrollt hat, mit Punkt, wenn
   // seitdem Neues dazugekommen ist
@@ -139,9 +141,12 @@
     const sel = ta ? [ta.selectionStart, ta.selectionEnd] : null;
     const fs = $("#feedScroll");
     const vis = feedVisible(fs);
-    const atBottom = !fs || (vis ? fs.scrollHeight - fs.scrollTop - fs.clientHeight < 60 : feedStick);
-    const top = fs ? (vis ? fs.scrollTop : feedTop) : 0;
+    let atBottom = !fs || (vis ? fs.scrollHeight - fs.scrollTop - fs.clientHeight < 60 : feedStick);
+    let top = fs ? (vis ? fs.scrollTop : feedTop) : 0;
     const kept = fn() === true;
+    // Ältere Einträge kamen oben dazu: um ihre Höhe weiter unten stehen bleiben, damit der Blick nicht springt
+    const an = H.feedAnchor, nfs = an && $("#feedScroll");
+    if (an && feedVisible(nfs)) { top = an.top + nfs.scrollHeight - an.h; atBottom = false; H.feedAnchor = null; }
     const nt = $("#msg");
     const key = state.shell ? "s:" + state.shell : state.agent;
     const mic = document.querySelector("[data-mic]"); if (mic) mic.classList.toggle("rec", !!(H.rec || H.voice));

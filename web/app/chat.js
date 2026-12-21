@@ -357,6 +357,8 @@
     const vh = H.vorhabenParts ? H.vorhabenParts(a) : { top: [], end: [] };
     if (!F) return [...vh.top, '<div class="loading">Lade Verlauf …</div>', ...vh.end];
     const h = [...vh.top];
+    // Der Server schickt nur das Ende des Verlaufs; ältere Einträge per Knopf oder beim Hochscrollen (nav.js, loadOlder)
+    if (F.more) h.push('<div class="feedmore"><button type="button" class="btn" data-feedmore' + (H.olderBusy ? ' disabled>Lade …' : '>Ältere Nachrichten laden') + '</button></div>');
     let grp = [];
     const seenGk = {};
     const flush = (live) => {

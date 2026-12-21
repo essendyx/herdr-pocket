@@ -7,7 +7,7 @@
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const renderAll = (...a) => H.renderAll(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
-  H.share({ goBack, loadActivity, loadChanges, loadFeed, markSeen, markTabs, openAgent, openShell, pollScreen,
+  H.share({ goBack, loadActivity, loadChanges, loadFeed, loadOlder, markSeen, markTabs, openAgent, openShell, pollScreen,
     postSeen, renderSide, setHash, setTab });
   // Navigation
   const isListTab = t => t === "agents" || t === "projects";
@@ -38,7 +38,7 @@
   function setHash(h) { if (IOS_APP) return; try { history.replaceState(null, "", h); } catch (_) {} }
   function openAgent(id) {
     if (!byId(id)) { toast("Agent läuft nicht mehr"); return; }
-    state.shell = null; state.agent = id; state.view = hasChat(byId(id)) ? "chat" : "term"; state.planOpen = false; H.feedStick = true;
+    state.shell = null; state.agent = id; state.view = hasChat(byId(id)) ? "chat" : "term"; state.planOpen = false; H.feedStick = true; delete feedN[id];
     if (!isListTab(state.tab)) state.tab = state.list;
     markTabs(); app.dataset.mview = "main";
     setHash("#agent-" + id.replace(/:/g, "-"));
@@ -66,10 +66,24 @@
     const n = (fbTries[id] = (fbTries[id] || 0) + 1);
     if (n <= 6) setTimeout(() => { if (state.agent === id) loadFeed(id); }, 1500 * n);
   }
+  // Der Server schickt nur die letzten Einträge (300). Beim Hochscrollen bis zum Anfang oder per Knopf holt loadOlder jeweils
+  // 300 mehr: feedN merkt sich je Agent das größere Fenster, auch für das laufende Nachladen. Beim Öffnen gilt wieder 300.
+  const FEED_STEP = 300, feedN = {};
+  let olderBusy = false;
+  async function loadOlder(id) {
+    const F = feeds[id];
+    if (olderBusy || !id || !F || !F.more) return;
+    olderBusy = H.olderBusy = true;
+    renderMain();
+    // Scrollstand halten: nach dem Neuzeichnen um die neu hinzugekommene Höhe weiter unten (main.js, keepComposer)
+    const fs = $("#feedScroll"); if (fs && fs.clientHeight > 0) H.feedAnchor = { h: fs.scrollHeight, top: fs.scrollTop };
+    feedN[id] = Math.max(FEED_STEP, (F.feed || []).length) + FEED_STEP;
+    try { await loadFeed(id); } finally { olderBusy = H.olderBusy = false; H.feedAnchor = null; if (state.agent === id) renderMain(); }
+  }
   async function loadFeed(id) {
     const prev = feeds[id];
     let sig;
-    try { const r = await API.get("/api/agents/" + encodeURIComponent(id) + "/feed"); retryFallback(id, r); sig = JSON.stringify(r); if (prev && prev.sig === sig) return; feeds[id] = r; r.sig = sig; } catch (_) { return; }
+    try { const r = await API.get("/api/agents/" + encodeURIComponent(id) + "/feed" + (feedN[id] > FEED_STEP ? "?n=" + feedN[id] : "")); retryFallback(id, r); sig = JSON.stringify(r); if (prev && prev.sig === sig) return; feeds[id] = r; r.sig = sig; } catch (_) { return; }
     // Beginn der laufenden Runde aus der Statuszeile; kleine Abweichungen beim Nachladen nicht übernehmen, sonst springt die Uhr
     const sp = feeds[id].spinner;
     if (sp && sp.secs != null) {
