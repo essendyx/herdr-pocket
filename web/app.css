@@ -534,9 +534,13 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .changes .diff .h button { margin-left: 4px; color: var(--accent); font-weight: 600; font-size: 13px; flex: none; }
 .quota { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--muted); padding-top: 10px; }
 .quota .q { display: flex; align-items: center; gap: 6px; }
-.quota .mini { width: 46px; height: 5px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.quota .mini { position: relative; width: 46px; height: 5px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
 .quota .mini i { display: block; height: 100%; background: var(--accent); }
-.quota .mini.hot i { background: var(--blocked); }
+/* Ampel: reicht (grün), wird knapp (gelb), Limit vor dem Zurücksetzen erreicht (rot); Strich = vergangene Zeit */
+.quota .mini.ok i { background: var(--done); }
+.quota .mini.tight i { background: #d9a400; }
+.quota .mini.over i { background: #d14343; }
+.quota .mini b { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--fg); opacity: 0.55; }
 .meter { display: grid; gap: 6px; flex: 1; min-width: 0; }
 .meter .bar { height: 8px; border-radius: 4px; background: var(--surface-2); overflow: hidden; }
 .meter .bar i { display: block; height: 100%; background: var(--accent); }

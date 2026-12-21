@@ -183,7 +183,8 @@ test("Abo-Zeilen: Claude und ChatGPT untereinander, ChatGPT allein auch", async 
     const lines = [...d.querySelectorAll("#quota .qline")].map((x: any) => x.textContent);
     expect(lines.length).toBe(2);
     expect(lines[0]).toContain("Claude"); expect(lines[1]).toContain("ChatGPT"); expect(lines[1]).toContain("85 %");
-    expect(d.querySelectorAll("#quota .qline")[1].querySelector(".mini.hot")).not.toBeNull();
+    // 85 % drei Stunden vor dem Zurücksetzen der Woche: hochgerechnet unter 90 %, reicht also
+    expect(d.querySelectorAll("#quota .qline")[1].querySelectorAll(".mini")[1].className).toBe("mini ok");
     await w.happyDOM.abort(); w.close();
     st.usage = null;
     w = await boot(); d = w.document;
@@ -192,6 +193,46 @@ test("Abo-Zeilen: Claude und ChatGPT untereinander, ChatGPT allein auch", async 
     expect([...d.querySelectorAll("#quota .qline")].map((x: any) => x.textContent.slice(0, 7))).toEqual(["ChatGPT"]);
     await w.happyDOM.abort(); w.close();
   } finally { st.usage = wu; delete st.usageCodex; }
+});
+
+test("Limit-Ampel: Verbrauch gegen vergangene Zeit, grün, gelb, rot", async () => {
+  const w = await boot();
+  const P = (w as any).HerdrApp.limitPace, H = 3600_000, D = 24 * H, WEEK = 7 * D, now = Date.parse("2026-12-21T23:48:00");
+  // Beispiel: 18 % nach gut zwei Tagen und fünf Stunden, Zurücksetzen Samstag 19 Uhr
+  const sat = Date.parse("2026-12-26T19:00:00");
+  let p = P({ pct: 18, resetsAt: sat }, WEEK, now);
+  expect(p.lv).toBe("ok");
+  expect(p.done).toBe(31);
+  expect(p.proj).toBe(57);
+  // Knapp: hochgerechnet 90 bis 100 %
+  expect(P({ pct: 45, resetsAt: now + 3.5 * D }, WEEK, now).lv).toBe("tight");
+  // Rot: 60 % nach der halben Woche, Limit wäre nach 5,83 Tagen erreicht, also vor dem Zurücksetzen
+  p = P({ pct: 60, resetsAt: now + 3.5 * D }, WEEK, now);
+  expect(p.lv).toBe("over");
+  expect(Math.round((p.reachAt - (now - 3.5 * D)) / H)).toBe(140);
+  expect(P({ pct: 100, resetsAt: now + D }, WEEK, now)).toMatchObject({ lv: "over", reachAt: 0 });
+  // Erstes Zehntel des Fensters zählt wie ein Zehntel: 2 % nach einer Stunde der Woche ist noch grün
+  expect(P({ pct: 2, resetsAt: now + WEEK - H }, WEEK, now).lv).toBe("ok");
+  // 5 Stunden: 70 % nach 2 Stunden ist rot
+  expect(P({ pct: 70, resetsAt: now + 3 * H }, 5 * H, now).lv).toBe("over");
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Limit-Ampel in der Abo-Zeile: Farbe, Zeitstrich und Erklärung", async () => {
+  const st = STATE as any, wu = st.usage, D = 86400_000;
+  st.usage = { at: 0, five: { pct: 90, resetsAt: Date.now() + 2.5 * 3600_000 }, week: { pct: 18, resetsAt: Date.now() + 4.8 * D } };
+  try {
+    const w = await boot(), d = w.document;
+    await new Promise(r => setTimeout(r, 50));
+    const [five, week] = [...d.querySelectorAll("#quota .qline .q")] as any[];
+    expect(five.querySelector(".mini").className).toBe("mini over");
+    expect(five.getAttribute("title")).toContain("Bei gleichem Tempo ist das Limit");
+    expect(week.querySelector(".mini").className).toBe("mini ok");
+    expect(week.querySelector(".mini b").getAttribute("style")).toBe("left:31%");
+    expect(week.getAttribute("title")).toContain("18 % verbraucht, 31 % der Zeit vergangen.");
+    expect(week.getAttribute("title")).toContain("Reicht bei gleichem Tempo bis zum Zurücksetzen.");
+    await w.happyDOM.abort(); w.close();
+  } finally { st.usage = wu; }
 });
 
 test("Ohne Claude, aber mit Codex als Hintergrund-KI: Aufträge und Optimieren wieder da", async () => {

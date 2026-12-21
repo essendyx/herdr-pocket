@@ -6,6 +6,18 @@
     PL, RANK, SHORT, state, T, TERM_SVG, usesBrowser } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const autoBlockHTML = (...a) => H.autoBlockHTML(...a);
+  // Ampel fürs Abo-Limit: Verbrauch gegen die schon vergangene Zeit des Fensters (len: 5 h bzw. 7 Tage, endet bei resetsAt).
+  // Hochgerechnet auf das ganze Fenster (proj): unter 90 % reicht es (ok), bis 100 % wird es knapp (tight), darüber ist
+  // das Limit vor dem Zurücksetzen erreicht (over, reachAt: wann). Im ersten Zehntel des Fensters zählt es wie ein Zehntel,
+  // sonst färbt schon ein kleiner Anfangsverbrauch rot.
+  function limitPace(w, len, now) {
+    const done = Math.min(1, Math.max(0, 1 - (w.resetsAt - now) / len)), start = w.resetsAt - len;
+    const proj = w.pct >= 100 ? 100 : w.pct / Math.max(done, 0.1);
+    const lv = w.pct >= 100 || proj > 100 ? "over" : proj >= 90 ? "tight" : "ok";
+    // Zeitpunkt beim tatsächlichen Tempo bisher
+    const reachAt = lv === "over" && w.pct < 100 && done > 0 ? start + len * done * 100 / w.pct : 0;
+    return { done: Math.round(done * 100), proj: Math.round(proj), lv, reachAt: reachAt && reachAt < w.resetsAt ? reachAt : 0 };
+  }
   const briefHTML = (...a) => H.briefHTML(...a);
   const hashStr = (...a) => H.hashStr(...a);
   const hereLabel = (...a) => H.hereLabel(...a);
@@ -15,7 +27,7 @@
   const refreshState = (...a) => H.refreshState(...a);
   const tsearchHTML = (...a) => H.tsearchHTML(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
-  H.share({ act, ago, renderConn, renderList, toast, wake });
+  H.share({ act, ago, limitPace, renderConn, renderList, toast, wake });
   const openSession = (...a) => H.openSession(...a);
   // Statuszahlen: am Handy seitlich wischen, am PC schiebt das Mausrad die Reihe seitlich (nur wenn sie überläuft)
   { const c = $("#counts");
@@ -323,14 +335,17 @@
     // Gespräch über alle Agents: braucht die Hintergrund-KI und mindestens einen Agent
     const tall = $("[data-talkall]"); if (tall) tall.hidden = !(H.hasAi() && H.S.agents.length);
     // Abo-Verbrauch wie im Entwurf: 5 Stunden und Woche, mit Zeitpunkt des Zurücksetzens
-    const U = H.S.usage, qw = (label, w) => {
+    // Ampel je Fenster (limitPace): Balken in Grün, Gelb oder Rot, der Strich darauf zeigt die vergangene Zeit
+    const U = H.S.usage, now = Date.now(), qw = (label, w, len) => {
       if (!w) return "";
-      const d = new Date(w.resetsAt), soon = w.resetsAt - Date.now() < 86400000;
-      const when = soon ? d.toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) : I18N.date(d, { weekday: "short" }) + " " + d.toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" });
-      return '<span class="q" title="Zurückgesetzt ' + esc(when) + '">' + label + ' <span class="mini' + (w.pct >= 80 ? " hot" : "") + '"><i style="width:' + w.pct + '%"></i></span>' + w.pct + ' %<small>' + esc(when) + '</small></span>';
+      const at = ts => { const d = new Date(ts), t = d.toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }); return ts - now < 86400000 ? t : I18N.date(d, { weekday: "short" }) + " " + t; };
+      const when = at(w.resetsAt), p = limitPace(w, len, now);
+      const tip = T("Zurückgesetzt {zeit}.", { zeit: when }) + " " + T("{p} % verbraucht, {t} % der Zeit vergangen.", { p: String(w.pct), t: String(p.done) }) + " " +
+        (p.lv === "over" ? (w.pct >= 100 ? T("Limit erreicht.") : p.reachAt ? T("Bei gleichem Tempo ist das Limit {zeit} erreicht.", { zeit: at(p.reachAt) }) : T("Bei gleichem Tempo ist das Limit vor dem Zurücksetzen erreicht.")) : p.lv === "tight" ? T("Wird bei gleichem Tempo knapp.") : T("Reicht bei gleichem Tempo bis zum Zurücksetzen."));
+      return '<span class="q" title="' + esc(tip) + '" aria-label="' + esc(label + ": " + tip) + '">' + label + ' <span class="mini ' + p.lv + '"><i style="width:' + w.pct + '%"></i><b style="left:' + p.done + '%"></b></span>' + w.pct + ' %<small>' + esc(when) + '</small></span>';
     };
     // Je Abo eine Zeile: Claude (Statuszeile) und ChatGPT (aus den Codex-Verläufen)
-    const C = H.S.usageCodex, line = (name, u) => '<div class="qline"><span>' + name + '</span>' + (qw("5 h", u.five) || '<span class="q"></span>') + (qw("Woche", u.week) || '<span class="q"></span>') + '</div>';
+    const C = H.S.usageCodex, line = (name, u) => '<div class="qline"><span>' + name + '</span>' + (qw("5 h", u.five, 5 * 3600_000) || '<span class="q"></span>') + (qw("Woche", u.week, 7 * 86400_000) || '<span class="q"></span>') + '</div>';
     // Nach einem Kontowechsel: Sitzungen mit vorherigem Konto (ihr Abo-Stand zählt nicht mehr), Neustart auf Nachfrage
     const old = H.oldAcctHTML ? H.oldAcctHTML() : "";
     const qh = (U ? line("Claude", U) : "") + (C ? line("ChatGPT", C) : "") + old;
