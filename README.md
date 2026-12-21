@@ -37,7 +37,7 @@ Coding agents stop whenever they need an approval or an answer. Once you leave t
 - **Review:** git changes with inline review comments, commit and push, pull requests with CI status, a file browser and editor, dev server preview.
 - **Agents:** start Claude Code, Codex, Antigravity CLI or opencode in any project, in a separate git worktree when needed; idle agents sleep and resume on tap. A lead agent splits a task into sub-tasks, you approve its plan once, then it steers its own agents.
 - **Notifications:** web push when an agent waits or finishes (approve right from the notification), usage limit alerts, a briefing of what happened while you were away.
-- **More:** scheduled jobs, voice conversations about an agent's work, cost tracking at API prices, cross-session search, backup and restore.
+- **More:** scheduled jobs, voice conversations about an agent's work, cost tracking at API prices, cross-session search, backup and restore, remote control over MCP (agents, schedules and all settings).
 
 See [docs/features.md](docs/features.md) for the complete list.
 
@@ -88,7 +88,7 @@ Read [SECURITY.md](SECURITY.md) for the threat model and how to report a vulnera
 | All features | [docs/features.md](docs/features.md) |
 | Installation, agent browser, usage status line | [docs/install.md](docs/install.md) |
 | Environment variables | [docs/configuration.md](docs/configuration.md) |
-| Remote control over MCP (e.g. a Claude connector) | [docs/remote-mcp.md](docs/remote-mcp.md) |
+| Remote control over MCP (e.g. a Claude connector), also reading and changing settings | [docs/remote-mcp.md](docs/remote-mcp.md) |
 | CI, releases, updates, testing pull requests | [docs/releases.md](docs/releases.md) |
 | Requirements per component (German) | [docs/installation-anforderungen.md](docs/installation-anforderungen.md) |
 
