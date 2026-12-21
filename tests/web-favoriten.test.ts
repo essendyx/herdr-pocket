@@ -98,30 +98,43 @@ test("Projekt außerhalb des Projektordners: kein Stern", async () => {
   } finally { st.projectsRoot = was; }
 });
 
-test("Einstellungen: Prompts fürs Optimieren vorausgefüllt, speichern und auf Standard zurück", async () => {
+test("Einstellungen: Prompts als kompakte Zeilen, Bearbeiten im Dialog mit Variablen, speichern und auf Standard zurück", async () => {
   fake.OPT = null;
   const w = await openSettings(); const d = w.document;
-  const ta = await until(() => d.getElementById("opt-agent") as any);
+  const edit = await until(() => d.querySelector('[data-pedit="agent"]') as any);
+  // Kein großes Textfeld mehr in der Liste, nur Zeilen mit Stand
+  expect(d.querySelector("#optGroup textarea, #statusGroup textarea")).toBeNull();
+  expect(d.querySelectorAll("#optGroup [data-pedit]").length).toBe(2);
+  expect(edit.closest(".row")!.textContent).toContain("Standard");
+  edit.click();
+  const ta = await until(() => d.getElementById("peText") as any);
   expect(ta.value).toBe("Standard Agent");
-  expect((d.getElementById("opt-job") as any).value).toBe("Standard Auftrag");
-  expect(d.querySelector("[data-opt-reset]")).toBeNull();
-  ta.value = "Kurz und knapp";
+  // Ohne Variablen: Hinweis sichtbar; Variable an der Cursorposition einfügen blendet ihn aus
+  const hint = d.querySelector("[data-pehint]") as any;
+  expect(hint.hidden).toBe(false);
+  ta.setSelectionRange(8, 8);
+  (d.querySelector('[data-pvar="verlauf"]') as any).click();
+  expect(ta.value).toBe("Standard{{verlauf}} Agent");
+  expect(hint.hidden).toBe(true);
+  expect(d.querySelector("[data-pe-reset]")).toBeNull();
   calls.length = 0;
-  (d.querySelector('[data-opt-save="agent"]') as any).click();
+  (d.querySelector("[data-pe-save]") as any).click();
   await tick(80);
   await eventually(() => {
-    expect(calls.find(c => c.p === "/api/settings/optimize-prompts" && c.m === "PUT")!.body).toEqual({ agent: "Kurz und knapp" });
-    expect((d.getElementById("opt-agent") as any).value).toBe("Kurz und knapp");
+    expect(calls.find(c => c.p === "/api/settings/optimize-prompts" && c.m === "PUT")!.body).toEqual({ agent: "Standard{{verlauf}} Agent" });
+    expect(d.getElementById("peText")).toBeNull();
+    expect(d.querySelector('[data-pedit="agent"]')!.closest(".row")!.textContent).toContain("Angepasst");
+    expect(d.querySelector('[data-pedit="job"]')!.closest(".row")!.textContent).toContain("Standard");
   });
-  const reset = d.querySelector('[data-opt-reset="agent"]') as any;
-  expect(reset).not.toBeNull();
-  expect(d.querySelector('[data-opt-reset="job"]')).toBeNull();
+  // Wieder öffnen: Standard wiederherstellen
+  (d.querySelector('[data-pedit="agent"]') as any).click();
+  const reset = await until(() => d.querySelector("[data-pe-reset]") as any);
   calls.length = 0;
   reset.click();
   await tick(80);
   await eventually(() => {
     expect(calls.find(c => c.p === "/api/settings/optimize-prompts" && c.m === "PUT")!.body).toEqual({ agent: "" });
-    expect((d.getElementById("opt-agent") as any).value).toBe("Standard Agent");
+    expect(d.querySelector('[data-pedit="agent"]')!.closest(".row")!.textContent).toContain("Standard");
   });
   await w.happyDOM.abort(); w.close();
   fake.OPT = null;
