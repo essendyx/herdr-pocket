@@ -83,6 +83,7 @@ import { runSelftest, selftestMessage, screenSaver, type SelftestResult } from "
 import { listCommands, newChatCmd, type Cmd } from "./commands.ts";
 import { loadTabsConfig, parseTabsConfig, sweepTabs, TabSweeper, TabsConfigError } from "./browsertabs.ts";
 import { loadOptPrompts, saveOptPrompts, optPromptsView, OptPromptError } from "./optprompts.ts";
+import { saveEveryPrompt, syncEveryPrompt, everyPromptView, EveryPromptError } from "./everyprompt.ts";
 import { loadStatusPrompt, saveStatusPrompt, agentModelPick, statusUserPrompt, StatusError, DEFAULT_STATUS_PROMPT } from "./statuscheck.ts";
 import { hasNameMaterial, parseAiName, renameAiUser, RENAME_AI_SYSTEM } from "./renameai.ts";
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName, pickPrefs, pagePrefs } from "./store.ts";
@@ -231,6 +232,8 @@ const TOOL_ENV = { ...process.env, PATH: toolPath(homedir(), process.env.PATH ||
 // Eingerichtete Bausteine (features.json vom Installationsassistenten, sonst erkannt); gilt bis zum Neustart der App
 const whichTool = (c: string) => Bun.which(c, { PATH: TOOL_ENV.PATH });
 let FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool);
+// Prompt bei jeder Nachricht: Hook in ~/.claude/settings.json passend zum gespeicherten Text (siehe everyprompt.ts)
+syncEveryPrompt(homedir(), STATE_DIR);
 // Datenformat vermerken, damit ein Rücksprung auf eine Version, die es nicht lesen kann, abgelehnt wird
 try { markStateFormat(STATE_DIR); } catch (e) { console.error("Datenformat:", e); }
 const APP_ROOT = join(import.meta.dir, "..");
@@ -2049,6 +2052,12 @@ async function route(req: Request, url: URL): Promise<Response> {
   if (req.method === "PUT" && p === "/api/settings/status-prompt") {
     try { const prompt = saveStatusPrompt(STATE_DIR, (await body()).prompt); return json({ prompt, standard: DEFAULT_STATUS_PROMPT, isDefault: prompt === DEFAULT_STATUS_PROMPT }); }
     catch (e) { if (e instanceof StatusError) return fail(e.status, e.message); throw e; }
+  }
+  // Prompt bei jeder Nachricht an Claude Code (UserPromptSubmit-Hook), siehe everyprompt.ts
+  if (req.method === "GET" && p === "/api/settings/every-prompt") return json(everyPromptView(homedir(), STATE_DIR));
+  if (req.method === "PUT" && p === "/api/settings/every-prompt") {
+    try { saveEveryPrompt(homedir(), STATE_DIR, (await body()).text); return json(everyPromptView(homedir(), STATE_DIR)); }
+    catch (e) { if (e instanceof EveryPromptError) return fail(e.status, e.message); throw e; }
   }
   // Prompts für „Verbessern“ (Nachricht an einen Agent, Aufgabe eines Auftrags), siehe optprompts.ts
   if (req.method === "GET" && p === "/api/settings/optimize-prompts") return json(optPromptsView(STATE_DIR));

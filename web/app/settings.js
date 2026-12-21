@@ -117,6 +117,7 @@
         sblock("Konten", sgroup("acctGroup", acctSetHTML())) +
         sblock("KI-Standardmodelle", sgroup("modelDefaultsGroup", modelDefaultsHTML())) +
         sblock("Hintergrund-KI", sgroup("aiGroup", aiSetHTML())) +
+        (feat().kinds.includes("claude") ? sblock("Bei jeder Nachricht mitschicken", sgroup("everyGroup", everySetHTML())) : "") +
         sblock("Prompts fürs Optimieren", sgroup("optGroup", optSetHTML())) +
         sblock("Statusabfrage", sgroup("statusGroup", statusSetHTML())) +
         sblock("Vertrauen", sgroup("trustGroup", trustSetHTML())) +
@@ -391,7 +392,7 @@
       '<div class="chips">' + v.limits.map(n => '<button type="button" data-lead-limit="' + n + '" aria-pressed="' + (v.limit === n) + '">' + n + '</button>').join("") + '</div></div>';
   }
   // Einstellungen der Spracheingabe und der Browser-Integration: vom Server geladen, Gruppen werden einzeln neu gezeichnet
-  const integ = { lead: null, mcps: null, mcp: null, acct: null, opt: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
+  const integ = { every: null, lead: null, mcps: null, mcp: null, acct: null, opt: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
   // Funktionen an- und abschalten, wie im Installationsassistenten. Was nicht installiert ist, bleibt grau mit Hinweis.
   function featSetHTML() {
     const v = integ.feat;
@@ -1051,6 +1052,14 @@
       '<div class="field"><label for="stPrompt">Prompt</label><textarea id="stPrompt" rows="12" spellcheck="false" data-noi18n>' + esc(v.prompt) + '</textarea></div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-stp-save>Speichern</button>' + (v.isDefault ? "" : '<button type="button" class="btn" data-stp-reset>Standard wiederherstellen</button>') + '</div></div>';
   }
+  // Text, den Claude Code bei jeder Nachricht als Kontext bekommt (UserPromptSubmit-Hook), nicht nur beim Start wie CLAUDE.md
+  function everySetHTML() {
+    const v = integ.every;
+    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    return '<div class="row col"><div class="lbl">Prompt bei jeder Nachricht<small><span>Claude Code bekommt diesen Text mit jeder Nachricht an einen Agent, aus der App wie im Terminal, nicht nur einmal beim Start wie CLAUDE.md. Gilt sofort für alle laufenden Agents. Leer schaltet es aus.</span>' + (v.text && !v.hook ? " <span>Der Hook fehlt in ~/.claude/settings.json, Speichern trägt ihn wieder ein.</span>" : "") + '</small></div>' +
+      '<div class="field"><label for="everyPrompt">Text</label><textarea id="everyPrompt" rows="8" spellcheck="false" maxlength="' + v.max + '" data-noi18n>' + esc(v.text) + '</textarea></div>' +
+      '<div class="btnrow"><button type="button" class="btn primary" data-every-save>Speichern</button>' + (v.text ? '<button type="button" class="btn" data-every-clear>Ausschalten</button>' : "") + '</div></div>';
+  }
   // Prompts fürs Optimieren: Nachricht an einen Agent und Aufgabe eines Auftrags, vorausgefüllt mit dem Standard
   function optSetHTML() {
     const v = integ.opt;
@@ -1415,6 +1424,7 @@
     paintGroup("mailGroup", mailSetHTML, f("mailGroup"));
     paintGroup("aiGroup", aiSetHTML, f("aiGroup"));
     paintGroup("optGroup", optSetHTML, f("optGroup"));
+    paintGroup("everyGroup", everySetHTML, f("everyGroup"));
     paintGroup("voiceGroup", voiceSetHTML, f("voiceGroup"));
     paintGroup("browserSetGroup", browserSetHTML, f("browserSetGroup"));
     paintGroup("ttsGroup", ttsSetHTML, f("ttsGroup"));
@@ -1443,6 +1453,7 @@
     API.get("/api/settings/features").then(v => { integ.feat = v; paintInteg(); if (bBusy(v.browserJob)) browserPoll(); }).catch(e => toast(e.message));
     API.get("/api/settings/ai").then(v => { integ.ai = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/optimize-prompts").then(v => { integ.opt = v; paintInteg(); }).catch(e => toast(e.message));
+    API.get("/api/settings/every-prompt").then(v => { integ.every = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/mail").then(v => { integ.mail = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/auth/security").then(v => { integ.sec = v; paintSec(); }).catch(() => { integ.sec = null; paintSec(); });
   }
@@ -1515,6 +1526,11 @@
       const k = t.dataset.optSave || t.dataset.optReset;
       const prompt = t.dataset.optReset ? "" : $("#opt-" + k).value;
       API.put("/api/settings/optimize-prompts", { [k]: prompt }).then(v => { integ.opt = v; paintInteg("optGroup"); toast(t.dataset.optReset ? "Standard wiederhergestellt" : "Gespeichert"); }, e => toast(e.message));
+      return true;
+    }
+    if (t.hasAttribute("data-every-save") || t.hasAttribute("data-every-clear")) {
+      const text = t.hasAttribute("data-every-clear") ? "" : $("#everyPrompt").value;
+      API.put("/api/settings/every-prompt", { text }).then(v => { integ.every = v; paintInteg("everyGroup"); toast(v.text ? "Gespeichert, gilt ab der nächsten Nachricht" : "Ausgeschaltet"); }, e => toast(e.message));
       return true;
     }
     if (t.hasAttribute("data-stp-save") || t.hasAttribute("data-stp-reset")) {

@@ -2785,5 +2785,12 @@ window.I18N_EN = {
 ", kein Ton vom Mikrofon": ", no sound from the microphone",
 "Kein Ton vom Mikrofon. Ist es stummgeschaltet?": "No sound from the microphone. Is it muted?",
 "Kein Ton vom Mikrofon": "No sound from the microphone",
-"Das Feld ist schon zu, nichts eingefügt": "The field is already closed, nothing inserted"
+"Das Feld ist schon zu, nichts eingefügt": "The field is already closed, nothing inserted",
+"Bei jeder Nachricht mitschicken": "Send with every message",
+"Prompt bei jeder Nachricht": "Prompt with every message",
+"Claude Code bekommt diesen Text mit jeder Nachricht an einen Agent, aus der App wie im Terminal, nicht nur einmal beim Start wie CLAUDE.md. Gilt sofort für alle laufenden Agents. Leer schaltet es aus.": "Claude Code gets this text with every message to an agent, from the app and in the terminal, not just once at startup like CLAUDE.md. Applies right away to all running agents. Empty switches it off.",
+"Der Hook fehlt in ~/.claude/settings.json, Speichern trägt ihn wieder ein.": "The hook is missing from ~/.claude/settings.json, saving adds it again.",
+"Gespeichert, gilt ab der nächsten Nachricht": "Saved, applies from the next message",
+"Ausgeschaltet": "Switched off",
+"Text ist länger als 8000 Zeichen": "Text is longer than 8000 characters"
 };
