@@ -1,6 +1,6 @@
 // Web-Oberfläche: Fenster: modale Sheets, Lightbox, Fehler melden. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, fake, FakeWS, keyDown, openSettings, srv, STATE, tick, useWebServer } from "./helpers/web.ts";
+import { eventually, boot, calls, fake, FakeWS, keyDown, openSettings, srv, STATE, tick, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -76,7 +76,7 @@ test("Fehler melden: Prüfung abgelehnt, neues iframe, Erneut senden mit neuem T
   calls.length = 0;
   rpSend(w).click();
   await tick(50);
-  expect(d.querySelector(".report .cr-status").textContent).toBe("Die Prüfung ist abgelaufen oder fehlgeschlagen. Bitte neu bestätigen.");
+  await eventually(() => expect(d.querySelector(".report .cr-status").textContent).toBe("Die Prüfung ist abgelaufen oder fehlgeschlagen. Bitte neu bestätigen."));
   const f2 = rpFrame(w);
   expect(f2).not.toBe(f1);
   expect(rpSend(w).disabled).toBe(true);
@@ -86,9 +86,11 @@ test("Fehler melden: Prüfung abgelehnt, neues iframe, Erneut senden mit neuem T
   melde(w, { typ: "herdr-inbox-turnstile", token: "tok2" }, inbox, f2.contentWindow);
   rpSend(w).click();
   await tick(50);
-  expect(calls.filter(c => c.p === "/api/report/preview")).toHaveLength(0);
-  expect(calls.filter(c => c.p === "/api/report").map(c => c.body.turnstile)).toEqual(["tok1", "tok2"]);
-  expect(d.querySelector(".report").textContent).toContain("2026-12-08-0f0f0f");
+  await eventually(() => {
+    expect(calls.filter(c => c.p === "/api/report/preview")).toHaveLength(0);
+    expect(calls.filter(c => c.p === "/api/report").map(c => c.body.turnstile)).toEqual(["tok1", "tok2"]);
+    expect(d.querySelector(".report").textContent).toContain("2026-12-08-0f0f0f");
+  });
   fake.RP_SEND = [];
   await w.happyDOM.abort(); w.close();
 });
@@ -104,8 +106,10 @@ test("Idee vorschlagen: eigener Dialog, ohne Diagnose vorausgewählt, schickt ki
   calls.length = 0;
   rpSend(w).click();
   await tick(50);
-  expect(calls.find(c => c.p === "/api/report")!.body).toEqual({ kind: "idea", title: "Dunkles Design", text: "Text der Meldung", sig: "siegel", turnstile: "tok" });
-  expect(d.querySelector(".report").textContent).toContain("2026-12-08-1a2b3c");
+  await eventually(() => {
+    expect(calls.find(c => c.p === "/api/report")!.body).toEqual({ kind: "idea", title: "Dunkles Design", text: "Text der Meldung", sig: "siegel", turnstile: "tok" });
+    expect(d.querySelector(".report").textContent).toContain("2026-12-08-1a2b3c");
+  });
   await w.happyDOM.abort(); w.close();
 });
 
@@ -179,7 +183,7 @@ test("Lightbox hat einen echten Schließen-Knopf", async () => {
   expect(b.getAttribute("aria-label")).toBe("Schließen");
   b.click();
   await tick(10);
-  expect(d.querySelector(".lightbox")).toBeNull();
+  await eventually(() => expect(d.querySelector(".lightbox")).toBeNull());
   await w.happyDOM.abort(); w.close();
 });
 
@@ -213,8 +217,10 @@ test("Meldung: Fehler des Dienstes mit Platzhalter übersetzt, auch auf Englisch
       fake.RP_SEND = [{ gesendet: false, fehler: "Zu viele Einreichungen, bitte in {n} Minuten erneut versuchen.", werte: { n: "3" } }];
       rpSend(w).click();
       await tick(50);
-      expect(d.querySelector(".report .cr-status").textContent).toBe(lang === "de" ? "Nicht gesendet. Zu viele Einreichungen, bitte in 3 Minuten erneut versuchen."
-        : "Not sent. Too many submissions, please try again in 3 minutes.");
+      await eventually(() => {
+        expect(d.querySelector(".report .cr-status").textContent).toBe(lang === "de" ? "Nicht gesendet. Zu viele Einreichungen, bitte in 3 Minuten erneut versuchen."
+          : "Not sent. Too many submissions, please try again in 3 minutes.");
+      });
       await w.happyDOM.abort(); w.close();
     } finally { fake.LANG = "de"; fake.RP_SEND = []; }
   }

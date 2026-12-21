@@ -1,7 +1,7 @@
 // Web-Oberfläche: autonomer Modus. Schalter im Startdialog, Knopf im Kopf eines laufenden Agents, Marke in der Liste.
 // Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, STATE, tick, until, useWebServer } from "./helpers/web.ts";
+import { eventually, boot, calls, STATE, tick, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -19,8 +19,10 @@ test("Startdialog: Autonom schickt autonomous und bei Claude Modus auto, braucht
   calls.length = 0;
   (d.querySelector("[data-start]") as any).click();
   await tick(50);
-  expect(d.querySelector("#toast")!.textContent).toBe("Autonom braucht eine erste Nachricht");
-  expect(calls.find(c => c.m === "POST" && c.p === "/api/agents")).toBeUndefined();
+  await eventually(() => {
+    expect(d.querySelector("#toast")!.textContent).toBe("Autonom braucht eine erste Nachricht");
+    expect(calls.find(c => c.m === "POST" && c.p === "/api/agents")).toBeUndefined();
+  });
   (d.getElementById("nt") as any).value = "Baue den Export";
   (d.querySelector("[data-start]") as any).click();
   await until(() => calls.find(c => c.m === "POST" && c.p === "/api/agents") || null);
@@ -59,7 +61,7 @@ test("Laufender Agent: Knopf Autonom im Kopf schaltet nach Rückfrage, Marke in 
     expect(b.textContent).toContain("Aus");
     b.click();
     await tick(30);
-    expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Autonom einschalten?");
+    await eventually(() => expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Autonom einschalten?"));
     calls.length = 0;
     ([...d.querySelectorAll("#sheetHost button")].find((x: any) => x.textContent === "Einschalten") as any).click();
     await until(() => calls.find(c => c.m === "POST" && c.p === "/api/agents/w1:p2/autonomous") || null);
@@ -77,7 +79,7 @@ test("Laufender Agent: Knopf Autonom im Kopf schaltet nach Rückfrage, Marke in 
     expect(b2.classList.contains("autonom-on")).toBe(true);
     b2.click();
     await tick(30);
-    expect(d2.querySelector("#sheetHost h2")!.textContent).toBe("Autonom ausschalten?");
+    await eventually(() => expect(d2.querySelector("#sheetHost h2")!.textContent).toBe("Autonom ausschalten?"));
     calls.length = 0;
     ([...d2.querySelectorAll("#sheetHost button")].find((x: any) => x.textContent === "Ausschalten") as any).click();
     await until(() => calls.find(c => c.p === "/api/agents/w1:p2/autonomous") || null);

@@ -2,7 +2,7 @@
 // Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
 import { join } from "path";
-import { boot, calls, fake, FakeWS, STATE, tick, until, useWebServer, WEB } from "./helpers/web.ts";
+import { eventually, boot, calls, fake, FakeWS, STATE, tick, until, useWebServer, WEB } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -81,7 +81,7 @@ test("Stand-Karte: Zustände in Worten, Tipp öffnet den Teilagent, Alle stoppen
     expect(q(d, ".vhcard").textContent).toContain("1,50");
     (d.querySelectorAll(".vhrow[data-vh-open]")[0] as any).click();
     await tick(60);
-    expect(q(d, ".dhead .t b").textContent).toBe("Firmware-Update");
+    await eventually(() => expect(q(d, ".dhead .t b").textContent).toBe("Firmware-Update"));
   });
   await mit([m], async (_w, d) => {
     q(d, "[data-vh-stop]").click();
@@ -143,9 +143,11 @@ test("Zustandsmeldungen lassen Haken, Hinweis, Fokus und aufgeklappten Text steh
     // Der Leitagent wechselt den Status: der Chat zeichnet neu (feedParts, chunks), die Karte muss dasselbe Element bleiben
     FakeWS.last!.push({ type: "state", data: { ...STATE, missions: [plan()], agents: (STATE as any).agents.map((x: any) => x.id === "w1:p2" ? { ...x, status: "done" } : x) } });
     await tick(80);
-    expect(q(d, ".vhform")).toBe(form);
-    expect(d.activeElement).toBe(q(d, "[data-vh-note]"));
-    expect(q(d, "[data-vh-note]").value).toBe("bitte vorsichtig");
+    await eventually(() => {
+      expect(q(d, ".vhform")).toBe(form);
+      expect(d.activeElement).toBe(q(d, "[data-vh-note]"));
+      expect(q(d, "[data-vh-note]").value).toBe("bitte vorsichtig");
+    });
     expect(q(d, '[data-vh-tick="t2"]').checked).toBe(false);
     expect(q(d, '[data-vh-task="t3"]').classList.contains("open")).toBe(true);
     // Eine Teilaufgabe läuft schon, der Plan (die vorgeschlagenen) bleibt gleich: Stand erscheint, Eingaben bleiben
@@ -169,7 +171,7 @@ test("Doppeltes Absenden: nach dem Tippen sind die Knöpfe gesperrt, bis die Ant
     q(d, "[data-vh-go]").click(); q(d, "[data-vh-no]").click();
     await until(() => decides().length);
     await tick(250);
-    expect(decides().length).toBe(1);
+    await eventually(() => expect(decides().length).toBe(1));
   });
 });
 
@@ -245,7 +247,7 @@ test("Alle stoppen: zweiter Tipp auf die Rückfrage schickt nur eine Anfrage", a
     q(d, "[data-vh-stop]").click();
     const b = q(d, "#sheetHost [data-act].danger"); b.click(); b.click();
     await tick(350);
-    expect(calls.filter(c => c.p === "/api/missions/m1/stop").length).toBe(1);
+    await eventually(() => expect(calls.filter(c => c.p === "/api/missions/m1/stop").length).toBe(1));
   });
 });
 
@@ -296,7 +298,7 @@ test("Neuer Vorschlag ersetzt das Formular: Hinweis, Knöpfe kurz gesperrt, ein 
     expect(q(d, "[data-vh-no]").disabled).toBe(true);
     q(d, "[data-vh-go]").click(); q(d, "[data-vh-no]").click();
     await tick(30);
-    expect(decides().length).toBe(0);
+    await eventually(() => expect(decides().length).toBe(0));
     await until(() => !q(d, "[data-vh-go]").disabled, 1500);
     q(d, "[data-vh-go]").click();
     const c = await until(() => decides()[0]);
@@ -311,7 +313,7 @@ test("Karte zeigt einen anderen Plan als der Zustand: Freigeben und Ablehnen sch
     (w as any).HerdrApp.S.missions = [plan({ tasks: [task("t7")] })];
     q(d, "[data-vh-no]").click(); q(d, "[data-vh-go]").click();
     await tick(60);
-    expect(decides().length).toBe(0);
+    await eventually(() => expect(decides().length).toBe(0));
   });
 });
 

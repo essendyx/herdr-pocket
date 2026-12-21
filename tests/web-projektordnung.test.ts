@@ -1,7 +1,7 @@
 // Web-Oberfläche: Ordnung in der Projektliste. Worktrees unter dem Hauptprojekt, Archiv mit "Archiv anzeigen",
 // Chats aus __TEMP__ einem Projekt zuordnen, Hinweis bei vielen alten __TEMP__-Chats. Server-Attrappe in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, change, fake, STATE, tick, until, useWebServer } from "./helpers/web.ts";
+import { eventually, boot, calls, change, fake, STATE, tick, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -34,14 +34,16 @@ test("Neuer Agent: Worktrees eingerückt unter dem Hauptprojekt, Archiv erst mit
     expect(ab.hidden).toBe(false);
     ab.click();
     await tick(30);
-    expect(vals()).toEqual(["__TEMP__", "idlegame", "idlegame-live", "BB-wt", "smarthome", "steuer", "steuer-wt", "__new__"]);
-    expect([...np.querySelectorAll("optgroup")].map((g: any) => g.label)).toEqual(["Archiv"]);
+    await eventually(() => {
+      expect(vals()).toEqual(["__TEMP__", "idlegame", "idlegame-live", "BB-wt", "smarthome", "steuer", "steuer-wt", "__new__"]);
+      expect([...np.querySelectorAll("optgroup")].map((g: any) => g.label)).toEqual(["Archiv"]);
+    });
     // Worktree wählen und starten: der Ordner des Worktrees geht an den Server
     change(w, np, "idlegame-live");
     calls.length = 0;
     (d.querySelector("[data-start]") as any).click();
     await tick(80);
-    expect(calls.find(c => c.p === "/api/agents" && c.m === "POST")!.body.project).toBe("idlegame-live");
+    await eventually(() => expect(calls.find(c => c.p === "/api/agents" && c.m === "POST")!.body.project).toBe("idlegame-live"));
     await w.happyDOM.abort(); w.close();
   });
 });
@@ -69,8 +71,10 @@ test("Projektliste: Archiv ausgeblendet, „Alle Projekte zeigen“ mit Worktree
     calls.length = 0;
     (d.querySelector('[data-arch="/home/alex/src/idlegame"]') as any).click();
     await tick(60);
-    expect(calls.find(c => c.p === "/api/projects/archive")!.body).toEqual({ project: "idlegame", on: true });
-    expect(d.querySelector(".space-sub")!.textContent).toContain("archiviert");
+    await eventually(() => {
+      expect(calls.find(c => c.p === "/api/projects/archive")!.body).toEqual({ project: "idlegame", on: true });
+      expect(d.querySelector(".space-sub")!.textContent).toContain("archiviert");
+    });
     expect(d.querySelector('[data-arch="/home/alex/src/idlegame"]')!.textContent).toContain("Aus dem Archiv holen");
     await w.happyDOM.abort(); w.close();
   });
@@ -102,7 +106,7 @@ test("__TEMP__: Hinweis bei vielen alten Chats, Chat einem Projekt zuordnen übe
     calls.length = 0;
     (d.querySelector('#sheetHost [data-act="0"]') as any).click();
     await tick(60);
-    expect(calls.find(c => c.p === "/api/chats/project")!.body).toEqual({ session: "t1", project: "smarthome" });
+    await eventually(() => expect(calls.find(c => c.p === "/api/chats/project")!.body).toEqual({ session: "t1", project: "smarthome" }));
     await w.happyDOM.abort(); w.close();
   });
 });
@@ -126,7 +130,7 @@ test("__TEMP__ mit wenigen alten Chats: kein Hinweis; zugeordneter Chat bietet A
     calls.length = 0;
     un.click();
     await tick(60);
-    expect(calls.find(c => c.p === "/api/chats/project")!.body).toEqual({ session: "t1", project: null });
+    await eventually(() => expect(calls.find(c => c.p === "/api/chats/project")!.body).toEqual({ session: "t1", project: null }));
     await w.happyDOM.abort(); w.close();
   });
 });

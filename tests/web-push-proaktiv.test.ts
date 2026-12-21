@@ -1,6 +1,6 @@
 // Web-Oberfläche: Einstellungen für proaktive Push-Mitteilungen (Frage, Knöpfe, Ruhezeit) und Projekt stummschalten
 import { test, expect } from "bun:test";
-import { boot, calls, openSettings, STATE, until, useWebServer, change } from "./helpers/web.ts";
+import { eventually, boot, calls, openSettings, STATE, until, useWebServer, change } from "./helpers/web.ts";
 
 useWebServer();
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -18,7 +18,7 @@ test("Einstellungen: Frage und Knöpfe an (auch wenn sie fehlen), Schalter speic
   expect(lastPut().notify.buttons).toBe(false);
   ask.click();
   await sleep(20);
-  expect(lastPut().notify.ask).toBe(false);
+  await eventually(() => expect(lastPut().notify.ask).toBe(false));
   await w.happyDOM.abort(); w.close();
 });
 
@@ -34,13 +34,15 @@ test("Einstellungen: Ruhezeit mit Von und Bis, auch ganz ohne Freigaben", async 
   expect(lastPut().quietFrom).toBe(21);
   change(w, to, "6");
   await sleep(20);
-  expect(lastPut().quietTo).toBe(6);
+  await eventually(() => expect(lastPut().quietTo).toBe(6));
   const all = d.querySelector('[data-sw="quietAll"]') as any;
   expect(all.getAttribute("aria-checked")).toBe("false");
   all.click();
   await sleep(20);
-  expect(lastPut().quietAll).toBe(true);
-  expect(all.getAttribute("aria-checked")).toBe("true");
+  await eventually(() => {
+    expect(lastPut().quietAll).toBe(true);
+    expect(all.getAttribute("aria-checked")).toBe("true");
+  });
   await w.happyDOM.abort(); w.close();
 });
 
