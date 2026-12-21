@@ -28,6 +28,12 @@
   const tsearchHTML = (...a) => H.tsearchHTML(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ act, ago, limitPace, renderConn, renderList, toast, wake });
+  // Limit-Anzeige: Tippen oder Enter zeigt die Erklärung der Ampel (am Handy gibt es keinen Tooltip)
+  function quotaTip(el) {
+    H.confirmSheet(el.getAttribute("data-quotatip"), el.getAttribute("data-tip") + " " + T("Ampel: grün reicht bis zum Zurücksetzen, gelb wird knapp, rot erreicht das Limit vorher. Der Strich auf dem Balken zeigt die vergangene Zeit."), [{ l: T("OK") }]);
+  }
+  document.addEventListener("click", e => { const q = e.target.closest && e.target.closest("[data-quotatip]"); if (q) quotaTip(q); });
+  document.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.closest && e.target.closest("[data-quotatip]")) { e.preventDefault(); quotaTip(e.target.closest("[data-quotatip]")); } });
   const openSession = (...a) => H.openSession(...a);
   // Statuszahlen: am Handy seitlich wischen, am PC schiebt das Mausrad die Reihe seitlich (nur wenn sie überläuft)
   { const c = $("#counts");
@@ -336,16 +342,17 @@
     const tall = $("[data-talkall]"); if (tall) tall.hidden = !(H.hasAi() && H.S.agents.length);
     // Abo-Verbrauch wie im Entwurf: 5 Stunden und Woche, mit Zeitpunkt des Zurücksetzens
     // Ampel je Fenster (limitPace): Balken in Grün, Gelb oder Rot, der Strich darauf zeigt die vergangene Zeit
-    const U = H.S.usage, now = Date.now(), qw = (label, w, len) => {
+    // Tippen (am Handy gibt es keinen Tooltip) öffnet die Erklärung als Sheet, siehe data-quotatip unten
+    const U = H.S.usage, now = Date.now(), qw = (name, label, w, len) => {
       if (!w) return "";
       const at = ts => { const d = new Date(ts), t = d.toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }); return ts - now < 86400000 ? t : I18N.date(d, { weekday: "short" }) + " " + t; };
       const when = at(w.resetsAt), p = limitPace(w, len, now);
       const tip = T("Zurückgesetzt {zeit}.", { zeit: when }) + " " + T("{p} % verbraucht, {t} % der Zeit vergangen.", { p: String(w.pct), t: String(p.done) }) + " " +
         (p.lv === "over" ? (w.pct >= 100 ? T("Limit erreicht.") : p.reachAt ? T("Bei gleichem Tempo ist das Limit {zeit} erreicht.", { zeit: at(p.reachAt) }) : T("Bei gleichem Tempo ist das Limit vor dem Zurücksetzen erreicht.")) : p.lv === "tight" ? T("Wird bei gleichem Tempo knapp.") : T("Reicht bei gleichem Tempo bis zum Zurücksetzen."));
-      return '<span class="q" title="' + esc(tip) + '" aria-label="' + esc(label + ": " + tip) + '">' + label + ' <span class="mini ' + p.lv + '"><i style="width:' + w.pct + '%"></i><b style="left:' + p.done + '%"></b></span>' + w.pct + ' %<small>' + esc(when) + '</small></span>';
+      return '<span class="q" role="button" tabindex="0" data-quotatip="' + esc(name + " · " + T(label)) + '" data-tip="' + esc(tip) + '" title="' + esc(tip) + '" aria-label="' + esc(name + " " + label + ": " + tip) + '">' + label + ' <span class="mini ' + p.lv + '"><i style="width:' + w.pct + '%"></i><b style="left:' + p.done + '%"></b></span>' + w.pct + ' %<small>' + esc(when) + '</small></span>';
     };
     // Je Abo eine Zeile: Claude (Statuszeile) und ChatGPT (aus den Codex-Verläufen)
-    const C = H.S.usageCodex, line = (name, u) => '<div class="qline"><span>' + name + '</span>' + (qw("5 h", u.five, 5 * 3600_000) || '<span class="q"></span>') + (qw("Woche", u.week, 7 * 86400_000) || '<span class="q"></span>') + '</div>';
+    const C = H.S.usageCodex, line = (name, u) => '<div class="qline"><span>' + name + '</span>' + (qw(name, "5 h", u.five, 5 * 3600_000) || '<span class="q"></span>') + (qw(name, "Woche", u.week, 7 * 86400_000) || '<span class="q"></span>') + '</div>';
     // Nach einem Kontowechsel: Sitzungen mit vorherigem Konto (ihr Abo-Stand zählt nicht mehr), Neustart auf Nachfrage
     const old = H.oldAcctHTML ? H.oldAcctHTML() : "";
     const qh = (U ? line("Claude", U) : "") + (C ? line("ChatGPT", C) : "") + old;

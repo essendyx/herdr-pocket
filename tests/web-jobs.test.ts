@@ -231,6 +231,13 @@ test("Limit-Ampel in der Abo-Zeile: Farbe, Zeitstrich und Erklärung", async () 
     expect(week.querySelector(".mini b").getAttribute("style")).toBe("left:31%");
     expect(week.getAttribute("title")).toContain("18 % verbraucht, 31 % der Zeit vergangen.");
     expect(week.getAttribute("title")).toContain("Reicht bei gleichem Tempo bis zum Zurücksetzen.");
+    // Tippen zeigt die Erklärung als Sheet (am Handy gibt es keinen Tooltip)
+    week.click();
+    await new Promise(r => setTimeout(r, 50));
+    const sh = d.querySelector("#sheetHost .sheet") as any;
+    expect(sh.querySelector("h2").textContent).toBe("Claude · Woche");
+    expect(sh.textContent).toContain("18 % verbraucht, 31 % der Zeit vergangen.");
+    expect(sh.textContent).toContain("Ampel: grün reicht");
     await w.happyDOM.abort(); w.close();
   } finally { st.usage = wu; }
 });

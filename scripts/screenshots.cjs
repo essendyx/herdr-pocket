@@ -171,6 +171,10 @@ async function shootPhone(p, b, name, scheme) {
 
   let p = await fresh();
   await shootPhone(p, b, "mobile-agents", "dark");
+  // Limit-Ampel: Tippen auf die Woche zeigt die Erklärung
+  await p.locator("#quota [data-quotatip]").nth(1).click(); await p.waitForTimeout(300);
+  await shootPhone(p, b, "mobile-quota-tip", "dark");
+  await p.evaluate(() => { const c = document.querySelector("#sheetHost [data-close]"); if (c) c.click(); }); await p.waitForTimeout(300);
   await p.click('.tabbar [data-tab="projects"]'); await p.waitForTimeout(200);
   await shootPhone(p, b, "mobile-projects", "dark");
   await p.click('.tabbar [data-tab="agents"]'); await p.waitForTimeout(200);
