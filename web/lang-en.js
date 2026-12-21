@@ -2823,5 +2823,11 @@ window.I18N_EN = {
 "Codex fragt beim nächsten Start einmal, ob es dem neuen Hook vertrauen soll.": "On its next start Codex asks once whether to trust the new hook.",
 "fehlt, Speichern trägt es ein": "missing, saving sets it up",
 "Gespeichert, gilt ab der nächsten Nachricht": "Saved, applies from the next message",
-"Text ist länger als 8000 Zeichen": "Text is longer than 8000 characters"
+"Text ist länger als 8000 Zeichen": "Text is longer than 8000 characters",
+"Geändert": "Modified",
+"Größe": "Size",
+"aufsteigend": "ascending",
+"absteigend": "descending",
+"{spalte}, {richtung}. Tippen kehrt um.": "{spalte}, {richtung}. Tap to reverse.",
+"Nach {spalte} sortieren": "Sort by {spalte}"
 };

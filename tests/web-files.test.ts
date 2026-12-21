@@ -247,3 +247,38 @@ test("Dateien: Tab rückt ein, Enter übernimmt die Einrückung, Suche im Text z
   expect(d.querySelector(".fcount")!.textContent).toMatch(/^[12]\/2$/);
   await w.happyDOM.abort(); w.close();
 });
+
+test("Dateien: Sortieren über die Spaltenköpfe, Ordner bleiben oben, Wahl bleibt gemerkt", async () => {
+  const { w, d } = await openFiles();
+  const head = d.querySelector(".fhead") as any;
+  expect(head.hasAttribute("hidden")).toBe(false);
+  expect([...head.querySelectorAll("[data-fsort]")].map((b: any) => b.dataset.fsort)).toEqual(["name", "mtime", "size"]);
+  expect(head.querySelector(".on")!.dataset.fsort).toBe("name");
+  // Ordner haben jetzt auch ein Änderungsdatum, Dateien Datum und Größe als Spalten
+  expect(d.querySelector('[data-fdir="src"] .fdate')!.textContent).not.toBe("");
+  expect(d.querySelector('[data-fopen="README.md"] .fsize')!.textContent).toBe("12 B");
+  const sortBy = async (k: string) => { (d.querySelector('[data-fsort="' + k + '"]') as any).click(); await tick(20); };
+  await sortBy("mtime");
+  expect(rowNames(d)).toEqual(["src", "neu.md", "README.md"]);
+  expect(w.localStorage.getItem("herdr-fsort")).toBe("mtime:desc");
+  await sortBy("mtime");
+  expect(rowNames(d)).toEqual(["src", "README.md", "neu.md"]);
+  await sortBy("size");
+  expect(rowNames(d)).toEqual(["src", "README.md", "neu.md"]);
+  expect(d.querySelector(".fhead .on")!.dataset.fsort).toBe("size");
+  await sortBy("size");
+  expect(rowNames(d)).toEqual(["src", "neu.md", "README.md"]);
+  // Name: erst aufsteigend (so liefert es der Server), dann absteigend
+  await sortBy("name");
+  expect(rowNames(d)).toEqual(["src", "README.md", "neu.md"]);
+  await sortBy("name");
+  expect(rowNames(d)).toEqual(["src", "README.md", "neu.md"]);
+  expect(d.querySelector(".fhead .on")!.getAttribute("title")).toContain("absteigend");
+  // Bei der Suche gibt es keine Spaltenköpfe
+  const q = d.querySelector("[data-fq]") as any;
+  q.value = "neu"; q.dispatchEvent(new w.Event("input", { bubbles: true }));
+  await tick(250);
+  expect(head.hasAttribute("hidden")).toBe(true);
+  w.localStorage.removeItem("herdr-fsort");
+  await w.happyDOM.abort(); w.close();
+});
