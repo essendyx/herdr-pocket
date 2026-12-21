@@ -361,8 +361,8 @@ export function setupApi(m: string, p: string, body: any) {
 // SETUP.logoutFail = Meldung, mit der das nächste Abmelden scheitert
 export function accountsApi(m: string, p: string) {
   const S = fake.SETUP;
-  const list = S ? S.accounts.filter((a: any) => a.provider !== "agy") : [];
-  if (m === "GET" && p === "/api/settings/accounts") return Response.json({ accounts: list, logins: S ? { claude: S.logins.claude, codex: S.logins.codex, gh: S.logins.gh } : {} });
+  const list = S ? S.accounts : [];
+  if (m === "GET" && p === "/api/settings/accounts") return Response.json({ accounts: list, logins: S ? { claude: S.logins.claude, codex: S.logins.codex, agy: S.logins.agy || null, gh: S.logins.gh } : {} });
   const mm = p.match(/^\/api\/settings\/accounts\/(\w+)\/logout$/);
   if (!mm || m !== "POST" || !S) return null;
   if (S.logoutFail) { const error = S.logoutFail; S.logoutFail = null; return Response.json({ error }, { status: 502 }); }

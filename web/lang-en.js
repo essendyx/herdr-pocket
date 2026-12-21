@@ -2362,7 +2362,7 @@ window.I18N_EN = {
 "Konten": "Accounts",
 "Konten ließen sich nicht laden": "Could not load accounts",
 "Keine Konten": "No accounts",
-"Claude Code, Codex und die GitHub CLI sind auf diesem Server nicht installiert.": "Claude Code, Codex and the GitHub CLI are not installed on this server.",
+"Claude Code, Codex, Antigravity und die GitHub CLI sind auf diesem Server nicht installiert.": "Claude Code, Codex, Antigravity and the GitHub CLI are not installed on this server.",
 "Gilt für alle Agents auf diesem Server. Laufende Agents nutzen ein neues Konto erst nach einem Neustart.": "Applies to all agents on this server. Running agents use a new account only after a restart.",
 "Wechseln": "Switch",
 "Melde ab …": "Signing out …",

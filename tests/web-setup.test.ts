@@ -1,6 +1,6 @@
 // Web-Oberfläche: Einrichtungsassistent. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, fake, keyDown, setupReset, tick, useWebServer } from "./helpers/web.ts";
+import { boot, calls, fake, keyDown, setupReset, tick, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -343,6 +343,32 @@ test("Einstellungen, Konten: Claude wechseln mit Code, Codex mit Einmalcode, Git
     expect(g().querySelector('[data-acct="gh"]')!.textContent).toContain("Nicht angemeldet");
     expect(g().querySelector('[data-acct-login="gh"]')!.textContent).toBe("Anmelden");
     expect(d.querySelector(".setupwiz")).toBeNull();
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.SETUP = null; }
+});
+
+test("Einstellungen, Konten: Antigravity erscheint mit Google-Konto und lässt sich abmelden", async () => {
+  setupReset(false);
+  fake.SETUP.accounts.push({ provider: "agy", installed: true, loggedIn: true, account: "alex@gmail.com" });
+  try {
+    const w = await boot();
+    const d = w.document;
+    await tick(100);
+    (d.querySelector('[data-tab="settings"]') as any).click();
+    await tick(200);
+    const g = () => d.getElementById("acctGroup")!;
+    const row = await until(() => g().querySelector('[data-acct="agy"]'));
+    expect(row.textContent).toContain("Antigravity");
+    expect(row.textContent).toContain("alex@gmail.com");
+    // kein Wechseln: agy zeigt bei bestehender Anmeldung keine Anmeldeseite
+    expect(g().querySelector('[data-acct-login="agy"]')).toBeNull();
+    (g().querySelector('[data-acct-logout="agy"]') as any).click();
+    await tick();
+    expect(d.getElementById("sheetHost")!.textContent).toContain("Von Antigravity abmelden?");
+    const btn = [...d.querySelectorAll("#sheetHost [data-act]")].find((b: any) => b.textContent === "Abmelden") as any;
+    btn.click();
+    await until(() => g().querySelector('[data-acct="agy"]')?.textContent?.includes("Nicht angemeldet"));
+    expect(g().querySelector('[data-acct-login="agy"]')!.textContent).toBe("Anmelden");
     await w.happyDOM.abort(); w.close();
   } finally { fake.SETUP = null; }
 });

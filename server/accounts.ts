@@ -38,14 +38,15 @@ const STATUS: Record<AccountProvider, string[]> = {
   agy: [],      // aus ~/.gemini/antigravity-cli/antigravity-oauth-token
   gh: ["gh", "auth", "status", "--hostname", "github.com"],
 };
-// Abmelden aus den Einstellungen (Antigravity hat keinen Befehl dafür). GitHub kann mehrere Konten halten: gezielt das aktive.
+// Abmelden aus den Einstellungen. GitHub kann mehrere Konten halten: gezielt das aktive. Antigravity hat keinen Befehl
+// dafür: die App löscht seine Anmeldedatei (siehe logout).
 // gh widerruft den Token sonst auch bei GitHub (Kopien woanders werden ungültig); das nur auf ausdrücklichen Wunsch.
 const LOGOUT: Partial<Record<AccountProvider, (who: string | null, revoke: boolean) => string[]>> = {
   claude: () => ["claude", "auth", "logout"],
   codex: () => ["codex", "logout"],
   gh: (who, revoke) => ["gh", "auth", "logout", "--hostname", "github.com", ...(who ? ["--user", who] : []), ...(revoke ? [] : ["--no-revoke"])],
 };
-export const canLogout = (p: AccountProvider) => !!LOGOUT[p];
+export const canLogout = (p: AccountProvider) => p === "agy" || !!LOGOUT[p];
 // Nur diese Anmeldeseiten werden weitergereicht, nie eine beliebige Adresse aus der Ausgabe
 const URLS: Record<AccountProvider, RegExp> = {
   claude: /https:\/\/(?:claude\.ai|console\.anthropic\.com|platform\.claude\.com)\/[^\s'"<>]+/,
@@ -267,14 +268,16 @@ export class Accounts {
   // Liefert den Stand danach.
   async logout(p: AccountProvider, o: { revoke?: boolean } = {}): Promise<Account> {
     const cmd = LOGOUT[p];
-    if (!cmd) throw new AccountError(400, "Dieses Konto lässt sich hier nicht abmelden");
+    if (!cmd && p !== "agy") throw new AccountError(400, "Dieses Konto lässt sich hier nicht abmelden");
     if (!this.installed(p)) throw new AccountError(404, BIN[p] + " ist nicht installiert");
     this.cancel(p, false);
     const before = await this.status(p);
     if (!before.loggedIn) return before;
-    const r = await this.run(cmd(before.account, !!o.revoke), 30_000);
+    let out = "";
+    if (cmd) out = (await this.run(cmd(before.account, !!o.revoke), 30_000)).out;
+    else { try { rmSync(join(agyDir(this.home), "antigravity-oauth-token"), { force: true }); } catch (e) { out = String((e as Error).message || e); } }
     const after = await this.status(p);
-    if (after.loggedIn && after.account === before.account) throw new AccountError(502, lastLine(r.out) || "Abmelden ist nicht gelungen");
+    if (after.loggedIn && after.account === before.account) throw new AccountError(502, lastLine(out) || "Abmelden ist nicht gelungen");
     return after;
   }
 
