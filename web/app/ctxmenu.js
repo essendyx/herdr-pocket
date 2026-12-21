@@ -223,6 +223,18 @@
       rw ? { l: "Ab hier neu", act: () => H.rewindOpen(el) } : null,
     ];
   } });
+  // Antwortknopf: Text ins Eingabefeld (zum Ergänzen statt sofort senden), kopieren, senden. An einer älteren Antwort mit
+  // demselben Verweis, den auch das Antippen mitschickt (withRef, chat.js)
+  ctxAdd({ sel: "[data-quick]", touch: true, title: "Antwortknopf", items: el => {
+    if (!inFeed(el)) return [];
+    const box = el.closest(".quick"), ref = box && box.dataset.qref, v = el.dataset.quick;
+    const full = ref ? H.withRef(ref, v) : v;
+    return [
+      $("#msg") ? { l: "Ins Eingabefeld übernehmen", act: () => intoComposer(full, "Text steht im Eingabefeld") } : null,
+      { l: "Text kopieren", act: () => copy(full, "Text kopiert") },
+      el.disabled ? null : { l: "Sofort senden", act: () => el.click() },
+    ];
+  } });
   // Wartende Nachricht in der Warteschlange
   ctxAdd({ sel: ".queued", touch: true, title: "Wartende Nachricht", items: el => {
     const tx = el.querySelector("div"), now = el.querySelector("[data-qnow]"), del = el.querySelector("[data-qdel]");

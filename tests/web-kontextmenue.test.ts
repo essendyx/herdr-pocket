@@ -75,6 +75,32 @@ test("Eigene Nachricht und Befehl: kopieren und wieder ins Eingabefeld", async (
   } finally { fake.quickFeed = null; }
 });
 
+test("Antwortknopf: Rechtsklick übernimmt den Text ins Eingabefeld, kopiert oder sendet sofort", async () => {
+  fake.quickFeed = [{ t: "user", v: "Los" }, { t: "text", v: "Soll ich deployen?", opts: [{ label: "Ja", text: "Ja, deploye auf Staging." }, { label: "Nein", text: "Nein, noch nicht deployen." }] }, { t: "user", v: "Moment" }];
+  const box = { v: "" };
+  try {
+    const w = await boot(withClipboard(box)); const d = w.document;
+    (d.querySelector('[data-agent="w1:p2"]') as any).click();
+    const btn = await until(() => d.querySelector('#feedScroll [data-quick="Ja, deploye auf Staging."]') as any);
+    rightClick(w, btn);
+    expect(labels(d)).toEqual(["Ins Eingabefeld übernehmen", "Text kopieren", "Sofort senden"]);
+    pick(d, "Ins Eingabefeld übernehmen").click();
+    // Ältere Antwort: mit Verweis auf sie, wie beim Antippen
+    expect((d.getElementById("msg") as any).value).toBe("> Soll ich deployen?\n\nJa, deploye auf Staging.");
+    expect(calls.some(c => c.p.endsWith("/prompt"))).toBe(false);
+    rightClick(w, btn);
+    pick(d, "Text kopieren").click();
+    await sleep(20);
+    expect(box.v).toBe("> Soll ich deployen?\n\nJa, deploye auf Staging.");
+    calls.length = 0;
+    rightClick(w, d.querySelector('#feedScroll [data-quick="Nein, noch nicht deployen."]'));
+    pick(d, "Sofort senden").click();
+    await until(() => calls.find(c => c.p.endsWith("/prompt")));
+    expect(calls.find(c => c.p.endsWith("/prompt"))!.body.text).toBe("> Soll ich deployen?\n\nNein, noch nicht deployen.");
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.quickFeed = null; }
+});
+
 test("Karte in der Liste: Rechtsklick bietet die Aktionen des Agents, Stummschalten geht an den Server", async () => {
   const box = { v: "" };
   const w = await boot(withClipboard(box)); const d = w.document;
