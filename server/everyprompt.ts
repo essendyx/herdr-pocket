@@ -21,7 +21,6 @@ export function loadEveryPrompt(dir: string): string {
 
 // Befehl des Hooks: nur cat, kein Skript aus dem App-Ordner (überlebt Updates, PR-Tests und Umzüge des Ordners)
 export const everyPromptCommand = (dir: string) => "cat " + sq(join(dir, EVERY_PROMPT_FILE)) + " 2>/dev/null || true";
-const ours = (h: any) => !!h && typeof h.command === "string" && h.command.includes(EVERY_PROMPT_FILE);
 
 export function everyPromptHookOn(home: string, dir: string): boolean {
   const list = readObj(join(home, ".claude", "settings.json")).hooks?.UserPromptSubmit;
@@ -29,9 +28,12 @@ export function everyPromptHookOn(home: string, dir: string): boolean {
   return Array.isArray(list) && list.some((m: any) => Array.isArray(m?.hooks) && m.hooks.some((h: any) => h?.command === cmd));
 }
 
-// Hook setzen oder herausnehmen. Fremde Hooks bleiben, eigene alte Fassungen (anderer Zustandsordner) fliegen raus.
+// Hook setzen oder herausnehmen. Angefasst wird nur der Hook dieses Zustandsordners: eine zweite Instanz
+// (Test, PR-Test, Entwicklung) mit eigenem Ordner nimmt dem laufenden Dienst so nie seinen Hook weg.
 export function setEveryPromptHook(home: string, dir: string, on: boolean): void {
-  if (on === everyPromptHookOn(home, dir) && (on || !hasOurs(home))) return;
+  if (on === everyPromptHookOn(home, dir)) return;
+  const cmd = everyPromptCommand(dir);
+  const ours = (h: any) => h?.command === cmd;
   editClaudeSettings(home, j => {
     const hooks = j.hooks && typeof j.hooks === "object" && !Array.isArray(j.hooks) ? j.hooks : {};
     let list: any[] = Array.isArray(hooks.UserPromptSubmit) ? hooks.UserPromptSubmit : [];
@@ -41,10 +43,6 @@ export function setEveryPromptHook(home: string, dir: string, on: boolean): void
     if (list.length) hooks.UserPromptSubmit = list; else delete hooks.UserPromptSubmit;
     if (Object.keys(hooks).length) j.hooks = hooks; else delete j.hooks;
   });
-}
-function hasOurs(home: string): boolean {
-  const list = readObj(join(home, ".claude", "settings.json")).hooks?.UserPromptSubmit;
-  return Array.isArray(list) && list.some((m: any) => Array.isArray(m?.hooks) && m.hooks.some(ours));
 }
 
 export function saveEveryPrompt(home: string, dir: string, text: unknown): string {
@@ -58,9 +56,10 @@ export function saveEveryPrompt(home: string, dir: string, text: unknown): strin
   return t;
 }
 
-// Beim Start: Hook passend zum gespeicherten Text (z. B. nachdem settings.json von Hand ersetzt wurde)
+// Beim Start: fehlenden Hook nachtragen, wenn ein Text gespeichert ist (z. B. nachdem settings.json ersetzt wurde).
+// Entfernt wird hier nie, nur beim Speichern eines leeren Texts.
 export function syncEveryPrompt(home: string, dir: string): void {
-  try { setEveryPromptHook(home, dir, !!loadEveryPrompt(dir)); } catch (e) { console.error("Prompt bei jeder Nachricht:", e); }
+  try { if (loadEveryPrompt(dir)) setEveryPromptHook(home, dir, true); } catch (e) { console.error("Prompt bei jeder Nachricht:", e); }
 }
 
 export function everyPromptView(home: string, dir: string) {

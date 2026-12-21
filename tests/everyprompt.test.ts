@@ -56,11 +56,20 @@ test("Fehler: kein Text, zu lang, kaputte settings.json bleibt unangetastet", ()
   expect(existsSync(join(s, EVERY_PROMPT_FILE))).toBe(false);
 });
 
-test("Start: fehlender Hook wird nachgetragen, Hook eines alten Zustandsordners ersetzt", () => {
+test("Start: fehlender Hook wird nachgetragen; eine zweite Instanz ohne Text lässt den Hook des Dienstes stehen", () => {
   const { s, h } = dirs();
+  const andere = mkdtempSync(join(tmpdir(), "every-s2-"));
   writeFileSync(join(s, EVERY_PROMPT_FILE), "Text\n");
-  mkdirSync(join(h, ".claude"));
-  writeFileSync(join(h, ".claude", "settings.json"), JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: "command", command: "cat '/alt/" + EVERY_PROMPT_FILE + "' 2>/dev/null || true" }] }] } }));
   syncEveryPrompt(h, s);
-  expect(settings(h).hooks.UserPromptSubmit).toEqual([{ hooks: [{ type: "command", command: everyPromptCommand(s), timeout: 5 }] }]);
+  const soll = [{ hooks: [{ type: "command", command: everyPromptCommand(s), timeout: 5 }] }];
+  expect(settings(h).hooks.UserPromptSubmit).toEqual(soll);
+  // Test- oder PR-Instanz mit eigenem, leerem Zustandsordner: Start und sogar Ausschalten ändern nichts am Dienst
+  syncEveryPrompt(h, andere);
+  saveEveryPrompt(h, andere, "");
+  expect(settings(h).hooks.UserPromptSubmit).toEqual(soll);
+  // Speichert sie selbst einen Text, kommt ihr Hook dazu, der des Dienstes bleibt
+  saveEveryPrompt(h, andere, "B");
+  expect(settings(h).hooks.UserPromptSubmit.length).toBe(2);
+  saveEveryPrompt(h, andere, "");
+  expect(settings(h).hooks.UserPromptSubmit).toEqual(soll);
 });
