@@ -39,6 +39,17 @@ test("Neuer Agent: Favoriten oben als eigene Gruppe und vorgewählt, Stern schal
   });
 });
 
+test("Agent-Ansicht: Agents eines Lieblingsprojekts tragen den Stern vor dem Projektnamen", async () => {
+  await withFavs(["/home/alex/src/smarthome"], async () => {
+    const w = await boot(); const d = w.document;
+    const proj = (id: string) => d.querySelector('.card[data-card="' + id + '"] .proj') as any;
+    expect(proj("w1:p1").querySelector(".favmark")).toBeTruthy();
+    expect(proj("w1:p1").textContent).toBe("smarthome");
+    expect(proj("w1:p2").querySelector(".favmark")).toBeNull();
+    await w.happyDOM.abort(); w.close();
+  });
+});
+
 test("Neuer Agent ohne Favoriten: Liste wie bisher, ohne Gruppen", async () => {
   await withFavs([], async () => {
     const w = await boot(); const d = w.document;

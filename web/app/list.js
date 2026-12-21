@@ -129,7 +129,8 @@
   // Vorn das Projekt, dahinter der Titel. Heißt der Agent wie das Projekt, steht es nur einmal da. In der Ansicht eines
   // Projekts (inGroup) entfällt das Projekt, der Titel steht vorn.
   const titleOf = (a, inGroup) => inGroup ? a.title || a.project : a.title && a.title !== a.project ? a.title : "";
-  const projHTML = (a, cid, inGroup) => inGroup ? "" : '<span class="proj" id="' + cid + 'p" data-noi18n>' + esc(a.project) + '</span>';
+  // Lieblingsprojekt: derselbe Stern wie in der Projektliste vor dem Namen
+  const projHTML = (a, cid, inGroup) => inGroup ? "" : '<span class="proj" id="' + cid + 'p" data-noi18n>' + (isFav(projDir(a)) ? '<span class="favmark" role="img" title="Favorit" aria-label="Favorit">' + STAR_SVG + '</span>' : "") + esc(a.project) + '</span>';
   const labelIds = (cid, inGroup) => (inGroup ? "" : cid + "p ") + cid + "t " + cid + "s";
   // Modell, Modus und Effort bzw. die Art des Agents
   const cfgHTML = a => isClaude(a) ? '<span class="cfgmini" title="Modell, Modus und Effort">' + esc(modelName(a.model).split(" ")[0]) + ' · ' + esc((MODE[a.mode] || MODE.default).s.split(" ")[0]) + ' · ' + esc(EFF[a.effort] || a.effort || "?") + '</span>'

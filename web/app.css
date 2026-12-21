@@ -434,6 +434,8 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .favbtn[aria-pressed="true"] svg { fill: currentColor; }
 .favmark { display: inline-flex; vertical-align: -2px; margin-right: 5px; color: #d99a00; }
 .favmark svg { width: 15px; height: 15px; fill: currentColor; }
+.card .proj .favmark { margin-right: 4px; }
+.card .proj .favmark svg { width: 13px; height: 13px; }
 .projrow { display: flex; align-items: center; gap: 6px; }
 .projrow select { flex: 1; min-width: 0; }
 .linkbtn { background: none; border: 0; padding: 6px 2px; font-size: 13px; font-weight: 500; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; justify-self: start; }
