@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { runCmd } from "../server/proc.ts";
+import { runCmd, spawnGroup, killAllGroups } from "../server/proc.ts";
 
 test("normale Ausgabe, stdout und stderr getrennt", async () => {
   const r = await runCmd(["sh", "-c", "printf 'ä€'; printf x >&2; exit 3"]);
@@ -32,4 +32,18 @@ test("fehlendes Programm: Code 127 statt Ausnahme", async () => {
   const r = await runCmd(["gibt-es-nicht-xyz"]);
   expect(r.code).toBe(127);
   expect(r.err).toBeTruthy();
+});
+
+test("Beenden der App: killAllGroups trifft auch Kinder, die SIGTERM ignorieren, samt Enkeln", async () => {
+  const p = spawnGroup(["sh", "-c", "trap '' TERM; sleep 30 & sleep 30"]);
+  await Bun.sleep(100);
+  const t0 = Date.now();
+  expect(killAllGroups("SIGKILL")).toBeGreaterThanOrEqual(1);
+  await p.exited;
+  expect(Date.now() - t0).toBeLessThan(2000);
+  // Fertige Prozesse fallen aus der Liste
+  const q = spawnGroup(["true"]);
+  await q.exited;
+  await Bun.sleep(10);
+  expect(killAllGroups()).toBe(0);
 });

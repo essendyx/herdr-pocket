@@ -239,9 +239,6 @@ check "Zustand: ohne Codex und Telegram" sh -c "curl -fsS -H 'X-Herdr-App: 1' $B
 
 section "Abwählen im Assistenten (Browser, Firewall)"
 sed -i 's/^BROWSER=.*/BROWSER=n/; s/^FIREWALL=.*/FIREWALL=n/' "$STATE/install.conf"
-# Prozesse der App vor dem Neustart (welcher Kindprozess hält den Stopp auf?)
-systemctl --user status "$UNIT" --no-pager -l 2>/dev/null | sed -n '/CGroup/,/^$/p' | sed 's/^/  vorher: /' || true
-ps -eo pid,pgid,stat,etimes,args --forest 2>/dev/null | grep -vE "ps -eo|grep" | grep -E "bun|node|opencode|claude|codex|docker|sudo|agy|gemini" | sed 's/^/  ps: /' | head -40 || true
 bash "$SRC/install-legacy.sh" --yes
 # Zeitpunkte von Stopp und Start der App (Neustart dauerte in der CI über eine Minute)
 journalctl --user -u "$UNIT" --since "-3 min" -o short-precise --no-pager 2>/dev/null | grep -E "Stopping|Stopped|Starting|Started|Killing|timed out|lauscht|Deactivated|Main process" | sed 's/^/  journal: /' || true

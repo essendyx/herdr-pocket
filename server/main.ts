@@ -117,7 +117,7 @@ import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
 import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, proxyPreview, previewBlocked, upstreamOf, type Preview } from "./preview.ts";
 import { activitySince, commitsSince, briefSince, summarize, summaryKey, cachedSummary, mapLimit, type BriefItem, type BriefSource } from "./brief.ts";
 import { searchTranscripts, SearchError } from "./search.ts";
-import { runCmd } from "./proc.ts";
+import { runCmd, killAllGroups } from "./proc.ts";
 import { coalesce } from "./coalesce.ts";
 import { keepOnly } from "./bounded.ts";
 import { FeedCache } from "./feedcache.ts";
@@ -507,6 +507,10 @@ ensureDir();
 // Ein Fehler in einem Hintergrund-Callback darf den Server nicht beenden
 process.on("unhandledRejection", e => console.error("Unbehandelt:", e));
 process.on("uncaughtException", e => console.error("Ausnahme:", e));
+// Beim Beenden (Stopp, Neustart nach Update) laufende Kindprozesse mitnehmen: systemd wartet sonst, bis jedes Kind
+// von selbst endet (opencode models brauchte nach SIGTERM über eine Minute)
+process.on("exit", () => { killAllGroups("SIGKILL"); });
+for (const s of ["SIGTERM", "SIGINT"] as const) process.on(s, () => process.exit(0));
 const poller = new Poller();
 // Codex mit Hintergrunddienst meldet seine Sitzung ans falsche Fenster: dann selbst zuordnen (agentlogs.ts)
 // Claude wechselt die Sitzung auch ohne neuen Hook-Bericht (/branch, Neustart beim Wechsel der Oberfläche), herdr behält
