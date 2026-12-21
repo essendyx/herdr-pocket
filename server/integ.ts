@@ -82,7 +82,7 @@ export const TTS_DEFAULT = {
 };
 export type Tts = typeof TTS_DEFAULT;
 export const TALK_MODELS = ["haiku", "sonnet", "opus", "fable"];
-const TALK_ENGINES = ["claude", "codex", "agy", "opencode", "openai"];
+export const TALK_ENGINES = ["claude", "codex", "agy", "opencode", "openai"];
 // Eine KI, die es nicht mehr gibt (z. B. "gemini", die entfernte Gemini CLI), fällt still auf die Vorgabe zurück
 const ttsCfg = (dir: string): Tts => {
   const c: Tts = { ...TTS_DEFAULT, ...readJson<Partial<Tts>>("tts.json", {}, dir) };
