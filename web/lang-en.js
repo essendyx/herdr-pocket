@@ -2836,5 +2836,6 @@ window.I18N_EN = {
 "Bei gleichem Tempo ist das Limit {zeit} erreicht.": "At this pace the limit is reached {zeit}.",
 "Bei gleichem Tempo ist das Limit vor dem Zurücksetzen erreicht.": "At this pace the limit is reached before it resets.",
 "Wird bei gleichem Tempo knapp.": "At this pace it gets tight.",
-"Reicht bei gleichem Tempo bis zum Zurücksetzen.": "At this pace it lasts until it resets."
+"Reicht bei gleichem Tempo bis zum Zurücksetzen.": "At this pace it lasts until it resets.",
+"Ampel: grün reicht bis zum Zurücksetzen, gelb wird knapp, rot erreicht das Limit vorher. Der Strich auf dem Balken zeigt die vergangene Zeit.": "Traffic light: green lasts until it resets, yellow gets tight, red reaches the limit before. The line on the bar shows the time passed."
 };

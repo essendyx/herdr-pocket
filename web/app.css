@@ -696,6 +696,7 @@ input, textarea, select { font-size: 16px !important; }
 .quota .qline { position: relative; display: flex; flex-wrap: wrap; align-items: center; column-gap: 10px; row-gap: 2px; padding-left: 62px; }
 .quota .qline > span:first-child { position: absolute; left: 0; top: 0; }
 .quota .qline .q { white-space: nowrap; min-width: 118px; }
+.quota .q[data-quotatip] { cursor: pointer; }
 .quota .qline .mini { width: 32px; }
 .oldacct { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; color: var(--blocked); }
 .oldacct span { flex: 1 1 200px; }
