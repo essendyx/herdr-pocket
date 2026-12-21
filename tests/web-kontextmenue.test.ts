@@ -84,6 +84,8 @@ test("Antwortknopf: Rechtsklick übernimmt den Text ins Eingabefeld, kopiert ode
     const btn = await until(() => d.querySelector('#feedScroll [data-quick="Ja, deploye auf Staging."]') as any);
     rightClick(w, btn);
     expect(labels(d)).toEqual(["Ins Eingabefeld übernehmen", "Text kopieren", "Sofort senden"]);
+    // Nur Aufrufe ab hier zählen, Nachzügler aus dem Laden stören sonst
+    calls.length = 0;
     pick(d, "Ins Eingabefeld übernehmen").click();
     // Ältere Antwort: mit Verweis auf sie, wie beim Antippen
     expect((d.getElementById("msg") as any).value).toBe("> Soll ich deployen?\n\nJa, deploye auf Staging.");
