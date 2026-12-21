@@ -58,6 +58,39 @@
   }
   // Änderungszeit: kürzlich relativ, sonst Datum
   const when = ms => (Date.now() - ms < 2 * 86400_000 ? U().ago(ms) : I18N.date(new Date(ms), { day: "numeric", month: "short", year: new Date(ms).getFullYear() === new Date().getFullYear() ? undefined : "numeric" }));
+  // Datum und Uhrzeit für die Spalte Geändert (breite Liste), im eingestellten Datumsformat
+  const stamp = ms => I18N.dt(new Date(ms), { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" });
+
+  // Sortierung der Ordnerliste wie im Explorer: Name, Änderungsdatum oder Größe, auf- oder absteigend. Ordner bleiben
+  // oben. Gilt für alle Agents und bleibt im Browser gemerkt. Name aufsteigend liefert schon der Server.
+  const SORT_FIRST = { name: "asc", mtime: "desc", size: "desc" };   // Richtung beim ersten Tippen auf die Spalte
+  const SORT_KEY = "herdr-fsort";
+  let sort = (() => { try { const [k, d] = (localStorage.getItem(SORT_KEY) || "").split(":"); if (SORT_FIRST[k] && (d === "asc" || d === "desc")) return { k, d }; } catch (_) {} return { k: "name", d: "asc" }; })();
+  const collator = new Intl.Collator("de", { numeric: true, sensitivity: "base" });
+  function sorted(entries) {
+    if (sort.k === "name" && sort.d === "asc") return entries;
+    const byName = (a, b) => collator.compare(a.name, b.name), dir = sort.d === "asc" ? 1 : -1;
+    const by = sort.k === "mtime" ? (a, b) => (a.mtime - b.mtime) || byName(a, b) : sort.k === "size" ? (a, b) => (a.size - b.size) || byName(a, b) : byName;
+    return entries.slice().sort((a, b) => {
+      const g = (a.type === "dir" ? 0 : 1) - (b.type === "dir" ? 0 : 1);
+      if (g) return g;
+      // Ordner haben keine Größe: nach Größe sortiert stehen sie nach Namen
+      if (sort.k === "size" && a.type === "dir") return byName(a, b);
+      return dir * by(a, b);
+    });
+  }
+  function setSort(id, k) {
+    sort = sort.k === k ? { k, d: sort.d === "asc" ? "desc" : "asc" } : { k, d: SORT_FIRST[k] };
+    try { localStorage.setItem(SORT_KEY, sort.k + ":" + sort.d); } catch (_) {}
+    paintList(id);
+  }
+  function sortHead() {
+    const b = (k, label, cls) => {
+      const on = sort.k === k, word = T(sort.d === "asc" ? "aufsteigend" : "absteigend");
+      return '<button type="button" class="fh ' + cls + (on ? " on" : "") + '" data-fsort="' + k + '" title="' + esc(on ? T("{spalte}, {richtung}. Tippen kehrt um.", { spalte: T(label), richtung: word }) : T("Nach {spalte} sortieren", { spalte: T(label) })) + '"' + (on ? ' aria-pressed="true"' : "") + ' data-noi18n><span>' + esc(T(label)) + '</span>' + (on ? '<i>' + (sort.d === "asc" ? ICON.up : ICON.down) + '</i>' : "") + '</button>';
+    };
+    return '<span class="fic"></span>' + b("name", "Name", "fh-name") + b("mtime", "Geändert", "fdate") + b("size", "Größe", "fsize") + '<span class="fmk"></span>';
+  }
   const wrapPref = () => { try { const v = localStorage.getItem("herdr-fwrap"); if (v) return v === "1"; } catch (_) {} return coarse(); };
 
   // Ungespeicherte Fassung im Browser, Schlüssel aus Ordner und Pfad (die Fenster-ID eines Agents wechselt beim Neustart)
@@ -234,6 +267,7 @@
         '<button type="button" class="iconbtn" data-fnew title="Neue Datei" aria-label="Neue Datei">' + ICON.plus + '</button>' +
         '<button type="button" class="iconbtn" data-freload title="Neu laden" aria-label="Neu laden">' + ICON.reload + '</button></div>' +
         '<nav class="fcrumbs" aria-label="Ordner"></nav>' +
+        '<div class="fhead" hidden></div>' +
         '<div class="flist" role="list"></div>' +
         '<div class="fselbar" hidden></div>' +
       '</div><div class="fedit"></div></div>';
@@ -277,7 +311,7 @@
 
   function paintList(id) {
     const p = pane(id); if (!p) return;
-    const F = st(id), list = p.querySelector(".flist"), cr = p.querySelector(".fcrumbs");
+    const F = st(id), list = p.querySelector(".flist"), cr = p.querySelector(".fcrumbs"), hd = p.querySelector(".fhead");
     const marks = gitMarks(id), openPath = F.open && F.open.path;
     cr.hidden = !!F.q.trim();
     if (!cr.hidden) { const h = crumbs(id); if (cr.innerHTML !== h) { cr.innerHTML = h; cr.scrollLeft = cr.scrollWidth; } }
@@ -300,24 +334,31 @@
       else if (!l.entries.length) h = '<div class="fempty">Dieser Ordner ist leer.</div>';
       else {
         const pre = F.dir ? F.dir + "/" : "";
-        h = l.entries.map(e => {
+        h = sorted(l.entries).map(e => {
           const p = pre + e.name;
           const dot = e.name.startsWith(".") ? " dim" : "";
           if (e.outside) return pickWrap(F, p, "", false) + '<div class="frow off' + dot + '" role="listitem"><span class="fic">' + ICON.link + '</span><span class="fn"><b data-noi18n>' + esc(e.name) + '</b><small>Link aus dem Projekt hinaus</small></span></div>' + pickEnd(F);
-          if (e.type === "dir") return pickWrap(F, p, "dir", true) + '<button type="button" class="frow dir' + dot + '" role="listitem" data-fdir="' + esc(p) + '"><span class="fic">' + ICON.dir + '</span><span class="fn"><b data-noi18n>' + esc(e.name) + '</b>' + (e.link ? '<small>Link</small>' : "") + '</span>' +
-            (marks.dirs[p] ? '<span class="fgit dot" title="' + esc(T("enthält Änderungen")) + '"></span>' : "") + '<span class="fchev">' + ICON.right + '</span></button>' + pickEnd(F);
+          if (e.type === "dir") return pickWrap(F, p, "dir", true) + '<button type="button" class="frow dir' + dot + '" role="listitem" data-fdir="' + esc(p) + '"><span class="fic">' + ICON.dir + '</span><span class="fn"><b data-noi18n>' + esc(e.name) + '</b>' + (e.link || e.mtime ? '<small class="fmeta" data-noi18n' + (e.mtime ? ' title="' + esc(stamp(e.mtime)) + '"' : "") + '>' + esc([e.link ? T("Link") : "", e.mtime ? when(e.mtime) : ""].filter(Boolean).join(" · ")) + '</small>' : "") + '</span>' +
+            cols(e) + '<span class="fmk">' + (marks.dirs[p] ? '<span class="fgit dot" title="' + esc(T("enthält Änderungen")) + '"></span>' : "") + '<span class="fchev">' + ICON.right + '</span></span></button>' + pickEnd(F);
           if (e.type !== "file") return pickWrap(F, p, "", false) + '<div class="frow off' + dot + '" role="listitem"><span class="fic">' + ICON.file + '</span><span class="fn"><b data-noi18n>' + esc(e.name) + '</b><small>Keine normale Datei</small></span></div>' + pickEnd(F);
           const m = marks.files[p];
           return pickWrap(F, p, "file", true) + '<button type="button" class="frow' + dot + '" role="listitem" data-fopen="' + esc(p) + '"' + (p === openPath ? ' aria-current="true"' : "") + '><span class="fic">' + fileIcon(e.name) + '</span>' +
-            '<span class="fn"><b data-noi18n>' + esc(e.name) + '</b><small data-noi18n>' + esc(size(e.size) + (e.mtime ? " · " + when(e.mtime) : "")) + '</small></span>' +
-            (m ? '<span class="fgit ' + MARK_CLS[m] + '" title="' + esc(T(MARK_TITLE[m])) + '">' + m + '</span>' : "") + '</button>' + pickEnd(F);
+            '<span class="fn"><b data-noi18n>' + esc(e.name) + '</b><small class="fmeta" data-noi18n' + (e.mtime ? ' title="' + esc(stamp(e.mtime)) + '"' : "") + '>' + esc(size(e.size) + (e.mtime ? " · " + when(e.mtime) : "")) + '</small></span>' +
+            cols(e) + '<span class="fmk">' + (m ? '<span class="fgit ' + MARK_CLS[m] + '" title="' + esc(T(MARK_TITLE[m])) + '">' + m + '</span>' : "") + '</span></button>' + pickEnd(F);
         }).join("") + (l.truncated ? '<div class="hint fpad">Sehr viele Einträge, nicht alle gezeigt. Über die Suche findest du jede Datei.</div>' : "");
       }
     }
     if (list.innerHTML !== h) { const top = list.scrollTop; list.innerHTML = h; list.scrollTop = top; }
+    // Spaltenköpfe zum Sortieren, nur in der Ordneransicht (die Suche ordnet nach Treffergüte)
+    const lst = F.lists[F.dir];
+    hd.hidden = !!F.q.trim() || !lst || !lst.entries || !lst.entries.length;
+    if (!hd.hidden) { const hh = sortHead(); if (hd.innerHTML !== hh) hd.innerHTML = hh; }
     p.classList.toggle("picking", !!F.sel);
     paintSelbar(id);
   }
+
+  // Spalten Geändert und Größe, nur in der breiten Liste sichtbar (sonst steht beides klein unter dem Namen)
+  const cols = e => '<span class="fcol fdate" data-noi18n>' + (e.mtime ? esc(stamp(e.mtime)) : "") + '</span><span class="fcol fsize" data-noi18n>' + (e.type === "file" ? esc(size(e.size)) : "") + '</span>';
 
   // ---------- Auswählen und herunterladen ----------
   // Im Auswählmodus steht vor jeder Zeile ein Häkchen; Tippen auf eine Datei hakt sie an, Ordner öffnen sich weiter
@@ -647,6 +688,7 @@
     if (t.hasAttribute("data-fnew-ok")) { newFileOk(id); return true; }
     if (!cur.el.contains(t)) return false;
     const F = st(id);
+    if (t.dataset.fsort) { setSort(id, t.dataset.fsort); return true; }
     if (t.hasAttribute("data-fselmode")) { setPicking(id, !F.sel); return true; }
     if (t.dataset.fsel != null) { togglePick(id, t.dataset.fsel, t.dataset.ftype); return true; }
     if (t.hasAttribute("data-fselall")) { pickAll(id); return true; }

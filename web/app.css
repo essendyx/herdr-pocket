@@ -1451,7 +1451,10 @@ body.loginpage { overflow: auto; min-height: 100dvh; display: grid; place-items:
   .fbrowse { border-right: 1px solid var(--line); }
   .fx-back { display: none; }
   .fx-close { display: block; }
-  .fpane:not(.open) .fedit .fplace { margin-top: 18vh; }
+  /* Keine Datei offen: die Liste nimmt die ganze Breite, wie ein Explorer-Fenster */
+  .fpane:not(.open) .fwrap { grid-template-columns: minmax(0, 1fr); }
+  .fpane:not(.open) .fedit { display: none; }
+  .fpane:not(.open) .fbrowse { border-right: 0; }
 }
 .fbar { display: flex; align-items: center; gap: 4px; padding: 8px 10px 0 12px; }
 .fbar .search { flex: 1; min-width: 0; margin: 0; }
@@ -1499,6 +1502,36 @@ body.loginpage { overflow: auto; min-height: 100dvh; display: grid; place-items:
 .fgit.warn { background: var(--blocked-soft); color: var(--blocked); }
 .fgit.dot { min-width: 8px; width: 8px; height: 8px; padding: 0; border-radius: 50%; background: var(--working); }
 .fempty { color: var(--muted); padding: 32px 16px; text-align: center; font-size: 14px; }
+/* Spaltenköpfe zum Sortieren. Schmal: kleine Knöpfe, Datum und Größe stehen unter dem Namen. Breit: Spalten wie im Explorer. */
+.fbrowse { container: fbrowse / inline-size; }
+.fhead { display: flex; align-items: center; gap: 4px; padding: 4px 12px; border-bottom: 1px solid var(--line); }
+.fhead[hidden] { display: none; }
+.fhead .fic, .fhead .fmk { display: none; }
+.fh { display: inline-flex; align-items: center; gap: 3px; min-height: 30px; padding: 0 8px; border-radius: 7px; font-size: 12.5px; font-weight: 600; color: var(--muted); white-space: nowrap; }
+@media (hover: hover) { .fh:hover { background: var(--surface-2); color: var(--fg); } }
+.fh.on { color: var(--fg); }
+.fh i { display: inline-grid; width: 14px; height: 14px; }
+.fh i svg { width: 14px; height: 14px; }
+.fh-name { margin-right: auto; }
+.fmk { display: contents; }
+.fcol { display: none; }
+.fpane.picking .fhead { padding-left: 52px; }
+@container fbrowse (min-width: 480px) {
+  .fhead { gap: 11px; padding: 2px 16px; }
+  .fhead .fic { display: block; height: 0; }
+  .fhead .fmk { display: block; }
+  .fh { padding: 0; }
+  .fh:hover { background: none !important; }
+  .fh-name { flex: 1; min-width: 0; margin: 0; }
+  .fh.fsize { justify-content: flex-end; }
+  .frow .fmeta { display: none; }
+  .frow { min-height: 40px; }
+  .fcol { display: block; flex: none; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
+  .fdate { width: 150px; }
+  .fsize { width: 64px; text-align: right; }
+  .fmk { display: flex; flex: none; width: 34px; align-items: center; justify-content: flex-end; gap: 4px; }
+  .fpane.picking .fhead { padding-left: 56px; }
+}
 .fpad { padding: 12px; }
 
 .ftool { display: flex; align-items: center; gap: 4px; padding: 6px 10px 6px 6px; border-bottom: 1px solid var(--line); background: var(--bg); min-height: 52px; }
