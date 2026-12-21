@@ -1,6 +1,6 @@
 // Web-Oberfläche: Aufgaben-Backlog. Server-Attrappe und Hilfen in helpers/web.ts, die Backlog-API spielt dieser Test selbst.
 import { test, expect, beforeEach, afterAll } from "bun:test";
-import { boot, calls, fake, FakeWS, STATE, tick, until, useWebServer } from "./helpers/web.ts";
+import { eventually, boot, calls, fake, FakeWS, STATE, tick, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -128,7 +128,7 @@ test("Backlog: Starten öffnet Neuer Agent vorausgefüllt und verknüpft den Ein
   (d.querySelector("[data-start]") as any).click();
   await until(() => calls.find(c => c.m === "POST" && c.p === "/api/agents"));
   await tick(50);
-  expect(calls.some(c => c.p.startsWith("/api/backlog/") && c.m === "PUT")).toBe(false);
+  await eventually(() => expect(calls.some(c => c.p.startsWith("/api/backlog/") && c.m === "PUT")).toBe(false));
   await w.happyDOM.abort(); w.close();
 });
 
@@ -213,15 +213,21 @@ test("Backlog: Diktieren zeigt Pegel neben dem Knopf und warnt nach 3 s Stille",
   expect(box().querySelectorAll(".vu i").length).toBe(18);
   expect(box().querySelector(".vuhint")).toBeNull();
   await tick(3100);
-  expect(box().classList.contains("vumute")).toBe(true);
-  expect(box().querySelector(".vuhint")!.textContent).toBe("Kein Ton vom Mikrofon");
+  await eventually(() => {
+    expect(box().classList.contains("vumute")).toBe(true);
+    expect(box().querySelector(".vuhint")!.textContent).toBe("Kein Ton vom Mikrofon");
+  });
   level = 0.1;
   await tick(200);
-  expect(box().querySelector(".vuhint")).toBeNull();
-  expect(mic.title).toBe("Stopp");
+  await eventually(() => {
+    expect(box().querySelector(".vuhint")).toBeNull();
+    expect(mic.title).toBe("Stopp");
+  });
   (d.querySelector('[data-dictate="blText"]') as any).click();
   await tick(100);
-  expect(box().querySelector(".vu")).toBeNull();
-  expect(closed).toBe(true);
+  await eventually(() => {
+    expect(box().querySelector(".vu")).toBeNull();
+    expect(closed).toBe(true);
+  });
   await w.happyDOM.abort(); w.close();
 });

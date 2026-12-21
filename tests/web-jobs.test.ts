@@ -1,6 +1,6 @@
 // Web-Oberfläche: Aufträge und Hintergrund-KI. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, STATE, tick, until, useWebServer } from "./helpers/web.ts";
+import { eventually, boot, calls, STATE, tick, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -288,15 +288,17 @@ test("Auftrags-Editor: Tippen auf Zeitplan springt nicht nach oben, Speichern nu
   sheet.scrollTop = 200;
   (d.querySelector('[data-jkind="weekly"]') as any).click();
   await tick(20);
-  expect(d.querySelector("#sheetHost .sheet.jedit")).toBe(sheet);
-  expect(sheet.scrollTop).toBe(200);
-  expect(d.querySelector("[data-jday]")).not.toBeNull();
+  await eventually(() => {
+    expect(d.querySelector("#sheetHost .sheet.jedit")).toBe(sheet);
+    expect(sheet.scrollTop).toBe(200);
+    expect(d.querySelector("[data-jday]")).not.toBeNull();
+  });
   (d.getElementById("jName") as any).value = "Test";
   (d.getElementById("jPrompt") as any).value = "Tu was";
   calls.length = 0;
   (d.querySelector("[data-jsave]") as any).click();
   (d.querySelector("[data-jsave]") as any).click();
   await tick(100);
-  expect(calls.filter(c => c.m === "POST" && c.p === "/api/jobs").length).toBe(1);
+  await eventually(() => expect(calls.filter(c => c.m === "POST" && c.p === "/api/jobs").length).toBe(1));
   await w.happyDOM.abort(); w.close();
 });

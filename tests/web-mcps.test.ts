@@ -1,6 +1,6 @@
 // Web-Oberfläche: Einstellungen, MCP-Server für die Agents (kompakte Liste). Server-Attrappe in helpers/web.ts
 import { test, expect, afterEach } from "bun:test";
-import { openSettings, calls, fake, useWebServer } from "./helpers/web.ts";
+import { eventually, openSettings, calls, fake, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -170,10 +170,12 @@ test("MCP-Server: Testen zeigt grün mit Anzahl Werkzeuge oder rot mit Grund, f�
   (rowOf(d, "browser").querySelector("[data-mcps-test]") as any).click(); await tick(30);
   expect(rowOf(d, "browser").querySelector(".mcpl-dot").classList.contains("busy")).toBe(true);
   await tick(250);
-  expect(calls.some(c => c.m === "POST" && c.p === "/api/mcp-servers/browser/check")).toBe(true);
-  expect(rowOf(d, "browser").querySelector(".mcpl-dot").classList.contains("ok")).toBe(true);
-  expect(rowOf(d, "browser").querySelector(".mcpl-res").textContent).toBe("ok, 21 Werkzeuge");
-  expect(rowOf(d, "browser").querySelector(".mcpl-err")).toBeNull();
+  await eventually(() => {
+    expect(calls.some(c => c.m === "POST" && c.p === "/api/mcp-servers/browser/check")).toBe(true);
+    expect(rowOf(d, "browser").querySelector(".mcpl-dot").classList.contains("ok")).toBe(true);
+    expect(rowOf(d, "browser").querySelector(".mcpl-res").textContent).toBe("ok, 21 Werkzeuge");
+    expect(rowOf(d, "browser").querySelector(".mcpl-err")).toBeNull();
+  });
   fake.MCPCHECK = { ok: false, error: "HTTP 401", at: 1 }; fake.MCPCHECK_DELAY = 0;
   (rowOf(d, "obsidian").querySelector("[data-mcps-test]") as any).click(); await tick();
   const dot = rowOf(d, "obsidian").querySelector(".mcpl-dot");

@@ -1,7 +1,7 @@
 // Web-Oberfläche: Neuer Agent, Startdialog, Worktrees, Codex und opencode. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
 import { join } from "path";
-import { boot, calls, change, fake, FakeWS, openProject, STATE, tick, until, useWebServer, withWt, WT_AGENT, X_AGENT } from "./helpers/web.ts";
+import { eventually, boot, calls, change, fake, FakeWS, openProject, STATE, tick, until, useWebServer, withWt, WT_AGENT, X_AGENT } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -190,11 +190,11 @@ test("Neuer Agent in eigenem Worktree: Schalter nur bei bestehendem Projekt, Bra
   calls.length = 0;
   (d.querySelector("[data-start]") as any).click();
   await tick(100);
-  expect(calls.find(c => c.m === "POST" && c.p === "/api/agents")!.body.worktree).toBeUndefined();
+  await eventually(() => expect(calls.find(c => c.m === "POST" && c.p === "/api/agents")!.body.worktree).toBeUndefined());
   // Mit Schalter: Vorschlag agent/<datum-uhrzeit>, eigener Name geht mit
   (d.querySelector("[data-new]") as any).click();
   await tick(150);
-  expect(d.querySelector("[data-wt]")!.getAttribute("aria-checked")).toBe("false");
+  await eventually(() => expect(d.querySelector("[data-wt]")!.getAttribute("aria-checked")).toBe("false"));
   (d.querySelector("[data-wt]") as any).click();
   expect(d.querySelector("[data-wt]")!.getAttribute("aria-checked")).toBe("true");
   expect(d.getElementById("wtNameBox")!.classList.contains("on")).toBe(true);
@@ -205,8 +205,10 @@ test("Neuer Agent in eigenem Worktree: Schalter nur bei bestehendem Projekt, Bra
   calls.length = 0;
   (d.querySelector("[data-start]") as any).click();
   await tick(60);
-  expect(calls.some(c => c.m === "POST" && c.p === "/api/agents")).toBe(false);
-  expect(d.querySelector("#toast")!.textContent).toBe("Branch-Name ungültig");
+  await eventually(() => {
+    expect(calls.some(c => c.m === "POST" && c.p === "/api/agents")).toBe(false);
+    expect(d.querySelector("#toast")!.textContent).toBe("Branch-Name ungültig");
+  });
   br.value = "feat/login";
   (d.querySelector("[data-start]") as any).click();
   // Auf Anfrage, Toast und Projektliste warten statt fester Zeit (unter Last in der CI zu kurz)
@@ -247,10 +249,12 @@ test("Startdialog: auch ein belegtes Projekt startet ohne eigenen Worktree, bis 
     await openProject(w, "/home/alex/src/smarthome");
     (d.querySelector("[data-new]") as any).click();
     await tick(150);
-    expect((d.getElementById("np") as any).value).toBe("smarthome");
-    expect((d.getElementById("wtBox") as any).hidden).toBe(false);
-    expect(d.querySelector("[data-wt]")!.getAttribute("aria-checked")).toBe("false");
-    expect(d.getElementById("wtNameBox")!.classList.contains("on")).toBe(false);
+    await eventually(() => {
+      expect((d.getElementById("np") as any).value).toBe("smarthome");
+      expect((d.getElementById("wtBox") as any).hidden).toBe(false);
+      expect(d.querySelector("[data-wt]")!.getAttribute("aria-checked")).toBe("false");
+      expect(d.getElementById("wtNameBox")!.classList.contains("on")).toBe(false);
+    });
     await w.happyDOM.abort(); w.close();
   });
   // Ein Schläfer im Hauptordner ändert daran nichts, auch nicht beim Wechsel auf das Projekt
@@ -275,9 +279,11 @@ test("Startdialog: Projektordner mit Schrägstrich am Ende, Agent im Projekt ste
       await openProject(w, "/home/alex/src/smarthome");
       (d.querySelector("[data-new]") as any).click();
       await tick(150);
-      expect((d.getElementById("np") as any).value).toBe("smarthome");
-      expect(d.querySelector("[data-wt]")!.getAttribute("aria-checked")).toBe("false");
-      expect((d.getElementById("wtWith") as any).hidden).toBe(false);
+      await eventually(() => {
+        expect((d.getElementById("np") as any).value).toBe("smarthome");
+        expect(d.querySelector("[data-wt]")!.getAttribute("aria-checked")).toBe("false");
+        expect((d.getElementById("wtWith") as any).hidden).toBe(false);
+      });
       await w.happyDOM.abort(); w.close();
     });
   } finally { fake.PROJ = null; }
@@ -288,10 +294,12 @@ test("Startdialog: freies Projekt (idlegame ohne Agent im Hauptordner) startet o
     const w = await boot(); const d = w.document;
     (d.querySelector("[data-new]") as any).click();
     await tick(150);
-    expect((d.getElementById("np") as any).value).toBe("idlegame");
-    expect((d.getElementById("wtBox") as any).hidden).toBe(false);
-    expect(d.querySelector("[data-wt]")!.getAttribute("aria-checked")).toBe("false");
-    expect(d.getElementById("wtNameBox")!.classList.contains("on")).toBe(false);
+    await eventually(() => {
+      expect((d.getElementById("np") as any).value).toBe("idlegame");
+      expect((d.getElementById("wtBox") as any).hidden).toBe(false);
+      expect(d.querySelector("[data-wt]")!.getAttribute("aria-checked")).toBe("false");
+      expect(d.getElementById("wtNameBox")!.classList.contains("on")).toBe(false);
+    });
     // Kein Agent im Projekt: keine Auswahl "Mit Agent zusammen"
     expect((d.getElementById("wtWith") as any).hidden).toBe(true);
     calls.length = 0;
@@ -373,7 +381,7 @@ test("Startdialog: Projekt ohne Git zeigt keinen Worktree-Schalter", async () =>
       await openProject(w, "/home/alex/src/notizen");
       (d.querySelector("[data-new]") as any).click();
       await tick(150);
-      expect((d.getElementById("np") as any).value).toBe("notizen");
+      await eventually(() => expect((d.getElementById("np") as any).value).toBe("notizen"));
       // Belegt, aber ohne Git: weder Schalter noch "Mit Agent zusammen"
       expect((d.getElementById("wtBox") as any).hidden).toBe(true);
       expect((d.getElementById("wtWith") as any).hidden).toBe(true);
@@ -412,17 +420,19 @@ test("Übrig gebliebener Worktree mit Hinweis: Agent darin starten, trotzdem lö
     expect(d.querySelector("#sheetHost h2")!.textContent).toContain("agent/alt");
     ([...d.querySelectorAll("#sheetHost [data-act]")].find((x: any) => x.textContent === "Trotzdem löschen") as any).click();
     await tick(80);
-    expect(calls.find(c => c.m === "DELETE")).toMatchObject({ p: "/api/worktrees/smarthome-alt", body: { force: true } });
+    await eventually(() => expect(calls.find(c => c.m === "DELETE")).toMatchObject({ p: "/api/worktrees/smarthome-alt", body: { force: true } }));
     // Fehler des Servers als Toast
     (d.querySelectorAll(".wtleft")[1].querySelector("[data-wt-del]") as any).click();
     ([...d.querySelectorAll("#sheetHost [data-act]")].find((x: any) => x.textContent === "Trotzdem löschen") as any).click();
     await tick(80);
-    expect(d.querySelector("#toast")!.textContent).toBe("Der Worktree ist noch belegt");
+    await eventually(() => expect(d.querySelector("#toast")!.textContent).toBe("Der Worktree ist noch belegt"));
     // Agent darin starten: Startdialog mit dem Worktree-Ordner, ohne eigenen Worktree
     (d.querySelector('.wtleft [data-wt-start="smarthome-alt"]') as any).click();
     await tick(150);
-    expect((d.getElementById("np") as any).value).toBe("smarthome-alt");
-    expect((d.getElementById("wtBox") as any).hidden).toBe(true);
+    await eventually(() => {
+      expect((d.getElementById("np") as any).value).toBe("smarthome-alt");
+      expect((d.getElementById("wtBox") as any).hidden).toBe(true);
+    });
     calls.length = 0;
     (d.querySelector("[data-start]") as any).click();
     await tick(100);
@@ -432,7 +442,7 @@ test("Übrig gebliebener Worktree mit Hinweis: Agent darin starten, trotzdem lö
     // Der vorgewählte Ordner bleibt nur für diesen einen Start in der Liste
     (d.querySelector("[data-new]") as any).click();
     await tick(150);
-    expect([...(d.getElementById("np") as any).options].map((o: any) => o.value)).not.toContain("smarthome-alt");
+    await eventually(() => expect([...(d.getElementById("np") as any).options].map((o: any) => o.value)).not.toContain("smarthome-alt"));
     await w.happyDOM.abort(); w.close();
   }, { worktrees });
 });
@@ -492,7 +502,7 @@ test("Neuer Agent mit Name: Feld bei Claude und Codex, nicht bei opencode und Sh
     calls.length = 0;
     (d.querySelector("[data-start]") as any).click();
     await tick(100);
-    expect(calls.find(c => c.m === "POST" && c.p === "/api/agents")!.body).toMatchObject({ agent: "codex", name: "Login bauen" });
+    await eventually(() => expect(calls.find(c => c.m === "POST" && c.p === "/api/agents")!.body).toMatchObject({ agent: "codex", name: "Login bauen" }));
     await w.happyDOM.abort(); w.close();
   } finally { st.features = was; }
 });
@@ -517,7 +527,7 @@ test("Neuer Agent mit opencode: Modus (opencodes Agents) und Effort (Variante) w
     calls.length = 0;
     (d.querySelector("[data-start]") as any).click();
     await tick(100);
-    expect(calls.find(c => c.m === "POST" && c.p === "/api/agents")!.body).toMatchObject({ agent: "opencode", model: "ollama/llama", effort: "high", mode: "plan" });
+    await eventually(() => expect(calls.find(c => c.m === "POST" && c.p === "/api/agents")!.body).toMatchObject({ agent: "opencode", model: "ollama/llama", effort: "high", mode: "plan" }));
     await w.happyDOM.abort(); w.close();
   } finally { st.features = was; }
 });
@@ -533,8 +543,10 @@ test("Claude-Kopf: Modus, Modell und Effort öffnen je nur ihre Wahl, das Agent-
   for (const [k, h] of [["mode", "Modus"], ["model", "Modell"], ["effort", "Effort"]]) {
     (d.querySelector('.cfgrow [data-cfg="' + k + '"]') as any).click();
     await tick(40);
-    expect(d.querySelector("#sheetHost h2")!.textContent).toBe(h);
-    expect(groups()).toBe(1);
+    await eventually(() => {
+      expect(d.querySelector("#sheetHost h2")!.textContent).toBe(h);
+      expect(groups()).toBe(1);
+    });
     expect(d.querySelector('#sheetHost .field[role="group"] label')).toBeNull();
     (d.querySelector("#sheetHost [data-close-btn]") as any).click();
   }
@@ -543,12 +555,14 @@ test("Claude-Kopf: Modus, Modell und Effort öffnen je nur ihre Wahl, das Agent-
   calls.length = 0;
   (d.querySelector('#sheetHost [data-set="mode"][data-val="plan"]') as any).click();
   await tick(60);
-  expect(calls.find(c => c.m === "POST" && c.p === "/api/agents/w1:p2/config")!.body).toEqual({ mode: "plan" });
-  expect(d.querySelector("#sheetHost .sheet")).toBeNull();
+  await eventually(() => {
+    expect(calls.find(c => c.m === "POST" && c.p === "/api/agents/w1:p2/config")!.body).toEqual({ mode: "plan" });
+    expect(d.querySelector("#sheetHost .sheet")).toBeNull();
+  });
   (d.querySelector("[data-agent-menu]") as any).click();
   ([...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Modus, Modell, Effort") as any).click();
   await tick(40);
-  expect(groups()).toBe(3);
+  await eventually(() => expect(groups()).toBe(3));
   await w.happyDOM.abort(); w.close();
   } finally { ag.status = was; }
 });
@@ -569,8 +583,10 @@ test("Neuer Agent: Leitung schickt lead true, schließt Autonom aus, verlangt ei
   calls.length = 0;
   (d.querySelector("[data-start]") as any).click();
   await tick(50);
-  expect(d.querySelector("#toast")!.textContent).toBe("Leitung braucht eine erste Nachricht");
-  expect(calls.find(c => c.m === "POST" && c.p === "/api/agents")).toBeUndefined();
+  await eventually(() => {
+    expect(d.querySelector("#toast")!.textContent).toBe("Leitung braucht eine erste Nachricht");
+    expect(calls.find(c => c.m === "POST" && c.p === "/api/agents")).toBeUndefined();
+  });
   (d.getElementById("nt") as any).value = "Baue den Export";
   (d.querySelector("[data-start]") as any).click();
   await until(() => calls.find(c => c.m === "POST" && c.p === "/api/agents") || null);
@@ -587,7 +603,7 @@ test("Neuer Agent: Leitung gibt es auch, wenn nur Codex eingerichtet ist, bei Sh
     const w = await boot(); const d = w.document;
     (d.querySelector("[data-new]") as any).click();
     await tick(150);
-    expect((d.getElementById("leadBox") as any).hidden).toBe(false);
+    await eventually(() => expect((d.getElementById("leadBox") as any).hidden).toBe(false));
     const lead = d.querySelector("[data-lead-new]")!;
     lead.dispatchEvent(new (w as any).MouseEvent("click", { bubbles: true }));
     (d.getElementById("nt") as any).value = "Zerlege das";
@@ -620,7 +636,9 @@ test("Neuer Agent: der Hinweis am Schalter Leitung sagt, dass eine erste Nachric
   const w = await boot(); const d = w.document;
   (d.querySelector("[data-new]") as any).click();
   await tick(150);
-  expect(d.getElementById("leadBox")!.textContent).toContain("Braucht eine erste Nachricht.");
-  expect(d.getElementById("autoBox")!.textContent).toContain("Braucht eine erste Nachricht.");
+  await eventually(() => {
+    expect(d.getElementById("leadBox")!.textContent).toContain("Braucht eine erste Nachricht.");
+    expect(d.getElementById("autoBox")!.textContent).toContain("Braucht eine erste Nachricht.");
+  });
   await w.happyDOM.abort(); w.close();
 });

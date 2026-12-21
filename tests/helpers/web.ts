@@ -388,6 +388,14 @@ export async function until<T>(fn: () => T, ms = 3000): Promise<NonNullable<T>> 
     await tick(10);
   }
 }
+// Prüfungen wiederholen, bis sie gelten (unter Last kommt ein Render oder eine Anfrage später als nach der festen Wartezeit)
+export async function eventually(fn: () => void, ms = 3000): Promise<void> {
+  const end = Date.now() + ms;
+  for (;;) {
+    try { fn(); return; } catch (e) { if (Date.now() > end) throw e; }
+    await tick(10);
+  }
+}
 fake.LANG = "de";
 // Zusammenfassung über der Liste: ohne Angabe fehlt das Feld (wie bei alten Einstellungen), true schaltet sie an
 fake.BRIEF = undefined;

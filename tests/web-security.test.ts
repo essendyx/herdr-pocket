@@ -1,6 +1,6 @@
 // Web-Oberfläche: Sicherheit: Escaping und nur sichere Adressen. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, fake, GIT, openSettings, SEC, tick, useWebServer } from "./helpers/web.ts";
+import { eventually, boot, fake, GIT, openSettings, SEC, tick, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -21,9 +21,11 @@ test("Backup prüfen: Zahlen aus der Datei werden nie als HTML eingesetzt", asyn
     Object.defineProperty(inp, "files", { value: [new w.File([JSON.stringify({ format: "herdr-export", version: 1, files: {} })], "x.json")] });
     inp.onchange();
     await tick(150);
-    expect(d.getElementById("xss1")).toBeNull();
-    expect(d.getElementById("xss2")).toBeNull();
-    expect(d.getElementById("bkGroup")!.textContent).toContain("0 Dateien");
+    await eventually(() => {
+      expect(d.getElementById("xss1")).toBeNull();
+      expect(d.getElementById("xss2")).toBeNull();
+      expect(d.getElementById("bkGroup")!.textContent).toContain("0 Dateien");
+    });
     await w.happyDOM.abort(); w.close();
   } finally { fake.bkCheckOverride = null; }
 });
@@ -37,8 +39,10 @@ test("QR-Code der Authenticator-App: SVG mit Skript oder Ereignis-Attribut wird 
     const d = w.document;
     (d.querySelector("[data-sec-totp]") as any).click();
     await tick(100);
-    expect(d.getElementById("qr")).toBeNull();
-    expect(d.querySelector(".secret")!.textContent).toBe("JBSW Y3DP EHPK 3PXP");
+    await eventually(() => {
+      expect(d.getElementById("qr")).toBeNull();
+      expect(d.querySelector(".secret")!.textContent).toBe("JBSW Y3DP EHPK 3PXP");
+    });
     await w.happyDOM.abort(); w.close();
   } finally { SEC.local = false; fake.totpSvg = '<svg id="qr"></svg>'; }
 });

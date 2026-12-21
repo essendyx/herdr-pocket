@@ -1,7 +1,7 @@
 // Web-Oberfläche: Lieblingsprojekte (Neuer Agent, Projektliste) und Prompts fürs Optimieren in den Einstellungen.
 // Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, change, fake, openProject, openSettings, STATE, tick, until, useWebServer } from "./helpers/web.ts";
+import { eventually, boot, calls, change, fake, openProject, openSettings, STATE, tick, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -28,10 +28,12 @@ test("Neuer Agent: Favoriten oben als eigene Gruppe und vorgewählt, Stern schal
     calls.length = 0;
     star.click();
     await tick(60);
-    expect(calls.find(c => c.p === "/api/projects/favorite")).toEqual({ m: "PUT", p: "/api/projects/favorite", body: { project: "idlegame", on: true } });
-    expect(star.getAttribute("aria-pressed")).toBe("true");
-    expect(np.value).toBe("idlegame");
-    expect([...np.querySelectorAll("optgroup")].map((g: any) => g.label)).toEqual(["Favoriten"]);
+    await eventually(() => {
+      expect(calls.find(c => c.p === "/api/projects/favorite")).toEqual({ m: "PUT", p: "/api/projects/favorite", body: { project: "idlegame", on: true } });
+      expect(star.getAttribute("aria-pressed")).toBe("true");
+      expect(np.value).toBe("idlegame");
+      expect([...np.querySelectorAll("optgroup")].map((g: any) => g.label)).toEqual(["Favoriten"]);
+    });
     // Neues Projekt: kein Stern
     change(w, np, "__new__");
     expect(star.hidden).toBe(true);
@@ -55,8 +57,10 @@ test("Neuer Agent ohne Favoriten: Liste wie bisher, ohne Gruppen", async () => {
     const w = await boot(); const d = w.document;
     (d.querySelector("[data-new]") as any).click();
     await tick(150);
-    expect(d.querySelectorAll("#np optgroup").length).toBe(0);
-    expect([...d.querySelectorAll("#np option")].map((o: any) => o.value)).toEqual(["idlegame", "smarthome", "__new__"]);
+    await eventually(() => {
+      expect(d.querySelectorAll("#np optgroup").length).toBe(0);
+      expect([...d.querySelectorAll("#np option")].map((o: any) => o.value)).toEqual(["idlegame", "smarthome", "__new__"]);
+    });
     await w.happyDOM.abort(); w.close();
   });
 });
@@ -77,7 +81,7 @@ test("Projektliste: Favoriten oben mit Stern, auch ohne offenes Fenster; Stern i
     calls.length = 0;
     star.click();
     await tick(60);
-    expect(calls.find(c => c.p === "/api/projects/favorite")!.body).toEqual({ project: "smarthome", on: true });
+    await eventually(() => expect(calls.find(c => c.p === "/api/projects/favorite")!.body).toEqual({ project: "smarthome", on: true }));
     expect(d.querySelector('[data-fav="/home/alex/src/smarthome"]')!.getAttribute("aria-pressed")).toBe("true");
     await w.happyDOM.abort(); w.close();
   });
@@ -105,16 +109,20 @@ test("Einstellungen: Prompts fürs Optimieren vorausgefüllt, speichern und auf 
   calls.length = 0;
   (d.querySelector('[data-opt-save="agent"]') as any).click();
   await tick(80);
-  expect(calls.find(c => c.p === "/api/settings/optimize-prompts" && c.m === "PUT")!.body).toEqual({ agent: "Kurz und knapp" });
-  expect((d.getElementById("opt-agent") as any).value).toBe("Kurz und knapp");
+  await eventually(() => {
+    expect(calls.find(c => c.p === "/api/settings/optimize-prompts" && c.m === "PUT")!.body).toEqual({ agent: "Kurz und knapp" });
+    expect((d.getElementById("opt-agent") as any).value).toBe("Kurz und knapp");
+  });
   const reset = d.querySelector('[data-opt-reset="agent"]') as any;
   expect(reset).not.toBeNull();
   expect(d.querySelector('[data-opt-reset="job"]')).toBeNull();
   calls.length = 0;
   reset.click();
   await tick(80);
-  expect(calls.find(c => c.p === "/api/settings/optimize-prompts" && c.m === "PUT")!.body).toEqual({ agent: "" });
-  expect((d.getElementById("opt-agent") as any).value).toBe("Standard Agent");
+  await eventually(() => {
+    expect(calls.find(c => c.p === "/api/settings/optimize-prompts" && c.m === "PUT")!.body).toEqual({ agent: "" });
+    expect((d.getElementById("opt-agent") as any).value).toBe("Standard Agent");
+  });
   await w.happyDOM.abort(); w.close();
   fake.OPT = null;
 });

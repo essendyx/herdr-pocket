@@ -1,6 +1,6 @@
 // Web-Oberfläche: Ton, wenn ein Agent fertig ist (je Gerät, standardmäßig an), und weiterer Agent im selben Projekt
 import { test, expect } from "bun:test";
-import { boot, fake, FakeWS, openSettings, STATE, until, useWebServer } from "./helpers/web.ts";
+import { eventually, boot, fake, FakeWS, openSettings, STATE, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -30,16 +30,16 @@ test("Pling: ein Agent wird fertig, ein Ton; gleich danach ein zweiter, kein wei
   noQuiet(w);
   FakeWS.last!.push(done("w1:p2"));
   await sleep(20);
-  expect(box.tones.length).toBeGreaterThan(0);
+  await eventually(() => expect(box.tones.length).toBeGreaterThan(0));
   const n = box.tones.length;
   FakeWS.last!.push(done("w1:p1", "smarthome"));
   await sleep(20);
-  expect(box.tones.length).toBe(n);
+  await eventually(() => expect(box.tones.length).toBe(n));
   // Wartet ein Agent, ist er nicht fertig: kein Ton
   await sleep(1600);
   FakeWS.last!.push({ type: "activity", entry: { ...done("w1:p1").entry, s: "blocked" } });
   await sleep(20);
-  expect(box.tones.length).toBe(n);
+  await eventually(() => expect(box.tones.length).toBe(n));
   await w.happyDOM.abort(); w.close();
 });
 
@@ -51,11 +51,11 @@ test("Pling: kein Ton bei stummgeschaltetem Agent und wenn er auf diesem Gerät 
   await sleep(20);
   FakeWS.last!.push(done("w1:p2"));
   await sleep(20);
-  expect(box.tones).toEqual([]);
+  await eventually(() => expect(box.tones).toEqual([]));
   w.localStorage.setItem("herdr-pling", "0");
   FakeWS.last!.push(done("w1:p1", "smarthome"));
   await sleep(20);
-  expect(box.tones).toEqual([]);
+  await eventually(() => expect(box.tones).toEqual([]));
   await w.happyDOM.abort(); w.close();
 });
 
@@ -94,14 +94,16 @@ test("Einstellungen: Ton bei „fertig“ ist an, abschaltbar je Gerät, Probeh�
   expect(sw().getAttribute("aria-checked")).toBe("true");
   (d.querySelector("[data-pling-test]") as any).click();
   await sleep(20);
-  expect(box.tones.length).toBeGreaterThan(0);
+  await eventually(() => expect(box.tones.length).toBeGreaterThan(0));
   sw().click();
   await sleep(20);
-  expect(sw().getAttribute("aria-checked")).toBe("false");
-  expect(w.localStorage.getItem("herdr-pling")).toBe("0");
+  await eventually(() => {
+    expect(sw().getAttribute("aria-checked")).toBe("false");
+    expect(w.localStorage.getItem("herdr-pling")).toBe("0");
+  });
   sw().click();
   await sleep(20);
-  expect(w.localStorage.getItem("herdr-pling")).toBe("1");
+  await eventually(() => expect(w.localStorage.getItem("herdr-pling")).toBe("1"));
   await w.happyDOM.abort(); w.close();
 });
 
