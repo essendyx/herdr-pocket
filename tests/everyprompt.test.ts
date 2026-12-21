@@ -2,74 +2,113 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, statSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { saveEveryPrompt, loadEveryPrompt, everyPromptView, everyPromptCommand, syncEveryPrompt, EVERY_PROMPT_FILE } from "../server/everyprompt.ts";
+import { saveEveryPrompt, loadEveryPrompt, everyPromptView, everyPromptCommand, everyPromptJsonCommand, syncEveryPrompt, applyEveryPrompt, EVERY_PATHS, EVERY_PROMPT_FILE, EVERY_PROMPT_JSON } from "../server/everyprompt.ts";
 
+const ALL = ["claude", "codex", "agy", "opencode"];
 const dirs = () => { const s = mkdtempSync(join(tmpdir(), "every-s-")), h = mkdtempSync(join(tmpdir(), "every-h-")); return { s, h }; };
-const settings = (h: string) => JSON.parse(readFileSync(join(h, ".claude", "settings.json"), "utf8"));
+const rd = (p: string) => JSON.parse(readFileSync(p, "utf8"));
+const hookOf = (cmd: string) => ({ hooks: [{ type: "command", command: cmd, timeout: 5 }] });
+const run = async (cmd: string) => { const p = Bun.spawn(["sh", "-c", cmd], { stdout: "pipe" }); const out = await new Response(p.stdout).text(); return { out, code: await p.exited }; };
 
-test("Speichern legt Datei (600) und UserPromptSubmit-Hook an, fremde Hooks und Einstellungen bleiben", () => {
+test("Speichern: Text (600) und Einträge bei allen eingeschalteten Agents, fremde Einträge bleiben", () => {
   const { s, h } = dirs();
   mkdirSync(join(h, ".claude"));
   const fremd = { matcher: "", hooks: [{ type: "command", command: "echo fremd" }] };
   writeFileSync(join(h, ".claude", "settings.json"), JSON.stringify({ model: "opus", hooks: { UserPromptSubmit: [fremd], Stop: [fremd] } }));
-  expect(saveEveryPrompt(h, s, "  Immer mit Knöpfen enden.\r\n ")).toBe("Immer mit Knöpfen enden.");
+  mkdirSync(join(h, ".codex"));
+  writeFileSync(join(h, ".codex", "hooks.json"), JSON.stringify({ hooks: { SessionStart: [fremd] } }));
+  mkdirSync(join(h, ".gemini", "config"), { recursive: true });
+  writeFileSync(EVERY_PATHS.agy(h), JSON.stringify({ herdr: { PreInvocation: [{ command: "x", type: "command" }] } }));
+  const r = saveEveryPrompt(h, s, ALL, "  Immer mit Knöpfen enden.\r\n ");
+  expect(r).toEqual({ text: "Immer mit Knöpfen enden.", errors: [] });
   expect(readFileSync(join(s, EVERY_PROMPT_FILE), "utf8")).toBe("Immer mit Knöpfen enden.\n");
   expect(statSync(join(s, EVERY_PROMPT_FILE)).mode & 0o777).toBe(0o600);
-  const j = settings(h);
-  expect(j.model).toBe("opus");
-  expect(j.hooks.Stop).toEqual([fremd]);
-  expect(j.hooks.UserPromptSubmit).toEqual([fremd, { hooks: [{ type: "command", command: everyPromptCommand(s), timeout: 5 }] }]);
-  expect(everyPromptView(h, s)).toEqual({ text: "Immer mit Knöpfen enden.", hook: true, max: 8000 });
-  // Zweites Speichern: kein doppelter Hook
-  saveEveryPrompt(h, s, "Neu");
-  expect(settings(h).hooks.UserPromptSubmit.length).toBe(2);
+  expect(rd(join(s, EVERY_PROMPT_JSON))).toEqual({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: "Immer mit Knöpfen enden." } });
+  const c = rd(join(h, ".claude", "settings.json"));
+  expect(c.model).toBe("opus");
+  expect(c.hooks.Stop).toEqual([fremd]);
+  expect(c.hooks.UserPromptSubmit).toEqual([fremd, hookOf(everyPromptCommand(s))]);
+  expect(rd(join(h, ".codex", "hooks.json"))).toEqual({ hooks: { SessionStart: [fremd], UserPromptSubmit: [hookOf(everyPromptCommand(s))] } });
+  const a = rd(EVERY_PATHS.agy(h));
+  expect(a.herdr).toBeDefined();
+  expect(Object.values(a).some((g: any) => g.UserPromptSubmit?.[0]?.command === everyPromptJsonCommand(s))).toBe(true);
+  expect(readFileSync(EVERY_PATHS.opencode(h, s), "utf8")).toContain(JSON.stringify(join(s, EVERY_PROMPT_FILE)));
+  expect(everyPromptView(h, s, ALL)).toEqual({ text: "Immer mit Knöpfen enden.", agents: { claude: true, codex: true, agy: true, opencode: true }, errors: [], max: 8000 });
+  // Zweites Speichern: nichts doppelt
+  saveEveryPrompt(h, s, ALL, "Neu");
+  expect(rd(join(h, ".claude", "settings.json")).hooks.UserPromptSubmit.length).toBe(2);
+  expect(rd(join(h, ".codex", "hooks.json")).hooks.UserPromptSubmit.length).toBe(1);
   expect(loadEveryPrompt(s)).toBe("Neu");
 });
 
-test("Leer nimmt Hook und Datei heraus, ohne leere Reste in settings.json", () => {
+test("Nur eingeschaltete Agents; Abschalten eines Agents nimmt seinen Eintrag heraus", () => {
   const { s, h } = dirs();
-  saveEveryPrompt(h, s, "x");
-  expect(everyPromptView(h, s).hook).toBe(true);
-  saveEveryPrompt(h, s, "   ");
-  expect(existsSync(join(s, EVERY_PROMPT_FILE))).toBe(false);
-  expect(settings(h).hooks).toBeUndefined();
-  expect(everyPromptView(h, s)).toEqual({ text: "", hook: false, max: 8000 });
+  saveEveryPrompt(h, s, ["claude", "opencode"], "x");
+  expect(everyPromptView(h, s, ALL).agents).toEqual({ claude: true, codex: false, agy: false, opencode: true });
+  expect(existsSync(EVERY_PATHS.codex(h))).toBe(false);
+  applyEveryPrompt(h, s, ["claude"], true);
+  expect(existsSync(EVERY_PATHS.opencode(h, s))).toBe(false);
+  expect(everyPromptView(h, s, ["claude"]).agents).toEqual({ claude: true });
 });
 
-test("Der Hook gibt den Text aus und schweigt ohne Datei", async () => {
+test("Leer nimmt alles heraus, ohne leere Reste", () => {
   const { s, h } = dirs();
-  saveEveryPrompt(h, s, "Hallo 'Welt'");
-  const run = async () => { const p = Bun.spawn(["sh", "-c", everyPromptCommand(s)], { stdout: "pipe" }); const out = await new Response(p.stdout).text(); return { out, code: await p.exited }; };
-  expect(await run()).toEqual({ out: "Hallo 'Welt'\n", code: 0 });
-  saveEveryPrompt(h, s, "");
-  expect(await run()).toEqual({ out: "", code: 0 });
+  saveEveryPrompt(h, s, ALL, "x");
+  saveEveryPrompt(h, s, ALL, "   ");
+  for (const f of [EVERY_PROMPT_FILE, EVERY_PROMPT_JSON]) expect(existsSync(join(s, f))).toBe(false);
+  expect(rd(join(h, ".claude", "settings.json")).hooks).toBeUndefined();
+  expect(rd(EVERY_PATHS.codex(h)).hooks).toBeUndefined();
+  expect(rd(EVERY_PATHS.agy(h))).toEqual({});
+  expect(existsSync(EVERY_PATHS.opencode(h, s))).toBe(false);
+  expect(everyPromptView(h, s, ALL).text).toBe("");
 });
 
-test("Fehler: kein Text, zu lang, kaputte settings.json bleibt unangetastet", () => {
+test("Die Hooks geben den Text aus und schweigen ohne Datei", async () => {
   const { s, h } = dirs();
-  expect(() => saveEveryPrompt(h, s, 5)).toThrow("Text fehlt");
-  expect(() => saveEveryPrompt(h, s, "x".repeat(8001))).toThrow("länger als 8000");
+  saveEveryPrompt(h, s, ALL, "Hallo 'Welt'");
+  expect(await run(everyPromptCommand(s))).toEqual({ out: "Hallo 'Welt'\n", code: 0 });
+  expect(JSON.parse((await run(everyPromptJsonCommand(s))).out).hookSpecificOutput.additionalContext).toBe("Hallo 'Welt'");
+  saveEveryPrompt(h, s, ALL, "");
+  expect(await run(everyPromptCommand(s))).toEqual({ out: "", code: 0 });
+  expect(await run(everyPromptJsonCommand(s))).toEqual({ out: "", code: 0 });
+});
+
+test("opencode-Plugin hängt den Text an den Systemprompt", async () => {
+  const { s, h } = dirs();
+  saveEveryPrompt(h, s, ["opencode"], "Systemzusatz");
+  const mod = await import(EVERY_PATHS.opencode(h, s));
+  const hooks = await (Object.values(mod)[0] as any)();
+  const out = { system: ["basis"] };
+  await hooks["experimental.chat.system.transform"]({}, out);
+  expect(out.system).toEqual(["basis", "Systemzusatz"]);
+});
+
+test("Fehler: kein Text, zu lang; kaputte Datei eines Agents bleibt unangetastet, die anderen bekommen ihn trotzdem", () => {
+  const { s, h } = dirs();
+  expect(() => saveEveryPrompt(h, s, ALL, 5)).toThrow("Text fehlt");
+  expect(() => saveEveryPrompt(h, s, ALL, "x".repeat(8001))).toThrow("länger als 8000");
   mkdirSync(join(h, ".claude"));
   writeFileSync(join(h, ".claude", "settings.json"), "{kaputt");
-  expect(() => saveEveryPrompt(h, s, "x")).toThrow("kein gültiges JSON");
+  const r = saveEveryPrompt(h, s, ALL, "x");
+  expect(r.errors.length).toBe(1);
+  expect(r.errors[0]).toStartWith("claude: ");
   expect(readFileSync(join(h, ".claude", "settings.json"), "utf8")).toBe("{kaputt");
-  expect(existsSync(join(s, EVERY_PROMPT_FILE))).toBe(false);
+  expect(everyPromptView(h, s, ALL).agents).toEqual({ claude: false, codex: true, agy: true, opencode: true });
 });
 
-test("Start: fehlender Hook wird nachgetragen; eine zweite Instanz ohne Text lässt den Hook des Dienstes stehen", () => {
+test("Start: fehlende Einträge nachtragen; eine zweite Instanz ohne Text lässt die des Dienstes stehen", () => {
   const { s, h } = dirs();
   const andere = mkdtempSync(join(tmpdir(), "every-s2-"));
   writeFileSync(join(s, EVERY_PROMPT_FILE), "Text\n");
-  syncEveryPrompt(h, s);
-  const soll = [{ hooks: [{ type: "command", command: everyPromptCommand(s), timeout: 5 }] }];
-  expect(settings(h).hooks.UserPromptSubmit).toEqual(soll);
-  // Test- oder PR-Instanz mit eigenem, leerem Zustandsordner: Start und sogar Ausschalten ändern nichts am Dienst
-  syncEveryPrompt(h, andere);
-  saveEveryPrompt(h, andere, "");
-  expect(settings(h).hooks.UserPromptSubmit).toEqual(soll);
-  // Speichert sie selbst einen Text, kommt ihr Hook dazu, der des Dienstes bleibt
-  saveEveryPrompt(h, andere, "B");
-  expect(settings(h).hooks.UserPromptSubmit.length).toBe(2);
-  saveEveryPrompt(h, andere, "");
-  expect(settings(h).hooks.UserPromptSubmit).toEqual(soll);
+  syncEveryPrompt(h, s, ALL);
+  expect(rd(join(s, EVERY_PROMPT_JSON)).hookSpecificOutput.additionalContext).toBe("Text");
+  const soll = everyPromptView(h, s, ALL);
+  expect(soll.agents).toEqual({ claude: true, codex: true, agy: true, opencode: true });
+  syncEveryPrompt(h, andere, ALL);
+  saveEveryPrompt(h, andere, ALL, "");
+  expect(everyPromptView(h, s, ALL)).toEqual(soll);
+  saveEveryPrompt(h, andere, ALL, "B");
+  expect(rd(join(h, ".claude", "settings.json")).hooks.UserPromptSubmit.length).toBe(2);
+  saveEveryPrompt(h, andere, ALL, "");
+  expect(everyPromptView(h, s, ALL)).toEqual(soll);
 });

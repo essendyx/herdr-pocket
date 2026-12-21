@@ -1,67 +1,151 @@
-// Prompt bei jeder Nachricht: ein Text aus den Einstellungen, den Claude Code bei JEDER Nachricht als zusätzlichen
-// Kontext bekommt, nicht nur einmal beim Start wie CLAUDE.md. Weg dahin: ein UserPromptSubmit-Hook in
-// ~/.claude/settings.json, der die Datei im Zustandsordner ausgibt. Claude Code hängt die Ausgabe dieses Hooks an
-// jede Nachricht an, egal ob sie aus der App oder im Terminal kommt. Die Datei wird je Nachricht frisch gelesen:
-// Änderungen gelten sofort für alle laufenden Agents, ohne Neustart. Leerer Text nimmt den Hook wieder heraus.
-import { readFileSync, existsSync, rmSync } from "fs";
-import { join } from "path";
+// Prompt bei jeder Nachricht: ein Text aus den Einstellungen, den die Agents bei JEDER Nachricht als zusätzlichen
+// Kontext bekommen, nicht nur einmal beim Start wie CLAUDE.md oder AGENTS.md. Der Text liegt in every-prompt.md im
+// Zustandsordner und wird je Nachricht frisch gelesen: Änderungen gelten sofort für alle laufenden Agents.
+// Weg je Agent (jeweils nur für die eingeschalteten):
+// - Claude Code: UserPromptSubmit-Hook in ~/.claude/settings.json, gibt die Datei aus (live geprüft)
+// - Codex: UserPromptSubmit-Hook in ~/.codex/hooks.json, gleiche Ausgabe (live geprüft). Codex führt neue Hooks erst
+//   aus, wenn man ihnen beim nächsten Start einmal vertraut („Trust all and continue“).
+// - Antigravity: Gruppe in ~/.gemini/config/hooks.json, Ereignis UserPromptSubmit, Ausgabe als JSON mit
+//   additionalContext (every-prompt.hook.json, nicht live geprüft)
+// - opencode: Plugin in ~/.config/opencode/plugins, hängt den Text an den Systemprompt jeder Anfrage (live geprüft)
+// Angefasst wird nur, was zu diesem Zustandsordner gehört: eine zweite Instanz (Test, PR-Test) stört den Dienst nicht.
+import { readFileSync, existsSync, rmSync, mkdirSync } from "fs";
+import { join, dirname } from "path";
+import { createHash } from "crypto";
 import { writeAtomic } from "./atomic.ts";
 import { editClaudeSettings } from "./features.ts";
 
 export const EVERY_PROMPT_FILE = "every-prompt.md";
+export const EVERY_PROMPT_JSON = "every-prompt.hook.json";
 export const MAX_EVERY_PROMPT = 8000;
+export const EVERY_KINDS = ["claude", "codex", "agy", "opencode"];
 export class EveryPromptError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 
 const readObj = (p: string): Record<string, any> => { try { const j = JSON.parse(readFileSync(p, "utf8")); return j && typeof j === "object" && !Array.isArray(j) ? j : {}; } catch { return {}; } };
 const sq = (s: string) => "'" + s.replace(/'/g, "'\\''") + "'";
+const tag = (dir: string) => createHash("sha256").update(dir).digest("hex").slice(0, 8);
 
 export function loadEveryPrompt(dir: string): string {
   try { return readFileSync(join(dir, EVERY_PROMPT_FILE), "utf8").trim().slice(0, MAX_EVERY_PROMPT); } catch { return ""; }
 }
 
-// Befehl des Hooks: nur cat, kein Skript aus dem App-Ordner (überlebt Updates, PR-Tests und Umzüge des Ordners)
+// Hook-Befehle: nur cat, kein Skript aus dem App-Ordner (überlebt Updates, PR-Tests und Umzüge des Ordners)
 export const everyPromptCommand = (dir: string) => "cat " + sq(join(dir, EVERY_PROMPT_FILE)) + " 2>/dev/null || true";
+export const everyPromptJsonCommand = (dir: string) => "cat " + sq(join(dir, EVERY_PROMPT_JSON)) + " 2>/dev/null || true";
 
-export function everyPromptHookOn(home: string, dir: string): boolean {
-  const list = readObj(join(home, ".claude", "settings.json")).hooks?.UserPromptSubmit;
-  const cmd = everyPromptCommand(dir);
+// ---------- Dateien der Agents ----------
+export const EVERY_PATHS = {
+  claude: (h: string) => join(h, ".claude", "settings.json"),
+  codex: (h: string) => join(process.env.CODEX_HOME || join(h, ".codex"), "hooks.json"),
+  agy: (h: string) => join(h, ".gemini", "config", "hooks.json"),
+  opencode: (h: string, dir: string) => join(h, ".config", "opencode", "plugins", "herdr-pocket-every-prompt-" + tag(dir) + ".js"),
+};
+const agyGroup = (dir: string) => "herdr-pocket-every-prompt-" + tag(dir);
+
+// JSON-Datei mit der Liste hooks.UserPromptSubmit (Claude Code, Codex): unser Eintrag rein oder raus, Rest bleibt
+function hasCmd(j: Record<string, any>, cmd: string): boolean {
+  const list = j.hooks?.UserPromptSubmit;
   return Array.isArray(list) && list.some((m: any) => Array.isArray(m?.hooks) && m.hooks.some((h: any) => h?.command === cmd));
 }
-
-// Hook setzen oder herausnehmen. Angefasst wird nur der Hook dieses Zustandsordners: eine zweite Instanz
-// (Test, PR-Test, Entwicklung) mit eigenem Ordner nimmt dem laufenden Dienst so nie seinen Hook weg.
-export function setEveryPromptHook(home: string, dir: string, on: boolean): void {
-  if (on === everyPromptHookOn(home, dir)) return;
-  const cmd = everyPromptCommand(dir);
-  const ours = (h: any) => h?.command === cmd;
-  editClaudeSettings(home, j => {
-    const hooks = j.hooks && typeof j.hooks === "object" && !Array.isArray(j.hooks) ? j.hooks : {};
-    let list: any[] = Array.isArray(hooks.UserPromptSubmit) ? hooks.UserPromptSubmit : [];
-    list = list.map(m => (m && Array.isArray(m.hooks) ? { ...m, hooks: m.hooks.filter((h: any) => !ours(h)) } : m))
-      .filter(m => !(m && Array.isArray(m.hooks) && !m.hooks.length));
-    if (on) list.push({ hooks: [{ type: "command", command: everyPromptCommand(dir), timeout: 5 }] });
-    if (list.length) hooks.UserPromptSubmit = list; else delete hooks.UserPromptSubmit;
-    if (Object.keys(hooks).length) j.hooks = hooks; else delete j.hooks;
-  });
+function patchHooks(j: Record<string, any>, cmd: string, on: boolean): void {
+  const hooks = j.hooks && typeof j.hooks === "object" && !Array.isArray(j.hooks) ? j.hooks : {};
+  let list: any[] = Array.isArray(hooks.UserPromptSubmit) ? hooks.UserPromptSubmit : [];
+  list = list.map(m => (m && Array.isArray(m.hooks) ? { ...m, hooks: m.hooks.filter((h: any) => h?.command !== cmd) } : m))
+    .filter(m => !(m && Array.isArray(m.hooks) && !m.hooks.length));
+  if (on) list.push({ hooks: [{ type: "command", command: cmd, timeout: 5 }] });
+  if (list.length) hooks.UserPromptSubmit = list; else delete hooks.UserPromptSubmit;
+  if (Object.keys(hooks).length) j.hooks = hooks; else delete j.hooks;
+}
+// Wie editClaudeSettings für eine beliebige JSON-Datei: kaputtes JSON nie überschreiben, vorher sichern
+function editJson(p: string, fn: (j: Record<string, any>) => void): void {
+  let j: Record<string, any> = {};
+  if (existsSync(p)) {
+    try { j = JSON.parse(readFileSync(p, "utf8")); } catch { throw new Error(p + " ist kein gültiges JSON, bitte erst reparieren"); }
+    if (!j || typeof j !== "object" || Array.isArray(j)) throw new Error(p + " hat ein unerwartetes Format");
+  }
+  const before = JSON.stringify(j);
+  fn(j);
+  if (JSON.stringify(j) === before) return;
+  mkdirSync(dirname(p), { recursive: true });
+  if (existsSync(p)) writeAtomic(p + ".bak-herdr-pocket", readFileSync(p, "utf8"));
+  writeAtomic(p, JSON.stringify(j, null, 2) + "\n");
 }
 
-export function saveEveryPrompt(home: string, dir: string, text: unknown): string {
+const opencodePlugin = (dir: string) => `// Angelegt von herdr-pocket (Einstellungen, Bei jeder Nachricht mitschicken). Nicht von Hand ändern:
+// die App schreibt und löscht diese Datei. Hängt den Text an den Systemprompt jeder Anfrage an.
+import { readFileSync } from "node:fs";
+const FILE = ${JSON.stringify(join(dir, EVERY_PROMPT_FILE))};
+export const HerdrPocketEveryPrompt = async () => ({
+  "experimental.chat.system.transform": async (_input, output) => {
+    let t = "";
+    try { t = readFileSync(FILE, "utf8").trim(); } catch {}
+    if (t && Array.isArray(output?.system)) output.system.push(t);
+  },
+});
+`;
+
+// Stand je Agent: ist unser Eintrag drin?
+export function everyPromptState(home: string, dir: string): Record<string, boolean> {
+  const agy = readObj(EVERY_PATHS.agy(home))[agyGroup(dir)];
+  return {
+    claude: hasCmd(readObj(EVERY_PATHS.claude(home)), everyPromptCommand(dir)),
+    codex: hasCmd(readObj(EVERY_PATHS.codex(home)), everyPromptCommand(dir)),
+    agy: Array.isArray(agy?.UserPromptSubmit) && agy.UserPromptSubmit.some((h: any) => h?.command === everyPromptJsonCommand(dir)),
+    opencode: existsSync(EVERY_PATHS.opencode(home, dir)),
+  };
+}
+
+// Eintrag je Agent setzen oder herausnehmen
+export function setEveryPromptFor(home: string, dir: string, kind: string, on: boolean): void {
+  if (everyPromptState(home, dir)[kind] === on) return;
+  if (kind === "claude") editClaudeSettings(home, j => patchHooks(j, everyPromptCommand(dir), on));
+  else if (kind === "codex") editJson(EVERY_PATHS.codex(home), j => patchHooks(j, everyPromptCommand(dir), on));
+  else if (kind === "agy") editJson(EVERY_PATHS.agy(home), j => {
+    if (on) j[agyGroup(dir)] = { UserPromptSubmit: [{ type: "command", command: everyPromptJsonCommand(dir), timeout: 5 }] };
+    else delete j[agyGroup(dir)];
+  });
+  else if (kind === "opencode") {
+    const p = EVERY_PATHS.opencode(home, dir);
+    if (on) { mkdirSync(dirname(p), { recursive: true }); writeAtomic(p, opencodePlugin(dir)); }
+    else if (existsSync(p)) rmSync(p);
+  }
+}
+
+// Alle Agents abgleichen: eingeschaltete bekommen den Eintrag, wenn Text da ist, alle anderen verlieren ihn.
+// Fehler je Agent sammeln statt abbrechen (z. B. kaputte Datei bei einem Agent).
+export function applyEveryPrompt(home: string, dir: string, kinds: string[], hasText: boolean): string[] {
+  const errs: string[] = [];
+  for (const k of EVERY_KINDS) {
+    try { setEveryPromptFor(home, dir, k, hasText && kinds.includes(k)); } catch (e: any) { errs.push(k + ": " + (e?.message || e)); }
+  }
+  return errs;
+}
+
+function writeText(dir: string, t: string): void {
+  if (t) {
+    writeAtomic(join(dir, EVERY_PROMPT_FILE), t + "\n", 0o600);
+    writeAtomic(join(dir, EVERY_PROMPT_JSON), JSON.stringify({ hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: t } }) + "\n", 0o600);
+  } else for (const f of [EVERY_PROMPT_FILE, EVERY_PROMPT_JSON]) if (existsSync(join(dir, f))) rmSync(join(dir, f));
+}
+
+export function saveEveryPrompt(home: string, dir: string, kinds: string[], text: unknown): { text: string; errors: string[] } {
   if (typeof text !== "string") throw new EveryPromptError(400, "Text fehlt");
   const t = text.replace(/\r\n/g, "\n").trim();
   if (t.length > MAX_EVERY_PROMPT) throw new EveryPromptError(400, "Text ist länger als 8000 Zeichen");
-  // Erst die Einstellungen von Claude Code: ist settings.json kaputt, bleibt alles beim Alten
-  try { setEveryPromptHook(home, dir, !!t); } catch (e: any) { throw new EveryPromptError(409, e?.message || "Hook ließ sich nicht setzen"); }
-  if (t) writeAtomic(join(dir, EVERY_PROMPT_FILE), t + "\n", 0o600);
-  else if (existsSync(join(dir, EVERY_PROMPT_FILE))) rmSync(join(dir, EVERY_PROMPT_FILE));
-  return t;
+  writeText(dir, t);
+  return { text: t, errors: applyEveryPrompt(home, dir, kinds, !!t) };
 }
 
-// Beim Start: fehlenden Hook nachtragen, wenn ein Text gespeichert ist (z. B. nachdem settings.json ersetzt wurde).
-// Entfernt wird hier nie, nur beim Speichern eines leeren Texts.
-export function syncEveryPrompt(home: string, dir: string): void {
-  try { if (loadEveryPrompt(dir)) setEveryPromptHook(home, dir, true); } catch (e) { console.error("Prompt bei jeder Nachricht:", e); }
+// Beim Start und wenn Agents an- oder abgeschaltet werden: Einträge passend zum gespeicherten Text.
+// Ohne Text wird beim Start nichts angefasst (eine zweite Instanz mit leerem Ordner ändert so nichts).
+export function syncEveryPrompt(home: string, dir: string, kinds: string[]): void {
+  const t = loadEveryPrompt(dir);
+  if (!t) return;
+  try { if (!existsSync(join(dir, EVERY_PROMPT_JSON))) writeText(dir, t); } catch (e) { console.error("Prompt bei jeder Nachricht:", e); }
+  for (const e of applyEveryPrompt(home, dir, kinds, true)) console.error("Prompt bei jeder Nachricht:", e);
 }
 
-export function everyPromptView(home: string, dir: string) {
-  return { text: loadEveryPrompt(dir), hook: everyPromptHookOn(home, dir), max: MAX_EVERY_PROMPT };
+export function everyPromptView(home: string, dir: string, kinds: string[], errors: string[] = []) {
+  const st = everyPromptState(home, dir);
+  return { text: loadEveryPrompt(dir), agents: Object.fromEntries(kinds.filter(k => EVERY_KINDS.includes(k)).map(k => [k, st[k]])), errors, max: MAX_EVERY_PROMPT };
 }

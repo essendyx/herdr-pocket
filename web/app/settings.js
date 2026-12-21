@@ -117,7 +117,7 @@
         sblock("Konten", sgroup("acctGroup", acctSetHTML())) +
         sblock("KI-Standardmodelle", sgroup("modelDefaultsGroup", modelDefaultsHTML())) +
         sblock("Hintergrund-KI", sgroup("aiGroup", aiSetHTML())) +
-        (feat().kinds.includes("claude") ? sblock("Bei jeder Nachricht mitschicken", sgroup("everyGroup", everySetHTML())) : "") +
+        sblock("Bei jeder Nachricht mitschicken", sgroup("everyGroup", everySetHTML())) +
         sblock("Prompts fürs Optimieren", sgroup("optGroup", optSetHTML())) +
         sblock("Statusabfrage", sgroup("statusGroup", statusSetHTML())) +
         sblock("Vertrauen", sgroup("trustGroup", trustSetHTML())) +
@@ -1052,11 +1052,16 @@
       '<div class="field"><label for="stPrompt">Prompt</label><textarea id="stPrompt" rows="12" spellcheck="false" data-noi18n>' + esc(v.prompt) + '</textarea></div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-stp-save>Speichern</button>' + (v.isDefault ? "" : '<button type="button" class="btn" data-stp-reset>Standard wiederherstellen</button>') + '</div></div>';
   }
-  // Text, den Claude Code bei jeder Nachricht als Kontext bekommt (UserPromptSubmit-Hook), nicht nur beim Start wie CLAUDE.md
+  // Text, den alle eingeschalteten Agents bei jeder Nachricht als Kontext bekommen (Hooks, opencode-Plugin), nicht nur beim Start
+  const EVERY_NAMES = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "opencode" };
   function everySetHTML() {
     const v = integ.every;
     if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
-    return '<div class="row col"><div class="lbl">Prompt bei jeder Nachricht<small><span>Claude Code bekommt diesen Text mit jeder Nachricht an einen Agent, aus der App wie im Terminal, nicht nur einmal beim Start wie CLAUDE.md. Gilt sofort für alle laufenden Agents. Leer schaltet es aus.</span>' + (v.text && !v.hook ? " <span>Der Hook fehlt in ~/.claude/settings.json, Speichern trägt ihn wieder ein.</span>" : "") + '</small></div>' +
+    const ks = Object.keys(v.agents || {});
+    const st = v.text ? ks.map(k => '<span data-noi18n>' + esc(EVERY_NAMES[k] || k) + '</span> ' + (v.agents[k] ? "<span>eingetragen</span>" : "<span>fehlt, Speichern trägt es ein</span>")).join(" · ") : "";
+    return '<div class="row col"><div class="lbl">Prompt bei jeder Nachricht<small><span>Die Agents bekommen diesen Text mit jeder Nachricht, aus der App wie im Terminal, nicht nur einmal beim Start wie CLAUDE.md. Gilt sofort für alle laufenden Agents. Leer schaltet es aus.</span>' +
+      (v.agents && "codex" in v.agents ? " <span>Codex fragt beim nächsten Start einmal, ob es dem neuen Hook vertrauen soll.</span>" : "") +
+      (st ? "<br>" + st : "") + ((v.errors || []).length ? '<br><span data-noi18n>' + esc(v.errors.join("; ")) + "</span>" : "") + '</small></div>' +
       '<div class="field"><label for="everyPrompt">Text</label><textarea id="everyPrompt" rows="8" spellcheck="false" maxlength="' + v.max + '" data-noi18n>' + esc(v.text) + '</textarea></div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-every-save>Speichern</button>' + (v.text ? '<button type="button" class="btn" data-every-clear>Ausschalten</button>' : "") + '</div></div>';
   }
