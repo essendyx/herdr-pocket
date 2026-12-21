@@ -788,15 +788,14 @@ test("Verworfene Nachricht (cache-tax): Karte mit Trotzdem senden und Nicht send
   FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map(a => a.id === "w1:p2" ? { ...a, status: "done" } : a) } });
   await new Promise(r => setTimeout(r, 20));
   (d.querySelector('[data-agent="w1:p2"]') as any).click();
-  await new Promise(r => setTimeout(r, 100));
-  const card = d.querySelector(".dropcard")!;
+  const card = await until(() => d.querySelector(".dropcard"));
   expect(card.textContent).toContain("Cache ist kalt");
   expect(card.textContent).toContain("Hallo nochmal");
   expect(card.querySelector("[data-dropsend]")!.textContent).toContain("1,03 $");
   (card.querySelector("[data-dropsend]") as any).click();
-  await new Promise(r => setTimeout(r, 50));
-  expect(calls.find(c => c.p.endsWith("/dropped"))).toEqual({ m: "POST", p: "/api/agents/w1:p2/dropped", body: { id: "d1", send: true } });
-  expect(d.querySelector(".dropcard")).toBeNull();
+  // Auf den Aufruf warten statt fest 50 ms: der CI-Runner ist manchmal langsamer
+  expect(await until(() => calls.find(c => c.p.endsWith("/dropped")))).toEqual({ m: "POST", p: "/api/agents/w1:p2/dropped", body: { id: "d1", send: true } });
+  await until(() => !d.querySelector(".dropcard"));
   fake.withDrop = false;
   await w.happyDOM.abort(); w.close();
 });
