@@ -135,7 +135,7 @@ export function setAnswers(home: string, agents: string[], on: boolean, ruleFile
 }
 
 // ~/.claude/settings.json sicher ändern: kaputtes JSON nie überschreiben, vorher sichern
-function editClaudeSettings(home: string, fn: (j: Record<string, any>) => void): void {
+export function editClaudeSettings(home: string, fn: (j: Record<string, any>) => void): void {
   const p = join(home, ".claude", "settings.json");
   let j: Record<string, any> = {};
   if (existsSync(p)) {

@@ -117,6 +117,7 @@
         sblock("Konten", sgroup("acctGroup", acctSetHTML())) +
         sblock("KI-Standardmodelle", sgroup("modelDefaultsGroup", modelDefaultsHTML())) +
         sblock("Hintergrund-KI", sgroup("aiGroup", aiSetHTML())) +
+        sblock("Bei jeder Nachricht mitschicken", sgroup("everyGroup", everySetHTML())) +
         sblock("Prompts", sgroup("optGroup", optSetHTML()) + sgroup("statusGroup", statusSetHTML())) +
         sblock("Vertrauen", sgroup("trustGroup", trustSetHTML())) +
         (feat().kinds.some(k => k === "claude" || k === "codex" || k === "opencode") ? sblock("Freigabe-Regeln", '<div class="group"><div class="row"><div class="lbl">Immer erlaubt<small>Regeln, mit denen die Agents Routinebefehle ohne Nachfrage ausführen. Ansehen, löschen, von Hand ergänzen.</small></div><button type="button" class="btn" data-permrules>Verwalten</button></div></div>') : "") +
@@ -390,7 +391,7 @@
       '<div class="chips">' + v.limits.map(n => '<button type="button" data-lead-limit="' + n + '" aria-pressed="' + (v.limit === n) + '">' + n + '</button>').join("") + '</div></div>';
   }
   // Einstellungen der Spracheingabe und der Browser-Integration: vom Server geladen, Gruppen werden einzeln neu gezeichnet
-  const integ = { lead: null, mcps: null, mcp: null, acct: null, opt: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
+  const integ = { every: null, lead: null, mcps: null, mcp: null, acct: null, opt: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
   // Funktionen an- und abschalten, wie im Installationsassistenten. Was nicht installiert ist, bleibt grau mit Hinweis.
   function featSetHTML() {
     const v = integ.feat;
@@ -1094,6 +1095,23 @@
     if (k === "status") return API.put("/api/settings/status-prompt", { prompt }).then(v => { integ.status = v; paintInteg("statusGroup"); done(); }, e => toast(e.message));
     API.put("/api/settings/optimize-prompts", { [k]: prompt }).then(v => { integ.opt = v; paintInteg("optGroup"); done(); }, e => toast(e.message));
   }
+  // Text, den alle eingeschalteten Agents bei jeder Nachricht als Kontext bekommen (Hooks, opencode-Plugin), nicht nur beim Start
+  const EVERY_NAMES = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "opencode" };
+  function everySetHTML() {
+    const v = integ.every;
+    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    const ks = Object.keys(v.agents || {});
+    const on = v.on !== false && !!v.text;
+    const st = on ? ks.map(k => '<span data-noi18n>' + esc(EVERY_NAMES[k] || k) + '</span> ' + (v.agents[k] ? "<span>eingetragen</span>" : "<span>fehlt, Speichern trägt es ein</span>")).join(" · ") : "";
+    // Schalter an/aus behält den Text; nur Speichern ändert ihn
+    return '<div class="row"><div class="lbl">Prompt bei jeder Nachricht<small><span>' + (!v.text ? "Erst unten einen Text eintragen und speichern." : on ? "An: die Agents bekommen den Text mit jeder Nachricht." : "Aus: der Text bleibt gespeichert, die Agents bekommen ihn nicht.") + '</span>' +
+      (st ? "<br>" + st : "") + ((v.errors || []).length ? '<br><span data-noi18n>' + esc(v.errors.join("; ")) + "</span>" : "") + '</small></div>' +
+      '<button type="button" class="switch" role="switch" data-every-on aria-checked="' + on + '" aria-label="Prompt bei jeder Nachricht"' + (v.text ? "" : " disabled") + '></button></div>' +
+      '<div class="row col"><div class="lbl">Text<small><span>Gilt aus der App wie im Terminal, nicht nur einmal beim Start wie CLAUDE.md, und sofort für alle laufenden Agents.</span>' +
+      (v.agents && "codex" in v.agents ? " <span>Codex fragt beim nächsten Start einmal, ob es dem neuen Hook vertrauen soll.</span>" : "") + '</small></div>' +
+      '<div class="field"><label for="everyPrompt">Text</label><textarea id="everyPrompt" rows="8" spellcheck="false" maxlength="' + v.max + '" data-noi18n>' + esc(v.text) + '</textarea></div>' +
+      '<div class="btnrow"><button type="button" class="btn primary" data-every-save>Speichern</button></div></div>';
+  }
   // Prompts fürs Optimieren: Nachricht an einen Agent und Aufgabe eines Auftrags, vorausgefüllt mit dem Standard
   function optSetHTML() {
     const v = integ.opt;
@@ -1454,6 +1472,7 @@
     paintGroup("mailGroup", mailSetHTML, f("mailGroup"));
     paintGroup("aiGroup", aiSetHTML, f("aiGroup"));
     paintGroup("optGroup", optSetHTML, f("optGroup"));
+    paintGroup("everyGroup", everySetHTML, f("everyGroup"));
     paintGroup("voiceGroup", voiceSetHTML, f("voiceGroup"));
     paintGroup("browserSetGroup", browserSetHTML, f("browserSetGroup"));
     paintGroup("ttsGroup", ttsSetHTML, f("ttsGroup"));
@@ -1482,6 +1501,7 @@
     API.get("/api/settings/features").then(v => { integ.feat = v; paintInteg(); if (bBusy(v.browserJob)) browserPoll(); }).catch(e => toast(e.message));
     API.get("/api/settings/ai").then(v => { integ.ai = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/optimize-prompts").then(v => { integ.opt = v; paintInteg(); }).catch(e => toast(e.message));
+    API.get("/api/settings/every-prompt").then(v => { integ.every = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/mail").then(v => { integ.mail = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/auth/security").then(v => { integ.sec = v; paintSec(); }).catch(() => { integ.sec = null; paintSec(); });
   }
@@ -1553,6 +1573,15 @@
     if (t.dataset.pedit) { openPromptEditor(t.dataset.pedit); return true; }
     if (t.dataset.pvar) { insertVar(t.dataset.pvar); return true; }
     if (t.hasAttribute("data-pe-save") || t.hasAttribute("data-pe-reset")) { const sh = t.closest("[data-pe]"); if (sh) savePrompt(sh.dataset.pe, t.hasAttribute("data-pe-reset")); return true; }
+    if (t.hasAttribute("data-every-save")) {
+      API.put("/api/settings/every-prompt", { text: $("#everyPrompt").value }).then(v => { integ.every = v; paintInteg("everyGroup"); toast(!v.text ? "Text gelöscht" : v.on ? "Gespeichert, gilt ab der nächsten Nachricht" : "Gespeichert, der Schalter ist noch aus"); }, e => toast(e.message));
+      return true;
+    }
+    if (t.hasAttribute("data-every-on") && !t.disabled) {
+      const on = t.getAttribute("aria-checked") !== "true";
+      API.put("/api/settings/every-prompt", { on }).then(v => { integ.every = v; paintInteg("everyGroup"); toast(on ? "An, gilt ab der nächsten Nachricht" : "Aus, der Text bleibt gespeichert"); }, e => toast(e.message));
+      return true;
+    }
     if (t.hasAttribute("data-caches-clean")) { cleanCaches(); return true; }
     if (t.dataset.leadLimit !== undefined) {
       const n = Number(t.dataset.leadLimit);

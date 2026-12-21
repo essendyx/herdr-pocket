@@ -83,6 +83,7 @@ import { runSelftest, selftestMessage, screenSaver, type SelftestResult } from "
 import { listCommands, newChatCmd, type Cmd } from "./commands.ts";
 import { loadTabsConfig, parseTabsConfig, sweepTabs, TabSweeper, TabsConfigError } from "./browsertabs.ts";
 import { loadOptPrompts, saveOptPrompts, optPromptsView, OptPromptError } from "./optprompts.ts";
+import { saveEveryPrompt, syncEveryPrompt, everyPromptView, EveryPromptError } from "./everyprompt.ts";
 import { loadStatusPrompt, saveStatusPrompt, agentModelPick, statusUserPrompt, StatusError, DEFAULT_STATUS_PROMPT } from "./statuscheck.ts";
 import { hasNameMaterial, parseAiName, renameAiUser, RENAME_AI_SYSTEM } from "./renameai.ts";
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName, pickPrefs, pagePrefs } from "./store.ts";
@@ -231,6 +232,8 @@ const TOOL_ENV = { ...process.env, PATH: toolPath(homedir(), process.env.PATH ||
 // Eingerichtete Bausteine (features.json vom Installationsassistenten, sonst erkannt); gilt bis zum Neustart der App
 const whichTool = (c: string) => Bun.which(c, { PATH: TOOL_ENV.PATH });
 let FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool);
+// Prompt bei jeder Nachricht: Einträge bei den Agents passend zum gespeicherten Text (siehe everyprompt.ts)
+syncEveryPrompt(homedir(), STATE_DIR, FEATURES.kinds);
 // Datenformat vermerken, damit ein Rücksprung auf eine Version, die es nicht lesen kann, abgelehnt wird
 try { markStateFormat(STATE_DIR); } catch (e) { console.error("Datenformat:", e); }
 const APP_ROOT = join(import.meta.dir, "..");
@@ -2050,6 +2053,12 @@ async function route(req: Request, url: URL): Promise<Response> {
     try { const prompt = saveStatusPrompt(STATE_DIR, (await body()).prompt); return json({ prompt, standard: DEFAULT_STATUS_PROMPT, isDefault: prompt === DEFAULT_STATUS_PROMPT }); }
     catch (e) { if (e instanceof StatusError) return fail(e.status, e.message); throw e; }
   }
+  // Prompt bei jeder Nachricht an alle eingeschalteten Agents (Hooks bzw. opencode-Plugin), siehe everyprompt.ts
+  if (req.method === "GET" && p === "/api/settings/every-prompt") return json(everyPromptView(homedir(), STATE_DIR, FEATURES.kinds));
+  if (req.method === "PUT" && p === "/api/settings/every-prompt") {
+    try { const r = saveEveryPrompt(homedir(), STATE_DIR, FEATURES.kinds, await body()); return json(everyPromptView(homedir(), STATE_DIR, FEATURES.kinds, r.errors)); }
+    catch (e) { if (e instanceof EveryPromptError) return fail(e.status, e.message); throw e; }
+  }
   // Prompts für „Verbessern“ (Nachricht an einen Agent, Aufgabe eines Auftrags), siehe optprompts.ts
   if (req.method === "GET" && p === "/api/settings/optimize-prompts") return json(optPromptsView(STATE_DIR));
   if (req.method === "PUT" && p === "/api/settings/optimize-prompts") {
@@ -2382,6 +2391,8 @@ async function route(req: Request, url: URL): Promise<Response> {
       if (typeof b.usage === "boolean") setUsage(homedir(), b.usage, "sh " + join(APP_ROOT, "bin", "usage-statusline.sh"));
     } catch (e: any) { return fail(400, e.message || "Ging nicht"); }
     FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool);
+    // Prompt bei jeder Nachricht folgt den Agents wie die Antwortknöpfe
+    if (Array.isArray(b.kinds)) syncEveryPrompt(homedir(), STATE_DIR, FEATURES.kinds);
     if (Array.isArray(b.kinds)) void mcpServersApi.syncAll().catch(e => console.error("MCP-Server abgleichen:", e));
     if (Array.isArray(b.kinds) && b.kinds.includes("agy")) void refreshAgy(true);
     if (Array.isArray(b.kinds) && b.kinds.includes("opencode")) void refreshOc(true);

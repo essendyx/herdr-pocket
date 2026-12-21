@@ -99,7 +99,8 @@ test("Einstellungen: Prompts als kompakte Zeilen, Bearbeiten im Dialog mit Varia
   const w = await openSettings(); const d = w.document;
   const edit = await until(() => d.querySelector('[data-pedit="agent"]') as any);
   // Kein großes Textfeld mehr in der Liste, nur Zeilen mit Stand
-  expect(d.querySelector("#setMain textarea, .set textarea")).toBeNull();
+  expect(d.querySelector("#optGroup textarea, #statusGroup textarea")).toBeNull();
+  expect(d.querySelectorAll("#optGroup [data-pedit]").length).toBe(2);
   expect(edit.closest(".row")!.textContent).toContain("Standard");
   edit.click();
   const ta = await until(() => d.getElementById("peText") as any);
