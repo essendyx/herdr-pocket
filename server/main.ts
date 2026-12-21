@@ -83,6 +83,7 @@ import { runSelftest, selftestMessage, screenSaver, type SelftestResult } from "
 import { listCommands, newChatCmd, type Cmd } from "./commands.ts";
 import { loadTabsConfig, parseTabsConfig, sweepTabs, TabSweeper, TabsConfigError } from "./browsertabs.ts";
 import { loadOptPrompts, saveOptPrompts, optPromptsView, OptPromptError } from "./optprompts.ts";
+import { saveEveryPrompt, syncEveryPrompt, everyPromptView, EveryPromptError } from "./everyprompt.ts";
 import { loadStatusPrompt, saveStatusPrompt, agentModelPick, statusUserPrompt, StatusError, DEFAULT_STATUS_PROMPT } from "./statuscheck.ts";
 import { hasNameMaterial, parseAiName, renameAiUser, RENAME_AI_SYSTEM } from "./renameai.ts";
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName, pickPrefs, pagePrefs } from "./store.ts";
@@ -98,6 +99,7 @@ import { SummaryCache, type Ask as SumAsk, type SumMsg } from "./mcpsummary.ts";
 import { agentDiff } from "./mcpdiff.ts";
 import { usageResult, type CodexPart } from "./mcpusage.ts";
 import { autoCloseOf, autoPick, AUTO_CLOSE_HOURS, type CleanCand } from "./mcpcleanup.ts";
+import { STORAGE_DAYS, type McpSettingsApi } from "./mcpsettings.ts";
 import { prStatus, clearPrCache } from "./mcpprs.ts";
 import { mergePr } from "./mcpmerge.ts";
 import { listRepos } from "./overview.ts";
@@ -115,7 +117,7 @@ import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
 import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, proxyPreview, previewBlocked, upstreamOf, type Preview } from "./preview.ts";
 import { activitySince, commitsSince, briefSince, summarize, summaryKey, cachedSummary, mapLimit, type BriefItem, type BriefSource } from "./brief.ts";
 import { searchTranscripts, SearchError } from "./search.ts";
-import { runCmd } from "./proc.ts";
+import { runCmd, killAllGroups } from "./proc.ts";
 import { coalesce } from "./coalesce.ts";
 import { keepOnly } from "./bounded.ts";
 import { FeedCache } from "./feedcache.ts";
@@ -231,6 +233,8 @@ const TOOL_ENV = { ...process.env, PATH: toolPath(homedir(), process.env.PATH ||
 // Eingerichtete Bausteine (features.json vom Installationsassistenten, sonst erkannt); gilt bis zum Neustart der App
 const whichTool = (c: string) => Bun.which(c, { PATH: TOOL_ENV.PATH });
 let FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool);
+// Prompt bei jeder Nachricht: Einträge bei den Agents passend zum gespeicherten Text (siehe everyprompt.ts)
+syncEveryPrompt(homedir(), STATE_DIR, FEATURES.kinds);
 // Datenformat vermerken, damit ein Rücksprung auf eine Version, die es nicht lesen kann, abgelehnt wird
 try { markStateFormat(STATE_DIR); } catch (e) { console.error("Datenformat:", e); }
 const APP_ROOT = join(import.meta.dir, "..");
@@ -506,6 +510,10 @@ ensureDir();
 // Ein Fehler in einem Hintergrund-Callback darf den Server nicht beenden
 process.on("unhandledRejection", e => console.error("Unbehandelt:", e));
 process.on("uncaughtException", e => console.error("Ausnahme:", e));
+// Beim Beenden (Stopp, Neustart nach Update) laufende Kindprozesse mitnehmen: systemd wartet sonst, bis jedes Kind
+// von selbst endet (opencode models brauchte nach SIGTERM über eine Minute)
+process.on("exit", () => { killAllGroups("SIGKILL"); });
+for (const s of ["SIGTERM", "SIGINT"] as const) process.on(s, () => process.exit(0));
 const poller = new Poller();
 // Codex mit Hintergrunddienst meldet seine Sitzung ans falsche Fenster: dann selbst zuordnen (agentlogs.ts)
 // Claude wechselt die Sitzung auch ohne neuen Hook-Bericht (/branch, Neustart beim Wechsel der Oberfläche), herdr behält
@@ -894,6 +902,12 @@ async function session(a: Agent): Promise<SessionInfo | null> {
   } catch (e) { console.error("Verlauf:", e); }
   sessionCache.set(a.id, key, m, info);
   return info;
+}
+// Fenster des Chats: so viele Einträge vom Ende schickt /feed (Vorgabe 300, in Schritten von 300 bis höchstens 6000)
+const FEED_STEP = 300, FEED_MAX = 6000;
+function feedWindow(v: string | null): number {
+  const n = Math.floor(Number(v));
+  return Number.isFinite(n) && n > FEED_STEP ? Math.min(n, FEED_MAX) : FEED_STEP;
 }
 // Chat zeigt den Bildschirm statt des Verlaufs, obwohl der Agent eine Sitzung hat: protokollieren (chatfallback.ts)
 const chatFallbacks = new ChatFallbacks(join(STATE_DIR, "chat-fallbacks.jsonl"));
@@ -1560,7 +1574,9 @@ async function route(req: Request, url: URL): Promise<Response> {
     const ownTip = (a.kind === "codex" || a.kind === "agy" || a.kind === "opencode") && FEATURES.agentTips && i && a.status !== "working" && a.status !== "blocked" ? nextTip(APP_ROOT, STATE_DIR, a.kind) : null;
     const rw = i ? rewoundFeed(i.feed, rewound.get(a.id), a.sessionId, i.last) : null;
     if (!rw) rewound.delete(a.id);
-    return json({ feed: (rw ?? i?.feed ?? []).slice(-300), screen, fallback, dialog, runsent: runSentOf(a), tip: ownTip || (tipInfoNow && tipScreen ? { ...tipInfoNow, options: tipScreen.options } : null), auth,
+    // Nur das Ende des Verlaufs; ältere Einträge holt der Chat beim Hochscrollen mit ?n= nach (more: es gibt noch mehr)
+    const all = rw ?? i?.feed ?? [], n = feedWindow(url.searchParams.get("n"));
+    return json({ feed: all.slice(-n), more: all.length > n, screen, fallback, dialog, runsent: runSentOf(a), tip: ownTip || (tipInfoNow && tipScreen ? { ...tipInfoNow, options: tipScreen.options } : null), auth,
       panel,
       // Statuszeile beim Arbeiten (Dauer, Tokens), damit man sieht, dass wirklich noch etwas passiert
       spinner: a.status === "working" ? parseSpinner(visible) : null,
@@ -2047,6 +2063,12 @@ async function route(req: Request, url: URL): Promise<Response> {
     try { const prompt = saveStatusPrompt(STATE_DIR, (await body()).prompt); return json({ prompt, standard: DEFAULT_STATUS_PROMPT, isDefault: prompt === DEFAULT_STATUS_PROMPT }); }
     catch (e) { if (e instanceof StatusError) return fail(e.status, e.message); throw e; }
   }
+  // Prompt bei jeder Nachricht an alle eingeschalteten Agents (Hooks bzw. opencode-Plugin), siehe everyprompt.ts
+  if (req.method === "GET" && p === "/api/settings/every-prompt") return json(everyPromptView(homedir(), STATE_DIR, FEATURES.kinds));
+  if (req.method === "PUT" && p === "/api/settings/every-prompt") {
+    try { const r = saveEveryPrompt(homedir(), STATE_DIR, FEATURES.kinds, await body()); return json(everyPromptView(homedir(), STATE_DIR, FEATURES.kinds, r.errors)); }
+    catch (e) { if (e instanceof EveryPromptError) return fail(e.status, e.message); throw e; }
+  }
   // Prompts für „Verbessern“ (Nachricht an einen Agent, Aufgabe eines Auftrags), siehe optprompts.ts
   if (req.method === "GET" && p === "/api/settings/optimize-prompts") return json(optPromptsView(STATE_DIR));
   if (req.method === "PUT" && p === "/api/settings/optimize-prompts") {
@@ -2384,6 +2406,8 @@ async function route(req: Request, url: URL): Promise<Response> {
       if (typeof b.usage === "boolean") setUsage(homedir(), b.usage, "sh " + join(APP_ROOT, "bin", "usage-statusline.sh"));
     } catch (e: any) { return fail(400, e.message || "Ging nicht"); }
     FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool);
+    // Prompt bei jeder Nachricht folgt den Agents wie die Antwortknöpfe
+    if (Array.isArray(b.kinds)) syncEveryPrompt(homedir(), STATE_DIR, FEATURES.kinds);
     if (Array.isArray(b.kinds)) void mcpServersApi.syncAll().catch(e => console.error("MCP-Server abgleichen:", e));
     if (Array.isArray(b.kinds) && b.kinds.includes("agy")) void refreshAgy(true);
     if (Array.isArray(b.kinds) && b.kinds.includes("opencode")) void refreshOc(true);
@@ -2435,7 +2459,7 @@ async function route(req: Request, url: URL): Promise<Response> {
   if (req.method === "GET" && p === "/api/settings/storage") return json({ days: cleanupDays(), ...storageUsage(UPLOAD_DIR, IMG_DIR) });
   if (req.method === "PUT" && p === "/api/settings/storage") {
     const d = Number((await body()).days);
-    if (![0, 7, 14, 30, 90].includes(d)) return fail(400, "Ungültige Frist");
+    if (!STORAGE_DAYS.includes(d)) return fail(400, "Ungültige Frist");
     writeJson("storage.json", { days: d }); runCleanup();
     return json({ days: d, ...storageUsage(UPLOAD_DIR, IMG_DIR) });
   }
@@ -2481,6 +2505,8 @@ async function route(req: Request, url: URL): Promise<Response> {
   }
   // Einstellungen: Browser-Integration (Chrome-Container, DevTools); den MCP-Server browser verwaltet die Liste der MCP-Server
   if (req.method === "GET" && p === "/api/settings/browser") return json({ ...(await browserStatus(run, fetch, { docker: !!DOCKER, cdpUrl: CDP_BASE })), canRestart: !DOCKER || ctlAvailable(STATE_DIR), tabs: tabsConfig() });
+  // Nur die Tabs, ohne Abfrage des Browsers (für die Fernsteuerung, mcpsettings.ts)
+  if (req.method === "GET" && p === "/api/settings/browser/tabs") return json({ tabs: tabsConfig() });
   if (req.method === "PUT" && p === "/api/settings/browser/tabs") {
     try { const tabs = parseTabsConfig(await body(), tabsConfig()); writeJson("browsertabs.json", tabs); return json({ tabs }); }
     catch (e) { if (e instanceof TabsConfigError) return fail(400, e.message); throw e; }
@@ -2974,7 +3000,7 @@ const mcpSummaryAsk = (): SumAsk | null => {
   };
 };
 // Vorspann im Aktivitätsprotokoll je Schreibaktion per MCP
-const MCP_LOG: Record<string, string> = { job: "Auftrag ", watch: "Push mit Fazit, wenn fertig: ", schedule: "Vorgemerkt: ", unschedule: "Vormerkung verworfen: ", stop: "Agent beendet, ", send: "Nachricht: ", force: "Unterbrochen, dann Nachricht: ", cancel: "Abgebrochen: ", start: "Agent gestartet: ", project: "Projekt angelegt: ", archive: "Archiv: ", merge: "PR gemergt: " };
+const MCP_LOG: Record<string, string> = { job: "Auftrag ", watch: "Push mit Fazit, wenn fertig: ", schedule: "Vorgemerkt: ", unschedule: "Vormerkung verworfen: ", stop: "Agent beendet, ", send: "Nachricht: ", force: "Unterbrochen, dann Nachricht: ", cancel: "Abgebrochen: ", start: "Agent gestartet: ", project: "Projekt angelegt: ", archive: "Archiv: ", merge: "PR gemergt: ", settings: "Einstellungen geändert: " };
 const mcpAgent = (id: string) => { const a = agentOf(id); if (!a) throw new ActionError(404, "Agent not found"); return a; };
 // Wie "Agent beenden" in der App: /exit, Fenster zu. Mit force zuerst unterbrechen (Esc), sonst nähme Claude /exit
 // erst nach dem laufenden Schritt an. Ob der Agent in der Liste der beendeten bleibt, sagt endMarks dem Poller.
@@ -3154,8 +3180,33 @@ setInterval(() => { void afterTick().catch(e => console.error("after_pr:", e)); 
 let mcpWatches: Watch[] = cleanWatches(readJson("mcp-watch.json", []));
 const saveWatches = (next: Watch[]) => { if (next !== mcpWatches) { mcpWatches = next; writeJson("mcp-watch.json", mcpWatches); } };
 poller.addEventListener("snapshot", () => { if (poller.snapshot.ok) saveWatches(pruneWatches(mcpWatches, new Set(poller.snapshot.agents.map(a => a.id)), Date.now())); });
+// Einstellungen per MCP (mcpsettings.ts): dieselben Wege wie die Einstellungsseite der App, also gleiche Prüfung und Nebenwirkungen.
+// Nur feste Wege aus mcpsettings.ts, aufgerufen nach der Anmeldung am MCP-Endpunkt.
+async function settingsApi(method: "GET" | "PUT", path: string, body?: unknown): Promise<any> {
+  if (!path.startsWith("/api/settings") && path !== "/api/models") throw new ActionError(400, "Not a settings path");
+  const u = new URL("http://127.0.0.1" + path);
+  const res = await route(new Request(u.toString(), { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }), u);
+  const j: any = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ActionError(res.status, String(j?.error || "Request failed").slice(0, 300));
+  return j;
+}
+const mcpSettings: McpSettingsApi = {
+  read: path => settingsApi("GET", path),
+  async write(path, body) {
+    mcpWrite();
+    const r = await settingsApi("PUT", path, body);
+    scheduleState();
+    return r;
+  },
+  server: () => ({
+    origin: ORIGIN, auth: CFG.auth.kind, listen: HOST + ":" + PORT, projects: PROJECTS_ROOT, state: STATE_DIR, previewOrigin: PREVIEW_ORIGIN,
+    browserUi: !!BROWSER, docker: !!DOCKER, commit: process.env.HERDR_POCKET_COMMIT || "", remoteAuth: MCP_OIDC ? "oidc" : "cloudflare",
+    aiKeyFromEnv: !!process.env.HERDR_APP_AI_KEY, smtpPassFromEnv: !!process.env.HERDR_APP_SMTP_PASS,
+  }),
+};
 const mcpDeps: McpDeps = {
   mode: mcpMode,
+  settings: mcpSettings,
   watch(id) {
     const a = mcpAgent(id);
     mcpWrite();

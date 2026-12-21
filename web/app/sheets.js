@@ -3,7 +3,7 @@
 (function () {
   const H = window.HerdrApp;
   const { $, API, app, areaPick, byId, cfgFields, closePreview, draft, esc, feat, focusSel, kindChips, kindHint,
-    loadModels, mcHooks, pickFields, projDir, projName, renderMain, sleepers, state, T, toast } = H;
+    loadModels, mcHooks, pickFields, projDir, projName, renderMain, state, T, toast } = H;
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ archNp, banner, confirmSheet, favNp, favSync, knownProject, get newKind() { return newKind; }, set newKind(v) { newKind = v; }, openModal,
     openSheet, get projects() { return projects; }, set projects(v) { projects = v; }, get projList() { return projList; }, setProjects,
@@ -87,7 +87,7 @@
         // Noch kein Projekt: "+ Neues Projekt" ist schon gewählt, ohne Wechsel kommt kein change-Ereignis, also Feld gleich zeigen
         '<div class="newspace' + (projects.length ? "" : " on") + '" id="newProjectBox"><input id="newProjectName" placeholder="Name des Projekts, z. B. mein-tool" autocomplete="off" autocapitalize="off" spellcheck="false"><div class="hint">Legt den Ordner ' + esc(projRoot) + '/&lt;Name&gt; an. Erlaubt: Buchstaben, Ziffern, Punkt, - und _.</div></div></div>' +
       '<div class="field"><label>Agent</label><div class="chips na-kinds" id="kindChips">' + kindChips(initialKind) + '</div><div class="hint" id="kindHint">' + esc(kindHint(initialKind)) + '</div></div>' +
-      '<div class="field" id="firstMsg"' + (initialKind === "shell" ? " hidden" : "") + '><label for="nt">Erste Nachricht <span class="opt-l">optional</span></label><textarea id="nt" rows="4" placeholder="Was soll der Agent tun?"></textarea></div>' +
+      '<div class="field" id="firstMsg"' + (initialKind === "shell" ? " hidden" : "") + '><label for="nt">Erste Nachricht <span class="opt-l">optional</span></label><textarea id="nt" rows="4" placeholder="Was soll der Agent tun?"></textarea>' + H.dictBtn("nt") + '</div>' +
       // Arbeitsweise: nur für Projekte mit Git; welche Zeilen sichtbar sind, setzen wtSync und autoSync
       '<div class="na-card" id="naWork">' +
         // Eigener Worktree: Schalter, Branch und "Mit Agent zusammen" setzt wtSync
@@ -132,16 +132,14 @@
     const np = e.target; if (!np || np.id !== "np" || np.value !== "__new__" || !np.dataset.q) return;
     const nn = $("#newProjectName"); if (nn && !nn.value.trim()) nn.value = slug(np.dataset.q);
   }, true);
-  // Belegt: ein Agent ohne eigenen Worktree oder ein Schläfer genau in diesem Ordner (voller Pfad, kein Präfix: idlegame-x
-  // belegt idlegame nicht). Dann startet ein neuer Agent standardmäßig in einem eigenen Worktree.
+  // Eigener Worktree ist anfangs immer aus, auch wenn im Projektordner schon ein Agent läuft: wer einen will, schaltet ihn ein.
   // Erster Eintrag von "Mit Agent zusammen" folgt dem Schalter: eigener Worktree oder allein im Projektordner
   const wtAlone = on => T(on ? "Eigener Worktree" : "Keiner");
-  const occupied = dir => H.S.agents.some(a => (a.home || a.cwd) === dir && !a.proj) || sleepers().some(x => x.cwd === dir);
   // Startdialog nach dem gewählten Projekt einstellen: beim Öffnen und bei jedem Projektwechsel
   function wtSync() {
     const v = $("#np").value, box = $("#wtBox"), withBox = $("#wtWith"), sw = document.querySelector("[data-wt]");
     const git = v !== "__new__" && repos.includes(v), dir = projRootAbs + "/" + v;
-    const on = git && occupied(dir);
+    const on = false;
     box.hidden = !git;
     autoSync();
     sw.disabled = false; sw.setAttribute("aria-checked", String(on)); $("#wtNameBox").classList.toggle("on", on);
@@ -155,7 +153,7 @@
     b.hidden = !(np.value !== "__new__" && repos.includes(np.value)) || newKind === "shell";
     const l = $("#leadBox"); if (l) l.hidden = np.value === "__new__" || newKind === "shell";
   }
-  // Mit einem Agent zusammen: kein eigener Worktree, also Schalter aus und gesperrt; zurück auf "Eigener Worktree" wie beim Öffnen
+  // Mit einem Agent zusammen: kein eigener Worktree, also Schalter aus und gesperrt; zurück auf den ersten Eintrag wie beim Öffnen
   function wtWithSync() {
     if (!$("#wtAgent").value) { wtSync(); return; }
     const sw = document.querySelector("[data-wt]");
@@ -292,7 +290,7 @@
         '<button type="button" class="btn" data-report-edit' + (r.busy ? " disabled" : "") + '>Zurück und ändern</button></div>');
     }
     return wrap('<div class="field"><label for="rpTitle">Titel</label><input id="rpTitle" maxlength="200" placeholder="' + (idea ? "Kurz: was soll die App können?" : "Kurz: was geht nicht?") + '" value="' + esc(r.title) + '"></div>' +
-      '<div class="field"><label for="rpText">' + (idea ? "Was wünschst du dir?" : "Was ist passiert?") + '</label><textarea id="rpText" rows="6" placeholder="' + (idea ? "Was möchtest du tun können, und wofür brauchst du es?" : "Was hast du gemacht, was hast du erwartet, was kam stattdessen?") + '">' + esc(r.text) + '</textarea></div>' +
+      '<div class="field"><label for="rpText">' + (idea ? "Was wünschst du dir?" : "Was ist passiert?") + '</label><textarea id="rpText" rows="6" placeholder="' + (idea ? "Was möchtest du tun können, und wofür brauchst du es?" : "Was hast du gemacht, was hast du erwartet, was kam stattdessen?") + '">' + esc(r.text) + '</textarea>' + H.dictBtn("rpText") + '</div>' +
       '<div class="field"><label for="rpKontakt">Kontakt für Rückfragen (optional)</label><input id="rpKontakt" maxlength="200" autocomplete="off" value="' + esc(r.kontakt) + '">' +
         '<div class="hint">Nur wenn du eine Antwort möchtest. Geht mit dieser Meldung mit und wird in der App nicht gespeichert.</div></div>' +
       '<label class="rp-diag"><input type="checkbox" id="rpDiag"' + (r.diag ? " checked" : "") + '> Diagnosedaten anhängen (App-Stand, System, Versionen, eingeschaltete Funktionen, letzte Serverfehler)</label>' +

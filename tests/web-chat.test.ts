@@ -1,7 +1,7 @@
 // Web-Oberfläche: Chat: Verlauf, Eingabefeld, Senden, Dialoge, Tipps, Anhänge, Vorlagen. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
 import { join } from "path";
-import { blocks, boot, calls, DIALOG, ev2, fake, FakeWS, key, lastQuery, STATE, tick, TIP, until, useWebServer } from "./helpers/web.ts";
+import { eventually, blocks, boot, calls, DIALOG, ev2, fake, FakeWS, key, lastQuery, STATE, tick, TIP, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -788,15 +788,14 @@ test("Verworfene Nachricht (cache-tax): Karte mit Trotzdem senden und Nicht send
   FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map(a => a.id === "w1:p2" ? { ...a, status: "done" } : a) } });
   await new Promise(r => setTimeout(r, 20));
   (d.querySelector('[data-agent="w1:p2"]') as any).click();
-  await new Promise(r => setTimeout(r, 100));
-  const card = d.querySelector(".dropcard")!;
+  const card = await until(() => d.querySelector(".dropcard"));
   expect(card.textContent).toContain("Cache ist kalt");
   expect(card.textContent).toContain("Hallo nochmal");
   expect(card.querySelector("[data-dropsend]")!.textContent).toContain("1,03 $");
   (card.querySelector("[data-dropsend]") as any).click();
-  await new Promise(r => setTimeout(r, 50));
-  expect(calls.find(c => c.p.endsWith("/dropped"))).toEqual({ m: "POST", p: "/api/agents/w1:p2/dropped", body: { id: "d1", send: true } });
-  expect(d.querySelector(".dropcard")).toBeNull();
+  // Auf den Aufruf warten statt fest 50 ms: der CI-Runner ist manchmal langsamer
+  expect(await until(() => calls.find(c => c.p.endsWith("/dropped")))).toEqual({ m: "POST", p: "/api/agents/w1:p2/dropped", body: { id: "d1", send: true } });
+  await until(() => !d.querySelector(".dropcard"));
   fake.withDrop = false;
   await w.happyDOM.abort(); w.close();
 });
@@ -1088,6 +1087,44 @@ test("Antwortknöpfe auch, wenn nur noch Hintergrund-Agents laufen (Runde beende
   } finally { ag.status = was; fake.quickFeed = null; fake.quickFeedExtra = {}; }
 });
 
+test("Antwortknöpfe bleiben an ihrer Antwort, zeigen die Wahl und senden später mit Verweis", async () => {
+  const ag = STATE.agents[1] as any, was = ag.status;
+  ag.status = "idle";
+  const t1 = { t: "text", v: "Erledigt.\n\n**Soll ich A machen?**", opts: [{ label: "Ja", text: "Ja, mach A." }, { label: "Nein", text: "Nein, lass A." }] };
+  const t2 = { t: "text", v: "A ist fertig. Noch B?", opts: [{ label: "Ja", text: "Ja, mach B." }, { label: "Nein", text: "Nein, lass B." }] };
+  const open = async (feed: any[]) => {
+    fake.quickFeed = feed;
+    const w = await boot();
+    (w.document.querySelector('[data-agent="w1:p2"]') as any).click();
+    await new Promise(r => setTimeout(r, 100));
+    return w;
+  };
+  try {
+    let w = await open([t1, { t: "user", v: "Ja, mach A." }, t2]);
+    let q = [...w.document.querySelectorAll(".feed .quick")] as any[];
+    expect(q.length).toBe(2);
+    expect(q[0].dataset.qref).toBe("Soll ich A machen?");
+    expect([...q[0].querySelectorAll("button")].map((b: any) => b.getAttribute("aria-pressed"))).toEqual(["true", "false"]);
+    expect(q[1].dataset.qref).toBeUndefined();
+    expect(q[1].querySelector("button")!.classList.contains("primary")).toBe(true);
+    calls.length = 0;
+    (q[0].querySelectorAll("button")[1] as any).click();
+    await new Promise(r => setTimeout(r, 50));
+    expect(calls.find(c => c.p.endsWith("/prompt"))!.body).toEqual({ text: "> Soll ich A machen?\n\nNein, lass A." });
+    await w.happyDOM.abort(); w.close();
+    // Die nachträgliche Antwort steht mit Verweis im Chat und markiert den Knopf an der alten Antwort
+    w = await open([t1, { t: "user", v: "Ja, mach A." }, t2, { t: "user", v: "> Soll ich A machen?\n\nNein, lass A." }]);
+    q = [...w.document.querySelectorAll(".feed .quick")] as any[];
+    expect([...q[0].querySelectorAll("button")].map((b: any) => b.getAttribute("aria-pressed"))).toEqual(["true", "true"]);
+    expect([...q[1].querySelectorAll("button")].map((b: any) => b.getAttribute("aria-pressed"))).toEqual(["false", "false"]);
+    expect(q[1].dataset.qref).toBe("A ist fertig. Noch B?");
+    const u = [...w.document.querySelectorAll(".feed .msg-user")].pop() as any;
+    expect(u.querySelector(".uref")!.textContent).toBe("Soll ich A machen?");
+    expect(u.textContent).toContain("Nein, lass A.");
+    await w.happyDOM.abort(); w.close();
+  } finally { ag.status = was; fake.quickFeed = null; }
+});
+
 test("Zitieren: ganze Antwort oder markierter Teil landet als Zitat im Eingabefeld", async () => {
   const long = "Erster Absatz.\n" + "x".repeat(700);
   fake.quickFeed = [{ t: "text", v: "Soll ich A oder B machen?\nZweite Zeile." }, { t: "user", v: "weiter" }, { t: "text", v: long }];
@@ -1152,15 +1189,17 @@ test("Senden: Doppeltipp schickt einmal, Weitergetipptes bleibt, Fehler bringt d
     expect(ta.value).toBe("");
     ta.value = "Zwei";
     await tick(250);
-    expect(calls.filter(c => c.p === "/api/agents/w1:p2/prompt").length).toBe(1);
-    expect(ta.value).toBe("Zwei");
+    await eventually(() => {
+      expect(calls.filter(c => c.p === "/api/agents/w1:p2/prompt").length).toBe(1);
+      expect(ta.value).toBe("Zwei");
+    });
   } finally { fake.promptDelay = 0; }
   fake.blockSend = true;
   try {
     ta.value = "Drei";
     (d.querySelector("[data-send]") as any).click();
     await tick(150);
-    expect(ta.value).toBe("Drei");
+    await eventually(() => expect(ta.value).toBe("Drei"));
   } finally { fake.blockSend = false; }
   await w.happyDOM.abort(); w.close();
 });
@@ -1228,9 +1267,11 @@ test("Live-Update im Chat: aufgeklappte Schritte bleiben offen, Fokus bleibt auf
     fake.quickFeed = [...fake.quickFeed, { t: "text", v: "Neu" }];
     FakeWS.last!.push({ type: "feed", pane: "w1:p2" });
     await tick(150);
-    expect(d.querySelector(".feed")!.textContent).toContain("Neu");
-    expect((d.querySelector("details.work") as any).open).toBe(true);
-    expect((d.activeElement as any).dataset.quote).toBe(q.dataset.quote);
+    await eventually(() => {
+      expect(d.querySelector(".feed")!.textContent).toContain("Neu");
+      expect((d.querySelector("details.work") as any).open).toBe(true);
+      expect((d.activeElement as any).dataset.quote).toBe(q.dataset.quote);
+    });
     await w.happyDOM.abort(); w.close();
   } finally { fake.quickFeed = null; }
 });
@@ -1257,14 +1298,16 @@ test("Vorlagen: Knopf am Eingabefeld, Einfügen an der Cursorposition oder hinte
   ta.value = "Hallo";
   uses()[0].click();
   await tick(30);
-  expect(ta.value).toBe("Hallo\nBitte alle Tests laufen lassen.");
-  expect(d.querySelector("#sheetHost .sheet")).toBeNull();
+  await eventually(() => {
+    expect(ta.value).toBe("Hallo\nBitte alle Tests laufen lassen.");
+    expect(d.querySelector("#sheetHost .sheet")).toBeNull();
+  });
   // Mit Cursor im Feld: an der Stelle einfügen
   ta.value = "AB"; ta.focus(); ta.setSelectionRange(1, 1);
   await openSn(true);
   uses()[1].click();
   await tick(30);
-  expect(ta.value).toBe("AMach ein Review.B");
+  await eventually(() => expect(ta.value).toBe("AMach ein Review.B"));
   // Neue Vorlage anlegen
   await openSn();
   (d.querySelector("#sheetHost [data-snip-new]") as any).click();
@@ -1281,20 +1324,22 @@ test("Vorlagen: Knopf am Eingabefeld, Einfügen an der Cursorposition oder hinte
   // Bearbeiten
   (d.querySelector('#sheetHost [data-snip-edit="s1"]') as any).click();
   await tick(20);
-  expect((d.getElementById("snText") as any).value).toBe("Bitte alle Tests laufen lassen.");
+  await eventually(() => expect((d.getElementById("snText") as any).value).toBe("Bitte alle Tests laufen lassen."));
   (d.getElementById("snText") as any).value = "Nur die schnellen Tests.";
   calls.length = 0;
   (d.querySelector("#sheetHost [data-snip-save]") as any).click();
   await tick(60);
-  expect(calls.find(c => c.p === "/api/snippets")!.body.snippets[0]).toEqual({ id: "s1", title: "Tests", text: "Nur die schnellen Tests." });
+  await eventually(() => expect(calls.find(c => c.p === "/api/snippets")!.body.snippets[0]).toEqual({ id: "s1", title: "Tests", text: "Nur die schnellen Tests." }));
   // Leerer Text wird nicht gespeichert
   (d.querySelector("#sheetHost [data-snip-new]") as any).click();
   await tick(20);
   calls.length = 0;
   (d.querySelector("#sheetHost [data-snip-save]") as any).click();
   await tick(40);
-  expect(calls.some(c => c.p === "/api/snippets" && c.m === "PUT")).toBe(false);
-  expect(d.querySelector("#toast")!.textContent).toBe("Bitte einen Text für die Vorlage angeben");
+  await eventually(() => {
+    expect(calls.some(c => c.p === "/api/snippets" && c.m === "PUT")).toBe(false);
+    expect(d.querySelector("#toast")!.textContent).toBe("Bitte einen Text für die Vorlage angeben");
+  });
   (d.querySelector("#sheetHost [data-snip-back]") as any).click();
   await tick(20);
   // Löschen
@@ -1303,13 +1348,15 @@ test("Vorlagen: Knopf am Eingabefeld, Einfügen an der Cursorposition oder hinte
   calls.length = 0;
   (d.querySelector("#sheetHost [data-snip-del]") as any).click();
   await tick(60);
-  expect(calls.find(c => c.p === "/api/snippets")!.body.snippets.map((x: any) => x.id)).not.toContain("s2");
-  expect(uses().length).toBe(2);
+  await eventually(() => {
+    expect(calls.find(c => c.p === "/api/snippets")!.body.snippets.map((x: any) => x.id)).not.toContain("s2");
+    expect(uses().length).toBe(2);
+  });
   // Entwurf als Vorlage speichern
   ta.value = "Mein Entwurf";
   (d.querySelector("#sheetHost [data-snip-draft]") as any).click();
   await tick(20);
-  expect((d.getElementById("snText") as any).value).toBe("Mein Entwurf");
+  await eventually(() => expect((d.getElementById("snText") as any).value).toBe("Mein Entwurf"));
   await w.happyDOM.abort(); w.close();
 });
 
@@ -1328,17 +1375,21 @@ test("Agent-Menü: Verlauf als Markdown kopieren und teilen", async () => {
     (d.querySelector("[data-agent-menu]") as any).click();
     item("Kopieren").click();
     await tick(60);
-    expect(copied.startsWith("# idlegame: Prio 1\n")).toBe(true);
-    expect(copied).toContain("- Agent: Claude (Sonnet 5.5)");
-    expect(copied).toContain("- Ordner: ~/src/idlegame");
-    expect(copied).toMatch(/- Datum: \S/);
-    expect(copied).toContain("## Du\n\nMach X\n\n## Claude\n\n- Werkzeug Bash: `` ls -la | grep `x` ``\n\nErledigt **fett**\n\n- Bearbeitet: a.ts (+1 −2)\n\n## Du\n\nDanke");
-    expect(d.getElementById("toast")!.textContent).toBe("Verlauf als Markdown kopiert");
+    await eventually(() => {
+      expect(copied.startsWith("# idlegame: Prio 1\n")).toBe(true);
+      expect(copied).toContain("- Agent: Claude (Sonnet 5.5)");
+      expect(copied).toContain("- Ordner: ~/src/idlegame");
+      expect(copied).toMatch(/- Datum: \S/);
+      expect(copied).toContain("## Du\n\nMach X\n\n## Claude\n\n- Werkzeug Bash: `` ls -la | grep `x` ``\n\nErledigt **fett**\n\n- Bearbeitet: a.ts (+1 −2)\n\n## Du\n\nDanke");
+      expect(d.getElementById("toast")!.textContent).toBe("Verlauf als Markdown kopiert");
+    });
     (d.querySelector("[data-agent-menu]") as any).click();
     item("Teilen").click();
     await tick(60);
-    expect(shared.title).toBe("idlegame: Prio 1");
-    expect(shared.text).toBe(copied.replace(/- Datum: .*/, shared.text.match(/- Datum: .*/)[0]));
+    await eventually(() => {
+      expect(shared.title).toBe("idlegame: Prio 1");
+      expect(shared.text).toBe(copied.replace(/- Datum: .*/, shared.text.match(/- Datum: .*/)[0]));
+    });
     await w.happyDOM.abort(); w.close();
     // Ohne navigator.share kein Teilen im Menü
     const w2 = await boot(win => { (win as any).navigator.share = undefined; });
@@ -1393,7 +1444,7 @@ test("Verlauf als Markdown: ohne Steuerzeichen, Geheimnisse maskiert, Hinweis be
   } finally { fake.quickFeed = null; fake.quickFeedExtra = {}; }
 });
 
-test("Stopp-Knopf mit Hintergrund-Agents: Rückfrage bietet Alles stoppen, erst Hintergrund-Agents, dann Hauptagent", async () => {
+test("Stopp-Knopf mit Hintergrund-Agents: zweimal tippen stoppt alles, erst Hintergrund-Agents, dann Hauptagent", async () => {
   const w = await boot(); const d = w.document;
   FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map(a => a.id === "w1:p2" ? { ...a, bg: 2 } : a) } });
   await tick(30);
@@ -1402,20 +1453,20 @@ test("Stopp-Knopf mit Hintergrund-Agents: Rückfrage bietet Alles stoppen, erst 
   calls.length = 0;
   (d.querySelector(".dhead [data-stop]") as any).click();
   await tick(20);
-  expect(d.querySelector("#sheetHost .hint")!.textContent).toBe("Dazu laufen 2 Hintergrund-Agents. Die erreicht ein einfaches Unterbrechen nicht.");
-  const btns = [...d.querySelectorAll("#sheetHost button")].map((b: any) => b.textContent);
-  expect(btns).toEqual(["Alles stoppen", "Nur Hauptagent", "Abbrechen"]);
-  ([...d.querySelectorAll("#sheetHost button")].find((b: any) => b.textContent === "Alles stoppen") as any).click();
-  await tick(60);
-  expect(calls.filter(c => c.p.startsWith("/api/agents/w1:p2/")).map(c => c.p)).toEqual(["/api/agents/w1:p2/stop-background", "/api/agents/w1:p2/interrupt"]);
+  expect(d.querySelector("#sheetHost h2")).toBeNull();
+  expect(d.getElementById("toast")!.textContent).toBe("Nochmal tippen: alles stoppen, mit 2 Hintergrund-Agents");
+  // Nur Aufrufe zählen, die etwas tun: ein noch laufendes Nachladen des Verlaufs (GET) vom Öffnen ist kein Stopp
+  const acts = () => calls.filter(c => c.m !== "GET" && c.p.startsWith("/api/agents/w1:p2/")).map(c => c.p);
+  expect(acts()).toEqual([]);
+  (d.querySelector(".dhead [data-stop]") as any).click();
+  await until(() => acts().length >= 2);
+  expect(acts()).toEqual(["/api/agents/w1:p2/stop-background", "/api/agents/w1:p2/interrupt"]);
   expect(d.getElementById("toast")!.textContent).toBe("Gestoppt, dazu 2 Hintergrund-Agents");
-  // Nur Hauptagent: kein stop-background, Hinweis, dass sie weiterlaufen
+  // Nur Hauptagent (Menü „Stoppen“): kein stop-background, Hinweis, dass sie weiterlaufen
   fake.interrupt = { ok: true, result: "interrupted", bg: 1 };
   try {
     calls.length = 0;
-    (d.querySelector(".dhead [data-stop]") as any).click();
-    await tick(20);
-    ([...d.querySelectorAll("#sheetHost button")].find((b: any) => b.textContent === "Nur Hauptagent") as any).click();
+    await (w as any).HerdrApp.stopAgent("w1:p2");
     await tick(60);
     expect(calls.some(c => c.p.endsWith("/stop-background"))).toBe(false);
     expect(d.getElementById("toast")!.textContent).toBe("Unterbrochen, 1 Hintergrund-Agent läuft weiter");
@@ -1423,12 +1474,12 @@ test("Stopp-Knopf mit Hintergrund-Agents: Rückfrage bietet Alles stoppen, erst 
   await w.happyDOM.abort(); w.close();
 });
 
-test("Stopp-Knopf: nur solange der Agent arbeitet, nach Rückfrage unterbricht der Server (gleiche Logik wie MCP force/cancel)", async () => {
+test("Stopp-Knopf: nur solange der Agent arbeitet, nach zweitem Tippen unterbricht der Server (gleiche Logik wie MCP force/cancel)", async () => {
   try {
     const w = await boot(); const d = w.document;
     (d.querySelector('[data-agent="w1:p1"]') as any).click();
     await tick(100);
-    expect(d.querySelector(".dhead [data-stop]")).toBeNull();
+    await eventually(() => expect(d.querySelector(".dhead [data-stop]")).toBeNull());
     (d.querySelector('[data-agent="w1:p2"]') as any).click();
     await tick(100);
     const stop = d.querySelector(".dhead [data-stop]") as any;
@@ -1436,10 +1487,14 @@ test("Stopp-Knopf: nur solange der Agent arbeitet, nach Rückfrage unterbricht d
     calls.length = 0;
     stop.click();
     await tick(20);
-    expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Den Agent unterbrechen?");
-    expect(d.querySelector("#sheetHost .hint")!.textContent).toBe("Er hört mitten im Schritt auf.");
+    // Erstes Tippen: scharf, keine Rückfrage, nichts geht raus; bleibt scharf beim Neuzeichnen
+    expect(d.querySelector("#sheetHost h2")).toBeNull();
+    expect(d.getElementById("toast")!.textContent).toBe("Nochmal tippen: Agent unterbrechen");
     expect(calls.some(c => c.p.endsWith("/interrupt"))).toBe(false);
-    ([...d.querySelectorAll("#sheetHost button")].find((b: any) => b.textContent === "Unterbrechen") as any).click();
+    FakeWS.last!.push({ type: "state", data: STATE });
+    await tick(30);
+    await eventually(() => expect(d.querySelector(".dhead [data-stop]")!.classList.contains("armed")).toBe(true));
+    (d.querySelector(".dhead [data-stop]") as any).click();
     await tick(60);
     // Esc drückt der Server (actions.interrupt), nicht mehr die Seite
     expect(calls.filter(c => c.p === "/api/agents/w1:p2/interrupt").map(c => c.m)).toEqual(["POST"]);
@@ -1448,7 +1503,7 @@ test("Stopp-Knopf: nur solange der Agent arbeitet, nach Rückfrage unterbricht d
     // Agent hört auf: Knopf weg
     FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map(a => a.id === "w1:p2" ? { ...a, status: "done" } : a) } });
     await tick(30);
-    expect(d.querySelector(".dhead [data-stop]")).toBeNull();
+    await eventually(() => expect(d.querySelector(".dhead [data-stop]")).toBeNull());
     await w.happyDOM.abort(); w.close();
   } finally { delete fake.interrupt; }
 });
@@ -1457,7 +1512,7 @@ test("Stopp-Knopf: Server meldet idle (inzwischen fertig), geleertes Eingabefeld
   const confirmStop = async (d: any) => {
     (d.querySelector(".dhead [data-stop]") as any).click();
     await tick(20);
-    ([...d.querySelectorAll("#sheetHost button")].find((b: any) => b.textContent === "Unterbrechen") as any).click();
+    (d.querySelector(".dhead [data-stop]") as any).click();
     await tick(80);
   };
   try {
@@ -1514,9 +1569,11 @@ test("Später senden: langes Drücken am Senden-Knopf, nach dem Limit oder zur U
     expect(d.querySelector('#sheetHost [data-later="week"]')).not.toBeNull();
     five_b.click();
     await tick(80);
-    expect(calls.find(c => c.p === "/api/agents/w1:p2/prompt")!.body).toEqual({ text: "Weiter mit Prio 2", afterReset: "five" });
-    expect((d.getElementById("msg") as any).value).toBe("");
-    expect(d.querySelector("#toast")!.textContent).toContain("Wird um");
+    await eventually(() => {
+      expect(calls.find(c => c.p === "/api/agents/w1:p2/prompt")!.body).toEqual({ text: "Weiter mit Prio 2", afterReset: "five" });
+      expect((d.getElementById("msg") as any).value).toBe("");
+      expect(d.querySelector("#toast")!.textContent).toContain("Wird um");
+    });
     // Uhrzeit: heute, oder morgen, wenn schon vorbei
     (d.getElementById("msg") as any).value = "Abends";
     await longPress();
@@ -1565,13 +1622,13 @@ test("Am Rechner weitermachen: Menüeintrag nur mit handoff, Befehl im Codeblock
     (d.querySelector("[data-agent-menu]") as any).click();
     ([...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Am Rechner weitermachen") as any).click();
     await tick(20);
-    expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Am Rechner weitermachen");
+    await eventually(() => expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Am Rechner weitermachen"));
     const code = d.querySelector("#sheetHost pre[data-noi18n] code")!;
     expect(code.textContent).toBe(cmd);
     expect(d.querySelector("#sheetHost .hint")!.textContent).toBe("Vorher den Agent hier schlafen legen oder beenden, sonst arbeiten zwei Programme an derselben Sitzung.");
     (d.querySelector("#sheetHost [data-handoff-copy]") as any).click();
     await tick(20);
-    expect(copied).toBe(cmd);
+    await eventually(() => expect(copied).toBe(cmd));
     await w.happyDOM.abort(); w.close();
   } finally { delete a2.handoff; }
 });

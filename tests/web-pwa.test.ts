@@ -2,7 +2,7 @@
 import { test, expect } from "bun:test";
 import { Window } from "happy-dom";
 import { join } from "path";
-import { boot, calls, fake, FakeWS, loadSw, STATE, tick, useWebServer, WEB } from "./helpers/web.ts";
+import { eventually, boot, calls, fake, FakeWS, loadSw, STATE, tick, useWebServer, WEB } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -16,6 +16,20 @@ test("iPhone-App vom Home-Bildschirm: Agent öffnen ändert die Adresse nicht (i
   (d.querySelector('[data-agent="w1:p2"]') as any).click();
   await new Promise(r => setTimeout(r, 50));
   expect(w.location.href).toBe(before);
+  await w.happyDOM.abort(); w.close();
+});
+
+test("iPhone-App vom Home-Bildschirm: Links im Chat sind normale https-Adressen (x-safari- meldet Safari als ungültig)", async () => {
+  const w = await boot(w => {
+    Object.defineProperty(w.navigator, "userAgent", { value: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)", configurable: true });
+    Object.defineProperty(w.navigator, "standalone", { value: true, configurable: true });
+  });
+  const d = w.document;
+  (d.querySelector('[data-agent="w1:p2"]') as any).click();
+  await new Promise(r => setTimeout(r, 100));
+  const hrefs = [...d.querySelectorAll(".feed .msg-text a")].map(x => x.getAttribute("href"));
+  expect(hrefs.length).toBeGreaterThan(0);
+  for (const h of hrefs) expect(h).toMatch(/^https:\/\//);
   await w.happyDOM.abort(); w.close();
 });
 
@@ -87,15 +101,19 @@ test("Login: zweimal Enter schickt nur einen Versuch", async () => {
   form.dispatchEvent(new w.Event("submit", { cancelable: true }));
   form.dispatchEvent(new w.Event("submit", { cancelable: true }));
   await tick(10);
-  expect(n).toBe(1);
-  expect((d.querySelector("#pwForm button") as any).disabled).toBe(true);
+  await eventually(() => {
+    expect(n).toBe(1);
+    expect((d.querySelector("#pwForm button") as any).disabled).toBe(true);
+  });
   release();
   await tick(10);
-  expect(d.getElementById("err")!.textContent).toBe("Falsches Passwort");
-  expect((d.querySelector("#pwForm button") as any).disabled).toBe(false);
+  await eventually(() => {
+    expect(d.getElementById("err")!.textContent).toBe("Falsches Passwort");
+    expect((d.querySelector("#pwForm button") as any).disabled).toBe(false);
+  });
   form.dispatchEvent(new w.Event("submit", { cancelable: true }));
   await tick(10);
-  expect(n).toBe(2);
+  await eventually(() => expect(n).toBe(2));
   await w.happyDOM.abort(); w.close();
 });
 
@@ -135,10 +153,10 @@ test("Zähler am App-Symbol: Anzahl wartender Agents bei jedem Zustand, null rä
   expect(badge[badge.length - 1]).toBe(1);
   FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map(a => ({ ...a, status: "blocked" })) } });
   await tick(20);
-  expect(badge[badge.length - 1]).toBe(2);
+  await eventually(() => expect(badge[badge.length - 1]).toBe(2));
   FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map(a => ({ ...a, status: "done" })) } });
   await tick(20);
-  expect(badge[badge.length - 1]).toBe("clear");
+  await eventually(() => expect(badge[badge.length - 1]).toBe("clear"));
   await w.happyDOM.abort(); w.close();
 });
 
@@ -247,12 +265,14 @@ test("Login: bei Sperre (429) nach dem Passwort das Code-Feld, das Passwort und 
   (d.getElementById("pw") as any).value = "mein passwort 1";
   d.getElementById("pwForm")!.dispatchEvent(new w.Event("submit", { cancelable: true }));
   await tick(20);
-  expect((d.getElementById("codeForm") as any).hidden).toBe(false);
-  expect(d.getElementById("err")!.textContent).toContain("Authenticator");
+  await eventually(() => {
+    expect((d.getElementById("codeForm") as any).hidden).toBe(false);
+    expect(d.getElementById("err")!.textContent).toContain("Authenticator");
+  });
   (d.getElementById("code") as any).value = "123456";
   d.getElementById("codeForm")!.dispatchEvent(new w.Event("submit", { cancelable: true }));
   await tick(20);
-  expect(bodies[1]).toEqual({ password: "mein passwort 1", code: "123456" });
+  await eventually(() => expect(bodies[1]).toEqual({ password: "mein passwort 1", code: "123456" }));
   await w.happyDOM.abort(); w.close();
 });
 
@@ -274,8 +294,10 @@ test("Login bei Sperre: ohne TOTP kein Code-Feld; Passwort oder Code falsch füh
   (d.getElementById("pw") as any).value = "pw 1234567";
   d.getElementById("pwForm")!.dispatchEvent(new w.Event("submit", { cancelable: true }));
   await tick(20);
-  expect((d.getElementById("codeForm") as any).hidden).toBe(true);
-  expect((d.getElementById("pwForm") as any).hidden).toBe(false);
+  await eventually(() => {
+    expect((d.getElementById("codeForm") as any).hidden).toBe(true);
+    expect((d.getElementById("pwForm") as any).hidden).toBe(false);
+  });
   await w.happyDOM.abort(); w.close();
   // Mit TOTP: Code-Feld, falsche Kombination führt zurück, Passwort neu eintippen
   w = await mk(b => b.code ? r(401, { error: "Passwort oder Code stimmt nicht" }) : r(429, { error: "Zu viele Fehlversuche", totp: true }));
@@ -283,13 +305,15 @@ test("Login bei Sperre: ohne TOTP kein Code-Feld; Passwort oder Code falsch füh
   (d.getElementById("pw") as any).value = "vertippt 123";
   d.getElementById("pwForm")!.dispatchEvent(new w.Event("submit", { cancelable: true }));
   await tick(20);
-  expect((d.getElementById("codeForm") as any).hidden).toBe(false);
+  await eventually(() => expect((d.getElementById("codeForm") as any).hidden).toBe(false));
   (d.getElementById("code") as any).value = "123456";
   d.getElementById("codeForm")!.dispatchEvent(new w.Event("submit", { cancelable: true }));
   await tick(20);
-  expect((d.getElementById("pwForm") as any).hidden).toBe(false);
-  expect((d.getElementById("codeForm") as any).hidden).toBe(true);
-  expect(d.getElementById("err")!.textContent).toBe("Passwort oder Code stimmt nicht");
+  await eventually(() => {
+    expect((d.getElementById("pwForm") as any).hidden).toBe(false);
+    expect((d.getElementById("codeForm") as any).hidden).toBe(true);
+    expect(d.getElementById("err")!.textContent).toBe("Passwort oder Code stimmt nicht");
+  });
   await w.happyDOM.abort(); w.close();
 });
 

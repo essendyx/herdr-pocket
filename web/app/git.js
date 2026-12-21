@@ -2,7 +2,7 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, act, ago, API, byId, CHEV, diffBody, diffMode, esc, home, IOS_APP, PL, state, store, T, toast,
+  const { $, act, ago, API, byId, CHEV, diffBody, diffMode, esc, home, PL, state, store, T, toast,
     webUrl } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const closeSheet = (...a) => H.closeSheet(...a);
@@ -50,7 +50,7 @@
     if (!list.length) return "";
     return '<div class="rvbar"><div class="rvhint">' + esc(PL(list.length, "{n} Kommentar zu Zeilen", "{n} Kommentare zu Zeilen")) + '</div>' +
       (H.zmListHTML ? H.zmListHTML(a, list) : "") +
-      '<div class="btnrow"><button type="button" class="btn primary" data-rv-send>' + esc(T("Review senden ({n})", { n: list.length })) + '</button><button type="button" class="btn ghost" data-rv-clear>Alle verwerfen</button></div></div>';
+      '<div class="btnrow"><button type="button" class="btn primary" data-rv-send>' + esc(T("Review senden ({n})", { n: list.length })) + '</button><button type="button" class="btn ghost' + (H.armed === "rvclear:" + a.id ? " armed" : "") + '" data-armkey data-rv-clear>Alle verwerfen</button></div></div>';
   }
   // Nachricht an den Agent: je Kommentar Ort, die Diff-Zeile als Zitat und der Kommentar
   function reviewText(list) {
@@ -67,7 +67,7 @@
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Kommentar zur Zeile"><div class="grab"></div><h2>Kommentar zur Zeile</h2>' +
       '<div class="hint" data-noi18n><code>' + esc(where) + '</code></div>' +
       '<pre class="rvline" data-noi18n>' + esc((rvTarget.k === " " ? " " : rvTarget.k) + rvTarget.line) + '</pre>' +
-      '<div class="field"><label for="rvText">Kommentar</label><textarea id="rvText" rows="3" maxlength="4000" placeholder="Was soll der Agent hier ändern?"></textarea></div>' +
+      '<div class="field"><label for="rvText">Kommentar</label><textarea id="rvText" rows="3" maxlength="4000" placeholder="Was soll der Agent hier ändern?"></textarea>' + H.dictBtn("rvText") + '</div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-rv-save style="flex:1">Merken</button><button type="button" class="btn" data-close-btn>Abbrechen</button></div></div></div>';
     const ta = $("#rvText"); if (ta) try { ta.focus(); } catch (_) {}
   }
@@ -142,7 +142,7 @@
       (s.upstream ? (s.ahead ? '<span class="pill working">' + esc(T("{n} zum Pushen", { n: Number(s.ahead) })) + '</span>' : "") + (s.behind ? '<span class="pill blocked">' + esc(T("{n} hinterher", { n: Number(s.behind) })) + '</span>' : "") + (!s.ahead && !s.behind ? '<span class="pill done">aktuell</span>' : "")
         : '<span class="pill">ohne Upstream</span>') +
       '<button type="button" class="iconbtn greload" data-git-reload title="Neu laden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button></div>';
-    if (pr) h += (webUrl(pr.url) ? '<a class="prrow" href="' + (IOS_APP ? "x-safari-" : "") + esc(webUrl(pr.url)) + '" target="_blank" rel="noopener noreferrer">' : '<div class="prrow">') + '<span class="prn">#' + esc(pr.number) + '</span><span class="prt">' + esc(pr.title) + '</span>' +
+    if (pr) h += (webUrl(pr.url) ? '<a class="prrow" href="' + esc(webUrl(pr.url)) + '" target="_blank" rel="noopener noreferrer">' : '<div class="prrow">') + '<span class="prn">#' + esc(pr.number) + '</span><span class="prt">' + esc(pr.title) + '</span>' +
       '<span class="pill' + (pr.state === "OPEN" ? " working" : pr.state === "MERGED" ? " done" : "") + '">' + esc(T(PR_STATE[pr.state] || pr.state) + (pr.draft ? " · " + T("Entwurf") : "")) + '</span>' +
       (ck.length ? '<span class="checks" title="CI-Checks">' + (cnt("fail") ? '<span class="cf">✗ ' + cnt("fail") + '</span>' : "") + (cnt("run") ? '<span class="cr">● ' + cnt("run") + '</span>' : "") + (cnt("ok") ? '<span class="co">✓ ' + cnt("ok") + '</span>' : "") + '</span>' : "") + (webUrl(pr.url) ? '</a>' : '</div>');
     const btns = [];
@@ -154,7 +154,7 @@
     h += s.files.map(f => {
       const d = gdiff[a.id + "\0" + f.path];
       return '<div class="gfile' + (d ? " open" : "") + '"><button type="button" data-gfile="' + esc(f.path) + '"><span class="gk ' + (KIND_CLS[f.kind] || "") + '">' + esc(T(f.kind)) + '</span><code>' + esc(f.path) + '</code>' + (f.staged ? '<small>' + esc(T("vorgemerkt")) + '</small>' : "") + CHEV + '</button>' +
-        (d ? '<div class="diff gdiff">' + gdiffHTML(d, f.path) + '</div><div class="gdact"><button type="button" class="btn ghost danger" data-gdiscard="' + esc(f.path) + '">Verwerfen</button></div>' : "") + '</div>';
+        (d ? '<div class="diff gdiff">' + gdiffHTML(d, f.path) + '</div><div class="gdact"><button type="button" class="btn ghost danger' + (H.armed === "gdiscard:" + a.id + "\0" + f.path ? " armed" : "") + '" data-armkey data-gdiscard="' + esc(f.path) + '">Verwerfen</button></div>' : "") + '</div>';
     }).join("");
     if (g.commits.length) h += '<div class="gsec">Letzte Commits</div><div class="gcommits">' + g.commits.map(c => '<div class="gcommit"><code>' + esc(c.hash.slice(0, 7)) + '</code><span data-noi18n>' + esc(c.subject) + '</span><small>' + (c.pushed ? "" : '<b title="Noch nicht gepusht">↑ </b>') + esc(ago(c.at)) + '</small></div>').join("") + '</div>';
     return h + '</div>';
@@ -165,7 +165,7 @@
     const g = gits[id]; if (!g || !g.repo) return;
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter gcsheet" role="dialog" aria-label="Selbst committen"><div class="grab"></div><h2>Selbst committen</h2>' +
       '<div class="hint">Direkt im Repository, ohne den Agent. Hooks laufen wie bei einem normalen Commit.</div>' +
-      '<div class="field"><label for="gcMsg">Nachricht</label><textarea id="gcMsg" rows="3" maxlength="2000" placeholder="Was wurde geändert?"></textarea></div>' +
+      '<div class="field"><label for="gcMsg">Nachricht</label><textarea id="gcMsg" rows="3" maxlength="2000" placeholder="Was wurde geändert?"></textarea>' + H.dictBtn("gcMsg") + '</div>' +
       '<div class="field" role="group" aria-labelledby="gcFilesL"><label id="gcFilesL">Dateien</label><div class="gcfiles">' +
         g.status.files.map(f => '<label class="gcf"><input type="checkbox" data-gc-path="' + esc(f.path) + '" checked><span class="gk ' + (KIND_CLS[f.kind] || "") + '">' + esc(T(f.kind)) + '</span><code data-noi18n>' + esc(f.path) + '</code></label>').join("") +
       '</div></div>' +

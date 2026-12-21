@@ -1,10 +1,14 @@
-# Jeder Push auf main und docker und jeder Pull Request: Unit- und Oberflächentests, dann das Docker-Image samt Installation mit Docker Compose
-# (tests/e2e/docker-*.sh) auf Ubuntu 22.04, 24.04 und arm64, dazu bis zu seiner Ablösung der alte Installer
-# (install-legacy.sh, tests/e2e/install-e2e.sh). Nach grüner CI auf main baut image.yml das Image für GHCR.
+# Jeder Push auf main und docker und jeder Pull Request: Unit- und Oberflächentests (auf drei Jobs verteilt), Shell-Skripte,
+# und gleichzeitig dazu das Docker-Image samt Installation mit Docker Compose (tests/e2e/docker-*.sh) auf Ubuntu 22.04,
+# 24.04 und arm64, dazu bis zu seiner Ablösung der alte Installer (install-legacy.sh, tests/e2e/install-e2e.sh).
+# Nach grüner CI auf main baut image.yml das Image für GHCR.
 # Der Job "CI grün" fasst alles zusammen: nur ihn verlangt das Ruleset auf main, danach merged GitHub per Auto-Merge.
-# Nach dem Merge läuft die CI auf main noch einmal. Hat sie genau denselben Dateistand (Git-Tree) wie ein Pull Request
-# dieses Repos, dessen CI schon ganz grün war, übernimmt sie dieses Ergebnis statt alles neu zu testen ("Schon getestet?").
-# Hat sich main zwischen Test und Merge bewegt, ist der Tree ein anderer und alles läuft voll.
+# Nach dem Merge läuft die CI auf main noch einmal ("Schon getestet?"):
+# - Genau derselbe Dateistand (Git-Tree) wie ein ganz grüner Pull Request dieses Repos: Ergebnis übernehmen, nichts läuft.
+# - Sonst, wenn der Pull Request zu diesem Commit ganz grün war (main hat sich nur zwischen Test und Merge bewegt):
+#   nur die Unit-Tests und Skripte, um Zusammenstöße mit dem inzwischen gemergten Code zu finden. Docker, Pakete und
+#   Installation hat der Pull Request schon geprüft.
+# - Sonst (direkter Push, kein grüner PR): alles voll.
 name: CI
 
 on:
@@ -35,6 +39,7 @@ jobs:
     outputs:
       tree: ${{ steps.pruefen.outputs.tree }}
       getestet: ${{ steps.pruefen.outputs.getestet }}
+      voll: ${{ steps.pruefen.outputs.voll }}
     steps:
       - uses: actions/checkout@v5
       - name: Dateistand und frühere Ergebnisse
@@ -43,6 +48,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           EREIGNIS: ${{ github.event_name }}
+          SHA: ${{ github.sha }}
         run: |
           TREE=$(git rev-parse 'HEAD^{tree}')
           echo "tree=$TREE" >> "$GITHUB_OUTPUT"
@@ -55,9 +61,45 @@ jobs:
           fi
           echo "getestet=$GETESTET" >> "$GITHUB_OUTPUT"
           if [ "$GETESTET" = ja ]; then echo "::notice::Dieser Dateistand war schon im Pull Request ganz grün. Tests werden übersprungen."; fi
+          # Docker, Pakete und Installation nur, wenn der Stand nicht schon in seinem Pull Request ganz grün war
+          VOLL=ja
+          if [ "$EREIGNIS" = push ] && [ "$GETESTET" = nein ]; then
+            KOPF=$(gh api "repos/$REPO/commits/$SHA/pulls" --jq '[.[] | select(.merged_at != null and .head.repo.id == .base.repo.id)][0].head.sha // empty' || true)
+            if [ -n "$KOPF" ]; then
+              PRTREE=$(gh api "repos/$REPO/git/commits/$KOPF" --jq .tree.sha || true)
+              N=$(gh api "repos/$REPO/actions/artifacts?name=ci-gruen-$PRTREE&per_page=20" \
+                --jq '[.artifacts[] | select(.expired | not) | select(.workflow_run.repository_id != null and .workflow_run.head_repository_id == .workflow_run.repository_id)] | length' || echo 0)
+              [ -n "$PRTREE" ] && [ "${N:-0}" -gt 0 ] && VOLL=nein
+            fi
+          fi
+          echo "voll=$VOLL" >> "$GITHUB_OUTPUT"
+          if [ "$GETESTET" = nein ] && [ "$VOLL" = nein ]; then echo "::notice::Der Pull Request war ganz grün, main hat sich seitdem bewegt. Nur Unit-Tests und Skripte laufen."; fi
 
   test:
-    name: Tests
+    name: Tests ${{ matrix.shard }}/3
+    needs: vorab
+    if: needs.vorab.outputs.getestet != 'ja'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - name: Werkzeuge, die die App nutzt (Suche braucht ripgrep)
+        run: |
+          for i in 1 2 3 4; do sudo apt-get -qq update && break; [ "$i" = 4 ] && exit 1; echo "apt-get update fehlgeschlagen, neuer Versuch in 20 s"; sleep 20; done
+          sudo apt-get install -y -qq ripgrep >/dev/null
+      - run: bun install --frozen-lockfile
+      - name: bun test (Teil ${{ matrix.shard }} von 3)
+        run: bun test --shard=${{ matrix.shard }}/3
+
+  skripte:
+    name: Skripte
     needs: vorab
     if: needs.vorab.outputs.getestet != 'ja'
     runs-on: ubuntu-24.04
@@ -67,12 +109,10 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
-      - name: Werkzeuge, die die App nutzt (Suche braucht ripgrep)
+      - name: shellcheck
         run: |
           for i in 1 2 3 4; do sudo apt-get -qq update && break; [ "$i" = 4 ] && exit 1; echo "apt-get update fehlgeschlagen, neuer Versuch in 20 s"; sleep 20; done
-          sudo apt-get install -y -qq ripgrep shellcheck >/dev/null
-      - run: bun install --frozen-lockfile
-      - run: bun test
+          sudo apt-get install -y -qq shellcheck >/dev/null
       - name: Shell-Skripte prüfen
         run: |
           bash -n install.sh install-legacy.sh docker/*.sh tests/e2e/*.sh tests/ctl.test.sh tests/install.test.sh tests/pocket-setup.test.sh bin/usage-statusline.sh bin/pr-guard.sh bin/pr-guard-setup.sh tests/pr-guard.test.sh
@@ -88,7 +128,8 @@ jobs:
 
   docker:
     name: Docker ${{ matrix.os }}
-    needs: test
+    needs: vorab
+    if: needs.vorab.outputs.getestet != 'ja' && needs.vorab.outputs.voll == 'ja'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -111,7 +152,8 @@ jobs:
 
   pakete:
     name: Pakete auf ${{ matrix.image }}
-    needs: test
+    needs: vorab
+    if: needs.vorab.outputs.getestet != 'ja' && needs.vorab.outputs.voll == 'ja'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
@@ -133,7 +175,8 @@ jobs:
 
   install:
     name: Installation ${{ matrix.name }}
-    needs: test
+    needs: vorab
+    if: needs.vorab.outputs.getestet != 'ja' && needs.vorab.outputs.voll == 'ja'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
@@ -152,9 +195,19 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - name: apt-Listen aktualisieren (mit Wiederholung)
+      # apt-get update macht install-legacy.sh selbst; hier nur Wiederholungen bei Aussetzern des Spiegels und ohne
+      # die langsamen Nacharbeiten (needrestart, man-db), die auf einem Wegwerf-Runner nichts bringen
+      - name: apt vorbereiten (Wiederholungen, ohne needrestart und man-db)
         run: |
-          for i in 1 2 3 4; do sudo apt-get -qq update && break; [ "$i" = 4 ] && exit 1; echo "apt-get update fehlgeschlagen, neuer Versuch in 20 s"; sleep 20; done
+          printf 'Acquire::Retries "5";\n' | sudo tee /etc/apt/apt.conf.d/80-retries >/dev/null
+          sudo rm -f /var/lib/man-db/auto-update
+          sudo mkdir -p /etc/needrestart/conf.d && printf '$nrconf{restart} = "l";\n$nrconf{kernelhints} = 0;\n$nrconf{ucodehints} = 0;\n' | sudo tee /etc/needrestart/conf.d/90-ci.conf >/dev/null
+      # Chrome-Image im Hintergrund holen, während der Rest installiert wird (nur Läufe mit Browser, nicht auf arm64)
+      - name: Chrome-Image vorab laden
+        if: ${{ !contains(matrix.ohne, 'BROWSER') && matrix.os != 'ubuntu-24.04-arm' }}
+        run: |
+          IMG=$(sed -n 's/^BROWSER_IMAGE="\(.*\)"$/\1/p' install-legacy.sh)
+          [ -n "$IMG" ] && { nohup sudo docker pull -q "$IMG" >/tmp/chrome-pull.log 2>&1 & } || true
       - name: install-legacy.sh, prüfen, Update
         run: bash tests/e2e/install-e2e.sh
         env:
@@ -168,7 +221,7 @@ jobs:
   gruen:
     name: CI grün
     if: always()
-    needs: [vorab, test, docker, pakete, install]
+    needs: [vorab, test, skripte, docker, pakete, install]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -177,17 +230,23 @@ jobs:
           ERGEBNISSE: ${{ join(needs.*.result, ' ') }}
           VORAB: ${{ needs.vorab.result }}
           GETESTET: ${{ needs.vorab.outputs.getestet }}
+          VOLL: ${{ needs.vorab.outputs.voll }}
+          SCHNELL: ${{ needs.test.result }} ${{ needs.skripte.result }}
         run: |
           echo "Ergebnisse: $ERGEBNISSE"
           [ "$VORAB" = success ] || { echo "::error::Der Job \"Schon getestet?\" ist nicht grün ($VORAB)."; exit 1; }
           if [ "$GETESTET" = ja ]; then echo "Ergebnis aus dem Pull Request mit demselben Dateistand übernommen."; exit 0; fi
+          if [ "$VOLL" = nein ]; then
+            for r in $SCHNELL; do [ "$r" = success ] || { echo "::error::Unit-Tests oder Skripte nicht grün ($SCHNELL)."; exit 1; }; done
+            echo "Pull Request war ganz grün; nach dem Merge Unit-Tests und Skripte grün."; exit 0
+          fi
           for r in $ERGEBNISSE; do [ "$r" = success ] || { echo "::error::Nicht alle Jobs sind grün ($ERGEBNISSE)."; exit 1; }; done
       # Beleg für die CI auf main nach dem Merge: dieser Dateistand ist ganz grün getestet (nur nach vollem Lauf)
       - name: Beleg für diesen Dateistand
-        if: needs.vorab.outputs.getestet != 'ja'
+        if: needs.vorab.outputs.getestet != 'ja' && needs.vorab.outputs.voll == 'ja'
         run: echo "${{ needs.vorab.outputs.tree }}" > ci-gruen.txt
       - uses: actions/upload-artifact@v4
-        if: needs.vorab.outputs.getestet != 'ja'
+        if: needs.vorab.outputs.getestet != 'ja' && needs.vorab.outputs.voll == 'ja'
         with:
           name: ci-gruen-${{ needs.vorab.outputs.tree }}
           path: ci-gruen.txt

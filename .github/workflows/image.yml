@@ -34,14 +34,22 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - name: Anmelden bei GHCR
         run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      # Layer-Cache in GHCR (Tag buildcache-<arch>): Pakete, Node, Agents und bun install ändern sich selten und
+      # werden dann übernommen statt neu gebaut. Braucht den Builder docker-container (der Standard kann keinen Cache exportieren).
+      - name: Builder mit Cache-Export
+        run: docker buildx create --use --name pocket --driver docker-container >/dev/null
       - name: Bauen und hochladen
         run: |
-          SHA=$(git rev-parse HEAD); IMG=$(echo "$IMAGE" | tr 'A-Z' 'a-z')
-          docker build --build-arg HERDR_POCKET_COMMIT="$SHA" \
-            --label org.opencontainers.image.source="https://github.com/${{ github.repository }}" \
-            --label org.opencontainers.image.revision="$SHA" \
-            -f docker/Dockerfile -t "$IMG:sha-$SHA-${{ matrix.arch }}" .
-          docker push "$IMG:sha-$SHA-${{ matrix.arch }}"
+          SHA=$(git rev-parse HEAD); IMG=$(echo "$IMAGE" | tr 'A-Z' 'a-z'); CACHE="$IMG:buildcache-${{ matrix.arch }}"
+          # GHCR antwortet ab und zu mit "unknown blob": bis zu dreimal versuchen (dank Cache ohne neuen Bau)
+          for i in 1 2 3; do
+            docker buildx build --push --provenance=false --build-arg HERDR_POCKET_COMMIT="$SHA" \
+              --label org.opencontainers.image.source="https://github.com/${{ github.repository }}" \
+              --label org.opencontainers.image.revision="$SHA" \
+              --cache-from "type=registry,ref=$CACHE" --cache-to "type=registry,ref=$CACHE,mode=max" \
+              -f docker/Dockerfile -t "$IMG:sha-$SHA-${{ matrix.arch }}" . && exit 0
+            echo "Bauen oder Hochladen fehlgeschlagen ($i/3)"; sleep 20
+          done; exit 1
 
   manifest:
     name: sha

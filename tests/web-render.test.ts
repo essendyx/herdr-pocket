@@ -1,6 +1,6 @@
 // Web-Oberfläche: sparsames Neuzeichnen (Liste und Chat). Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, fake, FakeWS, STATE, tick, useWebServer } from "./helpers/web.ts";
+import { eventually, boot, fake, FakeWS, STATE, tick, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -109,7 +109,7 @@ test("Liste: unveränderte Karten bleiben dieselben Elemente, nur die geänderte
     const p1 = card("w1:p1");
     FakeWS.last!.push({ type: "state", data: BIG });
     await tick(20);
-    expect(card("w1:p1") === p1).toBe(true);
+    await eventually(() => expect(card("w1:p1") === p1).toBe(true));
     expect(d.querySelector('#listBody [data-k="l-blocked"]')).toBeNull();
     c.stop();
     await w.happyDOM.abort(); w.close();

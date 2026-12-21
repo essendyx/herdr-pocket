@@ -4,7 +4,7 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { API, ago, byId, esc, IOS_APP, mdText, PL, state, T, webUrl } = H;
+  const { API, ago, byId, esc, mdText, PL, state, T, webUrl } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const act = (...a) => H.act(...a);
   const loadFeed = (...a) => H.loadFeed(...a);
@@ -48,7 +48,7 @@
     const s = st[a.id], d = s && s.home === (a.home || a.cwd || "") && s.data;
     if (!d || !d.pr || (!d.comments.length && !d.bots)) return "";
     const n = d.comments.length, sel = d.comments.filter(c => s.sel.has(c.id)).length;
-    const link = webUrl(d.pr.url) ? '<a class="prclink" href="' + (IOS_APP ? "x-safari-" : "") + esc(d.pr.url) + '" target="_blank" rel="noopener noreferrer">' + esc(T("Auf GitHub")) + '</a>' : "";
+    const link = webUrl(d.pr.url) ? '<a class="prclink" href="' + esc(d.pr.url) + '" target="_blank" rel="noopener noreferrer">' + esc(T("Auf GitHub")) + '</a>' : "";
     let h = '<div class="prccard"><div class="prchead"><span class="prn" data-noi18n>#' + Number(d.pr.number) + '</span><b>' +
       esc(n ? PL(n, "{n} neuer Kommentar zum PR", "{n} neue Kommentare zum PR") : T("Keine neuen Kommentare zum PR")) + '</b>' + link + '</div>';
     h += d.comments.map(c => '<div class="prc"><label class="prcsel"><input type="checkbox" data-prc-sel="' + esc(c.id) + '"' + (s.sel.has(c.id) ? " checked" : "") + ' aria-label="' + esc(T("Auswählen")) + '"></label>' +

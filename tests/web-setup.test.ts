@@ -1,6 +1,6 @@
 // Web-Oberfläche: Einrichtungsassistent. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, fake, keyDown, setupReset, tick, useWebServer } from "./helpers/web.ts";
+import { eventually, boot, calls, fake, keyDown, setupReset, tick, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -19,14 +19,14 @@ test("Einrichtungsassistent beim ersten Besuch: Claude mit Code, Codex mit Einma
     expect(wiz().textContent).toContain("alexdev");
     (wiz().querySelector("[data-setup-next]") as any).click();
     await tick();
-    expect(wiz().querySelector("h2")!.textContent).toContain("Claude");
+    await eventually(() => expect(wiz().querySelector("h2")!.textContent).toContain("Claude"));
 
     // Claude: Anmeldung starten, Seite öffnen, Code einfügen
     calls.length = 0;
     fake.SETUP.next.claude = { state: "waiting", url: "https://claude.ai/oauth/authorize?x=1" };
     (wiz().querySelector("[data-login-start]") as any).click();
     await tick(120);
-    expect(calls.some(c => c.m === "POST" && c.p === "/api/setup/login/claude")).toBe(true);
+    await eventually(() => expect(calls.some(c => c.m === "POST" && c.p === "/api/setup/login/claude")).toBe(true));
     const open = wiz().querySelector("a[data-login-open]") as any;
     expect(open.getAttribute("href")).toBe("https://claude.ai/oauth/authorize?x=1");
     expect(open.getAttribute("target")).toBe("_blank");
@@ -35,13 +35,17 @@ test("Einrichtungsassistent beim ersten Besuch: Claude mit Code, Codex mit Einma
     inp.value = "abc#def";
     (wiz().querySelector("[data-login-submit]") as any).click();
     await tick();
-    expect(calls.find(c => c.p === "/api/setup/login/claude/code")!.body).toEqual({ code: "abc#def" });
-    expect(wiz().textContent).toContain("Code wird geprüft");
+    await eventually(() => {
+      expect(calls.find(c => c.p === "/api/setup/login/claude/code")!.body).toEqual({ code: "abc#def" });
+      expect(wiz().textContent).toContain("Code wird geprüft");
+    });
     fake.SETUP.next.claude = { state: "done", account: "alex@example.com" };
     fake.SETUP.accounts[0] = { provider: "claude", installed: true, loggedIn: true, account: "alex@example.com" };
     await tick(120);
-    expect(wiz().textContent).toContain("Angemeldet als");
-    expect(wiz().textContent).toContain("alex@example.com");
+    await eventually(() => {
+      expect(wiz().textContent).toContain("Angemeldet als");
+      expect(wiz().textContent).toContain("alex@example.com");
+    });
     (wiz().querySelector("[data-setup-next]") as any).click();
     await tick();
 
@@ -50,9 +54,11 @@ test("Einrichtungsassistent beim ersten Besuch: Claude mit Code, Codex mit Einma
     fake.SETUP.next.codex = { state: "waiting", url: "https://auth.openai.com/codex/device", code: "HPIL-UOYJZ" };
     (wiz().querySelector("[data-login-start]") as any).click();
     await tick(120);
-    expect(wiz().querySelector("[data-login-codebox]")!.textContent).toContain("HPIL-UOYJZ");
-    expect(wiz().querySelector("a[data-login-open]")!.getAttribute("href")).toBe("https://auth.openai.com/codex/device");
-    expect(wiz().textContent).toContain("Warte auf deine Bestätigung");
+    await eventually(() => {
+      expect(wiz().querySelector("[data-login-codebox]")!.textContent).toContain("HPIL-UOYJZ");
+      expect(wiz().querySelector("a[data-login-open]")!.getAttribute("href")).toBe("https://auth.openai.com/codex/device");
+      expect(wiz().textContent).toContain("Warte auf deine Bestätigung");
+    });
     calls.length = 0;
     (wiz().querySelector("[data-setup-skip]") as any).click();
     await tick();
@@ -72,8 +78,10 @@ test("Einrichtungsassistent beim ersten Besuch: Claude mit Code, Codex mit Einma
     calls.length = 0;
     (wiz().querySelector("[data-setup-finish]") as any).click();
     await tick();
-    expect(calls.some(c => c.m === "POST" && c.p === "/api/setup/done")).toBe(true);
-    expect(wiz()).toBeNull();
+    await eventually(() => {
+      expect(calls.some(c => c.m === "POST" && c.p === "/api/setup/done")).toBe(true);
+      expect(wiz()).toBeNull();
+    });
     await w.happyDOM.abort(); w.close();
   } finally { fake.SETUP = null; }
 });
@@ -94,13 +102,15 @@ test("Einrichtungsassistent: Fehler mit Meldung und neuem Versuch; Später schli
     calls.length = 0;
     (wiz().querySelector("[data-login-start]") as any).click();
     await tick();
-    expect(calls.some(c => c.m === "POST" && c.p === "/api/setup/login/claude")).toBe(true);
+    await eventually(() => expect(calls.some(c => c.m === "POST" && c.p === "/api/setup/login/claude")).toBe(true));
     calls.length = 0;
     (wiz().querySelector("[data-setup-later]") as any).click();
     await tick();
-    expect(calls.some(c => c.p === "/api/setup/done")).toBe(true);
-    expect(calls.some(c => c.m === "DELETE" && c.p === "/api/setup/login/claude")).toBe(true);
-    expect(wiz()).toBeNull();
+    await eventually(() => {
+      expect(calls.some(c => c.p === "/api/setup/done")).toBe(true);
+      expect(calls.some(c => c.m === "DELETE" && c.p === "/api/setup/login/claude")).toBe(true);
+      expect(wiz()).toBeNull();
+    });
     await w.happyDOM.abort(); w.close();
   } finally { fake.SETUP = null; }
 });
@@ -111,14 +121,14 @@ test("Einrichtungsassistent erscheint nicht, wenn alles eingerichtet ist; in den
     const w = await boot();
     const d = w.document;
     await tick(100);
-    expect(d.querySelector(".setupwiz")).toBeNull();
+    await eventually(() => expect(d.querySelector(".setupwiz")).toBeNull());
     (d.querySelector('[data-tab="settings"]') as any).click();
     await tick(200);
     const btn = d.querySelector("[data-setup-open]") as any;
     expect(btn).not.toBeNull();
     btn.click();
     await tick(100);
-    expect(d.querySelector(".setupwiz")).not.toBeNull();
+    await eventually(() => expect(d.querySelector(".setupwiz")).not.toBeNull());
     await w.happyDOM.abort(); w.close();
   } finally { fake.SETUP = null; }
 });
@@ -143,8 +153,10 @@ test("Einrichtungsassistent: Browser für die Agents einrichten, Fortschritt, da
     calls.length = 0;
     (wiz().querySelector("[data-browser-on]") as any).click();
     await tick();
-    expect(calls.find(c => c.m === "POST" && c.p === "/api/browser/power")!.body).toEqual({ on: true });
-    expect(wiz().textContent).toContain("Chrome wird heruntergeladen");
+    await eventually(() => {
+      expect(calls.find(c => c.m === "POST" && c.p === "/api/browser/power")!.body).toEqual({ on: true });
+      expect(wiz().textContent).toContain("Chrome wird heruntergeladen");
+    });
     // Während des Downloads darf man weitergehen
     expect(wiz().querySelector("[data-setup-next]")).not.toBeNull();
     fake.SETUP.next.browser = { job: { on: true, phase: "pull", percent: 42, error: null } };
@@ -152,15 +164,19 @@ test("Einrichtungsassistent: Browser für die Agents einrichten, Fortschritt, da
     expect(wiz().querySelector('[role="progressbar"]')!.getAttribute("aria-valuenow")).toBe("42");
     fake.SETUP.next.browser = { on: true, running: true, job: { on: true, phase: "done", percent: null, error: null } };
     await tick(120);
-    expect(wiz().textContent).toContain("Der Browser läuft");
-    expect(wiz().querySelector("[data-setup-browser]")).not.toBeNull();
+    await eventually(() => {
+      expect(wiz().textContent).toContain("Der Browser läuft");
+      expect(wiz().querySelector("[data-setup-browser]")).not.toBeNull();
+    });
     (wiz().querySelector("[data-setup-next]") as any).click(); await tick();
     expect(wiz().textContent).toContain("Eingeschaltet");
     calls.length = 0;
     (wiz().querySelector(".sw-tile[data-setup-browser]") as any).click();
     await tick();
-    expect(calls.some(c => c.m === "POST" && c.p === "/api/setup/done")).toBe(true);
-    expect(wiz()).toBeNull();
+    await eventually(() => {
+      expect(calls.some(c => c.m === "POST" && c.p === "/api/setup/done")).toBe(true);
+      expect(wiz()).toBeNull();
+    });
     await w.happyDOM.abort(); w.close();
   } finally { fake.SETUP = null; }
 });
@@ -218,15 +234,19 @@ test("Einrichtungsassistent: App dahinter inert, Escape heißt später, Fokus bl
     const live = wiz().querySelector(".sw-stage");
     fake.SETUP.next.codex = { state: "waiting", url: "https://auth.openai.com/codex/device", code: "ABCD-EFGH" };
     await tick(120);
-    expect(wiz().querySelector("[data-login-codebox]")!.textContent).toContain("ABCD-EFGH");
-    expect((d.activeElement as any).hasAttribute("data-login-copy")).toBe(true);
-    expect(wiz().querySelector(".sw-stage")).toBe(live);
+    await eventually(() => {
+      expect(wiz().querySelector("[data-login-codebox]")!.textContent).toContain("ABCD-EFGH");
+      expect((d.activeElement as any).hasAttribute("data-login-copy")).toBe(true);
+      expect(wiz().querySelector(".sw-stage")).toBe(live);
+    });
     calls.length = 0;
     keyDown(w, d.activeElement, "Escape");
     await tick(30);
-    expect(wiz()).toBeNull();
-    expect(calls.some(c => c.p === "/api/setup/done")).toBe(true);
-    expect(d.querySelector(".panes")!.hasAttribute("inert")).toBe(false);
+    await eventually(() => {
+      expect(wiz()).toBeNull();
+      expect(calls.some(c => c.p === "/api/setup/done")).toBe(true);
+      expect(d.querySelector(".panes")!.hasAttribute("inert")).toBe(false);
+    });
     await w.happyDOM.abort(); w.close();
   } finally { fake.SETUP = null; }
 });
@@ -243,8 +263,10 @@ test("Einrichtungsassistent: Antigravity mit Google-Konto, Seite öffnen, Code e
     const wiz = () => d.querySelector(".setupwiz") as any;
     (wiz().querySelector("[data-setup-next]") as any).click();
     await tick();
-    expect(wiz().querySelector("h2")!.textContent).toBe("Antigravity anmelden");
-    expect(wiz().textContent).toContain("Google");
+    await eventually(() => {
+      expect(wiz().querySelector("h2")!.textContent).toBe("Antigravity anmelden");
+      expect(wiz().textContent).toContain("Google");
+    });
     fake.SETUP.next.agy = { state: "waiting", url: "https://accounts.google.com/o/oauth2/v2/auth?x=1" };
     (wiz().querySelector("[data-login-start]") as any).click();
     await tick(120);
@@ -254,10 +276,10 @@ test("Einrichtungsassistent: Antigravity mit Google-Konto, Seite öffnen, Code e
     calls.length = 0;
     (wiz().querySelector("[data-login-submit]") as any).click();
     await tick();
-    expect(calls.find(c => c.p === "/api/setup/login/agy/code")!.body).toEqual({ code: "4/0Abc" });
+    await eventually(() => expect(calls.find(c => c.p === "/api/setup/login/agy/code")!.body).toEqual({ code: "4/0Abc" }));
     fake.SETUP.next.agy = { state: "done", account: "alex@example.com" };
     await tick(120);
-    expect(wiz().textContent).toContain("alex@example.com");
+    await eventually(() => expect(wiz().textContent).toContain("alex@example.com"));
     await w.happyDOM.abort(); w.close();
   } finally { fake.SETUP = null; }
 });
@@ -284,8 +306,10 @@ test("Einstellungen, Konten: Claude wechseln mit Code, Codex mit Einmalcode, Git
     fake.SETUP.next.claude = { state: "waiting", url: "https://claude.ai/oauth/authorize?x=1" };
     (g().querySelector('[data-acct-login="claude"]') as any).click();
     await tick(120);
-    expect(calls.some(c => c.m === "POST" && c.p === "/api/setup/login/claude")).toBe(true);
-    expect(calls.some(c => c.p === "/api/settings/accounts/claude/logout")).toBe(false);
+    await eventually(() => {
+      expect(calls.some(c => c.m === "POST" && c.p === "/api/setup/login/claude")).toBe(true);
+      expect(calls.some(c => c.p === "/api/settings/accounts/claude/logout")).toBe(false);
+    });
     const open = g().querySelector('[data-acct-flow="claude"] a') as any;
     expect(open.getAttribute("href")).toBe("https://claude.ai/oauth/authorize?x=1");
     expect(open.getAttribute("target")).toBe("_blank");
@@ -297,8 +321,10 @@ test("Einstellungen, Konten: Claude wechseln mit Code, Codex mit Einmalcode, Git
     inp.value = "bob#code";
     inp.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await tick();
-    expect(calls.find(c => c.p === "/api/setup/login/claude/code")!.body).toEqual({ code: "bob#code" });
-    expect(g().textContent).toContain("Code wird geprüft");
+    await eventually(() => {
+      expect(calls.find(c => c.p === "/api/setup/login/claude/code")!.body).toEqual({ code: "bob#code" });
+      expect(g().textContent).toContain("Code wird geprüft");
+    });
     fake.SETUP.next.claude = { state: "done", account: "bob@example.com" };
     fake.SETUP.accounts[0] = { provider: "claude", installed: true, loggedIn: true, account: "bob@example.com" };
     await tick(150);
@@ -310,14 +336,16 @@ test("Einstellungen, Konten: Claude wechseln mit Code, Codex mit Einmalcode, Git
     fake.SETUP.next.gh = { state: "waiting", url: "https://github.com/login/device", code: "A60B-F1F6" };
     (g().querySelector('[data-acct-login="gh"]') as any).click();
     await tick(120);
-    expect(g().querySelector(".acctcode")!.textContent).toBe("A60B-F1F6");
-    expect(g().textContent).toContain("Warte auf deine Bestätigung");
+    await eventually(() => {
+      expect(g().querySelector(".acctcode")!.textContent).toBe("A60B-F1F6");
+      expect(g().textContent).toContain("Warte auf deine Bestätigung");
+    });
     // Vorher ersichtlich: das bisherige Konto wird nur hier entfernt, sein Schlüssel bleibt gültig
     expect(g().querySelector("[data-acct-ghnote]")!.textContent).toContain("wird alexdev danach nur von diesem Server entfernt");
     calls.length = 0;
     (g().querySelector('[data-acct-cancel="gh"]') as any).click();
     await tick(80);
-    expect(calls.some(c => c.m === "DELETE" && c.p === "/api/setup/login/gh")).toBe(true);
+    await eventually(() => expect(calls.some(c => c.m === "DELETE" && c.p === "/api/setup/login/gh")).toBe(true));
     expect(g().querySelector('[data-acct-logout="gh"]')).not.toBeNull();
 
     // GitHub abmelden fragt nach, mit zwei Wegen: nur hier oder Schlüssel auch bei GitHub ungültig machen
@@ -339,10 +367,36 @@ test("Einstellungen, Konten: Claude wechseln mit Code, Codex mit Einmalcode, Git
     await tick();
     btn("Abmelden und Schlüssel ungültig machen").click();
     await tick(120);
-    expect(calls.filter(c => c.m === "POST" && c.p === "/api/settings/accounts/gh/logout").map(c => c.body)).toEqual([{ revoke: false }, { revoke: true }]);
+    await eventually(() => expect(calls.filter(c => c.m === "POST" && c.p === "/api/settings/accounts/gh/logout").map(c => c.body)).toEqual([{ revoke: false }, { revoke: true }]));
     expect(g().querySelector('[data-acct="gh"]')!.textContent).toContain("Nicht angemeldet");
     expect(g().querySelector('[data-acct-login="gh"]')!.textContent).toBe("Anmelden");
     expect(d.querySelector(".setupwiz")).toBeNull();
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.SETUP = null; }
+});
+
+test("Einstellungen, Konten: Antigravity erscheint mit Google-Konto und lässt sich abmelden", async () => {
+  setupReset(false);
+  fake.SETUP.accounts.push({ provider: "agy", installed: true, loggedIn: true, account: "alex@gmail.com" });
+  try {
+    const w = await boot();
+    const d = w.document;
+    await tick(100);
+    (d.querySelector('[data-tab="settings"]') as any).click();
+    await tick(200);
+    const g = () => d.getElementById("acctGroup")!;
+    const row = await until(() => g().querySelector('[data-acct="agy"]'));
+    expect(row.textContent).toContain("Antigravity");
+    expect(row.textContent).toContain("alex@gmail.com");
+    // kein Wechseln: agy zeigt bei bestehender Anmeldung keine Anmeldeseite
+    expect(g().querySelector('[data-acct-login="agy"]')).toBeNull();
+    (g().querySelector('[data-acct-logout="agy"]') as any).click();
+    await tick();
+    expect(d.getElementById("sheetHost")!.textContent).toContain("Von Antigravity abmelden?");
+    const btn = [...d.querySelectorAll("#sheetHost [data-act]")].find((b: any) => b.textContent === "Abmelden") as any;
+    btn.click();
+    await until(() => g().querySelector('[data-acct="agy"]')?.textContent?.includes("Nicht angemeldet"));
+    expect(g().querySelector('[data-acct-login="agy"]')!.textContent).toBe("Anmelden");
     await w.happyDOM.abort(); w.close();
   } finally { fake.SETUP = null; }
 });

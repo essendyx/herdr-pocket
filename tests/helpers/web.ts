@@ -85,11 +85,21 @@ function startServer() {
       if (u.pathname === "/api/projects/close") return J({ closed: 2 });
       if (u.pathname === "/api/projects/mute") { const st = STATE as any; st.mutedProjects = (st.mutedProjects || []).filter((x: string) => x !== body.project).concat(body.muted ? [body.project] : []); return J({ project: body.project, muted: !!body.muted, mutedProjects: st.mutedProjects }); }
       if (u.pathname === "/api/projects/favorite") { const n = "/home/alex/src/" + body.project, st = STATE as any; st.favorites = (st.favorites || []).filter((d: string) => d !== n).concat(body.on ? [n] : []); return J({ ok: true }); }
+      if (u.pathname === "/api/settings/every-prompt") {
+        fake.EVERY ||= { text: "", on: true, agents: { claude: false }, errors: [], max: 8000 };
+        if (req.method === "PUT") {
+          if ("text" in body) fake.EVERY.text = String(body.text).trim();
+          if (typeof body.on === "boolean") fake.EVERY.on = body.on;
+          fake.EVERY.agents = { claude: !!fake.EVERY.text && fake.EVERY.on };
+        }
+        return J(fake.EVERY);
+      }
       if (u.pathname === "/api/settings/optimize-prompts") {
         const D = { agent: "Standard Agent", job: "Standard Auftrag" };
         fake.OPT ||= { ...D };
         if (req.method === "PUT") for (const k of ["agent", "job"]) if (k in body) fake.OPT[k] = body[k] || D[k as "agent"];
-        return J({ prompts: fake.OPT, standard: D, isDefault: { agent: fake.OPT.agent === D.agent, job: fake.OPT.job === D.job } });
+        const vars = { agent: [{ name: "nachricht", desc: "Deine Nachricht" }, { name: "verlauf", desc: "Chatverlauf" }], job: [{ name: "aufgabe", desc: "Die Aufgabe" }] };
+        return J({ prompts: fake.OPT, standard: D, vars, isDefault: { agent: fake.OPT.agent === D.agent, job: fake.OPT.job === D.job } });
       }
       if (u.pathname === "/api/agents" && req.method === "POST") return body && body.worktree === "dup" ? Response.json({ error: "Den Ordner idlegame-dup gibt es schon" }, { status: 409 }) : J({ pane: "w1:p9", ...(body && body.worktree ? { worktree: "idlegame-" + body.worktree.replace(/\//g, "-") } : {}) });
       if (u.pathname === "/api/preview/ticket") return J({ url: "http://localhost:" + srv.port + "/__herdr/auth?t=tk&to=%2Fpreview%2F" + body.port + "%2F" });
@@ -205,6 +215,8 @@ function startServer() {
       if (u.pathname.endsWith("/prompt") && fake.blockSend) { calls.push({ m: req.method, p: decodeURIComponent(u.pathname), body: await req.json().catch(() => null) }); return new Response(JSON.stringify({ error: "Im Terminal ist ein Menü offen. Erst bedienen oder mit Esc schließen, dann senden." }), { status: 409, headers: { "content-type": "application/json" } }); }
       if (u.pathname.endsWith("/commands") && fake.manyCmds) return J({ commands: Array.from({ length: 20 }, (_, i) => ({ name: "cmd" + i, desc: "" })) });
       if (u.pathname.endsWith("/commands")) return J({ commands: [{ name: "clear", desc: "Leeren" }, { name: "compact", desc: "Zusammenfassen" }, { name: "commit-commands:commit", desc: "Commit" }, { name: "mcp", desc: "MCP" }] });
+      // Langer Verlauf: wie der Server nur die letzten n Einträge (?n=, Vorgabe 300), more sagt, ob es ältere gibt
+      if (u.pathname.endsWith("/feed") && fake.longFeed) { const n = Number(u.searchParams.get("n")) || 300; fake.feedNs.push(n); return J({ feed: fake.longFeed.slice(-n), more: fake.longFeed.length > n, screen: null, dialog: null }); }
       if (u.pathname.endsWith("/feed") && fake.quickFeed) return J({ feed: fake.quickFeed, screen: null, dialog: null, tip: fake.quickTip, ...fake.quickFeedExtra });
       if (u.pathname.endsWith("/feed") && fake.withBash) return J({ feed: [{ t: "text", v: "Bitte so:\n```\n! ping -c 1 gw\n```" }, { t: "bash", cmd: "ping -c 1 gw", at: Date.parse("2026-12-02T22:47:17Z"), out: "PING gw\n1 received", err: "warn <x>" }, { t: "bash", cmd: "sleep 9", at: Date.parse("2026-12-02T22:50:00Z") }, { t: "text", v: "Ok" }], screen: null, dialog: null });
       if (u.pathname.endsWith("/feed") && fake.withHist) return J({ feed: [{ t: "user", v: "erste" }, { t: "text", v: "Antwort" }, { t: "user", v: "zweite\nmit Zeile" }, { t: "user", v: "dritte" }], screen: null, dialog: null, tip: null, auth: null, panel: null });
@@ -308,6 +320,8 @@ fake.withSpinner = false;
 fake.withHist = false;
 fake.withBash = false;
 fake.quickFeed = null;
+fake.longFeed = null;
+fake.feedNs = [] as number[];
 fake.quickFeedExtra = {};
 fake.quickTip = null;
 fake.manyCmds = false;
@@ -348,8 +362,8 @@ export function setupApi(m: string, p: string, body: any) {
 // SETUP.logoutFail = Meldung, mit der das nächste Abmelden scheitert
 export function accountsApi(m: string, p: string) {
   const S = fake.SETUP;
-  const list = S ? S.accounts.filter((a: any) => a.provider !== "agy") : [];
-  if (m === "GET" && p === "/api/settings/accounts") return Response.json({ accounts: list, logins: S ? { claude: S.logins.claude, codex: S.logins.codex, gh: S.logins.gh } : {} });
+  const list = S ? S.accounts : [];
+  if (m === "GET" && p === "/api/settings/accounts") return Response.json({ accounts: list, logins: S ? { claude: S.logins.claude, codex: S.logins.codex, agy: S.logins.agy || null, gh: S.logins.gh } : {} });
   const mm = p.match(/^\/api\/settings\/accounts\/(\w+)\/logout$/);
   if (!mm || m !== "POST" || !S) return null;
   if (S.logoutFail) { const error = S.logoutFail; S.logoutFail = null; return Response.json({ error }, { status: 502 }); }
@@ -372,6 +386,14 @@ export async function until<T>(fn: () => T, ms = 3000): Promise<NonNullable<T>> 
     const v = fn();
     if (v) return v as NonNullable<T>;
     if (Date.now() > end) throw new Error("until: Bedingung nach " + ms + " ms nicht erfüllt");
+    await tick(10);
+  }
+}
+// Prüfungen wiederholen, bis sie gelten (unter Last kommt ein Render oder eine Anfrage später als nach der festen Wartezeit)
+export async function eventually(fn: () => void, ms = 3000): Promise<void> {
+  const end = Date.now() + ms;
+  for (;;) {
+    try { fn(); return; } catch (e) { if (Date.now() > end) throw e; }
     await tick(10);
   }
 }

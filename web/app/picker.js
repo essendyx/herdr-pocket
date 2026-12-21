@@ -93,9 +93,16 @@
     paintBtn(); paintFoot();
     return st;
   }
+  // Handy: Finger statt Maus. Dort öffnet ein Fokus im Suchfeld die Tastatur, und iOS schiebt dafür das ganze Bild weg
+  const touchOnly = () => { try { return !!(window.matchMedia && window.matchMedia("(hover: none) and (pointer: coarse)").matches); } catch (_) { return false; } };
+  // Sichtbarer Bereich: mit offener Tastatur kleiner als das Fenster (visualViewport), sonst das ganze Fenster
+  function visible() {
+    const vv = window.visualViewport, ih = window.innerHeight || document.documentElement.clientHeight;
+    return vv && vv.height ? { top: vv.offsetTop || 0, bottom: (vv.offsetTop || 0) + vv.height, vh: ih } : { top: 0, bottom: ih, vh: ih };
+  }
   function place(st) {
-    const r = st.btn.getBoundingClientRect(), vh = window.innerHeight || document.documentElement.clientHeight;
-    const below = vh - r.bottom - 12, above = r.top - 12, up = below < 260 && above > below;
+    const r = st.btn.getBoundingClientRect(), { top, bottom, vh } = visible();
+    const below = bottom - r.bottom - 12, above = r.top - top - 12, up = below < 260 && above > below;
     const pop = st.pop;
     pop.style.left = Math.round(r.left) + "px";
     pop.style.width = Math.round(r.width) + "px";
@@ -114,8 +121,9 @@
     st.btn.setAttribute("aria-expanded", "true");
     st.box.classList.add("open");
     st.paintList(); place(st);
-    // Suchfeld gleich bereit; ohne Suchfeld bleibt der Fokus auf der Liste (Pfeiltasten über den Knopf)
-    if (many) { try { st.q.focus({ preventScroll: true }); } catch (_) {} }
+    // Suchfeld gleich bereit; ohne Suchfeld bleibt der Fokus auf der Liste (Pfeiltasten über den Knopf).
+    // Am Handy nicht: die Tastatur würde die Liste verdecken und das Bild verschieben, Suchen per Tippen ins Feld
+    if (many && !touchOnly()) { try { st.q.focus({ preventScroll: true }); } catch (_) {} }
     const a = st.list.querySelector(".pk-opt.on"); if (a) a.scrollIntoView({ block: "nearest" });
   }
   function closePk(st, refocus) {
@@ -168,5 +176,19 @@
   // Liste offen und das Fenster scrollt oder ändert die Größe: mitwandern (Blätter scrollen in sich)
   document.addEventListener("scroll", e => { if (open && !(e.target && e.target.closest && e.target.closest(".pk-pop"))) { if (!open.box.isConnected) { open = null; return; } place(open); } }, true);
   window.addEventListener("resize", () => { if (open && open.box.isConnected) place(open); });
+  // Tastatur geht auf oder zu (iOS ändert dabei nur den sichtbaren Bereich): Liste neu einpassen
+  if (window.visualViewport) for (const ev of ["resize", "scroll"]) window.visualViewport.addEventListener(ev, () => { if (open && open.box.isConnected) place(open); });
+  // Wischen in der offenen Liste darf nie das Bild dahinter bewegen: am Rand der Liste und außerhalb davon (Suchfeld,
+  // Fuß) schluckt die Liste die Geste, sonst reicht iOS sie an die Seite weiter und schiebt alles weg
+  let ty = 0;
+  document.addEventListener("touchstart", e => { if (e.touches.length === 1) ty = e.touches[0].clientY; }, { passive: true, capture: true });
+  document.addEventListener("touchmove", e => {
+    const pop = open && !open.pop.hidden && e.target && e.target.closest && e.target.closest(".pk-pop");
+    if (!pop || e.touches.length !== 1) return;
+    const y = e.touches[0].clientY, dy = y - ty; ty = y;
+    const l = e.target.closest(".pk-list");
+    const stuck = !l || l.scrollHeight <= l.clientHeight || (dy > 0 && l.scrollTop <= 0) || (dy < 0 && l.scrollTop + l.clientHeight >= l.scrollHeight - 1);
+    if (stuck && e.cancelable) e.preventDefault();
+  }, { passive: false, capture: true });
   H.share({ matchQ, picker, pickerClose: () => { if (open) closePk(open); } });
 })();

@@ -47,7 +47,7 @@
     if (!feeds[a.id]) await loadFeed(a.id);
     const F = feeds[a.id] || {}, feed = F.feed || [];
     // Der Server schickt nur das Ende des Verlaufs: ausdrücklich (truncated) oder erkennbar an voller Länge bzw. einem Anfang ohne deine Nachricht
-    const cut = typeof F.truncated === "boolean" ? F.truncated : feed.length >= 300 || (feed.length > 0 && feed[0].t !== "user" && feed[0].t !== "bash");
+    const cut = typeof F.truncated === "boolean" ? F.truncated : typeof F.more === "boolean" ? F.more : feed.length >= 300 || (feed.length > 0 && feed[0].t !== "user" && feed[0].t !== "bash");
     const code = v => { let s = String(v || "").replace(/\s+/g, " ").trim(); if (s.length > 200) s = s.slice(0, 199) + "…"; return s.includes("`") ? "`` " + s + " ``" : "`" + s + "`"; };
     const who = kindName(a), model = a.model ? (isClaude(a) ? modelName(a.model) : engModelName(a.kind, a.model)) : "";
     const out = ["# " + chatTitle(a), "", "- " + T("Agent") + ": " + who + (model ? " (" + model + ")" : ""), "- " + T("Ordner") + ": " + home(paneHome(a)), "- " + T("Datum") + ": " + I18N.dt(new Date())];

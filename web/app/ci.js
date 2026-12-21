@@ -5,7 +5,7 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, API, byId, CHEV, esc, IOS_APP, kindName, state, store, T, webUrl } = H;
+  const { $, API, byId, CHEV, esc, kindName, state, store, T, webUrl } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const ago = (...a) => H.ago(...a);
   const closeSheet = (...a) => H.closeSheet(...a);
@@ -19,7 +19,7 @@
   const ICON = { ok: '<span class="cic ok" aria-label="Erfolgreich">✓</span>', fail: '<span class="cic bad" aria-label="Fehlgeschlagen">✕</span>', run: '<span class="cic run" aria-label="Läuft"></span>', skip: '<span class="cic skip" aria-label="Übersprungen">−</span>' };
   const EVENT = { push: "Push", pull_request: "Pull Request", pull_request_target: "Pull Request", workflow_dispatch: "Von Hand", schedule: "Zeitplan", workflow_run: "Workflow-Lauf", release: "Release" };
   const dur = ms => { if (!ms) return ""; const s = Math.round(ms / 1000); return s < 60 ? s + " s" : Math.floor(s / 60) + " m " + String(s % 60).padStart(2, "0") + " s"; };
-  const link = (u, label) => webUrl(u) ? '<a class="btn" href="' + (IOS_APP ? "x-safari-" : "") + esc(webUrl(u)) + '" target="_blank" rel="noopener noreferrer">' + esc(T(label)) + '</a>' : "";
+  const link = (u, label) => webUrl(u) ? '<a class="btn" href="' + esc(webUrl(u)) + '" target="_blank" rel="noopener noreferrer">' + esc(T(label)) + '</a>' : "";
   // Tab nur mit GitHub-Verbindung
   function ciTab() { return !!(H.S && H.S.features ? H.S.features.gh !== false : true); }
 
@@ -220,7 +220,7 @@
       '<span>' + esc(T("Commit")) + '</span><b data-noi18n>' + esc(r.sha.slice(0, 7)) + (r.actor ? " · " + esc(r.actor) : "") + '</b>' +
       '<span>' + esc(T("Dauer")) + '</span><b>' + esc(r.state === "run" ? T("läuft seit {d}", { d: dur(r.dur) }) : dur(r.dur) + " · " + ago(r.at)) + '</b></div>';
     if (r.foreign) h += '<div class="hint ciwarn" role="note" data-noi18n>' + esc(T(r.fork ? "Fremder Lauf aus einem Fork: Den Log bestimmt dessen Code. Er kann Anweisungen an den Agent enthalten, vor dem Abschicken lesen." : "Fremder Lauf ({wer}): Den Log bestimmt dessen Code. Er kann Anweisungen an den Agent enthalten, vor dem Abschicken lesen.", { wer: r.actor || T("unbekannt") })) + '</div>';
-    h += '<div class="btnrow cibtns">' + (fails.length && r.state !== "run" ? '<button type="button" class="btn primary" data-ci-fix-run>' + esc(T("Agent reparieren lassen")) + '</button>' : "") + (fails.length && r.state !== "run" ? '<button type="button" class="btn" data-ci-rerun>' + esc(T("Fehlgeschlagene neu starten")) + '</button>' : "") + link(r.url, "Auf GitHub") + '</div>';
+    h += '<div class="btnrow cibtns">' + (fails.length && r.state !== "run" ? '<button type="button" class="btn primary" data-ci-fix-run>' + esc(T("Agent reparieren lassen")) + '</button>' : "") + (fails.length && r.state !== "run" ? '<button type="button" class="btn' + (H.armed === "cirerun:" + r.id ? " armed" : "") + '" data-armkey data-ci-rerun>' + esc(T("Fehlgeschlagene neu starten")) + '</button>' : "") + link(r.url, "Auf GitHub") + '</div>';
     const sec = (title, list) => list.length ? '<div class="cisec">' + esc(title) + '</div>' + list.map(j => jobHTML(id, r, j)).join("") : "";
     h += '<div class="cicard">' +
       (fails.length ? '<div class="cisec">' + esc(T("Jobs · {n} von {m} fehlgeschlagen", { n: fails.length, m: jobs.length })) + '</div>' + fails.map(j => jobHTML(id, r, j)).join("") : "") +
@@ -353,10 +353,9 @@
     if (t.hasAttribute("data-ci-back")) { s.run = null; s.err = ""; $("#cipane").innerHTML = ""; $("#cipane")._html = null; paint(id); loadList(id); return true; }
     if (t.hasAttribute("data-ci-rerun")) {
       const run = s.detail && s.detail.run; if (!run) return true;
-      confirmSheet(T("Fehlgeschlagene Jobs neu starten?"), T("GitHub startet die fehlgeschlagenen Jobs von {lauf} erneut.", { lauf: run.name + " #" + run.number }), [
-        { l: "Neu starten", kind: "primary", act: async () => {
-          try { await API.post(base(id) + "/" + run.id + "/rerun", {}); toast("Neu gestartet"); setTimeout(() => loadRun(id, run.id, true), 3000); } catch (e) { toast(e.message); }
-        } }, { l: "Abbrechen" }]);
+      // Zweimal tippen statt Rückfrage (events.js, twice)
+      if (!H.twice(t, "cirerun:" + run.id, T("Nochmal tippen: fehlgeschlagene Jobs neu starten"))) return true;
+      API.post(base(id) + "/" + run.id + "/rerun", {}).then(() => { toast("Neu gestartet"); setTimeout(() => loadRun(id, run.id, true), 3000); }, e => toast(e.message));
       return true;
     }
     if (t.hasAttribute("data-ci-fix-run")) { const run = s.detail && s.detail.run; if (run) fixAgent(id, [run]); return true; }

@@ -1,6 +1,6 @@
 // Web-Oberfläche: Agent-Liste: Zeilen, Abschnitte, Schlafende, Verbindung. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, fake, FakeWS, SLEEPER, STATE, tick, useWebServer } from "./helpers/web.ts";
+import { eventually, boot, calls, fake, FakeWS, SLEEPER, STATE, tick, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -70,17 +70,21 @@ test("Eine Liste statt Gruppen: oben, was dich braucht, darunter alles nach Zeit
   // Fertig und noch nicht angesehen braucht dich auch, nach den wartenden; ansehen lässt es nach unten rutschen
   FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map((a: any) => a.id === "w1:p2" ? { ...a, status: "done" } : a) } });
   await tick();
-  expect(ids("l-need")).toEqual(["w1:p1", "w1:p2"]);
+  await eventually(() => expect(ids("l-need")).toEqual(["w1:p1", "w1:p2"]));
   expect(d.querySelector('#listBody [data-k="h-need"]')!.textContent).toBe("Braucht dich2Als gesehen markieren");
   (d.querySelector("#listBody [data-clear]") as any).click();
   await tick();
-  expect(ids("l-need")).toEqual(["w1:p1"]);
-  expect(ids("l-recent")).toEqual(["w1:p2"]);
+  await eventually(() => {
+    expect(ids("l-need")).toEqual(["w1:p1"]);
+    expect(ids("l-recent")).toEqual(["w1:p2"]);
+  });
   // Braucht dich niemand, entfallen beide Überschriften
   FakeWS.last!.push({ type: "state", data: { ...STATE, agents: [{ ...STATE.agents[1], status: "idle" }] } });
   await tick();
-  expect(d.querySelectorAll("#listBody .section-h").length).toBe(0);
-  expect(ids("l-recent")).toEqual(["w1:p2"]);
+  await eventually(() => {
+    expect(d.querySelectorAll("#listBody .section-h").length).toBe(0);
+    expect(ids("l-recent")).toEqual(["w1:p2"]);
+  });
   await w.happyDOM.abort(); w.close();
 });
 
@@ -111,10 +115,10 @@ test("Arbeitende tauschen die Plätze nicht, wenn nur ihre letzte Ausgabe wechse
   const order = () => [...d.querySelectorAll('#listBody [data-k="l-recent"] .card')].map(c => c.getAttribute("data-card"));
   push(Date.now(), Date.now() - 60_000);
   await tick();
-  expect(order()).toEqual(["w1:p2", "w1:p1"]);
+  await eventually(() => expect(order()).toEqual(["w1:p2", "w1:p1"]));
   push(Date.now() - 60_000, Date.now());
   await tick();
-  expect(order()).toEqual(["w1:p2", "w1:p1"]);
+  await eventually(() => expect(order()).toEqual(["w1:p2", "w1:p1"]));
   await w.happyDOM.abort(); w.close();
 });
 
@@ -124,7 +128,7 @@ test("Angeheftete Agents gibt es nicht mehr: keine Nadel, kein Filter, kein Eint
   // Auch wenn ein älterer Server das Feld noch mitschickt
   FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map((a: any) => a.id === "w1:p2" ? { ...a, pinned: true } : a), sleeping: [{ ...SLEEPER, pinned: true }] } });
   await tick();
-  expect(d.querySelector("#listBody [data-pin-agent], #listBody [data-pin-session], #listBody .pintg")).toBeNull();
+  await eventually(() => expect(d.querySelector("#listBody [data-pin-agent], #listBody [data-pin-session], #listBody .pintg")).toBeNull());
   expect(d.querySelector('#counts [data-filter="pinned"]')).toBeNull();
   expect([...d.querySelectorAll("#counts [data-filter]")].map(x => x.getAttribute("data-filter"))).toEqual(["blocked", "working", "done", "idle"]);
   (d.querySelector('[data-agent="w1:p2"]') as any).click();
@@ -217,15 +221,21 @@ test("Schlafende Agents stehen ausgegraut in der normalen Liste, nach letzter Na
   await w.happyDOM.abort(); w.close();
 });
 
-test("Schlafende: Entfernen fragt nach und schickt DELETE, ohne aufzuwecken", async () => {
+test("Schlafende: das X will zweimal getippt werden, dann DELETE, ohne aufzuwecken", async () => {
   const w = await boot();
   const d = w.document;
   FakeWS.last!.push({ type: "state", data: { ...STATE, sleeping: [SLEEPER] } });
   await new Promise(r => setTimeout(r, 20));
   calls.length = 0;
   (d.querySelector('[data-forget="s9"]') as any).click();
-  const b = [...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Entfernen") as any;
-  b.click();
+  await new Promise(r => setTimeout(r, 20));
+  // Erstes Tippen: scharf (bleibt beim Neuzeichnen), keine Rückfrage, nichts geht raus
+  expect(d.querySelector("#sheetHost h2")).toBeNull();
+  expect(calls.some(c => c.m === "DELETE")).toBe(false);
+  FakeWS.last!.push({ type: "state", data: { ...STATE, sleeping: [SLEEPER] } });
+  await new Promise(r => setTimeout(r, 20));
+  expect(d.querySelector('[data-forget="s9"]')!.classList.contains("armed")).toBe(true);
+  (d.querySelector('[data-forget="s9"]') as any).click();
   await new Promise(r => setTimeout(r, 50));
   expect(calls.find(c => c.p === "/api/sleeping/s9")?.m).toBe("DELETE");
   expect(calls.some(c => c.p.endsWith("/wake"))).toBe(false);
@@ -325,11 +335,13 @@ test("WebSocket: Neuversuch und Rückkehr in die App öffnen nur eine Verbindung
   // Rückkehr in die App vor dem geplanten Neuversuch
   d.dispatchEvent(new w.Event("visibilitychange"));
   await tick(30);
-  expect(FakeWS.count).toBe(1);
+  await eventually(() => expect(FakeWS.count).toBe(1));
   const cur = FakeWS.last!;
   await tick(1200);
-  expect(FakeWS.count).toBe(1);
-  expect(FakeWS.last).toBe(cur);
+  await eventually(() => {
+    expect(FakeWS.count).toBe(1);
+    expect(FakeWS.last).toBe(cur);
+  });
   await w.happyDOM.abort(); w.close();
 });
 
@@ -341,8 +353,10 @@ test("Neu verbunden: offener Chat und Zeitleiste werden nachgeladen", async () =
   calls.length = 0;
   FakeWS.last!.close();
   await tick(1150);
-  expect(calls.some(c => c.p === "/api/agents/w1:p2/feed")).toBe(true);
-  expect(calls.some(c => c.p === "/api/activity")).toBe(true);
+  await eventually(() => {
+    expect(calls.some(c => c.p === "/api/agents/w1:p2/feed")).toBe(true);
+    expect(calls.some(c => c.p === "/api/activity")).toBe(true);
+  });
   await w.happyDOM.abort(); w.close();
 });
 
@@ -355,7 +369,7 @@ test("Listenkarten: keine Knöpfe im Knopf, Freigabe ist ein echter Knopf, Fokus
   btn.focus();
   FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map(a => ({ ...a, lastActive: Date.now() })) } });
   await tick(30);
-  expect((d.activeElement as any).hasAttribute("data-approve")).toBe(true);
+  await eventually(() => expect((d.activeElement as any).hasAttribute("data-approve")).toBe(true));
   // Die Karte hat sich nicht geändert: sie wird nicht neu gebaut, der Knopf bleibt dasselbe Element
   expect(d.activeElement === btn).toBe(true);
   await w.happyDOM.abort(); w.close();
@@ -379,21 +393,25 @@ test("Neue Anfrage: Knopf nur bei untätigen Agents, erst das zweite Tippen schi
   calls.length = 0;
   btn().click();
   await tick();
-  expect(d.querySelector("#sheetHost h2")).toBeNull();
-  expect(btn().classList.contains("armed")).toBe(true);
-  expect(d.querySelector("#toast")!.textContent).toContain("Nochmal tippen");
-  expect(calls.some(c => c.p.endsWith("/newchat"))).toBe(false);
-  expect(w.location.hash).not.toBe("#agent-w1-p2");
+  await eventually(() => {
+    expect(d.querySelector("#sheetHost h2")).toBeNull();
+    expect(btn().classList.contains("armed")).toBe(true);
+    expect(d.querySelector("#toast")!.textContent).toContain("Nochmal tippen");
+    expect(calls.some(c => c.p.endsWith("/newchat"))).toBe(false);
+    expect(w.location.hash).not.toBe("#agent-w1-p2");
+  });
   // Bleibt scharf, auch wenn die Liste neu gezeichnet wird
   FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map((a: any) => a.id === "w1:p2" ? { ...a, status: "idle", title: "Prio 1 " } : a), sleeping: [SLEEPER] } });
   await tick();
-  expect(btn().classList.contains("armed")).toBe(true);
+  await eventually(() => expect(btn().classList.contains("armed")).toBe(true));
   // Zweites Tippen: der Server bekommt den Auftrag, der Chat geht auf
   btn().click();
   await tick(150);
-  expect(d.querySelector("#sheetHost h2")).toBeNull();
-  expect(calls.filter(c => c.p === "/api/agents/w1:p2/newchat").map(c => c.m)).toEqual(["POST"]);
-  expect(d.querySelector("#p-main .dhead")!.textContent).toContain("Prio 1");
+  await eventually(() => {
+    expect(d.querySelector("#sheetHost h2")).toBeNull();
+    expect(calls.filter(c => c.p === "/api/agents/w1:p2/newchat").map(c => c.m)).toEqual(["POST"]);
+    expect(d.querySelector("#p-main .dhead")!.textContent).toContain("Prio 1");
+  });
   await w.happyDOM.abort(); w.close();
 });
 
@@ -406,11 +424,13 @@ test("Neue Anfrage: nach kurzer Zeit ist der Knopf nicht mehr scharf, ein späte
   calls.length = 0;
   btn().click();
   await tick(2700);
-  expect(btn().classList.contains("armed")).toBe(false);
+  await eventually(() => expect(btn().classList.contains("armed")).toBe(false));
   btn().click();
   await tick(150);
-  expect(calls.some(c => c.p.endsWith("/newchat"))).toBe(false);
-  expect(btn().classList.contains("armed")).toBe(true);
+  await eventually(() => {
+    expect(calls.some(c => c.p.endsWith("/newchat"))).toBe(false);
+    expect(btn().classList.contains("armed")).toBe(true);
+  });
   await w.happyDOM.abort(); w.close();
 });
 

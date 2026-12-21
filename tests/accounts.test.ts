@@ -184,15 +184,29 @@ test("GitHub abmelden mit Widerruf: Token wird auch bei GitHub ungültig (kein -
   expect(readFileSync(join(H, "gh-logouts"), "utf8").trim()).toBe("auth logout --hostname github.com --user alexdev");
 });
 
-test("Abmelden: laufende Anmeldung wird abgebrochen; Antigravity und nicht Installiertes lehnt es ab", async () => {
+test("Abmelden: laufende Anmeldung wird abgebrochen; nicht Installiertes lehnt es ab", async () => {
   writeFileSync(join(H, ".in-claude"), "");
   await acc.start("claude");
   await wait(() => acc.view("claude")?.state === "waiting");
   await acc.logout("claude");
   expect(acc.view("claude")).toBeNull();
-  await expect(acc.logout("agy")).rejects.toBeInstanceOf(AccountError);
+  await expect(acc.logout("agy")).rejects.toBeInstanceOf(AccountError);   // agy fehlt im PATH
   rmSync(join(BIN, "codex"));
   await expect(acc.logout("codex")).rejects.toBeInstanceOf(AccountError);
+});
+
+test("Abmelden bei Antigravity: Anmeldedatei wird gelöscht, andere Dateien bleiben", async () => {
+  fake("agy", "exit 0");
+  const d = join(H, ".gemini", "antigravity-cli");
+  mkdirSync(d, { recursive: true });
+  writeFileSync(join(d, "antigravity-oauth-token"), JSON.stringify({ token: { access_token: "a" }, auth_method: "oauth", id_token_email: "alex@example.com" }));
+  writeFileSync(join(d, "settings.json"), "{}");
+  expect(await acc.status("agy")).toEqual({ provider: "agy", installed: true, loggedIn: true, account: "alex@example.com" });
+  expect(await acc.logout("agy")).toEqual({ provider: "agy", installed: true, loggedIn: false, account: null });
+  expect(existsSync(join(d, "antigravity-oauth-token"))).toBe(false);
+  expect(existsSync(join(d, "settings.json"))).toBe(true);
+  // schon abgemeldet: nichts zu tun
+  expect(await acc.logout("agy")).toMatchObject({ loggedIn: false });
 });
 
 test("Abmelden scheitert: Fehlermeldung, Konto bleibt", async () => {

@@ -100,7 +100,7 @@
       '<div class="vhtitle"><b>' + esc(T("Plan zur Freigabe")) + '</b>' + (u.fresh ? '<span class="vhnew">' + esc(T("Neuer Vorschlag")) + '</span>' : "") + '</div><div class="vhgoal" data-noi18n>' + esc(m.goal) + '</div>' +
       planTasks(m).map((t, i) => taskHTML(t, u, i + 1)).join("") +
       '<label class="vhlabel" for="' + nid + '">' + esc(T("Hinweis an den Leitagent (optional)")) + '</label>' +
-      '<textarea id="' + nid + '" class="vhnote" data-vh-note rows="2"' + (u.busy ? " disabled" : "") + '>' + esc(u.note) + '</textarea>' +
+      '<textarea id="' + nid + '" class="vhnote" data-vh-note rows="2"' + (u.busy ? " disabled" : "") + '>' + esc(u.note) + '</textarea>' + (u.busy ? "" : H.dictBtn("vhN" + m.id)) +
       '<div class="btnrow vhbtns"><button type="button" class="btn primary" data-vh-go' + (!n || locked ? " disabled" : "") + '>' + esc(goLabel(n)) + '</button>' +
       '<button type="button" class="btn" data-vh-no' + (locked ? " disabled" : "") + '>' + esc(T("Ablehnen")) + '</button></div></div>';
   }

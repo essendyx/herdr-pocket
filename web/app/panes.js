@@ -27,7 +27,8 @@
     else overlay = !overlay;
     apply();
     // Nach dem Einklappen den Fokus nicht im Nichts lassen
-    if (which === "list") { const b = document.querySelector(listOpen() ? '#p-list .topbar [data-pane-toggle="list"]' : '.rail [data-pane-toggle="list"]'); if (b) b.focus({ preventScroll: true }); }
+    if (which === "list") { const b = document.querySelector(listOpen() ? '#p-list .topbar [data-pane-toggle="list"]' : '#p-list .rail [data-pane-toggle="list"]'); if (b) b.focus({ preventScroll: true }); }
+    else if (WIDE.matches) { const b = document.querySelector(actOpen() ? '#p-side .topbar [data-pane-toggle="act"]' : '.rail-act [data-pane-toggle="act"]'); if (b) b.focus({ preventScroll: true }); }
   }
   document.addEventListener("click", e => {
     const t = e.target.closest && e.target.closest("[data-pane-toggle]");

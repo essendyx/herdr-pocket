@@ -117,8 +117,8 @@
         sblock("Konten", sgroup("acctGroup", acctSetHTML())) +
         sblock("KI-Standardmodelle", sgroup("modelDefaultsGroup", modelDefaultsHTML())) +
         sblock("Hintergrund-KI", sgroup("aiGroup", aiSetHTML())) +
-        sblock("Prompts fürs Optimieren", sgroup("optGroup", optSetHTML())) +
-        sblock("Statusabfrage", sgroup("statusGroup", statusSetHTML())) +
+        sblock("Bei jeder Nachricht mitschicken", sgroup("everyGroup", everySetHTML())) +
+        sblock("Prompts", sgroup("optGroup", optSetHTML()) + sgroup("statusGroup", statusSetHTML())) +
         sblock("Vertrauen", sgroup("trustGroup", trustSetHTML())) +
         (feat().kinds.some(k => k === "claude" || k === "codex" || k === "opencode") ? sblock("Freigabe-Regeln", '<div class="group"><div class="row"><div class="lbl">Immer erlaubt<small>Regeln, mit denen die Agents Routinebefehle ohne Nachfrage ausführen. Ansehen, löschen, von Hand ergänzen.</small></div><button type="button" class="btn" data-permrules>Verwalten</button></div></div>') : "") +
         sblock("Leitagent", sgroup("leadGroup", leadSetHTML())) +
@@ -248,9 +248,9 @@
     API.get("/api/doctor").then(v => { integ.doctor = { checks: v.checks || [] }; }).catch(e => { integ.doctor = { error: e.message || "Fehler" }; })
       .then(() => paintGroup("doctorGroup", doctorSetHTML));
   }
-  // Konten von Claude, Codex und GitHub: anmelden, wechseln und abmelden, ohne den Einrichtungsassistenten. Die Anmeldung
+  // Konten von Claude, Codex, Antigravity und GitHub: anmelden, wechseln und abmelden, ohne den Einrichtungsassistenten. Die Anmeldung
   // läuft über dieselben Endpunkte wie im Assistenten; das bisherige Konto bleibt, bis das neue bestätigt ist.
-  const ACC_NAME = { claude: "Claude", codex: "Codex", gh: "GitHub" };
+  const ACC_NAME = { claude: "Claude", codex: "Codex", agy: "Antigravity", gh: "GitHub" };
   const ACC_LIVE = ["starting", "waiting", "verifying"];
   const POLL = () => window.HERDR_SETUP_POLL || 1500;
   let accTimer = null;
@@ -261,16 +261,18 @@
     if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
     if (v.error) return '<div class="row"><div class="lbl">Konten ließen sich nicht laden<small data-noi18n>' + esc(T(v.error)) + '</small></div><button type="button" class="btn" data-acct-reload>Neu laden</button></div>';
     const list = (v.accounts || []).filter(a => a.installed && ACC_NAME[a.provider]);
-    if (!list.length) return '<div class="row"><div class="lbl">Keine Konten<small>Claude Code, Codex und die GitHub CLI sind auf diesem Server nicht installiert.</small></div></div>';
+    if (!list.length) return '<div class="row"><div class="lbl">Keine Konten<small>Claude Code, Codex, Antigravity und die GitHub CLI sind auf diesem Server nicht installiert.</small></div></div>';
     return list.map(acctRowHTML).join("") +
       '<div class="row col"><small>Gilt für alle Agents auf diesem Server. Laufende Agents nutzen ein neues Konto erst nach einem Neustart.</small></div>';
   }
   function acctRowHTML(a) {
     const p = a.provider, l = accLogin(p), live = accLive(p), busy = integ.acct.busy === p;
+    // Antigravity zeigt bei bestehender Anmeldung keine Anmeldeseite: wechseln heißt dort abmelden und neu anmelden
+    const swap = p !== "agy" ? '<button type="button" class="btn" data-acct-login="' + p + '"' + (busy ? " disabled" : "") + '>Wechseln</button>' : "";
     const who = a.loggedIn ? '<small><span>Angemeldet als</span> <b data-noi18n>' + esc(a.account || "?") + '</b></small>' : '<small>Nicht angemeldet</small>';
     const btns = live ? '<button type="button" class="btn" data-acct-cancel="' + p + '">Abbrechen</button>'
       : '<div class="btnrow">' + (a.loggedIn
-        ? '<button type="button" class="btn" data-acct-login="' + p + '"' + (busy ? " disabled" : "") + '>Wechseln</button><button type="button" class="btn" data-acct-logout="' + p + '"' + (busy ? " disabled" : "") + '>' + (busy ? "Melde ab …" : "Abmelden") + '</button>'
+        ? swap + '<button type="button" class="btn" data-acct-logout="' + p + '"' + (busy ? " disabled" : "") + '>' + (busy ? "Melde ab …" : "Abmelden") + '</button>'
         : '<button type="button" class="btn primary" data-acct-login="' + p + '">Anmelden</button>') + '</div>';
     let more = "";
     if (live) more = '<div class="row col" data-acct-flow="' + p + '">' + acctFlowHTML(p, l, a) + '</div>';
@@ -391,7 +393,7 @@
       '<div class="chips">' + v.limits.map(n => '<button type="button" data-lead-limit="' + n + '" aria-pressed="' + (v.limit === n) + '">' + n + '</button>').join("") + '</div></div>';
   }
   // Einstellungen der Spracheingabe und der Browser-Integration: vom Server geladen, Gruppen werden einzeln neu gezeichnet
-  const integ = { lead: null, mcps: null, mcp: null, acct: null, opt: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
+  const integ = { every: null, lead: null, mcps: null, mcp: null, acct: null, opt: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
   // Funktionen an- und abschalten, wie im Installationsassistenten. Was nicht installiert ist, bleibt grau mit Hinweis.
   function featSetHTML() {
     const v = integ.feat;
@@ -919,11 +921,11 @@
   const MCP_TOOLS = [["list_agents", "read", "Laufende Agents mit Status"], ["read_chat", "read", "Letzte Nachrichten eines Agents"], ["list_projects", "read", "Projekte zum Starten, auch ohne Agent"],
     ["agent_summary", "read", "Ergebnis eines Agents in wenigen Zeilen, mit PR-Link"], ["agent_diff", "read", "Änderungen im Git-Ordner eines Agents, Branch und PR"], ["usage", "read", "Token und Kosten je Agent, Projekt und Zeitraum"],
     ["agent_options", "read", "Modelle, Effort und Modi je Agent-Art"], ["search", "read", "Suche in Projekten, Verläufen (auch beendeten) und Dateien"],
-    ["wait_for_agent", "read", "Warten, bis ein Agent fertig ist oder fragt"], ["get_usage", "read", "Abo-Verbrauch: 5 Stunden und Woche"], ["pr_status", "read", "Offene PRs mit CI, Konflikten und Auto-Merge, was gemergt und live ist"], ["list_scheduled", "read", "Vorgemerkte Starts und Nachrichten bis zum Merge eines PRs"], ["daily_overview", "read", "Tagesübersicht: gestartet, erledigt, hängend, Kosten"], ["list_schedules", "read", "Geplante Aufträge mit nächstem Lauf und letztem Ergebnis"], ["pending_questions", "read", "Offene Fragen und Freigaben"], ["send_message", "full", "Nachricht an einen Agent senden, auf Wunsch mit Unterbrechen oder als Notstopp"], ["answer_question", "full", "Frage oder Freigabe beantworten"],
+    ["wait_for_agent", "read", "Warten, bis ein Agent fertig ist oder fragt"], ["get_usage", "read", "Abo-Verbrauch: 5 Stunden und Woche"], ["pr_status", "read", "Offene PRs mit CI, Konflikten und Auto-Merge, was gemergt und live ist"], ["list_scheduled", "read", "Vorgemerkte Starts und Nachrichten bis zum Merge eines PRs"], ["daily_overview", "read", "Tagesübersicht: gestartet, erledigt, hängend, Kosten"], ["list_schedules", "read", "Geplante Aufträge mit nächstem Lauf und letztem Ergebnis"], ["pending_questions", "read", "Offene Fragen und Freigaben"], ["list_settings", "read", "Alle Einstellungen der App mit Wert, Vorgabe und erlaubten Werten, ohne Geheimnisse"], ["get_setting", "read", "Eine Einstellung oder einen Bereich ganz lesen"], ["send_message", "full", "Nachricht an einen Agent senden, auf Wunsch mit Unterbrechen oder als Notstopp"], ["answer_question", "full", "Frage oder Freigabe beantworten"],
     ["start_agent", "full", "Neuen Agent starten, mit Modell, Effort, Modus, Name, Branch"], ["stop_agent", "full", "Agent sauber beenden, auf Wunsch archiviert"], ["close_finished_agents", "full", "Erledigte Agents auf einmal beenden und archivieren"], ["rebase_agent", "full", "Agent anweisen, auf main zu rebasen und Konflikte selbst zu lösen"], ["merge_pr", "full", "PR mergen, nur mit grüner CI und ohne Konflikte"], ["cancel_scheduled", "full", "Vorgemerkten Start oder Nachricht verwerfen"], ["watch_agent", "full", "Push mit kurzem Fazit, wenn ein Agent fertig ist oder wartet"], ["set_autonomous", "full", "Autonomen Modus eines laufenden Agents ein- oder ausschalten"], ["create_project", "full", "Neues Projekt anlegen, leer, mit git init oder als Klon"],
     ["archive_project", "full", "Projekt archivieren (nur ausblenden)"], ["unarchive_project", "full", "Projekt aus dem Archiv holen"],
     ["create_schedule", "full", "Geplanten Auftrag anlegen"], ["update_schedule", "full", "Geplanten Auftrag ändern"], ["pause_schedule", "full", "Geplanten Auftrag pausieren"], ["resume_schedule", "full", "Pausierten Auftrag fortsetzen"],
-    ["delete_schedule", "full", "Geplanten Auftrag löschen"], ["run_schedule_now", "full", "Geplanten Auftrag einmal sofort ausführen"]];
+    ["delete_schedule", "full", "Geplanten Auftrag löschen"], ["run_schedule_now", "full", "Geplanten Auftrag einmal sofort ausführen"], ["set_settings", "full", "Einstellungen ändern, geprüft wie in der App (ohne Geheimnisse und Zugang der Fernsteuerung)"]];
   const MCP_MAX = [10, 20, 30];
   const MCP_AUTO = [[0, "Aus"], [1, "1 Std"], [3, "3 Std"], [6, "6 Std"], [12, "12 Std"], [24, "1 Tag"]];
   let mcpCheck = null, mcpChecking = false;
@@ -1047,19 +1049,76 @@
   function statusSetHTML() {
     const v = integ.status;
     if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
-    return '<div class="row col"><div class="lbl">Prompt für den Lagebericht<small>Der Knopf „Status“ im Chat eines arbeitenden Agents schickt diesen Prompt mit Verlauf und Bildschirm an das Modell des Agents oder das im Fenster gewählte. Der Agent wird nicht unterbrochen.</small></div>' +
-      '<div class="field"><label for="stPrompt">Prompt</label><textarea id="stPrompt" rows="12" spellcheck="false" data-noi18n>' + esc(v.prompt) + '</textarea></div>' +
-      '<div class="btnrow"><button type="button" class="btn primary" data-stp-save>Speichern</button>' + (v.isDefault ? "" : '<button type="button" class="btn" data-stp-reset>Standard wiederherstellen</button>') + '</div></div>';
+    return promptRow("status", PROMPTS.status.title, PROMPTS.status.info, v.isDefault);
+  }
+  // Prompts (Optimieren, Statusabfrage): in der Liste nur eine Zeile mit Stand und Knopf, bearbeitet wird im Dialog
+  const PROMPTS = {
+    agent: { title: "Optimieren: Nachricht an einen Agent", info: "Knopf „Optimieren“ im Chat. Schickt den Prompt an die gewählte KI." },
+    job: { title: "Optimieren: Aufgabe eines Auftrags", info: "Knopf „Mit KI verbessern“ bei einem geplanten Auftrag." },
+    status: { title: "Statusabfrage", info: "Knopf „Status“ im Chat eines arbeitenden Agents. Geht mit Verlauf und Bildschirm an das Modell, der Agent wird nicht unterbrochen." },
+  };
+  const promptRow = (k, title, info, isDef) => '<div class="row prow"><div class="lbl">' + esc(title) + '<small>' + esc(info) + '</small></div>' +
+    '<span class="pill' + (isDef ? "" : " done") + '">' + (isDef ? "Standard" : "Angepasst") + '</span><button type="button" class="btn" data-pedit="' + k + '">Bearbeiten</button></div>';
+  // Bearbeiten: Textfeld, Variablen zum Einfügen an der Cursorposition, Speichern, Abbrechen, Standard wiederherstellen
+  function promptOf(k) {
+    if (k === "status") { const v = integ.status || {}; return { text: v.prompt || "", standard: v.standard || "", vars: [] }; }
+    const v = integ.opt || {}; return { text: (v.prompts || {})[k] || "", standard: (v.standard || {})[k] || "", vars: (v.vars || {})[k] || [] };
+  }
+  const varRe = /\{\{\s*([a-zäöü]+)\s*\}\}/gi;
+  const usesVar = (text, vars) => [...String(text).matchAll(varRe)].some(m => vars.some(x => x.name === m[1].toLowerCase()));
+  function promptHint(k) {
+    const p = promptOf(k), ta = $("#peText"), el = document.querySelector("[data-pehint]");
+    if (!ta || !el || !p.vars.length) return;
+    el.hidden = usesVar(ta.value, p.vars);
+  }
+  function openPromptEditor(k) {
+    const P = PROMPTS[k], p = promptOf(k);
+    if (!P) return;
+    const vars = p.vars.length ? '<div class="pvars"><div class="hint">Variablen, tippen fügt an der Cursorposition ein. Beim Optimieren setzt die App die Werte ein.</div><div class="chips">' +
+      p.vars.map(x => '<button type="button" data-pvar="' + esc(x.name) + '" title="' + esc(x.desc) + '"><code data-noi18n>{{' + esc(x.name) + '}}</code> <span>' + esc(x.desc) + '</span></button>').join("") + '</div>' +
+      '<div class="hint pewarn" data-pehint>Ohne Variablen hängt die App Ordner, Verlauf und Text wie bisher automatisch an.</div></div>' : "";
+    $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter psheet" role="dialog" aria-label="' + esc(P.title) + '" data-pe="' + k + '"><div class="grab"></div><h2>' + esc(P.title) + '</h2><div class="hint">' + esc(P.info) + '</div>' +
+      '<div class="field"><label for="peText">Prompt</label><textarea id="peText" rows="14" spellcheck="false" data-noi18n>' + esc(p.text) + '</textarea></div>' + vars +
+      '<div class="btnrow"><button type="button" class="btn primary" data-pe-save>Speichern</button><button type="button" class="btn" data-close-btn>Abbrechen</button>' +
+      (p.text !== p.standard ? '<button type="button" class="btn pe-reset" data-pe-reset>Standard wiederherstellen</button>' : "") + '</div></div></div>';
+    promptHint(k);
+  }
+  document.addEventListener("input", e => { const s = e.target && e.target.id === "peText" && e.target.closest("[data-pe]"); if (s) promptHint(s.dataset.pe); });
+  function insertVar(name) {
+    const ta = $("#peText"); if (!ta) return;
+    const s = ta.selectionStart ?? ta.value.length, en = ta.selectionEnd ?? s, ins = "{{" + name + "}}";
+    ta.value = ta.value.slice(0, s) + ins + ta.value.slice(en);
+    ta.focus(); try { ta.setSelectionRange(s + ins.length, s + ins.length); } catch (_) {}
+    const sh = ta.closest("[data-pe]"); if (sh) promptHint(sh.dataset.pe);
+  }
+  function savePrompt(k, reset) {
+    const prompt = reset ? "" : ($("#peText") || {}).value || "";
+    const done = () => { H.closeSheet(); toast(reset ? "Standard wiederhergestellt" : "Gespeichert"); };
+    if (k === "status") return API.put("/api/settings/status-prompt", { prompt }).then(v => { integ.status = v; paintInteg("statusGroup"); done(); }, e => toast(e.message));
+    API.put("/api/settings/optimize-prompts", { [k]: prompt }).then(v => { integ.opt = v; paintInteg("optGroup"); done(); }, e => toast(e.message));
+  }
+  // Text, den alle eingeschalteten Agents bei jeder Nachricht als Kontext bekommen (Hooks, opencode-Plugin), nicht nur beim Start
+  const EVERY_NAMES = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "opencode" };
+  function everySetHTML() {
+    const v = integ.every;
+    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    const ks = Object.keys(v.agents || {});
+    const on = v.on !== false && !!v.text;
+    const st = on ? ks.map(k => '<span data-noi18n>' + esc(EVERY_NAMES[k] || k) + '</span> ' + (v.agents[k] ? "<span>eingetragen</span>" : "<span>fehlt, Speichern trägt es ein</span>")).join(" · ") : "";
+    // Schalter an/aus behält den Text; nur Speichern ändert ihn
+    return '<div class="row"><div class="lbl">Prompt bei jeder Nachricht<small><span>' + (!v.text ? "Erst unten einen Text eintragen und speichern." : on ? "An: die Agents bekommen den Text mit jeder Nachricht." : "Aus: der Text bleibt gespeichert, die Agents bekommen ihn nicht.") + '</span>' +
+      (st ? "<br>" + st : "") + ((v.errors || []).length ? '<br><span data-noi18n>' + esc(v.errors.join("; ")) + "</span>" : "") + '</small></div>' +
+      '<button type="button" class="switch" role="switch" data-every-on aria-checked="' + on + '" aria-label="Prompt bei jeder Nachricht"' + (v.text ? "" : " disabled") + '></button></div>' +
+      '<div class="row col"><div class="lbl">Text<small><span>Gilt aus der App wie im Terminal, nicht nur einmal beim Start wie CLAUDE.md, und sofort für alle laufenden Agents.</span>' +
+      (v.agents && "codex" in v.agents ? " <span>Codex fragt beim nächsten Start einmal, ob es dem neuen Hook vertrauen soll.</span>" : "") + '</small></div>' +
+      '<div class="field"><label for="everyPrompt">Text</label><textarea id="everyPrompt" rows="8" spellcheck="false" maxlength="' + v.max + '" data-noi18n>' + esc(v.text) + '</textarea></div>' +
+      '<div class="btnrow"><button type="button" class="btn primary" data-every-save>Speichern</button></div></div>';
   }
   // Prompts fürs Optimieren: Nachricht an einen Agent und Aufgabe eines Auftrags, vorausgefüllt mit dem Standard
   function optSetHTML() {
     const v = integ.opt;
     if (!v || !v.prompts) return '<div class="row"><div class="lbl">Lade …</div></div>';
-    const one = (k, title, info) => '<div class="row col"><div class="lbl">' + title + '<small>' + info + '</small></div>' +
-      '<div class="field"><label for="opt-' + k + '">Prompt</label><textarea id="opt-' + k + '" rows="12" spellcheck="false" data-noi18n>' + esc(v.prompts[k]) + '</textarea></div>' +
-      '<div class="btnrow"><button type="button" class="btn primary" data-opt-save="' + k + '">Speichern</button>' + (v.isDefault[k] ? "" : '<button type="button" class="btn" data-opt-reset="' + k + '">Standard wiederherstellen</button>') + '</div></div>';
-    return one("agent", "Nachricht an einen Agent", "Der Knopf „Optimieren“ im Chat schickt diesen Prompt mit deiner Nachricht, dem Ordner und dem bisherigen Verlauf an die gewählte KI.") +
-      one("job", "Aufgabe eines Auftrags", "Der Knopf „Mit KI verbessern“ bei einem geplanten Auftrag. Die KI bekommt dazu Name, Ordner, Zustellweg und die Aufgabe.");
+    return ["agent", "job"].map(k => promptRow(k, PROMPTS[k].title, PROMPTS[k].info, v.isDefault[k])).join("");
   }
   function browserSetHTML() {
     const b = integ.browser;
@@ -1415,6 +1474,7 @@
     paintGroup("mailGroup", mailSetHTML, f("mailGroup"));
     paintGroup("aiGroup", aiSetHTML, f("aiGroup"));
     paintGroup("optGroup", optSetHTML, f("optGroup"));
+    paintGroup("everyGroup", everySetHTML, f("everyGroup"));
     paintGroup("voiceGroup", voiceSetHTML, f("voiceGroup"));
     paintGroup("browserSetGroup", browserSetHTML, f("browserSetGroup"));
     paintGroup("ttsGroup", ttsSetHTML, f("ttsGroup"));
@@ -1443,6 +1503,7 @@
     API.get("/api/settings/features").then(v => { integ.feat = v; paintInteg(); if (bBusy(v.browserJob)) browserPoll(); }).catch(e => toast(e.message));
     API.get("/api/settings/ai").then(v => { integ.ai = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/optimize-prompts").then(v => { integ.opt = v; paintInteg(); }).catch(e => toast(e.message));
+    API.get("/api/settings/every-prompt").then(v => { integ.every = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/mail").then(v => { integ.mail = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/auth/security").then(v => { integ.sec = v; paintSec(); }).catch(() => { integ.sec = null; paintSec(); });
   }
@@ -1511,15 +1572,16 @@
       API.del("/api/settings/telegram/groups/" + encodeURIComponent(t.dataset.gdel)).then(v => { setTg(v); toast("Entfernt"); }).catch(e => toast(e.message));
       return true;
     }
-    if (t.dataset.optSave || t.dataset.optReset) {
-      const k = t.dataset.optSave || t.dataset.optReset;
-      const prompt = t.dataset.optReset ? "" : $("#opt-" + k).value;
-      API.put("/api/settings/optimize-prompts", { [k]: prompt }).then(v => { integ.opt = v; paintInteg("optGroup"); toast(t.dataset.optReset ? "Standard wiederhergestellt" : "Gespeichert"); }, e => toast(e.message));
+    if (t.dataset.pedit) { openPromptEditor(t.dataset.pedit); return true; }
+    if (t.dataset.pvar) { insertVar(t.dataset.pvar); return true; }
+    if (t.hasAttribute("data-pe-save") || t.hasAttribute("data-pe-reset")) { const sh = t.closest("[data-pe]"); if (sh) savePrompt(sh.dataset.pe, t.hasAttribute("data-pe-reset")); return true; }
+    if (t.hasAttribute("data-every-save")) {
+      API.put("/api/settings/every-prompt", { text: $("#everyPrompt").value }).then(v => { integ.every = v; paintInteg("everyGroup"); toast(!v.text ? "Text gelöscht" : v.on ? "Gespeichert, gilt ab der nächsten Nachricht" : "Gespeichert, der Schalter ist noch aus"); }, e => toast(e.message));
       return true;
     }
-    if (t.hasAttribute("data-stp-save") || t.hasAttribute("data-stp-reset")) {
-      const prompt = t.hasAttribute("data-stp-reset") ? "" : $("#stPrompt").value;
-      API.put("/api/settings/status-prompt", { prompt }).then(v => { integ.status = v; paintInteg("statusGroup"); toast("Gespeichert"); }, e => toast(e.message));
+    if (t.hasAttribute("data-every-on") && !t.disabled) {
+      const on = t.getAttribute("aria-checked") !== "true";
+      API.put("/api/settings/every-prompt", { on }).then(v => { integ.every = v; paintInteg("everyGroup"); toast(on ? "An, gilt ab der nächsten Nachricht" : "Aus, der Text bleibt gespeichert"); }, e => toast(e.message));
       return true;
     }
     if (t.hasAttribute("data-caches-clean")) { cleanCaches(); return true; }

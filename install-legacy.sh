@@ -784,6 +784,8 @@ if [ -z "$MIGRATE_FAILED" ]; then
   echo "ExecStart=$(command -v bun) server/main.ts"
   echo "Restart=on-failure"
   echo "RestartSec=5"
+  # Obergrenze fürs Beenden: die App nimmt ihre Kindprozesse selbst mit, das hier ist nur die Sicherung
+  echo "TimeoutStopSec=20"
   echo "OOMPolicy=continue"
   echo
   echo "[Install]"

@@ -25,9 +25,22 @@ export function armTimeout(p: { pid: number; kill: (s?: any) => void }, ms: numb
   return () => { if (!fired) clearTimeout(t); };
 }
 
+// Laufende Gruppen, damit beim Beenden der App keine zurückbleibt: systemd wartet beim Stopp auf jeden Prozess
+// der Unit, und ein Kind, das sich mit SIGTERM Zeit lässt (opencode models), hielt den Neustart über eine Minute auf
+const live = new Set<Subprocess<any, any, any>>();
+export function killAllGroups(signal: NodeJS.Signals = "SIGKILL"): number {
+  const n = live.size;
+  for (const p of live) killGroup(p, signal);
+  live.clear();
+  return n;
+}
+
 // Startet in eigener Prozessgruppe (detached), damit killGroup auch Enkel trifft
 export function spawnGroup(cmd: string[], o: { cwd?: string; env?: Record<string, string | undefined>; stdin?: "ignore" | "pipe"; stdout?: "pipe" | "ignore"; stderr?: "pipe" | "ignore" } = {}): Subprocess<any, any, any> {
-  return Bun.spawn(cmd, { cwd: o.cwd, env: o.env as any, stdin: o.stdin ?? "ignore", stdout: o.stdout ?? "pipe", stderr: o.stderr ?? "pipe", detached: true } as any);
+  const p = Bun.spawn(cmd, { cwd: o.cwd, env: o.env as any, stdin: o.stdin ?? "ignore", stdout: o.stdout ?? "pipe", stderr: o.stderr ?? "pipe", detached: true } as any);
+  live.add(p);
+  p.exited.then(() => live.delete(p), () => live.delete(p));
+  return p;
 }
 
 // Liest einen Strom vollständig als UTF-8 (Zeichen über Chunk-Grenzen bleiben ganz); stop() bricht ab und liefert das Bisherige

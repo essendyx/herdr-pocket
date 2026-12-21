@@ -33,12 +33,12 @@
   // Karte in der Liste: Hänger-Hinweis mit Stopp, Budget
   function card(a) {
     const h = stalled(a) ? '<span class="stallmark" data-noi18n>' + stallSpan(a, "keine Ausgabe seit {n} Min") +
-      '<button type="button" class="btn danger" data-wstop="' + esc(a.id) + '">' + esc(T("Stopp")) + '</button></span>' : "";
+      '<button type="button" class="btn danger' + (H.armed === "stop:" + a.id ? " armed" : "") + '" data-armkey data-wstop="' + esc(a.id) + '">' + esc(T("Stopp")) + '</button></span>' : "";
     return h + budgetChip(a, "bmark bchip");
   }
   // Im Chat unter "Arbeitet seit …": dezenter Hinweis mit dem Stopp-Knopf
   const chat = a => stalled(a) ? '<div class="stallhint" data-noi18n>' + stallSpan(a, "Keine Ausgabe seit {n} Min, der Agent scheint zu hängen.") +
-    '<button type="button" class="btn danger" data-stop>' + esc(T("Stopp")) + '</button></div>' : "";
+    '<button type="button" class="btn danger' + (H.armed === "stop:" + a.id ? " armed" : "") + '" data-armkey data-stop>' + esc(T("Stopp")) + '</button></div>' : "";
   // Karte "Budget erreicht"
   function hitCard(a) {
     const b = a.budget; if (!b || !b.hit) return "";
@@ -100,8 +100,7 @@
       return true;
     }
     if (t.dataset.wstop) {
-      const id = t.dataset.wstop;
-      H.stopAsk(id);
+      H.stopTwice(t, t.dataset.wstop);
       return true;
     }
     if (t.dataset.budget) { sheet(t.dataset.budget); return true; }

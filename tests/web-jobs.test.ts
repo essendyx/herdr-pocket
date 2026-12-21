@@ -1,6 +1,6 @@
 // Web-Oberfläche: Aufträge und Hintergrund-KI. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, STATE, tick, useWebServer } from "./helpers/web.ts";
+import { eventually, boot, calls, STATE, tick, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -124,8 +124,8 @@ test("Telegram in den Funktionen aus: die Karte nennt Telegram nicht mehr als Zi
   const open = async () => {
     const w = await boot();
     (w.document.querySelector('.tabbar [data-tab="jobs"]') as any).click();
-    await new Promise(r => setTimeout(r, 80));
-    const text = w.document.querySelector(".jcard")!.textContent || "";
+    // Auf die Karte warten statt fest 80 ms: unter Last kommt die Liste der Aufträge später
+    const text = (await until(() => w.document.querySelector(".jcard"))).textContent || "";
     await w.happyDOM.abort(); w.close();
     return text;
   };
@@ -137,21 +137,19 @@ test("Telegram in den Funktionen aus: die Karte nennt Telegram nicht mehr als Zi
     const w = await boot();
     const d = w.document;
     (d.querySelector('.tabbar [data-tab="jobs"]') as any).click();
-    await new Promise(r => setTimeout(r, 80));
-    (d.querySelector("[data-job-new]") as any).click();
-    await new Promise(r => setTimeout(r, 60));
+    (await until(() => d.querySelector("[data-job-new]") as any)).click();
+    await until(() => d.getElementById("jName"));
     expect(!!d.querySelector("[data-jtg]")).toBe(false);
     // Neu und Kopie fangen ohne Telegram an: der Server nähme es bei ausgeschalteter Funktion nicht an
     (d.getElementById("jName") as any).value = "Ohne Telegram";
     (d.getElementById("jPrompt") as any).value = "x";
     calls.length = 0;
     (d.querySelector("[data-jsave]") as any).click();
-    await new Promise(r => setTimeout(r, 40));
-    expect(calls.find(c => c.m === "POST" && c.p === "/api/jobs")!.body.telegram).toBe(false);
+    expect((await until(() => calls.find(c => c.m === "POST" && c.p === "/api/jobs"))).body.telegram).toBe(false);
     (d.querySelector('.tabbar [data-tab="jobs"]') as any).click();
-    await new Promise(r => setTimeout(r, 80));
+    await until(() => d.querySelector("[data-job-edit]"));
     (d.querySelector("[data-job-edit]") as any).click();
-    await new Promise(r => setTimeout(r, 60));
+    await until(() => d.querySelector("[data-jtg]"));
     expect(d.querySelector("[data-jtg]")!.getAttribute("aria-checked")).toBe("true");
     expect(d.querySelector(".jrow")!.textContent).toContain("In den Einstellungen unter Funktionen ausgeschaltet, es wird nichts geschickt");
     expect(!!d.getElementById("jTgChat")).toBe(false);
@@ -290,15 +288,17 @@ test("Auftrags-Editor: Tippen auf Zeitplan springt nicht nach oben, Speichern nu
   sheet.scrollTop = 200;
   (d.querySelector('[data-jkind="weekly"]') as any).click();
   await tick(20);
-  expect(d.querySelector("#sheetHost .sheet.jedit")).toBe(sheet);
-  expect(sheet.scrollTop).toBe(200);
-  expect(d.querySelector("[data-jday]")).not.toBeNull();
+  await eventually(() => {
+    expect(d.querySelector("#sheetHost .sheet.jedit")).toBe(sheet);
+    expect(sheet.scrollTop).toBe(200);
+    expect(d.querySelector("[data-jday]")).not.toBeNull();
+  });
   (d.getElementById("jName") as any).value = "Test";
   (d.getElementById("jPrompt") as any).value = "Tu was";
   calls.length = 0;
   (d.querySelector("[data-jsave]") as any).click();
   (d.querySelector("[data-jsave]") as any).click();
   await tick(100);
-  expect(calls.filter(c => c.m === "POST" && c.p === "/api/jobs").length).toBe(1);
+  await eventually(() => expect(calls.filter(c => c.m === "POST" && c.p === "/api/jobs").length).toBe(1));
   await w.happyDOM.abort(); w.close();
 });

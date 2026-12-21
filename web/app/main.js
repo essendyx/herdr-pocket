@@ -76,6 +76,8 @@
     if (!fs || fs.id !== "feedScroll" || !feedVisible(fs)) return;
     feedStick = fs.scrollHeight - fs.scrollTop - fs.clientHeight < 60; feedTop = fs.scrollTop;
     syncToBottom();
+    // Fast oben angekommen: ältere Einträge nachladen, falls es welche gibt (nav.js, loadOlder)
+    if (fs.scrollTop < 300 && state.agent && (H.feeds[state.agent] || {}).more) H.loadOlder(state.agent);
   }, true);
   // Knopf "Zum Neuesten" über dem Eingabefeld: sichtbar, sobald man im Chat hochgescrollt hat, mit Punkt, wenn
   // seitdem Neues dazugekommen ist
@@ -139,9 +141,12 @@
     const sel = ta ? [ta.selectionStart, ta.selectionEnd] : null;
     const fs = $("#feedScroll");
     const vis = feedVisible(fs);
-    const atBottom = !fs || (vis ? fs.scrollHeight - fs.scrollTop - fs.clientHeight < 60 : feedStick);
-    const top = fs ? (vis ? fs.scrollTop : feedTop) : 0;
+    let atBottom = !fs || (vis ? fs.scrollHeight - fs.scrollTop - fs.clientHeight < 60 : feedStick);
+    let top = fs ? (vis ? fs.scrollTop : feedTop) : 0;
     const kept = fn() === true;
+    // Ältere Einträge kamen oben dazu: um ihre Höhe weiter unten stehen bleiben, damit der Blick nicht springt
+    const an = H.feedAnchor, nfs = an && $("#feedScroll");
+    if (an && feedVisible(nfs)) { top = an.top + nfs.scrollHeight - an.h; atBottom = false; H.feedAnchor = null; }
     const nt = $("#msg");
     const key = state.shell ? "s:" + state.shell : state.agent;
     const mic = document.querySelector("[data-mic]"); if (mic) mic.classList.toggle("rec", !!(H.rec || H.voice));
@@ -209,7 +214,7 @@
           '<span class="dot ' + esc(shown(a)) + '" style="margin-top:0"></span>' +
           '<div class="t"><b data-noi18n>' + esc(a.title || a.project) + '</b><small data-noi18n>' + esc(home(a.cwd)) + '</small></div>' +
           (H.watchHead ? H.watchHead(a) : "") +
-          (a.status === "working" ? '<button type="button" class="btn danger stopbtn" data-stop title="Agent unterbrechen">Stopp</button>' : "") +
+          (a.status === "working" ? '<button type="button" class="btn danger stopbtn' + (H.armed === "stop:" + a.id ? " armed" : "") + '" data-armkey data-stop title="Agent unterbrechen">Stopp</button>' : "") +
           (a.status === "working" && hasAi() ? '<button type="button" class="iconbtn" data-status title="Status abfragen, ohne den Agent zu unterbrechen" aria-label="Status abfragen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></button>' : "") +
           (hasChat(a) && hasAi() ? '<button type="button" class="iconbtn" data-talk title="Live-Gespräch über diesen Agent" aria-label="Live-Gespräch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg></button>' : "") +
           (SPEAK && hasChat(a) ? '<button type="button" class="iconbtn readtg" data-autoread aria-pressed="' + !!autoRead[readKey(a)] + '" title="Antworten automatisch vorlesen">' + SPEAK_SVG + '</button>' : "") +

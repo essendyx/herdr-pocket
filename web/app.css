@@ -162,6 +162,8 @@ svg { display: block; }
 .dhead .t small { display: block; color: var(--muted); font-family: var(--font-mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Stopp, solange der Agent arbeitet: rot und gefüllt, damit er im Kopf sofort auffällt */
 .dhead .btn.stopbtn { flex: none; background: #d14343; border-color: #d14343; color: #fff; font-weight: 700; padding: 7px 14px; font-size: 13.5px; }
+/* Scharf nach dem ersten Tippen: der Knopf ist schon rot, darum ein Ring außen (ändert keine Größe) */
+.dhead .btn.stopbtn.armed { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px #d14343; }
 .seg { display: inline-flex; background: var(--surface-2); border-radius: 10px; padding: 3px; flex: none; }
 .seg button { padding: 5px 10px; border-radius: 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .seg button[aria-pressed="true"] { background: var(--surface); color: var(--fg); box-shadow: 0 1px 2px rgb(0 0 0 / 0.12); }
@@ -414,10 +416,11 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 
 /* Spaces */
 .spaces { display: flex; flex-direction: column; gap: 10px; padding-block: 12px 20px; }
-.space { display: grid; grid-template-columns: 1fr auto; gap: 6px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; text-align: left; width: 100%; }
+.space { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 14px; text-align: left; width: 100%; }
 .space:hover { border-color: color-mix(in srgb, var(--fg) 30%, var(--line)); }
-.space .nm { font-weight: 700; font-size: 16.5px; }
-.space .n { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; align-self: center; }
+/* Lange Projektnamen kürzt die Karte mit …, die Anzahl rechts bleibt einzeilig und ganz sichtbar */
+.space .nm { font-weight: 700; font-size: 16.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.space .n { color: var(--muted); font-size: 13px; white-space: nowrap; font-variant-numeric: tabular-nums; align-self: center; }
 .space .pr { grid-column: 1 / 3; color: var(--muted); font-size: 13px; font-family: var(--font-mono); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .space .st { grid-column: 1 / 3; display: flex; gap: 6px; flex-wrap: wrap; }
 .space.has-blocked { border-color: color-mix(in srgb, var(--blocked) 55%, var(--line)); }
@@ -431,6 +434,8 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .favbtn[aria-pressed="true"] svg { fill: currentColor; }
 .favmark { display: inline-flex; vertical-align: -2px; margin-right: 5px; color: #d99a00; }
 .favmark svg { width: 15px; height: 15px; fill: currentColor; }
+.card .proj .favmark { margin-right: 4px; }
+.card .proj .favmark svg { width: 13px; height: 13px; }
 .projrow { display: flex; align-items: center; gap: 6px; }
 .projrow select { flex: 1; min-width: 0; }
 .linkbtn { background: none; border: 0; padding: 6px 2px; font-size: 13px; font-weight: 500; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; justify-self: start; }
@@ -583,18 +588,17 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
   /* Aktivität: unter 1320 px nur auf Wunsch, als Fläche über dem Inhalt */
   .app[data-act="open"] #p-side { display: flex; position: fixed; top: 0; right: 0; bottom: 0; width: min(340px, 90vw); z-index: 40; background: var(--bg); border-left: 1px solid var(--line); box-shadow: var(--shadow); }
   .app[data-act="closed"] #p-side { display: none; }
-  /* Zugeklappte Aktivität: schmale Lasche am rechten Rand zum Wiederöffnen */
-  .app[data-act="closed"] .act-reopen { display: grid; place-items: center; position: fixed; z-index: 30; right: 0; top: 50%; transform: translateY(-50%); width: 18px; height: 56px; padding: 0; border: 1px solid var(--line); border-right: 0; border-radius: 10px 0 0 10px; background: var(--surface); color: var(--muted); box-shadow: var(--shadow); cursor: pointer; }
-  .app[data-act="closed"] .act-reopen:hover { width: 24px; background: var(--surface-2); color: var(--fg); }
-  .act-reopen svg { width: 14px; height: 14px; }
+  /* Zugeklappte Aktivität: schmale Leiste rechts wie die eingeklappte Liste links, oben der Knopf zum Ausklappen */
+  .app[data-act="closed"] .panes { grid-template-columns: 380px 1fr 56px; }
+  .app[data-list="closed"][data-act="closed"] .panes { grid-template-columns: 56px 1fr 56px; }
+  .app[data-act="closed"] .rail-act { display: flex; flex-direction: column; align-items: center; padding: 10px 0 14px; border-left: 1px solid var(--line); }
 }
-.act-reopen { display: none; }
 @media (min-width: 1320px) {
   /* Breit genug: Aktivität als eigene Spalte */
   .app[data-act="open"] #p-side { position: static; width: auto; box-shadow: none; z-index: auto; }
-  .app[data-act="closed"] .panes { grid-template-columns: 380px 1fr; }
+  .app[data-act="closed"] .panes { grid-template-columns: 380px 1fr 56px; }
   .app[data-list="closed"] .panes { grid-template-columns: 56px 1fr 320px; }
-  .app[data-list="closed"][data-act="closed"] .panes { grid-template-columns: 56px 1fr; }
+  .app[data-list="closed"][data-act="closed"] .panes { grid-template-columns: 56px 1fr 56px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -673,6 +677,13 @@ input, textarea, select { font-size: 16px !important; }
 .msgwrap { flex: 1; min-width: 0; position: relative; display: flex; }
 .msgwrap textarea { flex: 1; min-width: 0; }
 .inrow .msgwrap textarea { padding-right: 38px; }
+/* Pegel der Sprachaufnahme im Eingabefeld (actions.js drawVu), rot bei Stille */
+.inrow .msgwrap.vurec textarea { padding-right: 124px; }
+.vu { display: flex; align-items: center; gap: 2px; height: 22px; pointer-events: none; }
+.vu i { width: 3px; height: 3px; border-radius: 2px; background: var(--accent); transition: height 80ms linear; }
+.vumute .vu i { background: #d14343; }
+.msgwrap .vu { position: absolute; right: 38px; top: 50%; transform: translateY(-50%); }
+.msgwrap.vumute textarea::placeholder { color: #d14343; opacity: 1; }
 .clearmsg { position: absolute; right: 6px; bottom: 6px; width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; font-size: 13px; color: var(--muted); background: var(--surface-2); }
 .clearmsg[hidden] { display: none; }
 .quota { flex-wrap: wrap; row-gap: 4px; flex-direction: column; align-items: stretch; }
@@ -735,6 +746,10 @@ input, textarea, select { font-size: 16px !important; }
 .card.arow .rownew:hover { border-color: var(--accent); color: var(--accent); }
 /* Scharf nach dem ersten Tippen (wie die Tasten im Chat): rot und sichtbar, auch wenn die Maus die Zeile verlässt */
 .card.arow .rownew.armed { opacity: 1; background: #d14343; color: #fff; border-color: #d14343; }
+.card.arow .rowx.armed { opacity: 1; background: #d14343; color: #fff; }
+.card.arow .rowx.armed:hover { color: #fff; }
+/* Andere Knöpfe mit zweitem Tippen (events.js, twice): rot, solange sie scharf sind */
+.btn.armed, .btn.armed:hover { background: #d14343; color: #fff; border-color: #d14343; }
 @media (hover: hover) { .card.arow .hasnew:has(.rownew.armed) .ago { visibility: hidden; } }
 @media (hover: hover) { .card.arow:hover .hasnew .ago, .card.arow .hasnew:has(.rownew:focus-visible) .ago { visibility: hidden; } }
 /* Ohne Maus gibt es kein Überfahren: Neue Anfrage und Entfernen stehen dort im Menü (langer Druck) */
@@ -832,7 +847,7 @@ input, textarea, select { font-size: 16px !important; }
 [data-browser-only][hidden] { display: none !important; }
 #p-browser { display: none; }
 .app[data-tab="browser"] #p-browser { display: flex; }
-.app[data-tab="browser"] #p-list, .app[data-tab="browser"] #p-main, .app[data-tab="browser"] #p-side, .app[data-tab="browser"] .fab { display: none; }
+.app[data-tab="browser"] #p-list, .app[data-tab="browser"] #p-main, .app[data-tab="browser"] #p-side, .app[data-tab="browser"] .rail-act, .app[data-tab="browser"] .fab { display: none; }
 .bhead { display: flex; align-items: center; gap: 10px; padding-block: 8px; border-bottom: 1px solid var(--line); background: var(--bg); min-width: 0; }
 .bhead .brand { flex: none; }
 /* Hinweis im Tab Browser: Ansicht antwortet nicht oder nimmt keine Live-Verbindung an */
@@ -882,6 +897,16 @@ input, textarea, select { font-size: 16px !important; }
 
 /* Einstellungen: Spracheingabe und Browser */
 .row.col { display: grid; gap: 12px; align-items: stretch; }
+/* Prompts in den Einstellungen: eine Zeile je Prompt, bearbeitet wird im Dialog (app/settings.js, openPromptEditor) */
+.row.prow .pill { flex: none; }
+.row.prow .btn { flex: none; }
+.psheet textarea { width: 100%; min-height: 40vh; font-family: var(--mono, ui-monospace, monospace); font-size: 13.5px; line-height: 1.5; resize: vertical; }
+.psheet .pvars { display: grid; gap: 8px; margin: 4px 0 12px; }
+.psheet .pvars .chips button { white-space: normal; text-align: left; }
+.psheet .pvars code { font-weight: 600; color: var(--accent); }
+.psheet .pewarn { color: var(--blocked); }
+.psheet .pewarn[hidden] { display: none; }
+.psheet .pe-reset { margin-left: auto; }
 .mcpcheck { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
 #mcpGroup code { word-break: break-all; font-size: 13px; }
 .row.col .field input { width: 100%; min-width: 0; font-size: 16px; }
@@ -1214,8 +1239,10 @@ input, textarea, select { font-size: 16px !important; }
 .bldone summary { cursor: pointer; color: var(--muted); font-size: 14px; padding: 6px 0; }
 .bldone .bllist { margin-top: 8px; }
 .bledit textarea { resize: vertical; min-height: 120px; }
-.blvoice { margin-top: 8px; }
-.blvoice .btn.rec { border-color: var(--blocked); color: var(--blocked); }
+/* Diktier-Knopf unter Textfeldern (actions.js dictBtn) mit Pegel und Stille-Hinweis */
+.dictrow { margin-top: 8px; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dictrow .vuhint { color: #d14343; font-size: 13px; }
+.dictrow .dictbtn { border: 1px solid var(--line); }
 .jedit .jopt select { width: auto; flex: 0 1 auto; min-width: 0; padding: 8px 10px; }
 .jedit .jopt .btn { flex: 1 1 auto; }
 .jrun { border-top: 1px solid var(--line); padding-block: 10px; }
@@ -1309,6 +1336,12 @@ input, textarea, select { font-size: 16px !important; }
 /* Schnellantwort unter einer Ja/Nein-Frage */
 .feed .quick { align-self: flex-end; display: flex; gap: 8px; }
 .feed .quick .btn { min-width: 72px; }
+/* Gedrückter Antwortknopf bleibt markiert (chat.js quickFor) */
+.feed .quick .btn.picked { background: var(--accent-soft); border-color: var(--accent); color: var(--fg); font-weight: 600; }
+.feed .quick .btn.picked::before { content: "✓ "; }
+.msg-user .uref { display: block; max-width: 100%; text-align: left; font: inherit; font-size: 12.5px; color: inherit; opacity: 0.8; background: none; border: 0; border-left: 3px solid currentColor; padding: 1px 0 1px 8px; margin: 0 0 6px; cursor: pointer; white-space: normal; }
+.msg-text.qflash { animation: qflash 1.6s ease-out; }
+@keyframes qflash { from { background: var(--accent-soft); box-shadow: 0 0 0 6px var(--accent-soft); } to { background: transparent; box-shadow: 0 0 0 6px transparent; } }
 
 /* Schalter, der sich nicht umlegen lässt (Funktion nicht installiert) */
 .switch[disabled] { opacity: 0.4; cursor: not-allowed; }
@@ -1620,11 +1653,16 @@ body.loginpage { overflow: auto; min-height: 100dvh; display: grid; place-items:
 @media (pointer: coarse) {
   .msg-user, .card, .shell, .queued, .space, .frow, .tool, .bash-cmd { -webkit-touch-callout: none; }
   .msg-user, .bash-cmd { -webkit-user-select: none; user-select: none; }
+  /* Listen (Agents, Shells, Projekte, Dateien): Android markiert sonst beim langen Druck ein Wort, und weil dann Text
+     ausgewählt ist, geht das Menü nicht auf */
+  .card, .shell, .space, .frow, [data-gfile] { -webkit-user-select: none; user-select: none; }
 }
 /* Zum Neuesten: schwebt über dem Eingabefeld, sobald man im Chat hochgescrollt hat (app/main.js) */
 .composer { position: relative; }
 .tobottom { position: absolute; right: 14px; top: -48px; z-index: 5; width: 36px; height: 36px; display: grid; place-items: center; border-radius: 10px; background: var(--surface); color: var(--fg); border: 1px solid var(--line); box-shadow: var(--shadow); }
 .tobottom[hidden] { display: none; }
+/* Ältere Nachrichten laden: ganz oben im Chat, solange der Server mehr hat (app/chat.js) */
+.feedmore { display: flex; justify-content: center; padding: 4px 0 10px; }
 .tobottom svg { width: 18px; height: 18px; }
 .tobottom.new::after { content: ""; position: absolute; top: -3px; right: -3px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px var(--bg); }
 .mcptools { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 3px; font-size: 13px; }

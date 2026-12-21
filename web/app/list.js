@@ -129,7 +129,8 @@
   // Vorn das Projekt, dahinter der Titel. Heißt der Agent wie das Projekt, steht es nur einmal da. In der Ansicht eines
   // Projekts (inGroup) entfällt das Projekt, der Titel steht vorn.
   const titleOf = (a, inGroup) => inGroup ? a.title || a.project : a.title && a.title !== a.project ? a.title : "";
-  const projHTML = (a, cid, inGroup) => inGroup ? "" : '<span class="proj" id="' + cid + 'p" data-noi18n>' + esc(a.project) + '</span>';
+  // Lieblingsprojekt: derselbe Stern wie in der Projektliste vor dem Namen
+  const projHTML = (a, cid, inGroup) => inGroup ? "" : '<span class="proj" id="' + cid + 'p" data-noi18n>' + (isFav(projDir(a)) ? '<span class="favmark" role="img" title="Favorit" aria-label="Favorit">' + STAR_SVG + '</span>' : "") + esc(a.project) + '</span>';
   const labelIds = (cid, inGroup) => (inGroup ? "" : cid + "p ") + cid + "t " + cid + "s";
   // Modell, Modus und Effort bzw. die Art des Agents
   const cfgHTML = a => isClaude(a) ? '<span class="cfgmini" title="Modell, Modus und Effort">' + esc(modelName(a.model).split(" ")[0]) + ' · ' + esc((MODE[a.mode] || MODE.default).s.split(" ")[0]) + ' · ' + esc(EFF[a.effort] || a.effort || "?") + '</span>'
@@ -148,6 +149,8 @@
   }
   // Laufen Agents verschiedener Art, trägt jede Zeile ohne Claude ihre Art (gesetzt in renderList)
   let mixedKinds = false;
+  // Scharf nach dem ersten Tippen (events.js, twice): übersteht das Neuzeichnen der Liste
+  const armCls = k => H.armed === k ? " armed" : "";
   // Schlafender Agent: ausgegraut mit hohlem Punkt, Tippen weckt ihn auf und öffnet den Chat
   function sleepCardHTML(a, inGroup) {
     const cid = cardId(a.id), t = titleOf(a, inGroup);
@@ -155,7 +158,7 @@
       '<button type="button" class="cardhit" data-wake="' + esc(a.sessionId) + '" title="Schläft, tippen zum Aufwecken" aria-labelledby="' + labelIds(cid, inGroup) + '"></button>' +
       '<span class="dot sleep"></span>' + projHTML(a, cid, inGroup) +
       '<span class="title" id="' + cid + 't"><b class="zz" data-i18n>Schläft</b>' + (t ? ' · ' + esc(t) : "") + '</span>' +
-      '<span class="time">' + originHTML(a) + '<button type="button" class="rowx hov forget" data-forget="' + esc(a.sessionId) + '" title="Aus der Liste entfernen" aria-label="Aus der Liste entfernen">' + X_SVG + '</button>' +
+      '<span class="time">' + originHTML(a) + '<button type="button" class="rowx hov forget' + armCls("forget:" + a.sessionId) + '" data-armkey data-forget="' + esc(a.sessionId) + '" title="Aus der Liste entfernen" aria-label="Aus der Liste entfernen">' + X_SVG + '</button>' +
       '<span class="ago" id="' + cid + 's">' + esc(ago(a.lastActive || a.sleptAt)) + '</span></span></div>';
   }
   // Ehemaliger Agent (beendet, Fenster zu, VM neu gestartet; über stop_agent archiviert): ausgegraut, Tippen setzt die
@@ -167,7 +170,7 @@
       '<span class="dot ended"></span>' + projHTML(x, cid, inGroup) +
       '<span class="title" id="' + cid + 't"><b class="zz" data-i18n>' + (x.archived ? "Archiviert" : "Beendet") + '</b>' + (t ? ' · ' + esc(t) : "") + '</span>' +
       '<span class="time">' + originHTML(x) + (mixedEnded && !isClaude(x) ? cfgHTML(x) : "") +
-      '<button type="button" class="rowx hov forget" data-ended-forget="' + esc(x.key) + '" title="Aus der Liste entfernen" aria-label="Aus der Liste entfernen">' + X_SVG + '</button>' +
+      '<button type="button" class="rowx hov forget' + armCls("forget:" + x.key) + '" data-armkey data-ended-forget="' + esc(x.key) + '" title="Aus der Liste entfernen" aria-label="Aus der Liste entfernen">' + X_SVG + '</button>' +
       '<span class="ago" id="' + cid + 's">' + esc(ago(x.endedAt)) + '</span></span></div>';
   }
   function cardHTML(a, inGroup) {
@@ -210,7 +213,7 @@
       previewsOf(a).slice(0, 1).map(p => '<button type="button" class="bmark pmark" data-preview="' + Number(p.port) + '" title="Dev-Server ansehen">:' + Number(p.port) + '</button>').join("") +
       autoHTML(a) + leadHTML(a) + (a.parent ? "" : originHTML(a)) + '<span class="ago" id="' + cid + 's">' + esc(ago(st === "working" ? a.since : a.lastActive || a.since, st)) + '</span>' +
       // Neue Anfrage (Verlauf leeren): beim Überfahren anstelle der Zeit, im selben Platz. Nur wenn der Agent nichts tut.
-      (H.canNewChat(a) ? '<button type="button" class="rownew hov' + (H.armed === "newchat:" + a.id ? " armed" : "") + '" data-newchat="' + esc(a.id) + '" title="Verlauf leeren und neue Anfrage stellen">Neu</button>' : "") + '</span>' +
+      (H.canNewChat(a) ? '<button type="button" class="rownew hov' + armCls("newchat:" + a.id) + '" data-armkey data-newchat="' + esc(a.id) + '" title="Verlauf leeren und neue Anfrage stellen">Neu</button>' : "") + '</span>' +
       (cur ? '<span class="meta">' + (a.branch ? '<code data-noi18n>' + esc(a.branch) + '</code> · ' : "") + cfgHTML(a) + '</span>' : "") +
       (H.watchCard ? H.watchCard(a) : "") + ask + '</div>';
   }
@@ -272,10 +275,13 @@
     if (!canResume(x)) { toast("Dieser Agent lässt sich nicht fortsetzen"); return; }
     openSession({ sessionId: x.sessionId, kind: x.kind, project: x.project, cwd: x.cwd });
   }
-  function forgetEnded(key) {
+  // sure = schon bestätigt (zweites Tippen auf das X), sonst mit Rückfrage (Menü)
+  function forgetEnded(key, sure) {
     const x = endedByKey(key); if (!x) return;
+    const go = () => act(() => API.del("/api/history/" + H.enc(x.key))).then(() => { ended.items = ended.items.filter(y => y.key !== key); renderList(); refreshState(); }).catch(() => {});
+    if (sure) { go(); return; }
     H.confirmSheet("Aus der Liste entfernen?", T("„{titel}“ verschwindet aus der Liste der beendeten Agents. Die Sitzung selbst bleibt erhalten.", { titel: x.title || x.project }), [
-      { l: "Entfernen", kind: "danger", act: () => act(() => API.del("/api/history/" + H.enc(x.key))).then(() => { ended.items = ended.items.filter(y => y.key !== key); renderList(); refreshState(); }).catch(() => {}) }, { l: "Abbrechen" }]);
+      { l: "Entfernen", kind: "danger", act: go }, { l: "Abbrechen" }]);
   }
   function toggleEnded() { H.store.set("endedOpen", !H.store.get("endedOpen", false)); renderList(); }
   // Abschnitt "Beendet" unter der Agent-Liste (aufklappbar) bzw. in der Ansicht eines Projekts (nur dessen Agents)
@@ -381,7 +387,7 @@
         g.forEach(a => { const s = shown(a); if (s in c2) c2[s]++; });
         const pills = ["blocked", "working", "done"].filter(s => c2[s]).map(s => '<span class="pill ' + s + '">' + c2[s] + " " + SHORT[s] + '</span>').join("");
         const rest = g.length ? '<span class="pill">alle bereit</span>' : (sh.length ? '<span class="pill">nur Shell</span>' : (zz ? '<span class="pill">schläft</span>' : '<span class="pill">leer</span>'));
-        return '<button type="button" class="space' + (c2.blocked ? " has-blocked" : "") + (g.length ? "" : " dim") + '" data-project="' + esc(d) + '"><span class="nm" data-noi18n>' + (isFav(d) ? '<span class="favmark" aria-hidden="true">' + STAR_SVG + '</span>' : "") + esc(projName(d)) + '</span><span class="n">' + esc(countText(g.length, sh.length)) + '</span>' +
+        return '<button type="button" class="space' + (c2.blocked ? " has-blocked" : "") + (g.length ? "" : " dim") + '" data-project="' + esc(d) + '"><span class="nm" data-noi18n title="' + esc(projName(d)) + '">' + (isFav(d) ? '<span class="favmark" aria-hidden="true">' + STAR_SVG + '</span>' : "") + esc(projName(d)) + '</span><span class="n">' + esc(countText(g.length, sh.length)) + '</span>' +
           '<span class="pr" data-noi18n>' + esc(home(d)) + '</span>' +
           '<span class="st">' + (pills || rest) + (isArch(d) ? '<span class="pill">' + esc(T("Archiv")) + '</span>' : "") + '</span></button>';
       }).join("") + '</div>';

@@ -240,6 +240,8 @@ check "Zustand: ohne Codex und Telegram" sh -c "curl -fsS -H 'X-Herdr-App: 1' $B
 section "Abwählen im Assistenten (Browser, Firewall)"
 sed -i 's/^BROWSER=.*/BROWSER=n/; s/^FIREWALL=.*/FIREWALL=n/' "$STATE/install.conf"
 bash "$SRC/install-legacy.sh" --yes
+# Zeitpunkte von Stopp und Start der App (Neustart dauerte in der CI über eine Minute)
+journalctl --user -u "$UNIT" --since "-3 min" -o short-precise --no-pager 2>/dev/null | grep -E "Stopping|Stopped|Starting|Started|Killing|timed out|lauscht|Deactivated|Main process" | sed 's/^/  journal: /' || true
 check "Einstellungen aus der App bleiben (Codex, Telegram aus)" jq -e '(.kinds | index("codex")) == null and .telegram == false' "$F"
 check "Antwortknöpfe bleiben aus" sh -c "! grep -q herdr-pocket:antworten '$HOME/.claude/CLAUDE.md'"
 check "Chrome-Container gestoppt" sh -c "! sudo docker ps --format '{{.Names}}' | grep -qx browser"

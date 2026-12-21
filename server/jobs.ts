@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from "fs";
 import { writeAtomic } from "./atomic.ts";
 import { join } from "path";
 import { feedDigest, fenceData } from "./talk.ts";
-import { DEFAULT_OPT_PROMPTS } from "./optprompts.ts";
+import { DEFAULT_OPT_PROMPTS, OPT_FRAME, fillOptVars, hasOptVar, usesOptVars } from "./optprompts.ts";
 import type { FeedItem } from "./transcript.ts";
 
 export class JobError extends Error { constructor(public status: number, msg: string) { super(msg); } }
@@ -191,9 +191,24 @@ export async function optimizePrompt(spawn: Spawn, j: { name?: string; prompt?: 
   if (!prompt) throw new JobError(400, "Aufgabe fehlt");
   if (prompt.length > 20000) throw new JobError(400, "Aufgabe ist zu lang");
   const to = [j.telegram ? "Telegram" : "", j.email ? "E-Mail an " + j.email : ""].filter(Boolean).join(" und ") || "nur Push-Nachricht in der App";
+  const sys = system?.trim() || DEFAULT_OPT_PROMPTS[kind];
+  // Prompt mit Variablen ({{nachricht}}, {{verlauf}} …, optprompts.ts): Werte einsetzen, das Ganze geht als Nachricht.
+  // Fehlt die Variable für den Text selbst, kommt er hinten dran, sonst gäbe es nichts zu überarbeiten.
+  if (usesOptVars(kind, sys)) {
+    const fenced = "<<<\n" + prompt + "\n>>>", textVar = kind === "agent" ? "nachricht" : "aufgabe";
+    const vals: Record<string, string> = kind === "agent" ? { nachricht: fenced, ordner: j.cwd || "(unbekannt)", verlauf: "" }
+      : { aufgabe: fenced, name: j.name || "(ohne Namen)", ordner: j.cwd || "(unbekannt)", zustellung: to };
+    let tpl = sys;
+    if (!hasOptVar(tpl, textVar)) tpl += "\n\n" + (kind === "agent" ? "Nachricht" : "Aufgabe") + ", die du überarbeiten sollst:\n{{" + textVar + "}}";
+    if (kind === "agent") {
+      const ctx = hasOptVar(tpl, "verlauf") && j.feed?.length ? optimizeContext(j.feed, OPT_USER_BYTES - bytes(fillOptVars(tpl, vals)) - 200) : "";
+      vals.verlauf = ctx || "(kein Verlauf)";
+    }
+    return askText(spawn, OPT_FRAME, fillOptVars(tpl, vals), model, j.cwd, ask);
+  }
+  // Eigener Prompt ohne Variablen (von früher): Systemprompt, Ordner, Verlauf und Text kommen wie bisher als Nachricht
   const msg = "Nachricht, die du überarbeiten sollst:\n<<<\n" + prompt + "\n>>>";
   const head = "Ordner des Agenten: " + (j.cwd || "(unbekannt)") + "\n\n";
-  const sys = system?.trim() || DEFAULT_OPT_PROMPTS[kind];
   // Ein längerer eigener Prompt geht vom Platz für den Verlauf ab (bei Codex und Co. stehen beide in einem Argument)
   const extra = Math.max(0, bytes(sys) - bytes(DEFAULT_OPT_PROMPTS[kind]));
   const ctx = kind === "agent" && j.feed?.length ? optimizeContext(j.feed, OPT_USER_BYTES - bytes(head + msg) - 200 - extra) : "";

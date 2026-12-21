@@ -190,7 +190,7 @@
     const href = el.href || el.getAttribute("href") || "";
     if (!href || /^javascript:/i.test(href)) return [];
     if (el.hasAttribute("download")) return [{ l: "Herunterladen", act: () => el.click() }, { l: "Dateiname kopieren", act: () => copy(el.getAttribute("download")) }];
-    return [{ l: "Link öffnen", act: () => el.click() }, { l: "Link kopieren", act: () => copy(href.replace(/^x-safari-/, ""), "Link kopiert") }];
+    return [{ l: "Link öffnen", act: () => el.click() }, { l: "Link kopieren", act: () => copy(href, "Link kopiert") }];
   } });
   // Bild im Chat
   ctxAdd({ sel: "[data-img]", items: el => [{ l: "Bild ansehen", act: () => el.click() }, { l: "Pfad kopieren", act: () => copy(el.dataset.img) }] });
@@ -221,6 +221,18 @@
       { l: "Nachricht kopieren", act: () => copy(v, "Nachricht kopiert") },
       $("#msg") ? { l: "Wieder ins Eingabefeld", act: () => intoComposer(v, "Nachricht steht im Eingabefeld") } : null,
       rw ? { l: "Ab hier neu", act: () => H.rewindOpen(el) } : null,
+    ];
+  } });
+  // Antwortknopf: Text ins Eingabefeld (zum Ergänzen statt sofort senden), kopieren, senden. An einer älteren Antwort mit
+  // demselben Verweis, den auch das Antippen mitschickt (withRef, chat.js)
+  ctxAdd({ sel: "[data-quick]", touch: true, title: "Antwortknopf", items: el => {
+    if (!inFeed(el)) return [];
+    const box = el.closest(".quick"), ref = box && box.dataset.qref, v = el.dataset.quick;
+    const full = ref ? H.withRef(ref, v) : v;
+    return [
+      $("#msg") ? { l: "Ins Eingabefeld übernehmen", act: () => intoComposer(full, "Text steht im Eingabefeld") } : null,
+      { l: "Text kopieren", act: () => copy(full, "Text kopiert") },
+      el.disabled ? null : { l: "Sofort senden", act: () => el.click() },
     ];
   } });
   // Wartende Nachricht in der Warteschlange
@@ -288,7 +300,7 @@
         wake ? { l: "Aufwecken", act: () => wake.click() } : null,
         z && z.sessionId ? { l: "Sitzungs-ID kopieren", act: () => copy(z.sessionId) } : null,
         ...tempItems(z),
-        rm ? { l: "Aus der Liste entfernen", kind: "danger", act: () => rm.click() } : null,
+        rm ? { l: "Aus der Liste entfernen", kind: "danger", act: () => H.forgetSleeper(rm.dataset.forget) } : null,
       ];
     }
     if (el.classList.contains("ended")) {
@@ -297,7 +309,7 @@
         go && x && x.sessionId ? { l: "Fortsetzen", act: () => go.click() } : null,
         x && x.cwd ? { l: "Ordner kopieren", act: () => copy(x.cwd) } : null,
         x && x.sessionId ? { l: "Sitzungs-ID kopieren", act: () => copy(x.sessionId) } : null,
-        rm ? { l: "Aus der Liste entfernen", kind: "danger", act: () => rm.click() } : null,
+        rm ? { l: "Aus der Liste entfernen", kind: "danger", act: () => H.forgetEnded(rm.dataset.endedForget) } : null,
       ];
     }
     return agentItems(byId(el.dataset.card), true);
@@ -336,7 +348,7 @@
       { l: box && box.classList.contains("open") ? "Änderungen zuklappen" : "Änderungen ansehen", act: () => el.click() },
       { l: "Pfad kopieren", act: () => copy(p) },
       relToChat(p),
-      dis ? { l: "Verwerfen", kind: "danger", act: () => dis.click() } : null,
+      dis && state.agent ? { l: "Verwerfen", kind: "danger", act: () => H.discardFile(state.agent, p) } : null,
     ];
   } });
   // Idee im Backlog (am Handy nur über den Rahmen der Karte, der Text öffnet das Bearbeiten)

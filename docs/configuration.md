@@ -2,7 +2,7 @@
 
 [← README](../README.md)
 
-All settings are environment variables. The setup wizard writes them to `~/.config/herdr-app/docker/.env`; most of them can also be changed in the app under *Settings*.
+All settings are environment variables. The setup wizard writes them to `~/.config/herdr-app/docker/.env`; most of them can also be changed in the app under *Settings*. The settings stored in the app can also be read and changed over the remote control, see [Settings over MCP](remote-mcp.md#settings).
 
 | Variable | Default | Purpose |
 |---|---|---|
