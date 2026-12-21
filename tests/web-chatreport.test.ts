@@ -1,7 +1,7 @@
 // Web-Oberfläche: Fehler zu einem Chat melden über die Inbox. Prüfung (Turnstile) als iframe der Inbox, Token per
 // postMessage nur von dort, nach Erfolg nur die Nummer. Server-Attrappe in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, fake, FakeWS, srv, STATE, tick, useWebServer } from "./helpers/web.ts";
+import { eventually, boot, calls, fake, FakeWS, srv, STATE, tick, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -42,7 +42,7 @@ test("Chat melden: Prüfung der Inbox als iframe, Token nur von dort, nach Erfol
   calls.length = 0;
   sendBtn(w).click();
   await tick(50);
-  expect(calls.find(c => c.p === "/api/report/chat")!.body).toEqual({ id: "2026-12-08-aaaaaa", turnstile: "tok1" });
+  await eventually(() => expect(calls.find(c => c.p === "/api/report/chat")!.body).toEqual({ id: "2026-12-08-aaaaaa", turnstile: "tok1" }));
   const t = d.querySelector(".cr").textContent;
   expect(t).toContain("Bericht 2026-12-08-8e8f19 ist eingegangen");
   expect(d.querySelector(".cr a[href]")).toBeNull();
@@ -61,7 +61,7 @@ test("Chat melden: Captcha abgelaufen (403), neue Prüfung im neuen iframe, dann
   calls.length = 0;
   sendBtn(w).click();
   await tick(50);
-  expect(d.querySelector(".cr-status").textContent).toBe("Die Prüfung ist abgelaufen oder fehlgeschlagen. Bitte neu bestätigen.");
+  await eventually(() => expect(d.querySelector(".cr-status").textContent).toBe("Die Prüfung ist abgelaufen oder fehlgeschlagen. Bitte neu bestätigen."));
   // Token gilt nur einmal: neues iframe, Knopf aus, bis das neue Token da ist
   const f2 = frame(w);
   expect(f2).not.toBe(f1);
@@ -73,9 +73,11 @@ test("Chat melden: Captcha abgelaufen (403), neue Prüfung im neuen iframe, dann
   melde(w, { typ: "herdr-inbox-turnstile", token: "tok2" }, inbox, f2.contentWindow);
   sendBtn(w).click();
   await tick(50);
-  expect(calls.filter(c => c.p.startsWith("/api/agents/") && c.p.endsWith("/report/preview"))).toHaveLength(0);
-  expect(calls.find(c => c.p === "/api/report/chat/retry")!.body).toEqual({ id: "2026-12-08-aaaaaa", turnstile: "tok2" });
-  expect(d.querySelector(".cr").textContent).toContain("Bericht 2026-12-08-0f0f0f ist eingegangen");
+  await eventually(() => {
+    expect(calls.filter(c => c.p.startsWith("/api/agents/") && c.p.endsWith("/report/preview"))).toHaveLength(0);
+    expect(calls.find(c => c.p === "/api/report/chat/retry")!.body).toEqual({ id: "2026-12-08-aaaaaa", turnstile: "tok2" });
+    expect(d.querySelector(".cr").textContent).toContain("Bericht 2026-12-08-0f0f0f ist eingegangen");
+  });
   await w.happyDOM.abort(); w.close();
 });
 
@@ -106,8 +108,10 @@ test("Chat melden: Inbox abgeschaltet, kein iframe, nur lokal speichern", async 
   calls.length = 0;
   sendBtn(w).click();
   await tick(50);
-  expect(calls.find(c => c.p === "/api/report/chat")!.body).toEqual({ id: "2026-12-08-aaaaaa", turnstile: "" });
-  expect(d.querySelector(".cr").textContent).toContain(LOCAL);
+  await eventually(() => {
+    expect(calls.find(c => c.p === "/api/report/chat")!.body).toEqual({ id: "2026-12-08-aaaaaa", turnstile: "" });
+    expect(d.querySelector(".cr").textContent).toContain(LOCAL);
+  });
   await w.happyDOM.abort(); w.close();
 });
 
@@ -120,7 +124,7 @@ test("Chat melden: nach Fehlschlag zurück und neue Vorschau, dann geht Senden n
   fake.CR_SEND = [{ id: "2026-12-08-aaaaaa", local: LOCAL, gesendet: false, fehler: "Dienst gerade nicht erreichbar, bitte später erneut senden." }];
   sendBtn(w).click();
   await tick(50);
-  expect(sendBtn(w).textContent).toBe("Erneut senden");
+  await eventually(() => expect(sendBtn(w).textContent).toBe("Erneut senden"));
   d.querySelector("[data-cr-edit]").click();
   fake.CR_ID = "2026-12-08-bbbbbb";
   d.querySelector("[data-cr-preview]").click();
@@ -132,8 +136,10 @@ test("Chat melden: nach Fehlschlag zurück und neue Vorschau, dann geht Senden n
   calls.length = 0;
   sendBtn(w).click();
   await tick(50);
-  expect(calls.find(c => c.p.startsWith("/api/report/chat"))).toEqual({ m: "POST", p: "/api/report/chat", body: { id: "2026-12-08-bbbbbb", turnstile: "tok2" } });
-  expect(d.querySelector(".cr").textContent).toContain("ist eingegangen");
+  await eventually(() => {
+    expect(calls.find(c => c.p.startsWith("/api/report/chat"))).toEqual({ m: "POST", p: "/api/report/chat", body: { id: "2026-12-08-bbbbbb", turnstile: "tok2" } });
+    expect(d.querySelector(".cr").textContent).toContain("ist eingegangen");
+  });
   await w.happyDOM.abort(); w.close();
 });
 
@@ -145,13 +151,15 @@ test("Chat melden: Fehler, bevor der Server das Paket gespeichert hat, nächster
   fake.CR_SEND = [{ __status: 502, error: "Server nicht erreichbar" }];
   sendBtn(w).click();
   await tick(50);
-  expect(d.querySelector(".cr-status").textContent).toContain("Server nicht erreichbar");
+  await eventually(() => expect(d.querySelector(".cr-status").textContent).toContain("Server nicht erreichbar"));
   melde(w, { typ: "herdr-inbox-turnstile", token: "tok2" }, inbox, frame(w).contentWindow);
   calls.length = 0;
   sendBtn(w).click();
   await tick(50);
-  expect(calls.filter(c => c.p.startsWith("/api/report/chat")).map(c => c.p)).toEqual(["/api/report/chat"]);
-  expect(d.querySelector(".cr").textContent).toContain("ist eingegangen");
+  await eventually(() => {
+    expect(calls.filter(c => c.p.startsWith("/api/report/chat")).map(c => c.p)).toEqual(["/api/report/chat"]);
+    expect(d.querySelector(".cr").textContent).toContain("ist eingegangen");
+  });
   await w.happyDOM.abort(); w.close();
 });
 

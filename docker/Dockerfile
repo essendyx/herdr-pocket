@@ -15,7 +15,8 @@ ARG HERDR_POCKET_COMMIT=""
 
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 TZ=Europe/Berlin TINI_SUBREAPER=1
 
-RUN apt-get update -qq \
+RUN printf 'Acquire::Retries "5";\n' > /etc/apt/apt.conf.d/80-retries \
+ && apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends \
       ca-certificates curl git jq ripgrep sqlite3 iproute2 openssh-client python3 bubblewrap age tini \
       unzip xz-utils less procps tzdata util-linux bash-completion nano \

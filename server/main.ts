@@ -99,6 +99,7 @@ import { SummaryCache, type Ask as SumAsk, type SumMsg } from "./mcpsummary.ts";
 import { agentDiff } from "./mcpdiff.ts";
 import { usageResult, type CodexPart } from "./mcpusage.ts";
 import { autoCloseOf, autoPick, AUTO_CLOSE_HOURS, type CleanCand } from "./mcpcleanup.ts";
+import { STORAGE_DAYS, type McpSettingsApi } from "./mcpsettings.ts";
 import { prStatus, clearPrCache } from "./mcpprs.ts";
 import { mergePr } from "./mcpmerge.ts";
 import { listRepos } from "./overview.ts";
@@ -2444,7 +2445,7 @@ async function route(req: Request, url: URL): Promise<Response> {
   if (req.method === "GET" && p === "/api/settings/storage") return json({ days: cleanupDays(), ...storageUsage(UPLOAD_DIR, IMG_DIR) });
   if (req.method === "PUT" && p === "/api/settings/storage") {
     const d = Number((await body()).days);
-    if (![0, 7, 14, 30, 90].includes(d)) return fail(400, "Ungültige Frist");
+    if (!STORAGE_DAYS.includes(d)) return fail(400, "Ungültige Frist");
     writeJson("storage.json", { days: d }); runCleanup();
     return json({ days: d, ...storageUsage(UPLOAD_DIR, IMG_DIR) });
   }
@@ -2490,6 +2491,8 @@ async function route(req: Request, url: URL): Promise<Response> {
   }
   // Einstellungen: Browser-Integration (Chrome-Container, DevTools); den MCP-Server browser verwaltet die Liste der MCP-Server
   if (req.method === "GET" && p === "/api/settings/browser") return json({ ...(await browserStatus(run, fetch, { docker: !!DOCKER, cdpUrl: CDP_BASE })), canRestart: !DOCKER || ctlAvailable(STATE_DIR), tabs: tabsConfig() });
+  // Nur die Tabs, ohne Abfrage des Browsers (für die Fernsteuerung, mcpsettings.ts)
+  if (req.method === "GET" && p === "/api/settings/browser/tabs") return json({ tabs: tabsConfig() });
   if (req.method === "PUT" && p === "/api/settings/browser/tabs") {
     try { const tabs = parseTabsConfig(await body(), tabsConfig()); writeJson("browsertabs.json", tabs); return json({ tabs }); }
     catch (e) { if (e instanceof TabsConfigError) return fail(400, e.message); throw e; }
@@ -2983,7 +2986,7 @@ const mcpSummaryAsk = (): SumAsk | null => {
   };
 };
 // Vorspann im Aktivitätsprotokoll je Schreibaktion per MCP
-const MCP_LOG: Record<string, string> = { job: "Auftrag ", watch: "Push mit Fazit, wenn fertig: ", schedule: "Vorgemerkt: ", unschedule: "Vormerkung verworfen: ", stop: "Agent beendet, ", send: "Nachricht: ", force: "Unterbrochen, dann Nachricht: ", cancel: "Abgebrochen: ", start: "Agent gestartet: ", project: "Projekt angelegt: ", archive: "Archiv: ", merge: "PR gemergt: " };
+const MCP_LOG: Record<string, string> = { job: "Auftrag ", watch: "Push mit Fazit, wenn fertig: ", schedule: "Vorgemerkt: ", unschedule: "Vormerkung verworfen: ", stop: "Agent beendet, ", send: "Nachricht: ", force: "Unterbrochen, dann Nachricht: ", cancel: "Abgebrochen: ", start: "Agent gestartet: ", project: "Projekt angelegt: ", archive: "Archiv: ", merge: "PR gemergt: ", settings: "Einstellungen geändert: " };
 const mcpAgent = (id: string) => { const a = agentOf(id); if (!a) throw new ActionError(404, "Agent not found"); return a; };
 // Wie "Agent beenden" in der App: /exit, Fenster zu. Mit force zuerst unterbrechen (Esc), sonst nähme Claude /exit
 // erst nach dem laufenden Schritt an. Ob der Agent in der Liste der beendeten bleibt, sagt endMarks dem Poller.
@@ -3163,8 +3166,33 @@ setInterval(() => { void afterTick().catch(e => console.error("after_pr:", e)); 
 let mcpWatches: Watch[] = cleanWatches(readJson("mcp-watch.json", []));
 const saveWatches = (next: Watch[]) => { if (next !== mcpWatches) { mcpWatches = next; writeJson("mcp-watch.json", mcpWatches); } };
 poller.addEventListener("snapshot", () => { if (poller.snapshot.ok) saveWatches(pruneWatches(mcpWatches, new Set(poller.snapshot.agents.map(a => a.id)), Date.now())); });
+// Einstellungen per MCP (mcpsettings.ts): dieselben Wege wie die Einstellungsseite der App, also gleiche Prüfung und Nebenwirkungen.
+// Nur feste Wege aus mcpsettings.ts, aufgerufen nach der Anmeldung am MCP-Endpunkt.
+async function settingsApi(method: "GET" | "PUT", path: string, body?: unknown): Promise<any> {
+  if (!path.startsWith("/api/settings") && path !== "/api/models") throw new ActionError(400, "Not a settings path");
+  const u = new URL("http://127.0.0.1" + path);
+  const res = await route(new Request(u.toString(), { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }), u);
+  const j: any = await res.json().catch(() => ({}));
+  if (!res.ok) throw new ActionError(res.status, String(j?.error || "Request failed").slice(0, 300));
+  return j;
+}
+const mcpSettings: McpSettingsApi = {
+  read: path => settingsApi("GET", path),
+  async write(path, body) {
+    mcpWrite();
+    const r = await settingsApi("PUT", path, body);
+    scheduleState();
+    return r;
+  },
+  server: () => ({
+    origin: ORIGIN, auth: CFG.auth.kind, listen: HOST + ":" + PORT, projects: PROJECTS_ROOT, state: STATE_DIR, previewOrigin: PREVIEW_ORIGIN,
+    browserUi: !!BROWSER, docker: !!DOCKER, commit: process.env.HERDR_POCKET_COMMIT || "", remoteAuth: MCP_OIDC ? "oidc" : "cloudflare",
+    aiKeyFromEnv: !!process.env.HERDR_APP_AI_KEY, smtpPassFromEnv: !!process.env.HERDR_APP_SMTP_PASS,
+  }),
+};
 const mcpDeps: McpDeps = {
   mode: mcpMode,
+  settings: mcpSettings,
   watch(id) {
     const a = mcpAgent(id);
     mcpWrite();

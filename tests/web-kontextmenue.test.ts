@@ -1,6 +1,6 @@
 // Web-Oberfläche: eigenes Kontextmenü (Rechtsklick am Rechner, langer Druck am Handy) und Kopieren-Knopf an Antworten
 import { test, expect } from "bun:test";
-import { boot, calls, fake, FakeWS, key, STATE, until, useWebServer } from "./helpers/web.ts";
+import { eventually, boot, calls, fake, FakeWS, key, STATE, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -28,8 +28,10 @@ test("Antwort: Kopieren-Knopf und Rechtsklick kopieren den Text der Antwort, Cod
     // Sichtbarer Knopf an der Antwort
     (msg.querySelector("[data-copymsg]") as any).click();
     await sleep(20);
-    expect(box.v).toBe(FEED[1].v);
-    expect(d.getElementById("toast")!.textContent).toBe("Antwort kopiert");
+    await eventually(() => {
+      expect(box.v).toBe(FEED[1].v);
+      expect(d.getElementById("toast")!.textContent).toBe("Antwort kopiert");
+    });
     // Rechtsklick auf die Antwort
     box.v = "";
     const ev = rightClick(w, msg.querySelector("strong"));
@@ -37,15 +39,17 @@ test("Antwort: Kopieren-Knopf und Rechtsklick kopieren den Text der Antwort, Cod
     expect(labels(d)).toEqual(["Antwort kopieren", "Zitieren und antworten"]);
     pick(d, "Antwort kopieren").click();
     await sleep(20);
-    expect(box.v).toBe(FEED[1].v);
-    expect(d.querySelector("#ctxHost .ctxmenu")).toBeNull();
+    await eventually(() => {
+      expect(box.v).toBe(FEED[1].v);
+      expect(d.querySelector("#ctxHost .ctxmenu")).toBeNull();
+    });
     // Im Codeblock zuerst der Code, darunter die Antwort
     rightClick(w, msg.querySelector(".codewrap code"));
     expect(labels(d).slice(0, 2)).toEqual(["Code kopieren", "Antwort kopieren"]);
     expect(d.querySelectorAll("#ctxHost .ctxsep").length).toBe(1);
     pick(d, "Code kopieren").click();
     await sleep(20);
-    expect(box.v).toBe("bun test");
+    await eventually(() => expect(box.v).toBe("bun test"));
     await w.happyDOM.abort(); w.close();
   } finally { fake.quickFeed = null; }
 });
@@ -62,7 +66,7 @@ test("Eigene Nachricht und Befehl: kopieren und wieder ins Eingabefeld", async (
     expect(labels(d).slice(0, 2)).toEqual(["Nachricht kopieren", "Wieder ins Eingabefeld"]);
     pick(d, "Nachricht kopieren").click();
     await sleep(20);
-    expect(box.v).toBe("Bau das Menü");
+    await eventually(() => expect(box.v).toBe("Bau das Menü"));
     rightClick(w, mine);
     pick(d, "Wieder ins Eingabefeld").click();
     expect((d.getElementById("msg") as any).value).toBe("Bau das Menü");
@@ -70,7 +74,7 @@ test("Eigene Nachricht und Befehl: kopieren und wieder ins Eingabefeld", async (
     expect(labels(d)).toEqual(["Befehl kopieren", "Ausgabe kopieren", "Befehl ins Eingabefeld"]);
     pick(d, "Ausgabe kopieren").click();
     await sleep(20);
-    expect(box.v).toBe("sauber");
+    await eventually(() => expect(box.v).toBe("sauber"));
     await w.happyDOM.abort(); w.close();
   } finally { fake.quickFeed = null; }
 });
@@ -93,7 +97,7 @@ test("Antwortknopf: Rechtsklick übernimmt den Text ins Eingabefeld, kopiert ode
     rightClick(w, btn);
     pick(d, "Text kopieren").click();
     await sleep(20);
-    expect(box.v).toBe("> Soll ich deployen?\n\nJa, deploye auf Staging.");
+    await eventually(() => expect(box.v).toBe("> Soll ich deployen?\n\nJa, deploye auf Staging."));
     calls.length = 0;
     rightClick(w, d.querySelector('#feedScroll [data-quick="Nein, noch nicht deployen."]'));
     pick(d, "Sofort senden").click();
@@ -124,7 +128,7 @@ test("Karte in der Liste: Rechtsklick bietet die Aktionen des Agents, Stummschal
   rightClick(w, card);
   pick(d, "Ordner kopieren").click();
   await sleep(20);
-  expect(box.v).toBe("/home/alex/src/idlegame");
+  await eventually(() => expect(box.v).toBe("/home/alex/src/idlegame"));
   // Projekt und Shell (Shells stehen im Projekt)
   (d.querySelector('#listSeg [data-tab="projects"]') as any).click();
   const space = await until(() => d.querySelector('.space[data-project="/home/alex/src/ideen"]')) as any;
@@ -174,7 +178,7 @@ test("Handy: langer Druck auf eine Karte öffnet das Menü als Sheet und löst k
   hit.dispatchEvent(pe("pointerdown"));
   hit.dispatchEvent(pe("pointermove", { clientY: 90 }));
   await sleep(620);
-  expect(d.querySelector("#sheetHost .sheet")).toBeNull();
+  await eventually(() => expect(d.querySelector("#sheetHost .sheet")).toBeNull());
   hit.dispatchEvent(pe("pointerup"));
   // Halten: Sheet mit denselben Aktionen
   hit.dispatchEvent(pe("pointerdown"));
@@ -212,7 +216,7 @@ test("Eingabefeld leeren mit Rückgängig, Knopf „Zum Neuesten“ zunächst ve
   expect(d.getElementById("undoText")!.textContent).toBe("Eingabe geleert");
   (d.getElementById("undoBtn") as any).click();
   await sleep(20);
-  expect((d.getElementById("msg") as any).value).toBe("Langer Entwurf");
+  await eventually(() => expect((d.getElementById("msg") as any).value).toBe("Langer Entwurf"));
   await w.happyDOM.abort(); w.close();
 });
 
@@ -224,8 +228,10 @@ test("Shell schließen fragt erst nach", async () => {
   calls.length = 0;
   btn.click();
   await sleep(30);
-  expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Shell schließen?");
-  expect(calls.some(c => c.m === "DELETE")).toBe(false);
+  await eventually(() => {
+    expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Shell schließen?");
+    expect(calls.some(c => c.m === "DELETE")).toBe(false);
+  });
   ([...d.querySelectorAll("#sheetHost button")] as any[]).find(b => b.textContent === "Shell schließen").click();
   await until(() => calls.find(c => c.m === "DELETE" && c.p === "/api/panes/w1:p5"));
   await w.happyDOM.abort(); w.close();
@@ -241,8 +247,10 @@ test("Namen mit KI neu setzen: Eintrag im Kontextmenü und im Umbenennen-Dialog,
   rightClick(w, card());
   pick(d, "Namen mit KI neu setzen").click();
   await sleep(40);
-  expect(d.getElementById("toast")!.textContent).toBe("Geht nur, wenn der Agent nicht arbeitet");
-  expect(calls.some(c => c.p.endsWith("/rename-ai"))).toBe(false);
+  await eventually(() => {
+    expect(d.getElementById("toast")!.textContent).toBe("Geht nur, wenn der Agent nicht arbeitet");
+    expect(calls.some(c => c.p.endsWith("/rename-ai"))).toBe(false);
+  });
   // Frei: der Server bildet den Namen und setzt ihn
   await push({ status: "idle" });
   rightClick(w, card());

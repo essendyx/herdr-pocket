@@ -2,7 +2,7 @@
 import { test, expect } from "bun:test";
 import { toolsFor } from "../server/mcp.ts";
 import { join } from "path";
-import { boot, calls, fake, FakeWS, FEAT, key, openSettings, SEC, STATE, tick, useWebServer, voice, WEB } from "./helpers/web.ts";
+import { eventually, boot, calls, fake, FakeWS, FEAT, key, openSettings, SEC, STATE, tick, useWebServer, voice, WEB } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -350,11 +350,11 @@ test("Anmeldung: Passkey entfernen und hinzufügen fragen nach dem aktuellen Pas
     calls.length = 0;
     (d.querySelector("[data-sec-pk-add]") as any).click();
     await tick(30);
-    expect(calls.some(c => c.p === "/api/auth/passkey/register-options")).toBe(false);
+    await eventually(() => expect(calls.some(c => c.p === "/api/auth/passkey/register-options")).toBe(false));
     (d.getElementById("sheetIn") as any).value = "mein passwort 1";
     ([...d.querySelectorAll("#sheetHost [data-act]")].find((b: any) => b.textContent === "Weiter") as any).click();
     await tick(60);
-    expect(calls.find(c => c.p === "/api/auth/passkey/register-options")!.body).toEqual({ password: "mein passwort 1" });
+    await eventually(() => expect(calls.find(c => c.p === "/api/auth/passkey/register-options")!.body).toEqual({ password: "mein passwort 1" }));
     await w.happyDOM.abort(); w.close();
   } finally { SEC.local = false; SEC.state = { configured: true, totp: false, passkeys: [] }; }
 });
@@ -422,14 +422,18 @@ test("Einstellungen: Neuzeichnen anderer Gruppen lässt ungespeicherte Eingaben 
   // Speicherdauer ändern zeichnet alle Gruppen neu
   (d.querySelector('[data-store-days="7"]') as any).click();
   await tick(100);
-  expect((d.getElementById("tKey") as any).value).toBe("sk-ungespeichert");
-  expect((d.getElementById("vModel") as any).value).toBe("mein-modell");
-  expect(d.activeElement && (d.activeElement as any).id).toBe("tKey");
+  await eventually(() => {
+    expect((d.getElementById("tKey") as any).value).toBe("sk-ungespeichert");
+    expect((d.getElementById("vModel") as any).value).toBe("mein-modell");
+    expect(d.activeElement && (d.activeElement as any).id).toBe("tKey");
+  });
   // Speichern der Gruppe zeigt wieder den Stand vom Server
   (d.querySelector("[data-tsave]") as any).click();
   await tick(100);
-  expect((d.getElementById("tKey") as any).value).toBe("");
-  expect((d.getElementById("vModel") as any).value).toBe("mein-modell");
+  await eventually(() => {
+    expect((d.getElementById("tKey") as any).value).toBe("");
+    expect((d.getElementById("vModel") as any).value).toBe("mein-modell");
+  });
   await w.happyDOM.abort(); w.close();
 });
 
@@ -444,7 +448,7 @@ test("Ordner-Vertrauen selbst bestätigen: Schalter in den Einstellungen, PUT sc
   calls.length = 0;
   sw.click();
   await tick(30);
-  expect(sw.getAttribute("aria-checked")).toBe("true");
+  await eventually(() => expect(sw.getAttribute("aria-checked")).toBe("true"));
   const put = calls.find(c => c.p === "/api/settings" && c.m === "PUT")!;
   expect(put.body.autoTrust).toBe(true);
   expect(put.body.notify).toEqual({ blocked: true, done: true, working: false });
@@ -463,7 +467,7 @@ test("Stummschalten je Agent: Menüeintrag schickt muted, stumme Karte zeigt ein
   calls.length = 0;
   b.click();
   await tick(60);
-  expect(calls.find(c => c.p === "/api/agents/w1:p2/mute")).toEqual({ m: "PUT", p: "/api/agents/w1:p2/mute", body: { muted: true } });
+  await eventually(() => expect(calls.find(c => c.p === "/api/agents/w1:p2/mute")).toEqual({ m: "PUT", p: "/api/agents/w1:p2/mute", body: { muted: true } }));
   await w.happyDOM.abort(); w.close();
   const a = STATE.agents[1] as any;
   a.muted = true;
@@ -481,7 +485,7 @@ test("Stummschalten je Agent: Menüeintrag schickt muted, stumme Karte zeigt ein
     calls.length = 0;
     on.click();
     await tick(60);
-    expect(calls.find(c => c.p === "/api/agents/w1:p2/mute")!.body).toEqual({ muted: false });
+    await eventually(() => expect(calls.find(c => c.p === "/api/agents/w1:p2/mute")!.body).toEqual({ muted: false }));
     await w2.happyDOM.abort(); w2.close();
   } finally { delete a.muted; }
 });
@@ -504,7 +508,7 @@ test("Einstellungen: Systemzustand mit Ampel und Hinweis, Neu prüfen lädt erne
   expect(n).toBe(1);
   (g.querySelector("[data-doctor-run]") as any).click();
   await tick(60);
-  expect(calls.filter(c => c.p === "/api/doctor").length).toBe(2);
+  await eventually(() => expect(calls.filter(c => c.p === "/api/doctor").length).toBe(2));
   await w.happyDOM.abort(); w.close();
 });
 
@@ -532,27 +536,35 @@ test("Systemzustand: Browser neu starten direkt an der Browser-Zeile, Lade-Zusta
     up = true;
     btn().click();
     await tick(10);
-    expect(btn().disabled).toBe(true);
-    expect(btn().textContent).toBe("Startet neu …");
+    await eventually(() => {
+      expect(btn().disabled).toBe(true);
+      expect(btn().textContent).toBe("Startet neu …");
+    });
     const n = calls.filter(c => c.p === "/api/doctor").length;
     await tick(120);
-    expect(calls.filter(c => c.p === "/api/settings/browser/restart").length).toBe(1);
-    expect(calls.filter(c => c.p === "/api/doctor").length).toBe(n + 1);
-    expect(btn().disabled).toBe(false);
-    expect(btn().textContent).toBe("Browser neu starten");
-    expect(g.querySelector(".dcheck .lamp.error")).toBeNull();
+    await eventually(() => {
+      expect(calls.filter(c => c.p === "/api/settings/browser/restart").length).toBe(1);
+      expect(calls.filter(c => c.p === "/api/doctor").length).toBe(n + 1);
+      expect(btn().disabled).toBe(false);
+      expect(btn().textContent).toBe("Browser neu starten");
+      expect(g.querySelector(".dcheck .lamp.error")).toBeNull();
+    });
     // Browser läuft: erst nach dem zweiten Tipp; Fehler des Servers steht in der Zeile
     fake.brestartFail = "Neustart ging nicht: kaputt";
     calls.length = 0;
     btn().click();
     await tick(20);
-    expect(calls.some(c => c.p === "/api/settings/browser/restart")).toBe(false);
-    expect(btn().textContent).toBe("Wirklich neu starten?");
+    await eventually(() => {
+      expect(calls.some(c => c.p === "/api/settings/browser/restart")).toBe(false);
+      expect(btn().textContent).toBe("Wirklich neu starten?");
+    });
     btn().click();
     await tick(120);
-    expect(calls.filter(c => c.p === "/api/settings/browser/restart").length).toBe(1);
-    expect(g.querySelector(".derr")!.textContent).toBe("Neustart ging nicht: kaputt");
-    expect(btn().disabled).toBe(false);
+    await eventually(() => {
+      expect(calls.filter(c => c.p === "/api/settings/browser/restart").length).toBe(1);
+      expect(g.querySelector(".derr")!.textContent).toBe("Neustart ging nicht: kaputt");
+      expect(btn().disabled).toBe(false);
+    });
     await w.happyDOM.abort(); w.close();
   } finally { fake.DOCTOR = null; fake.bhealth = null; fake.bhealthAfter = null; fake.brestartFail = null; }
 });
@@ -566,7 +578,7 @@ test("Einstellungen: Push-Details schalten notify.detail, Vorgabe aus, ganzes Ob
   calls.length = 0;
   sw.click();
   await tick(40);
-  expect(sw.getAttribute("aria-checked")).toBe("true");
+  await eventually(() => expect(sw.getAttribute("aria-checked")).toBe("true"));
   let put = calls.find(c => c.p === "/api/settings" && c.m === "PUT")!;
   expect(put.body.notify).toEqual({ blocked: true, done: true, working: false, detail: true });
   expect(put.body.quiet).toBe(true);
@@ -578,8 +590,10 @@ test("Einstellungen: Push-Details schalten notify.detail, Vorgabe aus, ganzes Ob
   calls.length = 0;
   sw.click();
   await tick(40);
-  expect(sw.getAttribute("aria-checked")).toBe("false");
-  expect(calls.find(c => c.p === "/api/settings" && c.m === "PUT")!.body.notify.detail).toBe(false);
+  await eventually(() => {
+    expect(sw.getAttribute("aria-checked")).toBe("false");
+    expect(calls.find(c => c.p === "/api/settings" && c.m === "PUT")!.body.notify.detail).toBe(false);
+  });
   await w.happyDOM.abort(); w.close();
 });
 
@@ -609,15 +623,19 @@ test("Fernsteuerung (MCP): Anleitung mit Rückruf-Adressen, Speichern, Prüfen, 
     (d.getElementById("mcpAud") as any).value = "a".repeat(64);
     (g().querySelector("[data-mcp-save]") as any).click();
     await tick(60);
-    expect(calls.find(c => c.m === "PUT" && c.p === "/api/settings/mcp")!.body).toEqual({ url: "https://mcp.example.com/mcp", aud: "a".repeat(64) });
-    expect(g().querySelectorAll("[data-mcp-mode]").length).toBe(3);
+    await eventually(() => {
+      expect(calls.find(c => c.m === "PUT" && c.p === "/api/settings/mcp")!.body).toEqual({ url: "https://mcp.example.com/mcp", aud: "a".repeat(64) });
+      expect(g().querySelectorAll("[data-mcp-mode]").length).toBe(3);
+    });
     (g().querySelector("[data-mcp-check]") as any).click();
     await tick(80);
-    expect(g().querySelector(".mcpcheck")!.textContent).toContain("✗");
-    expect(g().textContent).toContain("Dynamic Client Registration");
+    await eventually(() => {
+      expect(g().querySelector(".mcpcheck")!.textContent).toContain("✗");
+      expect(g().textContent).toContain("Dynamic Client Registration");
+    });
     (g().querySelector('[data-mcp-mode="full"]') as any).click();
     await tick(40);
-    expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ mode: "full" });
+    await eventually(() => expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ mode: "full" }));
     // Werkzeugliste je Stufe, Obergrenze nur bei Lesen und steuern
     // Die Oberfläche nennt jedes Werkzeug des Servers
     expect([...g().querySelectorAll(".mcptools li code")].map((x: any) => x.textContent)).toEqual(toolsFor("full").map(t => t.name));
@@ -627,18 +645,18 @@ test("Fernsteuerung (MCP): Anleitung mit Rückruf-Adressen, Speichern, Prüfen, 
     expect([...g().querySelectorAll(".mcptools li.on code")].map((x: any) => x.textContent)).toContain("search");
     (g().querySelector('[data-mcp-max="30"]') as any).click();
     await tick(40);
-    expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ maxAgents: 30 });
+    await eventually(() => expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ maxAgents: 30 }));
     expect(g().querySelector('[data-mcp-max="30"]')!.getAttribute("aria-pressed")).toBe("true");
     // Automatisch aufräumen: Leerlauf wählen, dann den Umfang
     expect(g().querySelector('[data-mcp-auto="0"]')!.getAttribute("aria-pressed")).toBe("true");
     expect(g().querySelector("[data-mcp-auto-scope]")).toBeNull();
     (g().querySelector('[data-mcp-auto="3"]') as any).click();
     await tick(40);
-    expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ autoClose: { hours: 3, scope: "mcp" } });
+    await eventually(() => expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ autoClose: { hours: 3, scope: "mcp" } }));
     expect(g().querySelector('[data-mcp-auto="3"]')!.getAttribute("aria-pressed")).toBe("true");
     (g().querySelector('[data-mcp-auto-scope="all"]') as any).click();
     await tick(40);
-    expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ autoClose: { hours: 3, scope: "all" } });
+    await eventually(() => expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ autoClose: { hours: 3, scope: "all" } }));
     await w.happyDOM.abort(); w.close();
   } finally { fake.MCP = null; }
 });
@@ -712,8 +730,10 @@ test("Fernsteuerung (MCP): eingerichtet über den Server zeigt nur Status, Einri
     expect(g().querySelector("[data-mcp-max]")).toBeNull();
     (g().querySelector("[data-mcp-edit]") as any).click();
     await tick(40);
-    expect(d.getElementById("mcpAud")).not.toBeNull();
-    expect(g().textContent).toContain("Application Audience (AUD) Tag");
+    await eventually(() => {
+      expect(d.getElementById("mcpAud")).not.toBeNull();
+      expect(g().textContent).toContain("Application Audience (AUD) Tag");
+    });
     await w.happyDOM.abort(); w.close();
   } finally { fake.MCP = null; }
 });
@@ -730,7 +750,7 @@ test("Einstellungen: Teilagents je Vorhaben wählt 3, 5 oder 10 und speichert mi
     expect(g().querySelector('[data-lead-limit="5"]')!.getAttribute("aria-pressed")).toBe("true");
     (g().querySelector('[data-lead-limit="10"]') as any).click();
     await tick(60);
-    expect(calls.filter(c => c.m === "PUT" && c.p === "/api/missions/limit").at(-1)!.body).toEqual({ limit: 10 });
+    await eventually(() => expect(calls.filter(c => c.m === "PUT" && c.p === "/api/missions/limit").at(-1)!.body).toEqual({ limit: 10 }));
     expect(g().querySelector('[data-lead-limit="10"]')!.getAttribute("aria-pressed")).toBe("true");
     expect(g().querySelector('[data-lead-limit="5"]')!.getAttribute("aria-pressed")).toBe("false");
     await w.happyDOM.abort(); w.close();

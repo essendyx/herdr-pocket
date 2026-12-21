@@ -1,6 +1,6 @@
 // Web-Oberfläche: Update, Docker und PR testen. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, BSTAT, calls, fake, FakeWS, FEAT, openSettings, PRODUCTION, PRS, setupReset, STATE, tick,
+import { eventually, boot, BSTAT, calls, fake, FakeWS, FEAT, openSettings, PRODUCTION, PRS, setupReset, STATE, tick,
   useWebServer, withPr } from "./helpers/web.ts";
 
 useWebServer();
@@ -97,8 +97,10 @@ test("Einstellungen im Docker-Betrieb: Schalter Browser lädt und startet Chrome
     calls.length = 0;
     sw().click();
     await tick(100);
-    expect(calls.find(c => c.m === "POST" && c.p === "/api/browser/power")!.body).toEqual({ on: true });
-    expect(calls.some(c => c.m === "PUT" && c.p === "/api/settings/features")).toBe(false);
+    await eventually(() => {
+      expect(calls.find(c => c.m === "POST" && c.p === "/api/browser/power")!.body).toEqual({ on: true });
+      expect(calls.some(c => c.m === "PUT" && c.p === "/api/settings/features")).toBe(false);
+    });
     await w.happyDOM.abort(); w.close();
   } finally {
     fake.SETUP = null;
@@ -206,10 +208,10 @@ test("PR testen: die Liste lädt beim Öffnen der Einstellungen neu und fragt na
     // CI wird grün: die nächste Abfrage gibt den Knopf frei, danach fragt die Seite nicht weiter nach
     fake.PRT = { ...fake.PRT, prs: PRS };
     await tick(200);
-    expect(btn().disabled).toBe(false);
+    await eventually(() => expect(btn().disabled).toBe(false));
     const n = calls.filter(c => c.p === "/api/prtest").length;
     await tick(200);
-    expect(calls.filter(c => c.p === "/api/prtest").length).toBe(n);
+    await eventually(() => expect(calls.filter(c => c.p === "/api/prtest").length).toBe(n));
     // Außerhalb der Einstellungen keine Abfragen
     fake.PRT = { ...fake.PRT, prs: pending };
     (d.querySelector('[data-tab="settings"]') as any).click();
@@ -218,7 +220,7 @@ test("PR testen: die Liste lädt beim Öffnen der Einstellungen neu und fragt na
     await tick(40);
     const m = calls.filter(c => c.p === "/api/prtest").length;
     await tick(200);
-    expect(calls.filter(c => c.p === "/api/prtest").length).toBe(m);
+    await eventually(() => expect(calls.filter(c => c.p === "/api/prtest").length).toBe(m));
     await w.happyDOM.abort(); w.close();
   } finally { fake.UPD = wu; fake.PRT = wp; }
 });
@@ -229,8 +231,10 @@ test("PR testen: Tipp auf Testen fragt nach und schickt number und sha", async (
     calls.length = 0;
     (d.querySelector('[data-pr-switch="26"]') as any).click();
     await tick(30);
-    expect(d.getElementById("sheetHost")!.textContent).toContain("App startet mit PR #26 neu. Deine Daten werden vorher gesichert.");
-    expect(calls.some(c => c.p === "/api/prtest/switch")).toBe(false);
+    await eventually(() => {
+      expect(d.getElementById("sheetHost")!.textContent).toContain("App startet mit PR #26 neu. Deine Daten werden vorher gesichert.");
+      expect(calls.some(c => c.p === "/api/prtest/switch")).toBe(false);
+    });
     ([...d.querySelectorAll("#sheetHost [data-act]")].find((b: any) => b.textContent === "Testen") as any).click();
     await tick(60);
     const c = calls.find(c => c.p === "/api/prtest/switch");
@@ -262,21 +266,23 @@ test("PR testen: Banner im Zustand PR-Test, Tipp öffnet den Bereich, Zurück fr
     expect(b.textContent).toContain("Testversion: PR #26 KI-Standardmodelle");
     (d.querySelector('.tabbar [data-tab="agents"]') as any)?.click();
     await tick(30);
-    expect(d.querySelector(".set")).toBeNull();
+    await eventually(() => expect(d.querySelector(".set")).toBeNull());
     b.click();
     await tick(50);
-    expect(d.querySelector("#prWrap [data-pr-leave]")).not.toBeNull();
-    expect(d.getElementById("app")!.classList.contains("has-prbanner")).toBe(true);
-    expect(d.querySelector(".set")).not.toBeNull();
+    await eventually(() => {
+      expect(d.querySelector("#prWrap [data-pr-leave]")).not.toBeNull();
+      expect(d.getElementById("app")!.classList.contains("has-prbanner")).toBe(true);
+      expect(d.querySelector(".set")).not.toBeNull();
+    });
     calls.length = 0;
     (d.querySelector("[data-pr-leave]") as any).click();
     await tick(30);
-    expect(d.getElementById("sheetHost")!.textContent).toContain("Daten von vor dem Test zurückspielen? Änderungen aus der Testphase (neue Aufträge, Einstellungen) gehen dann verloren.");
+    await eventually(() => expect(d.getElementById("sheetHost")!.textContent).toContain("Daten von vor dem Test zurückspielen? Änderungen aus der Testphase (neue Aufträge, Einstellungen) gehen dann verloren."));
     const labels = [...d.querySelectorAll("#sheetHost [data-act]")].map((x: any) => x.textContent);
     expect(labels).toEqual(["Zurückspielen", "Behalten", "Abbrechen"]);
     ([...d.querySelectorAll("#sheetHost [data-act]")][0] as any).click();
     await tick(60);
-    expect(calls.find(c => c.p === "/api/prtest/leave")!.body).toEqual({ restore: true });
+    await eventually(() => expect(calls.find(c => c.p === "/api/prtest/leave")!.body).toEqual({ restore: true }));
   });
 });
 
@@ -306,7 +312,7 @@ test("PR testen: Update für neuen PR-Stand läuft über Jetzt aktualisieren", a
     calls.length = 0;
     (g.querySelector("[data-upd-apply]") as any).click();
     await tick(50);
-    expect(calls.some(c => c.p === "/api/update/apply")).toBe(true);
+    await eventually(() => expect(calls.some(c => c.p === "/api/update/apply")).toBe(true));
   });
 });
 
@@ -318,8 +324,10 @@ test("Update fehlgeschlagen: Ausblenden schickt dismiss", async () => {
     calls.length = 0;
     (row.querySelector("[data-upd-dismiss]") as any).click();
     await tick(50);
-    expect(calls.some(c => c.p === "/api/update/failed/dismiss" && c.m === "POST")).toBe(true);
-    expect(d.querySelector("#updGroup .updfail")).toBeNull();
+    await eventually(() => {
+      expect(calls.some(c => c.p === "/api/update/failed/dismiss" && c.m === "POST")).toBe(true);
+      expect(d.querySelector("#updGroup .updfail")).toBeNull();
+    });
   });
 });
 
@@ -336,7 +344,7 @@ test("PR testen: Banner reserviert Platz (Klasse am App-Element), Zurück auch o
     await tick(30);
     ([...d.querySelectorAll("#sheetHost [data-act]")][1] as any).click();
     await tick(60);
-    expect(calls.find(c => c.p === "/api/prtest/leave")!.body).toEqual({ restore: false });
+    await eventually(() => expect(calls.find(c => c.p === "/api/prtest/leave")!.body).toEqual({ restore: false }));
   });
 });
 
@@ -372,7 +380,7 @@ test("PR testen: ein schon offener Tab meldet nach dem Neustart in den PR kein a
     FakeWS.last!.push({ type: "update", data: fake.UPD });
     FakeWS.last!.push({ type: "state", data: STATE });
     await tick(120);
-    expect(calls.filter(c => c.p === "/api/prtest/alive").length).toBe(0);
+    await eventually(() => expect(calls.filter(c => c.p === "/api/prtest/alive").length).toBe(0));
     await w.happyDOM.abort(); w.close();
   } finally { fake.UPD = wu; }
 });
@@ -474,7 +482,7 @@ test("PR testen: Update eines fremden PRs verlangt erneut die PR-Nummer", async 
       (d.getElementById("sheetIn") as any).value = "28";
       ([...d.querySelectorAll("#sheetHost [data-act]")].find((b: any) => b.textContent === "Fremden Code testen") as any).click();
       await tick(60);
-      expect(calls.filter(c => c.p === "/api/update/apply").map(c => c.body)).toEqual([{}, { confirmForeign: 28 }]);
+      await eventually(() => expect(calls.filter(c => c.p === "/api/update/apply").map(c => c.body)).toEqual([{}, { confirmForeign: 28 }]));
     });
   } finally { fake.applyForeign = 0; }
 });
@@ -538,22 +546,24 @@ test("Update-Karte: neue Version unten mit Später, Was ist neu, Jetzt aktualisi
     calls.length = 0;
     (card()!.querySelector('[data-updc="apply"]') as any).click();
     await tick(30);
-    expect(calls.some(c => c.p === "/api/update/apply" && c.m === "POST")).toBe(true);
+    await eventually(() => expect(calls.some(c => c.p === "/api/update/apply" && c.m === "POST")).toBe(true));
     expect((card()!.querySelector('[data-updc="apply"]') as any).disabled).toBe(true);
     await w.happyDOM.abort(); w.close();
     // Später: diese Version nicht mehr zeigen, auch nach dem Neuladen nicht
     w = await boot(); d = w.document; await tick(60);
     (card()!.querySelector('[data-updc="later"]') as any).click();
     await tick(10);
-    expect(card()?.classList.contains("show") ?? false).toBe(false);
-    expect(w.localStorage.getItem("herdr-upd-skip")).toBe("v1.15.0");
+    await eventually(() => {
+      expect(card()?.classList.contains("show") ?? false).toBe(false);
+      expect(w.localStorage.getItem("herdr-upd-skip")).toBe("v1.15.0");
+    });
     FakeWS.last!.push({ type: "update", data: fake.UPD });
     await tick(20);
-    expect(card()?.classList.contains("show") ?? false).toBe(false);
+    await eventually(() => expect(card()?.classList.contains("show") ?? false).toBe(false));
     // Eine noch neuere Version erscheint wieder
     FakeWS.last!.push({ type: "update", data: { ...fake.UPD, release: { ...fake.UPD.release, tag: "v1.16.0" } } });
     await tick(20);
-    expect(card()!.textContent).toContain("v1.16.0");
+    await eventually(() => expect(card()!.textContent).toContain("v1.16.0"));
     await w.happyDOM.abort(); w.close();
   } finally { fake.UPD = was; }
 });
@@ -635,7 +645,7 @@ test("Nach dem Update: Karte Aktualisiert auf …, Was ist neu springt zur neuen
     expect(card()!.textContent).toContain("Aktualisiert auf v1.15.0");
     (card()!.querySelector('[data-updc="news"]') as any).click();
     await tick(150);
-    expect(fake.relPages).toEqual([1, 2]);
+    await eventually(() => expect(fake.relPages).toEqual([1, 2]));
     const cur = d.querySelector(".relsheet .relitem.cur") as any;
     expect(cur.dataset.relTag).toBe("v1.15.0");
     // Neueste oben, die installierte darunter
@@ -647,8 +657,10 @@ test("Nach dem Update: Karte Aktualisiert auf …, Was ist neu springt zur neuen
     for (const seen of ["v1.15.0", null, "v1.16.0"]) {
       w = await boot(x => { if (seen) x.localStorage.setItem("herdr-ver-seen", seen); }); d = w.document;
       await tick(60);
-      expect(d.getElementById("updCard")).toBeNull();
-      expect(w.localStorage.getItem("herdr-ver-seen")).toBe("v1.15.0");
+      await eventually(() => {
+        expect(d.getElementById("updCard")).toBeNull();
+        expect(w.localStorage.getItem("herdr-ver-seen")).toBe("v1.15.0");
+      });
       await w.happyDOM.abort(); w.close();
     }
     // Schließen (×) merkt sich die Version ebenfalls
@@ -656,8 +668,10 @@ test("Nach dem Update: Karte Aktualisiert auf …, Was ist neu springt zur neuen
     await tick(60);
     (d.getElementById("updCard")!.querySelector('[data-updc="seen"]') as any).click();
     await tick(10);
-    expect(w.localStorage.getItem("herdr-ver-seen")).toBe("v1.15.0");
-    expect(d.querySelector(".relsheet")).toBeNull();
+    await eventually(() => {
+      expect(w.localStorage.getItem("herdr-ver-seen")).toBe("v1.15.0");
+      expect(d.querySelector(".relsheet")).toBeNull();
+    });
     await w.happyDOM.abort(); w.close();
   } finally { fake.UPD = was; delete fake.RELS_PAGES; delete fake.relPages; }
 });

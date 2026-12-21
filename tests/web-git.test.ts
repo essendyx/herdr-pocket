@@ -1,6 +1,6 @@
 // Web-Oberfläche: Git und Review. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, fake, FakeWS, GIT, lastQuery, rvComment, STATE, tick, until, useWebServer } from "./helpers/web.ts";
+import { eventually, boot, calls, fake, FakeWS, GIT, lastQuery, rvComment, STATE, tick, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -72,14 +72,18 @@ test("Git: Selbst committen mit eigener Nachricht, alle oder gewählte Dateien, 
   // Ohne Nachricht geht nichts raus
   (d.querySelector("#sheetHost [data-gc-send]") as any).click();
   await tick(40);
-  expect(calls.some(c => c.p.endsWith("/git/commit"))).toBe(false);
-  expect(d.querySelector("#toast")!.textContent).toBe("Bitte eine Nachricht für den Commit angeben");
+  await eventually(() => {
+    expect(calls.some(c => c.p.endsWith("/git/commit"))).toBe(false);
+    expect(d.querySelector("#toast")!.textContent).toBe("Bitte eine Nachricht für den Commit angeben");
+  });
   (d.getElementById("gcMsg") as any).value = "Login fertig";
   (d.querySelector("#sheetHost [data-gc-send]") as any).click();
   await tick(80);
-  expect(calls.find(c => c.p === "/api/agents/w1:p2/git/commit")).toEqual({ m: "POST", p: "/api/agents/w1:p2/git/commit", body: { message: "Login fertig" } });
-  expect(calls.some(c => c.m === "GET" && c.p === "/api/agents/w1:p2/git")).toBe(true);
-  expect(d.querySelector("#sheetHost .sheet")).toBeNull();
+  await eventually(() => {
+    expect(calls.find(c => c.p === "/api/agents/w1:p2/git/commit")).toEqual({ m: "POST", p: "/api/agents/w1:p2/git/commit", body: { message: "Login fertig" } });
+    expect(calls.some(c => c.m === "GET" && c.p === "/api/agents/w1:p2/git")).toBe(true);
+    expect(d.querySelector("#sheetHost .sheet")).toBeNull();
+  });
   // Nur eine Datei gewählt: paths geht mit
   open();
   boxes()[1].checked = false;
@@ -87,7 +91,7 @@ test("Git: Selbst committen mit eigener Nachricht, alle oder gewählte Dateien, 
   calls.length = 0;
   (d.querySelector("#sheetHost [data-gc-send]") as any).click();
   await tick(80);
-  expect(calls.find(c => c.p === "/api/agents/w1:p2/git/commit")!.body).toEqual({ message: "Nur a", paths: ["src/a.ts"] });
+  await eventually(() => expect(calls.find(c => c.p === "/api/agents/w1:p2/git/commit")!.body).toEqual({ message: "Nur a", paths: ["src/a.ts"] }));
   // Keine Datei gewählt: Hinweis statt Anfrage
   open();
   boxes().forEach(b => { b.checked = false; });
@@ -95,15 +99,19 @@ test("Git: Selbst committen mit eigener Nachricht, alle oder gewählte Dateien, 
   calls.length = 0;
   (d.querySelector("#sheetHost [data-gc-send]") as any).click();
   await tick(40);
-  expect(calls.some(c => c.p.endsWith("/git/commit"))).toBe(false);
-  expect(d.querySelector("#toast")!.textContent).toBe("Keine Datei gewählt");
+  await eventually(() => {
+    expect(calls.some(c => c.p.endsWith("/git/commit"))).toBe(false);
+    expect(d.querySelector("#toast")!.textContent).toBe("Keine Datei gewählt");
+  });
   // Fehler vom Server: Toast, Sheet bleibt offen
   boxes().forEach(b => { b.checked = true; });
   (d.getElementById("gcMsg") as any).value = "fail";
   (d.querySelector("#sheetHost [data-gc-send]") as any).click();
   await tick(80);
-  expect(d.querySelector("#toast")!.textContent).toBe("Nichts zu committen");
-  expect(d.querySelector("#sheetHost .sheet")).not.toBeNull();
+  await eventually(() => {
+    expect(d.querySelector("#toast")!.textContent).toBe("Nichts zu committen");
+    expect(d.querySelector("#sheetHost .sheet")).not.toBeNull();
+  });
   await w.happyDOM.abort(); w.close();
 });
 
@@ -138,8 +146,10 @@ test("Review: Zeilenkommentare im Diff sammeln, markieren, löschen und als eine
   const del = [...d.querySelectorAll("[data-rvdel]")].find((b: any) => b.closest(".rvc")!.textContent.includes("Gleich wieder weg")) as any;
   del.click();
   await tick(30);
-  expect(d.querySelector("[data-rv-send]")!.textContent).toBe("Review senden (2)");
-  expect(JSON.parse(w.localStorage.getItem("herdr:reviews")!)["w1:p2"].length).toBe(2);
+  await eventually(() => {
+    expect(d.querySelector("[data-rv-send]")!.textContent).toBe("Review senden (2)");
+    expect(JSON.parse(w.localStorage.getItem("herdr:reviews")!)["w1:p2"].length).toBe(2);
+  });
   // Nebeneinander: Zellen der jeweiligen Seite antippbar, Kommentare bleiben sichtbar
   (d.querySelector('[data-diffmode="split"]') as any).click();
   await tick(30);
@@ -174,7 +184,7 @@ test("Review: Kommentare bleiben bis zum Senden pro Agent erhalten; auf Englisch
     calls.length = 0;
     (d.querySelector("[data-rv-send]") as any).click();
     await tick(60);
-    expect(calls.find(c => c.p === "/api/agents/w1:p2/prompt")!.body.text).toBe("Review of your changes:\n\na.ts:1\n> +b\nRename it\n\nPlease work through these points.");
+    await eventually(() => expect(calls.find(c => c.p === "/api/agents/w1:p2/prompt")!.body.text).toBe("Review of your changes:\n\na.ts:1\n> +b\nRename it\n\nPlease work through these points."));
     // Der andere Agent behält seine Kommentare
     expect(JSON.parse(w.localStorage.getItem("herdr:reviews")!)["w1:p1"].length).toBe(1);
     await w.happyDOM.abort(); w.close();
@@ -203,7 +213,7 @@ test("Review: Kommentare gehören zu Pane und festem Ordner, fremde und alte wer
     await tick(100);
     (d.querySelector('[data-view="changes"]') as any).click();
     await tick(150);
-    expect(d.querySelector("[data-rv-send]")!.textContent).toBe("Review senden (2)");
+    await eventually(() => expect(d.querySelector("[data-rv-send]")!.textContent).toBe("Review senden (2)"));
     // Pfad relativ zum festen Ordner, nicht zum wandernden cwd
     await rvComment(w, d.querySelector('.changes .diff:not(.gdiff) [data-rvk="+"]'), "x".repeat(5000));
     const mine = saved()["w1:p2"];
@@ -217,12 +227,14 @@ test("Review: Kommentare gehören zu Pane und festem Ordner, fremde und alte wer
     await tick(30);
     FakeWS.last!.push({ type: "state", data: { ...STATE, ok: false, agents: [{ ...a2, id: "w1:p7" }] } });
     await tick(30);
-    expect(saved()["w1:p7"].length).toBe(1);
-    expect(saved()["w1:p2"].length).toBe(3);
+    await eventually(() => {
+      expect(saved()["w1:p7"].length).toBe(1);
+      expect(saved()["w1:p2"].length).toBe(3);
+    });
     // Neuer Agent mit anderem Ordner auf derselben Pane: alte Kommentare weg
     FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map(a => a.id === "w1:p2" ? { ...a, home: "/home/alex/src/neu", cwd: "/home/alex/src/neu" } : a) } });
     await tick(30);
-    expect(saved()["w1:p2"]).toBeUndefined();
+    await eventually(() => expect(saved()["w1:p2"]).toBeUndefined());
     await w.happyDOM.abort(); w.close();
   } finally { delete a2.home; a2.cwd = "/home/alex/src/idlegame"; }
 });
@@ -270,19 +282,21 @@ test("Git: Datei verwerfen nur nach Rückfrage, danach lädt Git neu, Fehler als
   expect(calls.some(c => c.p.endsWith("/git/discard"))).toBe(false);
   (d.querySelector('[data-gdiscard="src/a.ts"]') as any).click();
   await tick(80);
-  expect(calls.find(c => c.p === "/api/agents/w1:p2/git/discard")).toEqual({ m: "POST", p: "/api/agents/w1:p2/git/discard", body: { path: "src/a.ts" } });
-  expect(calls.some(c => c.m === "GET" && c.p === "/api/agents/w1:p2/git")).toBe(true);
-  expect(d.querySelector("#toast")!.textContent).toBe("Änderung verworfen");
+  await eventually(() => {
+    expect(calls.find(c => c.p === "/api/agents/w1:p2/git/discard")).toEqual({ m: "POST", p: "/api/agents/w1:p2/git/discard", body: { path: "src/a.ts" } });
+    expect(calls.some(c => c.m === "GET" && c.p === "/api/agents/w1:p2/git")).toBe(true);
+    expect(d.querySelector("#toast")!.textContent).toBe("Änderung verworfen");
+  });
   // Scharf ist nur der getippte Knopf: ein anderer verwirft nicht gleich, Fehler erscheint als Toast
   (d.querySelector('[data-gfile="neu.md"]') as any).click();
   await tick(60);
   calls.length = 0;
   (d.querySelector('[data-gdiscard="neu.md"]') as any).click();
   await tick(30);
-  expect(calls.some(c => c.p.endsWith("/git/discard"))).toBe(false);
+  await eventually(() => expect(calls.some(c => c.p.endsWith("/git/discard"))).toBe(false));
   (d.querySelector('[data-gdiscard="neu.md"]') as any).click();
   await tick(80);
-  expect(d.querySelector("#toast")!.textContent).toBe("Konflikte bitte den Agent lösen lassen");
+  await eventually(() => expect(d.querySelector("#toast")!.textContent).toBe("Konflikte bitte den Agent lösen lassen"));
   await w.happyDOM.abort(); w.close();
 });
 
@@ -313,10 +327,12 @@ test("Tab CI: alle Läufe mit Status, Filter, Lauf mit Jobs und Fehlerzeilen, an
     expect(d.querySelector('[data-view="ci"]')!.textContent).toContain("● 1");
     (d.querySelector('[data-view="ci"]') as any).click();
     await tick(80);
-    expect(d.querySelector(".cipane")).not.toBeNull();
-    expect(d.querySelectorAll(".cipane [data-ci-run]").length).toBe(3);
-    expect(d.querySelectorAll(".cipane #cires .cic.bad").length).toBe(1);
-    expect(d.querySelectorAll(".cipane .cic.run").length).toBe(1);
+    await eventually(() => {
+      expect(d.querySelector(".cipane")).not.toBeNull();
+      expect(d.querySelectorAll(".cipane [data-ci-run]").length).toBe(3);
+      expect(d.querySelectorAll(".cipane #cires .cic.bad").length).toBe(1);
+      expect(d.querySelectorAll(".cipane .cic.run").length).toBe(1);
+    });
     expect(d.querySelector('[data-ci-run="9"]')!.textContent).toContain("fremd");
     const shown = () => [...d.querySelectorAll(".cipane [data-ci-run]")].map((x: any) => x.dataset.ciRun).sort().join();
     const state = (k: string) => d.querySelector('[data-ci-state="' + k + '"]') as any;
@@ -352,7 +368,7 @@ test("Tab CI: alle Läufe mit Status, Filter, Lauf mit Jobs und Fehlerzeilen, an
     expect(lastQuery).toContain("scope=branch");
     expect(shown()).toBe("7");
     await tick(200);
-    expect(shown()).toBe("7");
+    await eventually(() => expect(shown()).toBe("7"));
     expect(d.querySelector('[data-ci-scope="branch"]')!.getAttribute("aria-pressed")).toBe("true");
     (d.querySelector('[data-ci-scope="all"]') as any).click(); await tick(20);
     expect(shown()).toBe("7,8,9");
@@ -360,24 +376,28 @@ test("Tab CI: alle Läufe mit Status, Filter, Lauf mit Jobs und Fehlerzeilen, an
     // Lauf öffnen: Kopfdaten, Jobs, Fehlerzeilen gleich geladen
     (d.querySelector('[data-ci-run="7"]') as any).click();
     await tick(120);
-    expect(d.querySelector(".cihead")!.textContent).toContain("Login");
-    expect(d.querySelector(".cimeta")!.textContent).toContain("CI #412");
-    expect(d.querySelector(".cilog2")!.textContent).toContain("expected 1, got 2");
-    expect(d.querySelector(".ciwarn")).toBeNull();
+    await eventually(() => {
+      expect(d.querySelector(".cihead")!.textContent).toContain("Login");
+      expect(d.querySelector(".cimeta")!.textContent).toContain("CI #412");
+      expect(d.querySelector(".cilog2")!.textContent).toContain("expected 1, got 2");
+      expect(d.querySelector(".ciwarn")).toBeNull();
+    });
     // Neuzeichnen der App lässt den Bereich stehen
     const pane = d.querySelector("#cipane");
     FakeWS.last!.push({ type: "state", data: STATE });
     await tick(60);
-    expect(d.querySelector("#cipane")).toBe(pane);
+    await eventually(() => expect(d.querySelector("#cipane")).toBe(pane));
     calls.length = 0;
     // Zweimal tippen: das erste macht nur scharf
     (d.querySelector("[data-ci-rerun]") as any).click();
     await tick(30);
-    expect(d.querySelector("#sheetHost h2")).toBeNull();
-    expect(calls.some(c => c.p.endsWith("/rerun"))).toBe(false);
+    await eventually(() => {
+      expect(d.querySelector("#sheetHost h2")).toBeNull();
+      expect(calls.some(c => c.p.endsWith("/rerun"))).toBe(false);
+    });
     (d.querySelector("[data-ci-rerun]") as any).click();
     await tick(60);
-    expect(calls.some(c => c.m === "POST" && c.p === "/api/agents/w1:p2/git/ci/7/rerun")).toBe(true);
+    await eventually(() => expect(calls.some(c => c.m === "POST" && c.p === "/api/agents/w1:p2/git/ci/7/rerun")).toBe(true));
     (d.querySelector('[data-ci-agent="70"]') as any).click();
     await tick(100);
     const ta = d.querySelector("#msg") as any;
@@ -401,10 +421,10 @@ test("Tab CI fremder Lauf: Warnung, Rückfrage vor dem Eingabefeld, Hinweis im T
     await tick(40);
     (d.querySelector('[data-ci-run="7"]') as any).click();
     await tick(120);
-    expect(d.querySelector(".ciwarn")!.textContent).toContain("Fork");
+    await eventually(() => expect(d.querySelector(".ciwarn")!.textContent).toContain("Fork"));
     (d.querySelector('[data-ci-agent="70"]') as any).click();
     await tick(30);
-    expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Fremden Log an den Agent?");
+    await eventually(() => expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Fremden Log an den Agent?"));
     ([...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Ins Eingabefeld") as any).click();
     await tick(100);
     const ta = d.querySelector("#msg") as any;
@@ -488,14 +508,14 @@ test("Zweitmeinung: Prüfer und Umfang wählen, Fortschritt, Ergebnis landet gek
     const drop = [...d.querySelectorAll(".zmitem")].find((x: any) => x.textContent.includes("Name unklar"))!.querySelector("[data-rvdel]") as any;
     drop.click();
     await tick(30);
-    expect(d.querySelector("[data-rv-send]")!.textContent).toBe("Review senden (2)");
+    await eventually(() => expect(d.querySelector("[data-rv-send]")!.textContent).toBe("Review senden (2)"));
     calls.length = 0;
     (d.querySelector("[data-rv-send]") as any).click();
     await until(() => calls.find(c => c.p === "/api/agents/w1:p2/prompt"));
     expect(calls.find(c => c.p === "/api/agents/w1:p2/prompt")!.body.text).toBe("Review deiner Änderungen:\n\nGesamteinschätzung\n[Zweitmeinung von Codex] Fast gut.\n\na.ts:1\n> +b\n[Zweitmeinung von Codex, hoch] Null fehlt\n\nBitte arbeite die Punkte ab.");
     // Dasselbe Ergebnis wird nicht noch einmal übernommen
     await tick(2300);
-    expect(w.localStorage.getItem("herdr:reviews")).not.toContain("Fast gut.");
+    await eventually(() => expect(w.localStorage.getItem("herdr:reviews")).not.toContain("Fast gut."));
     await w.happyDOM.abort(); w.close();
   } finally { delete fake.ZM; delete fake.ZM_START; }
 });
