@@ -132,6 +132,10 @@ jobs:
     if: needs.vorab.outputs.getestet != 'ja' && needs.vorab.outputs.voll == 'ja'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    # packages: read für das angemeldete Laden des Chrome-Images von ghcr.io
+    permissions:
+      contents: read
+      packages: read
     strategy:
       fail-fast: false
       matrix:
@@ -202,12 +206,21 @@ jobs:
           printf 'Acquire::Retries "5";\n' | sudo tee /etc/apt/apt.conf.d/80-retries >/dev/null
           sudo rm -f /var/lib/man-db/auto-update
           sudo mkdir -p /etc/needrestart/conf.d && printf '$nrconf{restart} = "l";\n$nrconf{kernelhints} = 0;\n$nrconf{ucodehints} = 0;\n' | sudo tee /etc/needrestart/conf.d/90-ci.conf >/dev/null
-      # Chrome-Image im Hintergrund holen, während der Rest installiert wird (nur Läufe mit Browser, nicht auf arm64)
+      # Chrome-Image im Hintergrund holen, während der Rest installiert wird (nur Läufe mit Browser, nicht auf arm64).
+      # lscr.io leitet anonym auf ghcr.io weiter, und anonyme Downloads bremst GHCR auf den geteilten Runnern
+      # (toomanyrequests). Darum angemeldet direkt von ghcr.io laden und unter dem lscr.io-Namen ablegen, den
+      # install-legacy.sh erwartet; Compose lädt dann nichts mehr.
       - name: Chrome-Image vorab laden
         if: ${{ !contains(matrix.ohne, 'BROWSER') && matrix.os != 'ubuntu-24.04-arm' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_ACTOR: ${{ github.actor }}
         run: |
           IMG=$(sed -n 's/^BROWSER_IMAGE="\(.*\)"$/\1/p' install-legacy.sh)
-          [ -n "$IMG" ] && { nohup sudo docker pull -q "$IMG" >/tmp/chrome-pull.log 2>&1 & } || true
+          [ -n "$IMG" ] || exit 0
+          SRC="ghcr.io/${IMG#lscr.io/}"
+          printf '%s' "$GH_TOKEN" | sudo docker login ghcr.io -u "$GH_ACTOR" --password-stdin >/dev/null 2>&1 || echo "::warning::Anmeldung an ghcr.io ging nicht, lade anonym"
+          nohup sudo sh -c 'for w in 5 15 30 end; do docker pull -q "$1" && docker tag "$1" "$2" && exit 0; [ "$w" = end ] || sleep "$w"; done; exit 1' _ "$SRC" "$IMG" >/tmp/chrome-pull.log 2>&1 &
       - name: install-legacy.sh, prüfen, Update
         run: bash tests/e2e/install-e2e.sh
         env:
