@@ -1058,12 +1058,16 @@
     const v = integ.every;
     if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
     const ks = Object.keys(v.agents || {});
-    const st = v.text ? ks.map(k => '<span data-noi18n>' + esc(EVERY_NAMES[k] || k) + '</span> ' + (v.agents[k] ? "<span>eingetragen</span>" : "<span>fehlt, Speichern trägt es ein</span>")).join(" · ") : "";
-    return '<div class="row col"><div class="lbl">Prompt bei jeder Nachricht<small><span>Die Agents bekommen diesen Text mit jeder Nachricht, aus der App wie im Terminal, nicht nur einmal beim Start wie CLAUDE.md. Gilt sofort für alle laufenden Agents. Leer schaltet es aus.</span>' +
-      (v.agents && "codex" in v.agents ? " <span>Codex fragt beim nächsten Start einmal, ob es dem neuen Hook vertrauen soll.</span>" : "") +
+    const on = v.on !== false && !!v.text;
+    const st = on ? ks.map(k => '<span data-noi18n>' + esc(EVERY_NAMES[k] || k) + '</span> ' + (v.agents[k] ? "<span>eingetragen</span>" : "<span>fehlt, Speichern trägt es ein</span>")).join(" · ") : "";
+    // Schalter an/aus behält den Text; nur Speichern ändert ihn
+    return '<div class="row"><div class="lbl">Prompt bei jeder Nachricht<small><span>' + (!v.text ? "Erst unten einen Text eintragen und speichern." : on ? "An: die Agents bekommen den Text mit jeder Nachricht." : "Aus: der Text bleibt gespeichert, die Agents bekommen ihn nicht.") + '</span>' +
       (st ? "<br>" + st : "") + ((v.errors || []).length ? '<br><span data-noi18n>' + esc(v.errors.join("; ")) + "</span>" : "") + '</small></div>' +
+      '<button type="button" class="switch" role="switch" data-every-on aria-checked="' + on + '" aria-label="Prompt bei jeder Nachricht"' + (v.text ? "" : " disabled") + '></button></div>' +
+      '<div class="row col"><div class="lbl">Text<small><span>Gilt aus der App wie im Terminal, nicht nur einmal beim Start wie CLAUDE.md, und sofort für alle laufenden Agents.</span>' +
+      (v.agents && "codex" in v.agents ? " <span>Codex fragt beim nächsten Start einmal, ob es dem neuen Hook vertrauen soll.</span>" : "") + '</small></div>' +
       '<div class="field"><label for="everyPrompt">Text</label><textarea id="everyPrompt" rows="8" spellcheck="false" maxlength="' + v.max + '" data-noi18n>' + esc(v.text) + '</textarea></div>' +
-      '<div class="btnrow"><button type="button" class="btn primary" data-every-save>Speichern</button>' + (v.text ? '<button type="button" class="btn" data-every-clear>Ausschalten</button>' : "") + '</div></div>';
+      '<div class="btnrow"><button type="button" class="btn primary" data-every-save>Speichern</button></div></div>';
   }
   // Prompts fürs Optimieren: Nachricht an einen Agent und Aufgabe eines Auftrags, vorausgefüllt mit dem Standard
   function optSetHTML() {
@@ -1533,9 +1537,13 @@
       API.put("/api/settings/optimize-prompts", { [k]: prompt }).then(v => { integ.opt = v; paintInteg("optGroup"); toast(t.dataset.optReset ? "Standard wiederhergestellt" : "Gespeichert"); }, e => toast(e.message));
       return true;
     }
-    if (t.hasAttribute("data-every-save") || t.hasAttribute("data-every-clear")) {
-      const text = t.hasAttribute("data-every-clear") ? "" : $("#everyPrompt").value;
-      API.put("/api/settings/every-prompt", { text }).then(v => { integ.every = v; paintInteg("everyGroup"); toast(v.text ? "Gespeichert, gilt ab der nächsten Nachricht" : "Ausgeschaltet"); }, e => toast(e.message));
+    if (t.hasAttribute("data-every-save")) {
+      API.put("/api/settings/every-prompt", { text: $("#everyPrompt").value }).then(v => { integ.every = v; paintInteg("everyGroup"); toast(!v.text ? "Text gelöscht" : v.on ? "Gespeichert, gilt ab der nächsten Nachricht" : "Gespeichert, der Schalter ist noch aus"); }, e => toast(e.message));
+      return true;
+    }
+    if (t.hasAttribute("data-every-on") && !t.disabled) {
+      const on = t.getAttribute("aria-checked") !== "true";
+      API.put("/api/settings/every-prompt", { on }).then(v => { integ.every = v; paintInteg("everyGroup"); toast(on ? "An, gilt ab der nächsten Nachricht" : "Aus, der Text bleibt gespeichert"); }, e => toast(e.message));
       return true;
     }
     if (t.hasAttribute("data-stp-save") || t.hasAttribute("data-stp-reset")) {

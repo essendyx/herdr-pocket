@@ -85,6 +85,15 @@ function startServer() {
       if (u.pathname === "/api/projects/close") return J({ closed: 2 });
       if (u.pathname === "/api/projects/mute") { const st = STATE as any; st.mutedProjects = (st.mutedProjects || []).filter((x: string) => x !== body.project).concat(body.muted ? [body.project] : []); return J({ project: body.project, muted: !!body.muted, mutedProjects: st.mutedProjects }); }
       if (u.pathname === "/api/projects/favorite") { const n = "/home/alex/src/" + body.project, st = STATE as any; st.favorites = (st.favorites || []).filter((d: string) => d !== n).concat(body.on ? [n] : []); return J({ ok: true }); }
+      if (u.pathname === "/api/settings/every-prompt") {
+        fake.EVERY ||= { text: "", on: true, agents: { claude: false }, errors: [], max: 8000 };
+        if (req.method === "PUT") {
+          if ("text" in body) fake.EVERY.text = String(body.text).trim();
+          if (typeof body.on === "boolean") fake.EVERY.on = body.on;
+          fake.EVERY.agents = { claude: !!fake.EVERY.text && fake.EVERY.on };
+        }
+        return J(fake.EVERY);
+      }
       if (u.pathname === "/api/settings/optimize-prompts") {
         const D = { agent: "Standard Agent", job: "Standard Auftrag" };
         fake.OPT ||= { ...D };

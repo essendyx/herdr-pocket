@@ -83,7 +83,7 @@ import { runSelftest, selftestMessage, screenSaver, type SelftestResult } from "
 import { listCommands, newChatCmd, type Cmd } from "./commands.ts";
 import { loadTabsConfig, parseTabsConfig, sweepTabs, TabSweeper, TabsConfigError } from "./browsertabs.ts";
 import { loadOptPrompts, saveOptPrompts, optPromptsView, OptPromptError } from "./optprompts.ts";
-import { saveEveryPrompt, syncEveryPrompt, everyPromptView, applyEveryPrompt, loadEveryPrompt, EveryPromptError } from "./everyprompt.ts";
+import { saveEveryPrompt, syncEveryPrompt, everyPromptView, EveryPromptError } from "./everyprompt.ts";
 import { loadStatusPrompt, saveStatusPrompt, agentModelPick, statusUserPrompt, StatusError, DEFAULT_STATUS_PROMPT } from "./statuscheck.ts";
 import { hasNameMaterial, parseAiName, renameAiUser, RENAME_AI_SYSTEM } from "./renameai.ts";
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName, pickPrefs, pagePrefs } from "./store.ts";
@@ -2056,7 +2056,7 @@ async function route(req: Request, url: URL): Promise<Response> {
   // Prompt bei jeder Nachricht an alle eingeschalteten Agents (Hooks bzw. opencode-Plugin), siehe everyprompt.ts
   if (req.method === "GET" && p === "/api/settings/every-prompt") return json(everyPromptView(homedir(), STATE_DIR, FEATURES.kinds));
   if (req.method === "PUT" && p === "/api/settings/every-prompt") {
-    try { const r = saveEveryPrompt(homedir(), STATE_DIR, FEATURES.kinds, (await body()).text); return json(everyPromptView(homedir(), STATE_DIR, FEATURES.kinds, r.errors)); }
+    try { const r = saveEveryPrompt(homedir(), STATE_DIR, FEATURES.kinds, await body()); return json(everyPromptView(homedir(), STATE_DIR, FEATURES.kinds, r.errors)); }
     catch (e) { if (e instanceof EveryPromptError) return fail(e.status, e.message); throw e; }
   }
   // Prompts für „Verbessern“ (Nachricht an einen Agent, Aufgabe eines Auftrags), siehe optprompts.ts
@@ -2392,7 +2392,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     } catch (e: any) { return fail(400, e.message || "Ging nicht"); }
     FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool);
     // Prompt bei jeder Nachricht folgt den Agents wie die Antwortknöpfe
-    if (Array.isArray(b.kinds) && loadEveryPrompt(STATE_DIR)) for (const e of applyEveryPrompt(homedir(), STATE_DIR, FEATURES.kinds, true)) console.error("Prompt bei jeder Nachricht:", e);
+    if (Array.isArray(b.kinds)) syncEveryPrompt(homedir(), STATE_DIR, FEATURES.kinds);
     if (Array.isArray(b.kinds)) void mcpServersApi.syncAll().catch(e => console.error("MCP-Server abgleichen:", e));
     if (Array.isArray(b.kinds) && b.kinds.includes("agy")) void refreshAgy(true);
     if (Array.isArray(b.kinds) && b.kinds.includes("opencode")) void refreshOc(true);
