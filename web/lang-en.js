@@ -2829,5 +2829,12 @@ window.I18N_EN = {
 "aufsteigend": "ascending",
 "absteigend": "descending",
 "{spalte}, {richtung}. Tippen kehrt um.": "{spalte}, {richtung}. Tap to reverse.",
-"Nach {spalte} sortieren": "Sort by {spalte}"
+"Nach {spalte} sortieren": "Sort by {spalte}",
+"Zurückgesetzt {zeit}.": "Resets {zeit}.",
+"{p} % verbraucht, {t} % der Zeit vergangen.": "{p} % used, {t} % of the time passed.",
+"Limit erreicht.": "Limit reached.",
+"Bei gleichem Tempo ist das Limit {zeit} erreicht.": "At this pace the limit is reached {zeit}.",
+"Bei gleichem Tempo ist das Limit vor dem Zurücksetzen erreicht.": "At this pace the limit is reached before it resets.",
+"Wird bei gleichem Tempo knapp.": "At this pace it gets tight.",
+"Reicht bei gleichem Tempo bis zum Zurücksetzen.": "At this pace it lasts until it resets."
 };
