@@ -27,6 +27,8 @@
     pruneReviews(next);
     appBadge();
     if (prev.agents.length) autoSpeak(prev);
+    // Claude Code nimmt hinter einem Alias jetzt eine andere Version (Update): Modellliste mit den echten Namen neu laden
+    if (H.MC && prev.claudeNames !== undefined && next.claudeNames !== prev.claudeNames) H.loadModels(true);
     noteDialogs();
     // Ein Agent ist weg: Ansicht schließen
     if (state.agent && byId(state.agent) && !prev.agents.some(a => a.id === state.agent)) H.losgelassen(state.agent);

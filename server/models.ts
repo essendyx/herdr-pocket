@@ -1,7 +1,7 @@
 // Ein Katalog für alle KIs: welche Modelle und Effort-Stufen es je Engine gibt, was voreingestellt ist,
 // wie Auswahlen geprüft werden und welche Startargumente daraus werden. Jede Stelle der App, an der ein Modell
 // gewählt wird (neuer Agent, laufender Agent, Shell, Auftrag, Verbessern, Live-Gespräch), nutzt diesen Katalog.
-//   claude:   feste Liste (Aliase von Claude Code), Effort low bis max
+//   claude:   feste Liste (Aliase von Claude Code), Effort low bis max; Namen mit Version aus claudenames.ts
 //   codex:    Liste aus ~/.codex/models_cache.json (pflegt Codex selbst), Effort je Modell
 //   agy:      Antigravity, Liste des Google-Kontos ("agy models", im Zustandsordner gemerkt), Effort je Modell
 //   opencode: Liste aus "opencode models" (im Zustandsordner gemerkt, siehe opencode.ts) plus die Anbieter aus
@@ -12,6 +12,7 @@ import { join } from "path";
 import { codexModels, codexDir } from "./codexmodels.ts";
 import { agyModels } from "./agy.ts";
 import { ocCache, type OcMode } from "./opencode.ts";
+import { claudeModelName } from "./claudenames.ts";
 
 export type Engine = "claude" | "codex" | "agy" | "opencode" | "openai";
 export type ModelOpt = { id: string; name: string; desc: string; efforts: string[]; effort: string | null };
@@ -52,18 +53,23 @@ export function defaultForArea(list: Catalog[], defaults: ModelDefaults | undefi
 export const ENGINE_NAME: Record<Engine, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "opencode", openai: "Eigene API" };
 export const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export const CLAUDE_MODELS: ModelOpt[] = [
-  { id: "opus", name: "Opus 5.5", desc: "Standard für anspruchsvolle Aufgaben", efforts: CLAUDE_EFFORTS, effort: "high" },
-  { id: "sonnet", name: "Sonnet 5.5", desc: "Schneller, für Routinearbeit", efforts: CLAUDE_EFFORTS, effort: "high" },
-  { id: "haiku", name: "Haiku 5.5", desc: "Am schnellsten, für Kleinkram", efforts: CLAUDE_EFFORTS, effort: "medium" },
-  { id: "fable", name: "Fable 5.2", desc: "", efforts: CLAUDE_EFFORTS, effort: "high" },
+  { id: "opus", name: "Opus", desc: "Standard für anspruchsvolle Aufgaben", efforts: CLAUDE_EFFORTS, effort: "high" },
+  { id: "sonnet", name: "Sonnet", desc: "Schneller, für Routinearbeit", efforts: CLAUDE_EFFORTS, effort: "high" },
+  { id: "haiku", name: "Haiku", desc: "Am schnellsten, für Kleinkram", efforts: CLAUDE_EFFORTS, effort: "medium" },
+  { id: "fable", name: "Fable", desc: "", efforts: CLAUDE_EFFORTS, effort: "high" },
 ];
 
 // Werte landen als Startargumente: nur harmlose Zeichen, kein führender Bindestrich
 export const SAFE_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}$/;
 export const SAFE_EFFORT = /^[a-z]{2,12}$/;
 
-export function claudeCatalog(): Catalog {
-  return { engine: "claude", name: ENGINE_NAME.claude, models: CLAUDE_MODELS, model: "opus", hint: "" };
+// Namen der Modelle mit der Version, die Claude Code hinter dem Alias nimmt (ids: Alias -> volle ID, siehe claudenames.ts).
+// Ohne bekannte Version bleibt der Familienname, nie eine Nummer aus dem Code.
+let claudeIds: Record<string, string> = {};
+export function setClaudeIds(ids: Record<string, string>) { claudeIds = { ...ids }; }
+export function claudeCatalog(ids: Record<string, string> = claudeIds): Catalog {
+  const models = CLAUDE_MODELS.map(m => ids[m.id] ? { ...m, name: claudeModelName(ids[m.id]) } : m);
+  return { engine: "claude", name: ENGINE_NAME.claude, models, model: "opus", hint: "" };
 }
 
 export function codexCatalog(dir = codexDir()): Catalog {

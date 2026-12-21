@@ -24,7 +24,8 @@ import { agyPath, searchAgy, refreshAgyModels, agyAccount, agyDir } from "./agy.
 import { readAgentLog, codexPath, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, opencodeStale, codexUsage, codexHome, codexFreshScreen, codexProcs, opencodeDb } from "./agentlogs.ts";
 import { codexModels } from "./codexmodels.ts";
 import { ocFooter, ocEffort, refreshOcCache } from "./opencode.ts";
-import { catalogs, catalogOf, cleanOptFavs, pick, CLAUDE_MODELS, defaultForArea, withGlobalModel, type ModelArea, type ModelDefaults } from "./models.ts";
+import { catalogs, catalogOf, cleanOptFavs, pick, CLAUDE_MODELS, defaultForArea, withGlobalModel, setClaudeIds, type ModelArea, type ModelDefaults } from "./models.ts";
+import { installedClaudeIds, resolveClaudeIds } from "./claudenames.ts";
 import { nextTip, answerTip } from "./agenttips.ts";
 import { describeDrop, matchSent, pruneDismissed, HeldDrops, heldStatus } from "./dropped.ts";
 import { sessionUsage, codexTokens } from "./cost.ts";
@@ -647,6 +648,27 @@ async function accountTick() {
   } finally { accountTicking = false; }
 }
 setInterval(() => { void accountTick(); }, 3000);
+// Echte Namen der Claude-Modelle (claudenames.ts): Version aus der Einstellung, dem installierten Claude Code oder den
+// laufenden Sitzungen. Programmdatei beim Start und alle 10 Minuten prüfen (Update von Claude Code), laufende Sitzungen
+// mit jedem Zustand. claudeNamesKey geht im Zustand an die App, die bei Änderung die Modellliste neu lädt.
+const claudeInstalled = installedClaudeIds(() => whichTool("claude"));
+let claudePinned: Record<string, string> = {}, claudeRunning: (string | null)[] = [], claudeNamesKey = "";
+function updateClaudeNames(): boolean {
+  const ids = resolveClaudeIds(claudePinned, claudeInstalled.get(), claudeRunning);
+  const key = Object.entries(ids).sort().map(e => e.join("=")).join(",");
+  if (key === claudeNamesKey) return false;
+  claudeNamesKey = key; setClaudeIds(ids);
+  return true;
+}
+const refreshClaudeNames = async () => {
+  if (!(FEATURES.kinds || []).includes("claude")) return;
+  let own: string | null = null;
+  try { own = readFileSync(join(homedir(), ".claude", "settings.json"), "utf8"); } catch {}
+  claudePinned = configuredClaudeIds(TOOL_ENV, own);
+  await claudeInstalled.refresh().catch(e => console.error("Claude-Modelle:", e?.message || e));
+  if (updateClaudeNames()) scheduleState();
+};
+setTimeout(() => void refreshClaudeNames(), 3_000); setInterval(() => void refreshClaudeNames(), 10 * 60_000);
 const modelCatalogs = () => catalogs({ kinds: FEATURES.kinds || [], home: homedir(), localModel: FEATURES.localModel, apiModel: aiSettings.baseUrl ? aiSettings.model : "", stateDir: STATE_DIR });
 // Antigravity: Modelle samt Effort-Stufen des angemeldeten Kontos ("agy models"),
 // beim Start, nach der Anmeldung, dann alle 6 Stunden; ohne Anmeldung die eingebaute Liste
@@ -1005,13 +1027,15 @@ async function stateJson() {
     const usage = tp ? await sessionUsage(tp, tp.replace(/\.jsonl$/, "") + "/subagents").catch(() => null) : null;
     return { ...a, title: plainTitle(a.title), origin: originOf(origins, a), autonomous: isAuto(autoAgents, a.id) || undefined, welcome, usage, held: drop ? { title: drop.title } : undefined, muted: isListed(mutes, a), projectMuted: projectMuted(a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, ...(bg ? { bg } : {}), queue: queue.list(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()), ...marksOf(leadStore, { id: a.id, home: homeOf(a) || "" }) };
   }));
+  claudeRunning = agents.filter(a => a.kind === "claude").map(a => a.model);
+  updateClaudeNames();
   // Schläfer im Worktree wie laufende Agents dem Hauptprojekt zuordnen; blockierte Worktrees zeigt die App mit Grund
   const sleepers = sleeping.map(x => { const e = groupOf(x.cwd, x.sessionId); return { ...x, origin: originOf(origins, { id: "", sessionId: x.sessionId }), ...(e ? { proj: e.main, project: basename(e.main), ...(e.branch ? { branch: e.branch } : {}) } : {}) }; });
   const worktrees = wts.filter(e => e.blocked && !e.removedAt).map(e => ({ name: e.name, main: e.main, branch: e.branch, blocked: e.blocked! }));
   // Lieblingsprojekte als volle Pfade wie projDir in der App, nur vorhandene Ordner
   const favs = favorites.map(n => join(PROJECTS_ROOT, n)).filter(d => { try { return statSync(d).isDirectory(); } catch { return false; } });
   const archivedDirs = archived.map(n => join(PROJECTS_ROOT, n)).filter(d => { try { return statSync(d).isDirectory(); } catch { return false; } });
-  return { ...s, agents, sleeping: sleepers, ended: { n: shownEnded().length, rev: endedRev }, worktrees, missions: openMissions(), favorites: favs, archived: archivedDirs, mutedProjects: projectMutes, projectsRoot: PROJECTS_ROOT, browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: claudeUsage(), usageCodex: codexUsageNow(),
+  return { ...s, agents, claudeNames: claudeNamesKey, sleeping: sleepers, ended: { n: shownEnded().length, rev: endedRev }, worktrees, missions: openMissions(), favorites: favs, archived: archivedDirs, mutedProjects: projectMutes, projectsRoot: PROJECTS_ROOT, browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: claudeUsage(), usageCodex: codexUsageNow(),
     staleAccounts: staleNow().map(a => ({ id: a.id, kind: a.kind, project: a.project, title: plainTitle(a.title) || a.project, status: a.status, pending: accountRestarts.has(a.id) || accountRunning.has(a.id) })) };
 }
 
