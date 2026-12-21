@@ -248,9 +248,9 @@
     API.get("/api/doctor").then(v => { integ.doctor = { checks: v.checks || [] }; }).catch(e => { integ.doctor = { error: e.message || "Fehler" }; })
       .then(() => paintGroup("doctorGroup", doctorSetHTML));
   }
-  // Konten von Claude, Codex und GitHub: anmelden, wechseln und abmelden, ohne den Einrichtungsassistenten. Die Anmeldung
+  // Konten von Claude, Codex, Antigravity und GitHub: anmelden, wechseln und abmelden, ohne den Einrichtungsassistenten. Die Anmeldung
   // läuft über dieselben Endpunkte wie im Assistenten; das bisherige Konto bleibt, bis das neue bestätigt ist.
-  const ACC_NAME = { claude: "Claude", codex: "Codex", gh: "GitHub" };
+  const ACC_NAME = { claude: "Claude", codex: "Codex", agy: "Antigravity", gh: "GitHub" };
   const ACC_LIVE = ["starting", "waiting", "verifying"];
   const POLL = () => window.HERDR_SETUP_POLL || 1500;
   let accTimer = null;
@@ -261,16 +261,18 @@
     if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
     if (v.error) return '<div class="row"><div class="lbl">Konten ließen sich nicht laden<small data-noi18n>' + esc(T(v.error)) + '</small></div><button type="button" class="btn" data-acct-reload>Neu laden</button></div>';
     const list = (v.accounts || []).filter(a => a.installed && ACC_NAME[a.provider]);
-    if (!list.length) return '<div class="row"><div class="lbl">Keine Konten<small>Claude Code, Codex und die GitHub CLI sind auf diesem Server nicht installiert.</small></div></div>';
+    if (!list.length) return '<div class="row"><div class="lbl">Keine Konten<small>Claude Code, Codex, Antigravity und die GitHub CLI sind auf diesem Server nicht installiert.</small></div></div>';
     return list.map(acctRowHTML).join("") +
       '<div class="row col"><small>Gilt für alle Agents auf diesem Server. Laufende Agents nutzen ein neues Konto erst nach einem Neustart.</small></div>';
   }
   function acctRowHTML(a) {
     const p = a.provider, l = accLogin(p), live = accLive(p), busy = integ.acct.busy === p;
+    // Antigravity zeigt bei bestehender Anmeldung keine Anmeldeseite: wechseln heißt dort abmelden und neu anmelden
+    const swap = p !== "agy" ? '<button type="button" class="btn" data-acct-login="' + p + '"' + (busy ? " disabled" : "") + '>Wechseln</button>' : "";
     const who = a.loggedIn ? '<small><span>Angemeldet als</span> <b data-noi18n>' + esc(a.account || "?") + '</b></small>' : '<small>Nicht angemeldet</small>';
     const btns = live ? '<button type="button" class="btn" data-acct-cancel="' + p + '">Abbrechen</button>'
       : '<div class="btnrow">' + (a.loggedIn
-        ? '<button type="button" class="btn" data-acct-login="' + p + '"' + (busy ? " disabled" : "") + '>Wechseln</button><button type="button" class="btn" data-acct-logout="' + p + '"' + (busy ? " disabled" : "") + '>' + (busy ? "Melde ab …" : "Abmelden") + '</button>'
+        ? swap + '<button type="button" class="btn" data-acct-logout="' + p + '"' + (busy ? " disabled" : "") + '>' + (busy ? "Melde ab …" : "Abmelden") + '</button>'
         : '<button type="button" class="btn primary" data-acct-login="' + p + '">Anmelden</button>') + '</div>';
     let more = "";
     if (live) more = '<div class="row col" data-acct-flow="' + p + '">' + acctFlowHTML(p, l, a) + '</div>';
