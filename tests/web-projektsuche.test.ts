@@ -1,7 +1,7 @@
 // Web-Oberfläche: Auswahlliste mit Suchfeld im aufgeklappten Menü (picker.js), in "Neuer Agent" und "Projekt zuordnen".
 // Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, fake, key, STATE, tick, until, useWebServer } from "./helpers/web.ts";
+import { eventually, boot, calls, fake, key, STATE, tick, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -65,7 +65,7 @@ test("Neuer Agent: Projektwahl klappt mit Suchfeld auf, filtert, Enter wählt, E
     calls.length = 0;
     (d.querySelector("[data-start]") as any).click();
     await tick(80);
-    expect(calls.find(c => c.p === "/api/agents" && c.m === "POST")!.body.project).toBe("smarthome");
+    await eventually(() => expect(calls.find(c => c.p === "/api/agents" && c.m === "POST")!.body.project).toBe("smarthome"));
     await w.happyDOM.abort(); w.close();
   } finally { fake.PROJ = null; st.projectsRoot = was; }
 });
@@ -111,7 +111,7 @@ test("Projekt zuordnen: Liste mit Suchfeld, Treffer wählen und zuordnen", async
     calls.length = 0;
     (d.querySelector('#sheetHost [data-act="0"]') as any).click();
     await tick(60);
-    expect(calls.find(c => c.p === "/api/chats/project")!.body).toEqual({ session: "t1", project: "steuerkram" });
+    await eventually(() => expect(calls.find(c => c.p === "/api/chats/project")!.body).toEqual({ session: "t1", project: "steuerkram" }));
     await w.happyDOM.abort(); w.close();
   } finally { fake.PROJ = null; st.projectsRoot = was.r; st.agents = was.a; }
 });

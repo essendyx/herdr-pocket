@@ -4,7 +4,7 @@
 // Nicht für die Agents auf diesem Rechner: die nutzen bin/herdr-mcp.ts und bekommen nie Werkzeuge zum Freigeben.
 // Alternativ (nur per Umgebung): ein eigener OAuth-2.1/OIDC-Anmeldeserver wie Keycloak, siehe server/mcpauth.ts. Dann tragen die
 // Tokens Scopes: alfred:read für lesende Werkzeuge, alfred:write für alle übrigen; Werkzeuge ohne passenden Scope gibt es nicht.
-// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, Zusammenfassung, Diff, Token-Verbrauch, offene Fragen, Suche, auf einen Agent warten, Abo-Verbrauch, PR-Status, vorgemerkte Aktionen, Tagesübersicht, geplante Aufträge), voll (zusätzlich geplante Aufträge anlegen, ändern, pausieren, löschen und sofort ausführen, Agent starten und beenden, erledigte Agents aufräumen, PR mergen (nur mit grüner CI), Nachricht senden, beides auch erst nach dem Merge eines PRs und mit Push samt Fazit, wenn der Agent fertig ist, auch mit Unterbrechen oder als Notstopp,
+// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, Zusammenfassung, Diff, Token-Verbrauch, offene Fragen, Suche, auf einen Agent warten, Abo-Verbrauch, PR-Status, vorgemerkte Aktionen, Tagesübersicht, geplante Aufträge, Einstellungen ohne Geheimnisse), voll (zusätzlich Einstellungen ändern (mcpsettings.ts), geplante Aufträge anlegen, ändern, pausieren, löschen und sofort ausführen, Agent starten und beenden, erledigte Agents aufräumen, PR mergen (nur mit grüner CI), Nachricht senden, beides auch erst nach dem Merge eines PRs und mit Push samt Fazit, wenn der Agent fertig ist, auch mit Unterbrechen oder als Notstopp,
 // und Fragen beantworten).
 // Browser-Werkzeuge gibt es hier nicht: entfernte Clients erreichen den Browser nur über ein eigenes MCP-Gateway.
 
@@ -24,6 +24,7 @@ import { exactModelId, modelAlias, newestPerAlias, MODEL_ID_UNKNOWN } from "./mc
 import { parsePrRef, PrRefError, prTag, afterView, AFTER_MAX, type PrRef, type PrState, type AfterItem } from "./mcpafter.ts";
 import { scheduleBody, scheduleOut, runOut, findSchedule, jobErrorText, where, ScheduleArgError, CRON_HELP, MUTABLE, localIso, timeZone, type McpJobs, type McpJobView } from "./mcpjobs.ts";
 import { JobError } from "./jobs.ts";
+import { listSettings, getSetting, setSettings, SettingsArgError, SECTIONS, MCP_MAX_AGENTS, MCP_MAX_DEFAULT, type McpSettingsApi } from "./mcpsettings.ts";
 
 export type McpMode = "off" | "read" | "full";
 export const MCP_MODES: McpMode[] = ["off", "read", "full"];
@@ -50,9 +51,8 @@ export type McpKindOptions = { kind: string; name: string; models: McpModel[]; m
 const KIND_IN: Record<string, string> = { claude: "claude", codex: "codex", antigravity: "agy", agy: "agy", opencode: "opencode" };
 const KIND_OUT: Record<string, string> = { agy: "antigravity" };
 export const pubKind = (k: string) => KIND_OUT[k] || k;
-// Obergrenze laufender Agents für Starts per MCP (Einstellungen), Vorgabe 20
-export const MCP_MAX_AGENTS = [10, 20, 30];
-export const MCP_MAX_DEFAULT = 20;
+// Obergrenze laufender Agents für Starts per MCP (Einstellungen), Vorgabe 20; steht im Verzeichnis der Einstellungen
+export { MCP_MAX_AGENTS, MCP_MAX_DEFAULT };
 
 export type McpDeps = {
   mode(): McpMode;
@@ -65,7 +65,7 @@ export type McpDeps = {
   // send_message mit mode force oder cancel: unterbrechen, dann senden bzw. nur abbrechen (urgent.ts)
   urgent(id: string, o: { mode: UrgentMode; text?: string; dropQueued: boolean }): Promise<Urgent>;
   answer(id: string, option: number, hash: string): Promise<void>;
-  log(what: "send" | "force" | "cancel" | "answer" | "start" | "stop" | "project" | "schedule" | "unschedule" | "watch" | "archive" | "job" | "merge", agent: McpAgent, detail: string): void;
+  log(what: "send" | "force" | "cancel" | "answer" | "start" | "stop" | "project" | "schedule" | "unschedule" | "watch" | "archive" | "job" | "merge" | "settings", agent: McpAgent, detail: string): void;
   // Alle Ordner im Projektordner: Hauptprojekte (auch archivierte) und ihre Worktrees (mit main), eingerichtete
   // Agent-Arten, Obergrenze laufender Agents
   projects(): McpProject[];
@@ -122,6 +122,8 @@ export type McpDeps = {
   // Autonomen Modus eines laufenden Agents ein- oder ausschalten (set_autonomous, wie der Schalter in der App): Register
   // ändern und dem Agent den Zusatz bzw. die Rücknahme schicken (in die Warteschlange, wenn er arbeitet oder wartet)
   setAutonomous(id: string, on: boolean): Promise<"sent" | "queued" | "unchanged">;
+  // Einstellungen der App (mcpsettings.ts): lesen und schreiben über die Einstellungswege der App, Angaben zum Server
+  settings?: McpSettingsApi;
 };
 
 // Für lange Werkzeuge (wait_for_agent): Abbruch, wenn der Client geht, Fortschritt für Lebenszeichen, Obergrenze der Wartezeit
@@ -281,6 +283,19 @@ const READ_TOOLS = [
     name: "pending_questions",
     description: "List the open questions and tool approvals agents are waiting for, with the options and the hash needed by answer_question.",
     inputSchema: { type: "object", properties: {} },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "list_settings",
+    description: "List the app's settings, grouped by section: key, description, type, current value, allowed values or range, default, and whether it can be changed here. "
+      + "Secrets (API keys, passwords, bot token) are never shown, only whether they are set. Long texts are shortened; get_setting shows them in full. Change settings with set_settings.",
+    inputSchema: { type: "object", properties: { section: { type: "string", enum: SECTIONS.map(s => s.id), description: "Only this section, default all" } } },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: "get_setting",
+    description: "Read one setting of the app by its key from list_settings (e.g. notifications.done), or a whole section by its name (e.g. ai), with description, current value in full, allowed values and default. Secrets show only whether they are set.",
+    inputSchema: { type: "object", properties: { key: S("Setting key from list_settings, or a section name") }, required: ["key"] },
     annotations: { readOnlyHint: true },
   },
 ];
@@ -502,6 +517,22 @@ const WRITE_TOOLS = [
       + "list_schedules with the id shows it as last_run when done. Refused while it is already running. Before calling, tell the user which schedule will run and wait for a clear yes.",
     inputSchema: { type: "object", properties: { id: S("Id (or unique name) from list_schedules") }, required: ["id"] },
     annotations: { destructiveHint: false },
+  },
+  {
+    name: "set_settings",
+    description: "Change one or more settings of the app, checked and saved exactly like in the app's settings. Keys, types and allowed values come from list_settings; null resets a setting to its default. "
+      + "With dry_run true nothing is saved and the result shows what would change. Before saving, tell the user every change (setting, old and new value) and the notes of a dry run, and wait for a clear yes; settings marked security relevant deserve an extra word of caution. "
+      + "Not possible here: secrets (enter them in the app) and the access level, address and sign-in of this remote control. Changing the address of the background AI, voice services or mail server removes their stored key or password, which then has to be entered again in the app. "
+      + "Several settings of one section are saved together; if one section fails, the others still apply (see failed in the result).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        settings: { type: "object", description: "New values as key: value, e.g. {\"notifications.done\": false, \"agents.sleep_hours\": 24}; null resets to the default", additionalProperties: true },
+        dry_run: { type: "boolean", description: "Only check and show the changes, save nothing (default false)" },
+      },
+      required: ["settings"],
+    },
+    annotations: { destructiveHint: true, idempotentHint: true },
   },
 ];
 
@@ -832,6 +863,26 @@ async function waitForAgent(d: McpDeps, a: McpAgent, args: any, ctx: McpCtx): Pr
   });
 }
 
+// Einstellungen der App (mcpsettings.ts): Fehler der Prüfung (SettingsArgError) gehen als Meldung an das Modell zurück
+async function settingsTool(d: McpDeps, name: string, args: any): Promise<string> {
+  const api = d.settings;
+  if (!api) throw new McpToolError("Settings are not available on this server");
+  try {
+    if (name === "list_settings") return await listSettings(api, args.section);
+    if (name === "get_setting") return await getSetting(api, args.key);
+    if (args.dry_run !== undefined && args.dry_run !== null && typeof args.dry_run !== "boolean") throw new McpToolError("dry_run must be true or false");
+    const dry = args.dry_run === true;
+    const r = await setSettings(api, args.settings, dry, detail => d.log("settings", { id: "", project: "", kind: "", status: "", title: "", waiting: false }, clip(detail, 600)));
+    const note = dry ? (r.applied.length ? "Nothing saved yet. Tell the user these changes and save with the same settings and dry_run false after a clear yes." : "Nothing would change.")
+      : r.failed.length ? "Some settings were not saved, see failed. Tell the user." : r.applied.length ? "Saved." : "Nothing changed.";
+    return JSON.stringify({ dry_run: dry || undefined, [dry ? "would_change" : "changed"]: r.applied, unchanged: r.unchanged.length ? r.unchanged : undefined,
+      failed: r.failed.length ? r.failed : undefined, notes: r.notes.length ? r.notes : undefined, note });
+  } catch (e: any) {
+    if (e instanceof SettingsArgError) throw new McpToolError(e.message);
+    throw e;
+  }
+}
+
 // Geplante Aufträge der App (mcpjobs.ts): gleiche Prüfung wie in der App; ihre Fehler (JobError) gehen übersetzt zurück
 async function scheduleTool(d: McpDeps, name: string, args: any): Promise<string> {
   const j = d.jobs;
@@ -1117,6 +1168,10 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
         notes: ["cost is what the Claude work would cost at API list prices; a subscription does not bill it. Agents started before the app noted their start have no started_at."],
       });
     }
+    case "list_settings":
+    case "get_setting":
+    case "set_settings":
+      return settingsTool(d, name, args);
     case "list_schedules":
     case "create_schedule":
     case "update_schedule":
@@ -1361,7 +1416,7 @@ export async function handleMcp(d: McpDeps, msg: any, appName = "herdr", ctx: Mc
         protocolVersion: v,
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: "herdr-pocket", title: appName, version: "1" },
-        instructions: `Remote control for ${appName}, the user's coding agents. Read freely; search finds projects, chats (also ended ones) and file contents without starting an agent; agent_summary tells briefly what an agent did, agent_diff what it changed. list_schedules shows the timed schedules (jobs). Before start_agent, create_project, send_message, answer_question, merge_pr or changing, deleting or running a schedule, always say what you will do and wait for the user's clear yes.`      });
+        instructions: `Remote control for ${appName}, the user's coding agents. Read freely; search finds projects, chats (also ended ones) and file contents without starting an agent; agent_summary tells briefly what an agent did, agent_diff what it changed. list_schedules shows the timed schedules (jobs), list_settings the app's settings. Before start_agent, create_project, send_message, answer_question, merge_pr, set_settings or changing, deleting or running a schedule, always say what you will do and wait for the user's clear yes.`      });
     }
     case "ping":
       return ok({});

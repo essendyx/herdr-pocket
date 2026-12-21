@@ -11,11 +11,11 @@ ARG CODEX_VERSION=0.168.0
 ARG OPENCODE_VERSION=1.19.5
 ARG GH_VERSION=2.106.0
 ARG UV_VERSION=0.13.1
-ARG HERDR_POCKET_COMMIT=""
 
 ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 TZ=Europe/Berlin TINI_SUBREAPER=1
 
-RUN apt-get update -qq \
+RUN printf 'Acquire::Retries "5";\n' > /etc/apt/apt.conf.d/80-retries \
+ && apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends \
       ca-certificates curl git jq ripgrep sqlite3 iproute2 openssh-client python3 bubblewrap age tini \
       unzip xz-utils less procps tzdata util-linux bash-completion nano \
@@ -51,6 +51,8 @@ RUN mv /usr/local/bin/codex /usr/local/bin/codex.real && mv /usr/local/bin/codex
 RUN chmod 755 /usr/local/bin/pocket-entry /usr/local/bin/pocket-setup \
  && find /opt/herdr-pocket/bin -type f -exec chmod 755 {} + \
  && chmod 644 /opt/herdr-pocket/docker/*
+# Erst hier: ein ARG gilt für jedes RUN danach, und der Commit ändert sich bei jedem Bau (sonst kein Layer-Cache)
+ARG HERDR_POCKET_COMMIT=""
 ENV HERDR_POCKET_COMMIT=${HERDR_POCKET_COMMIT}
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/pocket-entry"]

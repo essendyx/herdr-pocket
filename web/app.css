@@ -897,6 +897,16 @@ input, textarea, select { font-size: 16px !important; }
 
 /* Einstellungen: Spracheingabe und Browser */
 .row.col { display: grid; gap: 12px; align-items: stretch; }
+/* Prompts in den Einstellungen: eine Zeile je Prompt, bearbeitet wird im Dialog (app/settings.js, openPromptEditor) */
+.row.prow .pill { flex: none; }
+.row.prow .btn { flex: none; }
+.psheet textarea { width: 100%; min-height: 40vh; font-family: var(--mono, ui-monospace, monospace); font-size: 13.5px; line-height: 1.5; resize: vertical; }
+.psheet .pvars { display: grid; gap: 8px; margin: 4px 0 12px; }
+.psheet .pvars .chips button { white-space: normal; text-align: left; }
+.psheet .pvars code { font-weight: 600; color: var(--accent); }
+.psheet .pewarn { color: var(--blocked); }
+.psheet .pewarn[hidden] { display: none; }
+.psheet .pe-reset { margin-left: auto; }
 .mcpcheck { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
 #mcpGroup code { word-break: break-all; font-size: 13px; }
 .row.col .field input { width: 100%; min-width: 0; font-size: 16px; }

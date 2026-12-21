@@ -1,6 +1,6 @@
 // Web-Oberfläche: Dateien. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { calls, fake, FakeWS, key, lastQuery, openFiles, rowNames, STATE, tick, useWebServer } from "./helpers/web.ts";
+import { eventually, calls, fake, FakeWS, key, lastQuery, openFiles, rowNames, STATE, tick, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -17,12 +17,14 @@ test("Dateien: vierter Tab, Ordner durchblättern, Git-Markierung, Datei öffnen
   expect(d.querySelector('[data-fdir="src"] .fgit.dot')).not.toBeNull();
   (d.querySelector('[data-fdir="src"]') as any).click();
   await tick(60);
-  expect(rowNames(d)).toEqual(["a.ts", "bild.png", "plan.pdf"]);
-  expect(d.querySelector(".fcrumbs")!.textContent).toBe("idlegame/src");
+  await eventually(() => {
+    expect(rowNames(d)).toEqual(["a.ts", "bild.png", "plan.pdf"]);
+    expect(d.querySelector(".fcrumbs")!.textContent).toBe("idlegame/src");
+  });
   expect(d.querySelector('[data-fopen="src/a.ts"] .fgit')!.textContent).toBe("M");
   (d.querySelector('[data-fopen="src/a.ts"]') as any).click();
   await tick(60);
-  expect(d.querySelector(".fpane")!.classList.contains("open")).toBe(true);
+  await eventually(() => expect(d.querySelector(".fpane")!.classList.contains("open")).toBe(true));
   const ta = d.querySelector("textarea.fcode") as any;
   expect(ta.value).toBe("const a = 1;\nif (a) {\n  run();\n}\n");
   expect(d.querySelector(".ft b")!.textContent).toBe("a.ts");
@@ -56,13 +58,15 @@ test("Dateien: Auswählen mit Häkchen, eine Datei direkt, mehrere als ZIP", asy
   expect(d.querySelector(".fselbar")!.hasAttribute("hidden")).toBe(true);
   (d.querySelector(".fbar [data-fselmode]") as any).click();
   await tick(20);
-  expect(d.querySelector(".fpane")!.classList.contains("picking")).toBe(true);
-  expect(d.querySelectorAll(".flist [data-fsel]").length).toBe(3);
-  expect(d.querySelector("[data-fseldl]")!.hasAttribute("disabled")).toBe(true);
+  await eventually(() => {
+    expect(d.querySelector(".fpane")!.classList.contains("picking")).toBe(true);
+    expect(d.querySelectorAll(".flist [data-fsel]").length).toBe(3);
+    expect(d.querySelector("[data-fseldl]")!.hasAttribute("disabled")).toBe(true);
+  });
   // Tippen auf eine Datei hakt sie an statt sie zu öffnen
   (d.querySelector('.flist [data-fopen="README.md"]') as any).click();
   await tick(20);
-  expect(d.querySelector(".fpane")!.classList.contains("open")).toBe(false);
+  await eventually(() => expect(d.querySelector(".fpane")!.classList.contains("open")).toBe(false));
   expect(d.querySelector('[data-fsel="README.md"]')!.getAttribute("aria-checked")).toBe("true");
   expect(d.querySelector(".fseln")!.textContent).toBe("1 ausgewählt");
   (d.querySelector("[data-fseldl]") as any).click();
@@ -73,24 +77,28 @@ test("Dateien: Auswählen mit Häkchen, eine Datei direkt, mehrere als ZIP", asy
   await tick(20);
   (d.querySelector('.flist [data-fdir="src"]') as any).click();
   await tick(60);
-  expect(rowNames(d)).toEqual(["a.ts", "bild.png", "plan.pdf"]);
+  await eventually(() => expect(rowNames(d)).toEqual(["a.ts", "bild.png", "plan.pdf"]));
   (d.querySelector("[data-fselall]") as any).click();
   await tick(20);
-  expect(d.querySelector(".fseln")!.textContent).toBe("5 ausgewählt");
-  expect(d.querySelector("[data-fselall]")!.textContent).toBe("Keine");
+  await eventually(() => {
+    expect(d.querySelector(".fseln")!.textContent).toBe("5 ausgewählt");
+    expect(d.querySelector("[data-fselall]")!.textContent).toBe("Keine");
+  });
   calls.length = 0; clicked.length = 0;
   (d.querySelector("[data-fseldl]") as any).click();
   await tick(60);
-  expect(calls.find(c => c.p === "/api/agents/w1:p2/fs/zip")!.body).toEqual({ paths: ["README.md", "src", "src/a.ts", "src/bild.png", "src/plan.pdf"] });
+  await eventually(() => expect(calls.find(c => c.p === "/api/agents/w1:p2/fs/zip")!.body).toEqual({ paths: ["README.md", "src", "src/a.ts", "src/bild.png", "src/plan.pdf"] }));
   expect(clicked).toEqual(["/api/agents/w1%3Ap2/fs/zip?t=abc|"]);
   // Beenden: Häkchen weg, Tippen öffnet wieder
   (d.querySelector(".fselbar [data-fselmode]") as any).click();
   await tick(20);
-  expect(d.querySelector(".flist [data-fsel]")).toBeNull();
-  expect(d.querySelector(".fselbar")!.hasAttribute("hidden")).toBe(true);
+  await eventually(() => {
+    expect(d.querySelector(".flist [data-fsel]")).toBeNull();
+    expect(d.querySelector(".fselbar")!.hasAttribute("hidden")).toBe(true);
+  });
   (d.querySelector('.flist [data-fopen="src/a.ts"]') as any).click();
   await tick(60);
-  expect(d.querySelector("textarea.fcode")).not.toBeNull();
+  await eventually(() => expect(d.querySelector("textarea.fcode")).not.toBeNull());
   await w.happyDOM.abort(); w.close();
 });
 
@@ -107,9 +115,11 @@ test("Dateien: bearbeiten markiert ungespeichert, Speichern schickt Text und Pr�
   calls.length = 0;
   (d.querySelector("[data-fsave]") as any).click();
   await tick(60);
-  expect(calls.find(c => c.p === "/api/agents/w1:p2/fs/save")!.body).toEqual({ path: "README.md", text: "# Hallo Welt\n", base: "h1", eol: "lf", force: false });
-  expect(d.querySelector("#toast")!.textContent).toBe("Gespeichert");
-  expect(d.querySelector("[data-fsave]")!.hasAttribute("disabled")).toBe(true);
+  await eventually(() => {
+    expect(calls.find(c => c.p === "/api/agents/w1:p2/fs/save")!.body).toEqual({ path: "README.md", text: "# Hallo Welt\n", base: "h1", eol: "lf", force: false });
+    expect(d.querySelector("#toast")!.textContent).toBe("Gespeichert");
+    expect(d.querySelector("[data-fsave]")!.hasAttribute("disabled")).toBe(true);
+  });
   expect(d.querySelector('[data-view="files"]')!.classList.contains("dirty")).toBe(false);
   // Zweites Speichern mit Strg+S nutzt die neue Prüfsumme
   ta.value = "# Noch mal\n";
@@ -117,7 +127,7 @@ test("Dateien: bearbeiten markiert ungespeichert, Speichern schickt Text und Pr�
   calls.length = 0;
   ta.dispatchEvent(new w.KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
   await tick(60);
-  expect(calls.find(c => c.p === "/api/agents/w1:p2/fs/save")!.body).toMatchObject({ text: "# Noch mal\n", base: "s1" });
+  await eventually(() => expect(calls.find(c => c.p === "/api/agents/w1:p2/fs/save")!.body).toMatchObject({ text: "# Noch mal\n", base: "s1" }));
   await w.happyDOM.abort(); w.close();
 });
 
@@ -131,20 +141,22 @@ test("Dateien: Editor bleibt beim Neuzeichnen der App stehen, Änderungen überl
   // Neuer Zustand vom Server: alles drumherum wird neu gezeichnet, der Editor nicht
   FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map(a => a.id === "w1:p2" ? { ...a, status: "done" } : a) } });
   await tick(40);
-  expect(d.querySelector("textarea.fcode")).toBe(ta);
-  expect(ta.value).toBe("ungespeichert");
+  await eventually(() => {
+    expect(d.querySelector("textarea.fcode")).toBe(ta);
+    expect(ta.value).toBe("ungespeichert");
+  });
   // Zum Chat und zurück: Puffer kommt wieder
   (d.querySelector('[data-view="chat"]') as any).click();
   await tick(40);
-  expect(d.querySelector("textarea.fcode")).toBeNull();
+  await eventually(() => expect(d.querySelector("textarea.fcode")).toBeNull());
   (d.querySelector('[data-view="files"]') as any).click();
   await tick(60);
-  expect((d.querySelector("textarea.fcode") as any).value).toBe("ungespeichert");
+  await eventually(() => expect((d.querySelector("textarea.fcode") as any).value).toBe("ungespeichert"));
   expect(d.querySelector('[data-view="files"]')!.classList.contains("dirty")).toBe(true);
   // Schließen mit ungespeicherten Änderungen fragt nach
   (d.querySelector("[data-fclose]") as any).click();
   await tick(20);
-  expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Ungespeicherte Änderungen");
+  await eventually(() => expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Ungespeicherte Änderungen"));
   await w.happyDOM.abort(); w.close();
 });
 
@@ -158,13 +170,15 @@ test("Dateien: Konflikt beim Speichern fragt, Meine Fassung speichern überschre
   fake.fsConflict = true;
   (d.querySelector("[data-fsave]") as any).click();
   await tick(60);
-  expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Datei wurde inzwischen geändert");
+  await eventually(() => expect(d.querySelector("#sheetHost h2")!.textContent).toBe("Datei wurde inzwischen geändert"));
   const btn = [...d.querySelectorAll("#sheetHost button")].find((b: any) => b.textContent === "Meine Fassung speichern") as any;
   calls.length = 0;
   btn.click();
   await tick(60);
-  expect(calls.find(c => c.p === "/api/agents/w1:p2/fs/save")!.body).toMatchObject({ text: "meins", force: true });
-  expect(d.querySelector("#toast")!.textContent).toBe("Gespeichert");
+  await eventually(() => {
+    expect(calls.find(c => c.p === "/api/agents/w1:p2/fs/save")!.body).toMatchObject({ text: "meins", force: true });
+    expect(d.querySelector("#toast")!.textContent).toBe("Gespeichert");
+  });
   await w.happyDOM.abort(); w.close();
 });
 
@@ -195,14 +209,16 @@ test("Dateien: neue Datei anlegen öffnet sie, vorhandene meldet sich", async ()
   calls.length = 0;
   (d.querySelector("[data-fnew-ok]") as any).click();
   await tick(80);
-  expect(calls.find(c => c.p === "/api/agents/w1:p2/fs/save")!.body).toEqual({ path: "src/neu/x.ts", text: "", create: true });
-  expect(d.querySelector(".ft b")!.textContent).toBe("x.ts");
-  expect(d.querySelector(".ft small")!.textContent).toBe("src/neu/");
+  await eventually(() => {
+    expect(calls.find(c => c.p === "/api/agents/w1:p2/fs/save")!.body).toEqual({ path: "src/neu/x.ts", text: "", create: true });
+    expect(d.querySelector(".ft b")!.textContent).toBe("x.ts");
+    expect(d.querySelector(".ft small")!.textContent).toBe("src/neu/");
+  });
   (d.querySelector("[data-fnew]") as any).click();
   (d.getElementById("fnName") as any).value = "README.md";
   (d.querySelector("[data-fnew-ok]") as any).click();
   await tick(60);
-  expect(d.querySelector("#toast")!.textContent).toBe("Diese Datei gibt es schon");
+  await eventually(() => expect(d.querySelector("#toast")!.textContent).toBe("Diese Datei gibt es schon"));
   await w.happyDOM.abort(); w.close();
 });
 
