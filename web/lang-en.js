@@ -2785,5 +2785,13 @@ window.I18N_EN = {
 ", kein Ton vom Mikrofon": ", no sound from the microphone",
 "Kein Ton vom Mikrofon. Ist es stummgeschaltet?": "No sound from the microphone. Is it muted?",
 "Kein Ton vom Mikrofon": "No sound from the microphone",
-"Das Feld ist schon zu, nichts eingefügt": "The field is already closed, nothing inserted"
+"Das Feld ist schon zu, nichts eingefügt": "The field is already closed, nothing inserted",
+"Bei jeder Nachricht mitschicken": "Send with every message",
+"Prompt bei jeder Nachricht": "Prompt with every message",
+"Die Agents bekommen diesen Text mit jeder Nachricht, aus der App wie im Terminal, nicht nur einmal beim Start wie CLAUDE.md. Gilt sofort für alle laufenden Agents. Leer schaltet es aus.": "The agents get this text with every message, from the app and in the terminal, not just once at startup like CLAUDE.md. Applies right away to all running agents. Empty switches it off.",
+"Codex fragt beim nächsten Start einmal, ob es dem neuen Hook vertrauen soll.": "On its next start Codex asks once whether to trust the new hook.",
+"fehlt, Speichern trägt es ein": "missing, saving sets it up",
+"Gespeichert, gilt ab der nächsten Nachricht": "Saved, applies from the next message",
+"Ausgeschaltet": "Switched off",
+"Text ist länger als 8000 Zeichen": "Text is longer than 8000 characters"
 };
