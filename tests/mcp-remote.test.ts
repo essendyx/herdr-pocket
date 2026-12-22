@@ -42,6 +42,12 @@ function fakeDeps(mode: McpMode = "full", extra: McpProject[] = []) {
       return { result: o.text ? "interrupted_and_sent" : "cancelled", interrupted: true, queued: o.dropQueued ? 0 : 2,
         dropped: o.dropQueued ? [{ text: "Danach drucken" }, { text: "Später", at: Date.UTC(2026, 11, 14, 18) }] : [] };
     },
+    mergeQueue: async (id, o) => {
+      calls.push(["mergeQueue", id, o]);
+      if (o.action === "cancel") return null;
+      if (o.action === "apply") { if (o.mergeId !== "m1") throw Object.assign(new Error("This draft no longer exists. Please merge again."), { status: 404 }); return { text: o.text ?? "Entwurf" }; }
+      return { mergeId: "m1", text: "Entwurf", missing: ["/a/b.png"], messages: [{ text: "eins" }, { text: "zwei" }], separate: 0, holdMs: 300_000 };
+    },
     answer: async (id, option, hash) => { calls.push(["answer", id, option, hash]); },
     log: (what, a, detail) => calls.push(["log", what, a.id, detail]),
     projects: () => [{ name: "api", path: "~/src/api", agents: 2, git: true }, { name: "blog", path: "~/src/blog", agents: 1 }, { name: "leer", path: "~/src/leer", agents: 0 }, { name: "shop", path: "~/src/shop", agents: 1, git: true }, ...extra],
@@ -123,7 +129,7 @@ test("Werkzeuge je Stufe: aus keine, lesen ohne Schreibwerkzeuge, voll alle", as
   expect(toolsFor("off")).toEqual([]);
   const READ = ["list_agents", "read_chat", "list_projects", "agent_summary", "agent_diff", "usage", "agent_options", "search", "wait_for_agent", "get_usage", "pr_status", "list_scheduled", "daily_overview", "list_schedules", "pending_questions", "list_settings", "get_setting", "list_agent_mcp_servers"];
   expect(toolsFor("read").map(t => t.name)).toEqual(READ);
-  expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "answer_question", "start_agent", "stop_agent", "close_finished_agents", "rebase_agent", "merge_pr", "cancel_scheduled", "watch_agent", "set_autonomous", "create_project", "archive_project", "unarchive_project", "create_schedule", "update_schedule", "pause_schedule", "resume_schedule", "delete_schedule", "run_schedule_now", "set_settings", "set_agent_mcp_server", "add_agent_mcp_server"]);
+  expect(toolsFor("full").map(t => t.name)).toEqual([...READ, "send_message", "merge_queued_messages", "answer_question", "start_agent", "stop_agent", "close_finished_agents", "rebase_agent", "merge_pr", "cancel_scheduled", "watch_agent", "set_autonomous", "create_project", "archive_project", "unarchive_project", "create_schedule", "update_schedule", "pause_schedule", "resume_schedule", "delete_schedule", "run_schedule_now", "set_settings", "set_agent_mcp_server", "add_agent_mcp_server"]);
   for (const t of toolsFor("read")) expect(t.annotations).toEqual({ readOnlyHint: true });
   const { d, calls } = fakeDeps("read");
   const l = await handleMcp(d, { jsonrpc: "2.0", id: 1, method: "tools/list" });
@@ -1122,4 +1128,29 @@ test("resolveStart: dieselben Prüfungen wie start_agent, ohne zu starten", () =
   expect(() => resolveStart(d, { project: "shop", prompt: "x".repeat(8001) })).toThrow(/too long/);
   expect(resolveStart(d, { project: "shop", prompt: "Feature bauen", autonomous: true }).opts.branch).toMatch(/^auto\//);
   expect(calls).toEqual([]);
+});
+
+test("merge_queued_messages: Entwurf ersetzt nichts, apply und cancel nur mit merge_id, list_agents nennt queued", async () => {
+  const { d, calls } = fakeDeps();
+  const r = JSON.parse(text(await call(d, "merge_queued_messages", { agent: "blog", kind: "antigravity", model: "gemini-4" })));
+  expect(r).toMatchObject({ agent: "w1:p2", merge_id: "m1", draft: "Entwurf", missing_refs: ["/a/b.png"], messages: [{ text: "eins" }, { text: "zwei" }] });
+  expect(r.note).toContain("Nothing is replaced yet");
+  expect(calls).toEqual([["mergeQueue", "w1:p2", { action: "draft", engine: "agy", model: "gemini-4" }]]);
+  expect(JSON.parse(text(await call(d, "merge_queued_messages", { agent: "blog", action: "apply", merge_id: "m1", text: " Neu " })))).toMatchObject({ result: "merged", message: "Neu" });
+  expect(calls.at(-1)).toEqual(["log", "queuemerge", "w1:p2", "Neu"]);
+  expect(JSON.parse(text(await call(d, "merge_queued_messages", { agent: "blog", action: "cancel", merge_id: "m1" }))).result).toBe("cancelled");
+  const n = calls.length;
+  for (const [args, msg] of [[{ action: "apply" }, "merge_id is missing"], [{ action: "weg" }, "Unknown action"], [{ action: "apply", merge_id: "m1", text: " " }, "text is empty"], [{ text: "x" }, "belong to action apply"], [{ kind: "foo" }, "Unknown kind"]] as const)
+    expect(text(await call(d, "merge_queued_messages", { agent: "blog", ...args }))).toContain(msg);
+  expect(calls.length).toBe(n);
+  const alt = await call(d, "merge_queued_messages", { agent: "blog", action: "apply", merge_id: "alt" });
+  expect(alt.result.isError).toBe(true);
+  expect(text(alt)).toContain("no longer exists");
+  (d.agents() as any[])[1].queued = 2;
+  const l = JSON.parse(text(await call(d, "list_agents")));
+  expect(l[1].queued).toBe(2);
+  expect("queued" in l[0]).toBe(false);
+  const ro = fakeDeps("read");
+  expect((await call(ro.d, "merge_queued_messages", { agent: "blog" })).result.isError).toBe(true);
+  expect(ro.calls).toEqual([]);
 });

@@ -81,7 +81,7 @@ export const MERGE_OPS = ["lock", "renew", "draft", "commit", "release"] as cons
 export type MergeOp = typeof MERGE_OPS[number];
 const view = (l: QueueEntry[]) => l.map(e => ({ id: e.id, text: e.text, ...(e.at ? { at: e.at } : {}) }));
 
-export async function queueMerge(d: MergeDeps, id: string, op: MergeOp, b: any): Promise<object> {
+export async function queueMerge(d: MergeDeps, id: string, op: MergeOp, b: any, lease = LOCK_LEASE): Promise<object> {
   const q = d.queue;
   let token = String(b?.token || "");
   const free = () => { if (q.unlock(id, token)) d.freed(id); d.changed(); };
@@ -98,7 +98,7 @@ export async function queueMerge(d: MergeDeps, id: string, op: MergeOp, b: any):
     return { ok: true };
   }
   if (op === "lock") {
-    const t = q.lock(id);
+    const t = q.lock(id, undefined, lease);
     if (!t) throw new MergeError(409, "Die Warteschlange wird gerade schon zusammengefasst");
     token = t;
     try {
@@ -109,7 +109,7 @@ export async function queueMerge(d: MergeDeps, id: string, op: MergeOp, b: any):
       d.dropStale(id);
       const g = group();
       d.changed();
-      return { token, lease: LOCK_LEASE, ...answer(g) };
+      return { token, lease, ...answer(g) };
     } catch (e) { free(); throw e; }
   }
   if (op === "draft") {
@@ -129,4 +129,61 @@ export async function queueMerge(d: MergeDeps, id: string, op: MergeOp, b: any):
   free();
   if (!e) throw new MergeError(409, "Eine der Nachrichten ist schon zugestellt oder verworfen. An der Warteschlange wurde nichts geändert.");
   return { ok: true, id: e.id };
+}
+
+// ---------- Fernsteuerung (merge_queued_messages in mcp.ts): Entwurf, Übernahme, Abbruch ----------
+// Kein Fenster, das die Sperre verlängert: Sie hält REMOTE_LEASE, damit Zeit bleibt, den Entwurf vorzulesen und auf das Ja
+// zu warten. Danach geht die Warteschlange weiter; apply klappt dann noch, solange alle Originale warten.
+// Jeder Entwurf hat eine eigene Kennung, damit nur der Text übernommen wird, den der Nutzer gehört hat.
+export const REMOTE_LEASE = 5 * 60_000;
+// Cloudflare bricht eine Antwort nach 100 s ohne Daten ab
+export const REMOTE_DRAFT_MS = 85_000;
+export type RemoteDraft = { mergeId: string; text: string; missing: string[]; messages: { text: string; at?: number }[]; separate: number; holdMs: number };
+
+// Kleines Modell der Liste als Vorgabe, dieselbe Regel wie im Fenster (SMALL in web/app/queuemerge.js)
+const SMALL = /haiku|luna|mini(?!max)|flash|lite|nano|small/i;
+export const smallModel = (models: { id: string; name: string }[]): string | undefined => models.find(m => SMALL.test(m.id + " " + m.name))?.id;
+
+export class RemoteMerge {
+  private drafts = new Map<string, { mergeId: string; token: string; ids: string[]; text: string }>();
+  constructor(private d: MergeDeps, private limitMs = REMOTE_DRAFT_MS) {}
+
+  // Noch einmal aufgerufen (neuer Entwurf, Antwort kam nicht an): dieselbe Sperre weiter, Neues in der Warteschlange kommt mit
+  async draft(id: string, b: { engine?: string; model?: string } = {}): Promise<RemoteDraft> {
+    const old = this.drafts.get(id);
+    const token = old && this.d.queue.renew(id, old.token) ? old.token
+      : (await queueMerge(this.d, id, "lock", {}, REMOTE_LEASE) as { token: string }).token;
+    this.drafts.delete(id);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const r: any = await Promise.race([
+        queueMerge(this.d, id, "draft", { ...b, token }),
+        new Promise((_, no) => { timer = setTimeout(() => no(new MergeError(504, "Das Modell hat zu lange gebraucht. An der Warteschlange wurde nichts geändert.")), this.limitMs); }),
+      ]);
+      // Erst jetzt beginnt die Zeit für die Antwort des Nutzers
+      this.d.queue.renew(id, token);
+      const mergeId = crypto.randomUUID().slice(0, 8);
+      this.drafts.set(id, { mergeId, token, ids: r.entries.map((e: QueueEntry) => e.id), text: r.text });
+      return { mergeId, text: r.text, missing: r.missing, messages: r.entries.map((e: QueueEntry) => ({ text: e.text, at: e.at })), separate: r.rest.length, holdMs: REMOTE_LEASE };
+    } catch (e) { await queueMerge(this.d, id, "release", { token }); throw e; }
+    finally { clearTimeout(timer); }
+  }
+  // text: vom Nutzer geänderte Fassung, sonst gilt der Entwurf. Gibt den übernommenen Text zurück
+  async apply(id: string, mergeId: string, text?: string): Promise<string> {
+    const x = this.get(id, mergeId), t = (text ?? x.text).trim();
+    if (!t) throw new MergeError(400, "Leere Nachricht");
+    this.drafts.delete(id);
+    await queueMerge(this.d, id, "commit", { token: x.token, ids: x.ids, text: t });
+    return t;
+  }
+  async cancel(id: string, mergeId: string): Promise<void> {
+    const x = this.get(id, mergeId);
+    this.drafts.delete(id);
+    await queueMerge(this.d, id, "release", { token: x.token });
+  }
+  private get(id: string, mergeId: string) {
+    const x = this.drafts.get(id);
+    if (!x || x.mergeId !== mergeId) throw new MergeError(404, "Diesen Entwurf gibt es nicht mehr. Bitte neu zusammenfassen.");
+    return x;
+  }
 }

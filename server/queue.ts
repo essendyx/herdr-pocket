@@ -15,7 +15,7 @@ function sameDir(a: string, b: string): boolean {
 
 // Sperre einer Warteschlange, solange jemand ihre Nachrichten zusammenfasst (queuemerge.ts). Nur im Speicher: nach einem
 // Neustart ist sie weg. Sie läuft von selbst ab, wenn das Fenster sie nicht verlängert, und hält nie länger als LOCK_MAX.
-type Lock = { token: string; since: number; until: number };
+type Lock = { token: string; since: number; until: number; lease: number };
 export const LOCK_LEASE = 90_000, LOCK_MAX = 15 * 60_000;
 
 export class PromptQueue {
@@ -53,16 +53,16 @@ export class PromptQueue {
   locked(pane: string, now = Date.now()): boolean { const l = this.locks.get(pane); return !!l && now < l.until; }
   holds(pane: string, token: string, now = Date.now()): boolean { return this.locked(pane, now) && this.locks.get(pane)!.token === token; }
   // null: schon gesperrt
-  lock(pane: string, now = Date.now()): string | null {
+  lock(pane: string, now = Date.now(), lease = LOCK_LEASE): string | null {
     if (this.locked(pane, now)) return null;
     const token = crypto.randomUUID();
-    this.locks.set(pane, { token, since: now, until: now + LOCK_LEASE });
+    this.locks.set(pane, { token, since: now, until: now + lease, lease });
     return token;
   }
   renew(pane: string, token: string, now = Date.now()): boolean {
     if (!this.holds(pane, token, now)) return false;
     const l = this.locks.get(pane)!;
-    l.until = Math.min(now + LOCK_LEASE, l.since + LOCK_MAX);
+    l.until = Math.min(now + l.lease, l.since + LOCK_MAX);
     return true;
   }
   unlock(pane: string, token: string): boolean {
