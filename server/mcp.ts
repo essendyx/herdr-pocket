@@ -8,7 +8,7 @@
 // und Fragen beantworten).
 // Browser-Werkzeuge gibt es hier nicht: entfernte Clients erreichen den Browser nur über ein eigenes MCP-Gateway.
 
-import { parseTerms, SearchArgError, SEARCH_SCOPES, type SearchOpts, type SearchResult, type SearchHit, type SearchScope } from "./mcpsearch.ts";
+import { parseTerms, SearchArgError, SEARCH_SCOPES, SEARCH_FILE_MB_DEFAULT, type SearchOpts, type SearchResult, type SearchHit, type SearchScope } from "./mcpsearch.ts";
 import type { Summary } from "./mcpsummary.ts";
 import type { AgentDiff, DiffFile } from "./mcpdiff.ts";
 import type { UsageScope } from "./mcpusage.ts";
@@ -87,6 +87,8 @@ export type McpDeps = {
   createProject(o: { name: string; git: boolean; clone?: string }): Promise<McpProject>;
   // Suche über Projekte, Verläufe und Dateien (mcpsearch.ts), alle Treffer nach Rang
   search(o: SearchOpts): Promise<SearchResult>;
+  // Größte durchsuchte Datei in MB (Einstellung), steht in der Beschreibung von search
+  searchMaxFileMb?(): number;
   // Nur bei Anmeldung per OIDC (server/mcpauth.ts): Scopes des Tokens und der Wert für WWW-Authenticate bei fehlendem Scope
   grant?: { scopes: string[]; challenge(scopes: string[]): string };
   // Abo-Verbrauch der eingerichteten Agent-Arten
@@ -146,6 +148,12 @@ const SCHED_PROPS = {
         email: S("Optional e-mail addresses for the result, comma separated; empty sends none"),
       };
 
+const searchText = (maxFileMb: number) =>
+  "Search the user's server directly, without starting an agent: project names and paths, the chat histories of all coding agents (also ended ones) and the contents of files in the projects folder. "
+  + "Returns ranked results (best and most recent first) with snippets, matches marked as **match**. All words must occur in the same chat message or in the same file; put a phrase in double quotes. "
+  + "Matching ignores case and is literal, no regular expressions. Narrow it with scope, project, agent, kind, since, until and file_type; page with offset (next_offset in the result). "
+  + "Chat results name the agent id when that agent is still running (then read_chat shows more). File paths are relative to the projects folder. "
+  + `Read only. Never searched: node_modules, .git, hidden files, binary files, files over ${maxFileMb} MB (app setting remote_control.search_max_file_mb), lock files and files that look like keys or secrets.`;
 const READ_TOOLS = [
   {
     name: "list_agents",
@@ -206,11 +214,7 @@ const READ_TOOLS = [
   },
   {
     name: "search",
-    description: "Search the user's server directly, without starting an agent: project names and paths, the chat histories of all coding agents (also ended ones) and the contents of files in the projects folder. "
-      + "Returns ranked results (best and most recent first) with snippets, matches marked as **match**. All words must occur in the same chat message or in the same file; put a phrase in double quotes. "
-      + "Matching ignores case and is literal, no regular expressions. Narrow it with scope, project, agent, kind, since, until and file_type; page with offset (next_offset in the result). "
-      + "Chat results name the agent id when that agent is still running (then read_chat shows more). File paths are relative to the projects folder. "
-      + "Read only. Never searched: node_modules, .git, hidden files, binary files, files over 1 MB, lock files and files that look like keys or secrets.",
+    description: searchText(SEARCH_FILE_MB_DEFAULT),   // tools/list setzt den eingestellten Wert ein
     inputSchema: {
       type: "object",
       properties: {
@@ -1421,7 +1425,7 @@ export async function handleMcp(d: McpDeps, msg: any, appName = "herdr", ctx: Mc
     case "ping":
       return ok({});
     case "tools/list":
-      return ok({ tools: toolsAllowed(d) });
+      return ok({ tools: toolsAllowed(d).map(t => t.name === "search" ? { ...t, description: searchText(d.searchMaxFileMb?.() ?? SEARCH_FILE_MB_DEFAULT) } : t) });
     case "tools/call":
       try {
         return ok({ content: [{ type: "text", text: await callTool(d, String(params?.name || ""), params?.arguments || {}, ctx) }] });

@@ -4,7 +4,8 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, utimesSync,
 import { tmpdir } from "os";
 import { join } from "path";
 import { Database } from "bun:sqlite";
-import { parseTerms, snippetOf, hasAll, runSearch, makeSearcher, rgFileArgs, inside, type SearchEnv, type SearchOpts } from "../server/mcpsearch.ts";
+import { heapStats } from "bun:jsc";
+import { parseTerms, snippetOf, hasAll, runSearch, makeSearcher, rgFileArgs, inside, searchFileMbOf, SEARCH_FILE_MB, SEARCH_FILE_MB_DEFAULT, type SearchEnv, type SearchOpts } from "../server/mcpsearch.ts";
 import { handleMcp, searchArgs, parseWhen, toolsFor, type McpDeps, type McpAgent } from "../server/mcp.ts";
 
 const NOW = Date.parse("2026-12-14T12:00:00.000Z");
@@ -79,6 +80,7 @@ beforeAll(() => {
     projectOf: cwd => cwd.startsWith(ROOT + "/") ? cwd.slice(ROOT.length + 1).split("/")[0] : "",
     running: () => [{ id: "w1:p1", session: SID_A }],
     claudeDir: cd, codexDir: join(T, "codex"), agyDir: join(T, "agy"), opencodeDb: ocp,
+    maxFileMb: () => 1,
   };
 });
 afterAll(() => rmSync(T, { recursive: true, force: true }));
@@ -139,6 +141,57 @@ test("Dateien: Ausschlüsse kommen nach den Endungen, Projektordner nur mit echt
   expect(inside(ROOT, join(ROOT, "alpha"))).toBe(join(ROOT, "alpha"));
   expect(inside(ROOT, join(ROOT, "alpha", "link-nach-draussen"))).toBeNull();
   expect(inside(ROOT, join(ROOT, "gibtsnicht"))).toBeNull();
+});
+
+test("Dateigröße: Vorgabe 10 MB, unbekannte Werte fallen darauf zurück", () => {
+  expect(SEARCH_FILE_MB).toEqual([1, 5, 10, 20, 50]);
+  expect(SEARCH_FILE_MB_DEFAULT).toBe(10);
+  expect(searchFileMbOf(50)).toBe(50);
+  for (const x of [undefined, null, 0, 7, "groß", -1]) expect(searchFileMbOf(x)).toBe(10);
+  const limit = (a: string[]) => a[a.indexOf("--max-filesize") + 1];
+  expect(limit(rgFileArgs(O("xy")))).toBe("10M");
+  expect(limit(rgFileArgs(O("xy"), 20))).toBe("20M");
+});
+
+test("Dateigröße: höhere Grenze findet größere Dateien, ohne Angabe gelten 10 MB", async () => {
+  const paths = async (maxFileMb?: () => number) => (await runSearch({ ...env, maxFileMb }, O("zauberwort cloudflare", { scope: "files", exts: ["txt"] }), NOW)).hits.map(h => (h as any).path);
+  expect(await paths(() => 1)).toEqual([]);
+  expect(await paths(() => 5)).toEqual(["alpha/gross.txt"]);
+  expect(await paths()).toEqual(["alpha/gross.txt"]);
+});
+
+test("Große Datei mit riesiger Zeile: bricht die Suche nicht ab, ein Hinweis nennt sie", async () => {
+  const root = join(T, "riesig");
+  // Mehr als die Obergrenze der Ausgabe (30 MB) in einer einzigen Zeile
+  file(join(root, "p", "dump.json"), "Zauberwort " + "x".repeat(33 * 1024 * 1024) + "\n");
+  file(join(root, "p", "klein.md"), "Hier steht das Zauberwort.\n");
+  const e = { ...env, root, projects: () => [{ name: "p", path: "~/src/p", abs: join(root, "p"), agents: 0 }], projectOf: () => "p", maxFileMb: () => 50 };
+  const r = await runSearch(e, O("zauberwort", { scope: "files" }), NOW);
+  expect(r.hits.map(h => (h as any).path)).toEqual(["p/klein.md"]);
+  expect(r.notes).toEqual(["Skipped matching lines over 4 MB in: p/dump.json"]);
+});
+
+test("Viele große Dateien: alle Treffer, obwohl ihre Zeilen zusammen über 30 MB haben", async () => {
+  const root = join(T, "viele"), names = Array.from({ length: 12 }, (_, i) => "p/d" + String(i).padStart(2, "0") + ".json");
+  for (const n of names) file(join(root, n), "y".repeat(1.5 * 1024 * 1024) + " Zauberwort " + "x".repeat(1.5 * 1024 * 1024) + "\n");
+  const e = { ...env, root, projects: () => [], projectOf: () => "p", maxFileMb: () => 5 };
+  const held = () => { Bun.gc(true); const h = heapStats(); return h.heapSize + h.extraMemorySize; };
+  const before = held();
+  const r = await runSearch(e, O("zauberwort", { scope: "files" }), NOW);
+  expect(r.hits.map(h => (h as any).path).sort()).toEqual(names);
+  expect(r.notes).toEqual([]);
+  // Die Treffer (eine Minute gemerkt) halten nur ihre Ausschnitte fest, nicht die ganzen Zeilen (36 MB)
+  expect(held() - before).toBeLessThan(15e6);
+});
+
+test("Lange Zeile unter der Zeilengrenze: Treffer mit kurzem Ausschnitt, Umlaute bleiben heil", async () => {
+  const root = join(T, "lang");
+  file(join(root, "p", "daten.json"), "ä".repeat(700_000) + " Zauberwort " + "ü".repeat(700_000) + "\n");
+  const e = { ...env, root, projects: () => [], projectOf: () => "p", maxFileMb: () => 5 };
+  const r = await runSearch(e, O("zauberwort", { scope: "files" }), NOW);
+  expect(r.notes).toEqual([]);
+  expect((r.hits[0] as any).matches[0].text).toMatch(/^…ä+ \*\*Zauberwort\*\* ü+…$/);
+  expect((r.hits[0] as any).matches[0].text.length).toBeLessThan(400);
 });
 
 test("Verläufe: Claude, Codex und opencode, nur Nachrichten mit allen Wörtern, nur im Projektordner", async () => {
@@ -212,7 +265,23 @@ test("Zwischenspeicher: weitere Seiten suchen nicht neu, nach Ablauf schon", asy
   expect(n).toBe(3);
 });
 
+test("Zwischenspeicher: geänderte Dateigröße sucht neu", async () => {
+  let n = 0, mb = 10;
+  const s = makeSearcher({ ...env, maxFileMb: () => mb }, 60_000, async () => { n++; return { hits: [], notes: [] }; });
+  await s(O("eins")); await s(O("eins"));
+  expect(n).toBe(1);
+  mb = 50;
+  await s(O("eins"));
+  expect(n).toBe(2);
+});
+
 // ---------- Werkzeug search ----------
+test("search: Beschreibung nennt die eingestellte Dateigröße und die Einstellung dazu", async () => {
+  const desc = async (d: any) => (await handleMcp({ mode: () => "read", ...d } as McpDeps, { jsonrpc: "2.0", id: 1, method: "tools/list" })).result.tools.find((t: any) => t.name === "search").description as string;
+  expect(await desc({ searchMaxFileMb: () => 20 })).toContain("files over 20 MB (app setting remote_control.search_max_file_mb)");
+  expect(await desc({})).toContain("files over 10 MB");
+});
+
 const AGENTS: McpAgent[] = [
   { id: "w1:p1", project: "alpha", kind: "claude", status: "idle", title: "", waiting: false, session: SID_A },
   { id: "w2:p1", project: "beta", kind: "codex", status: "idle", title: "", waiting: false },

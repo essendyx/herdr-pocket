@@ -927,6 +927,7 @@
     ["create_schedule", "full", "Geplanten Auftrag anlegen"], ["update_schedule", "full", "Geplanten Auftrag ändern"], ["pause_schedule", "full", "Geplanten Auftrag pausieren"], ["resume_schedule", "full", "Pausierten Auftrag fortsetzen"],
     ["delete_schedule", "full", "Geplanten Auftrag löschen"], ["run_schedule_now", "full", "Geplanten Auftrag einmal sofort ausführen"], ["set_settings", "full", "Einstellungen ändern, geprüft wie in der App (ohne Geheimnisse und Zugang der Fernsteuerung)"]];
   const MCP_MAX = [10, 20, 30];
+  const MCP_FILE_MB = [1, 5, 10, 20, 50];
   const MCP_AUTO = [[0, "Aus"], [1, "1 Std"], [3, "3 Std"], [6, "6 Std"], [12, "12 Std"], [24, "1 Tag"]];
   let mcpCheck = null, mcpChecking = false;
   let mcpEdit = false;
@@ -983,7 +984,9 @@
     const auto = '<div class="row col"><div class="lbl">' + esc(T("Erledigte Agents automatisch beenden")) + '<small>' + esc(T("Fertige Agents, die so lange ruhig sind, beendet die App und legt sie archiviert in die Liste der beendeten Agents; dort lassen sie sich fortsetzen. Was arbeitet, fragt oder Nachrichten in der Warteschlange hat, bleibt.")) + '</small></div>' +
       '<div class="chips">' + MCP_AUTO.map(([h, l]) => '<button type="button" data-mcp-auto="' + h + '" aria-pressed="' + (ac.hours === h) + '">' + esc(T(l)) + '</button>').join("") + '</div>' +
       (ac.hours ? '<div class="chips">' + [["mcp", "Nur per Fernsteuerung gestartete"], ["all", "Alle"]].map(([sc, l]) => '<button type="button" data-mcp-auto-scope="' + sc + '" aria-pressed="' + (ac.scope === sc) + '">' + esc(T(l)) + '</button>').join("") + '</div>' : "") + '</div>';
-    return mode + max + auto + status + result + (mcpEdit ? steps + form : "");
+    const fileMb = '<div class="row col"><div class="lbl">' + esc(T("Dateien durchsuchen bis")) + '<small>' + esc(T("Größere Dateien überspringt die Suche von außen (search). Höhere Werte finden mehr, die Suche dauert dann länger.")) + '</small></div>' +
+      '<div class="chips">' + MCP_FILE_MB.map(n => '<button type="button" data-mcp-file="' + n + '" aria-pressed="' + ((v.searchMaxFileMb || 10) === n) + '">' + n + ' MB</button>').join("") + '</div></div>';
+    return mode + max + auto + fileMb + status + result + (mcpEdit ? steps + form : "");
   }
   function mcpCheckHTML(c) {
     const it = (ok, l) => '<li>' + (ok ? "✓ " : "✗ ") + esc(T(l)) + '</li>';
@@ -1592,6 +1595,7 @@
     }
     if (t.dataset.mcpMode !== undefined) { mcpSave({ mode: t.dataset.mcpMode }); return true; }
     if (t.dataset.mcpMax !== undefined) { mcpSave({ maxAgents: Number(t.dataset.mcpMax) }); return true; }
+    if (t.dataset.mcpFile !== undefined) { mcpSave({ searchMaxFileMb: Number(t.dataset.mcpFile) }); return true; }
     if (t.dataset.mcpAuto !== undefined) { mcpSave({ autoClose: { hours: Number(t.dataset.mcpAuto), scope: (integ.mcp && integ.mcp.autoClose && integ.mcp.autoClose.scope) || "mcp" } }); return true; }
     if (t.dataset.mcpAutoScope !== undefined) { mcpSave({ autoClose: { hours: (integ.mcp && integ.mcp.autoClose && integ.mcp.autoClose.hours) || 0, scope: t.dataset.mcpAutoScope } }); return true; }
     if (t.hasAttribute("data-mcp-save")) {

@@ -10,6 +10,7 @@ import { SLEEP_HOURS, DEFAULT_SLEEP_HOURS } from "./sleep.ts";
 import { HANG_MINUTES, DEFAULT_HANG_MIN } from "./waechter.ts";
 import { WEEK_WARN_OPTS, DEFAULT_WEEK_WARN } from "./weekshare.ts";
 import { AUTO_CLOSE_HOURS } from "./mcpcleanup.ts";
+import { SEARCH_FILE_MB, SEARCH_FILE_MB_DEFAULT } from "./mcpsearch.ts";
 import { KINDS } from "./features.ts";
 import { PROVIDERS } from "./ai.ts";
 import { VOICE_DEFAULT } from "./voice.ts";
@@ -238,6 +239,8 @@ function defs(): Def[] {
       get: v => v.autoClose?.hours ?? 0, put: (b, x, v) => { b.autoClose = { scope: "mcp", ...(v.autoClose || {}), ...(b.autoClose || {}), hours: x }; } },
     { key: "remote_control.auto_close_scope", src: "remote", type: "enum", values: ["mcp", "all"], default: "mcp", description: "Which finished agents auto_close_hours ends: mcp (only those started over MCP) or all",
       get: v => v.autoClose?.scope || "mcp", put: (b, x, v) => { b.autoClose = { hours: 0, ...(v.autoClose || {}), ...(b.autoClose || {}), scope: x }; } },
+    { key: "remote_control.search_max_file_mb", src: "remote", type: "integer", values: SEARCH_FILE_MB, default: SEARCH_FILE_MB_DEFAULT, description: "Largest file in MB whose content the search tool looks through; larger files are skipped. Higher values find more but searches take longer",
+      get: v => v.searchMaxFileMb ?? SEARCH_FILE_MB_DEFAULT, put: (b, x) => { b.searchMaxFileMb = x; } },
     // ---------- Speicher und Browser ----------
     { key: "storage.cleanup_days", src: "storage", type: "integer", values: STORAGE_DAYS, default: STORAGE_DAYS_DEFAULT, description: "Delete attachments (images, files sent to agents) after this many days; 0 = keep",
       get: v => v.days, put: (b, x) => { b.days = x; } },
