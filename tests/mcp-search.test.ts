@@ -5,7 +5,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { Database } from "bun:sqlite";
 import { heapStats } from "bun:jsc";
-import { parseTerms, snippetOf, hasAll, runSearch, makeSearcher, rgFileArgs, inside, searchFileMbOf, SEARCH_FILE_MB, SEARCH_FILE_MB_DEFAULT, type SearchEnv, type SearchOpts } from "../server/mcpsearch.ts";
+import { parseTerms, snippetOf, hasAll, runSearch, makeSearcher, rgFileArgs, chunkPaths, inside, searchFileMbOf, SEARCH_FILE_MB, SEARCH_FILE_MB_DEFAULT, type SearchEnv, type SearchOpts } from "../server/mcpsearch.ts";
 import { handleMcp, searchArgs, parseWhen, toolsFor, type McpDeps, type McpAgent } from "../server/mcp.ts";
 
 const NOW = Date.parse("2026-12-14T12:00:00.000Z");
@@ -182,6 +182,34 @@ test("Viele große Dateien: alle Treffer, obwohl ihre Zeilen zusammen über 30 M
   expect(r.notes).toEqual([]);
   // Die Treffer (eine Minute gemerkt) halten nur ihre Ausschnitte fest, nicht die ganzen Zeilen (36 MB)
   expect(held() - before).toBeLessThan(15e6);
+});
+
+test("Mehrere Wörter: Datei zählt, auch wenn ein häufiges Wort vor dem seltenen über 50 Zeilen füllt", async () => {
+  const root = join(T, "haeufig");
+  const viel = Array.from({ length: 200 }, (_, i) => "error in Zeile " + i).join("\n") + "\n";
+  file(join(root, "p", "app.log"), viel + "nichts\n".repeat(100) + "Zauberwort steht weit hinten\n");
+  file(join(root, "p", "nur-error.log"), viel);
+  file(join(root, "p", "nur-wort.md"), "Zauberwort\n");
+  const e = { ...env, root, projects: () => [], projectOf: () => "p" };
+  const r = await runSearch(e, O("zauberwort error", { scope: "files" }), NOW);
+  expect(r.hits.map(h => (h as any).path)).toEqual(["p/app.log"]);
+  // Beide Wörter kommen in den gezeigten Zeilen vor, in der Reihenfolge der Datei
+  const m = (r.hits[0] as any).matches;
+  expect(m.map((x: any) => x.line)).toEqual([1, 2, 301]);
+  expect(m[2]).toMatchObject({ text: "**Zauberwort** steht weit hinten", before: "nichts" });
+  expect(r.notes).toEqual([]);
+});
+
+test("Mehrere Wörter: kein Treffer und fehlendes ripgrep werden unterschieden", async () => {
+  expect(await runSearch(env, O("zauberwort gibtesnirgends", { scope: "files" }), NOW)).toEqual({ hits: [], notes: [] });
+  const r = await runSearch({ ...env, rg: "rg-gibt-es-nicht-xyz" }, O("zauberwort cloudflare", { scope: "files" }), NOW);
+  expect(r).toEqual({ hits: [], notes: ["File search failed (ripgrep)"] });
+});
+
+test("Pfade für ripgrep in Gruppen, damit die Befehlszeile nicht zu lang wird", () => {
+  expect(chunkPaths([], 10)).toEqual([]);
+  expect(chunkPaths(["aaaa", "bbbb", "cccc"], 10)).toEqual([["aaaa", "bbbb"], ["cccc"]]);
+  expect(chunkPaths(["zulangerpfad", "b"], 5)).toEqual([["zulangerpfad"], ["b"]]);
 });
 
 test("Lange Zeile unter der Zeilengrenze: Treffer mit kurzem Ausschnitt, Umlaute bleiben heil", async () => {

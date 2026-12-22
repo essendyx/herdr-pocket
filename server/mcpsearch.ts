@@ -91,11 +91,11 @@ const RG_TIMEOUT = 20_000;
 // Liest die Ausgabe im Strom und gibt jede Zeile sofort weiter. Zeilen über maxLine werden beim Lesen verworfen (sie zählen
 // auch nicht für maxBytes), onLong bekommt nur ihren Anfang: sonst füllte eine einzige Riesenzeile (JSON-Dump, Log) den
 // Speicher und beendete die Suche.
-async function rgLines(argv: string[], maxBytes: number, onLine: (l: string) => void, maxLine = Infinity, onLong?: (head: string) => void): Promise<{ truncated: boolean; failed: boolean }> {
+async function rgLines(argv: string[], maxBytes: number, onLine: (l: string) => void, maxLine = Infinity, onLong?: (head: string) => void, timeoutMs = RG_TIMEOUT): Promise<{ truncated: boolean; failed: boolean; missing?: boolean; bytes: number }> {
   let p: ReturnType<typeof spawnGroup>;
-  try { p = spawnGroup(argv, { stderr: "ignore" }); } catch { return { truncated: false, failed: true }; }
+  try { p = spawnGroup(argv, { stderr: "ignore" }); } catch { return { truncated: false, failed: true, missing: true, bytes: 0 }; }
   let timedOut = false;
-  const disarm = armTimeout(p, RG_TIMEOUT, 3000, () => { timedOut = true; });
+  const disarm = armTimeout(p, timeoutMs, 3000, () => { timedOut = true; });
   let truncated = false, bytes = 0, any = false;
   // Angefangene Zeile in Stücken, erst am Zeilenende zusammengesetzt (nicht je Block neu durchsucht)
   let parts: string[] = [], len = 0, skip = false;
@@ -119,7 +119,7 @@ async function rgLines(argv: string[], maxBytes: number, onLine: (l: string) => 
     if (parts.length && !truncated) end();
   } catch { truncated = true; killGroup(p); } finally { disarm(); }
   const code = await p.exited;
-  return { truncated: truncated || timedOut, failed: !truncated && !timedOut && code > 1 && !any };
+  return { truncated: truncated || timedOut, failed: !truncated && !timedOut && code > 1 && !any, bytes };
 }
 
 // ---------- Projekte ----------
@@ -318,13 +318,25 @@ export function inside(root: string, dir: string): string | null {
   return real === root || real.startsWith(root + "/") ? real : null;
 }
 
-export function rgFileArgs(o: SearchOpts, maxFileMb = SEARCH_FILE_MB_DEFAULT): string[] {
-  const a = ["--json", "-i", "-F", "--no-messages", "--max-filesize", maxFileMb + "M", "--max-count", String(FILE_LINES_PER_FILE), "-C", "1"];
+// list: nur die Namen der Dateien mit Treffer, sonst Trefferzeilen als JSON
+export function rgFileArgs(o: SearchOpts, maxFileMb = SEARCH_FILE_MB_DEFAULT, list = false): string[] {
+  const a = [...(list ? ["-l"] : ["--json", "--max-count", String(FILE_LINES_PER_FILE), "-C", "1"]), "-i", "-F", "--no-messages", "--max-filesize", maxFileMb + "M"];
   // Erst die Endungen, dann die Ausschlüsse: bei ripgrep gewinnt die spätere Regel
   for (const e of o.exts || []) a.push("--iglob", "*." + e);
   for (const g of FILE_EXCLUDES) a.push("--iglob", "!" + g);
   for (const t of o.terms) a.push("-e", t);
   return a;
+}
+
+// Pfade in Gruppen für die Befehlszeile (Linux erlaubt zusammen etwa 2 MB)
+export function chunkPaths(paths: string[], max = 500_000): string[][] {
+  const out: string[][] = [];
+  let len = Infinity;
+  for (const x of paths) {
+    if (len + x.length > max) { out.push([]); len = 0; }
+    out[out.length - 1].push(x); len += x.length;
+  }
+  return out;
 }
 
 async function fileHits(env: SearchEnv, o: SearchOpts, notes: string[], now: number): Promise<SearchHit[]> {
@@ -334,8 +346,8 @@ async function fileHits(env: SearchEnv, o: SearchOpts, notes: string[], now: num
     dir = p ? inside(env.root, p.abs) : null;
   } else dir = inside(env.root, env.root);
   if (!dir) return [];
-  // lines: fertig gekürzte Treffer und Nachbarzeilen; full: Trefferzeilen mit allen Wörtern
-  type F = { path: string; lines: Map<number, string>; hits: number[]; full: Set<number>; terms: Set<string>; same: boolean; words: boolean };
+  // lines: fertig gekürzte Treffer und Nachbarzeilen; hits: Trefferzeilen mit den Wörtern darin
+  type F = { path: string; lines: Map<number, string>; hits: Map<number, string[]>; words: boolean };
   const files = new Map<string, F>(), long = new Set<string>();
   const onLine = (l: string) => {
     if (!l) return;
@@ -344,26 +356,49 @@ async function fileHits(env: SearchEnv, o: SearchOpts, notes: string[], now: num
     const path = ev.data?.path?.text, text = ev.data?.lines?.text, n = ev.data?.line_number;
     if (typeof path !== "string" || typeof text !== "string" || typeof n !== "number") return;
     let f = files.get(path);
-    if (!f) { f = { path, lines: new Map(), hits: [], full: new Set(), terms: new Set(), same: false, words: false }; files.set(path, f); }
+    if (!f) { f = { path, lines: new Map(), hits: new Map(), words: false }; files.set(path, f); }
+    if (f.hits.has(n)) return;   // schon beim vorigen Wort gefunden
     if (ev.type === "context") { const c = clipCtx(text); if (c) f.lines.set(n, own(c)); return; }
-    f.hits.push(n);
     f.lines.set(n, own(clipLine(text, o.terms)));
     const low = text.toLowerCase(), here = o.terms.filter(t => low.includes(t));
-    for (const t of here) f.terms.add(t);
-    if (here.length === o.terms.length && o.terms.length > 1) f.same = true;
-    if (hasAll(text, o.terms)) f.full.add(n);
+    f.hits.set(n, here);
     if (!f.words) f.words = wholeWords(text, here);
   };
-  const r = await rgLines([env.rg || "rg", ...rgFileArgs(o, env.maxFileMb?.()), "--", dir], FILE_BYTES, onLine, LINE_MB * 1024 * 1024, head => {
+  const onLong = (head: string) => {
     const m = /^\{"type":"match","data":\{"path":\{"text":("(?:[^"\\]|\\.)*")/.exec(head);
     if (m) long.add(relative(env.root, JSON.parse(m[1])));
-  });
-  if (r.failed) { notes.push("File search failed (ripgrep)"); return []; }
-  if (r.truncated) notes.push("File search stopped at its size or time limit, results are incomplete; add words, a project or file_type");
+  };
+  // Zeit und Ausgabe gelten für alle Läufe zusammen
+  const rg = env.rg || "rg", mb = env.maxFileMb?.(), until = Date.now() + RG_TIMEOUT;
+  let bytes = FILE_BYTES, truncated = false, failed = false;
+  const run = async (args: string[], line: (l: string) => void) => {
+    const left = until - Date.now();
+    if (left <= 0 || bytes <= 0) { truncated = true; return null; }
+    const r = await rgLines([rg, ...args], bytes, line, LINE_MB * 1024 * 1024, onLong, left);
+    bytes -= r.bytes;
+    if (r.truncated) truncated = true;
+    return r;
+  };
+  if (o.terms.length === 1) failed = !!(await run([...rgFileArgs(o, mb), "--", dir], onLine))?.failed;
+  else {
+    // Mehrere Wörter: erst die Dateien, in denen alle vorkommen, dann daraus die Zeilen je Wort. In einem Lauf für alle
+    // Wörter füllte ein häufiges die Zeilen je Datei (FILE_LINES_PER_FILE), bevor das seltene an der Reihe ist.
+    // -l ohne Ausgabe und mit Fehlercode heißt nur: ein Ordner war nicht lesbar. Gescheitert ist es nur ohne ripgrep.
+    const lists = await Promise.all(o.terms.map(async t => {
+      const s = new Set<string>();
+      if ((await run([...rgFileArgs({ ...o, terms: [t] }, mb, true), "--", dir!], l => { if (l) s.add(l); }))?.missing) failed = true;
+      return s;
+    }));
+    const [least, ...rest] = lists.sort((a, b) => a.size - b.size);
+    const both = [...least].filter(x => rest.every(s => s.has(x)));
+    for (const t of o.terms) for (const c of chunkPaths(both)) await run([...rgFileArgs({ ...o, terms: [t] }, mb), "--", ...c], onLine);
+  }
+  if (failed) { notes.push("File search failed (ripgrep)"); return []; }
+  if (truncated) notes.push("File search stopped at its size or time limit, results are incomplete; add words, a project or file_type");
   if (long.size) notes.push(`Skipped matching lines over ${LINE_MB} MB in: ` + [...long].slice(0, LONG_SHOWN).join(", ") + (long.size > LONG_SHOWN ? ` and ${long.size - LONG_SHOWN} more files` : ""));
   const out: SearchHit[] = [];
   for (const f of files.values()) {
-    if (f.terms.size < o.terms.length || !f.hits.length) continue;
+    if (!f.hits.size) continue;
     const rel = relative(env.root, f.path);
     if (rel.startsWith("..") || rel.startsWith("/")) continue;
     let st; try { st = statSync(f.path); } catch { continue; }
@@ -374,11 +409,15 @@ async function fileHits(env: SearchEnv, o: SearchOpts, notes: string[], now: num
     const name = basename(rel).toLowerCase();
     const nameAll = o.terms.every(t => name.includes(t)), pathAny = o.terms.some(t => rel.toLowerCase().includes(t));
     const depth = rel.split("/").length - 2;
-    const score = 25 + 8 * log2(f.hits.length) + (nameAll ? 20 : pathAny ? 8 : 0) + (f.same ? 12 : 0) + (f.words ? 10 : 0) + 8 * recency(mtime, now, 90) - Math.min(5, Math.max(0, depth));
-    // Bevorzugt Zeilen mit allen Wörtern, sonst die ersten Treffer
-    const best = [...f.hits].sort((a, b) => Number(f.full.has(b)) - Number(f.full.has(a)) || a - b).slice(0, FILE_SHOWN).sort((a, b) => a - b);
-    out.push({ type: "file", score, project, path: rel, size: st.size, mtime, count: f.hits.length,
-      matches: best.map(n => ({ line: n, text: f.lines.get(n)!, before: f.hits.includes(n - 1) ? undefined : f.lines.get(n - 1), after: f.hits.includes(n + 1) ? undefined : f.lines.get(n + 1) })) });
+    const all = (n: number) => f.hits.get(n)!.length === o.terms.length;
+    const nums = [...f.hits.keys()].sort((a, b) => Number(all(b)) - Number(all(a)) || a - b);
+    const same = o.terms.length > 1 && all(nums[0]);
+    const score = 25 + 8 * log2(nums.length) + (nameAll ? 20 : pathAny ? 8 : 0) + (same ? 12 : 0) + (f.words ? 10 : 0) + 8 * recency(mtime, now, 90) - Math.min(5, Math.max(0, depth));
+    // Bevorzugt Zeilen mit allen Wörtern, dann solche, die ein noch nicht gezeigtes Wort bringen, sonst die ersten Treffer
+    const seen = new Set<string>(), fresh = nums.filter(n => { const neu = f.hits.get(n)!.some(t => !seen.has(t)); for (const t of f.hits.get(n)!) seen.add(t); return neu; });
+    const best = [...new Set([...fresh, ...nums])].slice(0, FILE_SHOWN).sort((a, b) => a - b);
+    out.push({ type: "file", score, project, path: rel, size: st.size, mtime, count: nums.length,
+      matches: best.map(n => ({ line: n, text: f.lines.get(n)!, before: f.hits.has(n - 1) ? undefined : f.lines.get(n - 1), after: f.hits.has(n + 1) ? undefined : f.lines.get(n + 1) })) });
   }
   return out;
 }
