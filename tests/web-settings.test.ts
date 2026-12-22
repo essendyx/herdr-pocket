@@ -657,6 +657,13 @@ test("Fernsteuerung (MCP): Anleitung mit Rückruf-Adressen, Speichern, Prüfen, 
     (g().querySelector('[data-mcp-auto-scope="all"]') as any).click();
     await tick(40);
     await eventually(() => expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ autoClose: { hours: 3, scope: "all" } }));
+    // Größte Datei der Suche: Vorgabe 10 MB, auch wenn ein älterer Server nichts meldet
+    expect([...g().querySelectorAll("[data-mcp-file]")].map((x: any) => x.textContent)).toEqual(["1 MB", "5 MB", "10 MB", "20 MB", "50 MB"]);
+    expect(g().querySelector('[data-mcp-file="10"]')!.getAttribute("aria-pressed")).toBe("true");
+    (g().querySelector('[data-mcp-file="50"]') as any).click();
+    await tick(40);
+    await eventually(() => expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ searchMaxFileMb: 50 }));
+    expect(g().querySelector('[data-mcp-file="50"]')!.getAttribute("aria-pressed")).toBe("true");
     await w.happyDOM.abort(); w.close();
   } finally { fake.MCP = null; }
 });

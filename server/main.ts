@@ -32,7 +32,7 @@ import { sessionUsage, codexTokens } from "./cost.ts";
 import { accessVerifier } from "./auth.ts";
 import { allowedHosts, hostOk, originOk, checkCsrf as csrfOk, clientIp, behindTunnel, shareOk, previewSiteOk } from "./security.ts";
 import { loadConfig, ConfigError, mcpAudience } from "./config.ts";
-import { makeSearcher } from "./mcpsearch.ts";
+import { makeSearcher, searchFileMbOf, SEARCH_FILE_MB } from "./mcpsearch.ts";
 import { oidcConfig, OidcConfigError, makeOidcVerifier, discoveryKeys, protectedResourceMetadata, METADATA_PATHS, challenge, unauthorized, checkOidcSetup, type OidcConfig } from "./mcpauth.ts";
 import { exactModelId, configuredClaudeIds } from "./mcpmodel.ts";
 import { mcpHttp, MCP_MODES, MCP_CALLBACKS, McpConfigError, normMcpUrl, validAud, checkMcpSetup, MCP_MAX_AGENTS, MCP_MAX_DEFAULT, autoBranch, resolveStart, pubKind, McpToolError, type McpDeps, type McpMode, type McpProject } from "./mcp.ts";
@@ -177,7 +177,7 @@ catch (e) { if (!(e instanceof OidcConfigError)) throw e; MCP_OIDC_ERROR = e.mes
 const verifyMcpOidc = MCP_OIDC ? makeOidcVerifier(MCP_OIDC, discoveryKeys(MCP_OIDC.issuer)) : null;
 if (MCP_OIDC) console.log(`Fernsteuerung (MCP): Anmeldung über ${MCP_OIDC.issuer}, Adresse ${MCP_OIDC.resource}`);
 // browser: Stufe der Browser-Werkzeuge (aus, lesen, voll), Vorgabe aus, wirkt höchstens so weit wie mode
-type McpFile = { mode?: string; aud?: string; url?: string; maxAgents?: number; autoClose?: { hours: number; scope: "mcp" | "all" } };
+type McpFile = { mode?: string; aud?: string; url?: string; maxAgents?: number; autoClose?: { hours: number; scope: "mcp" | "all" }; searchMaxFileMb?: number };
 function mcpSetup() {
   const f = readJson<McpFile>("mcp.json", {});
   const aud = typeof f.aud === "string" && validAud(f.aud) ? f.aud : MCP_ENV_AUD;
@@ -2453,6 +2453,10 @@ async function route(req: Request, url: URL): Promise<Response> {
       if (!MCP_MAX_AGENTS.includes(Number(b.maxAgents))) return fail(400, "Unbekannte Obergrenze");
       next.maxAgents = Number(b.maxAgents);
     }
+    if (b.searchMaxFileMb !== undefined) {
+      if (!SEARCH_FILE_MB.includes(Number(b.searchMaxFileMb))) return fail(400, "Unbekannte Dateigröße für die Suche");
+      next.searchMaxFileMb = Number(b.searchMaxFileMb);
+    }
     if (b.autoClose !== undefined) {
       const h = Number(b.autoClose?.hours), sc = b.autoClose?.scope;
       if (!AUTO_CLOSE_HOURS.includes(h) || (sc !== "mcp" && sc !== "all")) return fail(400, "Unbekannte Einstellung zum Aufräumen");
@@ -2972,17 +2976,18 @@ function mcpMode(): McpMode {
   const m = readJson<McpFile>("mcp.json", {}).mode;
   return MCP_MODES.includes(m as McpMode) ? m as McpMode : "read";
 }
+const mcpSearchFileMb = () => searchFileMbOf(readJson<McpFile>("mcp.json", {}).searchMaxFileMb);
 function mcpView() {
   const s = mcpSetup();
   const team = CFG.auth.kind === "cloudflare" ? CFG.auth.issuer : "";
   // Eigener OIDC-Anmeldeserver: alles aus der Umgebung, in der App nur Stufe, Obergrenze und Prüfung
   if (MCP_OIDC) return {
-    available: true, configured: true, auth: "oidc", mode: mcpMode(), maxAgents: mcpMaxAgents(), autoClose: autoCloseOf(readJson<McpFile>("mcp.json", {}).autoClose), url: MCP_OIDC.resource, urlFrom: "env",
+    available: true, configured: true, auth: "oidc", mode: mcpMode(), maxAgents: mcpMaxAgents(), autoClose: autoCloseOf(readJson<McpFile>("mcp.json", {}).autoClose), searchMaxFileMb: mcpSearchFileMb(), url: MCP_OIDC.resource, urlFrom: "env",
     oidc: { issuer: MCP_OIDC.issuer, audience: MCP_OIDC.audience, clients: MCP_OIDC.clients, users: MCP_OIDC.users.length },
   };
   return {
     oidcError: MCP_OIDC_ERROR || undefined,
-    available: CFG.auth.kind === "cloudflare", configured: !!(team && s.aud), mode: mcpMode(), maxAgents: mcpMaxAgents(), autoClose: autoCloseOf(readJson<McpFile>("mcp.json", {}).autoClose), url: s.url, urlFrom: s.urlFrom,
+    available: CFG.auth.kind === "cloudflare", configured: !!(team && s.aud), mode: mcpMode(), maxAgents: mcpMaxAgents(), autoClose: autoCloseOf(readJson<McpFile>("mcp.json", {}).autoClose), searchMaxFileMb: mcpSearchFileMb(), url: s.url, urlFrom: s.urlFrom,
     audHint: s.aud ? "…" + s.aud.slice(-6) : "", audFrom: s.audFrom, team, callbacks: MCP_CALLBACKS,
     target: HOST + ":" + PORT, suggest: ORIGIN.startsWith("https://") ? "https://mcp-" + new URL(ORIGIN).host + "/mcp" : "",
   };
@@ -3010,6 +3015,7 @@ const mcpSearch = makeSearcher({
   projectOf: cwd => { try { return projectOfDir(cwd); } catch { return ""; } },
   running: () => poller.snapshot.agents.map(a => ({ id: a.id, session: a.sessionId || undefined })),
   claudeDir: PROJECTS_DIR, codexDir: codexHome(), agyDir: agyDir(), opencodeDb: opencodeDb(),
+  maxFileMb: mcpSearchFileMb,
 });
 // agent_summary: Haiku über den eingerichteten Anbieter oder "claude -p"; ohne Hintergrund-KI nur ein Auszug (mcpsummary.ts)
 const mcpSummaries = new SummaryCache();
@@ -3333,6 +3339,7 @@ const mcpDeps: McpDeps = {
   usage: () => (FEATURES.kinds || ["claude"]).map(kind => ({ kind, usage: usageFor(kind, USAGE_SRC) })),
   maxAgents: mcpMaxAgents,
   search: o => mcpSearch(o),
+  searchMaxFileMb: mcpSearchFileMb,
   async summary(id) {
     const a = mcpAgent(id);
     const i = await session(a);

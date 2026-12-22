@@ -16,7 +16,7 @@ function views() {
     "/api/settings/voice": { baseUrl: "https://api.groq.com/openai/v1", model: "whisper-large-v3-turbo", language: "de", keyHint: "gsk_…wxyz", keySource: "app" },
     "/api/settings/tts": { baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini-tts", voice: "marin", instructions: "Sprich ruhig.", talkModel: "", talkModels: { claude: "sonnet" }, talkEngine: "", keyHint: null },
     "/api/settings/telegram": { chat: "-100123", groups: [{ id: "-100123", title: "Familie" }, { id: "-100456", title: "Arbeit" }], keyHint: "1234…abcd" },
-    "/api/settings/mcp": { available: true, configured: true, mode: "full", maxAgents: 20, autoClose: { hours: 6, scope: "all" }, url: "https://mcp.example.com/mcp", audHint: "…abcdef" },
+    "/api/settings/mcp": { available: true, configured: true, mode: "full", maxAgents: 20, autoClose: { hours: 6, scope: "all" }, searchMaxFileMb: 20, url: "https://mcp.example.com/mcp", audHint: "…abcdef" },
     "/api/settings/storage": { days: 30, bytes: 1000 },
     "/api/settings/browser/tabs": { tabs: { on: true, minutes: 30, keep: ["mail.google.com"] } },
     "/api/settings/status-prompt": { prompt: "x".repeat(500), standard: "x".repeat(500), isDefault: true },
@@ -111,6 +111,7 @@ test("list_settings: alle Bereiche mit Wert, Vorgabe und erlaubten Werten; Gehei
   expect(find(l, "telegram.bot_token").value).toBe("set");
   expect(find(l, "remote_control.mode")).toMatchObject({ value: "full", writable: false });
   expect(find(l, "remote_control.auto_close_scope").value).toBe("all");
+  expect(find(l, "remote_control.search_max_file_mb")).toMatchObject({ type: "integer", value: 20, allowed: [1, 5, 10, 20, 50], default: 10 });
   expect(find(l, "features.agent_kinds")).toMatchObject({ value: ["claude", "antigravity"], allowed: ["claude", "codex", "antigravity"] });
   expect(find(l, "features.answer_buttons").note).toContain("some agent kinds");
   expect(find(l, "models.job")).toMatchObject({ value: { engine: "claude", model: "sonnet" }, allowed: [{ engine: "claude", models: ["opus", "sonnet"] }, { engine: "antigravity", models: ["gemini-4"] }] });
@@ -212,6 +213,19 @@ test("set_settings: null setzt auf die Vorgabe, Prompts zurück auf den eingebau
   expect(writes.find(w => w.path === "/api/settings/features")!.body).toEqual({ kinds: ["claude", "codex", "agy"] });
   expect(writes.find(w => w.path === "/api/settings/optimize-prompts")!.body).toEqual({ agent: "" });
   expect(writes.find(w => w.path === "/api/settings/status-prompt")).toBeUndefined();
+});
+
+test("set_settings: Dateigröße der Suche ändern, auf die Vorgabe setzen, falsche Werte ablehnen", async () => {
+  const a = setup();
+  await call(a.d, "set_settings", { settings: { "remote_control.search_max_file_mb": 50 } });
+  expect(a.writes).toEqual([{ path: "/api/settings/mcp", body: { searchMaxFileMb: 50 } }]);
+  const b = setup();
+  await call(b.d, "set_settings", { settings: { "remote_control.search_max_file_mb": null } });
+  expect(b.writes).toEqual([{ path: "/api/settings/mcp", body: { searchMaxFileMb: 10 } }]);
+  const c = setup();
+  expect((await call(c.d, "set_settings", { settings: { "remote_control.search_max_file_mb": 7 } })).err).toBe(true);
+  expect(c.writes).toEqual([]);
+  expect((await call(c.d, "get_setting", { key: "remote_control.search_max_file_mb" })).text).toContain('"value":20');
 });
 
 test("set_settings: Teile wie Aufräumen und Browser-Tabs behalten die übrigen Felder", async () => {
