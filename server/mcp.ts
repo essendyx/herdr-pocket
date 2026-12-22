@@ -4,7 +4,7 @@
 // Nicht für die Agents auf diesem Rechner: die nutzen bin/herdr-mcp.ts und bekommen nie Werkzeuge zum Freigeben.
 // Alternativ (nur per Umgebung): ein eigener OAuth-2.1/OIDC-Anmeldeserver wie Keycloak, siehe server/mcpauth.ts. Dann tragen die
 // Tokens Scopes: alfred:read für lesende Werkzeuge, alfred:write für alle übrigen; Werkzeuge ohne passenden Scope gibt es nicht.
-// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, Zusammenfassung, Diff, Token-Verbrauch, offene Fragen, Suche, auf einen Agent warten, Abo-Verbrauch, PR-Status, vorgemerkte Aktionen, Tagesübersicht, geplante Aufträge, Einstellungen ohne Geheimnisse), voll (zusätzlich Einstellungen ändern (mcpsettings.ts), geplante Aufträge anlegen, ändern, pausieren, löschen und sofort ausführen, Agent starten und beenden, erledigte Agents aufräumen, PR mergen (nur mit grüner CI), Nachricht senden, beides auch erst nach dem Merge eines PRs und mit Push samt Fazit, wenn der Agent fertig ist, auch mit Unterbrechen oder als Notstopp,
+// Stufen (Einstellungen): aus, lesen (Agents, Projekte, Verlauf, Zusammenfassung, Diff, Token-Verbrauch, offene Fragen, Suche, auf einen Agent warten, Abo-Verbrauch, PR-Status, vorgemerkte Aktionen, Tagesübersicht, geplante Aufträge, Einstellungen und MCP-Server der Agents ohne Geheimnisse), voll (zusätzlich Einstellungen ändern (mcpsettings.ts), MCP-Server der Agents schalten und hinzufügen (mcpagenttools.ts), geplante Aufträge anlegen, ändern, pausieren, löschen und sofort ausführen, Agent starten und beenden, erledigte Agents aufräumen, PR mergen (nur mit grüner CI), Nachricht senden, beides auch erst nach dem Merge eines PRs und mit Push samt Fazit, wenn der Agent fertig ist, auch mit Unterbrechen oder als Notstopp,
 // und Fragen beantworten).
 // Browser-Werkzeuge gibt es hier nicht: entfernte Clients erreichen den Browser nur über ein eigenes MCP-Gateway.
 
@@ -25,6 +25,7 @@ import { parsePrRef, PrRefError, prTag, afterView, AFTER_MAX, type PrRef, type P
 import { scheduleBody, scheduleOut, runOut, findSchedule, jobErrorText, where, ScheduleArgError, CRON_HELP, MUTABLE, localIso, timeZone, type McpJobs, type McpJobView } from "./mcpjobs.ts";
 import { JobError } from "./jobs.ts";
 import { listSettings, getSetting, setSettings, SettingsArgError, SECTIONS, MCP_MAX_AGENTS, MCP_MAX_DEFAULT, type McpSettingsApi } from "./mcpsettings.ts";
+import { agentMcpTool, AgentMcpArgError, AGENT_MCP_READ, AGENT_MCP_WRITE, type AgentMcpApi } from "./mcpagenttools.ts";
 
 export type McpMode = "off" | "read" | "full";
 export const MCP_MODES: McpMode[] = ["off", "read", "full"];
@@ -65,7 +66,7 @@ export type McpDeps = {
   // send_message mit mode force oder cancel: unterbrechen, dann senden bzw. nur abbrechen (urgent.ts)
   urgent(id: string, o: { mode: UrgentMode; text?: string; dropQueued: boolean }): Promise<Urgent>;
   answer(id: string, option: number, hash: string): Promise<void>;
-  log(what: "send" | "force" | "cancel" | "answer" | "start" | "stop" | "project" | "schedule" | "unschedule" | "watch" | "archive" | "job" | "merge" | "settings", agent: McpAgent, detail: string): void;
+  log(what: "send" | "force" | "cancel" | "answer" | "start" | "stop" | "project" | "schedule" | "unschedule" | "watch" | "archive" | "job" | "merge" | "settings" | "mcpserver", agent: McpAgent, detail: string): void;
   // Alle Ordner im Projektordner: Hauptprojekte (auch archivierte) und ihre Worktrees (mit main), eingerichtete
   // Agent-Arten, Obergrenze laufender Agents
   projects(): McpProject[];
@@ -126,6 +127,8 @@ export type McpDeps = {
   setAutonomous(id: string, on: boolean): Promise<"sent" | "queued" | "unchanged">;
   // Einstellungen der App (mcpsettings.ts): lesen und schreiben über die Einstellungswege der App, Angaben zum Server
   settings?: McpSettingsApi;
+  // MCP-Server der Agents (mcpagenttools.ts): auflisten, schalten, ohne Geheimnisse hinzufügen
+  agentMcp?: AgentMcpApi;
 };
 
 // Für lange Werkzeuge (wait_for_agent): Abbruch, wenn der Client geht, Fortschritt für Lebenszeichen, Obergrenze der Wartezeit
@@ -302,6 +305,7 @@ const READ_TOOLS = [
     inputSchema: { type: "object", properties: { key: S("Setting key from list_settings, or a section name") }, required: ["key"] },
     annotations: { readOnlyHint: true },
   },
+  ...AGENT_MCP_READ,
 ];
 
 const WRITE_TOOLS = [
@@ -538,6 +542,7 @@ const WRITE_TOOLS = [
     },
     annotations: { destructiveHint: true, idempotentHint: true },
   },
+  ...AGENT_MCP_WRITE,
 ];
 
 export function toolsFor(mode: McpMode) {
@@ -1176,6 +1181,12 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
     case "get_setting":
     case "set_settings":
       return settingsTool(d, name, args);
+    case "list_agent_mcp_servers":
+    case "set_agent_mcp_server":
+    case "add_agent_mcp_server":
+      if (!d.agentMcp) throw new McpToolError("The agents' MCP servers are not available on this server");
+      try { return await agentMcpTool(d.agentMcp, name, args, (project, kind, detail) => d.log("mcpserver", { id: "", project, kind, status: "", title: "", waiting: false }, clip(detail, 600))); }
+      catch (e: any) { if (e instanceof AgentMcpArgError) throw new McpToolError(e.message); throw e; }
     case "list_schedules":
     case "create_schedule":
     case "update_schedule":
@@ -1420,7 +1431,7 @@ export async function handleMcp(d: McpDeps, msg: any, appName = "herdr", ctx: Mc
         protocolVersion: v,
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: "herdr-pocket", title: appName, version: "1" },
-        instructions: `Remote control for ${appName}, the user's coding agents. Read freely; search finds projects, chats (also ended ones) and file contents without starting an agent; agent_summary tells briefly what an agent did, agent_diff what it changed. list_schedules shows the timed schedules (jobs), list_settings the app's settings. Before start_agent, create_project, send_message, answer_question, merge_pr, set_settings or changing, deleting or running a schedule, always say what you will do and wait for the user's clear yes.`      });
+        instructions: `Remote control for ${appName}, the user's coding agents. Read freely; search finds projects, chats (also ended ones) and file contents without starting an agent; agent_summary tells briefly what an agent did, agent_diff what it changed. list_schedules shows the timed schedules (jobs), list_settings the app's settings, list_agent_mcp_servers the MCP servers the agents can use. Before start_agent, create_project, send_message, answer_question, merge_pr, set_settings, set_agent_mcp_server, add_agent_mcp_server or changing, deleting or running a schedule, always say what you will do and wait for the user's clear yes.`      });
     }
     case "ping":
       return ok({});

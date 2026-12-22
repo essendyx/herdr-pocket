@@ -4,15 +4,18 @@ import type { Route } from "../route.ts";
 import { matchRoute } from "../route.ts";
 import { json, fail } from "../http.ts";
 import type { Run } from "../browserctl.ts";
-import { type Kind, type McpServer, KINDS_MCP, McpServerError, loadServers, saveServers, validateServer, publicView, readSecretHeaders, readSecretEnv, writeSecretHeaders, writeSecretEnv, serversReadable } from "../mcpservers.ts";
+import { type Kind, type McpServer, KINDS_MCP, McpServerError, RESERVED, loadServers, saveServers, validateServer, publicView, readSecretHeaders, readSecretEnv, writeSecretHeaders, writeSecretEnv, serversReadable } from "../mcpservers.ts";
 import { applyServer, removeServer, takeOver, inspect, importClaude, claudeNames, type EntryState } from "../mcpwriters.ts";
 import { withSession, listTools } from "../mcpclient.ts";
 import { stdioToolCount } from "../mcpstdio.ts";
 import { adoptBrowser } from "../mcpbrowser.ts";
+import { type AgentCtx, type AgentEntry, type RunIn, type Status, agentEntries, projectOnly, loadGlobals, switchGlobal, switchProject, addToProject, removeFromProject, parseClaudeList } from "../mcpagents.ts";
 
 export type McpServerDeps = { stateDir: string; home: string; run: Run; launcher: () => string; kinds: () => Kind[]; selfUrls: () => string[]; appPort: number; localHosts?: () => string[]; fetchFn?: typeof fetch;
   // Umgebung für "Testen" bei lokalen Servern (PATH mit npx, claude usw.), Vorgabe: die des Prozesses
-  toolEnv?: () => Record<string, string>; testTimeoutMs?: number };
+  toolEnv?: () => Record<string, string>; testTimeoutMs?: number;
+  // Projekte für die Sicht je Projekt (mcpagents.ts), Befehle in einem Ordner (claude mcp ...), abweichender Codex-Ordner
+  projects?: () => { name: string; dir: string }[]; runIn?: RunIn; codexHome?: string };
 type Health = { ok: boolean; tools?: number; error?: string; at: number };
 
 export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<void> } {
@@ -58,6 +61,118 @@ export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<
       return { ok: true, tools: n, at: Date.now() };
     } catch (e: any) { return { ok: false, error: String(e?.message || e).slice(0, 200), at: Date.now() }; }
   }
+  const actx: AgentCtx = { home: d.home, codexHome: d.codexHome, stateDir: d.stateDir };
+  function projectDir(raw: unknown): { name: string; dir: string } | null {
+    const n = String(raw ?? "").trim();
+    if (!n) return null;
+    const p = (d.projects ? d.projects() : []).find(x => x.name.toLowerCase() === n.toLowerCase());
+    if (!p) throw new McpServerError(404, "Projekt nicht gefunden: " + n);
+    return p;
+  }
+  // Status je Eintrag: Server der App selbst testen (die Brücke meldet sich auch bei totem Backend), sonst fragt Claude Code
+  // seine Server ab (samt Plugins und Connectors), Codex kennt nur die Anmeldung. Nichts davon startet Server aus fremden
+  // Projektdateien: Claude Code prüft nur freigegebene in vertrauten Ordnern.
+  const running = new Map<string, Promise<{ health: Map<string, Health>; claude: Map<string, Status>; codex: Map<string, Status> }>>();
+  function probe(dir: string | null, entries: AgentEntry[]) {
+    const key = dir || "";
+    const cur = running.get(key);
+    if (cur) return cur;
+    const p = (async () => {
+      const list = loadServers(d.stateDir), names = new Set(entries.filter(e => e.source === "app").map(e => e.name));
+      const [health, claude, codex] = await Promise.all([
+        Promise.all(list.filter(s => names.has(s.name)).map(async s => [s.name, await check(s)] as const)).then(x => new Map(x)),
+        kinds().includes("claude") && d.runIn ? d.runIn(["claude", "mcp", "list"], dir || d.home, 60_000).then(r => parseClaudeList(r.out), () => new Map<string, Status>()) : new Map<string, Status>(),
+        entries.some(e => e.kind === "codex" && e.source !== "app") ? d.run(["codex", "mcp", "list", "--json"], 30_000).then(r => {
+          const j = JSON.parse(r.out.slice(r.out.indexOf("[")));
+          return new Map<string, Status>(j.filter((x: any) => x?.auth_status === "not_logged_in").map((x: any) => [String(x.name), "needs_auth"]));
+        }).catch(() => new Map<string, Status>()) : new Map<string, Status>(),
+      ]);
+      return { health, claude, codex };
+    })().finally(() => running.delete(key));
+    running.set(key, p);
+    return p;
+  }
+  type Row = AgentEntry & { status?: Status; tools?: number; error?: string };
+  async function withStatus(dir: string | null, entries: AgentEntry[]): Promise<Row[]> {
+    const r = await probe(dir, entries);
+    const rows: Row[] = entries.map(e => {
+      if (!e.enabled) return { ...e, status: e.offBy === "approval" ? "pending_approval" : "disabled" };
+      const h = e.source === "app" ? r.health.get(e.name) : undefined;
+      if (h) return h.ok ? { ...e, status: "connected", tools: h.tools } : { ...e, status: /HTTP 40[13]\b/.test(h.error || "") ? "needs_auth" : "failed", error: h.error };
+      return { ...e, status: (e.kind === "claude" ? r.claude : e.kind === "codex" ? r.codex : new Map<string, Status>()).get(e.name) || "not_checked" };
+    });
+    // Connectors, die Claude Code kennt, aber noch nie verbunden hat, stehen in keiner Datei
+    for (const [name, status] of r.claude) if (name.startsWith("claude.ai ") && !rows.some(x => x.kind === "claude" && x.name === name))
+      rows.push({ kind: "claude", name, scope: "global", source: "connector", type: "remote", target: "", file: "", secret: false, enabled: status !== "disabled", offBy: status === "disabled" ? "menu" : undefined, switchable: status !== "disabled", status });
+    return rows;
+  }
+  async function agentsView(project: { name: string; dir: string } | null, withCheck: boolean) {
+    const g = loadGlobals(actx), ks = kinds();
+    const entries = ks.flatMap(k => agentEntries(actx, k, project ? project.dir : null, g));
+    const all = d.projects ? d.projects() : [];
+    return {
+      kinds: ks, project: project?.name ?? null, entries: withCheck ? await withStatus(project ? project.dir : null, entries) : entries,
+      projects: project ? undefined : all.map(p => ({ name: p.name, entries: ks.flatMap(k => projectOnly(agentEntries(actx, k, p.dir, g))) })).filter(p => p.entries.length),
+      projectNames: all.map(p => p.name), unreadable: g.unreadable.length ? g.unreadable : undefined,
+    };
+  }
+  const WHY: Record<string, string> = {
+    global: "Der Server ist für Claude Code global ausgeschaltet, das lässt sich im Projekt nicht überstimmen", shared: "Der Server ist in .claude/settings.json des Projekts gesperrt, bitte dort ändern",
+    menu: "Der Server ist in Claude Code über /mcp ausgeschaltet, bitte dort wieder einschalten", untrusted: "Codex vertraut diesem Projekt nicht, seine Server gelten dort nicht",
+    approval: "Der Server kommt aus .mcp.json des Projekts und ist noch nicht freigegeben. Freigeben geht nur in Claude Code selbst", connectors: "Alle claude.ai-Connectors sind in Claude Code ausgeschaltet",
+  };
+  // Ein Schalter für alles, was ein Agent sieht. Einträge der App folgen dem Haken der Liste, alles andere dem eigenen Schalter
+  // des Agents. Läuft in der Kette; dryRun prüft nur.
+  async function switchServer(b: any) {
+    const kind = b.kind as Kind, name = String(b.name ?? "").trim(), on = b.enabled, dry = b.dryRun === true;
+    if (!KINDS_MCP.includes(kind)) throw new McpServerError(400, "Unbekannte Agent-Art");
+    if (!kinds().includes(kind)) throw new McpServerError(400, "Agent-Art ist nicht eingeschaltet");
+    if (typeof on !== "boolean" || !name) throw new McpServerError(400, "Name und enabled fehlen");
+    if (RESERVED.includes(name)) throw new McpServerError(400, "Der MCP-Server der App selbst lässt sich nicht schalten");
+    const p = projectDir(b.project), dir = p ? p.dir : null;
+    const list = loadServers(d.stateDir), s = list.find(x => x.name === name);
+    const now = () => agentEntries(actx, kind, dir).filter(e => e.name === name).pop();
+    const e = now();
+    const known = e || s || (kind === "claude" && /^claude\.ai \S/.test(name));
+    if (!known) throw new McpServerError(404, "MCP-Server nicht gefunden: " + name);
+    const done = (changed: boolean, file?: string) => ({ name, kind, project: p?.name ?? null, enabled: on, changed, file, dryRun: dry || undefined });
+    // Haken gesetzt, aber beim Agent (noch) kein Eintrag: Ausschalten muss trotzdem den Haken wegnehmen
+    const ticked = !dir && !!s?.agents[kind];
+    if (e ? e.enabled === on : !on && !ticked && !/^claude\.ai /.test(name)) return done(false);
+    if (e && !e.enabled && !e.switchable) throw new McpServerError(409, WHY[e.offBy || ""] || "Antigravity: Server lassen sich nur global schalten");
+    if (dir && kind === "agy") throw new McpServerError(400, "Antigravity: Server lassen sich nur global schalten");
+    if (dry) return done(true);
+    let file: string | undefined;
+    if (dir) {
+      if (!on) {
+        // Eintrag der App nur für dieses Projekt: weg damit. Steht der Server auch global, braucht es noch den Schalter.
+        if (e?.source === "app" && e.scope === "project" && await removeFromProject(actx, d.runIn, kind, dir, name)) file = e.file;
+        if (!file || now()?.enabled) file = switchProject(actx, kind, dir, name, false);
+      } else if (e || !s) file = switchProject(actx, kind, dir, name, true);
+      else file = await addToProject(actx, d.runIn, kind, dir, s, d.launcher());
+    } else if (s && (!e || e.source === "app")) {
+      if (on && e && !e.enabled) file = switchGlobal(actx, kind, name, true);
+      s.agents[kind] = on;
+      saveServers(d.stateDir, list);
+      const st = await reconcile(s);
+      saveServers(d.stateDir, list);
+      if (on && st[kind] !== "eingetragen") {
+        // Haken zurück, sonst trüge der nächste Abgleich den Server doch noch still ein
+        s.agents[kind] = false; saveServers(d.stateDir, list);
+        throw new McpServerError(409, "Eintragen beim Agent ging nicht");
+      }
+      // Eine alte Sperre in Claude Code würde den neuen Eintrag verdecken
+      if (on && now()?.enabled === false) file = switchGlobal(actx, kind, name, true);
+    } else file = switchGlobal(actx, kind, name, on);
+    const after = now();
+    if (after ? after.enabled !== on : on && !name.startsWith("claude.ai ")) throw new McpServerError(409, "Die Änderung wirkt nicht, eine andere Einstellung des Agents geht vor");
+    return done(true, file);
+  }
+  // Einträge der App in Projekten entfernen (Server gelöscht oder Agent-Art aufgeräumt)
+  async function dropFromProjects(name: string, ks: Kind[]) {
+    for (const p of d.projects ? d.projects() : []) for (const k of ks)
+      await removeFromProject(actx, d.runIn, k, p.dir, name).catch(e => console.error("MCP-Server " + name + " aus Projekt " + p.name + " entfernen:", e?.message || e));
+  }
   async function view(s: McpServer) {
     const state: Partial<Record<Kind, EntryState>> = {};
     for (const k of kinds()) state[k] = await inspect(d.run, d.home, k, s);
@@ -83,10 +198,16 @@ export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<
         const names = new Set(list.map(s => s.name));
         return json({ servers: await Promise.all(list.map(view)), kinds: kinds(), importable: claudeNames(d.home).filter(n => !names.has(n)), broken: !serversReadable(d.stateDir) || undefined });
       }
+      if (req.method === "GET" && p === "/api/mcp-servers/agents") return json(await agentsView(projectDir(url.searchParams.get("project")), url.searchParams.get("check") === "1"));
+      if (req.method === "POST" && p === "/api/mcp-servers/agents/switch") {
+        const b = await body();
+        return json(await serial(() => switchServer(b)));
+      }
       if (req.method === "POST" && p === "/api/mcp-servers") {
         const b = await body();
         return json(await serial(async () => {
           const s = validateServer(b, ctx());
+          if (b.dryRun === true) return { ...publicView(d.stateDir, s), dryRun: true };
           const list = loadServers(d.stateDir);
           list.push(s); saveServers(d.stateDir, list);
           secrets(s, b);
@@ -118,7 +239,7 @@ export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<
         if (!KINDS_MCP.includes(b.kind)) return fail(400, "Unbekannte Agent-Art");
         return json(await serial(async () => {
           const list = loadServers(d.stateDir);
-          for (const s of list) await removeServer(d.run, d.home, b.kind, s);
+          for (const s of list) { await removeServer(d.run, d.home, b.kind, s); await dropFromProjects(s.name, [b.kind]); }
           saveServers(d.stateDir, list);
           return { ok: true };
         }));
@@ -160,6 +281,7 @@ export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<
         return json(await serial(async () => {
           const { list, s } = find();
           for (const k of KINDS_MCP) await removeServer(d.run, d.home, k, s!);
+          await dropFromProjects(name, KINDS_MCP);
           saveServers(d.stateDir, list.filter(x => x !== s));
           writeSecretHeaders(d.stateDir, name, null); writeSecretEnv(d.stateDir, name, null);
           return { ok: true };
