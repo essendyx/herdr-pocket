@@ -173,7 +173,9 @@ jobs:
             apt-get -qq install -y git >/dev/null
           elif command -v dnf; then dnf -y -q install git-core
           elif command -v pacman; then pacman -Sy --noconfirm --needed git >/dev/null
-          elif command -v zypper; then zypper -n -q install git-core; fi
+          elif command -v zypper; then
+            for i in 1 2 3 4; do zypper -n -q install git-core && break; [ "$i" = 4 ] && exit 1; echo "zypper install fehlgeschlagen, neuer Versuch in 20 s"; sleep 20; done
+          fi
       - uses: actions/checkout@v5
       - run: bash tests/e2e/pkg-e2e.sh
 
