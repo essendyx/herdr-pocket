@@ -19,6 +19,7 @@ import { pickCleanup, type CleanCand } from "./mcpcleanup.ts";
 import { prSummary, type RepoStatus } from "./mcpprs.ts";
 import { MERGE_METHODS, type MergeMethod, type MergeResult } from "./mcpmerge.ts";
 import type { Urgent, UrgentMode } from "./urgent.ts";
+import type { RemoteDraft } from "./queuemerge.ts";
 import { rebasePrompt } from "./mcpprompts.ts";
 import { exactModelId, modelAlias, newestPerAlias, MODEL_ID_UNKNOWN } from "./mcpmodel.ts";
 import { parsePrRef, PrRefError, prTag, afterView, AFTER_MAX, type PrRef, type PrState, type AfterItem } from "./mcpafter.ts";
@@ -65,8 +66,10 @@ export type McpDeps = {
   send(id: string, text: string): Promise<"sent" | "queued">;
   // send_message mit mode force oder cancel: unterbrechen, dann senden bzw. nur abbrechen (urgent.ts)
   urgent(id: string, o: { mode: UrgentMode; text?: string; dropQueued: boolean }): Promise<Urgent>;
+  // Wartende Nachrichten zusammenfassen (queuemerge.ts, RemoteMerge): Entwurf mit Sperre, Übernahme, Abbruch (null)
+  mergeQueue?(id: string, o: { action: "draft"; engine?: string; model?: string } | { action: "apply"; mergeId: string; text?: string } | { action: "cancel"; mergeId: string }): Promise<RemoteDraft | { text: string } | null>;
   answer(id: string, option: number, hash: string): Promise<void>;
-  log(what: "send" | "force" | "cancel" | "answer" | "start" | "stop" | "project" | "schedule" | "unschedule" | "watch" | "archive" | "job" | "merge" | "settings" | "mcpserver", agent: McpAgent, detail: string): void;
+  log(what: "send" | "force" | "cancel" | "answer" | "start" | "stop" | "project" | "schedule" | "unschedule" | "watch" | "archive" | "job" | "merge" | "queuemerge" | "settings" | "mcpserver", agent: McpAgent, detail: string): void;
   // Alle Ordner im Projektordner: Hauptprojekte (auch archivierte) und ihre Worktrees (mit main), eingerichtete
   // Agent-Arten, Obergrenze laufender Agents
   projects(): McpProject[];
@@ -160,7 +163,7 @@ const searchText = (maxFileMb: number) =>
 const READ_TOOLS = [
   {
     name: "list_agents",
-    description: "List the coding agents (Claude Code, Codex, Antigravity, opencode) running on the user's server: id, project, kind, status (working, blocked = waits for the user, done, idle), whether a question or approval is pending, started_via mcp for agents started with start_agent, and its model: model (the name start_agent accepts, e.g. opus), model_id (exact id or version, e.g. claude-opus-5-5, from the running session) and effort. Values that cannot be determined are null, for model_id with model_id_note.",
+    description: "List the coding agents (Claude Code, Codex, Antigravity, opencode) running on the user's server: id, project, kind, status (working, blocked = waits for the user, done, idle), whether a question or approval is pending, queued = number of messages waiting in the app's queue until the agent is free (missing if none), started_via mcp for agents started with start_agent, and its model: model (the name start_agent accepts, e.g. opus), model_id (exact id or version, e.g. claude-opus-5-5, from the running session) and effort. Values that cannot be determined are null, for model_id with model_id_note.",
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true },
   },
@@ -328,6 +331,28 @@ const WRITE_TOOLS = [
         drop_queued: { type: "boolean", description: "force and cancel only: drop the agent's queued, not yet delivered messages. Default false for force, true for cancel" },
         notify: { type: "boolean", description: "queue and force: send the user a push notification with a short summary when the agent has finished or waits for the user (default false)" },
         after_pr: S("queue only, optional: hold the message until this pull request is merged, then send it (for example: continue once the dependency is in main). A pull request URL, owner/repo#12, or #12 for the agent's repository. Dropped if the pull request is closed without merge, the agent has ended or it waits longer than 7 days"),
+      },
+      required: ["agent"],
+    },
+    annotations: { destructiveHint: true },
+  },
+  {
+    name: "merge_queued_messages",
+    description: "Merge the messages waiting in an agent's queue (list_agents shows queued) into one, like \"Merge messages\" in the app. Works in two steps. "
+      + "action draft (default): holds the queue, so nothing more is delivered to this agent (a reply in progress runs to its end), and lets a small model write one message from all waiting ones; where they contradict each other the later one wins. Returns the originals, the draft and a merge_id. Nothing is replaced yet. "
+      + "Read the draft to the user (and missing_refs, if any) and ask whether to use it. "
+      + "action apply with merge_id: only after a clear yes; replaces the originals with the draft, or with text if the user wants changes. "
+      + "action cancel with merge_id: the user says no; the queue continues unchanged at once. Always finish with apply or cancel; otherwise the hold ends by itself after 5 minutes and the originals are delivered. "
+      + "Messages that arrive meanwhile stay in the queue behind the merged one; call draft again to include them. Commands such as /compact and messages with a different send time stay separate.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        agent: AGENT,
+        action: { type: "string", enum: ["draft", "apply", "cancel"], description: "draft (default): hold the queue and write a draft. apply: replace the originals. cancel: leave everything as it was" },
+        merge_id: S("apply and cancel: from the result of draft"),
+        text: S("apply only, optional: the message as the user wants it, instead of the draft"),
+        model: S("draft only, optional: model id that writes the draft (agent_options lists them). Default: a small model such as haiku"),
+        kind: { type: "string", enum: ["claude", "codex", "antigravity", "opencode"], description: "draft only, optional: the AI the model belongs to. Default: the app's background AI" },
       },
       required: ["agent"],
     },
@@ -994,7 +1019,7 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
   switch (name) {
     case "list_agents":
       if (!list.length) return "No agents are running.";
-      return JSON.stringify(await Promise.all(list.map(async a => ({ id: a.id, project: a.project, kind: pubKind(a.kind), status: a.status, title: a.title || undefined, waiting_for_user: a.waiting || undefined, started_via: a.origin || undefined, autonomous: a.autonomous || undefined, ...await agentModel(d, a) }))));
+      return JSON.stringify(await Promise.all(list.map(async a => ({ id: a.id, project: a.project, kind: pubKind(a.kind), status: a.status, title: a.title || undefined, waiting_for_user: a.waiting || undefined, queued: a.queued || undefined, started_via: a.origin || undefined, autonomous: a.autonomous || undefined, ...await agentModel(d, a) }))));
     case "read_chat": {
       const a = findAgent(list, args.agent);
       const limit = Math.min(30, Math.max(1, Math.floor(Number(args.limit) || 8)));
@@ -1235,6 +1260,37 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
       const pre = after ? "The pull request was already merged. " : "";
       return pre + (r === "queued" ? `${a.project} is busy, the message is queued and will be sent when it is free.` : `Sent to ${a.project}.`);
     }
+    case "merge_queued_messages": {
+      const a = findAgent(list, args.agent);
+      if (!d.mergeQueue) throw new McpToolError("Merging queued messages is not available on this server");
+      const action = String(args.action ?? "") || "draft", mergeId = String(args.merge_id ?? "").trim();
+      if (action !== "draft" && action !== "apply" && action !== "cancel") throw new McpToolError(`Unknown action ${action}. Use draft, apply or cancel.`);
+      if (action === "draft") {
+        if (mergeId || args.text !== undefined) throw new McpToolError("merge_id and text belong to action apply");
+        const kind = low(args.kind);
+        if (kind && !KIND_IN[kind]) throw new McpToolError(`Unknown kind ${kind}. Kinds: claude, codex, antigravity, opencode`);
+        const r = await d.mergeQueue(a.id, { action, engine: KIND_IN[kind], model: String(args.model ?? "").trim() || undefined }) as RemoteDraft;
+        return JSON.stringify({
+          agent: a.id, project: a.project, merge_id: r.mergeId, draft: r.text,
+          messages: r.messages.map(m => ({ text: clip(m.text), ...(m.at ? { scheduled_for: new Date(m.at).toISOString() } : {}) })),
+          missing_refs: r.missing.length ? r.missing : undefined, kept_separate: r.separate || undefined, held_until: new Date((d.now || Date.now)() + r.holdMs).toISOString(),
+          note: "Nothing is replaced yet; the queue of this agent is on hold until held_until. Read the draft to the user and ask, then call apply (with text for changes) or cancel."
+            + (r.missing.length ? " missing_refs lists links or paths of the originals that the draft lacks; tell the user." : ""),
+        });
+      }
+      if (!mergeId) throw new McpToolError("merge_id is missing. Call action draft first.");
+      if (action === "cancel") {
+        await d.mergeQueue(a.id, { action, mergeId });
+        return JSON.stringify({ agent: a.id, project: a.project, result: "cancelled", note: "The queue is unchanged and continues." });
+      }
+      const text = args.text === undefined || args.text === null ? undefined : String(args.text).trim();
+      if (text === "") throw new McpToolError("text is empty. Leave it out to use the draft.");
+      if (text && text.length > 20000) throw new McpToolError("text is too long (max 20000 characters)");
+      const r = await d.mergeQueue(a.id, { action, mergeId, text }) as { text: string };
+      noteSend(a.id, (d.now || Date.now)());
+      d.log("queuemerge", a, clip(r.text, 300));
+      return JSON.stringify({ agent: a.id, project: a.project, result: "merged", message: r.text, note: "The originals are replaced. The message goes out as soon as the agent is free." });
+    }
     case "answer_question": {
       const a = findAgent(list, args.agent);
       const q = a.waiting ? await d.dialog(a.id) : null;
@@ -1431,7 +1487,7 @@ export async function handleMcp(d: McpDeps, msg: any, appName = "herdr", ctx: Mc
         protocolVersion: v,
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: "herdr-pocket", title: appName, version: "1" },
-        instructions: `Remote control for ${appName}, the user's coding agents. Read freely; search finds projects, chats (also ended ones) and file contents without starting an agent; agent_summary tells briefly what an agent did, agent_diff what it changed. list_schedules shows the timed schedules (jobs), list_settings the app's settings, list_agent_mcp_servers the MCP servers the agents can use. Before start_agent, create_project, send_message, answer_question, merge_pr, set_settings, set_agent_mcp_server, add_agent_mcp_server or changing, deleting or running a schedule, always say what you will do and wait for the user's clear yes.`      });
+        instructions: `Remote control for ${appName}, the user's coding agents. Read freely; search finds projects, chats (also ended ones) and file contents without starting an agent; agent_summary tells briefly what an agent did, agent_diff what it changed. list_schedules shows the timed schedules (jobs), list_settings the app's settings, list_agent_mcp_servers the MCP servers the agents can use. Before start_agent, create_project, send_message, merge_queued_messages with apply, answer_question, merge_pr, set_settings, set_agent_mcp_server, add_agent_mcp_server or changing, deleting or running a schedule, always say what you will do and wait for the user's clear yes.`      });
     }
     case "ping":
       return ok({});

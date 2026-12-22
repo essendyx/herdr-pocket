@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { PromptQueue, type QueueEntry } from "../server/queue.ts";
-import { isCommand, mergeGroup, mergeInput, missingRefs, queueMerge, type MergeDeps } from "../server/queuemerge.ts";
+import { isCommand, mergeGroup, mergeInput, missingRefs, queueMerge, RemoteMerge, REMOTE_LEASE, smallModel, type MergeDeps } from "../server/queuemerge.ts";
 
 function setup(o: Partial<MergeDeps> = {}) {
   const queue = new PromptQueue(join(mkdtempSync(join(tmpdir(), "merge-")), "queue.json"));
@@ -135,4 +135,78 @@ test("main.ts: jede Stelle, die sonst direkt senden würde, reiht bei gesperrter
   expect(src.match(/holdsBack\((a|cur)\)/g)!.length).toBe(5);
   expect(src).toContain('(a.status === "working" && !b.now) || queue.locked(a.id)');
   expect(src).toMatch(/queue\.expire\(\)\) \{ scheduleState\(\); deliverQueued\(id\); \}/);
+});
+
+test("Fernsteuerung: Entwurf hält die Warteschlange 5 Minuten, apply ersetzt, auch mit eigenem Text", async () => {
+  const { d, queue, texts } = setup(), r = new RemoteMerge(d);
+  queue.push("p", "a"); queue.push("p", "b"); queue.push("p", "/compact");
+  const x = await r.draft("p");
+  expect(x).toMatchObject({ text: "Zusammen", separate: 1, messages: [{ text: "a" }, { text: "b" }] });
+  expect(queue.locked("p", Date.now() + REMOTE_LEASE - 5000)).toBe(true);
+  expect(queue.locked("p", Date.now() + REMOTE_LEASE + 5000)).toBe(false);
+  queue.push("p", "c");
+  expect(await r.apply("p", x.mergeId)).toBe("Zusammen");
+  expect(texts()).toEqual(["Zusammen", "/compact", "c"]);
+  expect(queue.locked("p")).toBe(false);
+  await expect(r.apply("p", x.mergeId)).rejects.toThrow("nicht mehr");
+  const { d: d2, queue: q2, texts: t2 } = setup(), r2 = new RemoteMerge(d2);
+  q2.push("p", "a"); q2.push("p", "b");
+  await r2.apply("p", (await r2.draft("p")).mergeId, " eigener ");
+  expect(t2()).toEqual(["eigener"]);
+});
+
+test("Fernsteuerung: neuer Entwurf nimmt Neues mit und macht den alten ungültig; Abbruch lässt alles", async () => {
+  const { d, queue, texts, log } = setup(), r = new RemoteMerge(d);
+  queue.push("p", "a"); queue.push("p", "b");
+  const one = await r.draft("p");
+  queue.push("p", "c");
+  const two = await r.draft("p");
+  expect(two.messages.map(m => m.text)).toEqual(["a", "b", "c"]);
+  await expect(r.apply("p", one.mergeId)).rejects.toThrow("nicht mehr");
+  await expect(r.cancel("p", one.mergeId)).rejects.toThrow("nicht mehr");
+  expect(queue.locked("p")).toBe(true);
+  await r.cancel("p", two.mergeId);
+  expect(queue.locked("p")).toBe(false);
+  expect(log.at(-1)).toBe("frei p");
+  expect(texts()).toEqual(["a", "b", "c"]);
+});
+
+test("Fernsteuerung: offenes Fenster geht vor, Fehler und zu langsames Modell geben sofort frei", async () => {
+  const s = setup();
+  s.queue.push("p", "a"); s.queue.push("p", "b");
+  const { token } = await s.run("lock");
+  await expect(new RemoteMerge(s.d).draft("p")).rejects.toThrow("gerade schon");
+  expect(s.queue.holds("p", token)).toBe(true);
+  for (const ask of [async () => { throw new Error("Limit"); }, () => new Promise<string>(() => {})]) {
+    const t = setup({ ask });
+    t.queue.push("p", "a"); t.queue.push("p", "b");
+    await expect(new RemoteMerge(t.d, 20).draft("p")).rejects.toThrow(/Limit|zu lange/);
+    expect(t.queue.locked("p")).toBe(false);
+    expect(t.log.at(-1)).toBe("frei p");
+    expect(t.texts()).toEqual(["a", "b"]);
+  }
+});
+
+test("Fernsteuerung: Übernahme nach abgelaufener Sperre nur, solange alle Originale warten", async () => {
+  const { d, queue, texts } = setup(), r = new RemoteMerge(d);
+  queue.push("p", "a"); queue.push("p", "b");
+  const one = await r.draft("p");
+  expect(queue.expire(Date.now() + REMOTE_LEASE + 5000)).toEqual(["p"]);
+  expect(queue.onStatus("p", "done")!.text).toBe("a");
+  await expect(r.apply("p", one.mergeId)).rejects.toThrow("schon zugestellt");
+  expect(texts()).toEqual(["b"]);
+  queue.push("p", "c");
+  const two = await r.draft("p");
+  queue.expire(Date.now() + REMOTE_LEASE + 5000);
+  await r.apply("p", two.mergeId);
+  expect(texts()).toEqual(["Zusammen"]);
+});
+
+test("smallModel: kleines Modell als Vorgabe, dieselbe Regel wie im Fenster", () => {
+  const m = (id: string) => ({ id, name: id });
+  expect(smallModel([m("opus"), m("haiku")])).toBe("haiku");
+  expect(smallModel([m("minimax-m2")])).toBeUndefined();
+  const rule = /const SMALL = (.+);/;
+  const read = (f: string) => readFileSync(join(import.meta.dir, f), "utf8").match(rule)![1];
+  expect(read("../server/queuemerge.ts")).toBe(read("../web/app/queuemerge.js"));
 });

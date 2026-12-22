@@ -17,7 +17,7 @@ import { randomBytes } from "crypto";
 import { Poller } from "./poller.ts";
 import { Actions, ActionError, codexMode } from "./actions.ts";
 import { PromptQueue } from "./queue.ts";
-import { queueMerge, mergeGroup, MergeError, type MergeDeps, type MergeOp } from "./queuemerge.ts";
+import { queueMerge, mergeGroup, MergeError, RemoteMerge, smallModel, type MergeDeps, type MergeOp } from "./queuemerge.ts";
 import { Activity, LABEL, answerLabel, toJsonl } from "./activity.ts";
 import { findTranscript, readSession, readSessionFile, transcriptPath, type SessionInfo } from "./transcript.ts";
 import { ChatFallbacks, fallbackReason, type FallbackReason } from "./chatfallback.ts";
@@ -1210,6 +1210,7 @@ const mergeDeps: MergeDeps = {
     return askText(jobSpawn, system, user, mo.model || "haiku", "/tmp", aiAsk(e as Provider));
   },
 };
+const remoteMerge = new RemoteMerge(mergeDeps);
 // Sperre abgelaufen (Fenster ohne Verbindung oder zu lange offen): Wartendes geht wieder raus
 setInterval(() => { for (const id of queue.expire()) { scheduleState(); deliverQueued(id); } }, 5000);
 // Zustellung beim Statuswechsel gescheitert und der Agent bleibt fertig: alle 20 s erneut versuchen
@@ -3064,7 +3065,7 @@ const mcpSummaryAsk = (): SumAsk | null => {
   };
 };
 // Vorspann im Aktivitätsprotokoll je Schreibaktion per MCP
-const MCP_LOG: Record<string, string> = { job: "Auftrag ", watch: "Push mit Fazit, wenn fertig: ", schedule: "Vorgemerkt: ", unschedule: "Vormerkung verworfen: ", stop: "Agent beendet, ", send: "Nachricht: ", force: "Unterbrochen, dann Nachricht: ", cancel: "Abgebrochen: ", start: "Agent gestartet: ", project: "Projekt angelegt: ", archive: "Archiv: ", merge: "PR gemergt: ", settings: "Einstellungen geändert: ", mcpserver: "MCP-Server der Agents: " };
+const MCP_LOG: Record<string, string> = { job: "Auftrag ", watch: "Push mit Fazit, wenn fertig: ", schedule: "Vorgemerkt: ", unschedule: "Vormerkung verworfen: ", stop: "Agent beendet, ", send: "Nachricht: ", force: "Unterbrochen, dann Nachricht: ", cancel: "Abgebrochen: ", start: "Agent gestartet: ", project: "Projekt angelegt: ", archive: "Archiv: ", merge: "PR gemergt: ", queuemerge: "Wartende Nachrichten zusammengefasst: ", settings: "Einstellungen geändert: ", mcpserver: "MCP-Server der Agents: " };
 const mcpAgent = (id: string) => { const a = agentOf(id); if (!a) throw new ActionError(404, "Agent not found"); return a; };
 // Wie "Agent beenden" in der App: /exit, Fenster zu. Mit force zuerst unterbrechen (Esc), sonst nähme Claude /exit
 // erst nach dem laufenden Schritt an. Ob der Agent in der Liste der beendeten bleibt, sagt endMarks dem Poller.
@@ -3335,6 +3336,16 @@ const mcpDeps: McpDeps = {
     if (holdsBack(a)) { queue.push(a.id, text, undefined, homeOf(a)); scheduleState(); return "queued"; }
     await actions.sendPrompt(a.id, text);
     return "sent";
+  },
+  async mergeQueue(id, o) {
+    mcpAgent(id);
+    if (o.action !== "cancel") mcpWrite();
+    try {
+      if (o.action === "cancel") { await remoteMerge.cancel(id, o.mergeId); return null; }
+      if (o.action === "apply") return { text: await remoteMerge.apply(id, o.mergeId, o.text) };
+      const model = o.model || smallModel(catalogOf(modelCatalogs(), aiEngine(o.engine))?.models || []);
+      return await remoteMerge.draft(id, { engine: o.engine, model });
+    } catch (e: any) { if (e instanceof MergeError || e instanceof JobError) throw new ActionError(e.status, tr(e.message, "en")); throw e; }
   },
   async urgent(id, o) {
     mcpAgent(id);
