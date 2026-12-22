@@ -407,7 +407,7 @@
     if (a.budget && a.budget.hit && H.budgetCard) h.push(H.budgetCard(a));
     // Neue Kommentare zum PR (prkommentare.js)
     const prc = H.prcCardHTML ? H.prcCardHTML(a) : ""; if (prc) h.push(prc);
-    h.push((a.queue || []).map(q => '<div class="queued"><div data-noi18n>' + esc(q.text) + '</div><small>' + (q.at ? esc(T("Wird um {zeit} gesendet", { zeit: whenShort(q.at) })) : esc(T("Wird nach diesem Zug gesendet"))) + '<button type="button" data-qnow="' + esc(q.id) + '">Jetzt senden</button><button type="button" data-qdel="' + esc(q.id) + '">Verwerfen</button></small></div>').join(""));
+    h.push((a.queue || []).map(q => '<div class="queued"><div data-noi18n>' + esc(q.text) + '</div><small>' + (a.qlock ? esc(T("Angehalten, wird gerade zusammengefasst")) + '</small></div>' : (q.at ? esc(T("Wird um {zeit} gesendet", { zeit: whenShort(q.at) })) : esc(T("Wird nach diesem Zug gesendet"))) + '<button type="button" data-qnow="' + esc(q.id) + '">Jetzt senden</button><button type="button" data-qdel="' + esc(q.id) + '">Verwerfen</button></small></div>')).join("") + (H.qmBtnHTML ? H.qmBtnHTML(a) : ""));
     return h;
   }
   function changesHTML(a) {

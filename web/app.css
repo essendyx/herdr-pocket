@@ -528,6 +528,18 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .queued { align-self: flex-end; max-width: 85%; border: 1.5px dashed color-mix(in srgb, var(--accent) 60%, var(--line)); border-radius: 10px 10px 3px 10px; padding: 9px 12px; display: grid; gap: 6px; }
 .queued small { color: var(--muted); font-size: 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 .queued small button { color: var(--accent); font-weight: 600; font-size: 12.5px; }
+.qmerge { align-self: flex-end; }
+.qmerge button { color: var(--accent); font-weight: 600; font-size: 13.5px; padding: 6px 12px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: 999px; }
+/* Fenster "Nachrichten zusammenfassen" (app/queuemerge.js) */
+.qmlist { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.qmlist summary { cursor: pointer; padding: 9px 12px; font-size: 13.5px; font-weight: 600; }
+.qmlist ol { margin: 0; padding: 0 12px 10px 32px; display: grid; gap: 8px; max-height: 30vh; overflow-y: auto; font-size: 14px; }
+.qmlist li { white-space: pre-wrap; overflow-wrap: anywhere; }
+.qmsheet textarea { resize: vertical; min-height: 140px; line-height: 1.45; }
+.qmsheet .hint code { overflow-wrap: anywhere; }
+.qmnote { display: grid; gap: 6px; }
+.qmnote:empty { display: none; }
+.qmerr { color: #d14343; font-size: 13.5px; }
 .changes { display: grid; gap: 12px; padding-block: 14px 24px; max-width: 760px; width: 100%; margin-inline: auto; }
 .changes .sum { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .changes .sum b { font-size: 16px; }

@@ -251,6 +251,7 @@
   let sheetRelease = null;
   function sheetChanged() {
     const host = $("#sheetHost"), d = host.firstElementChild;
+    if (H.qmSync) H.qmSync();
     host.querySelectorAll('[role="dialog"]').forEach(x => x.setAttribute("aria-modal", "true"));
     if (d && !sheetRelease) sheetRelease = openModal(host, () => { if (host.querySelector(".pview")) closePreview(); else closeSheet(); });
     else if (d) focusInto(host);

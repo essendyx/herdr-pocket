@@ -17,6 +17,7 @@ import { randomBytes } from "crypto";
 import { Poller } from "./poller.ts";
 import { Actions, ActionError, codexMode } from "./actions.ts";
 import { PromptQueue } from "./queue.ts";
+import { queueMerge, mergeGroup, MergeError, type MergeDeps, type MergeOp } from "./queuemerge.ts";
 import { Activity, LABEL, answerLabel, toJsonl } from "./activity.ts";
 import { findTranscript, readSession, readSessionFile, transcriptPath, type SessionInfo } from "./transcript.ts";
 import { ChatFallbacks, fallbackReason, type FallbackReason } from "./chatfallback.ts";
@@ -794,7 +795,7 @@ const talks = new Map<string, Talk>();
 // Auftrag aus dem Gespräch an den Agent: arbeitet er gerade, in die Warteschlange, sonst direkt. true = eingereiht
 async function talkForward(id: string, task: string): Promise<boolean> {
   const cur = agentOf(id);
-  if (cur && cur.status === "working") { queue.push(id, task, undefined, homeOf(cur)); scheduleState(); return true; }
+  if (cur && holdsBack(cur)) { queue.push(id, task, undefined, homeOf(cur)); scheduleState(); return true; }
   await actions.sendPrompt(id, task);
   return false;
 }
@@ -806,6 +807,8 @@ const shares = new Map<string, { at: number; title: string; text: string; url: s
 // Startauftrag, den ein blockierendes Terminal (z. B. Ordner-Vertrauen) aufhält: geht raus, sobald der Agent frei ist
 actions.onPending = (pane, text, cwd) => { queue.push(pane, text, undefined, cwd || homeOf(agentOf(pane))); scheduleState(); };
 const queue = new PromptQueue(join(STATE_DIR, "queue.json"));
+// Neue Nachricht einreihen statt senden: der Agent arbeitet, oder seine Warteschlange wird gerade zusammengefasst (queuemerge.ts)
+const holdsBack = (a: Agent) => a.status === "working" || queue.locked(a.id);
 const prc = new PrComments(join(STATE_DIR, "prcomments.json"), exec);
 // Dieselbe Nachricht an denselben Agent kurz hintereinander nur einmal (server/doppelt.ts)
 const doppelt = new Doppelsperre();
@@ -1026,7 +1029,7 @@ async function stateJson() {
     const live = await liveCfg(a, i, welcome);
     const bg = a.kind === "claude" && a.status === "working" ? await bgOf(a.id) : 0;
     const usage = tp ? await sessionUsage(tp, tp.replace(/\.jsonl$/, "") + "/subagents").catch(() => null) : null;
-    return { ...a, title: plainTitle(a.title), origin: originOf(origins, a), autonomous: isAuto(autoAgents, a.id) || undefined, welcome, usage, held: drop ? { title: drop.title } : undefined, muted: isListed(mutes, a), projectMuted: projectMuted(a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, ...(bg ? { bg } : {}), queue: queue.list(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()), ...marksOf(leadStore, { id: a.id, home: homeOf(a) || "" }) };
+    return { ...a, title: plainTitle(a.title), origin: originOf(origins, a), autonomous: isAuto(autoAgents, a.id) || undefined, welcome, usage, held: drop ? { title: drop.title } : undefined, muted: isListed(mutes, a), projectMuted: projectMuted(a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, ...(bg ? { bg } : {}), ...queueView(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()), ...marksOf(leadStore, { id: a.id, home: homeOf(a) || "" }) };
   }));
   claudeRunning = agents.filter(a => a.kind === "claude").map(a => a.model);
   updateClaudeNames();
@@ -1193,6 +1196,22 @@ function deliverQueued(id: string, status?: Status) {
   delivering.add(id);
   actions.sendPrompt(id, next.text).catch(() => queue.restore(id, next)).finally(() => { delivering.delete(id); scheduleState(); });
 }
+// Zusammenfassen wartender Nachrichten (queuemerge.ts): Zahl der zusammenfassbaren und ob die Warteschlange dafür gerade steht
+function queueView(id: string) {
+  const l = queue.list(id), n = mergeGroup(l).length;
+  return { queue: l, ...(n ? { qmerge: n } : {}), ...(queue.locked(id) ? { qlock: true } : {}) };
+}
+const mergeDeps: MergeDeps = {
+  queue, delivering: id => delivering.has(id), freed: id => deliverQueued(id), changed: () => scheduleState(), sleep: ms => Bun.sleep(ms),
+  dropStale: id => { const a = agentOf(id); if (a) dropStale(a); },
+  async ask(system, user, b) {
+    const e = aiEngine(b.engine); if (!PROVIDERS.includes(e as Provider)) throw new MergeError(400, e);
+    const mo = aiModel(b.model, true, e); if (typeof mo === "string") throw new MergeError(400, mo);
+    return askText(jobSpawn, system, user, mo.model || "haiku", "/tmp", aiAsk(e as Provider));
+  },
+};
+// Sperre abgelaufen (Fenster ohne Verbindung oder zu lange offen): Wartendes geht wieder raus
+setInterval(() => { for (const id of queue.expire()) { scheduleState(); deliverQueued(id); } }, 5000);
 // Zustellung beim Statuswechsel gescheitert und der Agent bleibt fertig: alle 20 s erneut versuchen
 setInterval(() => { for (const id of queue.due(poller.snapshot.agents)) deliverQueued(id); }, 20_000);
 
@@ -1203,7 +1222,7 @@ hooks.onStatus.push((a, _from, to) => {
   if (a.kind !== "claude" || !a.sessionId || (to !== "done" && to !== "idle")) return;
   const sid = a.sessionId;
   // Eben zugestellte Nachricht aus der Warteschlange: der Agent arbeitet gleich weiter, beim nächsten Fertig nachsehen
-  if (clearNamed.has(sid) || delivering.has(a.id)) return;
+  if (clearNamed.has(sid) || delivering.has(a.id) || queue.locked(a.id)) return;
   void readFile(claudeFile(a) || transcriptPath(a.cwd, sid), "utf8").then(async t => {
     const r = clearRename(t);
     if (r === "later") return;
@@ -1532,7 +1551,7 @@ const talkAllApi = talkAllRoutes({
   // Arbeitet der Agent oder wartet er auf eine Antwort, in die Warteschlange (nie in einen offenen Dialog tippen)
   forward: async (id, task) => {
     const cur = agentOf(id); if (!cur) throw new Error("Agent nicht gefunden");
-    if (cur.status === "working" || cur.status === "blocked" || maybeBlocked.has(id)) { queue.push(id, task, undefined, homeOf(cur)); scheduleState(); return true; }
+    if (holdsBack(cur) || cur.status === "blocked" || maybeBlocked.has(id)) { queue.push(id, task, undefined, homeOf(cur)); scheduleState(); return true; }
     await actions.sendPrompt(id, task);
     return false;
   },
@@ -1662,7 +1681,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     let at: number | undefined;
     try { at = sendAt(b, usageFor(a.kind, USAGE_SRC)); } catch (e: any) { return fail(400, e.message); }
     if (at) { queue.push(a.id, text, at, homeOf(a)); scheduleState(); return json({ queued: true, at }); }
-    if (a.status === "working" && !b.now) {
+    if ((a.status === "working" && !b.now) || queue.locked(a.id)) {
       queue.push(a.id, text, undefined, homeOf(a)); scheduleState();
       if (b.runline) { markRunSent(a, text); broadcast({ type: "feed", pane: a.id }); }
       return json({ queued: true });
@@ -1724,6 +1743,13 @@ async function route(req: Request, url: URL): Promise<Response> {
     scheduleState();
     return json({ ok: true, text: b.send ? undefined : d.msg });
   }
+  // Wartende Nachrichten zusammenfassen: Sperre, Entwurf, Übernahme (queuemerge.ts)
+  if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/queue-merge\/(lock|renew|draft|commit|release)$/))) {
+    if (r[2] !== "release" && !agentOf(r[1])) return fail(404, "Agent nicht gefunden");
+    try { return json(await queueMerge(mergeDeps, r[1], r[2] as MergeOp, await body())); }
+    catch (e: any) { if (e instanceof MergeError || e instanceof JobError) return fail(e.status, e.message); throw e; }
+  }
+  if ((r = m(/^\/api\/agents\/([^/]+)\/queue\//)) && queue.locked(r[1])) return fail(409, "Die Warteschlange wird gerade zusammengefasst");
   if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/queue\/([\w-]+)\/send$/))) {
     const e = queue.take(r[1], r[2]); if (!e) return fail(404, "Eintrag ist schon weg");
     scheduleState();
@@ -3095,7 +3121,7 @@ async function setAutonomous(a: Agent, on: boolean, via: "app" | "mcp"): Promise
   const before = autoAgents;
   saveAuto(setAuto(autoAgents, a, on, Date.now()));
   let r: "sent" | "queued" = "sent";
-  if (a.status === "working" || mcpWaiting(a)) { queue.push(a.id, text, undefined, homeOf(a)); r = "queued"; }
+  if (holdsBack(a) || mcpWaiting(a)) { queue.push(a.id, text, undefined, homeOf(a)); r = "queued"; }
   else {
     // Nachricht ging nicht raus: Register wie vorher, sonst stimmen Anzeige und Agent nicht überein
     try { await actions.sendPrompt(a.id, text); }
@@ -3306,7 +3332,7 @@ const mcpDeps: McpDeps = {
     const a = agentOf(id); if (!a) throw new ActionError(404, "Agent not found");
     mcpWrite();
     if (!doppelt.erstmals(a.id, text)) return "sent";
-    if (a.status === "working") { queue.push(a.id, text, undefined, homeOf(a)); scheduleState(); return "queued"; }
+    if (holdsBack(a)) { queue.push(a.id, text, undefined, homeOf(a)); scheduleState(); return "queued"; }
     await actions.sendPrompt(a.id, text);
     return "sent";
   },
@@ -3775,7 +3801,7 @@ function openMissions() { return leadStore.missions.filter(m => m.state === "ope
 async function toLead(lead: string, leadCwd: string, text: string) {
   const a = leadAgent(lead, leadCwd);
   if (!a) return;
-  if (a.status === "working" || mcpWaiting(a)) { queue.push(lead, text, undefined, leadCwd); scheduleState(); return; }
+  if (holdsBack(a) || mcpWaiting(a)) { queue.push(lead, text, undefined, leadCwd); scheduleState(); return; }
   try { await actions.sendPrompt(lead, text); } catch { queue.push(lead, text, undefined, leadCwd); scheduleState(); }
 }
 // Berichte je Leitagent 30 s sammeln (leadreports.ts), dann mit Fazit, PR und offener Frage in einer Nachricht zustellen

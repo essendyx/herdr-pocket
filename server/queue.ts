@@ -13,8 +13,14 @@ function sameDir(a: string, b: string): boolean {
   return n(a) === n(b);
 }
 
+// Sperre einer Warteschlange, solange jemand ihre Nachrichten zusammenfasst (queuemerge.ts). Nur im Speicher: nach einem
+// Neustart ist sie weg. Sie läuft von selbst ab, wenn das Fenster sie nicht verlängert, und hält nie länger als LOCK_MAX.
+type Lock = { token: string; since: number; until: number };
+export const LOCK_LEASE = 90_000, LOCK_MAX = 15 * 60_000;
+
 export class PromptQueue {
   private q: Record<string, QueueEntry[]> = {};
+  private locks = new Map<string, Lock>();
   constructor(private file: string) {
     try {
       const raw = JSON.parse(readFileSync(file, "utf8"));
@@ -43,6 +49,43 @@ export class PromptQueue {
     return e;
   }
   drop(pane: string, id: string): boolean { return this.take(pane, id) !== null; }
+  // ---------- Sperre: onStatus und due liefern so lange nichts, push und restore gehen weiter ----------
+  locked(pane: string, now = Date.now()): boolean { const l = this.locks.get(pane); return !!l && now < l.until; }
+  holds(pane: string, token: string, now = Date.now()): boolean { return this.locked(pane, now) && this.locks.get(pane)!.token === token; }
+  // null: schon gesperrt
+  lock(pane: string, now = Date.now()): string | null {
+    if (this.locked(pane, now)) return null;
+    const token = crypto.randomUUID();
+    this.locks.set(pane, { token, since: now, until: now + LOCK_LEASE });
+    return token;
+  }
+  renew(pane: string, token: string, now = Date.now()): boolean {
+    if (!this.holds(pane, token, now)) return false;
+    const l = this.locks.get(pane)!;
+    l.until = Math.min(now + LOCK_LEASE, l.since + LOCK_MAX);
+    return true;
+  }
+  unlock(pane: string, token: string): boolean {
+    if (this.locks.get(pane)?.token !== token) return false;
+    return this.locks.delete(pane);
+  }
+  // Abgelaufene Sperren austragen; gibt die betroffenen Agents zurück, damit main.ts Wartendes zustellt
+  expire(now = Date.now()): string[] {
+    const out = [...this.locks.keys()].filter(p => !this.locked(p, now));
+    for (const p of out) this.locks.delete(p);
+    return out;
+  }
+  // Mehrere Einträge in einem Schritt durch einen ersetzen, an der Stelle des ersten. Fehlt auch nur einer (zugestellt,
+  // verworfen), bleibt alles, wie es ist (null). Alle anderen Einträge behalten ihren Platz.
+  replace(pane: string, ids: string[], text: string, now = Date.now()): QueueEntry | null {
+    const l = this.q[pane] || [], set = new Set(ids), old = l.filter(e => set.has(e.id));
+    if (!set.size || old.length !== set.size) return null;
+    const at = Math.max(0, ...old.map(e => e.at || 0)), cwd = old.find(e => e.cwd)?.cwd;
+    const e: QueueEntry = { id: crypto.randomUUID(), text, ...(at > now ? { at } : {}), ...(cwd ? { cwd } : {}) };
+    this.q[pane] = l.flatMap(x => x === old[0] ? [e] : set.has(x.id) ? [] : [x]);
+    this.save();
+    return e;
+  }
   // Nicht zugestellte Nachricht wieder vorne einreihen
   restore(pane: string, e: QueueEntry) { (this.q[pane] ||= []).unshift(e); this.save(); }
   // Agents, deren Nachricht beim Statuswechsel nicht zugestellt werden konnte (z. B. Menü offen) und die seitdem
@@ -50,7 +93,7 @@ export class PromptQueue {
   due(agents: { id: string; status: Status; since: number }[], now = Date.now(), quietMs = 20_000): string[] {
     // Zeitversetzte Einträge: ab ihrem Zeitpunkt gilt der Agent sofort als fällig, er ist ja schon untätig
     return agents.filter(a => {
-      if (a.status !== "idle" && a.status !== "done") return false;
+      if ((a.status !== "idle" && a.status !== "done") || this.locked(a.id, now)) return false;
       const l = (this.q[a.id] || []).filter(e => !e.at || e.at <= now);
       return l.length > 0 && (now - a.since >= quietMs || l.some(e => e.at));
     }).map(a => a.id);
@@ -64,7 +107,7 @@ export class PromptQueue {
     return out;
   }
   onStatus(pane: string, to: Status, now = Date.now(), cwd?: string): QueueEntry | null {
-    if (to !== "idle" && to !== "done") return null;
+    if ((to !== "idle" && to !== "done") || this.locked(pane, now)) return null;
     const l = this.q[pane];
     if (!l?.length) return null;
     const i = l.findIndex(e => (!e.at || e.at <= now) && (!cwd || !e.cwd || sameDir(e.cwd, cwd)));
