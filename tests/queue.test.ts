@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { PromptQueue } from "../server/queue.ts";
+import { LOCK_LEASE, LOCK_MAX, PromptQueue } from "../server/queue.ts";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -103,4 +103,45 @@ test("Ordnerbindung ist streng: Unter- und Oberordner sind andere Agents, auch /
   expect(q.stale("w1:p2", "/home").map(e => e.text)).toEqual(["b"]);
   q.push("w1:p2", "c", undefined, "/home/dennis/src/app/");
   expect(q.onStatus("w1:p2", "idle", Date.now(), "/home/dennis/src/app")!.text).toBe("c");
+});
+
+test("Sperre: nichts wird zugestellt, Neues kommt trotzdem in die Warteschlange, danach geht es weiter", () => {
+  const q = new PromptQueue(file()), T = 1_000_000;
+  q.push("p", "eins"); q.push("anderer", "x");
+  const t = q.lock("p", T)!;
+  expect(q.lock("p", T)).toBeNull();
+  q.push("p", "zwei");
+  expect(q.onStatus("p", "done", T + 1)).toBeNull();
+  expect(q.due([{ id: "p", status: "idle", since: 0 }, { id: "anderer", status: "idle", since: 0 }], T + 1)).toEqual(["anderer"]);
+  expect(q.unlock("p", "falsch")).toBe(false);
+  expect(q.onStatus("p", "done", T + 1)).toBeNull();
+  expect(q.unlock("p", t)).toBe(true);
+  expect(q.onStatus("p", "done", T + 1)!.text).toBe("eins");
+  expect(q.list("p").map(e => e.text)).toEqual(["zwei"]);
+});
+
+test("Sperre läuft ohne Verlängerung ab, mit Verlängerung spätestens nach LOCK_MAX", () => {
+  const q = new PromptQueue(file()), T = 1_000_000;
+  q.push("p", "eins");
+  const t = q.lock("p", T)!;
+  expect(q.expire(T + LOCK_LEASE - 1)).toEqual([]);
+  expect(q.renew("p", t, T + LOCK_LEASE - 1)).toBe(true);
+  expect(q.locked("p", T + LOCK_LEASE)).toBe(true);
+  for (let n = T; n < T + LOCK_MAX; n += 20_000) q.renew("p", t, n);
+  expect(q.locked("p", T + LOCK_MAX - 1)).toBe(true);
+  expect(q.locked("p", T + LOCK_MAX)).toBe(false);
+  expect(q.renew("p", t, T + LOCK_MAX)).toBe(false);
+  expect(q.expire(T + LOCK_MAX)).toEqual(["p"]);
+  expect(q.expire(T + LOCK_MAX)).toEqual([]);
+  expect(q.onStatus("p", "done", T + LOCK_MAX)!.text).toBe("eins");
+});
+
+test("replace: ersetzt genau die genannten Einträge am Platz des ersten, Ordner und Zeitpunkt bleiben", () => {
+  const f = file(), q = new PromptQueue(f), T = 1_000_000;
+  const cmd = q.push("p", "/compact"), a = q.push("p", "A", T + 1000, "/h/x"), b = q.push("p", "B", T + 2000, "/h/x"), n = q.push("p", "neu");
+  expect(q.replace("p", [a.id, "weg"], "AB", T)).toBeNull();
+  expect(q.replace("p", [], "AB", T)).toBeNull();
+  expect(q.list("p").map(e => e.id)).toEqual([cmd.id, a.id, b.id, n.id]);
+  expect(q.replace("p", [a.id, b.id], "AB", T)).toMatchObject({ text: "AB", at: T + 2000, cwd: "/h/x" });
+  expect(new PromptQueue(f).list("p").map(e => e.text)).toEqual(["/compact", "AB", "neu"]);
 });

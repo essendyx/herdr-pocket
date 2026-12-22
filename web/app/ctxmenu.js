@@ -241,6 +241,7 @@
     return [
       tx ? { l: "Nachricht kopieren", act: () => copy(tx.textContent, "Nachricht kopiert") } : null,
       now ? { l: "Jetzt senden", act: () => now.click() } : null,
+      $("[data-qmerge]") ? { l: "Alle zusammenfassen", act: () => { const b = $("[data-qmerge]"); if (b) b.click(); } } : null,
       del ? { l: "Verwerfen", kind: "danger", act: () => del.click() } : null,
     ];
   } });

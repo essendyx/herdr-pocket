@@ -4,6 +4,6 @@
 // große Downloads aus dem Tab Dateien), bekommen in main.ts srv.timeout(req, 0) und damit gar keins.
 export const IDLE_TIMEOUT = 255;
 
-const LONG = /^\/api\/(?:optimize|jobs\/optimize|jobs\/[^/]+\/run|brief\/summarize|settings\/ai\/test|update\/(?:check|apply)|report|transcribe|settings\/browser\/restart|agents\/restart-all|agents|search|costs|talk\/[^/]+|sessions\/[^/]+\/resume|sleeping\/[^/]+\/wake|agents\/[^/]+\/(?:config|restart|sleep|end|git\/push|fs\/zip|fs\/raw))$|^\/preview\/|^\/browser(?:\/|$)/;
+const LONG = /^\/api\/(?:optimize|jobs\/optimize|jobs\/[^/]+\/run|brief\/summarize|settings\/ai\/test|update\/(?:check|apply)|report|transcribe|settings\/browser\/restart|agents\/restart-all|agents|search|costs|talk\/[^/]+|sessions\/[^/]+\/resume|sleeping\/[^/]+\/wake|agents\/[^/]+\/(?:config|restart|sleep|end|git\/push|queue-merge\/draft|fs\/zip|fs\/raw))$|^\/preview\/|^\/browser(?:\/|$)/;
 
 export const isLongRequest = (pathname: string) => LONG.test(pathname);

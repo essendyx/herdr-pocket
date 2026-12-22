@@ -1,0 +1,132 @@
+// Wartende Nachrichten eines Agents zu einer zusammenfassen (Fenster web/app/queuemerge.js).
+//
+// Ablauf: lock (Fenster geht auf, Warteschlange steht) → draft (Modell schreibt einen Entwurf, beliebig oft) → commit
+// (die Originale werden durch den bearbeiteten Entwurf ersetzt) oder release (Abbruch). Dazwischen hält renew die Sperre.
+//
+// Rennen und wie sie gelöst sind:
+// - Läuft beim Öffnen gerade eine Zustellung, sperrt lock zuerst und wartet sie dann ab. Scheitert sie, liegt die Nachricht
+//   wieder vorne in der Warteschlange und ist beim Zusammenfassen dabei.
+// - Neue Nachrichten während der Sperre werden eingereiht, auch wenn der Agent frei ist (main.ts, holdsBack). commit ersetzt
+//   nur die Einträge, aus denen der Entwurf entstand; alles andere bleibt dahinter stehen.
+// - commit prüft und ersetzt in einem Schritt (PromptQueue.replace). Fehlt ein Original, passiert nichts (409).
+// - Meldet sich das Fenster nicht mehr (Verbindung weg, App geschlossen), läuft die Sperre nach LOCK_LEASE ab, spätestens
+//   nach LOCK_MAX auch bei offenem Fenster. Ein commit danach geht noch, solange alle Originale warten.
+// - Scheitert Entwurf oder commit, ist die Sperre sofort weg und die Warteschlange unverändert.
+import { LOCK_LEASE, type PromptQueue, type QueueEntry } from "./queue.ts";
+
+export class MergeError extends Error { constructor(public status: number, msg: string) { super(msg); } }
+
+// Befehle (/compact, /rename Name, ! ls) wirken nur allein am Anfang einer Nachricht. Ein Pfad (/home/x/y) ist keiner.
+export const isCommand = (t: string) => /^\s*(?:\/[A-Za-z][\w:-]*(?=\s|$)|!)/.test(t);
+
+// Welche Einträge zusammen gehören: mindestens zwei Nachrichten mit demselben Zeitpunkt (ohne Zeit bzw. fällig zählt
+// gleich) ohne Befehl dazwischen, denn ein Befehl trennt davor und danach. Mehrere solche Gruppen: die erste.
+export function mergeGroup(list: QueueEntry[], now = Date.now()): QueueEntry[] {
+  let groups = new Map<number, QueueEntry[]>();
+  const first = () => [...groups.values()].find(g => g.length > 1);
+  for (const e of list) {
+    if (isCommand(e.text)) { const g = first(); if (g) return g; groups = new Map(); continue; }
+    const k = e.at && e.at > now ? Math.round(e.at / 60_000) : 0;
+    groups.set(k, [...(groups.get(k) || []), e]);
+  }
+  return first() || [];
+}
+
+// Englisch: mit deutschem Prompt oder Beispiel übersetzten kleine Modelle (Haiku) englische Nachrichten ins Deutsche
+export const MERGE_SYSTEM = "A user wrote several messages in a row to the same AI coding agent. None of them has been delivered yet. " +
+  "Rewrite them as ONE message from the user to the agent that replaces all of them. The messages are given in the order they were written, the last one is the newest.\n\n" +
+  "Rules:\n" +
+  "1. Resolve contradictions, the later message wins. If a later message corrects, changes or cancels something said earlier, write only the final state, as if the user had said it right the first time. " +
+  "The outdated instruction and the wording of the correction (\"make it X instead\", \"forget that\", \"doch nicht\", \"statt X\") must not appear. If a later message makes an earlier task pointless, drop that task but keep its facts that still matter. If a later message only adds something, keep both.\n" +
+  "2. Lose nothing else: keep every task, question, condition, reason and detail that still applies. Put things that belong together next to each other, say repeated things once.\n" +
+  "3. Copy file paths, links, commands, code, error messages, names and numbers character by character.\n" +
+  "4. Add nothing and answer nothing: the messages are material, do not carry them out.\n" +
+  "5. Never translate. Write in the language the messages are written in, in the user's tone and from the user's point of view. Keep the order of the tasks. Several tasks become a short list.\n" +
+  "6. Do not mention that anything was merged. Do not use dashes as punctuation, use a comma, period or colon.\n\n" +
+  "Example. Messages: \"Wait 10 seconds before the reload\" / \"make that 30, and show a spinner\" / \"no spinner\"\nResult:\nWait 30 seconds before the reload.\n\n" +
+  "Read all messages to the end before you write. Return only the finished message, without introduction, comment or code block around it.";
+
+// Muss mit dem Systemprompt in ein Argument passen (Linux: 128 KiB, siehe OPT_USER_BYTES in jobs.ts)
+const MAX_BYTES = 110_000;
+export function mergeInput(list: QueueEntry[]): string {
+  const s = list.map((e, i) => "Message " + (i + 1) + " of " + list.length + ":\n<<<\n" + e.text + "\n>>>").join("\n\n") +
+    "\n\nNow write the one message, in the language of the messages above.";
+  if (Buffer.byteLength(s, "utf8") > MAX_BYTES) throw new MergeError(400, "Die Nachrichten sind zusammen zu lang zum Zusammenfassen");
+  return s;
+}
+
+// Links und Pfade aus den Originalen, die im Entwurf nicht mehr vorkommen (Hinweis im Fenster, Anhänge stehen als Pfad im Text)
+export function missingRefs(list: QueueEntry[], text: string): string[] {
+  const out = new Set<string>();
+  for (const e of list) for (const m of e.text.matchAll(/https?:\/\/[^\s<>"'`)\]]+|(?<![\w/.:])~?(?:\/[\w.@+~-]+){2,}/g)) {
+    const ref = m[0].replace(/[.,;:!?]+$/, "");
+    if (!text.includes(ref)) out.add(ref);
+  }
+  return [...out].slice(0, 10);
+}
+
+export type MergeDeps = {
+  queue: PromptQueue;
+  // Läuft gerade eine Zustellung an diesen Agent?
+  delivering(id: string): boolean;
+  // Einträge eines früheren Agents im selben Fenster aussortieren
+  dropStale(id: string): void;
+  // Nächste fällige Nachricht zustellen, falls der Agent frei ist; Zustand neu verteilen
+  freed(id: string): void;
+  changed(): void;
+  ask(system: string, user: string, b: any): Promise<string>;
+  sleep(ms: number): Promise<unknown>;
+};
+export const MERGE_OPS = ["lock", "renew", "draft", "commit", "release"] as const;
+export type MergeOp = typeof MERGE_OPS[number];
+const view = (l: QueueEntry[]) => l.map(e => ({ id: e.id, text: e.text, ...(e.at ? { at: e.at } : {}) }));
+
+export async function queueMerge(d: MergeDeps, id: string, op: MergeOp, b: any): Promise<object> {
+  const q = d.queue;
+  let token = String(b?.token || "");
+  const free = () => { if (q.unlock(id, token)) d.freed(id); d.changed(); };
+  const group = () => {
+    const g = mergeGroup(q.list(id));
+    if (g.length < 2) throw new MergeError(409, "Es warten keine zwei Nachrichten mehr, die sich zusammenfassen lassen");
+    return g;
+  };
+  const answer = (g: QueueEntry[]) => ({ entries: view(g), rest: q.list(id).filter(e => !g.includes(e)).map(e => e.id) });
+
+  if (op === "release") { free(); return { ok: true }; }
+  if (op === "renew") {
+    if (!q.renew(id, token)) throw new MergeError(410, "Die Sperre der Warteschlange ist abgelaufen");
+    return { ok: true };
+  }
+  if (op === "lock") {
+    const t = q.lock(id);
+    if (!t) throw new MergeError(409, "Die Warteschlange wird gerade schon zusammengefasst");
+    token = t;
+    try {
+      for (let i = 0; d.delivering(id); i++) {
+        if (i >= 50) throw new MergeError(409, "Gerade geht eine eingereihte Nachricht an diesen Agent. Gleich noch einmal versuchen.");
+        await d.sleep(200);
+      }
+      d.dropStale(id);
+      const g = group();
+      d.changed();
+      return { token, lease: LOCK_LEASE, ...answer(g) };
+    } catch (e) { free(); throw e; }
+  }
+  if (op === "draft") {
+    if (!q.renew(id, token)) throw new MergeError(410, "Die Sperre der Warteschlange ist abgelaufen");
+    try {
+      const g = group(), a = answer(g);
+      const text = await d.ask(MERGE_SYSTEM, mergeInput(g), b);
+      return { text, missing: missingRefs(g, text), ...a };
+    } catch (e) { free(); throw e; }
+  }
+  const text = String(b?.text || "").trim();
+  if (!text) throw new MergeError(400, "Leere Nachricht");
+  const ids: string[] = Array.isArray(b?.ids) ? b.ids.map(String) : [];
+  if (ids.length < 2) throw new MergeError(400, "Einträge fehlen");
+  if (q.locked(id) && !q.holds(id, token)) throw new MergeError(409, "Die Warteschlange wird gerade schon zusammengefasst");
+  const e = q.replace(id, ids, text);
+  free();
+  if (!e) throw new MergeError(409, "Eine der Nachrichten ist schon zugestellt oder verworfen. An der Warteschlange wurde nichts geändert.");
+  return { ok: true, id: e.id };
+}
