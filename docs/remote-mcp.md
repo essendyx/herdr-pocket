@@ -32,6 +32,7 @@ Your normal sign-in to the app stays as it is in both cases, and so do the agent
 | `pending_questions` | read | Open questions and approvals with their options and a hash |
 | `list_settings` | read | All settings of the app by section: key, description, type, current value, allowed values or range, default and whether it can be changed here; secrets only as set or not set (see below) |
 | `get_setting` | read | One setting by key (e.g. `notifications.done`) or a whole section, with long texts in full |
+| `list_agent_mcp_servers` | read | The MCP servers the agents on the server can use, per agent kind, globally and per project: name, type, URL or command, scope, source, enabled or what disables it; `check` also tests them. Never with secrets (see below) |
 | `send_message` | read and control | Sends a message to an agent: queued while it works (`mode` `queue`, default), or right away after interrupting its current step (`force`), or as an emergency stop without a new message (`cancel`); see below |
 | `answer_question` | read and control | Answers a pending question or approval with one of its options |
 | `start_agent` | read and control | Starts a new agent in a project (`claude`, `codex`, `antigravity` or `opencode`, default `claude`), optionally with model, effort, permission mode, name, a new branch in its own worktree and a first message; returns its id once the agent is ready, for `read_chat` and `send_message` |
@@ -51,6 +52,8 @@ Your normal sign-in to the app stays as it is in both cases, and so do the agent
 | `delete_schedule` | read and control | Deletes a schedule for good |
 | `run_schedule_now` | read and control | Runs a schedule once right away, like *Run now* in the app, also when it is paused |
 | `set_settings` | read and control | Changes one or more settings (`key: value`, `null` for the default), checked and saved like in the app; `dry_run` shows the changes first. Not for secrets or the remote control's own access (see below) |
+| `set_agent_mcp_server` | read and control | **Security-relevant.** Enables or disables one MCP server for one kind of agent, globally or in one project; `dry_run` only checks (see below) |
+| `add_agent_mcp_server` | read and control | **Security-relevant.** Adds an MCP server (URL or local command) for the chosen agent kinds, without secrets; `dry_run` only checks (see below) |
 
 Agents are addressed by id or by project name. `answer_question` needs the hash from `pending_questions` and fails if the question changed in between. Multiple choice questions and questions that need typed text are answered in the app. The tools ask the assistant to read back every message, answer and start (project, kind, first message) and to wait for your yes before it acts; for `force` and `cancel` also that the agent will be interrupted. Asking it yourself to stop or interrupt a certain agent counts as that yes.
 
@@ -86,6 +89,26 @@ Times come back in local time with the offset (`2026-12-15T07:00:00+01:00`) and 
 - **Not changeable here:** secrets, and the access level, address and sign-in of the remote control itself, so a client can neither lock itself out nor raise its own access or redirect it. Security relevant settings such as `agents.auto_trust` and `features.codex_full_access` can be changed; their description says so, and the assistant is asked to mention it.
 - **Stored keys stay with their address:** changing the address of the background AI (`ai.base_url`), the voice services or the mail server (`mail.host`) removes the stored key or password, which then has to be entered again in the app; otherwise it would go to the new address. If the key comes from the server environment (`HERDR_APP_AI_KEY`, `HERDR_APP_SMTP_PASS`), such a change is refused.
 - Before saving, the assistant is asked to tell you every change (setting, old and new value) and wait for your yes. Every saved change appears in the activity (*Einstellungen geändert*) and counts towards the limit of write actions.
+
+### MCP servers of the agents
+
+These tools are about the MCP servers that Claude Code, Codex, Antigravity and opencode use on your server, not about the tools of this connector. In the app: *Settings > Features > MCP servers for the agents > All MCP servers of the agents*.
+
+- **Reading** (`list_agent_mcp_servers`, optionally `agent_kind`, `project`, `name`, `check`): without `project` the global servers and, under `projects`, what differs per project; with `project` everything an agent sees in that folder. `source` is `app` (managed in the app), `user` (the agent's own entry), `local` (Claude Code, this project only), `file` (config file in the project), `plugin`, `connector` (claude.ai connector) or `herdr` (the app's own server). To find out whether a server is set up, ask with `name`, for example `{"agent_kind": "claude", "name": "higgsfield", "check": true}`.
+- **Status** (`check: true`, up to a minute): servers managed in the app are tested with `initialize` and `tools/list`; for all others of Claude Code the app reads `claude mcp list`, for Codex only a missing sign-in. Own entries of opencode and Antigravity stay `not_checked`. Servers from project files are only contacted if Claude Code already approved them.
+- **Switching** (`set_agent_mcp_server`): servers managed in the app follow their tick box; everything else uses the agent's own switch, so the entry and its secrets stay:
+
+  | Agent | Global | Project |
+  |---|---|---|
+  | Claude Code | `deniedMcpServers` in `~/.claude/settings.json` | `deniedMcpServers` in `.claude/settings.local.json` |
+  | Codex | `enabled` in `~/.codex/config.toml` | `enabled` in `.codex/config.toml` (trusted projects only) |
+  | opencode | `enabled` in `opencode.json` | `enabled` in the project's `opencode.json` |
+  | Antigravity | `disabled` in `mcp_config.json` | not possible |
+
+  A server managed in the app that is off globally can be enabled for one project; the project then gets an entry that points to the app's bridge, without a token. Project files can show up in `git status`, and worktrees are folders of their own. A server that is off globally for Claude Code cannot be enabled in a project. Servers from a project's `.mcp.json` are approved in Claude Code itself, and `herdr` cannot be switched off. Files with comments (JSONC) are never rewritten.
+- **Adding** (`add_agent_mcp_server`): `url` or `command` with `args`, and `agent_kinds`. Tokens, headers and environment variables are not accepted, and neither are URLs or arguments that look like they contain a key; enter those in the app. A local command runs on the server with your rights whenever an agent starts, so read it before you say yes. Changing and deleting servers is done in the app.
+
+Both changing tools count towards the limit of write actions and appear in the app's activity log. Running agents see changes after their next start.
 
 ### Summary, diff and usage
 

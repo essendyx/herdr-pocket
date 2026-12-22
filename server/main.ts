@@ -101,6 +101,7 @@ import { agentDiff } from "./mcpdiff.ts";
 import { usageResult, type CodexPart } from "./mcpusage.ts";
 import { autoCloseOf, autoPick, AUTO_CLOSE_HOURS, type CleanCand } from "./mcpcleanup.ts";
 import { STORAGE_DAYS, type McpSettingsApi } from "./mcpsettings.ts";
+import type { AgentMcpApi } from "./mcpagenttools.ts";
 import { prStatus, clearPrCache } from "./mcpprs.ts";
 import { mergePr } from "./mcpmerge.ts";
 import { listRepos } from "./overview.ts";
@@ -1554,7 +1555,14 @@ const setupApi = setupRoutes({ stateDir: STATE_DIR, setupView, browserView, powe
 // Die Einträge zeigen auf einen festen Starter der Brücke, den die App beim Start auf die laufende Installation setzt.
 let MCP_LAUNCHER = "";
 const mcpLauncher = () => MCP_LAUNCHER || (MCP_LAUNCHER = ensureLauncher({ home: homedir(), appRoot: APP_ROOT, bun: process.execPath, docker: !!DOCKER }));
+// Alle Ordner im Projektordner (auch Worktrees), für die MCP-Server je Projekt
+function mcpServerProjects(): { name: string; dir: string }[] {
+  const l = listProjects(), root = projectsReal();
+  return [...new Set([...l.projects, ...l.archived, ...l.worktrees.map(w => w.name)])].map(name => ({ name, dir: join(root, name) }));
+}
 const mcpServersApi = mcpServerRoutes({ stateDir: STATE_DIR, home: homedir(), run, launcher: mcpLauncher, toolEnv: () => TOOL_ENV as Record<string, string>, kinds: () => FEATURES.kinds as McpKind[], selfUrls: () => [ORIGIN, mcpSetup().url].filter(Boolean), appPort: PORT,
+  projects: mcpServerProjects, codexHome: process.env.CODEX_HOME || undefined,
+  runIn: async (cmd, cwd, timeoutMs) => { const r = await exec(cmd, { cwd, timeoutMs }); return { code: r.code, out: r.out + r.err }; },
   localHosts: () => [hostname(), ...Object.values(networkInterfaces()).flat().map(a => a ? a.address : "").filter(Boolean)] });
 setTimeout(() => { try { mcpLauncher(); } catch (e) { console.error("MCP-Brücke, Starter:", e); } void mcpServersApi.syncAll().catch(e => console.error("MCP-Server abgleichen:", e)); }, 10_000);
 async function route(req: Request, url: URL): Promise<Response> {
@@ -3030,7 +3038,7 @@ const mcpSummaryAsk = (): SumAsk | null => {
   };
 };
 // Vorspann im Aktivitätsprotokoll je Schreibaktion per MCP
-const MCP_LOG: Record<string, string> = { job: "Auftrag ", watch: "Push mit Fazit, wenn fertig: ", schedule: "Vorgemerkt: ", unschedule: "Vormerkung verworfen: ", stop: "Agent beendet, ", send: "Nachricht: ", force: "Unterbrochen, dann Nachricht: ", cancel: "Abgebrochen: ", start: "Agent gestartet: ", project: "Projekt angelegt: ", archive: "Archiv: ", merge: "PR gemergt: ", settings: "Einstellungen geändert: " };
+const MCP_LOG: Record<string, string> = { job: "Auftrag ", watch: "Push mit Fazit, wenn fertig: ", schedule: "Vorgemerkt: ", unschedule: "Vormerkung verworfen: ", stop: "Agent beendet, ", send: "Nachricht: ", force: "Unterbrochen, dann Nachricht: ", cancel: "Abgebrochen: ", start: "Agent gestartet: ", project: "Projekt angelegt: ", archive: "Archiv: ", merge: "PR gemergt: ", settings: "Einstellungen geändert: ", mcpserver: "MCP-Server der Agents: " };
 const mcpAgent = (id: string) => { const a = agentOf(id); if (!a) throw new ActionError(404, "Agent not found"); return a; };
 // Wie "Agent beenden" in der App: /exit, Fenster zu. Mit force zuerst unterbrechen (Esc), sonst nähme Claude /exit
 // erst nach dem laufenden Schritt an. Ob der Agent in der Liste der beendeten bleibt, sagt endMarks dem Poller.
@@ -3234,9 +3242,23 @@ const mcpSettings: McpSettingsApi = {
     aiKeyFromEnv: !!process.env.HERDR_APP_AI_KEY, smtpPassFromEnv: !!process.env.HERDR_APP_SMTP_PASS,
   }),
 };
+// MCP-Server der Agents per Fernsteuerung (mcpagenttools.ts): dieselben Wege wie die Einstellungen der App, Meldungen auf Englisch
+async function agentMcpApi(method: "GET" | "POST", path: string, body?: unknown): Promise<any> {
+  const u = new URL("http://127.0.0.1/api/mcp-servers" + path);
+  const res = await mcpServersApi(new Request(u.toString(), { method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }), u);
+  const j: any = await res?.json().catch(() => ({}));
+  if (!res?.ok) throw new ActionError(res?.status || 500, tr(String(j?.error || "Request failed"), "en").slice(0, 300));
+  return j;
+}
+const mcpAgentServers: AgentMcpApi = {
+  list: o => agentMcpApi("GET", "/agents?" + new URLSearchParams({ ...(o.project ? { project: o.project } : {}), ...(o.check ? { check: "1" } : {}) })),
+  switch(b) { if (!b.dryRun) mcpWrite(); return agentMcpApi("POST", "/agents/switch", b); },
+  add(b) { if (!b.dryRun) mcpWrite(); return agentMcpApi("POST", "", b); },
+};
 const mcpDeps: McpDeps = {
   mode: mcpMode,
   settings: mcpSettings,
+  agentMcp: mcpAgentServers,
   watch(id) {
     const a = mcpAgent(id);
     mcpWrite();

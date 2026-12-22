@@ -80,6 +80,7 @@
     if (H.statusClick && H.statusClick(t)) return;
     if (H.watchClick && H.watchClick(t)) return;
     if (H.permRulesClick && H.permRulesClick(t)) return;
+    if (H.mcpAgentsClick && H.mcpAgentsClick(t)) return;
     if (t.hasAttribute("data-pv-close")) { closePreview(); return; }
     if (t.hasAttribute("data-pv-reload")) { if ($(".pview .pvbody")) previewLogin(); else { const f = $(".pview iframe"); if (f) f.src = f.src; } return; }
     if (t.hasAttribute("data-pv-signin")) { previewSignin(); return; }

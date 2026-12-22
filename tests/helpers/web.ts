@@ -58,6 +58,7 @@ function startServer() {
       if (u.pathname === "/api/settings/browser/restart" && fake.bhealthAfter) { fake.bhealth = fake.bhealthAfter; fake.bhealthAfter = null; return J({ ok: true }); }
       // MCP-Server für die Agents: fake.MCPS als Liste, alles andere bestätigt
       if (u.pathname.startsWith("/api/mcp-servers")) {
+        if (u.pathname === "/api/mcp-servers/agents") { calls[calls.length - 1].p += u.search; return J(fake.MCPAGENTS || { kinds: ["claude"], entries: [], projects: [], projectNames: [] }); }
         if (req.method === "GET") return J(fake.MCPS || { servers: [], kinds: ["claude"], importable: [] });
         if (u.pathname.endsWith("/check")) { if (fake.MCPCHECK_DELAY) await new Promise(r => setTimeout(r, fake.MCPCHECK_DELAY)); return J({ health: fake.MCPCHECK || { ok: true, tools: 3, at: 1 } }); }
         if (u.pathname.endsWith("/import")) return J({ imported: body?.names || [] });
