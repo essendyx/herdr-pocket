@@ -13,6 +13,7 @@
 //   nach LOCK_MAX auch bei offenem Fenster. Ein commit danach geht noch, solange alle Originale warten.
 // - Scheitert Entwurf oder commit, ist die Sperre sofort weg und die Warteschlange unverändert.
 import { LOCK_LEASE, type PromptQueue, type QueueEntry } from "./queue.ts";
+import { joinMarked, mark, v, type Marked, type Span } from "./spans.ts";
 
 export class MergeError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 
@@ -48,10 +49,11 @@ export const MERGE_SYSTEM = "A user wrote several messages in a row to the same 
 
 // Muss mit dem Systemprompt in ein Argument passen (Linux: 128 KiB, siehe OPT_USER_BYTES in jobs.ts)
 const MAX_BYTES = 110_000;
-export function mergeInput(list: QueueEntry[]): string {
-  const s = list.map((e, i) => "Message " + (i + 1) + " of " + list.length + ":\n<<<\n" + e.text + "\n>>>").join("\n\n") +
-    "\n\nNow write the one message, in the language of the messages above.";
-  if (Buffer.byteLength(s, "utf8") > MAX_BYTES) throw new MergeError(400, "Die Nachrichten sind zusammen zu lang zum Zusammenfassen");
+export const mergeInput = (list: QueueEntry[]): string => mergeMarked(list).text;
+export function mergeMarked(list: QueueEntry[]): Marked {
+  const s = mark(joinMarked(list.map((e, i) => mark("Message " + (i + 1) + " of " + list.length + ":\n<<<\n", v("nachricht " + (i + 1), e.text), "\n>>>")), "\n\n"),
+    "\n\nNow write the one message, in the language of the messages above.");
+  if (Buffer.byteLength(s.text, "utf8") > MAX_BYTES) throw new MergeError(400, "Die Nachrichten sind zusammen zu lang zum Zusammenfassen");
   return s;
 }
 
@@ -74,7 +76,8 @@ export type MergeDeps = {
   // Nächste fällige Nachricht zustellen, falls der Agent frei ist; Zustand neu verteilen
   freed(id: string): void;
   changed(): void;
-  ask(system: string, user: string, b: any): Promise<string>;
+  // vars, log: für den Prompt-Verlauf (promptlog.ts)
+  ask(system: string, user: string, b: any, x: { vars: Span[]; id: string; ask: string }): Promise<string>;
   sleep(ms: number): Promise<unknown>;
 };
 export const MERGE_OPS = ["lock", "renew", "draft", "commit", "release"] as const;
@@ -116,7 +119,8 @@ export async function queueMerge(d: MergeDeps, id: string, op: MergeOp, b: any, 
     if (!q.renew(id, token)) throw new MergeError(410, "Die Sperre der Warteschlange ist abgelaufen");
     try {
       const g = group(), a = answer(g);
-      const text = await d.ask(MERGE_SYSTEM, mergeInput(g), b);
+      const m = mergeMarked(g);
+      const text = await d.ask(MERGE_SYSTEM, m.text, b, { vars: m.vars, id, ask: g.map(e => e.text).join(" / ") });
       return { text, missing: missingRefs(g, text), ...a };
     } catch (e) { free(); throw e; }
   }

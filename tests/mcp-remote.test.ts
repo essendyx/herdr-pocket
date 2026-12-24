@@ -486,7 +486,7 @@ test("main.ts: Projekte aus derselben Quelle wie Neuer Agent, Start wie in der A
   expect(deps).toContain("mcpWrite();");
   // Derselbe Weg wie POST /api/agents, mit Warten auf die Bereitschaft
   expect(src).toContain('if (req.method === "POST" && p === "/api/agents") return json(await startNewAgent(await body()));');
-  expect(deps).toContain("r = await startNewAgent({ agent: o.kind, project: o.project, mode, model: o.model, effort: o.effort, prompt: o.prompt, name: o.title, worktree: o.branch }, true)");
+  expect(deps).toContain("r = await startNewAgent({ agent: o.kind, project: o.project, mode, model: o.model, effort: o.effort, prompt: o.prompt, name: o.title, worktree: o.branch }, true, {");
   expect(deps).toContain('const mode = o.mode || (o.kind === "claude" ? "auto" : undefined);');
   expect(deps).toContain("poller.snapshot.agents.some(a => a.id === r.pane)");
   expect(deps).toContain("newProject(PROJECTS_ROOT, o.name, { git: o.git, clone: o.clone }, gitRun)");

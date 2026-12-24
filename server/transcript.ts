@@ -78,7 +78,7 @@ function describe(name: string, input: any): string {
   return String(v).replace(/\s+/g, " ").slice(0, 120);
 }
 
-function userText(content: any): string | null {
+export function userText(content: any): string | null {
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
     const parts = content.filter((c: any) => c?.type === "text").map((c: any) => c.text);
@@ -125,7 +125,7 @@ export function splitAnswers(text: string): { v: string; opts?: Answer[] } {
 export const MAX_BASH_LINES = 200;
 const unesc = (s: string) => s.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
 const tagText = (s: string, tag: string) => { const m = new RegExp("<" + tag + ">([\\s\\S]*?)</" + tag + ">").exec(s); return m ? unesc(m[1]).replace(/\s+$/, "") : ""; };
-const isInternal = (s: string) => /^\s*<(system-reminder|command-|local-command|task-notification|bash-)/.test(s);
+export const isInternal = (s: string) => /^\s*<(system-reminder|command-|local-command|task-notification|bash-)/.test(s);
 
 // "Fable 5.2" -> "claude-fable-5-2"; volle IDs bleiben
 export const modelIdOf = (n: string): string => /^claude-/.test(n) ? n : "claude-" + n.trim().toLowerCase().replace(/[\s.]+/g, "-");

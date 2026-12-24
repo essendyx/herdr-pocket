@@ -162,7 +162,8 @@ test("Review: Zeilenkommentare im Diff sammeln, markieren, löschen und als eine
   (d.querySelector("[data-rv-send]") as any).click();
   await tick(60);
   const sent = calls.find(c => c.p === "/api/agents/w1:p2/prompt")!;
-  expect(sent.body).toEqual({ text: "Review deiner Änderungen:\n\na.ts:1\n> +b\nBitte <umbenennen>\n\nsrc/a.ts, entfernte Zeile 1 (alter Stand)\n> -alt\nWarum weg?\n\nBitte arbeite die Punkte ab." });
+  expect(sent.body).toEqual({ text: "Review deiner Änderungen:\n\na.ts:1\n> +b\nBitte <umbenennen>\n\nsrc/a.ts, entfernte Zeile 1 (alter Stand)\n> -alt\nWarum weg?\n\nBitte arbeite die Punkte ab.", vars: expect.any(Array) });
+  expect(sent.body.vars.map((s: any) => [s.n, sent.body.text.slice(s.a, s.b)])).toEqual([["datei", "a.ts"], ["zeile", "1"], ["codezeile", "+b"], ["kommentar", "Bitte <umbenennen>"], ["datei", "src/a.ts"], ["zeile", "1"], ["codezeile", "-alt"], ["kommentar", "Warum weg?"]]);
   // Nach dem Senden leer, zurück im Chat
   expect(JSON.parse(w.localStorage.getItem("herdr:reviews")!)["w1:p2"]).toBeUndefined();
   expect(d.querySelector('[data-view="chat"]')!.getAttribute("aria-pressed")).toBe("true");

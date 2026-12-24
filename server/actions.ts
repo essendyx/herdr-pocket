@@ -11,7 +11,11 @@ import { claudeDraft, claudeDraftIsHint, ownerPrompt } from "./accountswitch.ts"
 import { pendingQuestionFile, codexQuestionDialog } from "./codexask.ts";
 import { ocFooter, ocEffort, OC_MODES, type OcMode } from "./opencode.ts";
 import { alwaysOption, type Always } from "./permrules.ts";
+import type { SendMeta } from "./queue.ts";
 
+// force: ohne Prüfung auf blockierende Anzeigen (Beenden mit /exit muss immer gehen). src: Herkunft für den
+// Prompt-Verlauf; null: Befehl der App (z. B. /exit), kein Prompt
+export type SendOpt = SendMeta & { force?: boolean };
 type CallFn = (method: string, params: object, opts?: object) => Promise<any>;
 export type KillFn = (pane: string, signal: "SIGTERM" | "SIGKILL", kind?: string) => number;
 
@@ -49,6 +53,8 @@ export function killPaneAgent(pane: string, signal: "SIGTERM" | "SIGKILL", kind 
 export type Mode = "default" | "acceptEdits" | "plan" | "auto";
 export type Cfg = { mode?: Mode; model?: string; effort?: string };
 
+// Eigene Antwort auf eine Rückfrage: das Feld im Terminal ist einzeilig
+const answerLine = (text: string) => String(text || "").replace(/\s*\n\s*/g, " ").trim();
 export class ActionError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
@@ -186,7 +192,10 @@ export class Actions {
   }
 
   // Startauftrag, der wegen eines blockierenden Terminals nicht raus konnte: main.ts reiht ihn in die Warteschlange
-  onPending: ((pane: string, text: string, cwd?: string) => void) | null = null;
+  onPending: ((pane: string, text: string, cwd?: string, meta?: SendMeta) => void) | null = null;
+  // Nach jedem Prompt, der beim Agent angekommen ist (main.ts: Prompt-Verlauf). at: abgeschickt
+  onSent: ((pane: string, text: string, opt: SendOpt, at: number) => void) | null = null;
+  private sent(pane: string, text: string, opt: SendOpt, at: number) { if (opt.src) { try { this.onSent?.(pane, text, opt, at); } catch (e) { console.error("Prompt-Verlauf:", e); } } }
 
   // Was im Terminal gerade das Eingabefeld verdeckt, als Hinweis für dich. null = frei
   async blocker(pane: string): Promise<string | null> {
@@ -205,11 +214,14 @@ export class Actions {
   private sending = new Map<string, Promise<unknown>>();
   // Codex/opencode: Text getippt, Enter gescheitert. Die Warteschlange versucht es erneut, dann nur noch Enter
   private typed = new Map<string, { text: string; at: number }>();
-  // force: ohne Prüfung auf blockierende Anzeigen (Beenden mit /exit muss immer gehen)
-  async sendPrompt(pane: string, text: string, force = false) {
+  async sendPrompt(pane: string, text: string, opt: SendOpt = {}) {
     if (!text.trim()) throw new ActionError(400, "Leere Nachricht");
     const prev = this.sending.get(pane) ?? Promise.resolve();
-    const job = prev.catch(() => {}).then(() => this.sendNow(pane, text, force));
+    const job = prev.catch(() => {}).then(async () => {
+      const at = Date.now(), r = await this.sendNow(pane, text, !!opt.force);
+      this.sent(pane, text, opt, at);
+      return r;
+    });
     const tail = job.catch(() => {});
     this.sending.set(pane, tail);
     void tail.then(() => { if (this.sending.get(pane) === tail) this.sending.delete(pane); });
@@ -470,12 +482,17 @@ export class Actions {
   }
 
   // Eigene Antwort auf eine Auswahlfrage: Option "Type something." wählen, Text tippen, abschicken
-  async answerText(pane: string, hash: string, text: string) {
+  async answerText(pane: string, hash: string, text: string, meta: SendMeta = { src: "answer" }) {
+    const at = Date.now();
+    await this.typeAnswer(pane, hash, text);
+    this.sent(pane, answerLine(text), meta, at);
+  }
+  private async typeAnswer(pane: string, hash: string, text: string) {
     return this.wrap((async () => {
       const d = await this.current(pane);
       if (!d || d.hash !== hash) throw new ActionError(409, "Dialog hat sich geändert");
       if (d.kind !== "question" || !d.freeText) throw new ActionError(400, "Diese Frage erlaubt keinen eigenen Text");
-      const t = String(text || "").replace(/\s*\n\s*/g, " ").trim();
+      const t = answerLine(text);
       if (!t) throw new ActionError(400, "Text fehlt");
       await this.unscroll(pane, d);
       if (d.input) {
@@ -673,7 +690,7 @@ export class Actions {
     const n = cleanName(name);
     if (!n) throw new ActionError(400, "Name fehlt");
     if (a.kind === "opencode") return this.ocRename(a, n);
-    return this.sendPrompt(pane, "/rename " + n);
+    return this.sendPrompt(pane, "/rename " + n, { src: null });
   }
 
   private args(c: Cfg): string[] {
@@ -717,7 +734,7 @@ export class Actions {
   private async exitAgent(pane: string) {
     // Offenes Menü vorher schließen, sonst landet /exit darin
     if (await this.blocker(pane).catch(() => null)) { await this.callFn("pane.send_keys", { pane_id: pane, keys: ["esc"] }); await this.sleep(this.waitMs ? 400 : 0); }
-    await this.sendPrompt(pane, "/exit", true);
+    await this.sendPrompt(pane, "/exit", { src: null, force: true });
     for (let i = 0; i < 40; i++) {
       await this.sleep(250);
       const p = await this.callFn("pane.get", { pane_id: pane }).catch(() => null);
@@ -730,7 +747,7 @@ export class Actions {
   // Modell und Effort bei claude und codex (bei codex frei aus der Liste von Codex, hier nur das Format geprüft).
   // Neuer Agent in einem Tab. Scheitert ein Schritt, wird der angelegte Tab wieder geschlossen, außer der Agent läuft
   // schon (dann nennt die Meldung seine ID). waitReady: auch ohne erste Nachricht warten, bis der Agent bereit ist.
-  async startAgent(o: { ws?: string; newSpace?: string; cwd: string; mode?: Mode | string; model?: string; effort?: string; prompt?: string; shell?: boolean; agent?: string; name?: string; waitReady?: boolean; onWarn?: (msg: string) => void }): Promise<string> {
+  async startAgent(o: { ws?: string; newSpace?: string; cwd: string; mode?: Mode | string; model?: string; effort?: string; prompt?: string; shell?: boolean; agent?: string; name?: string; waitReady?: boolean; onWarn?: (msg: string) => void; meta?: SendMeta }): Promise<string> {
     if (!o.cwd) throw new ActionError(400, "Projektordner fehlt");
     const kind = o.agent || "claude";
     if (!o.shell && !AGENT_KINDS.has(kind)) throw new ActionError(400, "Unbekannter Agent");
@@ -787,11 +804,12 @@ export class Actions {
       if (ready === "timeout") { await drop(); throw new StartError(504, START_STEPS.ready, "nach 60 Sekunden noch nicht bereit", pane); }
       for (let i = 0; i < first.length; i++) {
         const step = name && i === 0 ? START_STEPS.name : START_STEPS.first;
-        try { await this.sendPrompt(pane, first[i]); }
+        const metaAt = (k: number): SendMeta => name && k === 0 ? { src: null } : o.meta ?? { src: "start" };
+        try { await this.sendPrompt(pane, first[i], metaAt(i)); }
         catch (e) {
           // Terminal blockt (z. B. Ordner-Vertrauen): Name und Auftrag gehen der Reihe nach raus, sobald der Agent frei ist
           if (e instanceof ActionError && e.status === 409 && this.onPending) {
-            for (const t of first.slice(i)) this.onPending(pane, t, o.cwd);
+            for (let k = i; k < first.length; k++) this.onPending(pane, first[k], o.cwd, metaAt(k));
             o.onWarn?.(START_QUEUED + " (z. B. Ordner-Vertrauen): " + e.message + " Name und Auftrag warten in der Warteschlange.");
             break;
           }

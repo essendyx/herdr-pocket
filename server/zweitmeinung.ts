@@ -5,13 +5,15 @@
 // opencode mit dem Agent plan und verbotenem Schreiben, Shell und Netz. Läuft im Ordner des Agents (bzw. seinem Worktree).
 import { readFileSync, rmSync, mkdtempSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { basename, join } from "path";
 import { writeAtomic } from "./atomic.ts";
 import { SAFE, hardened, gitEnv, type Exec } from "./git.ts";
 import { codexExecArgs, parseAgyRun, parseOpencodeRun } from "./ai.ts";
 import { engineArgs } from "./models.ts";
 import { matchRoute, type Route } from "./route.ts";
 import { json, fail } from "./http.ts";
+import { joinMarked, mark, v, type Marked } from "./spans.ts";
+import { recordPrompt } from "./promptlog.ts";
 
 export class ZmError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 
@@ -97,21 +99,22 @@ export async function collectDiff(exec: Exec, dir: string, scope: Scope, gh = fa
 }
 
 // ---------- Auftrag an den Prüfer ----------
-export function reviewPrompt(c: Collected, scope: Scope, lang: "de" | "en" = "de"): string {
-  const what = scope === "branch" ? "all changes since this branch diverged from " + c.base + " (committed and uncommitted)" : "the uncommitted changes in the working tree";
-  return [
-    "You are a second reviewer. Another coding agent made " + what + " in the repository at " + c.root + ".",
+export const reviewPrompt = (c: Collected, scope: Scope, lang: "de" | "en" = "de"): string => reviewMarked(c, scope, lang).text;
+export function reviewMarked(c: Collected, scope: Scope, lang: "de" | "en" = "de"): Marked {
+  const what = scope === "branch" ? mark("all changes since this branch diverged from ", v("basis", c.base), " (committed and uncommitted)") : "the uncommitted changes in the working tree";
+  return joinMarked([
+    mark("You are a second reviewer. Another coding agent made ", what, " in the repository at ", v("ordner", c.root), "."),
     "Review the diff below like a careful senior engineer reviewing a pull request. Report only real problems: bugs, wrong logic, unhandled edge cases, security issues, data loss, race conditions, broken error handling, missing or wrong tests for changed behaviour. No style nits, no praise, no restating what the code does, no speculative refactorings.",
     "You may read files in the repository for context. Do not modify anything, do not run commands that change state, do not use the network.",
-    c.truncated ? "Note: the diff was truncated because it is large. Changed files: " + c.files.slice(0, 200).join(", ") : "",
+    c.truncated ? mark("Note: the diff was truncated because it is large. Changed files: ", v("dateien", c.files.slice(0, 200).join(", "))) : "",
     "Answer with exactly one JSON object and nothing else, in this form:",
     '{"summary": "one or two sentences: overall assessment", "comments": [{"file": "path relative to the repository root", "line": 123, "severity": "high|medium|low", "comment": "what is wrong and how to fix it"}]}',
     "line is the line number in the new version of the file (the + side of the diff), or null if the comment is about the file as a whole. An empty comments list is fine when there is nothing real to report.",
     "Write summary and comments " + (lang === "en" ? "in English" : "in German") + ". Do not use dashes as punctuation (no en dash or em dash).",
     "",
     "DIFF:",
-    c.diff,
-  ].filter(x => x !== "").join("\n");
+    mark(v("diff", c.diff)),
+  ].filter(x => x !== ""), "\n");
 }
 
 // Befehl je Prüfer. outFile: Antwort von codex (-o)
@@ -253,22 +256,26 @@ export class SecondOpinions {
   }
   private changed(j: ZmJob) { try { this.d.onChange?.(j); } catch {} }
   private async work(j: ZmJob, signal: AbortSignal) {
-    let tmp = "";
+    let tmp = "", sent: ReturnType<typeof recordPrompt> | null = null;
     try {
       const c = await collectDiff(this.d.exec, j.dir, j.scope, this.d.gh());
       if (signal.aborted) throw new ZmError(499, "abgebrochen");
       j.base = c.base; j.files = c.files.length; j.truncated = c.truncated; j.phase = "review"; this.changed(j);
       tmp = mkdtempSync(join(tmpdir(), "herdr-zm-"));
       const outFile = join(tmp, "last.txt");
-      const { cmd, env } = reviewerArgs(j.reviewer, reviewPrompt(c, j.scope, this.d.lang()), c.root, this.d.modelOf(j.reviewer), outFile);
+      const p = reviewMarked(c, j.scope, this.d.lang()), mo = this.d.modelOf(j.reviewer);
+      const { cmd, env } = reviewerArgs(j.reviewer, p.text, c.root, mo, outFile);
+      sent = recordPrompt({ src: "review", kind: j.reviewer, model: mo.model, pane: j.pane, project: basename(j.home), parts: [{ k: "user", text: p.text, vars: p.vars }] });
       const r = await this.d.run(cmd, { cwd: c.root, timeoutMs: j.timeoutMs, signal, env });
       if (signal.aborted) throw new ZmError(499, "abgebrochen");
       if (r.timedOut) throw new ZmError(504, "Zeitlimit erreicht");
       const text = reviewerText(j.reviewer, r.out, outFile);
       if (!text.trim()) throw new ZmError(502, (r.err || "").trim().split("\n").slice(-3).join(" ").slice(0, 300) || reviewerName(j.reviewer) + " hat nicht geantwortet");
-      const p = parseReview(text, c.root);
-      j.summary = p.summary; j.items = anchor(p.items, c.diff); j.raw = p.raw; j.state = "done";
+      const r2 = parseReview(text, c.root);
+      j.summary = r2.summary; j.items = anchor(r2.items, c.diff); j.raw = r2.raw; j.state = "done";
+      sent();
     } catch (e: any) {
+      sent?.(signal.aborted ? "Abgebrochen" : e);
       if (signal.aborted) { j.state = "cancelled"; j.error = ""; }
       else { j.state = "error"; j.error = String(e?.message || e).slice(0, 400); }
     } finally {

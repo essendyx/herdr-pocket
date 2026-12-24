@@ -13,14 +13,15 @@ import type { Summary } from "./mcpsummary.ts";
 import type { AgentDiff, DiffFile } from "./mcpdiff.ts";
 import type { UsageScope } from "./mcpusage.ts";
 import { dayOverview, type DayFacts } from "./mcpday.ts";
-import { autonomousSuffix } from "./mcpprompts.ts";
+import { autonomousSuffix, withSuffix, rebaseMarked } from "./mcpprompts.ts";
+import type { Span } from "./spans.ts";
+import type { SendMeta } from "./queue.ts";
 import { START_QUEUED } from "./model.ts";
 import { pickCleanup, type CleanCand } from "./mcpcleanup.ts";
 import { prSummary, type RepoStatus } from "./mcpprs.ts";
 import { MERGE_METHODS, type MergeMethod, type MergeResult } from "./mcpmerge.ts";
 import type { Urgent, UrgentMode } from "./urgent.ts";
 import type { RemoteDraft } from "./queuemerge.ts";
-import { rebasePrompt } from "./mcpprompts.ts";
 import { exactModelId, modelAlias, newestPerAlias, MODEL_ID_UNKNOWN } from "./mcpmodel.ts";
 import { parsePrRef, PrRefError, prTag, afterView, AFTER_MAX, type PrRef, type PrState, type AfterItem } from "./mcpafter.ts";
 import { scheduleBody, scheduleOut, runOut, findSchedule, jobErrorText, where, ScheduleArgError, CRON_HELP, MUTABLE, localIso, timeZone, type McpJobs, type McpJobView } from "./mcpjobs.ts";
@@ -37,7 +38,7 @@ export type McpMessage = { role: "user" | "assistant"; text: string; at?: string
 export type McpDialog = { question: string; options: { n: number; label: string; desc?: string }[]; hash: string; unsupported?: string };
 // main: Ordner ist ein Worktree (oder Sammelordner voller Worktrees) dieses Hauptprojekts; archived: im Archiv der App
 export type McpProject = { name: string; path: string; agents: number; git?: boolean; archived?: boolean; main?: string; branch?: string };
-export type McpStart = { project: string; kind: string; prompt?: string; title?: string; model?: string; effort?: string; mode?: string; branch?: string; origin?: "mcp" | "lead" };
+export type McpStart = { project: string; kind: string; prompt?: string; title?: string; model?: string; effort?: string; mode?: string; branch?: string; origin?: "mcp" | "lead"; vars?: Span[] };
 // modelId: genaue ID, wie die neue Sitzung sie meldet
 // dir: Ordner, in dem der Agent gestartet wurde (Projekt oder Worktree)
 export type McpStarted = { id: string; dir?: string; modelId?: string | null; model?: string; effort?: string; mode?: string; worktree?: string; warnings?: string[] };
@@ -63,7 +64,8 @@ export type McpDeps = {
   dialog(id: string): Promise<McpDialog | null>;
   // Sichtbarer Bildschirm des Agents: für Wartende, deren Frage die App nicht erkennt (pending_questions zeigt das Ende)
   screen?(id: string): Promise<string>;
-  send(id: string, text: string): Promise<"sent" | "queued">;
+  // meta: Herkunft und eingesetzte Werte für den Prompt-Verlauf, ohne Angabe Fernsteuerung
+  send(id: string, text: string, meta?: SendMeta): Promise<"sent" | "queued">;
   // send_message mit mode force oder cancel: unterbrechen, dann senden bzw. nur abbrechen (urgent.ts)
   urgent(id: string, o: { mode: UrgentMode; text?: string; dropQueued: boolean }): Promise<Urgent>;
   // Wartende Nachrichten zusammenfassen (queuemerge.ts, RemoteMerge): Entwurf mit Sperre, Übernahme, Abbruch (null)
@@ -1321,8 +1323,8 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
       const max = d.maxAgents();
       if (list.length >= max) throw new McpToolError(`Limit reached: ${list.length} agents are running, at most ${max} may run when starting from here (app setting under Remote control). Ask the user to close an agent first.`);
       let r: McpStarted;
-      const first = auto ? prompt + autonomousSuffix(d.lang?.() === "en" ? "en" : "de") : prompt;
-      try { r = await d.start({ project: p.name, kind, prompt: first || undefined, ...opts }); }
+      const long = auto ? withSuffix(prompt, "zusatz autonom", autonomousSuffix(d.lang?.() === "en" ? "en" : "de")) : null, first = long ? long.text : prompt;
+      try { r = await d.start({ project: p.name, kind, prompt: first || undefined, ...opts, ...(long ? { vars: long.vars } : {}) }); }
       catch (e: any) { throw new McpToolError("start_agent failed. " + (e?.status && e?.message ? String(e.message) : "Internal error")); }
       if (prompt) noteSend(r.id, (d.now || Date.now)());
       if (auto) d.autonomous(r.id);
@@ -1400,8 +1402,8 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
       const base = want || (g.base ? g.base.replace(/^origin\//, "") : "");
       if (!base) throw new McpToolError(`No main branch found for ${a.project} (no origin/HEAD, origin/main or origin/master). Give base.`);
       if (g.branch === base) throw new McpToolError(`${a.project} works on ${base} itself; there is nothing to rebase. Start it on its own branch instead.`);
-      const text = rebasePrompt(base, d.lang?.() === "en" ? "en" : "de", note);
-      const r = await d.send(a.id, text);
+      const text = rebaseMarked(base, d.lang?.() === "en" ? "en" : "de", note);
+      const r = await d.send(a.id, text.text, { src: "mcp", vars: text.vars });
       noteSend(a.id, (d.now || Date.now)());
       d.log("send", a, "Rebase auf " + base);
       return JSON.stringify({

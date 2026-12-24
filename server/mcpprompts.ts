@@ -6,18 +6,20 @@
 import type { Lang } from "./i18n.ts";
 import type { Task } from "./lead.ts";
 import { fenceData } from "./talk.ts";
+import { joinMarked, mark, tpl, v, type Marked } from "./spans.ts";
 
 // base: Hauptbranch ohne origin/ (main, master); extra: optionaler Zusatz des Nutzers
-export function rebasePrompt(base: string, lang: Lang, extra = ""): string {
-  const add = extra.trim() ? "\n\n" + extra.trim() : "";
-  if (lang === "en") return `Please bring your branch up to date with ${base}: run \`git fetch origin\`, then \`git rebase origin/${base}\`. ` +
+export const rebasePrompt = (base: string, lang: Lang, extra = ""): string => rebaseMarked(base, lang, extra).text;
+export function rebaseMarked(base: string, lang: Lang, extra = ""): Marked {
+  const add = extra.trim() ? mark("\n\n", v("hinweis", extra.trim())) : "", b = v("hauptbranch", base);
+  if (lang === "en") return mark(tpl`Please bring your branch up to date with ${b}: run \`git fetch origin\`, then \`git rebase origin/${b}\`. `,
     `Commit uncommitted changes first (a WIP commit is fine), never use a plain \`git stash\`. Resolve conflicts yourself so that both sides keep working, ` +
     `then run the tests and fix what broke. If the branch was pushed before, push with \`git push --force-with-lease\`. ` +
-    `Do not merge anything yourself. Finally report briefly: which files had conflicts, how you resolved them, and whether the tests pass.` + add;
-  return `Bitte bring deinen Branch auf den aktuellen Stand von ${base}: \`git fetch origin\`, dann \`git rebase origin/${base}\`. ` +
+    `Do not merge anything yourself. Finally report briefly: which files had conflicts, how you resolved them, and whether the tests pass.`, add);
+  return mark(tpl`Bitte bring deinen Branch auf den aktuellen Stand von ${b}: \`git fetch origin\`, dann \`git rebase origin/${b}\`. `,
     `Uncommittete Änderungen vorher committen (ein WIP-Commit reicht), nie ein einfaches \`git stash\`. Konflikte löst du selbst so, dass beide Seiten funktionieren, ` +
     `danach Tests ausführen und reparieren, was kaputt ging. War der Branch schon gepusht, pushe mit \`git push --force-with-lease\`. ` +
-    `Merge nichts selbst. Melde zum Schluss kurz: welche Dateien Konflikte hatten, wie du sie gelöst hast und ob die Tests grün sind.` + add;
+    `Merge nichts selbst. Melde zum Schluss kurz: welche Dateien Konflikte hatten, wie du sie gelöst hast und ob die Tests grün sind.`, add);
 }
 
 // Autonomen Modus bei einem laufenden Agent einschalten (App, set_autonomous): derselbe Zusatz als eigene Nachricht
@@ -66,37 +68,42 @@ export function leadSuffix(lang: Lang, limit: number): string {
     "Zum Schluss `finish_plan` mit dem Gesamtergebnis. Jede Teilaufgabe muss für sich verständlich sein, der Teilagent kennt diesen Chat nicht.";
 }
 
-function ids(ts: Task[]): string { return ts.map(t => t.id).join(", "); }
+// Erster Auftrag mit dem Zusatz der App dahinter. Der Name sagt im Prompt-Verlauf, welcher Schalter ihn angehängt hat.
+export const withSuffix = (prompt: string | Marked, name: "zusatz autonom" | "zusatz leitung", suffix: string): Marked => mark(prompt, v(name, suffix));
+
+const ids = (ts: Task[]) => v("teilaufgaben", ts.map(t => t.id).join(", "));
 
 // Nachricht an den Leitagent, nachdem der Nutzer den Plan entschieden hat (approved: freigegeben, dropped: abgelehnt)
-export function leadDecisionText(lang: Lang, approved: Task[], dropped: Task[], note: string): string {
+export const leadDecisionText = (lang: Lang, approved: Task[], dropped: Task[], note: string): string => leadDecisionMarked(lang, approved, dropped, note).text;
+export function leadDecisionMarked(lang: Lang, approved: Task[], dropped: Task[], note: string): Marked {
   const en = lang === "en", n = note.trim();
   const sentences = en
-    ? [approved.length ? "The user approved these sub-tasks: " + ids(approved) + ". Start them now with `start_task`." : "The user approved no sub-task.",
-       dropped.length ? "These were rejected: " + ids(dropped) + ". Do not start them." : ""]
-    : [approved.length ? "Der Nutzer hat diese Teilaufgaben freigegeben: " + ids(approved) + ". Starte sie jetzt mit `start_task`." : "Der Nutzer hat keine Teilaufgabe freigegeben.",
-       dropped.length ? "Diese wurden abgelehnt: " + ids(dropped) + ". Starte sie nicht." : ""];
-  const head = sentences.filter(Boolean).join(" ");
-  return n ? head + "\n\n" + (en ? "Note from the user:\n" : "Hinweis des Nutzers:\n") + n : head;
+    ? [approved.length ? mark("The user approved these sub-tasks: ", ids(approved), ". Start them now with `start_task`.") : "The user approved no sub-task.",
+       dropped.length ? mark("These were rejected: ", ids(dropped), ". Do not start them.") : ""]
+    : [approved.length ? mark("Der Nutzer hat diese Teilaufgaben freigegeben: ", ids(approved), ". Starte sie jetzt mit `start_task`.") : "Der Nutzer hat keine Teilaufgabe freigegeben.",
+       dropped.length ? mark("Diese wurden abgelehnt: ", ids(dropped), ". Starte sie nicht.") : ""];
+  const head = joinMarked(sentences.filter(Boolean), " ");
+  return n ? mark(head, "\n\n" + (en ? "Note from the user:\n" : "Hinweis des Nutzers:\n"), v("hinweis", n)) : head;
 }
 
 // Ein Eintrag des Berichts: to ist der neue Zustand des Teilagents, lines das Fazit
 export type ReportItem = { task: Task; to: "done" | "blocked" | "ended"; lines: string[]; pr?: string; question?: string };
 
 // Bericht über Teilagents an den Leitagent: Kopfzeilen von der App, alles Fremde (Fazit, PR, Frage) im Zaun
-export function leadReportText(lang: Lang, items: ReportItem[], openCount: number): string {
+export const leadReportText = (lang: Lang, items: ReportItem[], openCount: number): string => leadReportMarked(lang, items, openCount).text;
+export function leadReportMarked(lang: Lang, items: ReportItem[], openCount: number): Marked {
   const en = lang === "en";
   const word = { done: en ? "done" : "fertig", blocked: en ? "waits for the user" : "wartet auf den Nutzer", ended: en ? "ended" : "beendet" };
-  const out = [en ? "Report from the app (automatic, not a message from the user):" : "Bericht der App (automatisch, keine Nachricht des Nutzers):"];
+  const out: (string | Marked)[] = [en ? "Report from the app (automatic, not a message from the user):" : "Bericht der App (automatisch, keine Nachricht des Nutzers):"];
   for (const it of items) {
-    out.push(it.task.id + ", " + it.task.project + ", " + it.task.kind + ": " + word[it.to]);
+    out.push(mark(v("teilaufgabe", it.task.id + ", " + it.task.project + ", " + it.task.kind), ": ", v("zustand", word[it.to])));
     const body = [...it.lines];
     if (it.pr) body.push((en ? "Pull request: " : "Pull Request: ") + it.pr);
     if (it.question) body.push((en ? "Question: " : "Frage: ") + it.question);
-    if (body.length) out.push(fenceData(body.join("\n")));
+    if (body.length) out.push(mark(v("fazit", fenceData(body.join("\n")))));
   }
-  out.push(en ? openCount + " sub-agent(s) still running." : openCount + " Teilagent(s) laufen noch.");
-  return out.join("\n");
+  out.push(mark(v("offen", openCount), en ? " sub-agent(s) still running." : " Teilagent(s) laufen noch."));
+  return joinMarked(out, "\n");
 }
 
 // Text des Werkzeugs agent_result (englisch wie alle Werkzeugtexte): Kopfzeile, PR-Link und Hinweis zur Frage von der App,

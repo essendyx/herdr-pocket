@@ -8,6 +8,7 @@ import { writeAtomic } from "./atomic.ts";
 import { feedDigest, fenceData } from "./talk.ts";
 import type { FeedItem } from "./transcript.ts";
 import type { Catalog } from "./models.ts";
+import { joinMarked, mark, v, type Marked } from "./spans.ts";
 
 export const DEFAULT_STATUS_PROMPT = `Du bist ein erfahrener technischer Projektleiter und prüfst den Arbeitsstand eines KI-Coding-Agents, der gerade an einer Aufgabe arbeitet. Du beobachtest nur von außen und greifst nicht ein.
 
@@ -57,16 +58,17 @@ export type StatusCtx = { project: string; cwd: string; title: string; status: s
 const fenceScreen = (s: string) => "<agent_bildschirm>\n" + s.replace(/<\s*\/?\s*agent_(bildschirm|verlauf)[^>]*>/gi, "").slice(-MAX_SCREEN) + "\n</agent_bildschirm>";
 const mins = (ms: number) => Math.max(0, Math.round(ms / 60_000));
 
-export function statusUserPrompt(c: StatusCtx, feed: FeedItem[], screen: string, lang: "de" | "en"): string {
-  const meta = [
-    "Agent: " + c.kind + ", Projekt " + c.project + (c.title && c.title !== c.project ? " (" + c.title + ")" : "") + ", Ordner " + c.cwd,
-    "Zustand laut App: " + c.status,
-    c.workingSince ? "Arbeitet seit etwa " + mins(c.now - c.workingSince) + " Minuten" : "",
-    c.lastActive ? "Letzte Aktivität im Verlauf vor etwa " + mins(c.now - c.lastActive) + " Minuten" : "",
-    c.openTool ? "Gerade laufendes Werkzeug: " + c.openTool : "",
-    "Uhrzeit jetzt: " + new Date(c.now).toISOString(),
-  ].filter(Boolean).join("\n");
-  return meta + "\n\nVerlauf des Agents (neueste Einträge zuletzt):\n" + fenceData(feedDigest(feed, 30_000) || "(kein Verlauf lesbar)") +
-    "\n\nAktuell sichtbarer Bildschirm der Pane:\n" + fenceScreen(screen.trim() || "(nicht lesbar)") +
-    "\n\n" + (lang === "en" ? "Write the report in English." : "Schreibe den Bericht auf Deutsch.");
+export const statusUserPrompt = (c: StatusCtx, feed: FeedItem[], screen: string, lang: "de" | "en"): string => statusUserMarked(c, feed, screen, lang).text;
+export function statusUserMarked(c: StatusCtx, feed: FeedItem[], screen: string, lang: "de" | "en"): Marked {
+  const meta = joinMarked([
+    mark("Agent: ", v("agent", c.kind), ", Projekt ", v("projekt", c.project), ...(c.title && c.title !== c.project ? [" (", v("titel", c.title), ")"] : []), ", Ordner ", v("ordner", c.cwd)),
+    mark("Zustand laut App: ", v("status", c.status)),
+    c.workingSince ? mark("Arbeitet seit etwa ", v("arbeitet seit", mins(c.now - c.workingSince)), " Minuten") : "",
+    c.lastActive ? mark("Letzte Aktivität im Verlauf vor etwa ", v("letzte aktivität", mins(c.now - c.lastActive)), " Minuten") : "",
+    c.openTool ? mark("Gerade laufendes Werkzeug: ", v("werkzeug", c.openTool)) : "",
+    mark("Uhrzeit jetzt: ", v("uhrzeit", new Date(c.now).toISOString())),
+  ].filter(Boolean), "\n");
+  return mark(meta, "\n\nVerlauf des Agents (neueste Einträge zuletzt):\n", v("verlauf", fenceData(feedDigest(feed, 30_000) || "(kein Verlauf lesbar)")),
+    "\n\nAktuell sichtbarer Bildschirm der Pane:\n", v("bildschirm", fenceScreen(screen.trim() || "(nicht lesbar)")),
+    "\n\n" + (lang === "en" ? "Write the report in English." : "Schreibe den Bericht auf Deutsch."));
 }
