@@ -15,7 +15,7 @@
     get handoffCmd() { return handoffCmd; }, set handoffCmd(v) { handoffCmd = v; }, handoffSheet,
     get laterFired() { return laterFired; }, set laterFired(v) { laterFired = v; }, laterPick, markVoice, newChat, newChatNow, noteDialogs,
     optimizeMsg, get rec() { return rec; }, set rec(v) { rec = v; }, renameAgent, restartAgent, oldAcctHTML, oldAcctAsk, send, sendKey, setCfg, sleepAgent,
-    startNew, stopAgent, unqueue, autonomAsk, setAutonom, canDictate, dictBtn, vuBars, vuMeter: meter, get voice() { return voice; }, set voice(v) { voice = v; },
+    startNew, stopAgent, unqueue, autonomAsk, setAutonom, setEvery, canDictate, dictBtn, vuBars, vuMeter: meter, get voice() { return voice; }, set voice(v) { voice = v; },
     get voiceBusy() { return voiceBusy; }, set voiceBusy(v) { voiceBusy = v; }, whenShort });
   // Aktionen
   const enc = encodeURIComponent;
@@ -394,6 +394,16 @@
     } catch (e) { toast(e.message); }
   }
   // Autonomer Modus eines laufenden Agents (Knopf im Kopf): nach Rückfrage an oder aus, der Server schickt dem Agent die Anweisung
+  // Zusatz bei jeder Nachricht nur in diesem Chat an oder aus. Sofort umschalten, bei einem Fehler zurück
+  async function setEvery(a) {
+    const on = !a.every, paint = v => {
+      const x = byId(a.id); if (x) x.every = v;
+      const b = state.agent === a.id && document.querySelector(".keys [data-every]"); if (b) b.setAttribute("aria-pressed", String(v));
+    };
+    paint(on);
+    try { await API.put("/api/agents/" + enc(a.id) + "/every", { on }); toast(on ? "Zusatz geht wieder mit" : "Zusatz aus, nur in diesem Chat"); refreshState(); }
+    catch (e) { paint(!on); toast(e.message); }
+  }
   function autonomAsk(a) {
     const on = !a.autonomous;
     confirmSheet(on ? "Autonom einschalten?" : "Autonom ausschalten?", on

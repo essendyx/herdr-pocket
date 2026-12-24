@@ -323,6 +323,8 @@
             '<button type="button" data-snippets title="Gespeicherte Vorlagen einfügen">Vorlagen</button>' +
             (!hasAi() ? "" : H.optBtnHTML(H.optBusy === a.id)) +
             (H.optUndo && H.optUndo.key === a.id && H.optBusy !== a.id ? '<button type="button" data-optimize-undo>↶ Rückgängig</button>' : "") +
+            // Zusatz bei jeder Nachricht (Einstellungen): fehlt, wenn er insgesamt aus ist oder dieser Agent ihn nicht bekommt
+            (typeof a.every === "boolean" ? '<button type="button" class="everybtn" data-every aria-pressed="' + a.every + '" title="' + (a.every ? "Der Zusatz aus den Einstellungen geht mit jeder Nachricht mit. Tippen schaltet ihn in diesem Chat aus." : "In diesem Chat geht der Zusatz nicht mit. Tippen schaltet ihn wieder ein.") + '"><i aria-hidden="true"></i>Zusatz</button>' : "") +
             '<span class="ksep" aria-hidden="true"></span><button type="button" data-key="Enter">⏎ Enter</button><button type="button" data-key="Esc">Esc</button><button type="button" data-key="/compact">/compact</button><button type="button" data-key="/clear">/clear</button>' +
             // Pfeile wirken nur im Terminal sichtbar (Verlauf, Menüs), im Chat passiert scheinbar nichts
             (state.view === "term" ? '<button type="button" data-key="↑">↑</button><button type="button" data-key="↓">↓</button>' : "") +
@@ -403,6 +405,20 @@
     loadCosts();
   }
   const dShort = k => I18N.date(new Date(k + "T12:00:00"), { weekday: "short", day: "numeric", month: "numeric" });
+  // Was bei jeder Anfrage mitfährt: Zusatz und MCP-Server (server/overhead.ts), aus der Textlänge geschätzt
+  function extraHTML(c) {
+    const x = c.extra; if (!x || (!x.every.sends && !x.mcp.fix && !x.mcp.use)) return "";
+    const pct = v => { const p = c.total ? v / c.total * 100 : 0; return (p >= 10 || !p ? String(Math.round(p)) : p < 0.1 ? "< " + I18N.num(0.1) : I18N.num(Math.round(p * 10) / 10)) + " %"; };
+    const row = (n, v, sub) => '<div class="crow plain xrow"><span class="cn">' + n + '</span><span class="cv">' + usd(v) + '<small>' + pct(v) + '</small></span><small class="xsub">' + esc(sub) + '</small></div>';
+    const part = s => T("mitgeschickt {fest} · Ergebnisse {aufrufe}", { fest: usd(s.fix), aufrufe: usd(s.use) });
+    const all = x.mcp.servers.map(s => ({ ...s, sum: s.fix + s.use })), top = all.filter((s, i) => i < 8 && s.sum >= 0.005), rest = all.slice(top.length);
+    return '<div class="gsec">Zusatz und MCP-Server</div><div class="cbox">' +
+        row("Zusatz bei jeder Nachricht", x.every.cost, T("{n} mal mitgeschickt", { n: tok(x.every.sends) }) + (x.every.answer >= 0.005 ? " · " + T("davon Antwortknöpfe {betrag}", { betrag: usd(x.every.answer) }) : "")) +
+        row("MCP-Server", x.mcp.fix + x.mcp.use, part(x.mcp)) + '</div>' +
+      (top.length ? '<div class="gsec">MCP-Server einzeln</div><div class="cbox">' + top.map(s => row('<span data-noi18n>' + esc(s.name) + '</span>', s.sum, part(s))).join("") +
+        (rest.length ? row(esc(T("Weitere ({n})", { n: rest.length })), rest.reduce((y, s) => y + s.sum, 0), part({ fix: rest.reduce((y, s) => y + s.fix, 0), use: rest.reduce((y, s) => y + s.use, 0) })) : "") + '</div>' : "") +
+      '<div class="hint">Geschätzt aus der Textlänge, nur für Claude Code. Mitgeschickt sind Anleitungen, Namen und Beschreibungen der Werkzeuge. Neuer Text kostet einmal den vollen Preis, danach bei jeder Anfrage den günstigen Cache-Preis.</div>';
+  }
   function costsHTML() {
     let h = '<div class="costs"><div class="segw crange">' + [7, 30, 90].map(d => '<button type="button" data-cdays="' + d + '" aria-pressed="' + (costDays === d) + '">' + d + ' Tage</button>').join("") + '</div>';
     const c = costs;
@@ -416,6 +432,8 @@
       c.byDay.map(d => '<button type="button" class="cbar' + (d.day === sel.day ? " sel" : "") + '" data-cday="' + esc(d.day) + '" title="' + esc(dShort(d.day)) + ': ' + usd(d.cost) + '" aria-label="' + esc(dShort(d.day)) + ': ' + usd(d.cost) + '"><i style="height:' + (d.cost > 0 ? Math.max(1.5, d.cost / max * 100).toFixed(1) : 0) + '%"></i></button>').join("") + '</div>' +
       '<div class="caxis"><span>' + esc(dShort(c.byDay[0].day)) + '</span><span>' + esc(dShort(c.byDay[n - 1].day)) + '</span></div></div>' +
       '<div class="cday"><b>' + esc(dShort(sel.day)) + '</b><span>' + usd(sel.cost) + '</span>' + (sel.top.length ? '<small data-noi18n>' + sel.top.map(t => esc(t.project) + " " + usd(t.cost)).join(" · ") + '</small>' : '<small>nichts gelaufen</small>') + '</div>';
+    if (c.unpriced && c.unpriced.length) h += '<div class="hint">' + esc(T("Ohne bekannten Preis und darum nicht mitgezählt: {liste}", { liste: c.unpriced.map(x => exactModel(x.model) + " (" + tok(x.msgs) + ")").join(", ") })) + '</div>';
+    h += extraHTML(c);
     if (c.byProject.length) {
       const top = c.byProject.slice(0, 10), rest = c.byProject.slice(10), pmax = top[0].cost || 1;
       const row = (name, cost, own) => '<div class="crow"><span class="cn"' + (own ? "" : " data-noi18n") + '>' + esc(name) + '</span><span class="cv">' + usd(cost) + '<small>' + (c.total ? Math.round(cost / c.total * 100) : 0) + ' %</small></span><span class="ctrack"><i style="width:' + (cost / pmax * 100).toFixed(1) + '%"></i></span></div>';

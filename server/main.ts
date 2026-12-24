@@ -90,7 +90,7 @@ import { runSelftest, selftestMessage, screenSaver, type SelftestResult } from "
 import { listCommands, newChatCmd, type Cmd } from "./commands.ts";
 import { loadTabsConfig, parseTabsConfig, sweepTabs, TabSweeper, TabsConfigError } from "./browsertabs.ts";
 import { loadOptPrompts, saveOptPrompts, optPromptsView, OptPromptError } from "./optprompts.ts";
-import { saveEveryPrompt, syncEveryPrompt, everyPromptView, everyPromptOn, everyPromptState, loadEveryPrompt, EveryPromptError } from "./everyprompt.ts";
+import { saveEveryPrompt, syncEveryPrompt, everyPromptView, everyPromptOn, everyPromptState, loadEveryPrompt, EveryOff, EveryPromptError } from "./everyprompt.ts";
 import { loadStatusPrompt, saveStatusPrompt, agentModelPick, statusUserMarked, StatusError, DEFAULT_STATUS_PROMPT } from "./statuscheck.ts";
 import { hasNameMaterial, parseAiName, renameAiMarked, RENAME_AI_SYSTEM } from "./renameai.ts";
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName, pickPrefs, pagePrefs } from "./store.ts";
@@ -243,6 +243,13 @@ const whichTool = (c: string) => Bun.which(c, { PATH: TOOL_ENV.PATH });
 let FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool);
 // Prompt bei jeder Nachricht: Einträge bei den Agents passend zum gespeicherten Text (siehe everyprompt.ts)
 syncEveryPrompt(homedir(), STATE_DIR, FEATURES.kinds);
+const everyOff = new EveryOff(STATE_DIR);
+// Welche Agents ihn gerade bekommen; liest mehrere Dateien, darum kurz gemerkt (der Stand geht oft an die App)
+let everyKinds: { at: number; v: Record<string, boolean> } = { at: 0, v: {} };
+const everyFor = (kind: string) => {
+  if (Date.now() - everyKinds.at > 5_000) everyKinds = { at: Date.now(), v: everyPromptOn(STATE_DIR) && loadEveryPrompt(STATE_DIR) ? everyPromptState(homedir(), STATE_DIR) : {} };
+  return !!everyKinds.v[kind];
+};
 // Datenformat vermerken, damit ein Rücksprung auf eine Version, die es nicht lesen kann, abgelehnt wird
 try { markStateFormat(STATE_DIR); } catch (e) { console.error("Datenformat:", e); }
 const APP_ROOT = join(import.meta.dir, "..");
@@ -752,7 +759,7 @@ const aboutPane = (id: string): Pick<PromptMeta, "pane" | "project" | "title" | 
 let promptsTimer: ReturnType<typeof setTimeout> | null = null;
 usePromptLog(promptLog, () => { promptsTimer ??= setTimeout(() => { promptsTimer = null; broadcast({ type: "prompts" }); }, 400); },
   // Bekommt dieser Agent den Zusatz bei jeder Nachricht? Bei Befehlen (/compact) läuft der Hook nicht
-  (kind, text) => !isCommand(text) && everyPromptOn(STATE_DIR) && everyPromptState(homedir(), STATE_DIR)[kind] ? loadEveryPrompt(STATE_DIR) : "");
+  (kind, text, pane) => !isCommand(text) && !(pane && everyOff.has(pane)) && everyFor(kind) ? loadEveryPrompt(STATE_DIR) : "");
 actions.onSent = (pane, text, opt, at) => {
   const a = agentOf(pane), src = opt.src!;
   const put = (model?: string | null) => recordPrompt({ ...aboutPane(pane), src, auto: opt.auto, at, agent: true, kind: a?.kind || "claude", model: model || "", parts: [{ k: "user", text, vars: opt.vars }] })();
@@ -1031,6 +1038,7 @@ async function liveCfg(a: Agent, i: SessionInfo | null, welcome?: { effort?: str
 const plainTitle = (t: string) => /^[^\p{L}]*claude( code)?[^\p{L}]*$/iu.test(t) ? "" : t;
 async function stateJson() {
   const s = poller.snapshot;
+  if (s.ok) try { everyOff.sync(s.agents); } catch (e) { console.error("Zusatz je Chat:", e); }
   const agents = await Promise.all(s.agents.map(async (a: Agent) => {
     const i = await session(a);
     const hidden = lookForQuestion(a, !!(i?.openTool || i?.awaitsReply));
@@ -1049,7 +1057,7 @@ async function stateJson() {
     const live = await liveCfg(a, i, welcome);
     const bg = a.kind === "claude" && a.status === "working" ? await bgOf(a.id) : 0;
     const usage = tp ? await sessionUsage(tp, tp.replace(/\.jsonl$/, "") + "/subagents").catch(() => null) : null;
-    return { ...a, title: plainTitle(a.title), origin: originOf(origins, a), autonomous: isAuto(autoAgents, a.id) || undefined, welcome, usage, held: drop ? { title: drop.title } : undefined, muted: isListed(mutes, a), projectMuted: projectMuted(a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, ...(bg ? { bg } : {}), ...queueView(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()), ...marksOf(leadStore, { id: a.id, home: homeOf(a) || "" }) };
+    return { ...a, title: plainTitle(a.title), origin: originOf(origins, a), autonomous: isAuto(autoAgents, a.id) || undefined, every: everyFor(a.kind || "claude") ? !everyOff.has(a.id) : undefined, welcome, usage, held: drop ? { title: drop.title } : undefined, muted: isListed(mutes, a), projectMuted: projectMuted(a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, ...(bg ? { bg } : {}), ...queueView(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()), ...marksOf(leadStore, { id: a.id, home: homeOf(a) || "" }) };
   }));
   claudeRunning = agents.filter(a => a.kind === "claude").map(a => a.model);
   updateClaudeNames();
@@ -1835,6 +1843,14 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (typeof b.on !== "boolean") return fail(400, "on fehlt");
     return json({ ok: true, delivered: await setAutonomous(a, b.on, "app") });
   }
+  // Zusatz bei jeder Nachricht nur in diesem Chat an oder aus (Knopf am Eingabefeld): { on: true | false }
+  if (req.method === "PUT" && (r = m(/^\/api\/agents\/([^/]+)\/every$/))) {
+    const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
+    const b = await body();
+    if (typeof b.on !== "boolean") return fail(400, "on fehlt");
+    everyOff.set(a.id, a.sessionId, !b.on); scheduleState();
+    return json({ ok: true, on: b.on });
+  }
   if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/rename$/))) {
     const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
     await actions.rename(a.id, (await body()).name);
@@ -2154,7 +2170,7 @@ async function route(req: Request, url: URL): Promise<Response> {
   // Prompt bei jeder Nachricht an alle eingeschalteten Agents (Hooks bzw. opencode-Plugin), siehe everyprompt.ts
   if (req.method === "GET" && p === "/api/settings/every-prompt") return json(everyPromptView(homedir(), STATE_DIR, FEATURES.kinds));
   if (req.method === "PUT" && p === "/api/settings/every-prompt") {
-    try { const r = saveEveryPrompt(homedir(), STATE_DIR, FEATURES.kinds, await body()); return json(everyPromptView(homedir(), STATE_DIR, FEATURES.kinds, r.errors)); }
+    try { const r = saveEveryPrompt(homedir(), STATE_DIR, FEATURES.kinds, await body()); everyKinds.at = 0; scheduleState(); return json(everyPromptView(homedir(), STATE_DIR, FEATURES.kinds, r.errors)); }
     catch (e) { if (e instanceof EveryPromptError) return fail(e.status, e.message); throw e; }
   }
   // Prompts für „Verbessern“ (Nachricht an einen Agent, Aufgabe eines Auftrags), siehe optprompts.ts
@@ -2495,7 +2511,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     } catch (e: any) { return fail(400, e.message || "Ging nicht"); }
     FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool);
     // Prompt bei jeder Nachricht folgt den Agents wie die Antwortknöpfe
-    if (Array.isArray(b.kinds)) syncEveryPrompt(homedir(), STATE_DIR, FEATURES.kinds);
+    if (Array.isArray(b.kinds)) { syncEveryPrompt(homedir(), STATE_DIR, FEATURES.kinds); everyKinds.at = 0; }
     if (Array.isArray(b.kinds)) void mcpServersApi.syncAll().catch(e => console.error("MCP-Server abgleichen:", e));
     if (Array.isArray(b.kinds) && b.kinds.includes("agy")) void refreshAgy(true);
     if (Array.isArray(b.kinds) && b.kinds.includes("opencode")) void refreshOc(true);

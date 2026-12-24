@@ -142,12 +142,12 @@ export function askParts(provider: string, system: string, user: string, vars: {
 // ---------- Eine Stelle für alle, die Prompts abschicken ----------
 let log: PromptLog | null = null;
 let changed: () => void = () => {};
-let every: (kind: string, text: string) => string = () => "";
+let every: (kind: string, text: string, pane?: string) => string = () => "";
 export function usePromptLog(l: PromptLog | null, onChange: () => void = () => {}, everyOf: typeof every = () => "") { log = l; changed = onChange; every = everyOf; }
 // Den Zusatz hängt der Hook des Agents selbst an; opencode lädt das Plugin auch bei einmaligen Aufrufen
 function withEvery(e: PromptEntry): PromptEntry {
   if (!e.agent && e.kind !== "opencode") return e;
-  const text = every(e.kind || "", e.parts.findLast(p => p.k === "user")?.text || "");
+  const text = every(e.kind || "", e.parts.findLast(p => p.k === "user")?.text || "", e.agent ? e.pane : undefined);
   return text ? { ...e, parts: [...e.parts, { k: "every", text }] } : e;
 }
 export const openPromptLog = (dir: string) => new PromptLog(join(dir, "prompts.db"));

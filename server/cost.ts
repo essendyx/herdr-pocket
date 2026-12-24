@@ -6,16 +6,16 @@ import { lruSet } from "./bounded.ts";
 
 export type Price = { in: number; out: number; cr: number }; // US-Dollar pro Million Tokens
 
-// Listenpreise (Stand 2026-11). Cache-Schreiben kostet 1,25x Input (5 Minuten) bzw. 2x (1 Stunde).
+// Listenpreise (Stand 2026-12). Cache-Schreiben kostet 1,25x Input (5 Minuten) bzw. 2x (1 Stunde).
 const PRICES: [string, Price][] = [
   ["fable-5-2", { in: 8, out: 40, cr: 0.2 }], ["mythos-5-2", { in: 8, out: 40, cr: 0.2 }],
   ["fable-5-1", { in: 10, out: 50, cr: 0.25 }], ["mythos-5-1", { in: 10, out: 50, cr: 0.25 }],
   ["fable-5", { in: 10, out: 50, cr: 1 }], ["mythos-5", { in: 10, out: 50, cr: 1 }],
-  ["opus-5-5", { in: 4, out: 20, cr: 0.2 }],
+  ["opus-5-6", { in: 4, out: 20, cr: 0.2 }], ["opus-5-5", { in: 4, out: 20, cr: 0.2 }],
   ["opus-5", { in: 5, out: 25, cr: 0.5 }], ["opus-4-8", { in: 5, out: 25, cr: 0.5 }], ["opus-4-7", { in: 5, out: 25, cr: 0.5 }],
   ["opus-4-6", { in: 5, out: 25, cr: 0.5 }], ["opus-4-5", { in: 5, out: 25, cr: 0.5 }],
   ["opus-4-1", { in: 15, out: 75, cr: 1.5 }], ["opus-4", { in: 15, out: 75, cr: 1.5 }],
-  ["sonnet-5-5", { in: 2, out: 10, cr: 0.1 }], ["sonnet-5", { in: 2, out: 10, cr: 0.2 }],
+  ["sonnet-5-6", { in: 2, out: 10, cr: 0.1 }], ["sonnet-5-5", { in: 2, out: 10, cr: 0.1 }], ["sonnet-5", { in: 2, out: 10, cr: 0.2 }],
   ["sonnet-4-6", { in: 3, out: 15, cr: 0.3 }], ["sonnet-4-5", { in: 3, out: 15, cr: 0.3 }], ["sonnet-4", { in: 3, out: 15, cr: 0.3 }],
   ["haiku-5-5", { in: 0.1, out: 0.5, cr: 0.01 }], ["haiku-4-5", { in: 1, out: 5, cr: 0.1 }], ["haiku-3-5", { in: 0.8, out: 4, cr: 0.08 }],
 ];
@@ -30,16 +30,25 @@ export function priceOf(model: string): Price | null {
 
 const n = (x: any) => (typeof x === "number" && isFinite(x) ? x : 0);
 
-export function messageCost(model: string, u: any): number | null {
+// US-Dollar je Token für genau diese Anfrage; cw: Mischung aus 5 Minuten und 1 Stunde, wie sie abgerechnet wurde
+export type Rates = { in: number; out: number; cr: number; cw: number };
+export function ratesOf(model: string, u: any): Rates | null {
   let p = priceOf(model);
   if (!p || !u) return null;
-  const cin = n(u.input_tokens), out = n(u.output_tokens), cr = n(u.cache_read_input_tokens), cw = n(u.cache_creation_input_tokens);
+  const cin = n(u.input_tokens), cr = n(u.cache_read_input_tokens), cw = n(u.cache_creation_input_tokens);
   // Haiku 5.5 kostet bei langen Anfragen (über 100K Tokens) das Fünffache
   if (/haiku-5-5/.test(model) && cin + cr + cw > 100_000) p = { in: p.in * 5, out: p.out * 5, cr: p.cr * 5 };
   const w1h = n(u.cache_creation?.ephemeral_1h_input_tokens);
   const w5m = u.cache_creation ? n(u.cache_creation.ephemeral_5m_input_tokens) : cw;
-  const usd = (cin * p.in + out * p.out + cr * p.cr + w5m * p.in * 1.25 + w1h * p.in * 2) / 1e6;
-  return u.speed === "fast" ? usd * 2 : usd;
+  const f = (u.speed === "fast" ? 2 : 1) / 1e6, w = w5m + w1h;
+  return { in: p.in * f, out: p.out * f, cr: p.cr * f, cw: (w ? (w5m * 1.25 + w1h * 2) / w : 1.25) * p.in * f };
+}
+
+export function messageCost(model: string, u: any): number | null {
+  const r = ratesOf(model, u);
+  if (!r) return null;
+  const cw = u.cache_creation ? n(u.cache_creation.ephemeral_5m_input_tokens) + n(u.cache_creation.ephemeral_1h_input_tokens) : n(u.cache_creation_input_tokens);
+  return n(u.input_tokens) * r.in + n(u.output_tokens) * r.out + n(u.cache_read_input_tokens) * r.cr + cw * r.cw;
 }
 
 type Msg = { model: string; sub: boolean; in: number; out: number; cr: number; cw: number; cost: number | null };

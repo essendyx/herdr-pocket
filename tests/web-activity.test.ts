@@ -1,6 +1,6 @@
 // Web-Oberfläche: Aktivität und Kosten. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, fake, lastQuery, tick, until, useWebServer } from "./helpers/web.ts";
+import { boot, calls, COSTS, fake, lastQuery, tick, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -113,4 +113,24 @@ test("Zeitleiste: Einträge von heute mit Uhrzeit, ältere zusätzlich mit Datum
     expect(b.innerHTML).toMatch(/^30\.11\.<br>18:42$/);
     await w.happyDOM.abort(); w.close();
   } finally { fake.ACT = []; }
+});
+
+test("Kosten: Zusatz und MCP-Server mit Anteil, einzeln je Server; Modelle ohne Preis stehen da", async () => {
+  const c = COSTS as any;
+  c.extra = { every: { cost: 3.8, answer: 2.3, sends: 317 }, mcp: { fix: 26, use: 3, servers: Array.from({ length: 10 }, (_, i) => ({ name: i ? "srv" + i : "claude.ai Gmail", fix: 10 - i, use: i === 1 ? 2 : 0 })) } };
+  c.unpriced = [{ model: "claude-opus-9", msgs: 12 }];
+  try {
+    const w = await boot(), d = w.document;
+    (d.querySelector('.tabbar [data-tab="activity"]') as any).click(); await tick(30);
+    (d.querySelector('[data-actview="costs"]') as any).click();
+    await until(() => d.querySelector(".xrow"));
+    const rows = [...d.querySelectorAll(".xrow")].map(x => [...x.children].map(y => y.textContent));
+    expect(rows[0]).toEqual(["Zusatz bei jeder Nachricht", "3,80 $3,2 %", "317 mal mitgeschickt · davon Antwortknöpfe 2,30 $"]);
+    expect(rows[1]).toEqual(["MCP-Server", "29,00 $24 %", "mitgeschickt 26,00 $ · Ergebnisse 3,00 $"]);
+    expect(rows[2]).toEqual(["claude.ai Gmail", "10,00 $8,3 %", "mitgeschickt 10,00 $ · Ergebnisse 0 $"]);
+    expect(rows.length).toBe(11);
+    expect(rows[10][0]).toBe("Weitere (2)");
+    expect(d.querySelector(".costs")!.textContent).toContain("Ohne bekannten Preis und darum nicht mitgezählt: ");
+    await w.happyDOM.abort(); w.close();
+  } finally { delete c.extra; delete c.unpriced; }
 });
