@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { parseDialog, denyOption } from "../server/prompt.ts";
+import { parseDialog, denyOption, TRUST_YES } from "../server/prompt.ts";
 
 const read = (n: string) => Bun.file(import.meta.dir + "/fixtures/screens/" + n).text();
 
@@ -407,4 +407,15 @@ test("Ordner-Vertrauen neuerer Claude-Code-Versionen: 'and its repository', Hinw
   expect(d.descs[1]).toContain("pre-approves 3 tool permissions in .claude/settings.local.json: mcp__obsidian__vault_list");
   expect(d.descs[1]).toContain("Trusts the whole repository /home/alex/src/neu");
   expect(denyOption(d)).toBe(1);
+});
+
+test("Ordner-Vertrauen in der kurzen Form ab Claude Code 2.1.358, auch schmal mit umgebrochenem Pfad", async () => {
+  const d = parseDialog(await read("screen-trust-2.1.358.txt"))!;
+  expect(d).toMatchObject({ kind: "trust", detail: "/home/alex/src/neu", options: ["No, exit", "Yes, I trust this folder"], cursor: 1 });
+  const r = parseDialog(await read("screen-trust-2.1.358-schmal.txt"))!;
+  expect(r).toMatchObject({ kind: "trust", detail: "/home/alex/src/ein-ziemlich-langer-projektname/unterordner", options: ["No, exit", "Yes, I trust this repository"], cursor: 1 });
+  expect(r.descs[1]).toContain("whole repository");
+  for (const o of [d.options[1], r.options[1]]) expect(TRUST_YES.test(o)).toBe(true);
+  // Nur zitiert, darunter steht das Eingabefeld: keine Abfrage
+  expect(parseDialog(await read("screen-trust-2.1.358.txt") + "\n────────────────────────\n❯ \n────────────────────────\n")).toBeNull();
 });
