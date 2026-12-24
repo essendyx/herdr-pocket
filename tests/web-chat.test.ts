@@ -1008,7 +1008,7 @@ test("!-Befehle stehen im Chat an ihrer Stelle: rechts, mit Uhrzeit, Ausgabe auf
     expect(order).toEqual(["msg-text", "msg-bash", "msg-bash", "msg-text"]);
     const [b1, b2] = [...d.querySelectorAll(".feed .msg-bash")];
     expect(b1.querySelector(".bash-cmd code")!.textContent).toBe("! ping -c 1 gw");
-    expect(b1.querySelector(".bash-cmd small")!.textContent).toMatch(/^\d\d:\d\d$/);
+    expect(b1.querySelector(".bash-cmd small")!.textContent).toMatch(/\d\d:\d\d$/);
     expect(b1.querySelector("details.bash-out")!.hasAttribute("open")).toBe(true);
     expect(b1.querySelector("pre")!.textContent).toBe("PING gw\n1 received");
     expect(b1.querySelector("pre.err")!.innerHTML).toBe("warn &lt;x&gt;");
@@ -1016,6 +1016,20 @@ test("!-Befehle stehen im Chat an ihrer Stelle: rechts, mit Uhrzeit, Ausgabe auf
     expect(b2.querySelector(".bash-run")!.textContent).toBe("läuft …");
     await w.happyDOM.abort(); w.close();
   } finally { fake.withBash = false; }
+});
+
+test("!-Befehl von heute zeigt nur die Uhrzeit, ein älterer auch das Datum", async () => {
+  const today = new Date(); today.setHours(9, 5, 0, 0);
+  fake.quickFeed = [{ t: "bash", cmd: "alt", at: new Date(2026, 10, 30, 18, 42).getTime(), out: "ok" }, { t: "bash", cmd: "neu", at: today.getTime(), out: "ok" }];
+  try {
+    const w = await boot(), d = w.document;
+    (d.querySelector('[data-agent="w1:p2"]') as any).click();
+    await until(() => d.querySelectorAll(".feed .msg-bash").length === 2);
+    const [a, b] = [...d.querySelectorAll(".feed .msg-bash .bash-cmd small")].map(e => e.textContent);
+    expect(a).toMatch(/30.*11.*18:42|11.*30.*18:42/);
+    expect(b).toBe("09:05");
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.quickFeed = null as any; }
 });
 
 test("Ja/Nein-Frage am Ende der Antwort bekommt Knöpfe, die als Nachricht senden", async () => {

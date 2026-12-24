@@ -99,3 +99,18 @@ test("Aktivität: neue Arten Commit, Mitteilung, Beantwortet mit Farbe, unbekann
     }
   } finally { fake.ACT = []; fake.LANG = "de"; }
 });
+
+test("Zeitleiste: Einträge von heute mit Uhrzeit, ältere zusätzlich mit Datum", async () => {
+  const today = new Date(); today.setHours(9, 5, 0, 0);
+  const e = { s: "commit", pane: "w1:p2", project: "idlegame", w: "Commit", d: "x" };
+  fake.ACT = [{ ...e, t: today.getTime() }, { ...e, t: new Date(2026, 10, 30, 18, 42).getTime() }];
+  try {
+    const w = await boot(), d = w.document;
+    (d.querySelector('.tabbar [data-tab="activity"]') as any).click();
+    await until(() => d.querySelectorAll("#p-main .tl-item").length === 2);
+    const [a, b] = [...d.querySelectorAll("#p-main .tl-item .when")] as any[];
+    expect(a.textContent).toBe("09:05");
+    expect(b.innerHTML).toMatch(/^30\.11\.<br>18:42$/);
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.ACT = []; }
+});
