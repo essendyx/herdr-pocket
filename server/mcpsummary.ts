@@ -2,6 +2,7 @@
 // wurde, was offen ist, PR-Link. Günstig: ein kleines Modell (Haiku) bekommt nur die Aufgabe und die letzten Antworten,
 // das Ergebnis bleibt im Speicher, bis sich der Chat ändert. Ohne KI oder wenn sie scheitert: Auszug aus den Nachrichten.
 import { lruSet } from "./bounded.ts";
+import { joinMarked, mark, v, type Marked, type Span } from "./spans.ts";
 
 export type SumMsg = { role: "user" | "assistant"; text: string; at?: string };
 export type SummaryInput = {
@@ -11,7 +12,7 @@ export type SummaryInput = {
   lang: "de" | "en";
 };
 export type Summary = { lines: string[]; source: "ai" | "extract"; cached: boolean; pr_url?: string };
-export type Ask = (system: string, user: string) => Promise<string>;
+export type Ask = (system: string, user: string, vars?: Span[]) => Promise<string>;
 
 const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;
 // Letzter PR-Link in den Nachrichten (der zuletzt genannte ist meist der aktuelle)
@@ -35,7 +36,8 @@ function tasks(msgs: SumMsg[]): { first: string; last: string } {
   return { first, last: last && last !== first ? last : "" };
 }
 
-export function summaryPrompt(i: SummaryInput): string {
+export const summaryPrompt = (i: SummaryInput): string => summaryMarked(i).text;
+export function summaryMarked(i: SummaryInput): Marked {
   const { first, last } = tasks(i.msgs);
   // Die letzten Antworten des Agents, neueste zuletzt, zusammen höchstens MAX_INPUT Zeichen
   const replies: string[] = [];
@@ -48,18 +50,19 @@ export function summaryPrompt(i: SummaryInput): string {
     replies.unshift(t); size += t.length;
   }
   const lang = i.lang === "en" ? "English" : "German";
-  return [
-    `A coding agent (${i.kind}) worked in the project "${i.project}"${i.title ? ` on "${i.title}"` : ""}. Its status now: ${i.status}.`,
-    i.branch ? `Git branch: ${i.branch}.` : "",
-    i.pr ? `Pull request #${i.pr.number} (${i.pr.state}): ${i.pr.url}` : "",
-    "", "<task>", cut(first, 2000), "</task>",
-    last ? `<latest_request>\n${cut(last, 1500)}\n</latest_request>` : "",
-    "", "<latest_replies>", replies.join("\n\n---\n\n"), "</latest_replies>", "",
+  const task = cut(first, 2000), done = replies.join("\n\n---\n\n");
+  return joinMarked([
+    mark("A coding agent (", v("agent", i.kind), ') worked in the project "', v("projekt", i.project), '"', ...(i.title ? [' on "', v("titel", i.title), '"'] : []), ". Its status now: ", v("status", i.status), "."),
+    i.branch ? mark("Git branch: ", v("branch", i.branch), ".") : "",
+    i.pr ? mark("Pull request ", v("pull request", `#${i.pr.number} (${i.pr.state}): ${i.pr.url}`)) : "",
+    "", "<task>", task && mark(v("auftrag", task)), "</task>",
+    last ? mark("<latest_request>\n", v("letzter auftrag", cut(last, 1500)), "\n</latest_request>") : "",
+    "", "<latest_replies>", done && mark(v("antworten", done)), "</latest_replies>", "",
     `Summarize the result in ${lang} in 3 to 5 short lines, one plain sentence of at most 25 words each, suited to be read aloud: `
     + "1. what the task was, 2. what was done, 3. what is open or what the agent waits for, 4. the pull request link. "
     + "Leave out points that do not apply: no line saying that nothing is open or that there is no pull request. "
     + "No markdown, no bullets, no numbering, no dashes as punctuation, no introduction.",
-  ].filter(x => x !== "").join("\n");
+  ].filter(x => x !== ""), "\n");
 }
 
 // Ohne KI: Aufgabe aus der ersten Nachricht, Ergebnis aus der letzten Antwort, PR-Link aus den Nachrichten
@@ -103,7 +106,8 @@ export class SummaryCache {
       // Gleichzeitige Anfragen für denselben Stand teilen sich einen Aufruf
       let p = this.running.get(k);
       if (!p) {
-        p = ask("You summarize the work of coding agents briefly and plainly.", summaryPrompt(i)).then(cleanLines).finally(() => this.running.delete(k));
+        const m = summaryMarked(i);
+        p = ask("You summarize the work of coding agents briefly and plainly.", m.text, m.vars).then(cleanLines).finally(() => this.running.delete(k));
         this.running.set(k, p);
       }
       try {

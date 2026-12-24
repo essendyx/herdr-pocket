@@ -2,10 +2,18 @@
 import { readFileSync } from "fs";
 import { writeAtomic } from "./atomic.ts";
 import type { Status } from "./model.ts";
+import { cleanSpans, type Span } from "./spans.ts";
+import { PROMPT_SRC, type PromptSrc } from "./promptlog.ts";
 
 // at: frühester Zeitpunkt (ms), z. B. wenn das Limit zurückgesetzt wird
 // cwd: fester Ordner (home) des Agents beim Einreihen; geht nur an einen Agent mit demselben (Pane-IDs werden neu vergeben)
-export type QueueEntry = { id: string; text: string; at?: number; cwd?: string };
+// src, vars, auto: für den Prompt-Verlauf (promptlog.ts), eingetragen wird beim Zustellen. "none": Befehl der App, kein Prompt
+export type QueueEntry = { id: string; text: string; at?: number; cwd?: string; src?: PromptSrc | "none"; vars?: Span[]; auto?: boolean };
+export type SendMeta = { src?: PromptSrc | null; vars?: Span[]; auto?: boolean };
+const keep = (m: SendMeta): Partial<QueueEntry> => ({ ...(m.src !== undefined ? { src: m.src ?? "none" } : {}), ...(m.vars?.length ? { vars: m.vars } : {}), ...(m.auto ? { auto: true } : {}) });
+// Ältere Einträge ohne Herkunft kamen fast immer aus dem Chat
+export const metaOf = (e: QueueEntry): SendMeta => ({ src: e.src === "none" ? null : e.src ?? "chat", vars: e.vars, auto: e.auto });
+const loadMeta = (e: any): Partial<QueueEntry> => keep({ src: e.src === "none" ? null : PROMPT_SRC.includes(e.src) ? e.src : undefined, vars: cleanSpans(e.vars, e.text), auto: e.auto === true });
 
 // Derselbe Agent: derselbe feste Ordner der Pane (home), nur ein abschließender Schrägstrich zählt nicht
 function sameDir(a: string, b: string): boolean {
@@ -25,7 +33,7 @@ export class PromptQueue {
     try {
       const raw = JSON.parse(readFileSync(file, "utf8"));
       for (const [k, v] of Object.entries(raw || {})) {
-        if (Array.isArray(v)) this.q[k] = v.filter((e: any) => e && typeof e.text === "string").map((e: any) => ({ id: String(e.id || crypto.randomUUID()), text: e.text, ...(typeof e.at === "number" && e.at > 0 ? { at: e.at } : {}), ...(typeof e.cwd === "string" && e.cwd ? { cwd: e.cwd } : {}) }));
+        if (Array.isArray(v)) this.q[k] = v.filter((e: any) => e && typeof e.text === "string").map((e: any) => ({ id: String(e.id || crypto.randomUUID()), text: e.text, ...(typeof e.at === "number" && e.at > 0 ? { at: e.at } : {}), ...(typeof e.cwd === "string" && e.cwd ? { cwd: e.cwd } : {}), ...loadMeta(e) }));
       }
     } catch { this.q = {}; }
   }
@@ -34,8 +42,8 @@ export class PromptQueue {
     writeAtomic(this.file, JSON.stringify(this.q), 0o600, true);
   }
   list(pane: string): QueueEntry[] { return [...(this.q[pane] || [])]; }
-  push(pane: string, text: string, at?: number, cwd?: string): QueueEntry {
-    const e: QueueEntry = { id: crypto.randomUUID(), text, ...(at && at > 0 ? { at } : {}), ...(cwd ? { cwd } : {}) };
+  push(pane: string, text: string, at?: number, cwd?: string, meta: SendMeta = {}): QueueEntry {
+    const e: QueueEntry = { id: crypto.randomUUID(), text, ...(at && at > 0 ? { at } : {}), ...(cwd ? { cwd } : {}), ...keep(meta) };
     (this.q[pane] ||= []).push(e);
     this.save();
     return e;
@@ -80,8 +88,8 @@ export class PromptQueue {
   replace(pane: string, ids: string[], text: string, now = Date.now()): QueueEntry | null {
     const l = this.q[pane] || [], set = new Set(ids), old = l.filter(e => set.has(e.id));
     if (!set.size || old.length !== set.size) return null;
-    const at = Math.max(0, ...old.map(e => e.at || 0)), cwd = old.find(e => e.cwd)?.cwd;
-    const e: QueueEntry = { id: crypto.randomUUID(), text, ...(at > now ? { at } : {}), ...(cwd ? { cwd } : {}) };
+    const at = Math.max(0, ...old.map(e => e.at || 0)), cwd = old.find(e => e.cwd)?.cwd, src = old.find(e => e.src)?.src;
+    const e: QueueEntry = { id: crypto.randomUUID(), text, ...(at > now ? { at } : {}), ...(cwd ? { cwd } : {}), ...(src ? { src } : {}) };
     this.q[pane] = l.flatMap(x => x === old[0] ? [e] : set.has(x.id) ? [] : [x]);
     this.save();
     return e;

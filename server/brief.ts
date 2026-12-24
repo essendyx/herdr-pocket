@@ -5,6 +5,8 @@ import { messageCost } from "./cost.ts";
 import { splitAnswers } from "./transcript.ts";
 import { SAFE as SAFE_GIT, type Exec } from "./git.ts";
 import { lruSet } from "./bounded.ts";
+import { mark, v, type Marked, type Span } from "./spans.ts";
+import { recorded, type PromptMeta } from "./promptlog.ts";
 
 export type Activity = { prompts: number; steps: number; files: string[]; lastText: string; firstAt: number; lastAt: number; cost: number; excerpt: string };
 export type BriefSource = { pane: string | null; sessionId: string; cwd: string; project: string; title: string; status: string; sleeping: boolean; path: string };
@@ -63,13 +65,15 @@ export function briefSince(seenAt: number | null, now = Date.now()) {
   return Math.max(seenAt ?? now - 12 * 3600_000, now - MAX_BACK);
 }
 
-export function briefPrompt(it: { project: string; title: string; status: string; excerpt: string; commits: string[]; files: string[] }) {
-  return "Hier ist ein Auszug aus der Arbeit eines KI-Coding-Agents im Projekt \"" + it.project + "\" (Thema: " + (it.title || "unbekannt") + ", Status jetzt: " + it.status + ").\n" +
-    (it.commits.length ? "Commits: " + it.commits.slice(0, 8).join("; ") + "\n" : "") +
-    (it.files.length ? "Geänderte Dateien: " + it.files.slice(0, 12).map(f => f.split("/").pop()).join(", ") + "\n" : "") +
-    "\n<auszug>\n" + it.excerpt + "\n</auszug>\n\n" +
+type BriefText = { project: string; title: string; status: string; excerpt: string; commits: string[]; files: string[] };
+export const briefPrompt = (it: BriefText): string => briefMarked(it).text;
+export function briefMarked(it: BriefText): Marked {
+  return mark("Hier ist ein Auszug aus der Arbeit eines KI-Coding-Agents im Projekt \"", v("projekt", it.project), "\" (Thema: ", v("titel", it.title || "unbekannt"), ", Status jetzt: ", v("status", it.status), ").\n",
+    ...(it.commits.length ? ["Commits: ", v("commits", it.commits.slice(0, 8).join("; ")), "\n"] : []),
+    ...(it.files.length ? ["Geänderte Dateien: ", v("dateien", it.files.slice(0, 12).map(f => f.split("/").pop()).join(", ")), "\n"] : []),
+    "\n<auszug>\n", v("auszug", it.excerpt), "\n</auszug>\n\n" +
     "Fasse " + langWordDat() + " in höchstens zwei kurzen Sätzen zusammen, was erledigt wurde und ob etwas offen ist oder auf eine Antwort wartet. " +
-    "Nur die Zusammenfassung, ohne Einleitung, ohne Aufzählung, ohne Markdown und ohne Gedankenstriche.";
+    "Nur die Zusammenfassung, ohne Einleitung, ohne Aufzählung, ohne Markdown und ohne Gedankenstriche.");
 }
 
 // Je Sitzung und letztem Stand zwischengespeichert: dieselbe Arbeit wird nicht zweimal zusammengefasst
@@ -77,21 +81,25 @@ const cache = new Map<string, string>();
 export const summaryKey = (sessionId: string, since: number, lastAt: number) => sessionId + ":" + since + ":" + lastAt;
 export const cachedSummary = (k: string) => cache.get(k) ?? null;
 
-export async function summarize(exec: Exec, it: BriefItem, since: number, ask?: (a: { system: string; user: string; claudeModel?: string; timeoutMs?: number }) => Promise<string>): Promise<string> {
+export async function summarize(exec: Exec, it: BriefItem, since: number, ask?: (a: { system: string; user: string; claudeModel?: string; timeoutMs?: number; vars?: { user?: Span[] }; log?: PromptMeta }) => Promise<string>): Promise<string> {
   const k = summaryKey(it.sessionId, since, it.lastAt);
   const c = cache.get(k);
   if (c) return c;
+  const p = briefMarked(it), log: PromptMeta = { src: "brief", project: it.project, title: it.title, pane: it.pane || "", session: it.sessionId };
   if (ask) {
-    const s = (await ask({ system: "Du fasst Arbeitsstände knapp " + langWordDat() + " zusammen.", user: briefPrompt(it), claudeModel: "haiku", timeoutMs: 90_000 })).trim().replace(/\s*[\u2013\u2014]\s*/g, ", ");
+    const s = (await ask({ system: "Du fasst Arbeitsstände knapp " + langWordDat() + " zusammen.", user: p.text, vars: { user: p.vars }, log, claudeModel: "haiku", timeoutMs: 90_000 })).trim().replace(/\s*[\u2013\u2014]\s*/g, ", ");
     if (!s) throw new Error("Zusammenfassung ging nicht");
     lruSet(cache, k, s, 200);
     return s;
   }
   // "--": der Text ist immer Prompt, nie eine Option, auch wenn er mit einem Strich beginnt
-  const r = await exec(["claude", "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--", briefPrompt(it)],
-    { cwd: "/tmp", timeoutMs: 60_000 });
-  const s = r.out.trim().replace(/\s*[\u2013\u2014]\s*/g, ", ");
-  if (r.code !== 0 || !s) throw new Error((r.err || r.out).trim().slice(0, 200) || "Zusammenfassung ging nicht");
+  const s = await recorded({ ...log, kind: "claude", model: "haiku", parts: [{ k: "user", text: p.text, vars: p.vars }] }, async () => {
+    const r = await exec(["claude", "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--", p.text],
+      { cwd: "/tmp", timeoutMs: 60_000 });
+    const s = r.out.trim().replace(/\s*[\u2013\u2014]\s*/g, ", ");
+    if (r.code !== 0 || !s) throw new Error((r.err || r.out).trim().slice(0, 200) || "Zusammenfassung ging nicht");
+    return s;
+  });
   lruSet(cache, k, s, 200);
   return s;
 }

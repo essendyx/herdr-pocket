@@ -263,7 +263,7 @@ test("Bild per Strg+V ins Eingabefeld: wird hochgeladen und als Pfad eingefügt"
   calls.length = 0;
   (d.querySelector("[data-send]") as any).click();
   await new Promise(r => setTimeout(r, 50));
-  expect(calls.find(c => c.p === "/api/agents/w1:p2/prompt")!.body).toEqual({ text: "Schau mal /home/alex/Bilder/herdr-app-x.png /home/alex/Bilder/herdr-app-x.png ist das ok?" });
+  expect(calls.find(c => c.p === "/api/agents/w1:p2/prompt")!.body).toEqual({ text: "Schau mal /home/alex/Bilder/herdr-app-x.png /home/alex/Bilder/herdr-app-x.png ist das ok?", vars: [{ n: "bild 1", a: 10, b: 43 }, { n: "bild 2", a: 44, b: 77 }] });
   await w.happyDOM.abort(); w.close();
 });
 
@@ -1124,7 +1124,7 @@ test("Antwortknöpfe bleiben an ihrer Antwort, zeigen die Wahl und senden späte
     calls.length = 0;
     (q[0].querySelectorAll("button")[1] as any).click();
     await new Promise(r => setTimeout(r, 50));
-    expect(calls.find(c => c.p.endsWith("/prompt"))!.body).toEqual({ text: "> Soll ich A machen?\n\nNein, lass A." });
+    expect(calls.find(c => c.p.endsWith("/prompt"))!.body).toEqual({ text: "> Soll ich A machen?\n\nNein, lass A.", vars: [{ n: "zitat", a: 2, b: 20 }] });
     await w.happyDOM.abort(); w.close();
     // Die nachträgliche Antwort steht mit Verweis im Chat und markiert den Knopf an der alten Antwort
     w = await open([t1, { t: "user", v: "Ja, mach A." }, t2, { t: "user", v: "> Soll ich A machen?\n\nNein, lass A." }]);

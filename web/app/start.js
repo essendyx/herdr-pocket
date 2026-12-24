@@ -52,6 +52,7 @@
   function onMessage(m) {
     if (m.type === "state") { onState(m.data); if (window.HerdrTalk) window.HerdrTalk.onState(m.data); }
     else if (m.type === "update") setUpd(m.data);
+    else if (m.type === "prompts") H.promptsChanged();
     else if (m.type === "jobs") { if (window.HerdrJobs) window.HerdrJobs.load(); }
     else if (m.type === "backlog") { if (window.HerdrBacklog) window.HerdrBacklog.load(); }
     else if (m.type === "feed") { if (m.pane === state.agent) { loadFeed(m.pane); if (state.view === "changes") loadChanges(m.pane); if (state.view === "files" && window.HerdrFiles) { HerdrFiles.onFeed(m.pane); loadGit(m.pane); } } else delete feeds[m.pane]; }
@@ -72,7 +73,7 @@
     if (!online) return;
     loadUpd();
     API.post("/api/update/probe").catch(() => {});   // App geöffnet: gleich nach einem neuen Release sehen
-    if (wsSeen) { if (state.agent) loadFeed(state.agent); loadActivity(); if (window.HerdrBacklog) window.HerdrBacklog.load(); }
+    if (wsSeen) { if (state.agent) loadFeed(state.agent); loadActivity(); H.promptsChanged(); if (window.HerdrBacklog) window.HerdrBacklog.load(); }
     wsSeen = true;
   });
   API.get("/api/settings").then(s => { H.settings = s; showName(s.name); syncAppIcon(); const g = $("#trustGroup"); if (g) g.innerHTML = trustSetHTML();

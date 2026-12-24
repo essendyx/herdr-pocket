@@ -7,9 +7,11 @@ import { CLAUDE_MODELS, CLAUDE_EFFORTS } from "./models.ts";
 import { JOB_ENGINES } from "./ai.ts";
 import { existsSync, mkdirSync, readFileSync, statSync } from "fs";
 import { writeAtomic } from "./atomic.ts";
-import { join } from "path";
+import { basename, join } from "path";
 import { feedDigest, fenceData } from "./talk.ts";
-import { DEFAULT_OPT_PROMPTS, OPT_FRAME, fillOptVars, hasOptVar, usesOptVars } from "./optprompts.ts";
+import { DEFAULT_OPT_PROMPTS, OPT_FRAME, fillOpt, fillOptVars, hasOptVar, usesOptVars } from "./optprompts.ts";
+import { mark, tpl, v, Marked, type Span } from "./spans.ts";
+import { askParts, recorded, recordPrompt, type PromptMeta } from "./promptlog.ts";
 import type { FeedItem } from "./transcript.ts";
 
 export class JobError extends Error { constructor(public status: number, msg: string) { super(msg); } }
@@ -142,21 +144,24 @@ export function validateJob(b: any, prev?: Job, check: JobCheck = claudeOnly, de
 // Was der Auftrag zusätzlich zur Aufgabe gesagt bekommt
 // lastOk: Beginn des letzten erfolgreichen Laufs, damit Aufgaben wie "seit dem letzten Lauf" einen festen Zeitpunkt haben
 // appMail: die App verschickt die Mail selbst (SMTP); sonst muss der Agent sie mit seinem eigenen Mail-Werkzeug schicken
-export function jobPrompt(j: Job, now = new Date(), lastOk: number | null = null, appMail = false): string {
-  let p = j.prompt + "\n\n---\nDu läufst als geplanter Auftrag „" + j.name + "“ ohne Rückfragen (" + now.toLocaleString("de-DE") + "). Niemand kann dir antworten: entscheide selbst und arbeite die Aufgabe vollständig ab.";
-  p += lastOk
-    ? " Der letzte erfolgreiche Lauf dieses Auftrags begann am " + new Date(lastOk).toLocaleString("de-DE") + " (" + new Date(lastOk).toISOString() + ", Unix " + Math.floor(lastOk / 1000) + ")."
-    : " Dieser Auftrag ist bisher noch nie erfolgreich gelaufen.";
-  if (j.email && !appMail) p += " Schicke zum Schluss das Ergebnis als E-Mail an " + j.email + (j.email.includes(",") ? " (eine Mail mit allen als Empfänger, " : " (") + "mit deinem E-Mail-Werkzeug, z. B. Gmail send_gmail_message), Betreff mit dem Namen des Auftrags.";
+export const jobPrompt = (j: Job, now = new Date(), lastOk: number | null = null, appMail = false): string => jobPromptMarked(j, now, lastOk, appMail).text;
+export function jobPromptMarked(j: Job, now = new Date(), lastOk: number | null = null, appMail = false): Marked {
+  const head = mark(v("aufgabe", j.prompt), "\n\n---\nDu läufst als geplanter Auftrag „", v("name", j.name), "“ ohne Rückfragen (", v("zeitpunkt", now.toLocaleString("de-DE")), "). Niemand kann dir antworten: entscheide selbst und arbeite die Aufgabe vollständig ab.",
+    ...(lastOk
+      ? [" Der letzte erfolgreiche Lauf dieses Auftrags begann am ", v("letzter lauf", new Date(lastOk).toLocaleString("de-DE") + " (" + new Date(lastOk).toISOString() + ", Unix " + Math.floor(lastOk / 1000) + ")"), "."]
+      : [" Dieser Auftrag ist bisher noch nie erfolgreich gelaufen."]),
+    ...(j.email && !appMail ? [" Schicke zum Schluss das Ergebnis als E-Mail an ", v("e-mail", j.email)] : []));
+  let p = "";
+  if (j.email && !appMail) p += (j.email.includes(",") ? " (eine Mail mit allen als Empfänger, " : " (") + "mit deinem E-Mail-Werkzeug, z. B. Gmail send_gmail_message), Betreff mit dem Namen des Auftrags.";
   p += " Deine letzte Antwort ist die Zusammenfassung für den Nutzer: kurz, " + langWordDat() + ", das Wichtigste zuerst.";
   p += " Gibt es nichts zu melden und verlangt die Aufgabe für diesen Fall keine Nachricht, beginne deine Antwort mit " + SILENT + " und schreib dahinter in einem Satz, was du geprüft hast (z. B. „" + SILENT + ": 14 Mails seit 07:00 geprüft, keine braucht eine Antwort“). Dann wird nichts zugestellt." +
     " " + SILENT + " nur, wenn du die Aufgabe wirklich vollständig ausführen konntest. Ging ein Werkzeug, ein Zugang (z. B. Gmail, Browser, MCP) oder ein Befehl nicht, oder bist du unsicher, ob du alles gesehen hast, melde das knapp als Problem, niemals als " + SILENT + ".";
   if (j.telegram) p += " Sie wird als Telegram-Nachricht am Handy gelesen: keine Tabellen, sondern kurze Listenpunkte (ein Punkt pro Fund, z. B. „- [Titel](URL) · Ort · Hinweis“), Links immer als [Titel](URL) statt nackter Adressen, Überschriften knapp.";
-  return p;
+  return mark(head, p);
 }
 
-export function claudeArgs(j: Job, lastOk: number | null = null, appMail = false): string[] {
-  return ["claude", "-p", "--model", j.model, "--effort", j.effort, "--permission-mode", "bypassPermissions", "--output-format", "json", "--", jobPrompt(j, new Date(), lastOk, appMail)];
+export function claudeArgs(j: Job, lastOk: number | null = null, appMail = false, prompt = jobPrompt(j, new Date(), lastOk, appMail)): string[] {
+  return ["claude", "-p", "--model", j.model, "--effort", j.effort, "--permission-mode", "bypassPermissions", "--output-format", "json", "--", prompt];
 }
 
 // Ausgabe von "claude -p --output-format json"
@@ -184,14 +189,16 @@ export function optimizeContext(feed: FeedItem[], budget: number): string {
 // ask: anderer Anbieter (Codex, eigene API) statt claude -p; bekommt System- und Nutzertext
 // model: aus dem Katalog der Hintergrund-KI (main.ts prüft es vorher)
 // system: eigener Prompt aus den Einstellungen (optprompts.ts), sonst der Standard
-export type AskFn = (a: { system: string; user: string; model?: string; claudeModel?: string; cwd?: string; timeoutMs?: number }) => Promise<string>;
-export async function optimizePrompt(spawn: Spawn, j: { name?: string; prompt?: string; cwd?: string; email?: string; telegram?: boolean; feed?: FeedItem[] }, model = "opus", kind: "job" | "agent" = "job", ask?: AskFn, system?: string): Promise<string> {
+export type AskFn = (a: { system: string; user: string; model?: string; claudeModel?: string; cwd?: string; timeoutMs?: number; vars?: { system?: Span[]; user?: Span[] }; log?: PromptMeta }) => Promise<string>;
+// log: Eintrag im Prompt-Verlauf (promptlog.ts), ask darin ist der Text, den der Nutzer überarbeiten lässt
+export async function optimizePrompt(spawn: Spawn, j: { name?: string; prompt?: string; cwd?: string; email?: string; telegram?: boolean; feed?: FeedItem[] }, model = "opus", kind: "job" | "agent" = "job", ask?: AskFn, system?: string, meta: Partial<PromptMeta> = {}): Promise<string> {
   if (!ask && !JOB_MODELS.includes(model)) throw new JobError(400, "Unbekanntes Modell");
   const prompt = String(j.prompt || "").trim();
   if (!prompt) throw new JobError(400, "Aufgabe fehlt");
   if (prompt.length > 20000) throw new JobError(400, "Aufgabe ist zu lang");
   const to = [j.telegram ? "Telegram" : "", j.email ? "E-Mail an " + j.email : ""].filter(Boolean).join(" und ") || "nur Push-Nachricht in der App";
   const sys = system?.trim() || DEFAULT_OPT_PROMPTS[kind];
+  const log: PromptMeta = { src: "optimize", project: j.cwd ? basename(j.cwd) : "", ask: prompt, ...meta };
   // Prompt mit Variablen ({{nachricht}}, {{verlauf}} …, optprompts.ts): Werte einsetzen, das Ganze geht als Nachricht.
   // Fehlt die Variable für den Text selbst, kommt er hinten dran, sonst gäbe es nichts zu überarbeiten.
   if (usesOptVars(kind, sys)) {
@@ -204,7 +211,7 @@ export async function optimizePrompt(spawn: Spawn, j: { name?: string; prompt?: 
       const ctx = hasOptVar(tpl, "verlauf") && j.feed?.length ? optimizeContext(j.feed, OPT_USER_BYTES - bytes(fillOptVars(tpl, vals)) - 200) : "";
       vals.verlauf = ctx || "(kein Verlauf)";
     }
-    return askText(spawn, OPT_FRAME, fillOptVars(tpl, vals), model, j.cwd, ask);
+    return askText(spawn, OPT_FRAME, fillOpt(tpl, vals), model, j.cwd, ask, log);
   }
   // Eigener Prompt ohne Variablen (von früher): Systemprompt, Ordner, Verlauf und Text kommen wie bisher als Nachricht
   const msg = "Nachricht, die du überarbeiten sollst:\n<<<\n" + prompt + "\n>>>";
@@ -212,26 +219,33 @@ export async function optimizePrompt(spawn: Spawn, j: { name?: string; prompt?: 
   // Ein längerer eigener Prompt geht vom Platz für den Verlauf ab (bei Codex und Co. stehen beide in einem Argument)
   const extra = Math.max(0, bytes(sys) - bytes(DEFAULT_OPT_PROMPTS[kind]));
   const ctx = kind === "agent" && j.feed?.length ? optimizeContext(j.feed, OPT_USER_BYTES - bytes(head + msg) - 200 - extra) : "";
-  const user = kind === "agent" ? head + (ctx ? "Bisheriger Chatverlauf mit dem Agenten:\n" + ctx + "\n\n" : "") + msg : "Name des Auftrags: " + (j.name || "(ohne Namen)") + "\nOrdner: " + (j.cwd || "(unbekannt)") + "\nErgebnis geht automatisch per: " + to +
-    "\n\nAufgabe, die du überarbeiten sollst:\n<<<\n" + prompt + "\n>>>";
-  return askText(spawn, sys, user, model, j.cwd, ask);
+  const dir = v("ordner", j.cwd || "(unbekannt)");
+  const user = kind === "agent"
+    ? mark("Ordner des Agenten: ", dir, "\n\n", ...(ctx ? ["Bisheriger Chatverlauf mit dem Agenten:\n", v("verlauf", ctx), "\n\n"] : []), "Nachricht, die du überarbeiten sollst:\n<<<\n", v("nachricht", prompt), "\n>>>")
+    : tpl`Name des Auftrags: ${v("name", j.name || "(ohne Namen)")}\nOrdner: ${dir}\nErgebnis geht automatisch per: ${v("zustellung", to)}\n\nAufgabe, die du überarbeiten sollst:\n<<<\n${v("aufgabe", prompt)}\n>>>`;
+  return askText(spawn, sys, user, model, j.cwd, ask, log);
 }
 // Ein Text von der Hintergrund-KI ohne Werkzeuge: claude -p oder ask (anderer Anbieter). Auch für Fehlerberichte (chatreport.ts).
-export async function askText(spawn: Spawn, system: string, user: string, model = "opus", dir?: string, ask?: AskFn): Promise<string> {
+export async function askText(spawn: Spawn, sys: string | Marked, usr: string | Marked, model = "opus", dir?: string, ask?: AskFn, log?: PromptMeta): Promise<string> {
+  const system = String(sys), user = String(usr);
+  const vars = { system: sys instanceof Marked ? sys.vars : [], user: usr instanceof Marked ? usr.vars : [] };
   if (!ask && !JOB_MODELS.includes(model)) throw new JobError(400, "Unbekanntes Modell");
   let cwd = "/tmp"; try { if (dir && statSync(dir).isDirectory()) cwd = dir; } catch {}
   if (ask) {
-    const t = (await ask({ system, user, model: model || undefined, cwd, timeoutMs: 180_000 }).catch(e => { throw new JobError(502, String(e?.message || e)); }))
+    const t = (await ask({ system, user, model: model || undefined, cwd, timeoutMs: 180_000, vars, log }).catch(e => { throw new JobError(502, String(e?.message || e)); }))
       .trim().replace(/^```\w*\n([\s\S]*?)\n```$/, "$1").trim();
     if (!t) throw new JobError(502, "Optimieren ging nicht");
     return t;
   }
-  const r = await spawn(["claude", "-p", "--model", model, "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config",
-    "--system-prompt", system, "--output-format", "json", "--", user], cwd, 180_000);
-  const res = parseResult(r.out);
-  const text = res.text.trim().replace(/^```\w*\n([\s\S]*?)\n```$/, "$1").trim();
-  if (r.code !== 0 || !res.ok || !text) throw new JobError(502, (r.err || res.text || "").trim().slice(0, 300) || "Optimieren ging nicht");
-  return text;
+  const run = async () => {
+    const r = await spawn(["claude", "-p", "--model", model, "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config",
+      "--system-prompt", system, "--output-format", "json", "--", user], cwd, 180_000);
+    const res = parseResult(r.out);
+    const text = res.text.trim().replace(/^```\w*\n([\s\S]*?)\n```$/, "$1").trim();
+    if (r.code !== 0 || !res.ok || !text) throw new JobError(502, (r.err || res.text || "").trim().slice(0, 300) || "Optimieren ging nicht");
+    return text;
+  };
+  return log ? recorded({ ...log, kind: "claude", model, parts: askParts("claude", system, user, vars) }, run) : run();
 }
 export type Deliver = (job: Job, run: Run) => Promise<string[]>;
 
@@ -329,18 +343,21 @@ export class JobStore {
     const at = Date.now();
     const lastOk = this.runs(id).find(x => x.ok)?.at ?? null;
     this.running.set(id, at); this.onChange();
-    let run: Run;
+    let run: Run, sent: ReturnType<typeof recordPrompt> | null = null;
     try {
       const appMail = this.appMail();
-      const alt = (j.engine || "claude") !== "claude" ? (this.runner ? await this.runner(j, jobPrompt(j, new Date(), lastOk, appMail), this.timeoutMs) : null) : null;
+      const p = jobPromptMarked(j, new Date(), lastOk, appMail), use = this.resolveModel(j);
+      sent = recordPrompt({ src: "job", auto: !manual, agent: true, kind: j.engine || "claude", model: use.model, project: basename(j.cwd), title: j.name, parts: [{ k: "user", text: p.text, vars: p.vars }] });
+      const alt = (j.engine || "claude") !== "claude" ? (this.runner ? await this.runner(j, p.text, this.timeoutMs) : null) : null;
       if ((j.engine || "claude") !== "claude" && !alt) throw new Error("Für diesen Agent ist kein Ablauf eingerichtet");
-      const r = alt ? { code: alt.code, out: "", err: alt.err } : await this.spawn(claudeArgs(this.resolveModel(j), lastOk, appMail), j.cwd, this.timeoutMs, this.envOf(j));
+      const r = alt ? { code: alt.code, out: "", err: alt.err } : await this.spawn(claudeArgs(use, lastOk, appMail, p.text), j.cwd, this.timeoutMs, this.envOf(j));
       const res = alt ? { text: alt.text, cost: alt.cost, ok: alt.ok } : parseResult(r.out);
       run = { at, ms: Date.now() - at, ok: r.code === 0 && res.ok, text: res.text || r.err.trim().slice(-2000), cost: res.cost, manual, delivered: [] };
       if (r.code !== 0 && !res.text) run.error = r.err.trim().slice(-500) || "Beendet mit Code " + r.code;
     } catch (e: any) {
       run = { at, ms: Date.now() - at, ok: false, text: "", cost: 0, manual, delivered: [], error: String(e?.message || e) };
     }
+    if (run.ok) sent?.(); else sent?.(run.error || run.text.slice(0, 300) || "Fehler");
     try {
       const note = run.ok ? silentNote(run.text) : null;
       if (note !== null) { run.silent = true; run.text = note; }

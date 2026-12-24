@@ -3,6 +3,7 @@ import { tr, type Lang } from "./i18n.ts";
 import webpush from "web-push";
 import { readJson, writeJson, STATE_DIR, type Settings } from "./store.ts";
 import type { Status } from "./model.ts";
+import { mark, v, type Marked, type Span } from "./spans.ts";
 
 // status: neuer Zustand des Agents; waiting: so viele Agents warten gerade (Zähler am App-Symbol, Service Worker)
 // hash/actions: offene Freigabe, die der Service Worker per Knopf direkt beantworten kann (action "opt:<Nummer>")
@@ -202,16 +203,17 @@ export function plainReply(md: string): string {
 
 // KI-Einzeiler für "fertig": was gemacht wurde und ob eine Frage offen ist, kurz genug für den Sperrbildschirm
 export const ONELINER_MAX = 110;
-export function oneLinerPrompt(project: string, ask: string, reply: string, lang: Lang = "de"): string {
+export const oneLinerPrompt = (project: string, ask: string, reply: string, lang: Lang = "de"): string => oneLinerMarked(project, ask, reply, lang).text;
+export function oneLinerMarked(project: string, ask: string, reply: string, lang: Lang = "de"): Marked {
   const cut = (s: string, n: number) => (s.length > n ? "…" + s.slice(-n) : s);
-  return "Ein KI-Coding-Agent im Projekt \"" + project + "\" ist gerade fertig geworden.\n" +
-    (ask ? "<auftrag>\n" + cut(plainReply(ask), 1500) + "\n</auftrag>\n" : "") +
-    "<antwort>\n" + cut(plainReply(reply), 4000) + "\n</antwort>\n\n" +
+  return mark("Ein KI-Coding-Agent im Projekt \"", v("projekt", project), "\" ist gerade fertig geworden.\n",
+    ...(ask ? ["<auftrag>\n", v("auftrag", cut(plainReply(ask), 1500)), "\n</auftrag>\n"] : []),
+    "<antwort>\n", v("antwort", cut(plainReply(reply), 4000)), "\n</antwort>\n\n" +
     "Schreibe EINE kurze Zeile (höchstens 90 Zeichen) für eine Handy-Mitteilung: was konkret gemacht wurde oder herauskam. " +
     "Sprache: die des Chats, also die, in der Auftrag und Antwort geschrieben sind (im Zweifel die der Antwort), nicht die Sprache dieser Anweisung. " +
     "Ist sie nicht erkennbar, schreibe " + (lang === "en" ? "auf Englisch" : "auf Deutsch") + ". " +
     "Stellt der Agent eine Frage oder wartet auf eine Entscheidung, beginne mit \"Frage: \" (auf Englisch \"Question: \", sonst das Wort für Frage in der Sprache des Chats) und nenne die Frage knapp. " +
-    "Nur die Zeile, ohne Einleitung, ohne Anführungszeichen, ohne Markdown, ohne Gedankenstriche.";
+    "Nur die Zeile, ohne Einleitung, ohne Anführungszeichen, ohne Markdown, ohne Gedankenstriche.");
 }
 // Antwort der KI säubern: erste Zeile, Gedankenstriche zu Komma, Anführungszeichen weg, hart gekürzt
 export function cleanOneLiner(s: string): string {
@@ -220,11 +222,12 @@ export function cleanOneLiner(s: string): string {
   return t;
 }
 // run: fragt die KI; scheitert sie oder dauert zu lange, kommt "" zurück und die Mitteilung nimmt den Antwortanfang
-export async function oneLiner(run: (prompt: string) => Promise<string>, project: string, ask: string, reply: string, lang: Lang = "de", timeoutMs = 25_000): Promise<string> {
+export async function oneLiner(run: (prompt: string, vars: Span[]) => Promise<string>, project: string, ask: string, reply: string, lang: Lang = "de", timeoutMs = 25_000): Promise<string> {
   if (!reply.trim()) return "";
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const out = await Promise.race([run(oneLinerPrompt(project, ask, reply, lang)), new Promise<string>(r => { timer = setTimeout(() => r(""), timeoutMs); })]);
+    const p = oneLinerMarked(project, ask, reply, lang);
+    const out = await Promise.race([run(p.text, p.vars), new Promise<string>(r => { timer = setTimeout(() => r(""), timeoutMs); })]);
     return cleanOneLiner(out);
   } catch { return ""; } finally { clearTimeout(timer); }
 }

@@ -65,6 +65,14 @@ function startServer() {
         if (u.pathname.endsWith("/import")) return J({ imported: body?.names || [] });
         return J({ ok: true });
       }
+      // Prompt-Verlauf: fake.PROMPTS als ganze Liste (neueste zuerst, mit parts), Seiten zu 50
+      if (u.pathname === "/api/prompts") {
+        calls[calls.length - 1].p += u.search;
+        if (fake.PROMPTS_FAIL) return Response.json({ error: fake.PROMPTS_FAIL }, { status: 503 });
+        const g = u.searchParams.get("group"), all = (fake.PROMPTS || []).filter((e: any) => g === "all" || (g === "me" ? !e.auto : g === "optimize" ? e.src === "optimize" : true)), from = Number(u.searchParams.get("before")) || 0;
+        return J({ items: all.slice(from, from + 50).map(({ parts, ...e }: any) => e), next: all.length > from + 50 ? String(from + 50) : null, since: fake.PROMPTS_SINCE || 0, importing: !!fake.PROMPTS_IMPORT });
+      }
+      if (u.pathname.startsWith("/api/prompts/")) { const e = (fake.PROMPTS || []).find((x: any) => String(x.id) === u.pathname.split("/").pop()); return e ? J(e) : Response.json({ error: "Diesen Prompt gibt es nicht" }, { status: 404 }); }
       if (u.pathname === "/api/browser/power") { const r = browserApi(req.method, body); if (r) return J(r); }
       if (u.pathname.endsWith("/prompt") && body && (body.afterReset || body.at)) { calls.push({ m: req.method, p: decodeURIComponent(u.pathname), body }); return J({ queued: true, at: body.at || Date.now() + 3600_000 }); }
       if (u.pathname.endsWith("/prompt") && body && body.runline) fake.runsentMock[body.text] = Date.now();

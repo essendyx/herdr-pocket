@@ -305,6 +305,55 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .tl-item .what b { font-weight: 600; }
 .tl-item .what div { color: var(--muted); font-size: 13px; }
 
+/* Prompt-Verlauf (app/prompts.js): Liste */
+.chips.plfilter { flex-wrap: nowrap; overflow-x: auto; padding-block: 10px 8px; scrollbar-width: none; margin-inline: -16px; padding-inline: 16px; }
+.plfilter::-webkit-scrollbar { display: none; }
+.chips.plfilter button { flex: none; max-width: none; }
+.plday { position: sticky; top: 0; z-index: 1; background: var(--bg); padding-block: 10px 6px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.plrow { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 8px; width: 100%; text-align: left; padding: 10px 0; border-top: 1px solid var(--line); content-visibility: auto; contain-intrinsic-size: auto 92px; }
+.plday + .plrow { border-top-color: transparent; }
+.plrow .when { color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; padding-top: 2px; }
+.plmain { display: grid; gap: 3px; min-width: 0; }
+.plhead { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.plhead b { font-weight: 600; font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plhead .pill { flex: none; margin-left: auto; padding: 1px 7px; }
+.plsrc { --c: var(--muted); flex: none; max-width: 65%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; line-height: 1.5; padding: 0 7px; border-radius: 6px; color: var(--c); background: color-mix(in srgb, var(--c) 13%, transparent); }
+.pls-a { --c: var(--accent); } .pls-b { --c: var(--tip); } .pls-c { --c: var(--pv3); } .pls-d { --c: var(--pv2); } .pls-e { --c: var(--pv4); } .pls-f { --c: var(--pv5); }
+.pltext { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: 14px; overflow-wrap: anywhere; }
+.plsub { color: var(--muted); font-size: 12.5px; }
+.plnote { margin-block: 14px 4px; padding: 10px 12px; border-radius: var(--r); background: var(--surface-2); color: var(--muted); font-size: 13px; }
+.plmore { padding-block: 16px 28px; text-align: center; }
+.pill.plerr, .plfail b { color: #d14343; }
+/* Prompt-Verlauf: ein Prompt. Eingesetzte Werte tragen die Farbe ihrer Variablen und deren Namen davor; der Name kommt
+   aus dem Attribut und landet darum beim Markieren und Kopieren nicht im Text */
+:root { --pv0: #0d7a70; --pv1: #7c3fc4; --pv2: #a04a06; --pv3: #1d4ed8; --pv4: #a8245f; --pv5: #456f0c; }
+:root[data-theme="dark"] { --pv0: #3cc4b4; --pv1: #bd98f5; --pv2: #f0a55c; --pv3: #82aeff; --pv4: #f48cb8; --pv5: #a5cf5c; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --pv0: #3cc4b4; --pv1: #bd98f5; --pv2: #f0a55c; --pv3: #82aeff; --pv4: #f48cb8; --pv5: #a5cf5c; } }
+.pv0 { --c: var(--pv0); } .pv1 { --c: var(--pv1); } .pv2 { --c: var(--pv2); } .pv3 { --c: var(--pv3); } .pv4 { --c: var(--pv4); } .pv5 { --c: var(--pv5); }
+.sheet.plsheet { max-width: 760px; }
+.pllegend { display: grid; gap: 6px; }
+.pltitle { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.plfacts { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px 14px; }
+.plfacts dt { font-size: 12px; color: var(--muted); }
+.plfacts dd { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.plfail { font-size: 13.5px; overflow-wrap: anywhere; }
+.plvars { display: flex; flex-wrap: wrap; gap: 6px; }
+.pvchip { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; padding: 6px 11px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--c) 40%, transparent); background: color-mix(in srgb, var(--c) 10%, transparent); font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; }
+.pvchip i { flex: none; width: 9px; height: 9px; border-radius: 3px; background: var(--c); }
+.pvchip small { color: var(--muted); font-weight: 400; }
+.plpart { display: grid; gap: 6px; }
+.pltxt { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 12px; font-size: 14px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pv { color: inherit; background: color-mix(in srgb, var(--c) 13%, transparent); border-radius: 4px; padding: 1px 4px; box-decoration-break: clone; -webkit-box-decoration-break: clone; scroll-margin-top: 16px; }
+.pv::before { content: attr(data-l); font-size: 11px; font-weight: 700; color: var(--c); margin-right: 5px; white-space: nowrap; }
+.pv.pvb { display: block; margin-block: 4px; padding: 8px 10px; border-left: 3px solid var(--c); border-radius: 0 6px 6px 0; }
+.pv.pvb::before { display: block; margin: 0 0 3px; }
+.plcut { display: block; margin-top: 8px; padding: 6px 0; font-size: 13px; font-weight: 600; color: var(--c, var(--accent)); text-align: left; }
+.plcut.plall { margin-top: 0; padding: 0; justify-self: start; }
+.pvflash { animation: pvflash 1.4s ease-out; }
+@keyframes pvflash { 0%, 40% { box-shadow: 0 0 0 2px var(--c); } 100% { box-shadow: 0 0 0 2px transparent; } }
+.plfoot { position: sticky; bottom: calc(-18px - env(safe-area-inset-bottom, 0px)); margin-inline: -16px; padding: 10px 16px calc(14px + env(safe-area-inset-bottom, 0px)); margin-bottom: calc(-18px - env(safe-area-inset-bottom, 0px)); max-width: none !important; background: var(--bg); border-top: 1px solid var(--line); }
+.plfoot .btn.primary { flex: 1; }
+
 /* Einstellungen */
 .group { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
 .row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-top: 1px solid var(--line); }

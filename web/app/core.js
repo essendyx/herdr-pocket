@@ -32,6 +32,26 @@
   // Texte der Oberfläche mit Platzhaltern (i18n.js): T("{n} Dateien", { n }), PL(n, "{n} Datei", "{n} Dateien")
   const T = (s, v) => I18N.t(s, v);
   const PL = (n, one, other, v) => I18N.pl(n, one, other, v);
+  // Nachricht mit eingesetzten Werten: beim Zusammensetzen gemerkt, wo welcher Wert steht, für den Prompt-Verlauf (wie
+  // server/spans.ts). Teile: fester Text, { n: Name, x: Wert } oder schon Zusammengesetztes. Ergebnis { text, vars } geht so an /prompt.
+  function marked(...parts) {
+    let text = ""; const vars = [];
+    for (const p of parts) {
+      if (p == null || p === false) continue;
+      if (typeof p !== "object") { text += p; continue; }
+      const a = text.length;
+      if ("n" in p) { text += p.x; if (text.length > a) vars.push({ n: p.n, a, b: text.length }); }
+      else { text += p.text; p.vars.forEach(s => vars.push({ n: s.n, a: s.a + a, b: s.b + a })); }
+    }
+    return { text, vars };
+  }
+  // So geht die Nachricht an den Server, ohne leere Angabe
+  const markedBody = m => (m.vars.length ? { text: m.text, vars: m.vars } : { text: m.text });
+  const joinMarked = (list, sep) => marked(...list.flatMap((x, i) => i ? [sep, x] : [x]));
+  // Wie T(), die Platzhalter werden zu Variablen: gleicher Name oder { n: Name, x: Wert }
+  const markT = (s, v) => marked(...T(s).split(/(\{\w+\})/).map(x => { const k = x.slice(1, -1); return /^\{\w+\}$/.test(x) && k in v ? typeof v[k] === "object" ? v[k] : { n: k, x: String(v[k]) } : x; }));
+  // Gekürzt auf n Zeichen, Stellen dahinter fallen weg
+  const clipMarked = (m, n) => ({ text: m.text.slice(0, n), vars: m.vars.filter(s => s.a < n).map(s => ({ ...s, b: Math.min(n, s.b) })) });
   // Adressen vom Server oder von Agents nur als Link, wenn sie mit http(s) beginnen (kein javascript: und Ähnliches)
   const webUrl = u => (/^https?:\/\//i.test(String(u || "")) ? String(u) : "");
   // QR-Code vom Server: nur ein reines SVG ohne Skript und ohne Ereignis-Attribute einsetzen
@@ -261,6 +281,6 @@
   // Für die anderen Teile: Konstanten
   Object.assign(H, { halte, haelt, losgelassen, $, aiProv, API, app, BACK, BROWSER_VERB, browserTool, CAPPED, CHEV, CLEARX, countText, draft, EFF,
     EFFORTS, esc, feat, feeds, GLOBE_SVG, hasAi, hasChat, hasJobs, home, IOS_APP, isClaude, isDesk, KEYMAP, KIND_LONG,
-    aliasName, CODEX_MODES, KIND_NAME, kindName, md, MODE, modelKey, modelName, MODELS, MODES, MUTE_SVG, PL, RANK, RESUMABLE, safeSvg,
+    aliasName, CODEX_MODES, KIND_NAME, kindName, clipMarked, joinMarked, marked, markedBody, markT, md, MODE, modelKey, modelName, MODELS, MODES, MUTE_SVG, PL, RANK, RESUMABLE, safeSvg,
     SEND, SHORT, ST, state, store, T, TERM_SVG, usesBrowser, webUrl });
 })();

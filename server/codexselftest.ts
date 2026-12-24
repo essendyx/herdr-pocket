@@ -6,6 +6,7 @@ import { join } from "path";
 import { parseDialog, codexWaitPanel, type Dialog } from "./prompt.ts";
 import { codexMode } from "./actions.ts";
 import { pendingQuestionFile } from "./codexask.ts";
+import type { SendOpt } from "./actions.ts";
 
 export type Step = { name: string; ok: boolean; note: string };
 export type SelftestResult = { version: string; at: string; ok: boolean; steps: Step[] };
@@ -14,7 +15,7 @@ type Call = (method: string, params: any) => Promise<any>;
 type Acts = {
   dialog(pane: string): Promise<(Dialog & { deny: number }) | null>;
   answer(pane: string, hash: string, option: number | "esc" | "submit"): Promise<unknown>;
-  sendPrompt(pane: string, text: string, force?: boolean): Promise<unknown>;
+  sendPrompt(pane: string, text: string, opt?: SendOpt): Promise<unknown>;
   lastScreen(pane: string): string;
 };
 export type SelftestDeps = { call: Call; actions: Acts; dir: string; codexHome: string; version: string; sleep?: (ms: number) => Promise<void>; now?: () => number; saveScreen?: (name: string, text: string) => void; timeoutMs?: number };
@@ -69,7 +70,7 @@ export async function runSelftest(x: SelftestDeps): Promise<SelftestResult> {
     if (!step("Start", ready, ready ? (trustSeen ? "Ordner-Vertrauen erkannt und bestätigt" : "") : "Eingabefeld von Codex nicht erkannt")) { save("start", await screen(pane)); return done(); }
 
     // 2. Freigabe: Befehl mit erhöhten Rechten, die App muss die Freigabe als Karte erkennen; dann ablehnen
-    await x.actions.sendPrompt(pane, P_EXEC);
+    await x.actions.sendPrompt(pane, P_EXEC, { src: "test" });
     const perm = await waitDialog(pane, d => d.kind === "permission", T);
     if (perm) {
       const ok = perm.options.length >= 2 && /curl/.test(perm.detail + perm.question);
@@ -92,7 +93,7 @@ export async function runSelftest(x: SelftestDeps): Promise<SelftestResult> {
     // 3. Frage (nur im Plan-Modus verfügbar): per Shift+Tab umschalten
     for (let i = 0; i < 3 && codexMode(await screen(pane)) !== "plan"; i++) { await x.call("pane.send_keys", { pane_id: pane, keys: ["shift+tab"] }); await sleep(800); }
     if (!step("Plan-Modus", codexMode(await screen(pane)) === "plan", "")) { save("plan", await screen(pane)); return done(); }
-    await x.actions.sendPrompt(pane, P_ASK);
+    await x.actions.sendPrompt(pane, P_ASK, { src: "test" });
     const q = await waitDialog(pane, d => d.kind === "question" && d.options.some(o => /^Blau$/i.test(o)), T);
     const s = await screen(pane);
     if (!q) {

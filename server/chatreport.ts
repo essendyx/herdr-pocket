@@ -10,6 +10,7 @@ import { sende, titelSauber, type InboxSchluessel } from "./inbox.ts";
 export { titelSauber };
 import type { FeedItem } from "./transcript.ts";
 import { redactSecrets } from "./bugreport.ts";
+import { mark, v, type Marked } from "./spans.ts";
 
 export class ChatReportError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 
@@ -361,10 +362,11 @@ export const OPTIMIZE_REPORT_SYSTEM = "Du formulierst einen Fehlerbericht für E
   "Konkrete Angaben (Fehlermeldungen, Dateien, Befehle, Nummern von Einträgen wie #12) übernimmst du wörtlich. " +
   "Keine Gedankenstriche, stattdessen Komma, Punkt oder Doppelpunkt. Gib nur Titelzeile und Bericht zurück, ohne Einleitung und ohne Codeblock drumherum.";
 
-export function optimizeInput(title: string, text: string, a: AgentMeta, feed: FeedItem[]): string {
+export const optimizeInput = (title: string, text: string, a: AgentMeta, feed: FeedItem[]): string => optimizeInputMarked(title, text, a, feed).text;
+export function optimizeInputMarked(title: string, text: string, a: AgentMeta, feed: FeedItem[]): Marked {
   const ctx = chatTail(redactSecrets(stripCtl(feedMarkdown(feed, kindName(a.kind)))), 12_000);
-  return "Agent: " + kindName(a.kind) + (a.model ? " (" + a.model + ")" : "") + ", Status " + a.status + ", Projekt " + a.project + "\n\n" +
-    "Ende des Chatverlaufs:\n<<<\n" + ctx + "\n>>>\n\nTitel des Nutzers: " + (title.trim() || "(keiner)") + "\n\nBeschreibung des Nutzers:\n<<<\n" + text.trim() + "\n>>>";
+  return mark("Agent: ", v("agent", kindName(a.kind)), ...(a.model ? [" (", v("modell", a.model), ")"] : []), ", Status ", v("status", a.status), ", Projekt ", v("projekt", a.project), "\n\n",
+    "Ende des Chatverlaufs:\n<<<\n", v("verlauf", ctx), "\n>>>\n\nTitel des Nutzers: ", v("titel", title.trim() || "(keiner)"), "\n\nBeschreibung des Nutzers:\n<<<\n", v("beschreibung", text.trim()), "\n>>>");
 }
 export function parseOptimized(out: string, fallbackTitle: string): { title: string; text: string } {
   const s = out.trim().replace(/^```\w*\n([\s\S]*?)\n```$/, "$1").trim();

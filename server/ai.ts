@@ -6,8 +6,10 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync, chmodSync, renameSync, unlinkSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import type { Proc, StartProc } from "./talk.ts";
+import type { Proc, StartProc, TalkNote } from "./talk.ts";
 import { engineArgs } from "./models.ts";
+import { mark, Marked, type Span } from "./spans.ts";
+import { askParts, recordPrompt, recorded, type PromptMeta, type PromptPart } from "./promptlog.ts";
 
 export type Provider = "claude" | "codex" | "agy" | "opencode" | "openai";
 // Ein gespeicherter Anbieter, den es nicht mehr gibt (z. B. "gemini", die entfernte Gemini CLI), gilt als "auto"
@@ -66,7 +68,9 @@ export const canRunJobs = (kinds: string[]) => kinds.some(k => JOB_ENGINES.inclu
 
 // ---------- Einmalige Antwort ----------
 // model: Modell aus dem Katalog des Anbieters (claudeModel: ältere Schreibweise, nur für Claude)
-export type Ask = { system: string; user: string; model?: string; effort?: string; claudeModel?: string; cwd?: string; timeoutMs?: number };
+export type Ask = { system: string; user: string; model?: string; effort?: string; claudeModel?: string; cwd?: string; timeoutMs?: number;
+  // Für den Prompt-Verlauf (promptlog.ts): wofür der Aufruf ist und wo eingesetzte Werte stehen
+  log?: PromptMeta; vars?: { system?: Span[]; user?: Span[] } };
 export type Ctx = { provider: Provider; settings: AiSettings; key: string; spawn: Spawn; fetch?: typeof fetch };
 
 // Ausgabe von "claude -p --output-format json"
@@ -137,6 +141,11 @@ function apiHeaders(key: string): Record<string, string> {
 }
 
 export async function complete(c: Ctx, a: Ask): Promise<string> {
+  if (!a.log) return completeNow(c, a);
+  const model = c.provider === "openai" ? c.settings.model : a.model || (c.provider === "claude" ? a.claudeModel || "sonnet" : "");
+  return recorded({ ...a.log, kind: c.provider, model, parts: askParts(c.provider, a.system, a.user, a.vars) }, () => completeNow(c, a));
+}
+async function completeNow(c: Ctx, a: Ask): Promise<string> {
   const timeoutMs = a.timeoutMs ?? 180_000;
   if (c.provider === "claude") {
     const r = await c.spawn(["claude", "-p", "--model", a.model || a.claudeModel || "sonnet", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config",
@@ -174,9 +183,9 @@ export async function complete(c: Ctx, a: Ask): Promise<string> {
 // ---------- Live-Gespräch ----------
 // Für codex und openai wird ein Prozess nachgebildet, der dieselben Zeilen liefert wie "claude -p --output-format stream-json":
 // stream_event mit text_delta, zum Schluss result. So bleibt talk.ts unverändert.
-type Msg = { role: "system" | "user" | "assistant"; content: string };
-function fakeProc(turn: (history: Msg[], emit: (delta: string) => void) => Promise<string>, system: string): Proc {
-  const history: Msg[] = [{ role: "system", content: system }];
+type Msg = { role: "system" | "user" | "assistant"; content: string; vars?: Span[] };
+function fakeProc(turn: (history: Msg[], emit: (delta: string) => void, note?: TalkNote) => Promise<string>, system: string, sysVars?: Span[]): Proc {
+  const history: Msg[] = [{ role: "system", content: system, vars: sysVars }];
   const queue: string[] = [];
   let wake: (() => void) | null = null, closed = false, chain = Promise.resolve();
   const push = (o: any) => { queue.push(JSON.stringify(o)); wake?.(); };
@@ -189,12 +198,12 @@ function fakeProc(turn: (history: Msg[], emit: (delta: string) => void) => Promi
     }
   }
   return {
-    write(line: string) {
+    write(line: string, note?: TalkNote) {
       let text = ""; try { text = String(JSON.parse(line)?.message?.content ?? ""); } catch { return; }
-      history.push({ role: "user", content: text });
+      history.push({ role: "user", content: text, vars: note?.vars });
       chain = chain.then(async () => {
         try {
-          const full = await turn(history, d => push({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: d } } }));
+          const full = await turn(history, d => push({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: d } } }), note);
           history.push({ role: "assistant", content: full });
           push({ type: "result", result: full });
         } catch (e: any) {
@@ -210,8 +219,8 @@ function fakeProc(turn: (history: Msg[], emit: (delta: string) => void) => Promi
 }
 
 // OpenAI-kompatibel mit Streaming (Server-Sent Events); ohne Streaming-Unterstützung kommt die Antwort am Stück
-async function apiTurn(c: Ctx, history: Msg[], emit: (d: string) => void): Promise<string> {
-  const f = c.fetch || fetch;
+async function apiTurn(c: Ctx, all: Msg[], emit: (d: string) => void): Promise<string> {
+  const f = c.fetch || fetch, history = all.map(({ role, content }) => ({ role, content }));
   const res = await f(c.settings.baseUrl + "/chat/completions", {
     method: "POST", headers: apiHeaders(c.key), signal: AbortSignal.timeout(120_000),
     body: JSON.stringify({ model: c.settings.model, messages: history, stream: true }),
@@ -243,8 +252,8 @@ async function apiTurn(c: Ctx, history: Msg[], emit: (d: string) => void): Promi
 }
 
 // Codex, Antigravity und opencode im Gespräch: ganzer Verlauf als ein Aufruf, Antwort am Stück
-async function cliTurn(c: Ctx, model: string | undefined, history: Msg[], emit: (d: string) => void): Promise<string> {
-  const prompt = history.map(m => (m.role === "system" ? m.content : (m.role === "user" ? "NUTZER: " : "DU: ") + m.content)).join("\n\n") + "\n\nDU:";
+const cliPrompt = (history: Msg[]): Marked => mark(...history.flatMap(m => [m.role === "system" ? "" : m.role === "user" ? "NUTZER: " : "DU: ", new Marked(m.content, m.vars), "\n\n"]), "DU:");
+async function cliTurn(c: Ctx, model: string | undefined, prompt: string, emit: (d: string) => void): Promise<string> {
   const r = c.provider === "opencode" ? await viaOpencode(c.spawn, prompt, "/tmp", 120_000, model)
     : c.provider === "agy" ? await viaAgy(c.spawn, prompt, "/tmp", 120_000, { model })
       : await viaCodex(c.spawn, prompt, "/tmp", 120_000, false, { model });
@@ -254,9 +263,30 @@ async function cliTurn(c: Ctx, model: string | undefined, history: Msg[], emit: 
 }
 
 // model: Modell fürs Gespräch aus dem Katalog des Anbieters (bei der eigenen API das eingestellte)
-export function talkStarter(c: Ctx, claudeStart: StartProc): StartProc {
-  if (c.provider === "claude") return claudeStart;
-  return (model, system) => fakeProc((h, emit) => (c.provider === "openai" ? apiTurn(c, h, emit) : cliTurn(c, model || undefined, h, emit)), system);
+// log: Eintrag je Runde im Prompt-Verlauf, mit allem, was in dieser Runde rausgeht. Claude behält das Gespräch selbst
+// und bekommt nur die neue Nachricht (beim ersten Mal mit Systemprompt), die übrigen jedes Mal alles bisher Gesagte.
+export function talkStarter(c: Ctx, claudeStart: StartProc, log?: PromptMeta): StartProc {
+  const entry = (model: string, note: TalkNote | undefined, parts: PromptPart[]) => log
+    ? { ...log, kind: c.provider, model: c.provider === "openai" ? c.settings.model : model, auto: note?.auto, ask: note?.ask, parts } : null;
+  if (c.provider === "claude") {
+    if (!log) return claudeStart;
+    return (model, system, sysVars) => {
+      const p = claudeStart(model, system, sysVars); let first = true;
+      return { ...p, write(line, note) {
+        const e = entry(model, note, [...(first ? [{ k: "system" as const, text: system, vars: sysVars }] : []), { k: "user", text: String(JSON.parse(line)?.message?.content ?? ""), vars: note?.vars }]);
+        first = false;
+        const done = e && recordPrompt(e);
+        p.write(line, note);
+        done?.(p.error);
+      } };
+    };
+  }
+  return (model, system, sysVars) => fakeProc(async (h, emit, note) => {
+    const api = c.provider === "openai", whole = api ? null : cliPrompt(h);
+    const e = entry(model, note, whole ? [{ k: "user", text: whole.text, vars: whole.vars }] : h.map(m => ({ k: m.role, text: m.content, vars: m.vars })));
+    const run = () => whole ? cliTurn(c, model || undefined, whole.text, emit) : apiTurn(c, h, emit);
+    return e ? recorded(e, run) : run();
+  }, system, sysVars);
 }
 
 // ---------- Aufträge ----------

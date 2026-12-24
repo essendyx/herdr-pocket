@@ -64,8 +64,14 @@
   // Angehängte Bilder und Dateien im Eingabefeld: Platzhalter [Bild N] bzw. [Datei N] (eine Zählung), beim Senden durch den Pfad ersetzt
   const imgs = store.get("imgs", {});
   const uploading = {};   // Agent -> laufende Uploads
-  const withPaths = (key, v) => v.replace(/\[(?:Bild|Datei) (\d+)\](?=(\S?))/g, (m, n, next) => { const p = imgs[key] && imgs[key][n]; return p ? p + (next ? " " : "") : m; });
-
+  function pathsMarked(key, v) {
+    const out = []; let pos = 0;
+    v.replace(/\[(Bild|Datei) (\d+)\](?=(\S?))/g, (m, art, n, next, at) => {
+      const p = imgs[key] && imgs[key][n]; if (!p) return m;
+      out.push(v.slice(pos, at), { n: art.toLowerCase() + " " + n, x: p }, next ? " " : ""); pos = at + m.length; return m;
+    });
+    return H.marked(...out, v.slice(pos));
+  }
   // Feed
   // Zeit einer Nachricht: von heute nur die Uhrzeit, sonst mit Datum; ohne Zeit (ältere Verläufe) nichts
   function whenText(at) {
@@ -344,7 +350,8 @@
     if (s.length > 120) { const c = s.slice(0, 110), sp = c.search(/\s\S*$/); s = (sp > 60 ? c.slice(0, sp) : c) + " …"; }
     return s;
   }
-  const withRef = (ref, text) => "> " + ref + "\n\n" + text;
+  const refMarked = (ref, text) => H.marked("> ", { n: "zitat", x: ref }, "\n\n" + text);
+  const withRef = (ref, text) => refMarked(ref, text).text;
   function splitRef(v) { const m = /^> ([^\n]+)\n\n([\s\S]+)$/.exec(String(v || "").trim()); return m ? { ref: m[1].trim(), text: m[2].trim() } : null; }
   // Knöpfe einer Antwort mit Markierung: gedrückt ist, was die nächste eigene Nachricht genau sagt oder eine spätere
   // mit Verweis auf genau diese Antwort
@@ -431,5 +438,5 @@
       d.map(x => diffHTML(x, true, relPath(a, x.f))).join("") + '</div>';
   }
   // Für die anderen Teile: Konstanten
-  Object.assign(H, { diffMode, imgs, mmss, qrefKeys: {}, tipOpen, uploading, withPaths, withRef });
+  Object.assign(H, { diffMode, imgs, mmss, qrefKeys: {}, pathsMarked, refMarked, tipOpen, uploading, withRef });
 })();

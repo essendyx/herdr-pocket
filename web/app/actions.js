@@ -5,7 +5,7 @@
   const { $, act, API, autoGrow, byId, closeSheet, confirmSheet, draft, EFF, engModelName, esc, feat, feeds, goBack,
     aliasName, imgs, isClaude, KEYMAP, KIND_CHIP, KIND_NAME, loadFeed, loadModels, MODE, MODELS, normPick, openAgent, openShell,
     optPick, pickOf, PL, projName, renderList, renderMain, setProjects, shellById, showUndo, state, store, syncClear, T,
-    toast, uploading, withPaths } = H;
+    toast, uploading } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const closeSlash = (...a) => H.closeSlash(...a);
   const onState = (...a) => H.onState(...a);
@@ -113,7 +113,7 @@
       if (job) { toast("Sprachnachricht wird umgewandelt …"); if (!(await job)) return; }
       if (uploading[key] && uploading[key].length) { toast("Anhang lädt noch …"); await Promise.all(uploading[key]); }
       const text = readDraft(key);
-      const v = withPaths(key, text.trim());
+      const full = H.pathsMarked(key, text.trim()), v = full.text;
       if (!v) { const ta = $("#msg"); if (ta && keyNow() === key) ta.focus(); return; }
       const a = agent && byId(agent);
       if (a && a.status === "blocked" && (a.dialog || {}).freeText) {
@@ -129,10 +129,10 @@
         toast("Adresse an die Anmeldung geschickt"); setTimeout(() => loadFeed(agent), 1500);
       }
       else if (a && a.status === "blocked" && (a.dialog || {}).freeText) {
-        await API.post("/api/agents/" + enc(agent) + "/answer", { hash: a.dialog.hash, text: v });
+        await API.post("/api/agents/" + enc(agent) + "/answer", { hash: a.dialog.hash, ...H.markedBody(full) });
         toast("Antwort gesendet"); setTimeout(refreshState, 600);
       } else {
-        const r = await API.post("/api/agents/" + enc(agent) + "/prompt", Object.assign({ text: v }, later || {}));
+        const r = await API.post("/api/agents/" + enc(agent) + "/prompt", Object.assign(H.markedBody(full), later || {}));
         toast(r.queued && r.at ? T("Wird um {zeit} gesendet", { zeit: whenShort(r.at) }) : r.queued ? "In der Warteschlange" : "Gesendet");
         if (later) setTimeout(refreshState, 400);
         // Slash-Befehle öffnen oft ein Menü im Terminal: gleich nachsehen

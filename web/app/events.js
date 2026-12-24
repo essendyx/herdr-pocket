@@ -139,7 +139,7 @@
     if (t.dataset.tsOpen) { openHit(t.dataset.tsOpen); return; }
     if (t.dataset.sideview) { state.sideView = t.dataset.sideview; renderSide(); if (state.sideView === "costs") loadCosts(); return; }
     if (t.hasAttribute("data-open-costs")) { closeSheet(); openCosts(); return; }
-    if (t.dataset.actview) { state.actView = t.dataset.actview; renderMain(); if (state.actView === "costs") loadCosts(); if (state.actView === "projects") H.loadOverview(); return; }
+    if (t.dataset.actview) { state.actView = t.dataset.actview; renderMain(); if (state.actView === "costs") loadCosts(); if (state.actView === "projects") H.loadOverview(); if (state.actView === "prompts") H.loadPrompts(); return; }
     if (t.dataset.cdays) { H.costDays = Number(t.dataset.cdays); H.costSel = null; store.set("costDays", H.costDays); renderMain(); loadCosts(); return; }
     if (t.dataset.cday) {
       H.costSel = t.dataset.cday;
@@ -380,10 +380,10 @@
     if (t.dataset.quick) {
       // Knopf an einer älteren Antwort: mit Verweis auf sie senden, damit der Agent weiß, worauf er sich bezieht
       const id = state.agent, box = t.closest(".quick"), ref = box && box.dataset.qref; if (!id || t.disabled) return;
-      const v = ref ? H.withRef(ref, t.dataset.quick) : t.dataset.quick;
+      const full = ref ? H.refMarked(ref, t.dataset.quick) : H.marked(t.dataset.quick), v = full.text, msg = H.markedBody(full);
       box.querySelectorAll("button").forEach(b => { b.disabled = true; b.classList.toggle("picked", b === t); b.classList.remove("primary"); });
       t.textContent = "Sende …";
-      act(() => API.post("/api/agents/" + enc(id) + "/prompt", feeds[id] && feeds[id].turnDone ? { text: v, now: true } : { text: v }), "Gesendet: " + (t.dataset.qlabel || v))
+      act(() => API.post("/api/agents/" + enc(id) + "/prompt", feeds[id] && feeds[id].turnDone ? { ...msg, now: true } : msg), "Gesendet: " + (t.dataset.qlabel || v))
         .then(() => { setTimeout(() => loadFeed(id), 700); })
         .catch(() => { stale(t); renderMain(); });
       return;

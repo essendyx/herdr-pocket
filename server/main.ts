@@ -16,8 +16,8 @@ import { join, extname, normalize, basename, dirname } from "path";
 import { randomBytes } from "crypto";
 import { Poller } from "./poller.ts";
 import { Actions, ActionError, codexMode } from "./actions.ts";
-import { PromptQueue } from "./queue.ts";
-import { queueMerge, mergeGroup, MergeError, RemoteMerge, smallModel, type MergeDeps, type MergeOp } from "./queuemerge.ts";
+import { PromptQueue, metaOf, type SendMeta } from "./queue.ts";
+import { queueMerge, mergeGroup, isCommand, MergeError, RemoteMerge, smallModel, type MergeDeps, type MergeOp } from "./queuemerge.ts";
 import { Activity, LABEL, answerLabel, toJsonl } from "./activity.ts";
 import { findTranscript, readSession, readSessionFile, transcriptPath, type SessionInfo } from "./transcript.ts";
 import { ChatFallbacks, fallbackReason, type FallbackReason } from "./chatfallback.ts";
@@ -43,7 +43,7 @@ import { MAX_UPLOAD, saveUpload, uploadPath } from "./uploads.ts";
 import { cleanOld, usage as storageUsage } from "./cleanup.ts";
 import { cleanCaches, cleaning, diskUsage, listCaches, type Deps as CacheDeps } from "./caches.ts";
 import { JobStore, JobError, sendTelegram, runMessage, optimizePrompt, askText, type Spawn } from "./jobs.ts";
-import { buildBundle, ChatReportError, dateiListe, einreichen, nochmalEinreichen, OPTIMIZE_REPORT_SYSTEM, optimizeInput, parseOptimized, Pending, readErrors, readShots, cleanView, saveLocal, severityOf, type AgentMeta, type Bundle, type EinreichenDeps } from "./chatreport.ts";
+import { buildBundle, ChatReportError, dateiListe, einreichen, nochmalEinreichen, OPTIMIZE_REPORT_SYSTEM, optimizeInputMarked, parseOptimized, Pending, readErrors, readShots, cleanView, saveLocal, severityOf, type AgentMeta, type Bundle, type EinreichenDeps } from "./chatreport.ts";
 import { matchRoute } from "./route.ts";
 import { json, fail } from "./http.ts";
 import { gitRoutes } from "./routes/git.ts";
@@ -63,10 +63,14 @@ import { pushRoutes } from "./routes/push.ts";
 import { talkAllRoutes } from "./routes/talkall.ts";
 import type { OvAgent } from "./talkall.ts";
 import { overviewRoutes } from "./routes/overview.ts";
+import { promptRoutes } from "./routes/prompts.ts";
+import { openPromptLog, recorded, recordPrompt, usePromptLog, type PromptLog, type PromptMeta } from "./promptlog.ts";
+import { PromptImport } from "./promptimport.ts";
+import { cleanSpans, mark, Marked, type Span } from "./spans.ts";
 import { permRuleRoutes } from "./routes/permrules.ts";
 import { alwaysOption } from "./permrules.ts";
 import { IntegError, telegramOf, telegramView, saveTelegram, telegramToken, telegramGroups, saveTelegramGroup, removeTelegramGroup, telegramChatTitle, TG_CHAT_RE, ttsOf, ttsView, saveTts, talkModel, talkEngine, speech } from "./integ.ts";
-import { Talk, startClaude, systemPrompt, feedSince, routeTasks, newsNote, untrusted } from "./talk.ts";
+import { Talk, startClaude, systemPromptMarked, feedSince, routeTasks, newsNoteMarked, untrusted } from "./talk.ts";
 import { loadSmtp, saveSmtp, smtpPass, sendMail, MailError } from "./mail.ts";
 import { loadAi, saveAi, aiKey, pickProvider, PROVIDERS, type Provider, canRunJobs, JOB_ENGINES, complete as aiComplete, talkStarter, runCodexJob, runOpencodeJob, runAgyJob, AiError, type Ctx as AiCtx, type Ask } from "./ai.ts";
 import { transcribe, MAX_AUDIO, TranscribeError } from "./transcribe.ts";
@@ -86,9 +90,9 @@ import { runSelftest, selftestMessage, screenSaver, type SelftestResult } from "
 import { listCommands, newChatCmd, type Cmd } from "./commands.ts";
 import { loadTabsConfig, parseTabsConfig, sweepTabs, TabSweeper, TabsConfigError } from "./browsertabs.ts";
 import { loadOptPrompts, saveOptPrompts, optPromptsView, OptPromptError } from "./optprompts.ts";
-import { saveEveryPrompt, syncEveryPrompt, everyPromptView, EveryPromptError } from "./everyprompt.ts";
-import { loadStatusPrompt, saveStatusPrompt, agentModelPick, statusUserPrompt, StatusError, DEFAULT_STATUS_PROMPT } from "./statuscheck.ts";
-import { hasNameMaterial, parseAiName, renameAiUser, RENAME_AI_SYSTEM } from "./renameai.ts";
+import { saveEveryPrompt, syncEveryPrompt, everyPromptView, everyPromptOn, everyPromptState, loadEveryPrompt, EveryPromptError } from "./everyprompt.ts";
+import { loadStatusPrompt, saveStatusPrompt, agentModelPick, statusUserMarked, StatusError, DEFAULT_STATUS_PROMPT } from "./statuscheck.ts";
+import { hasNameMaterial, parseAiName, renameAiMarked, RENAME_AI_SYSTEM } from "./renameai.ts";
 import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName, pickPrefs, pagePrefs } from "./store.ts";
 import { call, DEFAULT_SOCKET } from "./herdr.ts";
 import { browserHealth, subPath, proxyHttp, isUpgrade, protocolsOf, targetUrl, openBridge, type Bridge } from "./browser.ts";
@@ -107,7 +111,7 @@ import type { AgentMcpApi } from "./mcpagenttools.ts";
 import { prStatus, clearPrCache } from "./mcpprs.ts";
 import { mergePr } from "./mcpmerge.ts";
 import { listRepos } from "./overview.ts";
-import { autonomousSuffix, autonomousOnPrompt, autonomousOffPrompt, leadSuffix, leadDecisionText, leadReportText, leadStoppedText, type ReportItem } from "./mcpprompts.ts";
+import { autonomousSuffix, autonomousOnPrompt, autonomousOffPrompt, leadSuffix, leadDecisionMarked, leadReportMarked, leadStoppedText, withSuffix, type ReportItem } from "./mcpprompts.ts";
 import { cleanStore, setLead, leadAt, sameDir, undelivered, markDelivered, openMission, awaiting, childOf, claimStart, noteStarted, startFailed, ownChild, resultChild, noteSummary, leadBusy, stoppedByLead, startedNote, noteStatus, stopMission, marksOf, rehome, LeadError, LEAD_LIMITS, prune as pruneLead, propose as proposePlan, decide as decidePlan, finish as finishPlan, setLimit as setLeadLimit, type LeadStore, type TaskInput, type Report } from "./lead.ts";
 import { ReportBuffer, freshReports, reportItems, endAll } from "./leadreports.ts";
 import { missionsRoutes, publicMission } from "./routes/missions.ts";
@@ -741,6 +745,25 @@ jobs.appTelegram = () => FEATURES.telegram !== false;
 jobs.hold = () => updateBusy;
 setInterval(() => jobs.tick(), 30_000);
 
+// Prompt-Verlauf (promptlog.ts): alles, was die App im Auftrag des Nutzers abschickt. Geht die Datei nicht auf, laufen die Prompts trotzdem
+let promptLog: PromptLog | null = null;
+try { promptLog = openPromptLog(STATE_DIR); } catch (e: any) { console.error("Prompt-Verlauf nicht verfügbar:", e?.message || e); }
+const aboutPane = (id: string): Pick<PromptMeta, "pane" | "project" | "title" | "session"> => { const a = agentOf(id); return a ? { pane: a.id, project: a.project, title: plainTitle(a.title), session: a.sessionId } : { pane: id }; };
+let promptsTimer: ReturnType<typeof setTimeout> | null = null;
+usePromptLog(promptLog, () => { promptsTimer ??= setTimeout(() => { promptsTimer = null; broadcast({ type: "prompts" }); }, 400); },
+  // Bekommt dieser Agent den Zusatz bei jeder Nachricht? Bei Befehlen (/compact) läuft der Hook nicht
+  (kind, text) => !isCommand(text) && everyPromptOn(STATE_DIR) && everyPromptState(homedir(), STATE_DIR)[kind] ? loadEveryPrompt(STATE_DIR) : "");
+actions.onSent = (pane, text, opt, at) => {
+  const a = agentOf(pane), src = opt.src!;
+  const put = (model?: string | null) => recordPrompt({ ...aboutPane(pane), src, auto: opt.auto, at, agent: true, kind: a?.kind || "claude", model: model || "", parts: [{ k: "user", text, vars: opt.vars }] })();
+  if (!a) { put(); return; }
+  void session(a).then(i => cfgOf(a.sessionId, i, "model") ?? i?.model, () => "").then(put);
+};
+const promptImport = promptLog && new PromptImport({ log: promptLog, projectOf: cwd => projectOfDir(cwd), claudeDir: PROJECTS_DIR, codexDir: codexHome(), agyDir: agyDir(), opencodeDb: opencodeDb() });
+const importPrompts = () => { void promptImport?.run().then(n => { if (n) broadcast({ type: "prompts" }); }); };
+setTimeout(importPrompts, 5_000); setInterval(importPrompts, 60_000);
+const promptsApi = promptRoutes({ log: () => promptLog, importing: () => !!promptImport?.running });
+
 // Hintergrund-KI (Stufe 3): Anbieter für Optimierer, Zusammenfassung, Gespräch und Aufträge, siehe ai.ts
 let aiSettings = loadAi(STATE_DIR);
 const aiProvider = () => pickProvider(aiSettings, FEATURES.kinds || ["claude"]);
@@ -798,8 +821,8 @@ const talks = new Map<string, Talk>();
 // Auftrag aus dem Gespräch an den Agent: arbeitet er gerade, in die Warteschlange, sonst direkt. true = eingereiht
 async function talkForward(id: string, task: string): Promise<boolean> {
   const cur = agentOf(id);
-  if (cur && holdsBack(cur)) { queue.push(id, task, undefined, homeOf(cur)); scheduleState(); return true; }
-  await actions.sendPrompt(id, task);
+  if (cur && holdsBack(cur)) { queue.push(id, task, undefined, homeOf(cur), { src: "talk" }); scheduleState(); return true; }
+  await actions.sendPrompt(id, task, { src: "talk" });
   return false;
 }
 const talkEng = new Map<string, string>();   // welche KI das Gespräch führt (für den Namen in der Oberfläche)
@@ -808,7 +831,7 @@ setInterval(() => { for (const [k, t] of talks) if (Date.now() - t.last > 10 * 6
 // Geteilte Inhalte (Teilen-Menü des Handys): bis zur Wahl des Agents eine Stunde aufgehoben
 const shares = new Map<string, { at: number; title: string; text: string; url: string; files: { path: string; name: string; img: boolean }[] }>();
 // Startauftrag, den ein blockierendes Terminal (z. B. Ordner-Vertrauen) aufhält: geht raus, sobald der Agent frei ist
-actions.onPending = (pane, text, cwd) => { queue.push(pane, text, undefined, cwd || homeOf(agentOf(pane))); scheduleState(); };
+actions.onPending = (pane, text, cwd, meta) => { queue.push(pane, text, undefined, cwd || homeOf(agentOf(pane)), meta); scheduleState(); };
 const queue = new PromptQueue(join(STATE_DIR, "queue.json"));
 // Neue Nachricht einreihen statt senden: der Agent arbeitet, oder seine Warteschlange wird gerade zusammengefasst (queuemerge.ts)
 const holdsBack = (a: Agent) => a.status === "working" || queue.locked(a.id);
@@ -1167,7 +1190,7 @@ poller.addEventListener("status", (e: any) => {
     const next = delivering.has(agent.id) ? null : queue.onStatus(agent.id, to, Date.now(), homeOf(agent));
     if (next) {
       delivering.add(agent.id);
-      actions.sendPrompt(agent.id, next.text).catch(err => {
+      actions.sendPrompt(agent.id, next.text, metaOf(next)).catch(err => {
         // Nicht zugestellt: wieder vorne einreihen, nichts geht verloren
         queue.restore(agent.id, next); scheduleState();
         console.error("Warteschlange:", err.message);
@@ -1193,20 +1216,20 @@ function deliverQueued(id: string, status?: Status) {
   const next = a && queue.onStatus(id, status ?? a.status, Date.now(), homeOf(a));
   if (!next) return;
   delivering.add(id);
-  actions.sendPrompt(id, next.text).catch(() => queue.restore(id, next)).finally(() => { delivering.delete(id); scheduleState(); });
+  actions.sendPrompt(id, next.text, metaOf(next)).catch(() => queue.restore(id, next)).finally(() => { delivering.delete(id); scheduleState(); });
 }
 // Zusammenfassen wartender Nachrichten (queuemerge.ts): Zahl der zusammenfassbaren und ob die Warteschlange dafür gerade steht
 function queueView(id: string) {
   const l = queue.list(id), n = mergeGroup(l).length;
-  return { queue: l, ...(n ? { qmerge: n } : {}), ...(queue.locked(id) ? { qlock: true } : {}) };
+  return { queue: l.map(({ src, vars, auto, ...e }) => e), ...(n ? { qmerge: n } : {}), ...(queue.locked(id) ? { qlock: true } : {}) };
 }
 const mergeDeps: MergeDeps = {
   queue, delivering: id => delivering.has(id), freed: id => deliverQueued(id), changed: () => scheduleState(), sleep: ms => Bun.sleep(ms),
   dropStale: id => { const a = agentOf(id); if (a) dropStale(a); },
-  async ask(system, user, b) {
+  async ask(system, user, b, x) {
     const e = aiEngine(b.engine); if (!PROVIDERS.includes(e as Provider)) throw new MergeError(400, e);
     const mo = aiModel(b.model, true, e); if (typeof mo === "string") throw new MergeError(400, mo);
-    return askText(jobSpawn, system, user, mo.model || "haiku", "/tmp", aiAsk(e as Provider));
+    return askText(jobSpawn, system, new Marked(user, x.vars), mo.model || "haiku", "/tmp", aiAsk(e as Provider), { ...aboutPane(x.id), src: "merge", ask: x.ask });
   },
 };
 const remoteMerge = new RemoteMerge(mergeDeps);
@@ -1226,7 +1249,7 @@ hooks.onStatus.push((a, _from, to) => {
   void readFile(claudeFile(a) || transcriptPath(a.cwd, sid), "utf8").then(async t => {
     const r = clearRename(t);
     if (r === "later") return;
-    if (r === "now") await actions.sendPrompt(a.id, "/rename");
+    if (r === "now") await actions.sendPrompt(a.id, "/rename", { src: null });
     clearNamed.add(sid);
   }).catch(() => {}); // Verlauf fehlt oder ein Dialog ist offen: beim nächsten Fertig erneut
 });
@@ -1546,13 +1569,13 @@ const talkAllApi = talkAllRoutes({
   start: system => {
     const te = aiEngine(talkEngine(STATE_DIR) || undefined, "talk"), tEng = PROVIDERS.includes(te as Provider) ? te as Provider : aiProvider()!;
     const mo = aiModel(talkModel(STATE_DIR, tEng), false, tEng, "talk");
-    return { talk: new Talk(talkStarter(aiCtx(tEng)!, startClaude("/tmp", TOOL_ENV)), typeof mo === "string" ? "" : mo.model || "", system, 0), engine: tEng };
+    return { talk: new Talk(talkStarter(aiCtx(tEng)!, startClaude("/tmp", TOOL_ENV), { src: "talk" }), typeof mo === "string" ? "" : mo.model || "", system, 0), engine: tEng };
   },
   // Arbeitet der Agent oder wartet er auf eine Antwort, in die Warteschlange (nie in einen offenen Dialog tippen)
   forward: async (id, task) => {
     const cur = agentOf(id); if (!cur) throw new Error("Agent nicht gefunden");
-    if (holdsBack(cur) || cur.status === "blocked" || maybeBlocked.has(id)) { queue.push(id, task, undefined, homeOf(cur)); scheduleState(); return true; }
-    await actions.sendPrompt(id, task);
+    if (holdsBack(cur) || cur.status === "blocked" || maybeBlocked.has(id)) { queue.push(id, task, undefined, homeOf(cur), { src: "talk" }); scheduleState(); return true; }
+    await actions.sendPrompt(id, task, { src: "talk" });
     return false;
   },
 });
@@ -1676,20 +1699,21 @@ async function route(req: Request, url: URL): Promise<Response> {
   if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/prompt$/))) {
     const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
     const b = await body();
-    const text = String(b.text || "").trim(); if (!text) return fail(400, "Leere Nachricht");
+    const raw = String(b.text || ""), text = raw.trim(); if (!text) return fail(400, "Leere Nachricht");
+    const meta: SendMeta = { src: "chat", vars: cleanSpans(b.vars, text, raw.trimStart().length - raw.length) };
     // Doppelt abgeschickt (Doppelklick, Knopf nach dem Neuzeichnen wieder frei): nur einmal zustellen.
     // "Nochmal senden" einer Befehlszeile ist gewollt und hat eine eigene Bestätigung.
     if (!b.runline && !doppelt.erstmals(a.id, text)) return json({ ok: true, doppelt: true });
     // Später zustellen (fester Zeitpunkt oder nach dem Zurücksetzen des Limits): immer über die Warteschlange
     let at: number | undefined;
     try { at = sendAt(b, usageFor(a.kind, USAGE_SRC)); } catch (e: any) { return fail(400, e.message); }
-    if (at) { queue.push(a.id, text, at, homeOf(a)); scheduleState(); return json({ queued: true, at }); }
+    if (at) { queue.push(a.id, text, at, homeOf(a), meta); scheduleState(); return json({ queued: true, at }); }
     if ((a.status === "working" && !b.now) || queue.locked(a.id)) {
-      queue.push(a.id, text, undefined, homeOf(a)); scheduleState();
+      queue.push(a.id, text, undefined, homeOf(a), meta); scheduleState();
       if (b.runline) { markRunSent(a, text); broadcast({ type: "feed", pane: a.id }); }
       return json({ queued: true });
     }
-    await actions.sendPrompt(a.id, text);
+    await actions.sendPrompt(a.id, text, meta);
     if (b.runline) { markRunSent(a, text); broadcast({ type: "feed", pane: a.id }); }
     return json({ ok: true });
   }
@@ -1699,7 +1723,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
     const cmd = newChatCmd(a.kind); if (!cmd) return fail(400, "Bei diesem Agent kennt die App keinen Befehl für eine neue Unterhaltung");
     if (a.status === "working" || a.status === "blocked") return fail(409, "Der Agent ist gerade beschäftigt. Erst warten, dann neu anfangen.");
-    await actions.sendPrompt(a.id, cmd);
+    await actions.sendPrompt(a.id, cmd, { src: null });
     broadcast({ type: "feed", pane: a.id }); scheduleState();
     return json({ ok: true, cmd });
   }
@@ -1720,7 +1744,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     rewinding.add(a.id);
     try {
       const res = await claudeRewind({
-        open: n => n ? actions.sendPrompt(a.id, "/rewind", true) : actions.sendKeys(a.id, ["esc", "esc"]),
+        open: n => n ? actions.sendPrompt(a.id, "/rewind", { src: null, force: true }) : actions.sendKeys(a.id, ["esc", "esc"]),
         read: async ansi => (await call("pane.read", { pane_id: a.id, source: "visible", ...(ansi ? { format: "ansi" } : {}) }))?.read?.text ?? "",
         keys: async k => { await actions.sendKeys(a.id, k); },
         sleep: ms => Bun.sleep(ms),
@@ -1738,7 +1762,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (!d || d.id !== String(b.id || "")) return fail(409, "Hinweis ist nicht mehr aktuell");
     if (b.send) {
       if (!d.msg) return fail(409, "Den Text kennt die App nicht, bitte neu schreiben und senden");
-      await actions.sendPrompt(a.id, d.msg);
+      await actions.sendPrompt(a.id, d.msg, { src: "chat" });
     }
     dismissedDrops = pruneDismissed({ ...dismissedDrops, [d.id]: Date.now() });
     writeJson("dropped.json", dismissedDrops);
@@ -1756,7 +1780,7 @@ async function route(req: Request, url: URL): Promise<Response> {
   if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/queue\/([\w-]+)\/send$/))) {
     const e = queue.take(r[1], r[2]); if (!e) return fail(404, "Eintrag ist schon weg");
     scheduleState();
-    try { await actions.sendPrompt(r[1], e.text); } catch (err) { queue.restore(r[1], e); scheduleState(); throw err; }
+    try { await actions.sendPrompt(r[1], e.text, metaOf(e)); } catch (err) { queue.restore(r[1], e); scheduleState(); throw err; }
     return json({ ok: true });
   }
   if (req.method === "DELETE" && (r = m(/^\/api\/agents\/([^/]+)\/queue\/([\w-]+)$/))) {
@@ -1789,7 +1813,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     const b = await body();
     const who = agentOf(r[1]);
     const log = (d?: Dialog) => { if (who) activity.add({ s: "answer", pane: who.id, project: who.project, w: LABEL.answer, d: answerLabel(b.option, typeof b.text === "string" ? b.text : undefined, d ? alwaysOption(d) : null) }); };
-    if (typeof b.text === "string") { await actions.answerText(r[1], String(b.hash || ""), b.text); log(); setTimeout(scheduleState, 500); setTimeout(scheduleState, 1500); return json({ ok: true }); }
+    if (typeof b.text === "string") { await actions.answerText(r[1], String(b.hash || ""), b.text, { src: "answer", vars: /\n/.test(b.text) ? [] : cleanSpans(b.vars, b.text.trim(), b.text.trimStart().length - b.text.length) }); log(); setTimeout(scheduleState, 500); setTimeout(scheduleState, 1500); return json({ ok: true }); }
     log(await actions.answer(r[1], String(b.hash || ""), b.option === "esc" || b.option === "submit" ? b.option : Number(b.option)));
     setTimeout(scheduleState, 500); setTimeout(scheduleState, 1500);
     return json({ ok: true });
@@ -1965,18 +1989,20 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (b.event === "agent_done") text = "[Der Agent ist gerade fertig geworden. Sag mir kurz und gesprochen, was dabei herausgekommen ist.]";
     else if (b.event === "start") text = "[Das Gespräch beginnt. Begrüße mich in einem kurzen Satz und sag in ein bis zwei Sätzen, woran der Agent gerade ist.]";
     if (!text) return fail(400, "Leere Nachricht");
+    const note = { ask: text, auto: b.event === "agent_done" || b.event === "start" };
+    let full: string | Marked = text;
     const info = await session(a);
     let t = talks.get(a.id);
     if (!t || t.closed || b.reset) {
       t?.close();
       // KI fürs Gespräch: eingestellt (falls noch eingerichtet), sonst die Hintergrund-KI
       const te = aiEngine(talkEngine(STATE_DIR) || undefined, "talk"), tEng = PROVIDERS.includes(te as Provider) ? te as Provider : aiProvider()!;
-      t = new Talk(talkStarter(aiCtx(tEng)!, startClaude("/tmp", TOOL_ENV)), (() => { const mo = aiModel(talkModel(STATE_DIR, tEng), false, tEng, "talk"); return typeof mo === "string" ? "" : mo.model || ""; })(), systemPrompt({ project: a.project, cwd: a.cwd, title: a.title, status: a.status }, info), info?.feed.length || 0);
+      t = new Talk(talkStarter(aiCtx(tEng)!, startClaude("/tmp", TOOL_ENV), { ...aboutPane(a.id), src: "talk" }), (() => { const mo = aiModel(talkModel(STATE_DIR, tEng), false, tEng, "talk"); return typeof mo === "string" ? "" : mo.model || ""; })(), systemPromptMarked({ project: a.project, cwd: a.cwd, title: a.title, status: a.status }, info), info?.feed.length || 0);
       t.tainted = untrusted(info?.feed || []);
       talks.set(a.id, t); talkEng.set(a.id, tEng);
     } else {
       const news = feedSince(info?.feed || [], t.seen);
-      if (news) { text = newsNote(a.status, news) + "\n\n" + text; t.tainted ||= untrusted((info?.feed || []).slice(t.seen)); }
+      if (news) { full = mark(newsNoteMarked(a.status, news), "\n\n", text); t.tainted ||= untrusted((info?.feed || []).slice(t.seen)); }
     }
     t.seen = info?.feed.length || 0;
     const talk = t, enc = new TextEncoder();
@@ -1986,7 +2012,7 @@ async function route(req: Request, url: URL): Promise<Response> {
         // Lebenszeichen (Leerzeile, die App überspringt sie), damit die Verbindung beim Nachdenken nicht als still gilt
         const alive = setInterval(() => { try { ctl.enqueue(enc.encode("\n")); } catch {} }, 5000);
         try {
-          await talk.say(text, async e => {
+          await talk.say(full, async e => {
             if (e.t === "done") {
               const route = routeTasks(b.event, e.tasks, talk.tainted);
               for (const task of route.send) {
@@ -1997,7 +2023,7 @@ async function route(req: Request, url: URL): Promise<Response> {
               for (const task of route.confirm) send({ t: "confirm", v: task });
             }
             send(e);
-          }, () => req.signal.aborted);
+          }, () => req.signal.aborted, note);
         } catch (err: any) { send({ t: "error", v: String(err?.message || err) }); }
         clearInterval(alive);
         try { ctl.close(); } catch {}
@@ -2091,9 +2117,9 @@ async function route(req: Request, url: URL): Promise<Response> {
       engine = e; model = own && own.engine === e ? own.model : (() => { const mo = aiModel(undefined, false, e); return typeof mo === "string" ? undefined : mo.model; })();
     }
     const screen = await readVisible(a.id);
-    const user = statusUserPrompt({ project: a.project, cwd: a.cwd, title: plainTitle(a.title), status: a.status, kind: a.kind, workingSince: a.status === "working" ? a.since || null : null, lastActive: i?.last || null, openTool: i?.openTool || null, now: Date.now() }, i?.feed || [], screen, settings.lang === "en" ? "en" : "de");
+    const user = statusUserMarked({ project: a.project, cwd: a.cwd, title: plainTitle(a.title), status: a.status, kind: a.kind, workingSince: a.status === "working" ? a.since || null : null, lastActive: i?.last || null, openTool: i?.openTool || null, now: Date.now() }, i?.feed || [], screen, settings.lang === "en" ? "en" : "de");
     try {
-      const text = await aiComplete(aiCtx(engine as Provider)!, { system: loadStatusPrompt(STATE_DIR), user, model, claudeModel: model, timeoutMs: 240_000 });
+      const text = await aiComplete(aiCtx(engine as Provider)!, { system: loadStatusPrompt(STATE_DIR), user: user.text, vars: { user: user.vars }, log: { ...aboutPane(a.id), src: "status" }, model, claudeModel: model, timeoutMs: 240_000 });
       return json({ text, engine, model: model || "", at: Date.now() });
     } catch (e: any) { return fail(e?.status || 502, e?.message || String(e)); }
   }
@@ -2111,7 +2137,8 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (!PROVIDERS.includes(engine as Provider)) return fail(409, engine);
     const model = own && own.engine === engine ? own.model : (() => { const mo = aiModel(undefined, false, engine); return typeof mo === "string" ? undefined : mo.model; })();
     let name = "";
-    try { name = parseAiName(await aiComplete(aiCtx(engine as Provider)!, { system: RENAME_AI_SYSTEM, user: renameAiUser({ project: a.project, title: plainTitle(a.title) }, feed), model, claudeModel: model, timeoutMs: 120_000 })); }
+    const user = renameAiMarked({ project: a.project, title: plainTitle(a.title) }, feed);
+    try { name = parseAiName(await aiComplete(aiCtx(engine as Provider)!, { system: RENAME_AI_SYSTEM, user: user.text, vars: { user: user.vars }, log: { ...aboutPane(a.id), src: "name" }, model, claudeModel: model, timeoutMs: 120_000 })); }
     catch (e: any) { return fail(e?.status || 502, e?.message || String(e)); }
     if (!name) return fail(502, "Die KI hat keinen Namen geliefert");
     // Der Agent kann inzwischen wieder arbeiten: rename prüft das selbst und meldet es (ActionError)
@@ -2142,13 +2169,13 @@ async function route(req: Request, url: URL): Promise<Response> {
       // Mit Agent: dessen ganzer Chatverlauf als Kontext, damit der Optimierer weiß, worum es gerade geht
       const a = b.agent ? agentOf(String(b.agent)) : null;
       const feed = a ? (await session(a).catch(() => null))?.feed ?? [] : [];
-      return json({ prompt: await optimizePrompt(jobSpawn, { prompt: b.prompt, cwd: a?.cwd || b.cwd, feed }, mo.model || "opus", "agent", aiAsk(e as Provider), loadOptPrompts(STATE_DIR).agent) }); }
+      return json({ prompt: await optimizePrompt(jobSpawn, { prompt: b.prompt, cwd: a?.cwd || b.cwd, feed }, mo.model || "opus", "agent", aiAsk(e as Provider), loadOptPrompts(STATE_DIR).agent, a ? aboutPane(a.id) : {}) }); }
     catch (e: any) { if (e instanceof JobError) return fail(e.status, e.message); return fail(502, e?.message || String(e)); }
   }
   if (req.method === "POST" && p === "/api/jobs/optimize") {
     try { const b = await body(); const e = aiEngine(b.optEngine); if (!PROVIDERS.includes(e as Provider)) return fail(400, e);
       const mo = aiModel(b.optModel, true, e); if (typeof mo === "string") return fail(400, mo);
-      return json({ prompt: await optimizePrompt(jobSpawn, { ...b, telegram: !!b.telegram && jobs.appTelegram() }, mo.model || "opus", "job", aiAsk(e as Provider), loadOptPrompts(STATE_DIR).job) }); }
+      return json({ prompt: await optimizePrompt(jobSpawn, { ...b, telegram: !!b.telegram && jobs.appTelegram() }, mo.model || "opus", "job", aiAsk(e as Provider), loadOptPrompts(STATE_DIR).job, { title: String(b.name || "") }) }); }
     catch (e: any) { if (e instanceof JobError) return fail(e.status, e.message); return fail(502, e?.message || String(e)); }
   }
   if ((r = m(/^\/api\/jobs\/([\w-]+)(\/run|\/runs)?$/))) {
@@ -2194,7 +2221,7 @@ async function route(req: Request, url: URL): Promise<Response> {
         if (text.length > 20_000) return fail(400, "Die Beschreibung ist zu lang");
         const e = aiEngine(b.engine); if (!PROVIDERS.includes(e as Provider)) return fail(400, e);
         const mo = aiModel(b.model, true, e); if (typeof mo === "string") return fail(400, mo);
-        const out = await askText(jobSpawn, OPTIMIZE_REPORT_SYSTEM, optimizeInput(String(b.title || ""), text, d.meta, d.feed), mo.model || "opus", homeOf(a) || a.cwd, aiAsk(e as Provider));
+        const out = await askText(jobSpawn, OPTIMIZE_REPORT_SYSTEM, optimizeInputMarked(String(b.title || ""), text, d.meta, d.feed), mo.model || "opus", homeOf(a) || a.cwd, aiAsk(e as Provider), { ...aboutPane(a.id), src: "report", ask: text });
         return json(parseOptimized(out, String(b.title || "")));
       }
       const bundle = buildBundle({ title: String(b.title || ""), text: String(b.text || ""), severity: severityOf(b.severity), agent: d.meta, feed: d.feed, truncated: d.truncated, raw: d.raw,
@@ -2450,7 +2477,7 @@ async function route(req: Request, url: URL): Promise<Response> {
   }
   if (req.method === "POST" && p === "/api/settings/ai/test") {
     const c = aiCtx(); if (!c) return fail(409, "Kein KI-Anbieter eingerichtet");
-    try { const t = await aiComplete(c, { system: "Antworte mit genau einem Wort.", user: "Sag: bereit", claudeModel: "haiku", timeoutMs: 120_000 }); return json({ ok: true, provider: c.provider, text: t.slice(0, 200) }); }
+    try { const t = await aiComplete(c, { system: "Antworte mit genau einem Wort.", user: "Sag: bereit", log: { src: "test" }, claudeModel: "haiku", timeoutMs: 120_000 }); return json({ ok: true, provider: c.provider, text: t.slice(0, 200) }); }
     catch (e: any) { return fail(502, String(e?.message || e).slice(0, 300)); }
   }
   if (req.method === "PUT" && p === "/api/settings/features") {
@@ -2644,6 +2671,7 @@ async function route(req: Request, url: URL): Promise<Response> {
   { const res = await gitApi(req, url); if (res) return res; }
   { const res = await zmApi(req, url); if (res) return res; }
   { const res = await overviewApi(req, url); if (res) return res; }
+  { const res = await promptsApi(req, url); if (res) return res; }
   { const res = await prcApi(req, url); if (res) return res; }
   { const res = await filesApi(req, url); if (res) return res; }
   { const res = await previewApi(req, url); if (res) return res; }
@@ -3056,15 +3084,15 @@ const mcpSearch = makeSearcher({
 });
 // agent_summary: Haiku über den eingerichteten Anbieter oder "claude -p"; ohne Hintergrund-KI nur ein Auszug (mcpsummary.ts)
 const mcpSummaries = new SummaryCache();
-const mcpSummaryAsk = (): SumAsk | null => {
-  const ask = aiAsk();
-  if (ask) return (system, user) => ask({ system, user, claudeModel: "haiku", timeoutMs: 45_000 });
+const mcpSummaryAsk = (id: string): SumAsk | null => {
+  const ask = aiAsk(), log: PromptMeta = { ...aboutPane(id), src: "brief" };
+  if (ask) return (system, user, vars) => ask({ system, user, vars: { user: vars }, log, claudeModel: "haiku", timeoutMs: 45_000 });
   if (!aiProvider()) return null;
-  return async (_system, user) => {
+  return (_system, user, vars) => recorded({ ...log, kind: "claude", model: "haiku", parts: [{ k: "user", text: user, vars }] }, async () => {
     const r = await exec(["claude", "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--", user], { cwd: "/tmp", timeoutMs: 45_000 });
     if (r.code !== 0) throw new Error("claude -p: " + (r.err || r.out).trim().slice(0, 200));
     return r.out;
-  };
+  });
 };
 // Vorspann im Aktivitätsprotokoll je Schreibaktion per MCP
 const MCP_LOG: Record<string, string> = { job: "Auftrag ", watch: "Push mit Fazit, wenn fertig: ", schedule: "Vorgemerkt: ", unschedule: "Vormerkung verworfen: ", stop: "Agent beendet, ", send: "Nachricht: ", force: "Unterbrochen, dann Nachricht: ", cancel: "Abgebrochen: ", start: "Agent gestartet: ", project: "Projekt angelegt: ", archive: "Archiv: ", merge: "PR gemergt: ", queuemerge: "Wartende Nachrichten zusammengefasst: ", settings: "Einstellungen geändert: ", mcpserver: "MCP-Server der Agents: " };
@@ -3124,10 +3152,10 @@ async function setAutonomous(a: Agent, on: boolean, via: "app" | "mcp"): Promise
   const before = autoAgents;
   saveAuto(setAuto(autoAgents, a, on, Date.now()));
   let r: "sent" | "queued" = "sent";
-  if (holdsBack(a) || mcpWaiting(a)) { queue.push(a.id, text, undefined, homeOf(a)); r = "queued"; }
+  if (holdsBack(a) || mcpWaiting(a)) { queue.push(a.id, text, undefined, homeOf(a), { src: "autonom" }); r = "queued"; }
   else {
     // Nachricht ging nicht raus: Register wie vorher, sonst stimmen Anzeige und Agent nicht überein
-    try { await actions.sendPrompt(a.id, text); }
+    try { await actions.sendPrompt(a.id, text, { src: "autonom" }); }
     catch (e) { saveAuto(setAuto(autoAgents, a, isAuto(before, a.id), Date.now())); throw e; }
   }
   if (!on) endAfterTurn.delete(a.id);
@@ -3211,7 +3239,8 @@ async function runAfter(it: AfterItem) {
     if (n >= max) throw new Error(tr("schon {n} Agents laufen, höchstens {max}", L()).replace("{n}", String(n)).replace("{max}", String(max)));
     // Autonom vorgemerkt: die Arbeitsweise kommt erst jetzt dazu, in der Sprache, die die App beim Start hat
     const { autonomous, notify, ...st } = it.start;
-    const r = await mcpDeps.start({ ...st, prompt: autonomous && st.prompt ? st.prompt + autonomousSuffix(mcpDeps.lang?.() || "de") : st.prompt });
+    const long = autonomous && st.prompt ? withSuffix(st.prompt, "zusatz autonom", autonomousSuffix(mcpDeps.lang?.() || "de")) : null;
+    const r = await mcpDeps.start(long ? { ...st, prompt: long.text, vars: long.vars } : st);
     if (autonomous) mcpDeps.autonomous(r.id);
     if (notify) mcpDeps.watch(r.id);
     afterNote(it, r.id, tr("{pr} gemergt: Agent gestartet", L()).replace("{pr}", tag) + (r.warnings?.length ? " (" + r.warnings.join(", ") + ")" : ""));
@@ -3221,7 +3250,7 @@ async function runAfter(it: AfterItem) {
   const a = agentOf(m.agent);
   if (!a || (m.session && a.sessionId && a.sessionId !== m.session)) { afterNote(it, "", tr("{pr} gemergt, aber der Agent läuft nicht mehr: Nachricht verworfen", L()).replace("{pr}", tag)); return; }
   // Wartet der Agent gerade auf eine Antwort, nicht in die Frage tippen: in die Warteschlange, die folgt nach der Antwort
-  if (mcpWaiting(a)) { queue.push(a.id, m.text, undefined, homeOf(a)); scheduleState(); }
+  if (mcpWaiting(a)) { queue.push(a.id, m.text, undefined, homeOf(a), { src: "mcp" }); scheduleState(); }
   else await mcpDeps.send(a.id, m.text);
   if (m.notify) mcpDeps.watch(a.id);
   afterNote(it, a.id, tr("{pr} gemergt: Nachricht gesendet", L()).replace("{pr}", tag));
@@ -3331,12 +3360,12 @@ const mcpDeps: McpDeps = {
     return { question, options: d.options.map((label, n) => ({ n: n + 1, label, desc: d.descs?.[n] || undefined })), hash: d.hash, unsupported };
   },
   screen: readVisible,
-  async send(id, text) {
+  async send(id, text, meta = { src: "mcp" }) {
     const a = agentOf(id); if (!a) throw new ActionError(404, "Agent not found");
     mcpWrite();
     if (!doppelt.erstmals(a.id, text)) return "sent";
-    if (holdsBack(a)) { queue.push(a.id, text, undefined, homeOf(a)); scheduleState(); return "queued"; }
-    await actions.sendPrompt(a.id, text);
+    if (holdsBack(a)) { queue.push(a.id, text, undefined, homeOf(a), meta); scheduleState(); return "queued"; }
+    await actions.sendPrompt(a.id, text, meta);
     return "sent";
   },
   async mergeQueue(id, o) {
@@ -3354,7 +3383,7 @@ const mcpDeps: McpDeps = {
     mcpWrite();
     const r = await sendUrgent({
       interrupt: pane => actions.interrupt(pane),
-      send: (pane, text) => actions.sendPrompt(pane, text),
+      send: (pane, text) => actions.sendPrompt(pane, text, { src: "mcp" }),
       settle: async pane => { for (let i = 0; i < 10 && await actions.liveStatus(pane) !== "working"; i++) await Bun.sleep(300); },
       queue, hold: holdQueue,
       firstTime: (pane, text) => doppelt.erstmals(pane, text),
@@ -3410,7 +3439,7 @@ const mcpDeps: McpDeps = {
     }
     const g = await gitInfo(exec, await prDir(a), !!FEATURES.gh).catch(() => null);
     const branch = g?.repo ? g.status.branch : null, pr = g?.repo && g.pr ? { number: g.pr.number, url: g.pr.url, state: g.pr.state } : null;
-    const s = await mcpSummaries.get({ session: a.sessionId || a.id, project: a.project, title: plainTitle(a.title), kind: a.kind || "claude", status: mcpWaiting(a) ? "blocked" : a.status, msgs, branch, pr, lang: L() === "en" ? "en" : "de" }, mcpSummaryAsk());
+    const s = await mcpSummaries.get({ session: a.sessionId || a.id, project: a.project, title: plainTitle(a.title), kind: a.kind || "claude", status: mcpWaiting(a) ? "blocked" : a.status, msgs, branch, pr, lang: L() === "en" ? "en" : "de" }, mcpSummaryAsk(a.id));
     return { ...s, branch };
   },
   // Im Ordner, in dem der Agent arbeitet (sein Worktree), wie Git in der App
@@ -3546,7 +3575,7 @@ const mcpDeps: McpDeps = {
     mcpWrite();
     const mode = o.mode || (o.kind === "claude" ? "auto" : undefined);
     let r: Awaited<ReturnType<typeof startNewAgent>>;
-    try { r = await startNewAgent({ agent: o.kind, project: o.project, mode, model: o.model, effort: o.effort, prompt: o.prompt, name: o.title, worktree: o.branch }, true); }
+    try { r = await startNewAgent({ agent: o.kind, project: o.project, mode, model: o.model, effort: o.effort, prompt: o.prompt, name: o.title, worktree: o.branch }, true, { src: o.origin === "lead" ? "lead" : "mcp", auto: o.origin === "lead", vars: o.vars }); }
     catch (e: any) {
       if (/too many/i.test(String(e?.message || ""))) throw new ActionError(409, "herdr cannot open another tab right now (too many panes). Close an agent in the app first.");
       if (e instanceof WorktreeError || e instanceof GitError) throw new ActionError(e.status, "Worktree anlegen: " + e.message);
@@ -3584,7 +3613,8 @@ async function startedModelId(pane: string, kind: string): Promise<string | null
 }
 // Neuer Agent wie im Dialog "Neuer Agent" (auch für die Fernsteuerung per MCP): Projekt, optional neues Projekt oder
 // eigener Worktree, Modell und Effort gegen den Katalog des Agents. waitReady: erst zurück, wenn der Agent bereit ist.
-async function startNewAgent(b: any, waitReady = false): Promise<{ pane: string; dir: string; worktree?: string; model?: string; effort?: string; warnings?: string[]; autonomous?: boolean }> {
+// meta: Herkunft des Auftrags und eingesetzte Werte darin (Prompt-Verlauf)
+async function startNewAgent(b: any, waitReady = false, meta: SendMeta = { src: "start", vars: cleanSpans(b.vars, String(b.prompt || "")) }): Promise<{ pane: string; dir: string; worktree?: string; model?: string; effort?: string; warnings?: string[]; autonomous?: boolean }> {
   if (!b.shell && !(FEATURES.kinds || []).includes(b.agent ? String(b.agent) : "claude")) throw new ActionError(400, "Dieser Agent ist nicht eingerichtet");
   let name = String(b.project || "");
   if (b.newProject) {
@@ -3607,9 +3637,12 @@ async function startNewAgent(b: any, waitReady = false): Promise<{ pane: string;
     if (!String(b.prompt || "").trim()) throw new ActionError(400, "Autonom braucht eine erste Nachricht");
     if (!existsSync(join(cwd, ".git"))) throw new ActionError(400, "Autonom geht nur in einem Git-Repository");
     if (!(typeof b.worktree === "string" && b.worktree.trim())) b.worktree = autoBranch(String(b.name || b.prompt), Date.now());
-    b.prompt = String(b.prompt).trim() + autonomousSuffix(L() === "en" ? "en" : "de");
   }
-  if (lead) b.prompt = String(b.prompt).trim() + leadSuffix(L() === "en" ? "en" : "de", leadStore.limit);
+  if (auto || lead) {
+    const raw = String(b.prompt), text = raw.trim(), lang = L() === "en" ? "en" : "de";
+    const long = withSuffix(new Marked(text, cleanSpans(meta.vars, text, raw.trimStart().length - raw.length)), auto ? "zusatz autonom" : "zusatz leitung", auto ? autonomousSuffix(lang) : leadSuffix(lang, leadStore.limit));
+    b.prompt = long.text; meta = { ...meta, vars: long.vars };
+  }
   // Eigener Worktree: neuer Ordner <projekt>-<branch> neben dem Projekt, der Agent startet dort
   let worktree: string | undefined, wt: Awaited<ReturnType<typeof addWorktree>> | undefined;
   const repoDir = cwd;
@@ -3633,7 +3666,7 @@ async function startNewAgent(b: any, waitReady = false): Promise<{ pane: string;
   const warnings: string[] = [];
   if (!b.shell) freshProjects.allow(agent, repoDir, [cwd], !!settings.autoTrust);
   let pane;
-  try { pane = await actions.startAgent({ ws: b.ws || undefined, newSpace: b.newSpace || undefined, cwd, mode: b.mode, model, effort, prompt: b.prompt, shell: !!b.shell, agent, name: typeof b.name === "string" ? b.name : undefined, waitReady, onWarn: waitReady ? (w: string) => warnings.push(w) : undefined }); }
+  try { pane = await actions.startAgent({ ws: b.ws || undefined, newSpace: b.newSpace || undefined, cwd, mode: b.mode, model, effort, prompt: b.prompt, shell: !!b.shell, agent, name: typeof b.name === "string" ? b.name : undefined, waitReady, onWarn: waitReady ? (w: string) => warnings.push(w) : undefined, meta }); }
   catch (e) {
     if (wt) { await dropWorktree(exec, repoDir, wt).catch(() => {}); dropWt(wt.dir); saveWts(); }
     throw e;
@@ -3708,11 +3741,13 @@ if (!DOCKER) {
   if (readMarker(STATE_DIR)) setTimeout(tryHealthy, HEALTHY_AFTER);
 }
 // KI für den Einzeiler in der Mitteilung: eingerichteter Anbieter, sonst Haiku über "claude -p" mit dem Abo
-const pushAsk = async (prompt: string): Promise<string> => {
-  const ask = aiAsk();
-  if (ask) return ask({ system: "Du schreibst sehr kurze Mitteilungstexte.", user: prompt, claudeModel: "haiku", timeoutMs: 25_000 });
+const pushAsk = async (prompt: string, vars: Span[], id: string): Promise<string> => {
+  const ask = aiAsk(), log: PromptMeta = { ...aboutPane(id), src: "push", auto: true };
+  if (ask) return ask({ system: "Du schreibst sehr kurze Mitteilungstexte.", user: prompt, vars: { user: vars }, log, claudeModel: "haiku", timeoutMs: 25_000 });
   if (!aiProvider()) return "";
-  const r = await exec(["claude", "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--", prompt], { cwd: "/tmp", timeoutMs: 25_000 });
+  const done = recordPrompt({ ...log, kind: "claude", model: "haiku", parts: [{ k: "user", text: prompt, vars }] });
+  const r = await exec(["claude", "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--", prompt], { cwd: "/tmp", timeoutMs: 25_000 }).catch(e => { done(e); throw e; });
+  done(r.code === 0 ? undefined : (r.err || r.out).trim().slice(0, 300) || "Beendet mit Code " + r.code);
   return r.code === 0 ? r.out : "";
 };
 // Entprellt (push.ts): erst wenn der Zustand ein paar Sekunden steht, und dieselbe Freigabe nicht zweimal kurz hintereinander
@@ -3773,7 +3808,7 @@ function schedulePush(a: Agent, to: Status) {
       const rev = [...(i?.feed || [])].reverse();
       const reply = (rev.find(f => f.t === "text") as { v: string } | undefined)?.v || "";
       const ask = (rev.find(f => f.t === "user") as { v: string } | undefined)?.v || "";
-      const summary = await oneLiner(pushAsk, cur.project, ask, reply, L());
+      const summary = await oneLiner((p, vars) => pushAsk(p, vars, cur.id), cur.project, ask, reply, L());
       await pushHub.notifyAll({ ...basePayload(cur, to, L(), true, reply, summary), waiting });
       return "";
     }
@@ -3814,11 +3849,13 @@ const leadMayPush = (a: Agent | undefined, project: string, to: Status) => shoul
 function openMissions() { return leadStore.missions.filter(m => m.state === "open").map(m => publicMission(m, leadPaneStatus)); }
 // Nachricht an den Leitagent: arbeitet oder wartet er, in die Warteschlange mit seinem Ordner (eine neu vergebene Fenster-ID
 // bekommt sie so nicht), sonst sofort. Läuft er nicht mehr, entfällt sie.
-async function toLead(lead: string, leadCwd: string, text: string) {
+// auto: von selbst (Bericht), sonst nach einer Entscheidung des Nutzers
+async function toLead(lead: string, leadCwd: string, msg: string | Marked, auto = false) {
   const a = leadAgent(lead, leadCwd);
   if (!a) return;
-  if (holdsBack(a) || mcpWaiting(a)) { queue.push(lead, text, undefined, leadCwd); scheduleState(); return; }
-  try { await actions.sendPrompt(lead, text); } catch { queue.push(lead, text, undefined, leadCwd); scheduleState(); }
+  const text = String(msg), meta: SendMeta = { src: "lead", auto, vars: msg instanceof Marked ? msg.vars : undefined };
+  if (holdsBack(a) || mcpWaiting(a)) { queue.push(lead, text, undefined, leadCwd, meta); scheduleState(); return; }
+  try { await actions.sendPrompt(lead, text, meta); } catch { queue.push(lead, text, undefined, leadCwd, meta); scheduleState(); }
 }
 // Berichte je Leitagent 30 s sammeln (leadreports.ts), dann mit Fazit, PR und offener Frage in einer Nachricht zustellen
 const leadReports = new ReportBuffer((lead, leadCwd, rs) => { void sendLeadReports(lead, leadCwd, rs).catch(e => console.error("Leitagent, Bericht:", e)); });
@@ -3831,7 +3868,7 @@ async function sendLeadReports(lead: string, leadCwd: string, rs: Report[]) {
     child: r => { const a = leadAgent(r.task.pane, r.task.cwd); return a ? { id: a.id, waiting: mcpWaiting(a) } : undefined; },
     summary: id => mcpDeps.summary(id), question: async id => (await mcpDeps.dialog(id))?.question,
   });
-  await toLead(lead, leadCwd, leadReportText(leadLang(), items, f.open));
+  await toLead(lead, leadCwd, leadReportMarked(leadLang(), items, f.open), true);
   // Zugestellt (oder in der Warteschlange, die bleibt über einen Neustart): nie ein zweites Mal
   saveLead(markDelivered(leadStore, f.reports));
 }
@@ -3908,8 +3945,9 @@ const leadApi: LeadApi = {
     try {
       const n = poller.snapshot.agents.length, max = mcpMaxAgents();
       if (n >= max) throw new LeadError(409, "Limit reached: " + n + " agents are running, at most " + max + " may run (app setting under Remote control). Wait for a report or ask the user to close an agent.");
-      const prompt = t.task + (context ? "\n\n" + context : "") + (t.autonomous ? autonomousSuffix(leadLang()) : "");
-      r = await mcpDeps.start({ project: t.project, kind: t.kind, prompt, title: t.title, model: t.model, effort: t.effort, mode: t.mode, branch: t.branch, origin: "lead" });
+      const base = mark({ n: "aufgabe", x: t.task }, ...(context ? ["\n\n", { n: "kontext", x: context }] : []));
+      const prompt = t.autonomous ? withSuffix(base, "zusatz autonom", autonomousSuffix(leadLang())) : base;
+      r = await mcpDeps.start({ project: t.project, kind: t.kind, prompt: prompt.text, vars: prompt.vars, title: t.title, model: t.model, effort: t.effort, mode: t.mode, branch: t.branch, origin: "lead" });
     } catch (e: any) {
       // Nicht gestartet: die Teilaufgabe bleibt freigegeben und startbar
       saveLead(startFailed(leadStore, mission.id, t.id));
@@ -3938,8 +3976,9 @@ const leadApi: LeadApi = {
     if (!text) throw new LeadError(400, "text is missing");
     // Wartet er auf dich, nicht in seine Frage tippen: in die Warteschlange, die folgt nach deiner Antwort
     let res: "sent" | "queued";
-    if (mcpWaiting(a)) { queue.push(a.id, text, undefined, homeOf(a)); scheduleState(); res = "queued"; }
-    else res = await mcpDeps.send(a.id, text);
+    const meta: SendMeta = { src: "lead", auto: true };
+    if (mcpWaiting(a)) { queue.push(a.id, text, undefined, homeOf(a), meta); scheduleState(); res = "queued"; }
+    else res = await mcpDeps.send(a.id, text, meta);
     leadLog(c.id, mission.project, "Nachricht an " + t.id + (res === "queued" ? " (Warteschlange): " : ": ") + text.slice(0, 300));
     return res;
   },
@@ -3982,7 +4021,7 @@ const missionsDeps = {
     saveLead(r.store);
     leadLog(r.mission.lead, r.mission.project, "Plan entschieden: " + (r.approved.length ? "freigegeben " + r.approved.map(t => t.id).join(", ") : "nichts freigegeben") +
       (r.dropped.length ? ", abgelehnt " + r.dropped.map(t => t.id).join(", ") : "") + (note ? "\n\n" + note : ""));
-    await toLead(r.mission.lead, r.mission.leadCwd, leadDecisionText(leadLang(), r.approved, r.dropped, note));
+    await toLead(r.mission.lead, r.mission.leadCwd, leadDecisionMarked(leadLang(), r.approved, r.dropped, note));
   },
   // Alle Teilagents archiviert beenden (wie stop_agent mit archive und force); scheitert einer, kommen die anderen trotzdem dran.
   // Nur offene Vorhaben (stopMission), sonst trügen die Teilaufgaben womöglich längst neu vergebene Fenster-IDs
@@ -4014,7 +4053,7 @@ const claudeCost = async (a: Agent): Promise<number | null> => {
 waechter = new Waechter({
   agents: () => poller.snapshot.agents, screen: readVisible, logMtime: mtimeOf, cost: claudeCost,
   dialogOpen: async a => maybeBlocked.has(a.id) || !!(await actions.dialog(a.id).catch(() => null)),
-  keys: (id, k) => actions.sendKeys(id, k), prompt: (id, t) => actions.sendPrompt(id, t),
+  keys: (id, k) => actions.sendKeys(id, k), prompt: (id, t) => actions.sendPrompt(id, t, { src: "waechter", auto: true }),
   notify: p => pushHub.notifyAll(p).catch(e => console.error("Push:", e)),
   settings: () => settings, muted: a => isListed(mutes, a) || projectMuted(a), lang: L,
   changed: pane => { scheduleState(); if (pane) broadcast({ type: "feed", pane }); },
