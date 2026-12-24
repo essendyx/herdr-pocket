@@ -3,7 +3,7 @@ import { keepOnly, lruSet } from "../server/bounded.ts";
 import { mkdtempSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { readSlim, slimCacheSize } from "../server/transcript.ts";
+import { readSessionFile, sessionFilesCached } from "../server/transcript.ts";
 
 test("keepOnly: Einträge geschlossener Panes fliegen aus allen Maps", () => {
   const a = new Map([["w1:p1", 1], ["w1:p2", 2]]), b = new Map([["w1:p2", "x"], ["w9:p9", "y"]]);
@@ -18,8 +18,8 @@ test("lruSet: höchstens max Einträge, der zuletzt benutzte bleibt", () => {
   expect([...m.entries()]).toEqual([["a", 3], ["c", 4]]);
 });
 
-test("readSlim merkt sich nur eine begrenzte Zahl von Verläufen", async () => {
+test("readSessionFile merkt sich nur eine begrenzte Zahl von Verläufen", async () => {
   const dir = mkdtempSync(join(tmpdir(), "slim-"));
-  for (let i = 0; i < 40; i++) { const f = join(dir, i + ".jsonl"); writeFileSync(f, '{"a":1}\n'); await readSlim(f); }
-  expect(slimCacheSize()).toBeLessThanOrEqual(16);
+  for (let i = 0; i < 40; i++) { const f = join(dir, i + ".jsonl"); writeFileSync(f, '{"a":1}\n'); await readSessionFile(f); }
+  expect(sessionFilesCached()).toBeLessThanOrEqual(16);
 });

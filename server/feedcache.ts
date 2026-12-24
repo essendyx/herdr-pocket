@@ -10,11 +10,11 @@ export class FeedCache<T> {
   set(pane: string, key: string, mtime: number, info: T) { this.map.set(pane, { key, mtime, info }); }
 }
 
-// Fenster des Chats: so viele Einträge vom Ende schickt /feed (Vorgabe 300, in Schritten von 300 bis höchstens 6000).
-// more: es gibt ältere, die ein größeres Fenster noch liefert; am Höchstwert nicht mehr, sonst lüde der Knopf nichts nach
-export const FEED_STEP = 300, FEED_MAX = 6000;
-export function feedPage<T>(all: T[], v: string | null): { feed: T[]; more: boolean } {
-  const q = Math.floor(Number(v));
-  const n = Number.isFinite(q) && q > FEED_STEP ? Math.min(q, FEED_MAX) : FEED_STEP;
-  return { feed: all.slice(-n), more: all.length > n && n < FEED_MAX };
+// Seiten des Chats: /feed schickt die letzten FEED_STEP Einträge, mit ?before=<Stelle> die Seite davor, bis zum Anfang.
+// from ist die Stelle des ersten Eintrags im ganzen Verlauf; daran setzt der Chat Seiten und neues Ende zusammen.
+export const FEED_STEP = 300;
+export function feedPage<T>(all: T[], before: string | null): { feed: T[]; from: number; more: boolean } {
+  const b = before === null || !/^\d+$/.test(before) ? all.length : Math.min(Number(before), all.length);
+  const from = Math.max(0, b - FEED_STEP);
+  return { feed: all.slice(from, b), from, more: from > 0 };
 }

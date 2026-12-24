@@ -15,8 +15,6 @@ import { readAgy, agyMtime, agySessionExists } from "./agy.ts";
 import { ctxPercent, opencodeWindow } from "./ctxwin.ts";
 
 const MAX_DIFF_LINES = 300;
-// Genug für das Nachladen älterer Einträge im Chat (bis FEED_MAX in feedcache.ts)
-const MAX_FEED = 6000;
 // git push eines Agents (für die CI im Chat, git.ts pushTargets)
 const PUSH_RE = /\bgit\s+(?:-C\s+\S+\s+)?push\b/;
 function notePush(info: SessionInfo, cmd: unknown, at: number, out?: unknown) {
@@ -223,7 +221,7 @@ function parseCodexLines(lines: any[], cwd = ""): SessionInfo {
       (feed[i] as any).s = /^Script failed|"exit_code":\s*[1-9]|Exit code: [1-9]|error/i.test(out.slice(0, 400)) ? "err" : "ok";
     }
   }
-  info.feed = feed.slice(-MAX_FEED);
+  info.feed = feed;
   info.ctx = ctxPercent(info.ctxTok, info.ctxWin);
   return info;
 }
@@ -378,7 +376,7 @@ export function readOpencode(sessionId: string, cwd = "", path?: string): Sessio
       const todos = d.query("select content, status from todo where session_id = ? order by position").all(sessionId) as any[];
       if (todos.length) info.plan = planOf(todos.map(t => ({ text: t.content, status: t.status })));
     } catch {}
-    info.feed = feed.slice(-MAX_FEED);
+    info.feed = feed;
     info.ctxWin = opencodeWindow(info.model);
     info.ctx = ctxPercent(info.ctxTok, info.ctxWin);
     return info;
