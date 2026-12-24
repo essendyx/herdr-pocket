@@ -38,7 +38,7 @@
   function setHash(h) { if (IOS_APP) return; try { history.replaceState(null, "", h); } catch (_) {} }
   function openAgent(id) {
     if (!byId(id)) { toast("Agent läuft nicht mehr"); return; }
-    state.shell = null; state.agent = id; state.view = hasChat(byId(id)) ? "chat" : "term"; state.planOpen = false; H.feedStick = true; delete feedN[id];
+    state.shell = null; state.agent = id; state.view = hasChat(byId(id)) ? "chat" : "term"; state.planOpen = false; H.feedStick = true; dropOlder(id);
     if (!isListTab(state.tab)) state.tab = state.list;
     markTabs(); app.dataset.mview = "main";
     setHash("#agent-" + id.replace(/:/g, "-"));
@@ -66,24 +66,50 @@
     const n = (fbTries[id] = (fbTries[id] || 0) + 1);
     if (n <= 6) setTimeout(() => { if (state.agent === id) loadFeed(id); }, 1500 * n);
   }
-  // Der Server schickt nur die letzten Einträge (300). Beim Hochscrollen bis zum Anfang oder per Knopf holt loadOlder jeweils
-  // 300 mehr: feedN merkt sich je Agent das größere Fenster, auch für das laufende Nachladen. Beim Öffnen gilt wieder 300.
-  const FEED_STEP = 300, feedN = {};
+  // Der Server schickt nur die letzten Einträge (300) und nennt mit from ihre Stelle im ganzen Verlauf. Beim Hochscrollen
+  // bis zum Anfang oder per Knopf holt loadOlder die Seite davor (?before=), so oft, bis der Anfang da ist. Danach kommt
+  // vom Server weiter nur das Ende: withOlder setzt es an das Nachgeladene. Beim Öffnen gilt wieder nur das Ende.
+  const FEED_STEP = 300;
   let olderBusy = false;
+  const itemKey = x => x && JSON.stringify([x.t, x.k, x.v, x.a, x.f, x.cmd, x.at]);
+  function withOlder(prev, r) {
+    const k = prev && prev.older ? r.from - prev.from : 0;
+    // Nur, wenn beide sich überlappen und dort derselbe Eintrag steht; sonst (anderer Verlauf, zu viel Neues) nur das Ende
+    if (!(k > 0 && k < prev.feed.length) || itemKey(prev.feed[k]) !== itemKey(r.feed[0])) return r;
+    return Object.assign(r, { feed: prev.feed.slice(0, k).concat(r.feed), from: prev.from, more: prev.from > 0, older: true });
+  }
+  function dropOlder(id) {
+    const F = feeds[id]; if (!F || !F.older) return;
+    const cut = Math.max(0, F.feed.length - FEED_STEP);
+    feeds[id] = Object.assign({}, F, { feed: F.feed.slice(cut), from: F.from + cut, more: F.from + cut > 0, older: false });
+  }
   async function loadOlder(id) {
     const F = feeds[id];
     if (olderBusy || !id || !F || !F.more) return;
     olderBusy = H.olderBusy = true;
     renderMain();
-    // Scrollstand halten: nach dem Neuzeichnen um die neu hinzugekommene Höhe weiter unten (main.js, keepComposer)
-    const fs = $("#feedScroll"); if (fs && fs.clientHeight > 0) H.feedAnchor = { h: fs.scrollHeight, top: fs.scrollTop };
-    feedN[id] = Math.max(FEED_STEP, (F.feed || []).length) + FEED_STEP;
-    try { await loadFeed(id); } finally { olderBusy = H.olderBusy = false; H.feedAnchor = null; if (state.agent === id) renderMain(); }
+    let r = null;
+    try { r = await API.get("/api/agents/" + encodeURIComponent(id) + "/feed?before=" + F.from); } catch (e) { toast(e.message || "Fehler"); }
+    olderBusy = H.olderBusy = false;
+    const cur = feeds[id];
+    // Nur anfügen, wenn der Chat noch an derselben Stelle beginnt (nicht inzwischen neu geöffnet oder geleert)
+    if (r && cur && cur.from === F.from && itemKey(cur.feed[0]) === itemKey(F.feed[0])) {
+      feeds[id] = Object.assign({}, cur, { feed: r.feed.concat(cur.feed), from: r.from, more: r.more, older: true });
+      // Scrollstand halten: nach dem Neuzeichnen um die neu hinzugekommene Höhe weiter unten (main.js, keepComposer)
+      const fs = $("#feedScroll"); if (state.agent === id && fs && fs.clientHeight > 0) H.feedAnchor = { h: fs.scrollHeight, top: fs.scrollTop };
+    }
+    if (state.agent === id) renderMain();
+    H.feedAnchor = null;
   }
   async function loadFeed(id) {
-    const prev = feeds[id];
-    let sig;
-    try { const r = await API.get("/api/agents/" + encodeURIComponent(id) + "/feed" + (feedN[id] > FEED_STEP ? "?n=" + feedN[id] : "")); retryFallback(id, r); sig = JSON.stringify(r); if (prev && prev.sig === sig) return; feeds[id] = r; r.sig = sig; } catch (_) { return; }
+    let prev = feeds[id], sig;
+    try {
+      const r = await API.get("/api/agents/" + encodeURIComponent(id) + "/feed");
+      retryFallback(id, r); sig = JSON.stringify(r);
+      prev = feeds[id];   // inzwischen kann eine ältere Seite dazugekommen sein
+      if (prev && prev.sig === sig) return;
+      feeds[id] = withOlder(prev, r); feeds[id].sig = sig;
+    } catch (_) { return; }
     // Beginn der laufenden Runde aus der Statuszeile; kleine Abweichungen beim Nachladen nicht übernehmen, sonst springt die Uhr
     const sp = feeds[id].spinner;
     if (sp && sp.secs != null) {

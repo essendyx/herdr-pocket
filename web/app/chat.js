@@ -128,11 +128,19 @@
     if (x.t === "diff") return diffHTML(x, false);
     return "";
   }
+  // Diffs im Chat hängen nur an ihren Zeilen: einmal bauen und merken, sonst rechnet jedes Neuzeichnen alle
+  // Wortvergleiche neu (bei ganz geladenen langen Verläufen über eine halbe Sekunde)
+  const chatDiffs = new WeakMap();
+  function chatDiff(x, lines) {
+    let h = chatDiffs.get(x.lines);
+    if (h === undefined) chatDiffs.set(x.lines, h = diffBody(lines, "unified"));
+    return h;
+  }
   function diffHTML(x, withComment, file) {
     // Im Chat kurz und untereinander, im Tab Änderungen vollständig in der gewählten Ansicht
     const lines = withComment ? x.lines : x.lines.slice(0, 40), more = (x.more || 0) + x.lines.length - lines.length;
     return '<div class="diff"><div class="h"><span class="k" style="font-weight:600">' + (/^@@ -0,0 /.test(x.lines[0] || "") ? "Neu" : "Bearbeitet") + '</span><code>' + esc(home(x.f)) + '</code><span class="add">+' + x.add + '</span><span class="del">−' + x.del + '</span>' + (withComment ? '<button type="button" data-comment="' + esc(home(x.f)) + '">Kommentieren</button>' : "") + '</div>' +
-      diffBody(lines, withComment ? diffMode() : "unified", file) + (more > 0 ? '<div class="hint gdpad">' + esc(PL(more, "… und {n} weitere Zeile", "… und {n} weitere Zeilen")) + '</div>' : "") + '</div>';
+      (withComment ? diffBody(lines, diffMode(), file) : chatDiff(x, lines)) + (more > 0 ? '<div class="hint gdpad">' + esc(PL(more, "… und {n} weitere Zeile", "… und {n} weitere Zeilen")) + '</div>' : "") + '</div>';
   }
   // Diff-Ansicht: "split" (vorher links, nachher rechts) oder "unified" (untereinander). Ohne Wahl: breit nebeneinander.
   const diffMode = () => store.get("diffMode", null) || (innerWidth >= 900 ? "split" : "unified");

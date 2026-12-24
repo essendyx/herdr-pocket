@@ -184,53 +184,57 @@ test("patchLines: Abschnitte mit Kopfzeile und Kontext, neue Datei komplett als 
   expect(patchLines({})).toBeNull();
 });
 
-test("readSlim: große Bilder und api-request-blob verdrängen den Verlauf nicht", async () => {
-  const { readSlim } = await import("../server/transcript.ts");
-  const f = require("os").tmpdir() + "/slim-" + Math.random().toString(36).slice(2) + ".jsonl";
-  const big = "A".repeat(50_000);
-  const img = { type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t", content: [{ type: "image", source: { type: "base64", data: big } }] }] }, toolUseResult: { type: "image", file: { base64: big } } };
-  const blob = { type: "api-request-blob", message: { role: "user", content: [{ type: "text", text: big }] } };
-  const lines = [JSON.stringify({ type: "user", message: { role: "user", content: "Erste Frage" } })];
-  for (let i = 0; i < 20; i++) lines.push(JSON.stringify(img), JSON.stringify(blob));
-  await Bun.write(f, lines.join("\n") + "\n");
-  const t = await readSlim(f, 20_000);
-  expect(t.length).toBeLessThan(20_000);
-  expect(t).not.toContain("api-request-blob");
-  expect(parseTranscript(t).feed[0]).toEqual({ t: "user", v: "Erste Frage" });
-  // Angehängte Zeilen werden nachgelesen
-  const fs = require("fs");
-  fs.appendFileSync(f, JSON.stringify({ type: "user", message: { role: "user", content: "Zweite Frage" } }) + "\n");
-  const t2 = await readSlim(f, 20_000);
-  expect(parseTranscript(t2).feed.filter(x => x.t === "user").map((x: any) => x.v)).toEqual(["Erste Frage", "Zweite Frage"]);
+// Verlaufsdatei nach und nach gelesen (readSessionFile): dasselbe Ergebnis wie die ganze Datei auf einmal, ohne Obergrenze
+const tmpFile = () => require("os").tmpdir() + "/verlauf-" + Math.random().toString(36).slice(2) + ".jsonl";
+test("readSessionFile: langer Verlauf mit großen Werkzeug-Ergebnissen ist bis zur ersten Nachricht da", async () => {
+  const { readSessionFile } = await import("../server/transcript.ts");
+  const f = tmpFile(), big = "x y ".repeat(5_000), at = "2026-12-24T10:00:00.000Z";
+  const rows: any[] = [{ type: "user", uuid: "u0", timestamp: at, message: { role: "user", content: "Erste Frage" } }];
+  for (let i = 0; i < 700; i++) rows.push(
+    { type: "assistant", uuid: "a" + i, timestamp: at, message: { role: "assistant", model: "claude-opus-5-6", content: [{ type: "text", text: "Schritt " + i }, { type: "tool_use", id: "r" + i, name: "Read", input: { file_path: "/a/b" + i } }] } },
+    { type: "user", uuid: "t" + i, timestamp: at, hostContent: big, toolUseResult: { file: { content: big } }, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "r" + i, content: big }] } },
+    { type: "api-request-blob", message: { role: "user", content: [{ type: "text", text: "nie zeigen" }] } });
+  await Bun.write(f, rows.map(r => JSON.stringify(r)).join("\n") + "\n");
+  expect(Bun.file(f).size).toBeGreaterThan(8 * 1024 * 1024);
+  const i = (await readSessionFile(f))!;
+  expect(i.feed[0]).toEqual({ t: "user", v: "Erste Frage", at: Date.parse(at) });
+  expect(i.feed.length).toBe(1401);
+  expect(JSON.stringify(i.feed)).not.toContain("nie zeigen");
 });
 
-// Claude Code schreibt zu jedem Werkzeug das volle Ergebnis mehrfach in den Verlauf (toolUseResult, hostContent …). Das
-// verdrängte die alten Nachrichten aus dem gelesenen Ende: der Chat begann mittendrin und bot kein Nachladen an.
-test("readSlim: Felder, die der Chat nicht zeigt, verdrängen alte Nachrichten nicht; das Ergebnis bleibt gleich", async () => {
-  const { readSlim } = await import("../server/transcript.ts");
-  const f = require("os").tmpdir() + "/slim-" + Math.random().toString(36).slice(2) + ".jsonl";
-  const big = "x y ".repeat(5_000), at = "2026-12-24T10:00:00.000Z";
-  const rows: any[] = [{ type: "user", uuid: "u0", cwd: "/a", timestamp: at, message: { role: "user", content: "Erste Frage" } }];
-  for (let i = 0; i < 20; i++) rows.push(
-    { type: "attachment", uuid: "h" + i, attachment: { type: "skill_listing", content: big }, rendered: big },
-    { type: "assistant", uuid: "a" + i, cwd: "/a", timestamp: at, wireToolInputs: big, message: { role: "assistant", model: "claude-opus-5-6", usage: { input_tokens: 5, cache_read_input_tokens: 7 }, content: [{ type: "thinking", thinking: big }, { type: "text", text: "Schritt " + i }, { type: "tool_use", id: "r" + i, name: "Read", input: { file_path: "/a/b" + i } }] } },
-    { type: "user", uuid: "t" + i, timestamp: at, hostContent: big, toolUseResult: { type: "text", file: { content: big } }, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "r" + i, content: big }] } },
-    { type: "call-started", input: big });
-  rows.push(
-    { type: "assistant", uuid: "e", timestamp: at, message: { role: "assistant", model: "claude-opus-5-6", content: [{ type: "tool_use", id: "e1", name: "Edit", input: { file_path: "/a/c", old_string: big, new_string: big } }, { type: "tool_use", id: "p1", name: "Bash", input: { command: "git push" } }] } },
-    { type: "user", uuid: "e2", timestamp: at, toolUseResult: { filePath: "/a/c", originalFile: big, structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-b", "+c"] }] }, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "e1", content: "ok" }] } },
-    { type: "user", uuid: "e3", timestamp: at, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "p1", content: [{ type: "text", text: "   1a2b3c4..5d6e7f8  fix-a -> fix-a" }] }] } },
-    { type: "user", uuid: "x1", parentUuid: "e3", timestamp: at, message: { role: "user", content: "Falscher Weg" } },
-    // Zurückgespult auf eine Anhang-Zeile: auch deren uuid muss erhalten bleiben
-    { type: "attachment", uuid: "h99", parentUuid: "x1", attachment: { type: "skill_listing", content: big } },
-    { type: "user", uuid: "x2", parentUuid: "e3", timestamp: at, message: { role: "user", content: "Zweite Frage" } });
-  const raw = rows.map(r => JSON.stringify(r)).join("\n") + "\n";
-  await Bun.write(f, raw);
-  const t = await readSlim(f, 30_000);
-  const slim = parseTranscript(t);
-  expect(slim.feed[0]).toEqual({ t: "user", v: "Erste Frage", at: Date.parse(at) });
-  expect(slim).toEqual(parseTranscript(raw));
-  expect(slim.pushes![0].out).toContain("fix-a -> fix-a");
+test("readSessionFile: angehängte Zeilen, Zurückspulen und späte Ergebnisse wie beim Lesen am Stück", async () => {
+  const { readSessionFile } = await import("../server/transcript.ts");
+  const { appendFileSync, writeFileSync } = await import("fs");
+  const f = tmpFile(), at = "2026-12-24T10:00:00.000Z", msg = (uuid: string, parentUuid: string | null, content: any, x = {}) => ({ type: "user", uuid, parentUuid, timestamp: at, message: { role: "user", content }, ...x });
+  const rows: any[] = [
+    msg("u0", null, "Erste Frage"),
+    { type: "assistant", uuid: "a1", timestamp: at, message: { role: "assistant", content: [{ type: "tool_use", id: "e1", name: "Edit", input: { file_path: "/a/c" } }, { type: "tool_use", id: "p1", name: "Bash", input: { command: "git push" } }] } },
+    msg("t1", "a1", [{ type: "tool_result", tool_use_id: "e1", content: "ok" }], { toolUseResult: { filePath: "/a/c", structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-b", "+c"] }] } }),
+    msg("t2", "t1", [{ type: "tool_result", tool_use_id: "p1", content: "   1a2b3c4..5d6e7f8  fix-a -> fix-a" }]),
+    msg("x1", "t2", "Falscher Weg größer"),
+    { type: "attachment", uuid: "h1", parentUuid: "x1", attachment: { type: "skill_listing", content: "x" } },
+    msg("x2", "t2", "Zweite Frage"),
+    msg("x3", "x2", "Dritte Frage"),
+  ];
+  writeFileSync(f, "");
+  let raw = "";
+  for (const r of rows) {
+    const line = Buffer.from(JSON.stringify(r) + "\n"), cut = Math.max(line.indexOf(0xc3) + 1, 20);   // mitten in der Zeile, beim ö mitten im Zeichen
+    appendFileSync(f, line.subarray(0, cut));
+    expect(await readSessionFile(f)).toEqual(parseTranscript(raw));
+    appendFileSync(f, line.subarray(cut));
+    raw += line.toString();
+    // Gleichzeitige Leser dürfen keine Zeile doppelt zählen
+    const [a, b] = await Promise.all([readSessionFile(f), readSessionFile(f)]);
+    expect(a).toEqual(parseTranscript(raw));
+    expect(b).toEqual(a);
+  }
+  const before = (await readSessionFile(f))!, n = before.feed.length;
+  expect(before.feed.map(x => (x as any).v).filter(Boolean)).toEqual(["Erste Frage", "Zweite Frage", "Dritte Frage"]);
+  // Datei neu geschrieben und kürzer: von vorn lesen. Ein früher geliefertes Ergebnis ändert sich dabei nicht
+  writeFileSync(f, JSON.stringify(rows[0]) + "\n");
+  expect((await readSessionFile(f))!.feed.length).toBe(1);
+  expect(before.feed.length).toBe(n);
 });
 
 test("!-Befehl aus dem Terminal wird ein bash-Eintrag mit Zeit und Ausgabe", () => {
@@ -276,21 +280,6 @@ test("antworten-Block: Texte mit !, / oder # am Anfang und Steuerzeichen fallen 
   // Nur gefährliche Einträge: der Block bleibt sichtbar stehen, statt harmlos auszusehen
   const nur = blk([{ label: "Ja", text: "!rm -rf ~" }]);
   expect(splitAnswers(nur)).toEqual({ v: nur });
-});
-
-test("readSlim: halbes UTF-8-Zeichen am Dateiende verschiebt die Leseposition nicht", async () => {
-  const { readSlim } = await import("../server/transcript.ts");
-  const { mkdtempSync, writeFileSync, appendFileSync } = await import("fs");
-  const { tmpdir } = await import("os");
-  const f = (await import("path")).join(mkdtempSync((await import("path")).join(tmpdir(), "slim-")), "s.jsonl");
-  writeFileSync(f, '{"a":"eins"}\n');
-  await readSlim(f);
-  const line = Buffer.from('{"a":"größer"}\n');
-  const cut = line.indexOf(0xc3) + 1;   // mitten im ö
-  appendFileSync(f, line.subarray(0, cut));
-  expect(await readSlim(f)).toBe('{"a":"eins"}\n');
-  appendFileSync(f, line.subarray(cut));
-  expect(await readSlim(f)).toBe('{"a":"eins"}\n{"a":"größer"}\n');
 });
 
 // Jede Nachricht im Chat zeigt ihre Zeit: deine Nachrichten und die Antworten des Agents tragen at aus dem Verlauf

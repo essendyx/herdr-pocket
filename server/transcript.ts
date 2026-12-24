@@ -130,7 +130,9 @@ const isInternal = (s: string) => /^\s*<(system-reminder|command-|local-command|
 // "Fable 5.2" -> "claude-fable-5-2"; volle IDs bleiben
 export const modelIdOf = (n: string): string => /^claude-/.test(n) ? n : "claude-" + n.trim().toLowerCase().replace(/[\s.]+/g, "-");
 
-export function parseTranscript(text: string): SessionInfo {
+// Liest einen Verlauf Zeile für Zeile: push nimmt die nächste Zeile auf, info liefert den Stand bis dahin. So kostet
+// jede Änderung nur die neuen Zeilen, und der Verlauf bleibt vollständig, egal wie groß die Datei ist.
+function transcriptParser() {
   const feed: FeedItem[] = [];
   const toolIndex = new Map<string, number>();
   // Diff je Werkzeug-Eintrag, erst am Ende hinter ihm eingereiht: so verschiebt sich unterwegs kein Index
@@ -165,10 +167,10 @@ export function parseTranscript(text: string): SessionInfo {
   const feedAt = new Map<string, number>();
   let prevUuid: string | null = null;
 
-  for (const line of text.split("\n")) {
-    if (!line.trim()) continue;
+  const push = (line: string): void => {
+    if (!line.trim()) return;
     let o: any;
-    try { o = JSON.parse(line); } catch { continue; }
+    try { o = JSON.parse(line); } catch { return; }
     if (prevUuid) { feedAt.set(prevUuid, feed.length); prevUuid = null; }
     if (o && typeof o.uuid === "string" && !o.isSidechain) prevUuid = o.uuid;
     if (o && (o.type === "assistant" || o.type === "user") && typeof o.cwd === "string" && o.cwd.startsWith("/")) workDir = o.cwd;
@@ -177,7 +179,7 @@ export function parseTranscript(text: string): SessionInfo {
       const ts = Date.parse(o.timestamp);
       if (ts > last) last = ts;
     }
-    if (!o || typeof o !== "object") continue;
+    if (!o || typeof o !== "object") return;
 
     if (o.type === "queue-operation") {
       const c = typeof o.content === "string" ? o.content : null;
@@ -189,7 +191,7 @@ export function parseTranscript(text: string): SessionInfo {
         if (i < 0) i = queue.indexOf(null);
         if (i >= 0) queue.splice(i, 1);
       }
-      continue;
+      return;
     }
     // Während Claude arbeitet, reiht Claude Code neue Nachrichten ein und reicht sie mitten in der Runde nach.
     // Sie stehen dann nicht als user-Zeile im Verlauf, sondern als Anhang. Nur die vom Menschen zeigen.
@@ -202,30 +204,30 @@ export function parseTranscript(text: string): SessionInfo {
         const ts = Date.parse(o.timestamp);
         if (ts > last) last = ts;
       }
-      continue;
+      return;
     }
 
     if (o.type === "system" && !o.isSidechain && o.promptSubmitEnding?.ending?.kind === "dropped_by_hook") {
       dropped = { id: String(o.uuid || o.timestamp), at: Date.parse(o.timestamp) || 0, reason: String(o.promptSubmitEnding.ending.reason || "") };
-      continue;
+      return;
     }
-    if (o.type === "system" && !o.isSidechain && o.subtype === "turn_duration") { turnDone = true; continue; }
+    if (o.type === "system" && !o.isSidechain && o.subtype === "turn_duration") { turnDone = true; return; }
     if (!o.isSidechain && (o.type === "assistant" || (o.type === "user" && !o.isMeta))) { turnDone = false; awaitsReply = o.type === "user"; }
-    if (o.type === "permission-mode") { mode = o.permissionMode ?? mode; continue; }
-    if (o.type === "system" && o.subtype === "compact_boundary") { compactTrigger = String(o.compactMetadata?.trigger || ""); ctxTok = Number(o.compactMetadata?.postTokens) || 0; continue; }
+    if (o.type === "permission-mode") { mode = o.permissionMode ?? mode; return; }
+    if (o.type === "system" && o.subtype === "compact_boundary") { compactTrigger = String(o.compactMetadata?.trigger || ""); ctxTok = Number(o.compactMetadata?.postTokens) || 0; return; }
     if (att && att.type === "model" && att.identity) {
       longCtx = isLongModel(att.identity.modelId) || isLongModel(att.identity.marketingName);
       // Schon vor der ersten Antwort die genaue ID (ohne Zusatz wie [1m])
       const id = String(att.identity.modelId || "").replace(/\[[^\]]*\]$/, "");
       if (id) { model = id; cfgAt = Date.parse(o.timestamp) || cfgAt; }
-      continue;
+      return;
     }
     if (o.type === "user" && o.isCompactSummary) {
       const c = o.message?.content;
       const raw = typeof c === "string" ? c : Array.isArray(c) ? c.map((x: any) => (x && x.type === "text" ? x.text : "")).join("\n") : "";
       feed.push({ t: "compact", trigger: compactTrigger, v: compactText(raw) });
       compactTrigger = "";
-      continue;
+      return;
     }
 
     // /model und /effort im Terminal: gilt sofort, nicht erst ab der nächsten Antwort
@@ -235,7 +237,7 @@ export function parseTranscript(text: string): SessionInfo {
       if (em) { effort = em[1]; cfgAt = Date.parse(o.timestamp) || cfgAt; }
     }
     if (o.type === "assistant" && o.message && typeof o.message === "object") {
-      if (o.isSidechain) continue;
+      if (o.isSidechain) return;
       // "<synthetic>": Meldungen von Claude Code selbst, kein Modell
       const answered = o.message.model !== "<synthetic>" ? o.message.model : null;
       model = answered ?? model;
@@ -267,11 +269,11 @@ export function parseTranscript(text: string): SessionInfo {
         if (EDIT_TOOLS.has(c.name)) editTool.set(c.id, c.name);
         feed.push({ t: "tool", k: c.name, a: describe(c.name, c.input), s: "run" });
       }
-      continue;
+      return;
     }
 
     if (o.type === "user" && o.message && typeof o.message === "object") {
-      if (o.isSidechain) continue;
+      if (o.isSidechain) return;
       const content = o.message.content;
       if (Array.isArray(content) && content.some((c: any) => c?.type === "tool_result")) {
         for (const c of content) {
@@ -297,20 +299,20 @@ export function parseTranscript(text: string): SessionInfo {
             diffs.set(feed[i], diff);
           }
         }
-        continue;
+        return;
       }
       if (o.isMeta) {
         // Claude Code bettet ein eingefügtes Bild als "[Image #N]" ein und nennt den Pfad in einer Meta-Zeile danach
         const srcs = [...(userText(content) || "").matchAll(/\[Image: source: ([^\]\n]+)\]/g)].map(m => m[1].trim());
         const last = feed[feed.length - 1];
         if (srcs.length && last && last.t === "user") last.v = last.v.replace(/\[Image #\d+\]/g, m => srcs.shift() ?? m);
-        continue;
+        return;
       }
       const t = userText(content);
       if (t && /^\s*<bash-input>/.test(t)) {
         feed.push({ t: "bash", cmd: tagText(t, "bash-input").trim(), at: Date.parse(o.timestamp) || 0 });
         dropped = null;
-        continue;
+        return;
       }
       if (t && /^\s*<bash-(stdout|stderr)>/.test(t)) {
         const b = [...feed].reverse().find(x => x.t === "bash") as Extract<FeedItem, { t: "bash" }> | undefined;
@@ -321,7 +323,7 @@ export function parseTranscript(text: string): SessionInfo {
           const err = tagText(t, "bash-stderr");
           if (err) b.err = err.split("\n").slice(-MAX_BASH_LINES).join("\n");
         }
-        continue;
+        return;
       }
       if (t && t.trim() && !isInternal(t)) {
         // Hängt die Nachricht an einer früheren Zeile und läge dazwischen eine eigene Nachricht, wurde zurückgespult:
@@ -334,18 +336,24 @@ export function parseTranscript(text: string): SessionInfo {
         feed.push({ t: "user", v: t, ...stamp(o.timestamp) }); dropped = null;
       }
     }
-  }
+  };
 
-  if (!plan.length && tasks.size) {
-    plan = [...tasks.values()].map(t => [t.title, t.status === "completed" ? "done" : t.status === "in_progress" ? "run" : "todo"]);
-  }
-  const pending = queue.filter((c): c is string => !!c && !!c.trim() && !isInternal(c));
-  // Letztes Werkzeug noch ohne Ergebnis (z. B. eine offene Frage): herdr erkennt hochgescrollte Fragen nicht als "wartet"
-  const lastTool = [...feed].reverse().find(x => x.t === "tool") as Extract<FeedItem, { t: "tool" }> | undefined;
-  const openTool = lastTool && lastTool.s === "run" ? lastTool.k : null;
-  const ctxWin = claudeWindow(longCtx || isLongModel(model), maxSeen);
-  const all = diffs.size ? feed.flatMap(x => { const d = diffs.get(x); return d ? [x, d] : [x]; }) : feed;
-  return { last, pending, feed: all, plan, subs: openAgents.size, ctx: ctxPercent(ctxTok, ctxWin), ctxTok, ctxWin, model, effort, cfgAt, mode, changes: all.filter(x => x.t === "diff"), browserAt, openTool, dropped, workDir, turnDone, awaitsReply, pushes };
+  const info = (): SessionInfo => {
+    const steps: PlanStep[] = plan.length ? plan : [...tasks.values()].map(t => [t.title, t.status === "completed" ? "done" : t.status === "in_progress" ? "run" : "todo"]);
+    const pending = queue.filter((c): c is string => !!c && !!c.trim() && !isInternal(c));
+    // Letztes Werkzeug noch ohne Ergebnis (z. B. eine offene Frage): herdr erkennt hochgescrollte Fragen nicht als "wartet"
+    const lastTool = [...feed].reverse().find(x => x.t === "tool") as Extract<FeedItem, { t: "tool" }> | undefined;
+    const openTool = lastTool && lastTool.s === "run" ? lastTool.k : null;
+    const ctxWin = claudeWindow(longCtx || isLongModel(model), maxSeen);
+    const all = diffs.size ? feed.flatMap(x => { const d = diffs.get(x); return d ? [x, d] : [x]; }) : feed.slice();
+    return { last, pending, feed: all, plan: steps, subs: openAgents.size, ctx: ctxPercent(ctxTok, ctxWin), ctxTok, ctxWin, model, effort, cfgAt, mode, changes: all.filter(x => x.t === "diff"), browserAt, openTool, dropped, workDir, turnDone, awaitsReply, pushes: pushes.slice() };
+  };
+  return { push, info };
+}
+export function parseTranscript(text: string): SessionInfo {
+  const p = transcriptParser();
+  for (const l of text.split("\n")) p.push(l);
+  return p.info();
 }
 
 // Große Verläufe nur ab dem Ende lesen (ab einer Zeilengrenze), damit der Server nicht blockiert
@@ -368,92 +376,47 @@ export function slimLine(l: string): string | null {
   return l.length > 2000 ? l.replace(BASE64, '"$1":""') : l;
 }
 
-// Eine Zeile des Claude-Verlaufs auf das kürzen, was parseTranscript auswertet. Claude Code schreibt Werkzeug-Ergebnisse
-// mehrfach (toolUseResult, hostContent …), dazu Anhänge und Denkblöcke: 80 bis 95 % der Datei zeigt der Chat nie, sie
-// verdrängten aber alte Nachrichten aus dem gelesenen Ende. Wertet parseTranscript ein neues Feld aus, gehört es hierher.
-const pick = (o: any, keys: string[]) => { const r: any = {}; for (const k of keys) if (o[k] !== undefined) r[k] = o[k]; return r; };
-const LINE_KEYS = ["type", "subtype", "uuid", "parentUuid", "isSidechain", "isMeta", "isCompactSummary", "timestamp", "cwd", "effort"];
-function slimBlock(c: any): any {
-  if (c?.type === "tool_use" && EDIT_TOOLS.has(c.name) && c.input && typeof c.input === "object") {
-    const { old_string, new_string, content, edits, new_source, ...input } = c.input;
-    return { type: c.type, id: c.id, name: c.name, input };
-  }
-  if (c?.type === "tool_result") {
-    // Der Text zählt nur für die Ausgabe von git push ("a -> b", git.ts, PUSH_OUT)
-    const t = typeof c.content === "string" ? c.content : userText(c.content) || "";
-    return { type: c.type, tool_use_id: c.tool_use_id, ...(c.is_error ? { is_error: true } : {}), content: t.includes("->") ? t.slice(0, 20_000) : "" };
-  }
-  return c;
-}
-export function slimClaudeLine(l: string): string | null {
-  const s = slimLine(l);
-  if (s === null) return null;
-  let o: any;
-  try { o = JSON.parse(s); } catch { return s; }
-  if (!o || typeof o !== "object" || typeof o.type !== "string") return s;
-  if (o.type === "user" || o.type === "assistant") {
-    const r = pick(o, LINE_KEYS), m = o.message;
-    if (m && typeof m === "object") {
-      r.message = pick(m, ["role", "model", "content"]);
-      if (m.usage && typeof m.usage === "object") r.message.usage = pick(m.usage, ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]);
-      if (Array.isArray(m.content)) r.message.content = m.content.filter((c: any) => c?.type !== "thinking" && c?.type !== "redacted_thinking").map(slimBlock);
-    }
-    // Nur für Diffs (patchLines): der Patch, bei einer neuen Datei ihr Inhalt
-    const t = o.toolUseResult;
-    if (t && typeof t === "object" && (Array.isArray(t.structuredPatch) || t.type === "create"))
-      r.toolUseResult = pick(t, ["type", "filePath", "structuredPatch", ...(t.structuredPatch?.length ? [] : ["content"])]);
-    return JSON.stringify(r);
-  }
-  if (o.type === "system") return JSON.stringify(pick(o, [...LINE_KEYS, "compactMetadata", "promptSubmitEnding"]));
-  if (o.type === "queue-operation" || o.type === "permission-mode") return JSON.stringify(pick(o, [...LINE_KEYS, "operation", "content", "permissionMode"]));
-  if (o.type === "attachment" && (o.attachment?.type === "queued_command" || o.attachment?.type === "model")) return JSON.stringify(pick(o, [...LINE_KEYS, "attachment"]));
-  // Alles andere zeigt der Chat nicht. Zurückspulen kann aber an jeder Zeile hängen (parentUuid), deshalb bleibt die uuid
-  return typeof o.uuid === "string" ? JSON.stringify(pick(o, ["type", "uuid", "isSidechain"])) : null;
-}
-
-// Verlauf verschlankt lesen. JSONL wird nur angehängt: deshalb je Datei merken, bis wohin gelesen ist, und nur Neues nachlesen.
-// Je Verlauf bis zu 8 MB Text: nur die zuletzt gelesenen Dateien behalten
-const slimCache = new Map<string, { off: number; text: string }>();
-const SLIM_FILES = 16;
-export const slimCacheSize = () => slimCache.size;
-const CHUNK = 8 * 1024 * 1024;
-export async function readSlim(path: string, maxBytes = MAX_READ): Promise<string> {
+// Verläufe werden nur angehängt: je Datei den Parser und die Leseposition merken und nur Neues lesen. Behalten werden die
+// zuletzt gelesenen Dateien.
+type ClaudeFile = { off: number; p: ReturnType<typeof transcriptParser> };
+const claudeFiles = new Map<string, ClaudeFile>();
+const MAX_FILES = 16, CHUNK = 8 * 1024 * 1024;
+export const sessionFilesCached = () => claudeFiles.size;
+async function readClaude(path: string): Promise<SessionInfo | null> {
   const f = Bun.file(path);
+  if (!(await f.exists())) return null;
   const size = f.size;
-  let c = slimCache.get(path);
-  if (!c || size < c.off) c = { off: 0, text: "" };
-  let off = c.off;
-  const parts: string[] = [c.text];
+  let c = claudeFiles.get(path);
+  if (!c || size < c.off) c = { off: 0, p: transcriptParser() };
   // Als Bytes bis zum letzten Zeilenumbruch: vollständige Zeilen sind immer ganzes UTF-8, der Rest (auch ein halbes
   // Zeichen am Dateiende) bleibt als Bytes liegen und wird beim nächsten Mal von seinem Anfang an gelesen
-  let carry: Uint8Array = new Uint8Array(0);
+  let off = c.off, carry: Uint8Array = new Uint8Array(0);
   const dec = new TextDecoder();
-  while (off < size) {
-    const end = Math.min(size, off + CHUNK);
-    const got = new Uint8Array(await f.slice(off, end).arrayBuffer());
-    off = end;
-    const b = carry.length ? Buffer.concat([carry, got]) : got;
-    const nl = b.lastIndexOf(10);
-    if (nl < 0) { carry = b; continue; }
-    carry = b.slice(nl + 1);
-    for (const l of dec.decode(b.subarray(0, nl)).split("\n")) { const s = slimClaudeLine(l); if (s !== null) parts.push(s + "\n"); }
-  }
-  let text = parts.join("");
-  if (text.length > maxBytes) {
-    const cut = text.slice(text.length - maxBytes);
-    const nl = cut.indexOf("\n");
-    text = nl >= 0 ? cut.slice(nl + 1) : "";
-  }
-  // Unvollständige letzte Zeile beim nächsten Mal neu lesen
-  lruSet(slimCache, path, { off: size - carry.length, text }, SLIM_FILES);
-  return text;
+  try {
+    while (off < size) {
+      const end = Math.min(size, off + CHUNK);
+      const got = new Uint8Array(await f.slice(off, end).arrayBuffer());
+      off = end;
+      const b = carry.length ? Buffer.concat([carry, got]) : got;
+      const nl = b.lastIndexOf(10);
+      if (nl < 0) { carry = b; continue; }
+      carry = b.slice(nl + 1);
+      for (const l of dec.decode(b.subarray(0, nl)).split("\n")) { const s = slimLine(l); if (s !== null) c.p.push(s); }
+    }
+    c.off = size - carry.length;
+    lruSet(claudeFiles, path, c, MAX_FILES);
+    return c.p.info();
+  } catch { claudeFiles.delete(path); return null; }   // halb gelesen: beim nächsten Mal von vorn
+}
+// Je Datei nur ein Leser zur Zeit, sonst nähme der gemeinsame Parser neue Zeilen doppelt auf
+const reading = new Map<string, Promise<SessionInfo | null>>();
+export function readSessionFile(p: string): Promise<SessionInfo | null> {
+  const run = (reading.get(p) ?? Promise.resolve(null)).catch(() => null).then(() => readClaude(p));
+  reading.set(p, run);
+  return run.finally(() => { if (reading.get(p) === run) reading.delete(p); });
 }
 
 export async function readSession(cwd: string, sessionId: string): Promise<SessionInfo | null> {
   const p = findTranscript(sessionId, [cwd]);
   return p ? readSessionFile(p) : null;
-}
-export async function readSessionFile(p: string): Promise<SessionInfo | null> {
-  if (!(await Bun.file(p).exists())) return null;
-  try { return parseTranscript(await readSlim(p)); } catch { return null; }
 }

@@ -16,8 +16,6 @@ import { splitAnswers, stamp, type FeedItem, type PlanStep, type SessionInfo } f
 import { snippet, type SessionHits } from "./search.ts";
 import { runCmd } from "./proc.ts";
 
-// Genug für das Nachladen älterer Einträge im Chat (bis FEED_MAX in feedcache.ts)
-const MAX_FEED = 6000;
 const MAX_DIFF_LINES = 300;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -142,7 +140,7 @@ export function parseAgy(text: string, cwd = ""): SessionInfo {
   const last = [...feed].reverse().find(f => f.t === "tool" || f.t === "text" || f.t === "user") as any;
   for (const f of feed as any[]) if (f.t === "tool" && f.s === "run" && f !== last) f.s = "ok";
   info.openTool = last?.t === "tool" && last.s === "run" ? last.k : null;
-  info.feed = feed.slice(-MAX_FEED);
+  info.feed = feed;
   return info;
 }
 

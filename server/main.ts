@@ -1591,6 +1591,9 @@ async function route(req: Request, url: URL): Promise<Response> {
     viewed.set(a0.id, Date.now());
     let a: Agent = a0;
     let i = await session(a);
+    // Ältere Seite beim Hochscrollen: nur die Einträge, ohne Bildschirm und Dialog
+    const before = url.searchParams.get("before");
+    if (before !== null) return json(feedPage(i ? rewoundFeed(i.feed, rewound.get(a.id), a.sessionId, i.last) ?? i.feed : [], before));
     // Kein Verlauf trotz Sitzung: sofort ohne Zwischenspeicher neu einlesen, bevor der Chat auf den Bildschirm zurückfällt
     if (!i && a.sessionId) { sessions.delete(a.id); i = await session(a); }
     let screen: string | null = null;
@@ -1620,8 +1623,8 @@ async function route(req: Request, url: URL): Promise<Response> {
     const ownTip = (a.kind === "codex" || a.kind === "agy" || a.kind === "opencode") && FEATURES.agentTips && i && a.status !== "working" && a.status !== "blocked" ? nextTip(APP_ROOT, STATE_DIR, a.kind) : null;
     const rw = i ? rewoundFeed(i.feed, rewound.get(a.id), a.sessionId, i.last) : null;
     if (!rw) rewound.delete(a.id);
-    // Nur das Ende des Verlaufs; ältere Einträge holt der Chat beim Hochscrollen mit ?n= nach (more: es gibt noch mehr)
-    const page = feedPage(rw ?? i?.feed ?? [], url.searchParams.get("n"));
+    // Nur das Ende des Verlaufs; ältere Seiten holt der Chat beim Hochscrollen mit ?before= (more: es gibt noch welche)
+    const page = feedPage(rw ?? i?.feed ?? [], null);
     return json({ ...page, screen, fallback, dialog, runsent: runSentOf(a), tip: ownTip || (tipInfoNow && tipScreen ? { ...tipInfoNow, options: tipScreen.options } : null), auth,
       panel,
       // Statuszeile beim Arbeiten (Dauer, Tokens), damit man sieht, dass wirklich noch etwas passiert
