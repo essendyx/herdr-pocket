@@ -204,6 +204,35 @@ test("readSlim: große Bilder und api-request-blob verdrängen den Verlauf nicht
   expect(parseTranscript(t2).feed.filter(x => x.t === "user").map((x: any) => x.v)).toEqual(["Erste Frage", "Zweite Frage"]);
 });
 
+// Claude Code schreibt zu jedem Werkzeug das volle Ergebnis mehrfach in den Verlauf (toolUseResult, hostContent …). Das
+// verdrängte die alten Nachrichten aus dem gelesenen Ende: der Chat begann mittendrin und bot kein Nachladen an.
+test("readSlim: Felder, die der Chat nicht zeigt, verdrängen alte Nachrichten nicht; das Ergebnis bleibt gleich", async () => {
+  const { readSlim } = await import("../server/transcript.ts");
+  const f = require("os").tmpdir() + "/slim-" + Math.random().toString(36).slice(2) + ".jsonl";
+  const big = "x y ".repeat(5_000), at = "2026-12-24T10:00:00.000Z";
+  const rows: any[] = [{ type: "user", uuid: "u0", cwd: "/a", timestamp: at, message: { role: "user", content: "Erste Frage" } }];
+  for (let i = 0; i < 20; i++) rows.push(
+    { type: "attachment", uuid: "h" + i, attachment: { type: "skill_listing", content: big }, rendered: big },
+    { type: "assistant", uuid: "a" + i, cwd: "/a", timestamp: at, wireToolInputs: big, message: { role: "assistant", model: "claude-opus-5-6", usage: { input_tokens: 5, cache_read_input_tokens: 7 }, content: [{ type: "thinking", thinking: big }, { type: "text", text: "Schritt " + i }, { type: "tool_use", id: "r" + i, name: "Read", input: { file_path: "/a/b" + i } }] } },
+    { type: "user", uuid: "t" + i, timestamp: at, hostContent: big, toolUseResult: { type: "text", file: { content: big } }, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "r" + i, content: big }] } },
+    { type: "call-started", input: big });
+  rows.push(
+    { type: "assistant", uuid: "e", timestamp: at, message: { role: "assistant", model: "claude-opus-5-6", content: [{ type: "tool_use", id: "e1", name: "Edit", input: { file_path: "/a/c", old_string: big, new_string: big } }, { type: "tool_use", id: "p1", name: "Bash", input: { command: "git push" } }] } },
+    { type: "user", uuid: "e2", timestamp: at, toolUseResult: { filePath: "/a/c", originalFile: big, structuredPatch: [{ oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-b", "+c"] }] }, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "e1", content: "ok" }] } },
+    { type: "user", uuid: "e3", timestamp: at, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "p1", content: [{ type: "text", text: "   1a2b3c4..5d6e7f8  fix-a -> fix-a" }] }] } },
+    { type: "user", uuid: "x1", parentUuid: "e3", timestamp: at, message: { role: "user", content: "Falscher Weg" } },
+    // Zurückgespult auf eine Anhang-Zeile: auch deren uuid muss erhalten bleiben
+    { type: "attachment", uuid: "h99", parentUuid: "x1", attachment: { type: "skill_listing", content: big } },
+    { type: "user", uuid: "x2", parentUuid: "e3", timestamp: at, message: { role: "user", content: "Zweite Frage" } });
+  const raw = rows.map(r => JSON.stringify(r)).join("\n") + "\n";
+  await Bun.write(f, raw);
+  const t = await readSlim(f, 30_000);
+  const slim = parseTranscript(t);
+  expect(slim.feed[0]).toEqual({ t: "user", v: "Erste Frage", at: Date.parse(at) });
+  expect(slim).toEqual(parseTranscript(raw));
+  expect(slim.pushes![0].out).toContain("fix-a -> fix-a");
+});
+
 test("!-Befehl aus dem Terminal wird ein bash-Eintrag mit Zeit und Ausgabe", () => {
   const L = (o: any) => JSON.stringify(o);
   const t = [
