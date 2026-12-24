@@ -316,7 +316,10 @@
   function tlHTML() {
     if (!H.activity.length) return '<div class="empty">Noch keine Aktivität seit dem Start der App.</div>';
     // Farbe je Art: wie verwandte Einträge, Unbekanntes grau. Bei „Beantwortet“ ist d ein App-Text (übersetzen), sonst Inhalt.
-    return H.activity.map(e => '<button type="button" class="tl-item" data-agent="' + esc(e.pane) + '" data-k="' + esc(e.t + ":" + e.pane + ":" + e.s) + '"><span class="when">' + new Date(e.t).toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) + '</span><span class="dot ' + esc(TL_DOT[e.s] || "idle") + '"></span><span class="what"><b data-noi18n>' + esc(e.project) + '</b> · ' + esc(e.w) + '<div data-noi18n>' + esc(e.s === "answer" ? I18N.tr(String(e.d || "")) : e.d) + '</div></span></button>').join("");
+    // Nicht von heute: Datum über der Uhrzeit (schmale Spalte)
+    const today = new Date().toDateString();
+    const when = t => { const d = new Date(t); return (d.toDateString() === today ? "" : esc(I18N.date(d, { day: "2-digit", month: "2-digit" })) + "<br>") + d.toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }); };
+    return H.activity.map(e => '<button type="button" class="tl-item" data-agent="' + esc(e.pane) + '" data-k="' + esc(e.t + ":" + e.pane + ":" + e.s) + '"><span class="when" data-noi18n>' + when(e.t) + '</span><span class="dot ' + esc(TL_DOT[e.s] || "idle") + '"></span><span class="what"><b data-noi18n>' + esc(e.project) + '</b> · ' + esc(e.w) + '<div data-noi18n>' + esc(e.s === "answer" ? I18N.tr(String(e.d || "")) : e.d) + '</div></span></button>').join("");
   }
   function activityPane() {
     const v = state.actView || "tl";

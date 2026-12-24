@@ -68,11 +68,13 @@
 
   // Feed
   // Zeit einer Nachricht: von heute nur die Uhrzeit, sonst mit Datum; ohne Zeit (ältere Verläufe) nichts
-  function msgTime(at) {
-    if (!at) return "";
+  function whenText(at) {
     const d = new Date(at), now = new Date(), o = { hour: "2-digit", minute: "2-digit" };
     if (d.toDateString() !== now.toDateString()) { o.day = "2-digit"; o.month = "2-digit"; if (d.getFullYear() !== now.getFullYear()) o.year = "numeric"; }
-    return '<time class="msgtime" datetime="' + d.toISOString() + '" data-noi18n>' + esc(I18N.dt(d, o)) + '</time>';
+    return I18N.dt(d, o);
+  }
+  function msgTime(at) {
+    return at ? '<time class="msgtime" datetime="' + new Date(at).toISOString() + '" data-noi18n>' + esc(whenText(at)) + '</time>' : "";
   }
   // Text eigener Nachrichten zum Kopieren und Wiederverwenden (ctxmenu.js), wie quoteTexts bei den Antworten
   function userKey(v) { const k = hashStr(String(v)); delete H.userTexts[k]; H.userTexts[k] = String(v); cap(H.userTexts, 600); return k; }
@@ -99,7 +101,7 @@
     if (x.t === "user" && sysEvent(x.v)) return sysHTML([{ ...sysEvent(x.v), raw: x.v }], false);
     if (x.t === "user") return '<div class="msg-user" data-uk="' + userKey(x.v) + '">' + userBody(x.v) + msgTime(x.at) + '</div>';
     if (x.t === "bash") {
-      const tm = x.at ? new Date(x.at).toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) : "";
+      const tm = x.at ? esc(whenText(x.at)) : "";
       const out = [x.out || "", x.err || ""].filter(Boolean).join("\n"), n = out ? out.split("\n").length : 0;
       const body = x.out === undefined ? '<div class="bash-run">läuft …</div>'
         : !out ? '<div class="bash-run">keine Ausgabe</div>'
