@@ -45,20 +45,28 @@ const BEHIND = /\s*Waiting for your answer \(ctrl\+End\) ↓\s*/;
 // Ordner-Vertrauen: "Accessing workspace:", Pfad, zwei Optionen ohne Nummern, "Enter to confirm".
 // Neuere Claude-Code-Versionen: "Yes, I trust this folder and its repository", dazu Hinweise auf das ganze Repository und
 // vorab erlaubte Werkzeuge aus .claude/settings.local.json. Die stehen als Beschreibung an der Ja-Option.
-export const TRUST_YES = /^Yes, I trust this folder\b.*$|^Trust and continue$/;
+// Ab 2.1.358 kürzer: "Trust this folder?" bzw. "Trust this repository?" (dann mit dem Pfad des Repos), Pfad, Optionen;
+// in schmalen Fenstern bricht der Pfad um, jede Zeile mit "│" davor.
+export const TRUST_YES = /^Yes, I trust this (?:folder|repository)\b.*$|^Trust and continue$/;
+const TRUST_HEAD = /^(?:Accessing workspace:|Trust this (folder|repository)\?)$/;
 function parseTrust(lines: string[]): Dialog | null {
-  const head = lines.map(l => l.trim()).lastIndexOf("Accessing workspace:");
+  const head = lines.findLastIndex(l => TRUST_HEAD.test(l.trim()));
   if (head < 0) return null;
+  const what = TRUST_HEAD.exec(lines[head].trim())![1], repo = what === "repository";
   const foot = lines.findIndex((l, k) => k > head && /Enter to confirm/i.test(l));
   if (foot < 0) return null;
+  // Die echte Abfrage steht ganz unten. Folgt noch etwas (Eingabefeld), ist es nur ihr Text in einer Antwort
+  if (what && lines.slice(foot + 1).some(l => l.trim())) return null;
   const body = lines.slice(head + 1, foot).map(l => l.trim());
-  const yes = body.findIndex(l => /^(❯\s*)?Yes, I trust this folder\b/.test(l));
+  const yes = body.findIndex(l => /^(❯\s*)?Yes, I trust this (?:folder|repository)\b/.test(l));
   if (yes < 1 || !/^(❯\s*)?No, exit$/.test(body[yes - 1])) return null;
   const opts = [body[yes - 1], body[yes]];
   const options = opts.map(o => o.replace(/^❯\s*/, ""));
   const cursor = opts[1].startsWith("❯") ? 2 : 1;
-  const detail = body.find(l => l.startsWith("/")) || "";
+  const wrapped = body.filter(l => l.startsWith("│")).map(l => l.replace(/^│\s?/, "")).join("");
+  const detail = body.find(l => l.startsWith("/")) || (wrapped.startsWith("/") ? wrapped : "");
   const notes: string[] = [];
+  if (repo && detail) notes.push("Trusts the whole repository " + detail);
   const pre = body.findIndex(l => /pre-approves \d+ tool permissions?/i.test(l));
   if (pre >= 0) {
     // Liste der Werkzeuge: Zeilen nach dem Hinweis bis "These will apply without asking"

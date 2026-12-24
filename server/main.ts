@@ -77,6 +77,7 @@ import { markSeen, isSeen } from "./seen.ts";
 import { pickSleepers, addSleeper, dropAwake, RESUME_KINDS, SLEEP_HOURS, DEFAULT_SLEEP_HOURS, type Sleeper } from "./sleep.ts";
 import { cleanOrigins, restartOrigins, noteOrigin, originOf, syncOrigins, cleanEnded, cleanLive, recordEnded, forgetEnded, visibleEnded, liveKey, endedKey, type Ended } from "./history.ts";
 import { prepareClaude } from "./claudeprep.ts";
+import { FreshProjects } from "./foldertrust.ts";
 import { claudePaneSession, classicTuiSettings } from "./claudesessions.ts";
 import { claudeIdent, codexIdent, trackSince, staleAgents, sessionOwner, type Since, type Stale } from "./accountswitch.ts";
 import { parseAuth, parsePanel, parseSpinner, parseBgAgents, parseWelcome, codexWaitPanel, type Welcome, type Dialog } from "./prompt.ts";
@@ -565,6 +566,8 @@ const actions = new Actions(undefined as any, () => poller.snapshot);
 let settings: Settings = { ...DEFAULT_SETTINGS, ...readJson<Partial<Settings>>("settings.json", {}) };
 actions.codexFullAccess = () => !CODEX_CONTAINER && !!FEATURES.codexFullAccess;
 actions.beforeClaude = () => { prepareClaude(homedir(), PROJECTS_ROOT, !!settings.autoTrust); };
+// Projekte, die die App selbst angelegt hat: ihr Ordner braucht keine Vertrauensabfrage (foldertrust.ts)
+const freshProjects = new FreshProjects(join(STATE_DIR, "fresh-projects.json"), { home: homedir(), codexHome: process.env.CODEX_HOME || undefined });
 actions.claudeArgs = () => { const f = classicTuiSettings(STATE_DIR); return f ? ["--settings", f] : []; };
 // Ein Modellkatalog für alle Stellen, an denen ein Modell gewählt wird (models.ts)
 // Abo-Verbrauch je Agent-Art (Senden nach dem Zurücksetzen, Warnung bei 80 und 95 Prozent)
@@ -1057,6 +1060,8 @@ const effStatus = (a: Agent): Status => heldStatus(shownStatus(a, maybeBlocked.h
 let pushHidden: (a: Agent) => void = () => {};
 let dialogBusy = false;
 const trusted = new Set<string>();
+// Fragt der Agent trotz Eintrag vor dem Start (z. B. weil eine andere Sitzung die Datei gleichzeitig geschrieben hat)
+const ownProject = (a: Agent) => { const h = homeOf(a) || ""; return !!h && freshProjects.has(groupOf(h)?.main ?? h, !!settings.autoTrust); };
 const unknownScreens = new UnknownScreens(join(STATE_DIR, "unknown-screens"), u => {
   const msg = "Codex " + (u.version || "") + " zeigt in " + u.project + " eine Ansicht, die die App nicht kennt. Im Chat gibt es dafür vorerst nur die Tasten-Karte. Bildschirm gespeichert: " + u.file;
   console.log("Unbekannte Codex-Ansicht:", u.pane, u.file);
@@ -1099,8 +1104,8 @@ setInterval(async () => {
     let changed = false;
     for (const a of blocked) {
       const d = await actions.dialog(a.id).catch(() => null);
-      // Ordner-Vertrauen nur auf ausdrücklichen Wunsch (Einstellung) selbst bestätigen, sonst als Karte zeigen
-      if (settings.autoTrust && d && d.kind === "trust" && !trusted.has(a.id + d.hash)) {
+      // Ordner-Vertrauen nur auf ausdrücklichen Wunsch (Einstellung) oder im selbst angelegten Projekt bestätigen, sonst als Karte zeigen
+      if (d && d.kind === "trust" && !trusted.has(a.id + d.hash) && (settings.autoTrust || ownProject(a))) {
         trusted.add(a.id + d.hash);
         if (await actions.autoTrust(a.id).catch(() => false)) { console.log("Ordner-Vertrauen bestätigt:", a.id, d.detail); changed = true; continue; }
       }
@@ -3559,6 +3564,7 @@ const mcpDeps: McpDeps = {
     let name: string;
     try { name = await newProject(PROJECTS_ROOT, o.name, { git: o.git, clone: o.clone }, gitRun); }
     catch (e) { if (e instanceof ProjectError) throw new ActionError(e.status, e.message); throw e; }
+    freshProjects.add(join(PROJECTS_ROOT, name), !!o.clone);
     const l = listProjects();
     return { name, path: l.shown + "/" + name, agents: 0, git: existsSync(join(PROJECTS_ROOT, name, ".git")) };
   },
@@ -3584,6 +3590,7 @@ async function startNewAgent(b: any, waitReady = false): Promise<{ pane: string;
   if (b.newProject) {
     try { name = createProject(PROJECTS_ROOT, String(b.newProject)); }
     catch (e) { if (e instanceof ProjectError) throw new ActionError(e.status, e.message); throw e; }
+    freshProjects.add(join(PROJECTS_ROOT, name));
     if (b.newSpace === true) b.newSpace = name;
   }
   if (!/^[^/\\]+$/.test(name) || name.startsWith(".")) throw new ActionError(400, "Projekt ungültig");
@@ -3624,6 +3631,7 @@ async function startNewAgent(b: any, waitReady = false): Promise<{ pane: string;
   }
   ({ model, effort } = agentPick(agent, model, effort));
   const warnings: string[] = [];
+  if (!b.shell) freshProjects.allow(agent, repoDir, [cwd], !!settings.autoTrust);
   let pane;
   try { pane = await actions.startAgent({ ws: b.ws || undefined, newSpace: b.newSpace || undefined, cwd, mode: b.mode, model, effort, prompt: b.prompt, shell: !!b.shell, agent, name: typeof b.name === "string" ? b.name : undefined, waitReady, onWarn: waitReady ? (w: string) => warnings.push(w) : undefined }); }
   catch (e) {
