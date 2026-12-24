@@ -162,7 +162,7 @@
       const op = optPick();
       const r = await API.post("/api/optimize", { prompt: before, engine: op.engine, model: op.model, cwd: a.cwd, agent: key });
       const el = $("#msg");
-      if (state.agent === key && el && el.value === before) { el.value = r.prompt; autoGrow(el); }
+      if (state.agent === key && el && el.value === before) { el.value = r.prompt; autoGrow(el); el.scrollTop = 0; }
       else if (state.agent === key && el) { toast("Text wurde inzwischen geändert, Vorschlag verworfen"); return; }
       H.drafts[key] = r.prompt; store.set("drafts", H.drafts);
       H.optUndo = { key, text: before };

@@ -71,10 +71,14 @@
   // meldet Höhe und Position 0, dann gilt der zuletzt gemerkte Stand.
   let feedStick = true, feedTop = 0;
   const feedVisible = fs => fs && fs.clientHeight > 0;
+  // Am Ende? Ist der Verlauf seit dem letzten Stand niedriger geworden (Fenster, Tastatur, Eingabefeld), zählt noch die
+  // Höhe von vorher (feedH), sonst gälte schon das als hochgescrollt
+  let feedH = 0;
+  const atEnd = fs => fs.scrollHeight - fs.scrollTop - Math.max(fs.clientHeight, feedH) < 60;
   document.addEventListener("scroll", e => {
     const fs = e.target;
     if (!fs || fs.id !== "feedScroll" || !feedVisible(fs)) return;
-    feedStick = fs.scrollHeight - fs.scrollTop - fs.clientHeight < 60; feedTop = fs.scrollTop;
+    feedStick = fs.scrollHeight - fs.scrollTop - fs.clientHeight < 60; feedTop = fs.scrollTop; feedH = fs.clientHeight;
     syncToBottom();
     // Fast oben angekommen: ältere Einträge nachladen, falls es welche gibt (nav.js, loadOlder)
     if (fs.scrollTop < 300 && state.agent && (H.feeds[state.agent] || {}).more) H.loadOlder(state.agent);
@@ -95,7 +99,7 @@
   }
   function applyFeedScroll(atBottom, top) {
     const nfs = $("#feedScroll"); if (!nfs) return;
-    if (feedVisible(nfs)) { nfs.scrollTop = atBottom ? nfs.scrollHeight : top; feedStick = atBottom; feedTop = nfs.scrollTop; }
+    if (feedVisible(nfs)) { nfs.scrollTop = atBottom ? nfs.scrollHeight : top; feedStick = atBottom; feedTop = nfs.scrollTop; feedH = nfs.clientHeight; }
     else requestAnimationFrame(() => { const f = $("#feedScroll"); if (feedVisible(f)) f.scrollTop = atBottom ? f.scrollHeight : top; });
   }
   // Fokus über ein Neuzeichnen retten: Element über sein erstes data-Attribut (sonst die id) wiederfinden
@@ -141,7 +145,7 @@
     const sel = ta ? [ta.selectionStart, ta.selectionEnd] : null;
     const fs = $("#feedScroll");
     const vis = feedVisible(fs);
-    let atBottom = !fs || (vis ? fs.scrollHeight - fs.scrollTop - fs.clientHeight < 60 : feedStick);
+    let atBottom = !fs || (vis ? atEnd(fs) : feedStick);
     let top = fs ? (vis ? fs.scrollTop : feedTop) : 0;
     const kept = fn() === true;
     // Ältere Einträge kamen oben dazu: um ihre Höhe weiter unten stehen bleiben, damit der Blick nicht springt
@@ -152,6 +156,8 @@
     const mic = document.querySelector("[data-mic]"); if (mic) mic.classList.toggle("rec", !!(H.rec || H.voice));
     if (H.voice || H.voiceBusy) markVoice();
     if (nt && key && !kept) { nt.value = H.drafts[key] || ""; autoGrow(nt); if (hadFocus) { nt.focus(); try { nt.setSelectionRange(sel[0], sel[1]); } catch (_) {} } }
+    // Feld ist geblieben, aber darüber oder daneben kam etwas dazu oder fiel weg: Obergrenze nachziehen
+    else if (nt && kept && nt.offsetHeight && growCap(nt, nt._wide) !== nt._cap) autoGrow(nt);
     applyFeedScroll(atBottom, top);
     syncToBottom();
     const nsc = sc && [...m.querySelectorAll(".scroll")].find(x => x.id !== "feedScroll");
@@ -159,7 +165,59 @@
     if (fsel && !m.contains(document.activeElement)) { const n = m.querySelector(fsel); if (n) try { n.focus({ preventScroll: true }); } catch (_) {} }
   }
   function syncClear() { const t = $("#msg"), b = document.querySelector("[data-clear-msg]"); if (t && b) b.hidden = !t.value; }
-  function autoGrow(t) { setTimeout(syncClear, 0); t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight, 140) + "px"; }
+  // ---------- Höhe des Eingabefelds ----------
+  // Feld und Verlauf (oder Terminal) teilen sich den Platz zwischen Kopf und Knöpfen. Das Feld bekommt so viel, wie
+  // sein Text braucht, höchstens aber einen Anteil dieses Platzes, darüber scrollt es. Weil der Anteil am gerade
+  // vorhandenen Platz hängt, passt er auch bei offener Tastatur, im Querformat und in kleinen Fenstern.
+  const GROW = { phone: 0.55, desk: 0.5, deskMax: 480, min: 62, wide: 106, narrow: 560, row: 48 };
+  function growCap(t, wide) {
+    const m = $("#p-main"), row = t.closest(".inrow");
+    const rest = [...m.children].reduce((s, c) => s + (c.matches(".scroll, .term") ? 0 : c.offsetHeight), (wide ? GROW.row : 0) - row.offsetHeight);
+    const room = m.clientHeight - rest;
+    return Math.max(GROW.min, Math.round(isDesk() ? Math.min(GROW.deskMax, room * GROW.desk) : room * GROW.phone));
+  }
+  function autoGrow(t) {
+    setTimeout(syncClear, 0);
+    const row = t.closest(".inrow");
+    // Ausgeblendet lässt sich nichts messen, das holt der ResizeObserver unten beim Einblenden nach
+    if (!row || !t.offsetHeight) return;
+    const fs = $("#feedScroll"), end = feedVisible(fs) && atEnd(fs), top = t.scrollTop;
+    const caps = [growCap(t, false), growCap(t, true)];
+    // Beim Messen hält die Zeile ihre Höhe, sonst würde der Verlauf kurz größer und verlöre seine Stelle. Ohne
+    // Scrollleiste messen: sie nähme Breite weg, und der Text bräche anders um.
+    row.style.height = row.offsetHeight + "px"; row.classList.remove("wide");
+    t.style.overflowY = "hidden"; t.style.height = "0px";
+    const measure = () => t.scrollHeight + t.offsetHeight - t.clientHeight;
+    let need = measure();
+    // Handy hochkant: ab der fünften Zeile volle Breite, die Knöpfe stehen dann darunter (app.css .inrow.wide)
+    const wide = !isDesk() && row.clientWidth < GROW.narrow && need > GROW.wide;
+    if (wide) { row.classList.add("wide"); need = measure(); }
+    const cap = caps[+wide];
+    t.style.height = Math.min(need, cap) + "px"; t.style.overflowY = need > cap ? "auto" : "hidden";
+    row.style.height = ""; t.scrollTop = top; t._cap = cap; t._wide = wide;
+    // Wer am Ende des Verlaufs war, bleibt dort, auch wenn das Feld ihm Platz nimmt oder gibt
+    if (end) { fs.scrollTop = fs.scrollHeight; feedStick = true; feedTop = fs.scrollTop; }
+    if (feedVisible(fs)) feedH = fs.clientHeight;
+    if ($("#term")) scrollTerm();
+  }
+  // Andere Breite oder Höhe des Bereichs (Fenster, Drehen, Seitenleiste, Tastatur, wieder eingeblendet): neu messen
+  const regrow = () => { const t = $("#msg"); if (t) autoGrow(t); };
+  if (typeof ResizeObserver === "function") new ResizeObserver(regrow).observe($("#p-main"));
+  else window.addEventListener("resize", regrow);
+  // Bildschirmtastatur: sie verkleinert nur den sichtbaren Bereich, nicht die Seite. Solange man im Feld schreibt,
+  // endet die App darum über der Tastatur (app.css .msgkbd), sonst lägen Knöpfe oder Verlauf dahinter.
+  if (window.visualViewport) {
+    const vv = window.visualViewport;
+    const fit = () => {
+      const a = document.activeElement;
+      const kb = a && a.id === "msg" ? Math.round(window.innerHeight - vv.height * (vv.scale || 1)) : 0, on = kb > 80;
+      app.style.setProperty("--msgkb", on ? kb + "px" : "0px"); app.classList.toggle("msgkbd", on);
+      if (on && (window.scrollY || document.documentElement.scrollTop)) window.scrollTo(0, 0);
+    };
+    vv.addEventListener("resize", fit);
+    vv.addEventListener("scroll", fit);
+    document.addEventListener("focusin", () => setTimeout(fit, 50));
+  }
 
   // Wie patchMain, nur bleibt der Dateien-Bereich (#fpane) desselben Agents stehen und alles darum herum wird neu
   function keepFiles(m, html, key, pid = "fpane") {
@@ -220,7 +278,7 @@
           (SPEAK && hasChat(a) ? '<button type="button" class="iconbtn readtg" data-autoread aria-pressed="' + !!autoRead[readKey(a)] + '" title="Antworten automatisch vorlesen">' + SPEAK_SVG + '</button>' : "") +
           '<button type="button" class="iconbtn" data-agent-menu title="Mehr"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>' +
         '</div>';
-    const segHTML = '<div class="gutter" style="padding-block:8px 0;background:var(--bg)"><div class="segw segv"><button type="button" data-view="chat" aria-pressed="' + (state.view === "chat") + '">Chat</button><button type="button" data-view="changes" aria-pressed="' + (state.view === "changes") + '">Änderungen</button><button type="button" data-view="files" class="' + (window.HerdrFiles && HerdrFiles.dirty(a.id) ? "dirty" : "") + '" aria-pressed="' + (state.view === "files") + '">Dateien</button>' + (H.ciTab() ? '<button type="button" data-view="ci" aria-pressed="' + (state.view === "ci") + '">CI' + (H.ciBadge(a) ? '<span class="cibdg" aria-label="' + esc(T("{n} fehlgeschlagen", { n: H.ciBadge(a) })) + '">● ' + H.ciBadge(a) + '</span>' : "") + '</button>' : "") + '<button type="button" data-view="term" aria-pressed="' + (state.view === "term") + '">Terminal</button></div></div>';
+    const segHTML = '<div class="gutter segrow" style="padding-block:8px 0;background:var(--bg)"><div class="segw segv"><button type="button" data-view="chat" aria-pressed="' + (state.view === "chat") + '">Chat</button><button type="button" data-view="changes" aria-pressed="' + (state.view === "changes") + '">Änderungen</button><button type="button" data-view="files" class="' + (window.HerdrFiles && HerdrFiles.dirty(a.id) ? "dirty" : "") + '" aria-pressed="' + (state.view === "files") + '">Dateien</button>' + (H.ciTab() ? '<button type="button" data-view="ci" aria-pressed="' + (state.view === "ci") + '">CI' + (H.ciBadge(a) ? '<span class="cibdg" aria-label="' + esc(T("{n} fehlgeschlagen", { n: H.ciBadge(a) })) + '">● ' + H.ciBadge(a) + '</span>' : "") + '</button>' : "") + '<button type="button" data-view="term" aria-pressed="' + (state.view === "term") + '">Terminal</button></div></div>';
     if (H.ciTab()) { H.ciPrefetch(a); if (state.view === "chat" || state.view === "changes") H.prcPrefetch(a); }
     // CI: eigener Bereich ohne Eingabefeld, bleibt beim Neuzeichnen stehen (Scrollen); ci.js füllt ihn
     if (state.view === "ci" && H.ciTab()) {

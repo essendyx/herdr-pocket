@@ -281,7 +281,7 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .optstar.on { color: #e0a020; }
 .keys .optsel { flex: none; font: inherit; font-family: var(--font-mono); font-size: 12.5px; padding: 5px 8px; border-radius: 8px; background: var(--surface); color: var(--fg); border: 1px solid var(--line); }
 .inrow { display: flex; align-items: flex-end; gap: 8px; }
-.inrow textarea { flex: 1; min-width: 0; resize: none; border: 1px solid var(--line); background: var(--surface); color: var(--fg); border-radius: 10px; padding: 9px 14px; font: inherit; max-height: 140px; line-height: 1.4; }
+.inrow textarea { flex: 1; min-width: 0; resize: none; border: 1px solid var(--line); background: var(--surface); color: var(--fg); border-radius: 10px; padding: 9px 14px; font: inherit; line-height: 1.4; }
 .round { width: 40px; height: 40px; border-radius: 10px; display: grid; place-items: center; flex: none; color: var(--muted); background: var(--surface-2); }
 .round svg { width: 20px; height: 20px; }
 .round.send { background: var(--accent); color: var(--accent-fg); }
@@ -563,6 +563,10 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 
 /* Mobile: eine Ansicht zur Zeit */
 .panes { grid-template-columns: 1fr; }
+/* Tastatur offen, während man im Chat schreibt (app/main.js): App endet über der Tastatur. Am Handy weichen Reiter und
+   Leisten, damit Verlauf und Eingabefeld den knappen Platz bekommen */
+.app.msgkbd { height: calc(100% - var(--msgkb, 0px)); }
+@media (max-width: 959px) { .app.msgkbd .tabbar, .app.msgkbd #p-main > .segrow, .app.msgkbd #p-main > .cfgrow { display: none; } }
 .app[data-mview="list"] #p-main, .app[data-mview="list"] #p-side { display: none; }
 .app[data-mview="main"] #p-list, .app[data-mview="main"] #p-side { display: none; }
 
@@ -692,6 +696,11 @@ input, textarea, select { font-size: 16px !important; }
 /* Eingabefeld mit ✕ zum Leeren */
 .msgwrap { flex: 1; min-width: 0; position: relative; display: flex; }
 .msgwrap textarea { flex: 1; min-width: 0; }
+/* Langer Text am Handy (main.js autoGrow): Feld über die ganze Breite, Knöpfe in einer Zeile darunter */
+.inrow.wide { flex-wrap: wrap; }
+.inrow.wide .msgwrap { flex: 1 0 100%; order: -1; }
+.inrow.wide [data-photo] { margin-right: auto; }
+.inrow.wide .msgwrap + .send { margin-left: auto; }
 .inrow .msgwrap textarea { padding-right: 38px; }
 /* Pegel der Sprachaufnahme im Eingabefeld (actions.js drawVu), rot bei Stille */
 .inrow .msgwrap.vurec textarea { padding-right: 124px; }
