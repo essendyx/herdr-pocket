@@ -125,6 +125,19 @@ test("Übernahme: Altes einmal, Eigenes nicht doppelt, Fortsetzung ab der gemerk
   log.close();
 });
 
+test("Übernahme: Claudes Markierung um Eingefügtes macht aus einem Prompt der App keinen zweiten, alte bleiben lesbar", async () => {
+  const base = join(dir, "paste"), d = join(base, "-home-alex-src-demo"); mkdirSync(d, { recursive: true });
+  const wrap = (t: string, id: string) => "\n\n<pasted_content id=\"" + id + "\">\n" + t + "\n</pasted_content id=\"" + id + "\">\n";
+  const log = new PromptLog(":memory:", () => T0), text = "Erste Zeile\n\n1. Zweite Zeile";
+  log.add({ src: "mcp", kind: "claude", at: T0 + 60_000, parts: user(text) });
+  writeFileSync(join(d, "s1.jsonl"), u(-5, wrap("Alter Auftrag\nmit Zeilen", "ab12")) + u(1.1, wrap(text, "dee1")));
+  await new PromptImport({ log, projectOf: () => "demo", claudeDir: base, now: () => T0 + 3600_000, pause: async () => {} }).run();
+  expect(log.page().items.map(e => [e.src, e.preview])).toEqual([["mcp", "Erste Zeile 1. Zweite Zeile"], ["old", "Alter Auftrag mit Zeilen"]]);
+  // Der Text selbst bleibt, wie er beim Modell ankam
+  expect(log.get(log.page().items[1].id)!.parts[0].text).toContain("<pasted_content id=\"ab12\">");
+  log.close();
+});
+
 test("Übernahme aus Codex und opencode", async () => {
   const cdir = join(dir, "codex"), day = join(cdir, "sessions/2026/12/01"), id = "0199a1b2-0000-7000-8000-000000000001"; mkdirSync(day, { recursive: true });
   const c = (min: number, type: string, payload: any) => line({ timestamp: iso(min), type, payload });

@@ -28,9 +28,12 @@ export type PromptRow = {
 export type PromptDone = (error?: unknown) => void;
 
 const PREVIEW = 280;
-export const previewOf = (s: string) => { const t = s.slice(0, PREVIEW * 4).replace(/\s+/g, " ").trim(); return t.length > PREVIEW ? t.slice(0, PREVIEW - 1).trimEnd() + "…" : t; };
+// Claude Code setzt um eingefügten Text (also auch um mehrzeilige Prompts der App) eigene Marken. Für Vorschau und
+// Wiederfinden zählen sie nicht, im Text selbst bleiben sie stehen.
+const unpaste = (s: string) => s.replace(/<\/?pasted_content id="[^"\n]{1,40}">/g, " ");
+export const previewOf = (s: string) => { const t = unpaste(s.slice(0, PREVIEW * 4)).replace(/\s+/g, " ").trim(); return t.length > PREVIEW ? t.slice(0, PREVIEW - 1).trimEnd() + "…" : t; };
 // Gleicher Text trotz anderer Umbrüche: nur zum Wiederfinden desselben Prompts im Verlauf des Agents, nie für die Markierung
-export const textKey = (s: string) => Bun.hash(s.replace(/\s+/g, " ").trim()).toString(36);
+export const textKey = (s: string) => Bun.hash(unpaste(s).replace(/\s+/g, " ").trim()).toString(36);
 // Platzhalter, deren Inhalt der Verlauf eines Agents nicht mehr hergibt
 export const hasHoles = (s: string) => /\[Image #\d+\]|\[Pasted (?:text|content)\b[^\]\n]*\]/i.test(s);
 
