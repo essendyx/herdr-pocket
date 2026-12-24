@@ -133,6 +133,8 @@ export const modelIdOf = (n: string): string => /^claude-/.test(n) ? n : "claude
 export function parseTranscript(text: string): SessionInfo {
   const feed: FeedItem[] = [];
   const toolIndex = new Map<string, number>();
+  // Diff je Werkzeug-Eintrag, erst am Ende hinter ihm eingereiht: so verschiebt sich unterwegs kein Index
+  const diffs = new Map<FeedItem, FeedItem>();
   const editTool = new Map<string, string>();
   const pushes: NonNullable<SessionInfo["pushes"]> = [];
   const pushIdx = new Map<string, number>();
@@ -292,9 +294,7 @@ export function parseTranscript(text: string): SessionInfo {
               lines: lines.slice(0, MAX_DIFF_LINES),
               ...(lines.length > MAX_DIFF_LINES ? { more: lines.length - MAX_DIFF_LINES } : {}),
             };
-            feed.splice(i + 1, 0, diff);
-            for (const [k, v] of toolIndex) if (v > i) toolIndex.set(k, v + 1);
-            for (const [k, v] of feedAt) if (v > i) feedAt.set(k, v + 1);
+            diffs.set(feed[i], diff);
           }
         }
         continue;
@@ -344,7 +344,8 @@ export function parseTranscript(text: string): SessionInfo {
   const lastTool = [...feed].reverse().find(x => x.t === "tool") as Extract<FeedItem, { t: "tool" }> | undefined;
   const openTool = lastTool && lastTool.s === "run" ? lastTool.k : null;
   const ctxWin = claudeWindow(longCtx || isLongModel(model), maxSeen);
-  return { last, pending, feed, plan, subs: openAgents.size, ctx: ctxPercent(ctxTok, ctxWin), ctxTok, ctxWin, model, effort, cfgAt, mode, changes: feed.filter(x => x.t === "diff"), browserAt, openTool, dropped, workDir, turnDone, awaitsReply, pushes };
+  const all = diffs.size ? feed.flatMap(x => { const d = diffs.get(x); return d ? [x, d] : [x]; }) : feed;
+  return { last, pending, feed: all, plan, subs: openAgents.size, ctx: ctxPercent(ctxTok, ctxWin), ctxTok, ctxWin, model, effort, cfgAt, mode, changes: all.filter(x => x.t === "diff"), browserAt, openTool, dropped, workDir, turnDone, awaitsReply, pushes };
 }
 
 // Große Verläufe nur ab dem Ende lesen (ab einer Zeilengrenze), damit der Server nicht blockiert
@@ -365,6 +366,49 @@ const BASE64 = /"(data|base64)":"[A-Za-z0-9+/=]{1000,}"/g;
 export function slimLine(l: string): string | null {
   if (!l.trim() || BLOB_LINE.test(l)) return null;
   return l.length > 2000 ? l.replace(BASE64, '"$1":""') : l;
+}
+
+// Eine Zeile des Claude-Verlaufs auf das kürzen, was parseTranscript auswertet. Claude Code schreibt Werkzeug-Ergebnisse
+// mehrfach (toolUseResult, hostContent …), dazu Anhänge und Denkblöcke: 80 bis 95 % der Datei zeigt der Chat nie, sie
+// verdrängten aber alte Nachrichten aus dem gelesenen Ende. Wertet parseTranscript ein neues Feld aus, gehört es hierher.
+const pick = (o: any, keys: string[]) => { const r: any = {}; for (const k of keys) if (o[k] !== undefined) r[k] = o[k]; return r; };
+const LINE_KEYS = ["type", "subtype", "uuid", "parentUuid", "isSidechain", "isMeta", "isCompactSummary", "timestamp", "cwd", "effort"];
+function slimBlock(c: any): any {
+  if (c?.type === "tool_use" && EDIT_TOOLS.has(c.name) && c.input && typeof c.input === "object") {
+    const { old_string, new_string, content, edits, new_source, ...input } = c.input;
+    return { type: c.type, id: c.id, name: c.name, input };
+  }
+  if (c?.type === "tool_result") {
+    // Der Text zählt nur für die Ausgabe von git push ("a -> b", git.ts, PUSH_OUT)
+    const t = typeof c.content === "string" ? c.content : userText(c.content) || "";
+    return { type: c.type, tool_use_id: c.tool_use_id, ...(c.is_error ? { is_error: true } : {}), content: t.includes("->") ? t.slice(0, 20_000) : "" };
+  }
+  return c;
+}
+export function slimClaudeLine(l: string): string | null {
+  const s = slimLine(l);
+  if (s === null) return null;
+  let o: any;
+  try { o = JSON.parse(s); } catch { return s; }
+  if (!o || typeof o !== "object" || typeof o.type !== "string") return s;
+  if (o.type === "user" || o.type === "assistant") {
+    const r = pick(o, LINE_KEYS), m = o.message;
+    if (m && typeof m === "object") {
+      r.message = pick(m, ["role", "model", "content"]);
+      if (m.usage && typeof m.usage === "object") r.message.usage = pick(m.usage, ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"]);
+      if (Array.isArray(m.content)) r.message.content = m.content.filter((c: any) => c?.type !== "thinking" && c?.type !== "redacted_thinking").map(slimBlock);
+    }
+    // Nur für Diffs (patchLines): der Patch, bei einer neuen Datei ihr Inhalt
+    const t = o.toolUseResult;
+    if (t && typeof t === "object" && (Array.isArray(t.structuredPatch) || t.type === "create"))
+      r.toolUseResult = pick(t, ["type", "filePath", "structuredPatch", ...(t.structuredPatch?.length ? [] : ["content"])]);
+    return JSON.stringify(r);
+  }
+  if (o.type === "system") return JSON.stringify(pick(o, [...LINE_KEYS, "compactMetadata", "promptSubmitEnding"]));
+  if (o.type === "queue-operation" || o.type === "permission-mode") return JSON.stringify(pick(o, [...LINE_KEYS, "operation", "content", "permissionMode"]));
+  if (o.type === "attachment" && (o.attachment?.type === "queued_command" || o.attachment?.type === "model")) return JSON.stringify(pick(o, [...LINE_KEYS, "attachment"]));
+  // Alles andere zeigt der Chat nicht. Zurückspulen kann aber an jeder Zeile hängen (parentUuid), deshalb bleibt die uuid
+  return typeof o.uuid === "string" ? JSON.stringify(pick(o, ["type", "uuid", "isSidechain"])) : null;
 }
 
 // Verlauf verschlankt lesen. JSONL wird nur angehängt: deshalb je Datei merken, bis wohin gelesen ist, und nur Neues nachlesen.
@@ -392,7 +436,7 @@ export async function readSlim(path: string, maxBytes = MAX_READ): Promise<strin
     const nl = b.lastIndexOf(10);
     if (nl < 0) { carry = b; continue; }
     carry = b.slice(nl + 1);
-    for (const l of dec.decode(b.subarray(0, nl)).split("\n")) { const s = slimLine(l); if (s !== null) parts.push(s + "\n"); }
+    for (const l of dec.decode(b.subarray(0, nl)).split("\n")) { const s = slimClaudeLine(l); if (s !== null) parts.push(s + "\n"); }
   }
   let text = parts.join("");
   if (text.length > maxBytes) {
