@@ -2,13 +2,13 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, writeFileSync, readFileSync, mkdirSync, existsSync, statSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { saveEveryPrompt, loadEveryPrompt, everyPromptView, everyPromptCommand, everyPromptJsonCommand, syncEveryPrompt, applyEveryPrompt, EVERY_PATHS, EVERY_PROMPT_FILE, EVERY_PROMPT_JSON } from "../server/everyprompt.ts";
+import { EveryOff, EVERY_OFF_DIR, oldEveryPromptCommand, oldEveryPromptJsonCommand, saveEveryPrompt, loadEveryPrompt, everyPromptView, everyPromptCommand, everyPromptJsonCommand, syncEveryPrompt, applyEveryPrompt, EVERY_PATHS, EVERY_PROMPT_FILE, EVERY_PROMPT_JSON } from "../server/everyprompt.ts";
 
 const ALL = ["claude", "codex", "agy", "opencode"];
 const dirs = () => { const s = mkdtempSync(join(tmpdir(), "every-s-")), h = mkdtempSync(join(tmpdir(), "every-h-")); return { s, h }; };
 const rd = (p: string) => JSON.parse(readFileSync(p, "utf8"));
 const hookOf = (cmd: string) => ({ hooks: [{ type: "command", command: cmd, timeout: 5 }] });
-const run = async (cmd: string) => { const p = Bun.spawn(["sh", "-c", cmd], { stdout: "pipe" }); const out = await new Response(p.stdout).text(); return { out, code: await p.exited }; };
+const run = async (cmd: string, pane = "") => { const p = Bun.spawn(["sh", "-c", cmd], { stdout: "pipe", env: { PATH: "/usr/bin:/bin", ...(pane ? { HERDR_PANE_ID: pane } : {}) } }); const out = await new Response(p.stdout).text(); return { out, code: await p.exited }; };
 
 test("Speichern: Text (600) und Einträge bei allen eingeschalteten Agents, fremde Einträge bleiben", () => {
   const { s, h } = dirs();
@@ -137,4 +137,56 @@ test("Ältere Stände ohne Schalter-Datei gelten als an", () => {
   writeFileSync(join(s, EVERY_PROMPT_FILE), "Alt\n");
   syncEveryPrompt(h, s, ["claude"]);
   expect(everyPromptView(h, s, ["claude"])).toMatchObject({ on: true, agents: { claude: true } });
+});
+
+test("Je Chat aus: Hooks und opencode-Plugin schweigen nur in diesem Fenster, sofort und bis zum Einschalten", async () => {
+  const { s, h } = dirs(), off = new EveryOff(s);
+  saveEveryPrompt(h, s, ALL, { text: "Zusatz" });
+  off.set("w2F:pS", "sitzung-1", true);
+  for (const cmd of [everyPromptCommand(s), everyPromptJsonCommand(s)]) {
+    expect(await run(cmd, "w2F:pS")).toEqual({ out: "", code: 0 });
+    expect((await run(cmd, "w2F:p1")).out).toContain("Zusatz");
+    expect((await run(cmd)).out).toContain("Zusatz");      // im Terminal ohne herdr
+  }
+  const hooks = await (Object.values(await import(EVERY_PATHS.opencode(h, s)))[0] as any)(), vorher = process.env.HERDR_PANE_ID;
+  const system = async (pane: string) => { process.env.HERDR_PANE_ID = pane; const o = { system: ["basis"] }; await hooks["experimental.chat.system.transform"]({}, o); return o.system; };
+  try {
+    expect(await system("w2F:pS")).toEqual(["basis"]);
+    expect(await system("w2F:p1")).toEqual(["basis", "Zusatz"]);
+  } finally { if (vorher === undefined) delete process.env.HERDR_PANE_ID; else process.env.HERDR_PANE_ID = vorher; }
+  off.set("w2F:pS", "sitzung-1", false);
+  expect((await run(everyPromptCommand(s), "w2F:pS")).out).toBe("Zusatz\n");
+  // Der Fensterwert wird Dateiname: nichts außerhalb des Ordners
+  expect(() => off.set("../x", null, true)).toThrow("Agent nicht gefunden");
+});
+
+test("Je Chat aus: übersteht Neustart der App und /clear, zieht mit der Sitzung um, ein neuer Chat im selben Fenster beginnt an", () => {
+  const { s } = dirs(), datei = (p: string) => existsSync(join(s, EVERY_OFF_DIR, p));
+  new EveryOff(s).set("w1:p1", null, true);
+  const off = new EveryOff(s);
+  expect(off.has("w1:p1")).toBe(true);
+  off.sync([{ id: "w1:p1", sessionId: "a" }, { id: "w1:p2", sessionId: "x" }]);
+  off.sync([{ id: "w1:p1", sessionId: "b" }, { id: "w1:p2", sessionId: "x" }]);   // /clear: neue Sitzung, gleiches Fenster
+  expect([off.has("w1:p1"), off.has("w1:p2")]).toEqual([true, false]);
+  off.sync([{ id: "w1:p2", sessionId: "x" }]);                                    // eingeschlafen
+  expect([off.has("w1:p1"), datei("w1:p1")]).toEqual([false, false]);
+  const neu = new EveryOff(s);
+  neu.sync([{ id: "w1:p1", sessionId: "c" }, { id: "w1:p7", sessionId: "b" }]);   // geweckt; das alte Fenster hat ein anderer
+  expect([neu.has("w1:p1"), neu.has("w1:p7"), datei("w1:p7")]).toEqual([false, true, true]);
+});
+
+test("Update: Einträge früherer Versionen werden ersetzt, nicht verdoppelt; Ausschalten nimmt sie heraus", () => {
+  for (const on of [true, false]) {
+    const { s, h } = dirs();
+    saveEveryPrompt(h, s, ALL, { text: "x" });
+    const alt = (p: string) => writeFileSync(p, readFileSync(p, "utf8").replaceAll(JSON.stringify(everyPromptCommand(s)), JSON.stringify(oldEveryPromptCommand(s))).replaceAll(JSON.stringify(everyPromptJsonCommand(s)), JSON.stringify(oldEveryPromptJsonCommand(s))));
+    for (const k of ["claude", "codex", "agy"] as const) alt(EVERY_PATHS[k](h));
+    writeFileSync(EVERY_PATHS.opencode(h, s), "// alt");
+    expect(rd(EVERY_PATHS.claude(h)).hooks.UserPromptSubmit).toEqual([hookOf(oldEveryPromptCommand(s))]);
+    if (on) syncEveryPrompt(h, s, ALL); else saveEveryPrompt(h, s, ALL, { on: false });
+    for (const k of ["claude", "codex"] as const) expect(rd(EVERY_PATHS[k](h)).hooks?.UserPromptSubmit).toEqual(on ? [hookOf(everyPromptCommand(s))] : undefined);
+    expect(readFileSync(EVERY_PATHS.agy(h), "utf8")).not.toContain(JSON.stringify(oldEveryPromptJsonCommand(s)));
+    expect(everyPromptView(h, s, ALL).agents).toEqual({ claude: on, codex: on, agy: on, opencode: on });
+    if (on) expect(readFileSync(EVERY_PATHS.opencode(h, s), "utf8")).toContain("HERDR_PANE_ID");
+  }
 });
