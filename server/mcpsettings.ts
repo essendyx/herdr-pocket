@@ -172,6 +172,7 @@ function defs(): Def[] {
     app("agents.hang_minutes", { type: "integer", values: HANG_MINUTES, default: DEFAULT_HANG_MIN, description: "Warn when a working agent shows no progress for this many minutes; 0 = off", get: v => known(HANG_MINUTES, v.hangMin, DEFAULT_HANG_MIN), put: (b, x) => { b.hangMin = x; } }),
     app("agents.week_warn_percent", { type: "integer", values: WEEK_WARN_OPTS, default: DEFAULT_WEEK_WARN, description: "Push when a single running session has used this share (percent) of the weekly subscription limit; 0 = off", get: v => known(WEEK_WARN_OPTS, v.weekWarn, DEFAULT_WEEK_WARN), put: (b, x) => { b.weekWarn = x; } }),
     app("agents.auto_trust", { type: "boolean", default: false, description: 'Answer Claude Code\'s "Trust this folder?" automatically. Security relevant: off is safer, the question protects against hooks and MCP servers from foreign repositories', get: v => !!v.autoTrust, put: (b, x) => { b.autoTrust = x; } }),
+    app("agents.handover", { type: "boolean", default: true, description: "Handover between agents: store the open points of finished agents in Recollect and give them to the next agent in the same project. Needs the MCP server recollect", get: v => v.handover !== false, put: (b, x) => { b.handover = x; } }),
     // ---------- Modellvorgaben ----------
     model("global", "Default AI and model for everything without an own default"),
     model("agent", "Default for new agents (only the agent kinds set up)"),
