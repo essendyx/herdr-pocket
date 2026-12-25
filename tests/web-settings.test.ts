@@ -2,7 +2,7 @@
 import { test, expect } from "bun:test";
 import { toolsFor } from "../server/mcp.ts";
 import { join } from "path";
-import { eventually, boot, calls, fake, FakeWS, FEAT, key, openSettings, SEC, STATE, tick, useWebServer, voice, WEB } from "./helpers/web.ts";
+import { eventually, boot, calls, fake, FakeWS, FEAT, key, openSettings, SEC, STATE, tick, until, useWebServer, voice, WEB } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -777,4 +777,23 @@ test("Einstellungen auf Englisch: Teilagents je Vorhaben übersetzt", async () =
     expect(g.querySelector('[data-lead-limit="3"]')!.getAttribute("aria-pressed")).toBe("true");
     await w.happyDOM.abort(); w.close();
   } finally { fake.MISSIONS = null; fake.LANG = "de"; }
+});
+
+test("Einstellungen: Standard-Effort je Modell wählen und zurücksetzen", async () => {
+  fake.EFFORTS = { claude: { sonnet: "low" } };
+  try {
+    const w = await boot(); const d = w.document;
+    (d.querySelector('.tabbar [data-tab="settings"]') as any).click();
+    await until(() => !!d.querySelector('[data-effort-default="claude|opus"]'));
+    const sel = (k: string) => d.querySelector('[data-effort-default="' + k + '"]') as any;
+    expect(sel("claude|sonnet").value).toBe("low");
+    expect(sel("claude|opus").value).toBe("");
+    // Nur Modelle mit Effort-Stufen
+    expect(sel("opencode|litellm/qwen")).toBeNull();
+    const put = async (k: string, v: string) => { calls.length = 0; sel(k).value = v; sel(k).dispatchEvent(new w.Event("change", { bubbles: true })); await until(() => calls.some(c => c.m === "PUT" && c.p === "/api/settings")); return calls.find(c => c.m === "PUT" && c.p === "/api/settings")!.body.effortDefaults; };
+    expect(await put("claude|opus", "medium")).toEqual({ claude: { sonnet: "low", opus: "medium" } });
+    await tick();
+    expect((await put("claude|sonnet", "")).claude.sonnet).toBeUndefined();
+    await w.happyDOM.abort(); w.close();
+  } finally { delete fake.EFFORTS; }
 });

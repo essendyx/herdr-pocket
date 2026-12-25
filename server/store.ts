@@ -1,8 +1,9 @@
 // Kleine JSON-Dateien im Zustandsordner, nur für den Benutzer lesbar.
+import type { AgentRows } from "./agentrows.ts";
 import { mkdirSync, readFileSync, writeFileSync, chmodSync, renameSync } from "fs";
 import { homedir } from "os";
 import { join } from "path";
-import type { ModelDefaults } from "./models.ts";
+import type { EffortDefaults, ModelDefaults } from "./models.ts";
 
 export const STATE_DIR = process.env.HERDR_APP_STATE || join(homedir(), ".config/herdr-app");
 
@@ -28,7 +29,7 @@ export function writeJson(name: string, value: unknown, dir = STATE_DIR) {
 // name: Name der App (oben links, Titel des Tabs, Push), für alle Geräte gleich
 // notify.ask: Freigaben mit Agent-Titel und Frage, notify.buttons: dazu Antwort-Knöpfe (beide: fehlt = an). quietFrom/quietTo: Ruhezeit in vollen Stunden
 // (fehlt = 22 bis 7), quietAll: in der Ruhezeit auch keine Freigaben
-export type Settings = { notify: { blocked: boolean; done: boolean; working: boolean; detail?: boolean; ask?: boolean; buttons?: boolean }; quiet: boolean; quietFrom?: number; quietTo?: number; quietAll?: boolean; sleepHours: number; lang: "en" | "de"; name: string; autoTrust?: boolean; modelDefaults?: ModelDefaults; hangMin?: number; weekWarn?: number; brief?: boolean; handover?: boolean; optFavs?: string[]; clock?: Clock; datefmt?: DateFmt; theme?: Theme };
+export type Settings = { notify: { blocked: boolean; done: boolean; working: boolean; detail?: boolean; ask?: boolean; buttons?: boolean }; quiet: boolean; quietFrom?: number; quietTo?: number; quietAll?: boolean; sleepHours: number; lang: "en" | "de"; name: string; autoTrust?: boolean; modelDefaults?: ModelDefaults; effortDefaults?: EffortDefaults; hangMin?: number; weekWarn?: number; brief?: boolean; handover?: boolean; optFavs?: string[]; clock?: Clock; datefmt?: DateFmt; theme?: Theme; agentRows?: AgentRows };
 // Anzeige für alle Geräte: clock (12h, 24h, leer = wie die Sprache), datefmt (leer = wie die Sprache), theme (Hell, Dunkel, auto).
 // Fehlt clock, hat noch keine Version mit dieser Synchronisierung gespeichert: dann gibt der Server der Seite nichts vor,
 // und das erste Gerät überträgt seine bisherigen Werte (start.js).

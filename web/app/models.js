@@ -4,8 +4,8 @@
   const H = window.HerdrApp;
   const { $, aiProv, API, EFF, esc, feat, modelName, store, T } = H;
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
-  H.share({ areaPick, engPick, engSelect, loadModels, get MC() { return MC; }, set MC(v) { MC = v; },
-    modelDefaultsHTML, normPick, optPick, pickFields, pickOf });
+  H.share({ areaPick, claudeEffort, newCfg, engPick, engSelect, loadModels, get MC() { return MC; }, set MC(v) { MC = v; },
+    effortDefaultsHTML, freshEffort, modelDefaultsHTML, normPick, optPick, ownEffort, pickFields, pickOf, saveEffort, switchModel });
   // ---------- Modellkatalog (eine Quelle für jede Modellwahl: neuer Agent, laufender Agent, Shell, Auftrag, Verbessern, Gespräch) ----------
   // Vom Server (/api/models, models.ts): je KI Modelle mit Effort-Stufen und Vorgabe. null = noch nicht geladen.
   let MC = null, mcLoading = null;
@@ -26,6 +26,11 @@
     }
     return null;
   }
+  // Claude ohne ausdrücklichen Effort: der hinterlegte Standard-Effort des Modells, sonst Opus mittel, die anderen hoch (wie
+  // startPick() im Server). Ohne Modell zählt das Standardmodell.
+  function claudeEffort(model) { return ownEffort("claude", model) || (model || areaPick("agent", { engine: "claude" })?.model || "opus") === "opus" ? "medium" : "high"; }
+  // Claude-Felder im Dialog "Neuer Agent": der Entwurf, ohne gewählten Effort mit dem Standard des Modells
+  function newCfg() { return Object.assign({}, H.draft, { effort: H.draft.effort || claudeEffort(H.draft.model) }); }
   // Was beim Start bzw. Speichern mitgeht: mit Modell die geprüfte Wahl, mit "Standardmodell" nur ein ausdrücklicher Effort
   // (das Modell bestimmt der Server beim Start bzw. bei jedem Lauf aus den Vorgaben)
   function pickOf(e, sel) { return sel && sel.model ? normPick(e, sel) : { effort: sel && sel.effort || undefined }; }
@@ -37,6 +42,49 @@
       const available = MC.engines.filter(c => key !== "agent" && key !== "job" || feat().kinds.includes(c.engine));
       return '<div class="row"><div class="field"><label for="md-' + key + '">' + label + '</label><select id="md-' + key + '" data-model-default="' + key + '"><option value="">' + (key === "global" ? "Vorgabe des Anbieters" : "Allgemeiner Standard") + '</option>' + available.map(c => '<optgroup label="' + esc(c.name) + '">' + c.models.map(m => '<option value="' + esc(c.engine + "|" + m.id) + '"' + (value === c.engine + "|" + m.id ? " selected" : "") + ' data-noi18n>' + esc(m.name) + '</option>').join("") + '</optgroup>').join("") + '</select></div></div>';
     }).join("") + optFavRowHTML();
+  }
+  // Einstellungen → Standard-Effort je Modell (settings.effortDefaults), gilt für neue Agents und Aufträge ohne eigenen Effort.
+  // Je KI ein Abschnitt zum Aufklappen, bei vielen Modellen (opencode) anfangs zu; Festgelegtes steht oben.
+  function effortDefaultsHTML() {
+    if (!MC) { loadModels().then(() => { const el = $("#effortDefaultsGroup"); if (el) el.innerHTML = effortDefaultsHTML(); }); return '<div class="row">Lade Modelle …</div>'; }
+    const ds = H.settings.effortDefaults || {};
+    const cats = MC.engines.filter(c => feat().kinds.includes(c.engine)).map(c => ({ c, list: c.models.filter(m => m.efforts.length) })).filter(x => x.list.length);
+    if (!cats.length) return '<div class="row">Kein Modell mit Effort-Stufen gefunden.</div>';
+    return cats.map(({ c, list }) => {
+      const cur = m => { const v = (ds[c.engine] || {})[m.id]; return m.efforts.includes(v) ? v : ""; };
+      const sorted = [...list.filter(cur), ...list.filter(m => !cur(m))];
+      return '<details class="effdef"' + (list.length <= 8 ? " open" : "") + '><summary data-noi18n>' + esc(c.name) + '</summary>' + sorted.map(m => {
+        const id = "ed-" + esc(c.engine + "-" + m.id), v = cur(m);
+        return '<div class="row"><label class="lbl" for="' + id + '" data-noi18n>' + esc(m.name) + '</label><select id="' + id + '" data-effort-default="' + esc(c.engine + "|" + m.id) + '"><option value="">Vorgabe</option>' +
+          m.efforts.map(x => '<option value="' + esc(x) + '"' + (x === v ? " selected" : "") + '>' + esc(EFF[x] || x) + '</option>').join("") + '</select></div>';
+      }).join("") + '</details>';
+    }).join("") + '<div class="row"><small class="muted">Gilt für neue Agents und Aufträge, wenn kein Effort gewählt ist, auch über die Fernsteuerung (MCP).</small></div>';
+  }
+  function saveEffort(key, val) {
+    const { engine, model } = splitPick(key), defs = { ...(H.settings.effortDefaults || {}) };
+    defs[engine] = { ...(defs[engine] || {}) };
+    if (val) defs[engine][model] = val; else delete defs[engine][model];
+    // Katalog neu laden: darin steht der neue Standard für die Startdialoge
+    return API.put("/api/settings", { ...H.settings, effortDefaults: defs }).then(s => { H.settings = s; H.toast("Gespeichert"); return loadModels(true); },
+      e => { H.toast(e.message); const el = $("#effortDefaultsGroup"); if (el) el.innerHTML = effortDefaultsHTML(); });
+  }
+  // Hinterlegter Standard-Effort des Modells, mit dem ein neuer Agent startet (ohne Modell: das Standardmodell), sonst undefined
+  function ownEffort(e, model) {
+    const c = catOf(e), id = model || (areaPick("agent", { engine: e }) || {}).model || (c && c.model), m = c && c.models.find(x => x.id === id);
+    return m && m.own ? m.effort : undefined;
+  }
+  // Vor einem neuen Start: ein vom letzten Mal gemerkter Effort zählt nicht, wenn für das Modell ein Standard hinterlegt ist
+  function freshEffort() {
+    const d = H.draft;
+    if (ownEffort("claude", d.model)) d.effort = "";
+    for (const e of Object.keys(d.eng)) if (d.eng[e] && ownEffort(e, d.eng[e].model)) d.eng[e] = { ...d.eng[e], effort: undefined };
+  }
+  // Anderes Modell gewählt: der bisherige Effort bleibt, wenn das neue Modell ihn kennt. Ein hinterlegter Standard des neuen
+  // Modells geht vor, und der des alten wandert nicht mit.
+  function switchModel(e, cur, model) {
+    const c = catOf(e), m = c && c.models.find(x => x.id === model), old = c && c.models.find(x => x.id === (cur.model || c.model));
+    const drop = m && m.own || old && old.own && cur.effort === old.effort;
+    return normPick(e, { model, effort: drop ? undefined : cur.effort });
   }
   // Einstellungen → Modelle: Favoriten fürs Optimieren (Menü am Knopf), öffnet die ganze Liste mit Sternen
   function optFavRowHTML() {

@@ -43,7 +43,7 @@ export type McpStart = { project: string; kind: string; prompt?: string; title?:
 // dir: Ordner, in dem der Agent gestartet wurde (Projekt oder Worktree)
 export type McpStarted = { id: string; dir?: string; modelId?: string | null; model?: string; effort?: string; mode?: string; worktree?: string; warnings?: string[] };
 // modelId: in Claude Code für dieses Alias fest eingestellte Version
-export type McpModel = { id: string; name: string; efforts: string[]; effort: string | null; modelId?: string };
+export type McpModel = { id: string; name: string; efforts: string[]; effort: string | null; own?: boolean; modelId?: string };
 // Abo-Verbrauch je Agent-Art wie in der App (server/usage.ts): Prozent und Zeitpunkt des Zurücksetzens in ms
 export type McpUsageWindow = { pct: number; resetsAt: number } | null;
 export type McpUsage = { kind: string; usage: { at: number; five: McpUsageWindow; week: McpUsageWindow } | null };
@@ -150,7 +150,7 @@ const SCHED_PROPS = {
         cron: S("When it runs, as cron with " + CRON_HELP),
         kind: { type: "string", enum: ["claude", "codex", "antigravity", "opencode"], description: "Kind of agent that runs it; only kinds set up on the server. Default for new schedules: the app's default for schedules" },
         model: S("Model id for this kind (agent_options lists them); empty means the app's default for schedules"),
-        effort: S("Reasoning effort of the model, e.g. low, medium, high (agent_options lists them per model); empty means the default"),
+        effort: S("Reasoning effort of the model, e.g. low, medium, high (agent_options lists them per model); empty means the default effort set for the model in the app, else the built-in default"),
         telegram: { type: "boolean", description: "Also send the result as a Telegram message (needs Telegram set up and switched on in the app)" },
         telegram_group: S("Optional Telegram chat id of one of the groups set up in the app; empty means the default group"),
         email: S("Optional e-mail addresses for the result, comma separated; empty sends none"),
@@ -216,7 +216,7 @@ const READ_TOOLS = [
   },
   {
     name: "agent_options",
-    description: "List what start_agent accepts for each kind of agent set up on the server: models (id, name, effort levels, default effort, model_id = exact model id or version behind it), the default model and its default_model_id, permission modes with their meaning, the default mode and whether a title can be set. model_id_source tells where a Claude model_id comes from: config (pinned in Claude Code's settings) or running_session (newest version of that model among the running sessions). Unknown ids are null with model_id_note.",
+    description: "List what start_agent accepts for each kind of agent set up on the server: models (id, name, effort levels, default effort, model_id = exact model id or version behind it), the default model and its default_model_id, permission modes with their meaning, the default mode and whether a title can be set. model_id_source tells where a Claude model_id comes from: config (pinned in Claude Code's settings) or running_session (newest version of that model among the running sessions). Unknown ids are null with model_id_note. default_effort_source app_setting: the user has set this default effort for the model in the app (setting models.effort); start_agent and schedules use it when no effort is given.",
     inputSchema: { type: "object", properties: { kind: { type: "string", enum: ["claude", "codex", "antigravity", "opencode"], description: "Only this kind (optional)" } } },
     annotations: { readOnlyHint: true },
   },
@@ -377,7 +377,7 @@ const WRITE_TOOLS = [
         prompt: S("Optional first message to the agent"),
         title: S("Optional name of the agent, shown in the app (claude and codex only)"),
         model: S("Optional model id or name from agent_options for this kind, e.g. opus or sonnet for claude"),
-        effort: S("Optional reasoning effort (thinking level) of the model, e.g. low, medium, high; allowed values per model in agent_options"),
+        effort: S("Optional reasoning effort (thinking level) of the model, e.g. low, medium, high; allowed values per model in agent_options. Leave it out unless the user asks for one: then the default effort set for the model in the app applies"),
         mode: S("Optional permission mode, per kind in agent_options. claude: default (asks before changes), acceptEdits (edits files without asking), plan (plans only, changes nothing), auto (app default, decides itself). opencode: its agents such as build or plan. codex and antigravity have none at start."),
         branch: S("Optional: start in a new git worktree on this new branch, next to the project (the project must be a git repository)"),
         autonomous: { type: "boolean", description: "Autonomous mode (default false): the agent works without asking, opens a pull request with auto-merge, waits for the CI, fixes failures and conflicts itself until it is merged and live, then ends itself. Needs prompt and a git project; without branch it gets its own new worktree branch auto/<name>. Claude runs in mode auto." },
@@ -1055,7 +1055,7 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
       return JSON.stringify(sel.map(o => ({
         kind: pubKind(o.kind), name: o.name, default_model: o.model ?? undefined,
         default_model_id: o.models.filter(m => m.id === o.model).map(m => modelIdFields(o.kind, m, seen).model_id)[0] ?? null,
-        models: o.models.slice(0, 80).map(m => ({ id: m.id, name: m.name, ...modelIdFields(o.kind, m, seen), efforts: m.efforts.length ? m.efforts : undefined, default_effort: m.effort ?? undefined })),
+        models: o.models.slice(0, 80).map(m => ({ id: m.id, name: m.name, ...modelIdFields(o.kind, m, seen), efforts: m.efforts.length ? m.efforts : undefined, default_effort: m.effort ?? undefined, default_effort_source: m.own ? "app_setting" : undefined })),
         modes: o.modes.length ? o.modes : undefined, default_mode: o.mode ?? undefined, title: o.title,
         branch: "any kind: needs a git project",
       })));
