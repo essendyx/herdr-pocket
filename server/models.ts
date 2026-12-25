@@ -15,13 +15,16 @@ import { ocCache, type OcMode } from "./opencode.ts";
 import { claudeModelName } from "./claudenames.ts";
 
 export type Engine = "claude" | "codex" | "agy" | "opencode" | "openai";
-export type ModelOpt = { id: string; name: string; desc: string; efforts: string[]; effort: string | null };
+// own: effort ist der in den Einstellungen hinterlegte Standard-Effort dieses Modells (withEfforts)
+export type ModelOpt = { id: string; name: string; desc: string; efforts: string[]; effort: string | null; own?: boolean };
 // modes: nur opencode (primäre Agents wie build und plan, per Tab im Programm)
 export type Catalog = { engine: Engine; name: string; models: ModelOpt[]; model: string | null; hint: string; modes?: OcMode[] };
 export type Pick = { model?: string; effort?: string };
 export type GlobalModel = { engine: Engine; model: string; effort?: string };
 export type ModelArea = "agent" | "optimize" | "job" | "talk";
 export type ModelDefaults = Partial<Record<"global" | ModelArea, GlobalModel>>;
+// Standard-Effort je KI und Modell (Einstellungen), z. B. { claude: { opus: "medium" } }
+export type EffortDefaults = Record<string, Record<string, string>>;
 
 // Eingebaute letzte Stufe, wenn weder Bereich noch "Allgemein" etwas für Claude vorgeben:
 // Aufträge und Gespräche liefen schon immer auf dem schnelleren Sonnet (Aufträge mit mittlerem Effort).
@@ -34,8 +37,9 @@ export const BUILTIN_DEFAULTS: Partial<Record<ModelArea, GlobalModel>> = {
 // Der Standard wird zur Vorgabe des Katalogs (Modell und, falls angegeben und gültig, Effort).
 export function withGlobalModel(cat: Catalog, global?: GlobalModel | null): Catalog {
   if (global?.engine !== cat.engine || !cat.models.some(m => m.id === global.model)) return cat;
+  // Der Standard-Effort des Modells aus den Einstellungen geht vor
   const eff = global.effort;
-  return { ...cat, model: global.model, models: eff ? cat.models.map(m => m.id === global.model && m.efforts.includes(eff) ? { ...m, effort: eff } : m) : cat.models };
+  return { ...cat, model: global.model, models: eff ? cat.models.map(m => m.id === global.model && !m.own && m.efforts.includes(eff) ? { ...m, effort: eff } : m) : cat.models };
 }
 
 // Vorgabe eines Bereichs: erst der Bereich, dann "Allgemein". Nur Modelle, die der Katalog noch kennt.
@@ -50,10 +54,54 @@ export function defaultForArea(list: Catalog[], defaults: ModelDefaults | undefi
   return undefined;
 }
 
+// Standard-Effort aus den Einstellungen in die Kataloge übernehmen; was das Modell nicht (mehr) kennt, zählt nicht
+export function withEfforts(list: Catalog[], defs: EffortDefaults | undefined): Catalog[] {
+  if (!defs) return list;
+  return list.map(c => {
+    const d = defs[c.engine];
+    return d ? { ...c, models: c.models.map(m => m.efforts.includes(d[m.id]) ? { ...m, effort: d[m.id], own: true } : m) } : c;
+  });
+}
+// Eingabe für den Standard-Effort prüfen (ganze Liste, leer = kein Standard). Unverändertes bleibt stehen, auch wenn das
+// Modell gerade fehlt: es darf das Speichern anderer Einstellungen nicht blockieren.
+export function cleanEfforts(v: unknown, prev: EffortDefaults | undefined, list: Catalog[]): EffortDefaults | string {
+  const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
+  if (!isObj(v)) return "Standard-Effort ist ungültig";
+  const out: EffortDefaults = {};
+  for (const [engine, models] of Object.entries(v)) {
+    if (models === null) continue;
+    if (!isObj(models)) return "Standard-Effort ist ungültig";
+    for (const [model, effort] of Object.entries(models)) {
+      if (effort === null || effort === "") continue;
+      if (typeof effort !== "string") return "Standard-Effort ist ungültig";
+      if (prev?.[engine]?.[model] !== effort) {
+        const m = catalogOf(list, engine)?.models.find(x => x.id === model);
+        if (!m) return "Unbekanntes Modell";
+        if (!m.efforts.includes(effort)) return "Unbekannter Effort für dieses Modell";
+      }
+      (out[engine] ||= {})[model] = effort;
+    }
+  }
+  return out;
+}
+
+// Modell und Effort beim Start eines Agents (neuer Agent, "hier starten", start_agent). Modell: Ausdrückliches, sonst Vorgabe
+// "Agenten"/"Allgemein" dieser KI. Effort: Ausdrückliches, sonst der Standard-Effort des Modells, sonst der der Vorgabe.
+// Für Claude zuletzt Opus, Effort dann je Modell (claudeStartEffort). list: Kataloge mit Standard-Effort (withEfforts).
+export function startPick(list: Catalog[], defaults: ModelDefaults | undefined, engine: string, model?: string, effort?: string): Pick {
+  const d = model ? undefined : defaultForArea(list, defaults, "agent", { engine });
+  model = model || d?.model || (engine === "claude" ? "opus" : undefined);
+  const cat = catalogOf(list, engine), m = cat?.models.find(x => x.id === (model || cat.model));
+  return { model, effort: effort || (m?.own && m.effort) || d?.effort || (engine === "claude" ? claudeStartEffort(model!) : undefined) };
+}
+
 export const ENGINE_NAME: Record<Engine, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "opencode", openai: "Eigene API" };
 export const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+// Effort beim Start eines Claude-Agents ohne ausdrückliche Wahl: Opus mittel (Empfehlung von Anthropic), die anderen hoch.
+// Gegenstück in der Oberfläche: claudeEffort() in web/app/models.js
+export const claudeStartEffort = (model: string) => (model === "opus" ? "medium" : "high");
 export const CLAUDE_MODELS: ModelOpt[] = [
-  { id: "opus", name: "Opus", desc: "Standard für anspruchsvolle Aufgaben", efforts: CLAUDE_EFFORTS, effort: "high" },
+  { id: "opus", name: "Opus", desc: "Standard für anspruchsvolle Aufgaben", efforts: CLAUDE_EFFORTS, effort: "medium" },
   { id: "sonnet", name: "Sonnet", desc: "Schneller, für Routinearbeit", efforts: CLAUDE_EFFORTS, effort: "high" },
   { id: "haiku", name: "Haiku", desc: "Am schnellsten, für Kleinkram", efforts: CLAUDE_EFFORTS, effort: "medium" },
   { id: "fable", name: "Fable", desc: "", efforts: CLAUDE_EFFORTS, effort: "high" },

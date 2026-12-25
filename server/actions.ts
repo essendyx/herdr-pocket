@@ -533,6 +533,15 @@ export class Actions {
     })());
   }
 
+  // Modell und Effort vorab prüfen, wie setConfig, aber ohne umzustellen: für Wechsel, die in der Warteschlange warten
+  checkConfig(pane: string, cfg: { model?: string; effort?: string }) {
+    const a = this.agent(pane), kind = a.kind || "claude";
+    if (kind === "codex" || kind === "agy" || kind === "opencode") this.engineCfg(kind, cfg, true);
+    else if (kind !== "claude") throw new ActionError(400, "Bei diesem Agent lässt sich kein Modell wählen");
+    else if (cfg.model && !MODELS.has(cfg.model)) throw new ActionError(400, "Unbekanntes Modell");
+    else if (cfg.effort && !EFFORTS.has(cfg.effort)) throw new ActionError(400, "Unbekannter Effort");
+    if (!a.sessionId) throw new ActionError(409, "Sitzung unbekannt");
+  }
   async setConfig(pane: string, cfg: Cfg) {
     const a = this.agent(pane);
     if (a.kind === "codex" || a.kind === "agy" || a.kind === "opencode") return this.setEngineConfig(a, a.kind, cfg);
@@ -609,6 +618,14 @@ export class Actions {
       }
       if (r.effort && m?.efforts.length) await this.ocCycle(a.id, "variant", r.effort, m.efforts.length);
     })());
+  }
+  // opencode: Effort (Variante) gibt es beim Start nicht als Argument, also danach per Strg+T. Gelingt das nicht
+  // (z. B. Dialog beim Start), läuft opencode mit seiner gemerkten Variante weiter.
+  private async ocStartEffort(pane: string, o: { model?: string; effort?: string }) {
+    if (!o.effort) return;
+    const cat = catalogOf(this.catalogs(), "opencode"), r = cat ? pick(cat, { model: o.model, effort: o.effort }, false) : null;
+    const m = r && typeof r !== "string" ? cat!.models.find(x => x.id === r.model) : undefined;
+    if (m?.efforts.includes(o.effort) && await this.ocReady(pane)) await this.ocCycle(pane, "variant", o.effort, m.efforts.length).catch(() => {});
   }
   // Warten, bis opencode seine Eingabezeile zeigt (nach dem Start), höchstens 20 s
   private async ocReady(pane: string) {
@@ -789,13 +806,7 @@ export class Actions {
       const drop = async () => { await this.callFn("pane.close", { pane_id: pane }).catch(() => {}); if (ws) await this.closeIfEmpty(ws); };
       try { await this.startIn(pane, o.cwd, kind === "claude" ? this.args(o as Cfg) : extra, kind); }
       catch (e) { await drop(); throw new StartError(e instanceof HerdrError ? 502 : 500, START_STEPS.agent, herdrMsg(e), pane); }
-      // opencode: Effort (Variante) gibt es beim Start nicht als Argument, also danach per Strg+T. Gelingt das nicht
-      // (z. B. Dialog beim Start), läuft opencode mit seiner gemerkten Variante weiter.
-      if (kind === "opencode" && o.effort) {
-        const cat = catalogOf(this.catalogs(), "opencode"), r = cat ? pick(cat, { model: o.model, effort: o.effort }, false) : null;
-        const m = r && typeof r !== "string" ? cat!.models.find(x => x.id === r.model) : undefined;
-        if (m?.efforts.includes(o.effort) && await this.ocReady(pane)) await this.ocCycle(pane, "variant", o.effort, m.efforts.length).catch(() => {});
-      }
+      if (kind === "opencode") await this.ocStartEffort(pane, o);
       // Name (optional, Claude und Codex): als "/rename <name>" vor der ersten Nachricht, sobald der Agent bereit ist
       const name = kind === "claude" || kind === "codex" ? cleanName(o.name) : "";
       const first = [name ? "/rename " + name : "", o.prompt?.trim() ? o.prompt : ""].filter(Boolean);
@@ -949,7 +960,7 @@ export class Actions {
     }
     let args: string[];
     try { args = kind === "claude" ? this.args(cfg) : this.engineCfg(kind, cfg, true); } catch (e) { return Promise.reject(e); }
-    return this.wrap(this.startIn(pane, "", args, kind));
+    return this.wrap((async () => { await this.startIn(pane, "", args, kind); if (kind === "opencode") await this.ocStartEffort(pane, cfg); })());
   }
   claudeHere(pane: string, cfg: Cfg) { return this.agentHere(pane, "claude", cfg); }
   // Spaces sieht man in der App nicht: wird einer durch das Schließen leer, geht er mit

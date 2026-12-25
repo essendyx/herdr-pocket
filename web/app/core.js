@@ -123,7 +123,11 @@
   const IOS_APP = /iPhone|iPad|iPod/.test(navigator.userAgent) && (navigator.standalone === true || matchMedia("(display-mode: standalone)").matches);
   const store = {
     get(k, d) { try { const v = localStorage.getItem("herdr:" + k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } },
-    set(k, v) { try { localStorage.setItem("herdr:" + k, JSON.stringify(v)); } catch (_) {} },
+    set(k, v) {
+      try { localStorage.setItem("herdr:" + k, JSON.stringify(v)); } catch (_) {}
+      // Entwurf dazugekommen, geleert oder gesendet: Marke in der Agent-Liste nachführen (list.js)
+      if (k === "drafts" && H.draftMarks) H.draftMarks();
+    },
   };
   // Anzeige-Einstellungen, wie diese Seite sie gerade nutzt; der Server merkt sie sich für alle Geräte
   H.uiPrefs = () => ({ lang: I18N.lang, clock: I18N.clock, datefmt: I18N.datefmt, theme: window.THEME ? THEME.value : "auto" });
@@ -271,13 +275,16 @@
   let optBusy = null, optUndo = null;
   let armed = null, armT, toastT, undoT, undoFn = null, pending = [], cfgAgent = null;
   // Zuletzt gewählte Einstellungen beim neuen Agent: Claude (mode, model, effort) und je weiterer Engine (eng.codex, eng.agy, eng.opencode)
-  const draft = Object.assign({ mode: "auto", model: "", effort: "high" }, store.get("newDraft", {}));
+  // Leerer Effort heißt "nicht gewählt": dann gilt der Standard des Modells (claudeEffort in models.js, im Server claudeStartEffort)
+  const draft = Object.assign({ mode: "auto", model: "", effort: "" }, store.get("newDraft", {}));
   draft.eng = Object.assign({}, draft.eng);
   if (draft.cxModel && !draft.eng.codex) draft.eng.codex = { model: draft.cxModel, effort: draft.cxEffort };
   delete draft.cxModel; delete draft.cxEffort;
   // Einmalig: Früher stand im Entwurf immer ein Modell (Claude "opus", andere KIs ihre Vorgabe), auch ohne bewusste Wahl.
   // Damit "Standardmodell" (Einstellungen, KI-Standardmodelle) greift, diese Vorbelegung einmal leeren; danach bleibt jede Wahl.
-  if (draft.v !== 2) { if (draft.model === "opus") draft.model = ""; draft.eng = {}; draft.v = 2; store.set("newDraft", draft); }
+  if (!(draft.v >= 2)) { if (draft.model === "opus") draft.model = ""; draft.eng = {}; draft.v = 2; }
+  // Einmalig: "high" stand ebenso immer im Entwurf. Leeren, damit der Standard des Modells greift; danach bleibt jede Wahl.
+  if (draft.v < 3) { if (draft.effort === "high") draft.effort = ""; draft.v = 3; store.set("newDraft", draft); }
   // Für die anderen Teile: Konstanten
   Object.assign(H, { halte, haelt, losgelassen, $, aiProv, API, app, BACK, BROWSER_VERB, browserTool, CAPPED, CHEV, CLEARX, countText, draft, EFF,
     EFFORTS, esc, feat, feeds, GLOBE_SVG, hasAi, hasChat, hasJobs, home, IOS_APP, isClaude, isDesk, KEYMAP, KIND_LONG,

@@ -1,6 +1,6 @@
 // Gemeinsame Hilfen der Web-Tests (tests/web-*.test.ts): gefälschter Server mit kleiner API, FakeWS, boot() lädt
 // die Seite mit allen Skripten aus index.html, dazu Testdaten und kleine Werkzeuge. Jede Testdatei ruft useWebServer().
-import { claudeCatalog } from "../../server/models.ts";
+import { claudeCatalog, withEfforts } from "../../server/models.ts";
 import { feedPage } from "../../server/feedcache.ts";
 import { expect, beforeAll, afterAll } from "bun:test";
 import { Window } from "happy-dom";
@@ -94,9 +94,9 @@ function startServer() {
       if (u.pathname === "/api/app-icon") return J(req.method === "POST" ? { letter: body.letter, v: "neu1" } : { letter: fake.ICON.letter, v: fake.ICON.v });
       if (u.pathname === "/api/codex/models") return J(CODEX_MODELS);
       if (u.pathname === "/api/settings/ai" && fake.AI_SET) { if (req.method === "PUT") fake.AI_SET = { ...fake.AI_SET, ...body, effective: body.provider }; return J(fake.AI_SET); }
-      if (u.pathname === "/api/models") return J({ ai: null, engines: [claudeCatalog(),
+      if (u.pathname === "/api/models") return J({ ai: null, engines: withEfforts([claudeCatalog(),
         { engine: "codex", name: "Codex", hint: "", model: CODEX_MODELS.model, models: CODEX_MODELS.models.map(m => ({ id: m.slug, name: m.name, desc: m.desc, efforts: m.efforts, effort: m.effort })) },
-        { engine: "opencode", name: "opencode", hint: "", model: "litellm/qwen", models: [{ id: "litellm/qwen", name: "Qwen lokal", desc: "litellm", efforts: [], effort: null }, { id: "ollama/llama", name: "Llama", desc: "ollama", efforts: ["default", "high"], effort: "default" }], modes: [{ id: "build", name: "Build" }, { id: "plan", name: "Plan" }, { id: "review", name: "Review" }] }] });
+        { engine: "opencode", name: "opencode", hint: "", model: "litellm/qwen", models: [{ id: "litellm/qwen", name: "Qwen lokal", desc: "litellm", efforts: [], effort: null }, { id: "ollama/llama", name: "Llama", desc: "ollama", efforts: ["default", "high"], effort: "default" }], modes: [{ id: "build", name: "Build" }, { id: "plan", name: "Plan" }, { id: "review", name: "Review" }] }] as any, fake.EFFORTS) });
       if (u.pathname === "/api/projects/close") return J({ closed: 2 });
       if (u.pathname === "/api/projects/mute") { const st = STATE as any; st.mutedProjects = (st.mutedProjects || []).filter((x: string) => x !== body.project).concat(body.muted ? [body.project] : []); return J({ project: body.project, muted: !!body.muted, mutedProjects: st.mutedProjects }); }
       if (u.pathname === "/api/projects/favorite") { const n = "/home/alex/src/" + body.project, st = STATE as any; st.favorites = (st.favorites || []).filter((d: string) => d !== n).concat(body.on ? [n] : []); return J({ ok: true }); }
@@ -208,6 +208,7 @@ function startServer() {
       if (u.pathname === "/api/settings/mcp" && fake.MCP) { if (req.method === "PUT") fake.MCP = { ...fake.MCP, ...body, configured: !!(body.aud || fake.MCP.configured), audHint: body.aud ? "…" + body.aud.slice(-6) : fake.MCP.audHint, audFrom: body.aud ? "app" : fake.MCP.audFrom, urlFrom: body.url ? "app" : fake.MCP.urlFrom }; return J(fake.MCP); }
       if (u.pathname === "/api/settings/mcp/check") return J({ reach: true, oauth: true, issuer: true, registration: false, detail: "Die Selbstregistrierung (Dynamic Client Registration) ist an der Access-App aus" });
       if (u.pathname === "/api/settings/storage") return J({ days: body && body.days !== undefined ? body.days : 30, uploads: { count: 3, bytes: 4_500_000 }, images: { count: 12, bytes: 21_000_000 } });
+      if (u.pathname.startsWith("/api/settings/worktree-cleanup")) return J(fake.NIGHT = { on: true, time: "03:30", minDays: 7, dry: true, gh: true, running: false, last: null, ...(fake.NIGHT || {}), ...(req.method === "PUT" ? body : {}) });
       if (u.pathname === "/api/optimize") return J({ prompt: "Klarer: " + body.prompt });
       if (u.pathname === "/api/jobs/optimize") return J({ prompt: "Besser: " + body.prompt });
       if (u.pathname === "/api/jobs" && req.method === "GET") return J({ jobs: JOBS, telegram: true, tgGroups: TG_GROUPS, tgDefault: "-1" });
@@ -221,8 +222,9 @@ function startServer() {
       if (u.pathname === "/api/tts") return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "audio/mpeg" } });
       if (u.pathname === "/api/settings/browser") return J(BSTAT);
       if (u.pathname === "/api/settings/browser/restart") return J({ ok: true });
-      if (u.pathname === "/api/settings") return J(req.method === "PUT" ? { ...body, name: String(body.name || "").trim() || "herdr" } : { notify: { blocked: true, done: true, working: false }, quiet: true, name: "Werkbank", ...(fake.BRIEF === undefined ? {} : { brief: fake.BRIEF }), ...(fake.PREFS_UNSYNCED ? {} : { clock: "" }) });
+      if (u.pathname === "/api/settings") return J(req.method === "PUT" ? { ...body, name: String(body.name || "").trim() || "herdr" } : { notify: { blocked: true, done: true, working: false }, quiet: true, name: "Werkbank", ...(fake.BRIEF === undefined ? {} : { brief: fake.BRIEF }), ...(fake.ROWS ? { agentRows: fake.ROWS } : {}), ...(fake.PREFS_UNSYNCED ? {} : { clock: "" }), ...(fake.EFFORTS ? { effortDefaults: fake.EFFORTS } : {}) });
       if (u.pathname.endsWith("/dropped")) return J(body && body.send ? { ok: true } : { ok: true, text: "Hallo nochmal" });
+      if (u.pathname.endsWith("/config") && fake.cfgReply) return J(fake.cfgReply);
       if (u.pathname.endsWith("/feed") && fake.withWelcome) return J({ feed: [], screen: " ▐▛███▛█   Claude Code v2.1.330\n reflect · roher Text", dialog: null, pending: [] });
       if (u.pathname.endsWith("/feed") && fake.withDrop) return J({ feed: [{ t: "user", v: "Vorher" }], screen: null, dialog: null, pending: [],
         dropped: { id: "d1", title: "Cache ist kalt, Nachricht nicht gesendet", text: "Seit 10h44m keine Antwort mehr.", cost: "1,03 $", msg: fake.withDrop === "nomsg" ? null : "Hallo nochmal" } });

@@ -19,6 +19,7 @@ function views() {
     "/api/settings/mcp": { available: true, configured: true, mode: "full", maxAgents: 20, autoClose: { hours: 6, scope: "all" }, searchMaxFileMb: 20, url: "https://mcp.example.com/mcp", audHint: "…abcdef" },
     "/api/settings/storage": { days: 30, bytes: 1000 },
     "/api/settings/day-report": { on: false, time: "21:00", channels: ["push"], email: "", ready: { push: true, telegram: true, email: false } },
+    "/api/settings/worktree-cleanup": { on: true, time: "03:30", minDays: 7, dry: true, gh: true, running: false, last: null },
     "/api/settings/browser/tabs": { tabs: { on: true, minutes: 30, keep: ["mail.google.com"] } },
     "/api/settings/status-prompt": { prompt: "x".repeat(500), standard: "x".repeat(500), isDefault: true },
     "/api/settings/optimize-prompts": { prompts: { agent: "Eigener Prompt", job: "Standard" }, isDefault: { agent: false, job: true } },
@@ -216,6 +217,23 @@ test("set_settings: null setzt auf die Vorgabe, Prompts zurück auf den eingebau
   expect(writes.find(w => w.path === "/api/settings/status-prompt")).toBeUndefined();
 });
 
+test("set_settings: Standard-Effort je Modell, nur Genanntes ändert sich, Leeres setzt zurück", async () => {
+  const { d, v, writes } = setup();
+  v["/api/models"].engines[0].models[0].efforts = ["low", "medium"];
+  v["/api/models"].engines[1].models[0].efforts = ["low", "high"];
+  v["/api/settings"].effortDefaults = { claude: { opus: "low" } };
+  const s = (await call(d, "get_setting", { key: "models.effort" })).json();
+  expect(s).toMatchObject({ value: { "claude|opus": "low" }, allowed: ["claude|opus", "antigravity|gemini-4"] });
+  await call(d, "set_settings", { settings: { "models.effort": { "antigravity|gemini-4": "high" } } });
+  expect(writes[0].body.effortDefaults).toEqual({ claude: { opus: "low" }, agy: { "gemini-4": "high" } });
+  await call(d, "set_settings", { settings: { "models.effort": { "claude|opus": "" } } });
+  expect(writes[1].body.effortDefaults).toEqual({ claude: { opus: "" }, agy: { "gemini-4": "high" } });
+  expect((await call(d, "set_settings", { settings: { "models.effort": { "claude|weg": "low" } } })).text).toContain("unknown model claude|weg");
+  // Andere Einstellungen fassen ihn nicht an
+  await call(d, "set_settings", { settings: { "notifications.done": false } });
+  expect(writes[2].body.effortDefaults).toBeUndefined();
+});
+
 test("set_settings: Dateigröße der Suche ändern, auf die Vorgabe setzen, falsche Werte ablehnen", async () => {
   const a = setup();
   await call(a.d, "set_settings", { settings: { "remote_control.search_max_file_mb": 50 } });
@@ -296,4 +314,23 @@ test("initialize nennt die Einstellungen und verlangt vor set_settings ein klare
   const r = await handleMcp(setup().d, { jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
   expect(r.result.instructions).toContain("list_settings");
   expect(r.result.instructions).toContain("set_settings");
+});
+
+test("Nächtliches Aufräumen: lesbar und einzeln änderbar", async () => {
+  const { d, writes } = setup();
+  const sec = (await call(d, "get_setting", { key: "storage" })).json();
+  expect(Object.fromEntries(sec.settings.map((s: any) => [s.key, s.value]))).toMatchObject({ "storage.worktree_cleanup": true, "storage.worktree_cleanup_time": "03:30", "storage.worktree_cleanup_min_days": 7, "storage.worktree_cleanup_dry_run": true });
+  await call(d, "set_settings", { settings: { "storage.worktree_cleanup_min_days": 14 } });
+  expect(writes).toEqual([{ path: "/api/settings/worktree-cleanup", body: { minDays: 14 } }]);
+  expect((await call(d, "set_settings", { settings: { "storage.worktree_cleanup_min_days": 0 } })).err).toBe(true);
+});
+
+test("Zeilen je Agent: Vorgaben lesbar, Baustein wandert zwischen den Zeilen statt doppelt zu stehen", async () => {
+  const { d, writes } = setup();
+  const sec = (await call(d, "get_setting", { key: "display" })).json();
+  const val = Object.fromEntries(sec.settings.map((s: any) => [s.key, s.value]));
+  expect(val).toMatchObject({ "display.agent_lines": 1, "display.agent_three_lines_2": ["title"] });
+  await call(d, "set_settings", { settings: { "display.agent_lines": 3, "display.agent_three_lines_3": ["title", "model"] } });
+  expect(writes[0].body.agentRows).toMatchObject({ lines: 3, three: [[], ["title", "model"]] });
+  expect((await call(d, "set_settings", { settings: { "display.agent_lines": 4 } })).err).toBe(true);
 });

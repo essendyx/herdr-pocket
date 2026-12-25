@@ -32,6 +32,8 @@
     noteDialogs();
     // Ein Agent ist weg: Ansicht schließen
     if (state.agent && byId(state.agent) && !prev.agents.some(a => a.id === state.agent)) H.losgelassen(state.agent);
+    // Modell oder Effort wird gerade umgestellt (auch aus der Warteschlange): der Agent fehlt gleich kurz, sein Chat bleibt offen
+    if (state.agent && ((byId(state.agent) || {}).queue || []).some(q => q.applying)) H.halte(state.agent);
     if (state.agent && !byId(state.agent) && prev.agents.some(a => a.id === state.agent) && !H.haelt(state.agent)) { if (!isDesk()) app.dataset.mview = "list"; state.agent = null; }
     // Tipp im offenen Agent neu aufgetaucht oder verschwunden: Karte nachladen
     if (state.agent) { const o = prev.agents.find(a => a.id === state.agent), n = byId(state.agent); if (n && (o ? o.tip && o.tip.line : null) !== (n.tip ? n.tip.line : null)) loadFeed(state.agent); }
@@ -76,11 +78,12 @@
     if (wsSeen) { if (state.agent) loadFeed(state.agent); loadActivity(); H.promptsChanged(); if (window.HerdrBacklog) window.HerdrBacklog.load(); }
     wsSeen = true;
   });
-  API.get("/api/settings").then(s => { H.settings = s; showName(s.name); syncAppIcon(); const g = $("#trustGroup"); if (g) g.innerHTML = trustSetHTML();
+  API.get("/api/settings").then(s => { H.settings = s; H.store.set("agentRows", s.agentRows || null); if (s.agentRows) renderList(); showName(s.name); syncAppIcon(); const g = $("#trustGroup"); if (g) g.innerHTML = trustSetHTML();
     // Anzeige-Einstellungen noch nie beim Server: die dieses Geräts übertragen, ab dann gelten sie überall
     if (s.clock === undefined) H.savePrefs({});
     // Zusammenfassung über der Liste: ohne Angabe aus, darum erst laden, wenn die Einstellungen da sind
     const bg = $("#briefGroup"); if (bg) bg.innerHTML = briefSetHTML();
+    const rg = $("#rowsGroup"); if (rg) rg.innerHTML = H.rowsSetHTML();
     loadBrief(); }).catch(() => {});
   loadActivity();
   loadShare();
@@ -88,7 +91,7 @@
   // Name und Abo der Hintergrund-KI (Aufträge, Live-Gespräch): Claude, Codex, Antigravity, lokale KI oder eigene API
   const aiName = () => ({ claude: "Claude", codex: "Codex", agy: "Antigravity" })[aiProv()] || "die KI";
   const aiPlan = () => ({ claude: "dein Claude-Abo", codex: "dein ChatGPT-Abo", agy: "dein Google-Konto", opencode: "deine lokale KI", openai: "deine eigene API" })[aiProv()] || "deine Hintergrund-KI";
-  window.HerdrUI = { API, esc, modal: openModal, focusSel, voice: () => ("speechSynthesis" in window ? appVoice() : null), features: feat, toast, mdText, usd, aiName, aiPlan, aiProv, loadModels, catOf, areaPick, normPick, pickOf, pickFields, engModelName, optSelect, optPick, KIND_CHIP, rerender: () => { if (state.tab === "jobs") renderMain(); }, agent: id => byId(id), feedOf: id => feeds[id], ago, closeSheet, comment: commentOn, confirm: confirmSheet, copy: copyText, git: id => gits[id], loadGit };
+  window.HerdrUI = { API, esc, modal: openModal, focusSel, voice: () => ("speechSynthesis" in window ? appVoice() : null), features: feat, toast, mdText, usd, aiName, aiPlan, aiProv, loadModels, catOf, areaPick, normPick, switchModel: H.switchModel, pickOf, pickFields, engModelName, optSelect, optPick, KIND_CHIP, rerender: () => { if (state.tab === "jobs") renderMain(); }, agent: id => byId(id), feedOf: id => feeds[id], ago, closeSheet, comment: commentOn, confirm: confirmSheet, copy: copyText, git: id => gits[id], loadGit };
   setInterval(() => { if (document.visibilityState === "visible") loadBrief(); }, 5 * 60_000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { loadBrief(); API.post("/api/update/probe").catch(() => {}); if (state.tab === "settings" && H.upd && !H.upd.docker) loadPr(); } });
   if ("serviceWorker" in navigator) {
@@ -130,6 +133,7 @@
       if (e.target.value) defs[key] = splitPick(e.target.value); else delete defs[key];
       API.put("/api/settings", { ...H.settings, modelDefaults: defs }).then(s => { H.settings = s; toast("Gespeichert"); }, err => { toast(err.message); const el = $("#modelDefaultsGroup"); if (el) el.innerHTML = modelDefaultsHTML(); }); return;
     }
+    if (e.target?.dataset?.effortDefault) { H.saveEffort(e.target.dataset.effortDefault, e.target.value); return; }
     if (e.target.id === "fModel") { e.target.blur(); saveFeat({ localModel: e.target.value }); return; }
     if (e.target && e.target.matches && e.target.matches("[data-optmodel]")) { H.optSave(e.target.value ? splitPick(e.target.value) : null); return; }
     if (e.target && e.target.matches && e.target.matches("[data-talkpick]")) {

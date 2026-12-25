@@ -1,6 +1,6 @@
 // Neuer Agent in einem eigenen git worktree: Ordner neben dem Projekt im Projektordner (<projekt>-<branch>),
 // damit er wie jedes Projekt in der Liste erscheint und parallel laufende Agents sich nicht in die Quere kommen.
-import { existsSync, realpathSync, mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, copyFileSync, constants } from "fs";
+import { existsSync, lstatSync, realpathSync, mkdtempSync, writeFileSync, readFileSync, rmSync, mkdirSync, copyFileSync, constants } from "fs";
 import { tmpdir } from "os";
 import { basename, dirname, join } from "path";
 import { SAFE, hardened, gitEnv, fetchAllowed, type Exec } from "./git.ts";
@@ -113,11 +113,13 @@ const list0 = (out: string) => out.split("\0").filter(Boolean);
 
 // Wie viele von git ignorierte Einträge im Worktree gingen beim Entfernen verloren? git worktree remove löscht sie ohne
 // Rückfrage. Ausgenommen: Kopien von copyIncluded und wiederherstellbare Ordner. null heißt: Prüfung fehlgeschlagen.
-async function lostIgnored(git: (...a: string[]) => Promise<{ code: number; out: string }>): Promise<number | null> {
+async function lostIgnored(dir: string, git: (...a: string[]) => Promise<{ code: number; out: string }>): Promise<number | null> {
   // --directory fasst ganz ignorierte Ordner zu einem Eintrag zusammen (schnell auch bei node_modules)
   const ls = await git("ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory");
   if (ls.code !== 0) return null;
-  const entries = list0(ls.out).filter(e => !regen(e));
+  // Verlinktes node_modules (üblich in Worktrees): git löscht nur den Link, das Ziel bleibt
+  const link = (p: string) => { try { return REGEN.has(basename(p)) && lstatSync(join(dir, p)).isSymbolicLink(); } catch { return false; } };
+  const entries = list0(ls.out).filter(e => !regen(e) && !link(e));
   if (!entries.length) return 0;
   const files: string[] = entries.filter(e => !e.endsWith("/"));
   const dirs = entries.filter(e => e.endsWith("/"));
@@ -171,6 +173,23 @@ async function judge(exec: Exec, git: (...a: string[]) => Promise<{ code: number
   return { saved: false, own };
 }
 
+// Liegt im Ordner etwas, das nirgends sonst ist: Geändertes, Neues oder von git Ignoriertes? Grund oder null (nichts).
+// Jeder Fehler ist ein Grund.
+export async function dirtyReason(exec: Exec, dir: string): Promise<string | null> {
+  const git = (...a: string[]) => exec(["git", "-C", dir, ...SAFE, ...a], { timeoutMs: 30_000, env: ENV });
+  const fail = "Prüfung fehlgeschlagen";
+  try {
+    const S = await hardened(exec, dir);
+    const st = await exec(["git", "-C", dir, ...S, "status", "--porcelain", "--untracked-files=all"], { timeoutMs: 30_000, env: ENV });
+    if (st.code !== 0) return fail;
+    const n = st.out.split("\n").filter(Boolean).length;
+    if (n > 0) return n === 1 ? "1 Datei geändert" : n + " Dateien geändert";
+    const ig = await lostIgnored(dir, git);
+    if (ig === null) return fail;
+    return ig > 0 ? (ig === 1 ? "1 ignorierte Datei nicht gesichert" : ig + " ignorierte Dateien nicht gesichert") : null;
+  } catch { return fail; }
+}
+
 // Ist im Worktree nichts verloren, wenn er verschwindet? Jeder Fehler heißt "nicht gesichert", nie löschen im Zweifel.
 // Bewertet werden der ausgecheckte Stand und, falls der Agent den Branch gewechselt hat, auch der App-Branch selbst.
 export async function checkSaved(exec: Exec, dir: string, branch: string): Promise<Saved> {
@@ -179,14 +198,8 @@ export async function checkSaved(exec: Exec, dir: string, branch: string): Promi
   const fail = no(0, "Prüfung fehlgeschlagen");
   const commits = (n: number) => no(n, n === 1 ? "1 Commit nicht gepusht" : n + " Commits nicht gepusht");
   try {
-    const S = await hardened(exec, dir);
-    const st = await exec(["git", "-C", dir, ...S, "status", "--porcelain", "--untracked-files=all"], { timeoutMs: 30_000, env: ENV });
-    if (st.code !== 0) return fail;
-    const n = st.out.split("\n").filter(Boolean).length;
-    if (n > 0) return no(0, n === 1 ? "1 Datei geändert" : n + " Dateien geändert");
-    const ig = await lostIgnored(git);
-    if (ig === null) return fail;
-    if (ig > 0) return no(0, ig === 1 ? "1 ignorierte Datei nicht gesichert" : ig + " ignorierte Dateien nicht gesichert");
+    const dirty = await dirtyReason(exec, dir);
+    if (dirty) return no(0, dirty);
     // Fehler egal, ein gelöschter Remote-Branch soll aber auffallen
     if (await fetchAllowed(exec, dir)) await git("fetch", "--prune", "-q", "origin");
     const base = await baseRef(exec, dir);
