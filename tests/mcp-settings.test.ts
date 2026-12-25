@@ -215,6 +215,23 @@ test("set_settings: null setzt auf die Vorgabe, Prompts zurück auf den eingebau
   expect(writes.find(w => w.path === "/api/settings/status-prompt")).toBeUndefined();
 });
 
+test("set_settings: Standard-Effort je Modell, nur Genanntes ändert sich, Leeres setzt zurück", async () => {
+  const { d, v, writes } = setup();
+  v["/api/models"].engines[0].models[0].efforts = ["low", "medium"];
+  v["/api/models"].engines[1].models[0].efforts = ["low", "high"];
+  v["/api/settings"].effortDefaults = { claude: { opus: "low" } };
+  const s = (await call(d, "get_setting", { key: "models.effort" })).json();
+  expect(s).toMatchObject({ value: { "claude|opus": "low" }, allowed: ["claude|opus", "antigravity|gemini-4"] });
+  await call(d, "set_settings", { settings: { "models.effort": { "antigravity|gemini-4": "high" } } });
+  expect(writes[0].body.effortDefaults).toEqual({ claude: { opus: "low" }, agy: { "gemini-4": "high" } });
+  await call(d, "set_settings", { settings: { "models.effort": { "claude|opus": "" } } });
+  expect(writes[1].body.effortDefaults).toEqual({ claude: { opus: "" }, agy: { "gemini-4": "high" } });
+  expect((await call(d, "set_settings", { settings: { "models.effort": { "claude|weg": "low" } } })).text).toContain("unknown model claude|weg");
+  // Andere Einstellungen fassen ihn nicht an
+  await call(d, "set_settings", { settings: { "notifications.done": false } });
+  expect(writes[2].body.effortDefaults).toBeUndefined();
+});
+
 test("set_settings: Dateigröße der Suche ändern, auf die Vorgabe setzen, falsche Werte ablehnen", async () => {
   const a = setup();
   await call(a.d, "set_settings", { settings: { "remote_control.search_max_file_mb": 50 } });

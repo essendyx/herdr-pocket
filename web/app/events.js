@@ -255,11 +255,11 @@
     }
     if (t.hasAttribute("data-cfg")) { openCfg(null, t.dataset.cfg || undefined); return; }
     if (t.dataset.pick === "new") {
-      // Anderes Modell: bisheriger Effort bleibt, wenn das neue Modell ihn kennt, sonst dessen Vorgabe
+      // Anderes Modell: bisheriger Effort bleibt, wenn das neue Modell ihn kennt, sonst dessen Vorgabe (switchModel)
       // "Standardmodell" gewählt: Modell bleibt leer, ein Effort-Tipp setzt nur den Effort
       // Modus (opencode) bleibt bei jeder Modellwahl erhalten
       const e = t.dataset.eng, cur = draft.eng[e] || {}, mo = t.dataset.k === "mode" ? t.dataset.val : cur.mode;
-      draft.eng[e] = t.dataset.k === "mode" ? Object.assign({}, cur) : t.dataset.k === "model" && !t.dataset.val ? {} : t.dataset.k === "effort" && !cur.model ? { effort: t.dataset.val } : normPick(e, Object.assign(normPick(e, cur), { [t.dataset.k]: t.dataset.val }));
+      draft.eng[e] = t.dataset.k === "mode" ? Object.assign({}, cur) : t.dataset.k === "model" && !t.dataset.val ? {} : t.dataset.k === "effort" && !cur.model ? { effort: t.dataset.val } : t.dataset.k === "model" ? H.switchModel(e, normPick(e, cur), t.dataset.val) : normPick(e, Object.assign(normPick(e, cur), { [t.dataset.k]: t.dataset.val }));
       if (mo) draft.eng[e].mode = mo;
       $("#engCfg").innerHTML = pickFields("new", e, draft.eng[e]); return;
     }
@@ -270,7 +270,7 @@
     }
     if (t.dataset.set) {
       const k = t.dataset.set, v = t.dataset.val;
-      if (k.startsWith("new-")) { draft[k.slice(4)] = v; $("#draftCfg").innerHTML = cfgFields(draft, "new-"); return; }
+      if (k.startsWith("new-")) { draft[k.slice(4)] = v; if (k === "new-model" && H.ownEffort("claude", v)) draft.effort = ""; $("#draftCfg").innerHTML = cfgFields(draft, "new-"); return; }
       const a = byId(H.cfgAgent);
       if (a && (a.status === "working" || a.status === "blocked")) { toast("Der Agent arbeitet gerade"); return; }
       closeSheet(); setCfg(H.cfgAgent, k, v); return;

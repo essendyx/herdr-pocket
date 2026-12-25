@@ -72,7 +72,9 @@
   // Aufbau: das Wichtige oben (Projekt, Agent, Auftrag), darunter die Arbeitsweise als Karte mit Schaltern,
   // Modell, Modus, Effort und Name eingeklappt mit einer Zusammenfassung. Starten steht unten fest.
   async function openSheet(folder) {
-    await loadModels();
+    // Frisch laden: der Standard-Effort kann auf einem anderen Gerät geändert worden sein
+    await loadModels(true);
+    H.freshEffort();
     const preferred = areaPick("agent", { engines: feat().kinds })?.engine, initialKind = feat().kinds.includes(preferred) ? preferred : feat().kinds[0];
     // Bei jedem Öffnen neu laden: neue Ordner im Projektordner sollen ohne Neuladen der Seite auftauchen. Klappt der Abruf nicht, bleibt die alte Liste
     try { setProjects(await API.get("/api/projects")); } catch (_) {}

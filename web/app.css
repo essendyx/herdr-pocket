@@ -398,6 +398,10 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .ssec.on { display: grid; }
 .shead h2 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
 .shead p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+.effdef + .effdef, .effdef + .row { border-top: 1px solid var(--line); }
+.effdef > summary { cursor: pointer; padding: 10px 14px; font-size: 13.5px; font-weight: 600; color: var(--muted); }
+.effdef > .row .lbl { overflow-wrap: anywhere; }
+.effdef > .row select { width: auto; max-width: 55%; font: inherit; font-size: 14px; color: var(--fg); background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
 .sblock { display: grid; gap: 8px; min-width: 0; }
 .sblock:empty, .sblock[hidden] { display: none; }
 .set .gh { font-size: 13px; letter-spacing: 0; text-transform: none; margin: 0; padding-left: 2px; color: var(--muted); }

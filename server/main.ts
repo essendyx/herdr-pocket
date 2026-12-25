@@ -25,7 +25,7 @@ import { agyPath, searchAgy, refreshAgyModels, agyAccount, agyDir } from "./agy.
 import { readAgentLog, codexPath, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, opencodeStale, codexUsage, codexHome, codexFreshScreen, codexProcs, opencodeDb } from "./agentlogs.ts";
 import { codexModels } from "./codexmodels.ts";
 import { ocFooter, ocEffort, refreshOcCache } from "./opencode.ts";
-import { catalogs, catalogOf, cleanOptFavs, pick, CLAUDE_MODELS, defaultForArea, withGlobalModel, setClaudeIds, type ModelArea, type ModelDefaults } from "./models.ts";
+import { catalogs, catalogOf, cleanEfforts, cleanOptFavs, pick, CLAUDE_MODELS, defaultForArea, startPick, withEfforts, withGlobalModel, setClaudeIds, type ModelArea, type ModelDefaults } from "./models.ts";
 import { installedClaudeIds, resolveClaudeIds } from "./claudenames.ts";
 import { nextTip, answerTip } from "./agenttips.ts";
 import { describeDrop, matchSent, pruneDismissed, HeldDrops, heldStatus } from "./dropped.ts";
@@ -685,7 +685,10 @@ const refreshClaudeNames = async () => {
   if (updateClaudeNames()) scheduleState();
 };
 setTimeout(() => void refreshClaudeNames(), 3_000); setInterval(() => void refreshClaudeNames(), 10 * 60_000);
-const modelCatalogs = () => catalogs({ kinds: FEATURES.kinds || [], home: homedir(), localModel: FEATURES.localModel, apiModel: aiSettings.baseUrl ? aiSettings.model : "", stateDir: STATE_DIR });
+const baseCatalogs = () => catalogs({ kinds: FEATURES.kinds || [], home: homedir(), localModel: FEATURES.localModel, apiModel: aiSettings.baseUrl ? aiSettings.model : "", stateDir: STATE_DIR });
+// Mit dem Standard-Effort je Modell aus den Einstellungen: für Agents, Aufträge und die Oberfläche. Kurze Aufrufe der
+// Hintergrund-KI (Verbessern, Gespräch, siehe aiModel) nehmen die Kataloge ohne ihn.
+const modelCatalogs = () => withEfforts(baseCatalogs(), settings.effortDefaults);
 // Antigravity: Modelle samt Effort-Stufen des angemeldeten Kontos ("agy models"),
 // beim Start, nach der Anmeldung, dann alle 6 Stunden; ohne Anmeldung die eingebaute Liste
 let agyModelsAt = 0;
@@ -704,13 +707,7 @@ const refreshOc = async (force = false) => {
 };
 setTimeout(() => void refreshOc(), 30_000); setInterval(() => void refreshOc(), 3600_000);
 const areaDefault = (area: ModelArea, opts: { engine?: string; engines?: string[] } = {}) => defaultForArea(modelCatalogs(), settings.modelDefaults, area, opts);
-// Modell und Effort beim Start eines Agents (neuer Agent und "hier starten"): Ausdrückliches, sonst Vorgabe "Agenten"/"Allgemein"
-// dieser KI, für Claude zuletzt Opus mit hohem Effort
-const agentPick = (kind: string, model?: string, effort?: string) => {
-  if (!model) { const d = areaDefault("agent", { engine: kind }); if (d) { model = d.model; effort = effort || d.effort; } }
-  if (kind === "claude") { model = model || "opus"; effort = effort || "high"; }
-  return { model, effort };
-};
+const agentPick = (kind: string, model?: string, effort?: string) => startPick(modelCatalogs(), settings.modelDefaults, kind, model, effort);
 actions.catalogs = modelCatalogs;
 
 // Aufräumen: angehängte Dateien und Bilder nach einer Frist (Vorgabe 30 Tage, 0 = nie), stündlich geprüft
@@ -816,7 +813,7 @@ jobs.migrate(() => (aiProvider() === "codex" && jobEngines().includes("codex") ?
 // Modell der Hintergrund-KI aus ihrem Katalog: strict für Auswahlen der Oberfläche, sonst Vorgabe statt Unbekanntem
 function aiModel(want: unknown, strict: boolean, engine?: string | null, area: ModelArea = "optimize"): { model?: string; effort?: string } | string {
   const p = engine || aiProvider(); if (!p) return "Kein KI-Anbieter eingerichtet";
-  const cat = catalogOf(modelCatalogs(), p);
+  const cat = catalogOf(baseCatalogs(), p);
   if (!cat) return {};
   return pick(withGlobalModel(cat, areaDefault(area, { engine: cat.engine })), { model: want ? String(want) : undefined }, strict);
 }
@@ -2836,11 +2833,13 @@ async function route(req: Request, url: URL): Promise<Response> {
       }
       modelDefaults = next;
     }
+    let effortDefaults = settings.effortDefaults;
+    if (b.effortDefaults !== undefined) { const r = cleanEfforts(b.effortDefaults, effortDefaults, baseCatalogs()); if (typeof r === "string") return fail(400, r); effortDefaults = r; }
     let optFavs = settings.optFavs;
     if (b.optFavs !== undefined) { const r = cleanOptFavs(b.optFavs); if (typeof r === "string") return fail(400, r); optFavs = r; }
     const hour = (v: unknown, old: number | undefined) => (v != null && Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 23 ? Number(v) : old);
     settings = { notify: { blocked: !!b.notify?.blocked, done: !!b.notify?.done, working: !!b.notify?.working, detail: typeof b.notify?.detail === "boolean" ? b.notify.detail : settings.notify.detail === true, ask: typeof b.notify?.ask === "boolean" ? b.notify.ask : settings.notify.ask !== false, buttons: typeof b.notify?.buttons === "boolean" ? b.notify.buttons : settings.notify.buttons !== false },
-      quiet: !!b.quiet, quietFrom: hour(b.quietFrom, settings.quietFrom), quietTo: hour(b.quietTo, settings.quietTo), quietAll: typeof b.quietAll === "boolean" ? b.quietAll : settings.quietAll === true, sleepHours, lang, name: cleanName(b.name, settings.name || "herdr"), autoTrust: typeof b.autoTrust === "boolean" ? b.autoTrust : !!settings.autoTrust, modelDefaults,
+      quiet: !!b.quiet, quietFrom: hour(b.quietFrom, settings.quietFrom), quietTo: hour(b.quietTo, settings.quietTo), quietAll: typeof b.quietAll === "boolean" ? b.quietAll : settings.quietAll === true, sleepHours, lang, name: cleanName(b.name, settings.name || "herdr"), autoTrust: typeof b.autoTrust === "boolean" ? b.autoTrust : !!settings.autoTrust, modelDefaults, ...(effortDefaults ? { effortDefaults } : {}),
       hangMin: b.hangMin != null && HANG_MINUTES.includes(Number(b.hangMin)) ? Number(b.hangMin) : hangMinOf(settings),
       weekWarn: b.weekWarn != null && WEEK_WARN_OPTS.includes(Number(b.weekWarn)) ? Number(b.weekWarn) : weekWarnOf(settings), brief: typeof b.brief === "boolean" ? b.brief : settings.brief === true, ...(optFavs ? { optFavs } : {}), ...pickPrefs(b, settings) };
     setAppLang(lang);
@@ -3556,7 +3555,7 @@ const mcpDeps: McpDeps = {
     if (c.engine === "claude") try { own = readFileSync(join(homedir(), ".claude", "settings.json"), "utf8"); } catch {}
     const pinned: Record<string, string> = c.engine === "claude" ? configuredClaudeIds(TOOL_ENV, own) : {};
     return {
-      kind: c.engine, name: c.name, models: c.models.map(m => ({ id: m.id, name: m.name, efforts: m.efforts, effort: m.effort, modelId: pinned[m.id] })),
+      kind: c.engine, name: c.name, models: c.models.map(m => ({ id: m.id, name: m.name, efforts: m.efforts, effort: m.effort, own: m.own, modelId: pinned[m.id] })),
       model: d.model ?? c.model, title: c.engine === "claude" || c.engine === "codex",
       modes: c.engine === "claude" ? MCP_CLAUDE_MODES : c.engine === "opencode" ? (c.modes || []).map(m => ({ id: m.id, desc: m.name })) : [],
       mode: c.engine === "claude" ? "auto" : null,

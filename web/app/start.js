@@ -88,7 +88,7 @@
   // Name und Abo der Hintergrund-KI (Aufträge, Live-Gespräch): Claude, Codex, Antigravity, lokale KI oder eigene API
   const aiName = () => ({ claude: "Claude", codex: "Codex", agy: "Antigravity" })[aiProv()] || "die KI";
   const aiPlan = () => ({ claude: "dein Claude-Abo", codex: "dein ChatGPT-Abo", agy: "dein Google-Konto", opencode: "deine lokale KI", openai: "deine eigene API" })[aiProv()] || "deine Hintergrund-KI";
-  window.HerdrUI = { API, esc, modal: openModal, focusSel, voice: () => ("speechSynthesis" in window ? appVoice() : null), features: feat, toast, mdText, usd, aiName, aiPlan, aiProv, loadModels, catOf, areaPick, normPick, pickOf, pickFields, engModelName, optSelect, optPick, KIND_CHIP, rerender: () => { if (state.tab === "jobs") renderMain(); }, agent: id => byId(id), feedOf: id => feeds[id], ago, closeSheet, comment: commentOn, confirm: confirmSheet, copy: copyText, git: id => gits[id], loadGit };
+  window.HerdrUI = { API, esc, modal: openModal, focusSel, voice: () => ("speechSynthesis" in window ? appVoice() : null), features: feat, toast, mdText, usd, aiName, aiPlan, aiProv, loadModels, catOf, areaPick, normPick, switchModel: H.switchModel, pickOf, pickFields, engModelName, optSelect, optPick, KIND_CHIP, rerender: () => { if (state.tab === "jobs") renderMain(); }, agent: id => byId(id), feedOf: id => feeds[id], ago, closeSheet, comment: commentOn, confirm: confirmSheet, copy: copyText, git: id => gits[id], loadGit };
   setInterval(() => { if (document.visibilityState === "visible") loadBrief(); }, 5 * 60_000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { loadBrief(); API.post("/api/update/probe").catch(() => {}); if (state.tab === "settings" && H.upd && !H.upd.docker) loadPr(); } });
   if ("serviceWorker" in navigator) {
@@ -130,6 +130,7 @@
       if (e.target.value) defs[key] = splitPick(e.target.value); else delete defs[key];
       API.put("/api/settings", { ...H.settings, modelDefaults: defs }).then(s => { H.settings = s; toast("Gespeichert"); }, err => { toast(err.message); const el = $("#modelDefaultsGroup"); if (el) el.innerHTML = modelDefaultsHTML(); }); return;
     }
+    if (e.target?.dataset?.effortDefault) { H.saveEffort(e.target.dataset.effortDefault, e.target.value); return; }
     if (e.target.id === "fModel") { e.target.blur(); saveFeat({ localModel: e.target.value }); return; }
     if (e.target && e.target.matches && e.target.matches("[data-optmodel]")) { H.optSave(e.target.value ? splitPick(e.target.value) : null); return; }
     if (e.target && e.target.matches && e.target.matches("[data-talkpick]")) {

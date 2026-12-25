@@ -292,8 +292,9 @@
   async function agentHere(id, kind) {
     toast("Starte " + (KIND_NAME[kind] || "Agent") + " …");
     const body = { agent: kind };
+    await loadModels(); H.freshEffort();
     if (kind === "claude") Object.assign(body, { mode: draft.mode, model: draft.model, effort: draft.effort });
-    if (kind !== "claude") { await loadModels(); const p = pickOf(kind, draft.eng[kind]); Object.assign(body, { model: p.model, effort: p.effort, mode: kind === "opencode" ? (draft.eng[kind] || {}).mode : undefined }); }
+    if (kind !== "claude") { const p = pickOf(kind, draft.eng[kind]); Object.assign(body, { model: p.model, effort: p.effort, mode: kind === "opencode" ? (draft.eng[kind] || {}).mode : undefined }); }
     try {
       await API.post("/api/shells/" + enc(id) + "/agent", body);
       state.shell = null;

@@ -302,6 +302,7 @@ window.I18N_EN = {
 "Wechsle die Version, das dauert etwas …": "Switching version, this takes a moment …",
 "Die App startet mit der anderen Version neu …": "The app restarts with the other version …",
 "Modellvorgaben sind ungültig": "Model defaults are invalid",
+"Standard-Effort ist ungültig": "Default effort is invalid",
 "Unbekannter Modellbereich": "Unknown model area",
 "Diese KI kann das hier nicht": "This AI cannot do that here",
 
@@ -1098,6 +1099,9 @@ window.I18N_EN = {
 "KI und Modell im Gespräch": "AI and model in conversation",
 "KI und Modell zum Verbessern": "AI and model for improving",
 "KI-Standardmodelle": "Default AI models",
+"Standard-Effort je Modell": "Default effort per model",
+"Kein Modell mit Effort-Stufen gefunden.": "No model with effort levels found.",
+"Gilt für neue Agents und Aufträge, wenn kein Effort gewählt ist, auch über die Fernsteuerung (MCP).": "Used for new agents and scheduled jobs when no effort is chosen, also over remote control (MCP).",
 "Allgemein": "General",
 "Agenten": "Agents",
 "Optimieren": "Optimize",

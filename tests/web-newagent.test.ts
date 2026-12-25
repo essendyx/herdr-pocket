@@ -642,3 +642,39 @@ test("Neuer Agent: der Hinweis am Schalter Leitung sagt, dass eine erste Nachric
   });
   await w.happyDOM.abort(); w.close();
 });
+
+test("Standard-Effort: Startdialog zeigt ihn je Modell, ein gemerkter Effort zählt nicht, ein Tipp schon", async () => {
+  fake.EFFORTS = { claude: { opus: "medium" }, codex: { "gpt-6.2-sol": "low" } };
+  try {
+    const w = await boot(); const d = w.document;
+    const open = async () => { (d.querySelector("[data-new]") as any).click(); await until(() => !!d.getElementById("draftCfg")); };
+    const eff = (sel: string) => d.querySelector(sel + '[aria-pressed="true"]')!.getAttribute("data-val");
+    const click = (sel: string) => (d.querySelector(sel) as any).click();
+    const start = async () => { calls.length = 0; click("[data-start]"); await until(() => calls.some(c => c.m === "POST" && c.p === "/api/agents")); return calls.find(c => c.m === "POST" && c.p === "/api/agents")!.body; };
+    const C = '#draftCfg [data-set="new-effort"]';
+    await open();
+    // Standardmodell ist Opus: der hinterlegte Standard, beim Start entscheidet der Server (kein Effort mitgeschickt)
+    expect(eff(C)).toBe("medium");
+    click('#draftCfg [data-set="new-model"][data-val="haiku"]');
+    expect(eff(C)).toBe("high");
+    click('#draftCfg [data-set="new-model"][data-val="opus"]');
+    expect(eff(C)).toBe("medium");
+    expect(await start()).toMatchObject({ model: "opus", effort: "" });
+    // Ausdrücklich gewählt geht vor, gilt aber nur für diesen Start
+    await until(() => !d.getElementById("draftCfg"));
+    await open();
+    click(C + '[data-val="max"]');
+    expect(await start()).toMatchObject({ model: "opus", effort: "max" });
+    await until(() => !d.getElementById("draftCfg"));
+    await open();
+    expect(eff(C)).toBe("medium");
+    // Codex: Standard des neuen Modells, und er wandert beim Zurückwechseln nicht mit
+    click('#kindChips [data-kind="codex"]');
+    const P = '#engCfg [data-pick="new"][data-eng="codex"]';
+    click(P + '[data-k="model"][data-val="gpt-6.2-sol"]');
+    expect(eff(P + '[data-k="effort"]')).toBe("low");
+    click(P + '[data-k="model"][data-val="gpt-6-luna"]');
+    expect(eff(P + '[data-k="effort"]')).toBe("medium");
+    await w.happyDOM.abort(); w.close();
+  } finally { delete fake.EFFORTS; }
+});
