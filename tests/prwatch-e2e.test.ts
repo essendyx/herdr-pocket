@@ -9,17 +9,18 @@ const node = (repo: string) => ({ number: 3, title: "Kasse", url: "https://githu
 const t = appServer({ kinds: ["codex"], before(home) {
   const bin = join(home, ".local", "bin"), gh = join(bin, "gh"), out = join(home, "prs.json");
   mkdirSync(bin, { recursive: true });
-  writeFileSync(out, JSON.stringify({ data: { search: { pageInfo: { hasNextPage: false }, nodes: [node("me/shop"), node("essendyx/herdr-pocket")] } } }));
+  writeFileSync(out, JSON.stringify({ data: { search: { pageInfo: { hasNextPage: false }, nodes: [node("me/shop"), node("me/app")] } } }));
   writeFileSync(gh, '#!/bin/sh\n[ "$1 $2" = "api graphql" ] && cat "' + out + '"\nexit 0\n'); chmodSync(gh, 0o755);
   const f = join(home, "state", "features.json"); writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), gh: true }));
 } });
 beforeAll(async () => { await t.start(); }, 30000);
 afterAll(t.stop);
 
-test("aus als Vorgabe, herdr-pocket ausgelassen, Jetzt prüfen zeigt den Konflikt", async () => {
-  expect((await t.api("GET", P)).body).toMatchObject({ on: false, channels: ["push"], skip: ["essendyx/herdr-pocket"], gh: true, last: null });
+test("aus als Vorgabe, Jetzt prüfen zeigt den Konflikt, ausgelassene Repos fehlen", async () => {
+  expect((await t.api("GET", P)).body).toMatchObject({ on: false, channels: ["push"], skip: [], gh: true, last: null });
   expect((await t.api("PUT", P, { channels: ["telegram"] })).status).toBe(409);
   expect((await t.api("PUT", P, { skip: "kaputt" })).status).toBe(400);
+  expect((await t.api("PUT", P, { skip: "me/app" })).body.skip).toEqual(["me/app"]);
   expect((await t.api("POST", P + "/run", {})).status).toBe(200);
   let v: any;
   for (let i = 0; i < 100; i++) { v = (await t.api("GET", P)).body; if (!v.running && v.last) break; await Bun.sleep(100); }

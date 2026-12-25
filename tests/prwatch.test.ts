@@ -3,12 +3,11 @@ import { test, expect } from "bun:test";
 import { cleanPrWatch, mergePrWatch, judge, openPrs, parsePr, PrWatcher, watchPush, watchText, EVERY, type Hanging, type PrInfo, type PrWatchSettings } from "../server/prwatch.ts";
 
 const pr = (x: Partial<PrInfo> = {}): PrInfo => ({ repo: "me/shop", number: 7, title: "Kasse", url: "https://github.com/me/shop/pull/7", draft: false, labels: [], mergeable: "yes", state: "CLEAN", review: "", ci: "ok", failed: [], auto: true, autoAllowed: true, ...x });
-const DEF = cleanPrWatch({}, ["me/app"]);
+const DEF: PrWatchSettings = { ...cleanPrWatch({}), skip: ["me/app"] };
 
 test("Einstellungen: aus als Vorgabe, Repos zum Auslassen, Ungültiges abgelehnt", () => {
-  expect(DEF).toEqual({ on: false, channels: ["push"], email: "", skip: ["me/app"] });
-  expect(cleanPrWatch({ skip: [] }, ["me/app"]).skip).toEqual([]);
-  expect(cleanPrWatch({ on: "ja", channels: ["fax"], skip: ["a/b", "kaputt", 3] }, [])).toEqual({ on: false, channels: [], email: "", skip: ["a/b"] });
+  expect(cleanPrWatch({})).toEqual({ on: false, channels: ["push"], email: "", skip: [] });
+  expect(cleanPrWatch({ on: "ja", channels: ["fax"], skip: ["a/b", "kaputt", 3] })).toEqual({ on: false, channels: [], email: "", skip: ["a/b"] });
   expect(mergePrWatch(DEF, { skip: "a/b, A/B  c/d" }).skip).toEqual(["a/b", "c/d"]);
   expect(mergePrWatch(DEF, { on: true, channels: ["telegram", "push"] })).toMatchObject({ on: true, channels: ["push", "telegram"] });
   for (const b of [{ skip: "nurname" }, { channels: ["fax"] }, { email: "x" }, { on: true, channels: [] }]) expect(() => mergePrWatch(DEF, b)).toThrow();

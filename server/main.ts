@@ -4294,9 +4294,9 @@ function dayView() {
 }
 setInterval(() => { void dayReporter.tick().catch(e => console.error("Tagesrückblick:", e)); }, 30_000);
 
-// PR-Wächter (prwatch.ts): hängende eigene Pull Requests in allen Repos des GitHub-Kontos. herdr-pocket lässt er als Vorgabe
-// aus, dort meldet schon der Workflow pr-waechter.yml. Kanäle wie beim Tagesrückblick.
-let prWatchSettings = cleanPrWatch(readJson("pr-watch.json", {}), [POCKET_REPO]);
+// PR-Wächter (prwatch.ts): hängende eigene Pull Requests in allen Repos des GitHub-Kontos.
+// Kanäle wie beim Tagesrückblick.
+let prWatchSettings = cleanPrWatch(readJson("pr-watch.json", {}));
 const prWatcher = new PrWatcher({
   settings: () => prWatchSettings, state: readJson<PrWatchState>("pr-watch-state.json", { seen: {} }), save: s => writeJson("pr-watch-state.json", s),
   load: () => openPrs(exec), ready: () => !!FEATURES.gh && !updateBusy, quiet: () => inQuiet(settings, new Date()),

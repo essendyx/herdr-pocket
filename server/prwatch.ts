@@ -8,17 +8,17 @@ import type { Exec } from "./git.ts";
 import { cleanChannels, cleanEmail, mergeChannels, mergeEmail, DayReportError, type Channel, type Sent } from "./dayreport.ts";
 
 // ---------- Einstellungen (pr-watch.json) ----------
-// skip: Repos (owner/name), die er auslässt, z. B. weil dort schon ein eigener Wächter läuft
+// skip: Repos (owner/name), die er auslässt; Vorgabe: keine
 export type PrWatchSettings = { on: boolean; channels: Channel[]; email: string; skip: string[] };
 export class PrWatchError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 export const MAX_SKIP = 50;
 const REPO = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
 const uniq = (l: string[]) => l.filter((x, i) => l.findIndex(y => y.toLowerCase() === x.toLowerCase()) === i);
 
-export function cleanPrWatch(raw: any, skip: string[]): PrWatchSettings {
+export function cleanPrWatch(raw: any): PrWatchSettings {
   return {
     on: raw?.on === true, channels: cleanChannels(raw?.channels), email: cleanEmail(raw?.email),
-    skip: Array.isArray(raw?.skip) ? uniq(raw.skip.filter((x: unknown) => typeof x === "string" && REPO.test(x))).slice(0, MAX_SKIP) : [...skip],
+    skip: Array.isArray(raw?.skip) ? uniq(raw.skip.filter((x: unknown) => typeof x === "string" && REPO.test(x))).slice(0, MAX_SKIP) : [],
   };
 }
 // Anfrage der App: nur genannte Felder ändern, Ungültiges ablehnen
