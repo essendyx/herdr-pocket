@@ -69,7 +69,7 @@ export function leadSuffix(lang: Lang, limit: number): string {
 }
 
 // Erster Auftrag mit dem Zusatz der App dahinter. Der Name sagt im Prompt-Verlauf, welcher Schalter ihn angehängt hat.
-export const withSuffix = (prompt: string | Marked, name: "zusatz autonom" | "zusatz leitung", suffix: string): Marked => mark(prompt, v(name, suffix));
+export const withSuffix = (prompt: string | Marked, name: "zusatz autonom" | "zusatz leitung" | "zusatz übergabe", suffix: string): Marked => mark(prompt, v(name, suffix));
 
 const ids = (ts: Task[]) => v("teilaufgaben", ts.map(t => t.id).join(", "));
 

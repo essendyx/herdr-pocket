@@ -25,6 +25,7 @@ The app only connects to third parties for features you use:
 | Submission service (`HERDR_APP_INBOX_URL`, default `inbox.dennis-buerger.de`) for chat reports | Only when you use "Report a bug in this chat", solve the check (Cloudflare Turnstile, loaded from the service in a frame) and press send after the preview | Your description, the full chat history of that agent (with tool output and diffs), the raw session log, agent and git metadata, device info, recent page errors, app diagnostics, your images and optionally a frozen copy of the chat view, plus the app version, the installation name if you set one, and the public key of this installation. The service files it in a private GitHub repo and answers only with a report number. Keys, tokens and passwords are redacted, paths and names stay. A copy stays on the server under `reports/` |
 | Groq or your configured speech service | You record a voice message | The recording |
 | Your configured AI provider | "Verbessern", summaries, live talk, scheduled jobs that use it | The prompt and the needed context |
+| Your Recollect server, only if you added an MCP server named `recollect` | Handover between agents (can be turned off) | Open points of finished agents with the project name, not the chat |
 | Telegram | You set up Telegram for job results | The job result |
 | Your SMTP server | You set up mail | The mail |
 | Cloudflare | You use Cloudflare Tunnel or Access | Your traffic passes through Cloudflare, as with any site behind it |

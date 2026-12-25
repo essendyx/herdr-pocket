@@ -107,6 +107,11 @@ function startServer() {
         }
         return J(fake.EVERY);
       }
+      if (u.pathname === "/api/handover" || u.pathname.startsWith("/api/handover/")) {
+        const v = fake.HANDOVER || { on: true, ready: true, points: [] };
+        if (req.method === "PUT") v.points = v.points.map((p: any) => u.pathname.endsWith("/" + p.id) ? { ...p, done: body.done ? 1 : null } : p);
+        return J(v);
+      }
       if (u.pathname === "/api/settings/optimize-prompts") {
         const D = { agent: "Standard Agent", job: "Standard Auftrag" };
         fake.OPT ||= { ...D };

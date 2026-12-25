@@ -59,6 +59,8 @@ import { webRoutes } from "./routes/web.ts";
 import { agentApiRoutes } from "./routes/agentapi.ts";
 import { backlogRoutes } from "./routes/backlog.ts";
 import { Backlog } from "./backlog.ts";
+import { Handover, connector, recollectTarget, startText, QUIET_MS } from "./uebergabe.ts";
+import { handoverRoutes } from "./routes/uebergabe.ts";
 import { pushRoutes } from "./routes/push.ts";
 import { talkAllRoutes } from "./routes/talkall.ts";
 import type { OvAgent } from "./talkall.ts";
@@ -2842,7 +2844,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     settings = { notify: { blocked: !!b.notify?.blocked, done: !!b.notify?.done, working: !!b.notify?.working, detail: typeof b.notify?.detail === "boolean" ? b.notify.detail : settings.notify.detail === true, ask: typeof b.notify?.ask === "boolean" ? b.notify.ask : settings.notify.ask !== false, buttons: typeof b.notify?.buttons === "boolean" ? b.notify.buttons : settings.notify.buttons !== false },
       quiet: !!b.quiet, quietFrom: hour(b.quietFrom, settings.quietFrom), quietTo: hour(b.quietTo, settings.quietTo), quietAll: typeof b.quietAll === "boolean" ? b.quietAll : settings.quietAll === true, sleepHours, lang, name: cleanName(b.name, settings.name || "herdr"), autoTrust: typeof b.autoTrust === "boolean" ? b.autoTrust : !!settings.autoTrust, modelDefaults,
       hangMin: b.hangMin != null && HANG_MINUTES.includes(Number(b.hangMin)) ? Number(b.hangMin) : hangMinOf(settings),
-      weekWarn: b.weekWarn != null && WEEK_WARN_OPTS.includes(Number(b.weekWarn)) ? Number(b.weekWarn) : weekWarnOf(settings), brief: typeof b.brief === "boolean" ? b.brief : settings.brief === true, ...(optFavs ? { optFavs } : {}), ...pickPrefs(b, settings) };
+      weekWarn: b.weekWarn != null && WEEK_WARN_OPTS.includes(Number(b.weekWarn)) ? Number(b.weekWarn) : weekWarnOf(settings), brief: typeof b.brief === "boolean" ? b.brief : settings.brief === true, handover: typeof b.handover === "boolean" ? b.handover : settings.handover !== false, ...(optFavs ? { optFavs } : {}), ...pickPrefs(b, settings) };
     setAppLang(lang);
     writeJson("settings.json", settings);
     return json(settings);
@@ -3661,6 +3663,11 @@ async function startNewAgent(b: any, waitReady = false, meta: SendMeta = { src: 
     const long = withSuffix(new Marked(text, cleanSpans(meta.vars, text, raw.trimStart().length - raw.length)), auto ? "zusatz autonom" : "zusatz leitung", auto ? autonomousSuffix(lang) : leadSuffix(lang, leadStore.limit));
     b.prompt = long.text; meta = { ...meta, vars: long.vars };
   }
+  // Offene Punkte früherer Agents im Projekt (uebergabe.ts) an den ersten Auftrag hängen, nie an Befehle wie /compact
+  if (!b.shell && String(b.prompt || "").trim() && !isCommand(String(b.prompt))) {
+    const more = startText(await handover.fresh(projectOfDir(cwd) || name), L() === "en" ? "en" : "de"), text = String(b.prompt);
+    if (more) { const long = withSuffix(new Marked(text, cleanSpans(meta.vars, text)), "zusatz übergabe", more); b.prompt = long.text; meta = { ...meta, vars: long.vars }; }
+  }
   // Eigener Worktree: neuer Ordner <projekt>-<branch> neben dem Projekt, der Agent startet dort
   let worktree: string | undefined, wt: Awaited<ReturnType<typeof addWorktree>> | undefined;
   const repoDir = cwd;
@@ -3734,6 +3741,36 @@ function setArchived(name: string, on: boolean) {
 // Aufgaben-Backlog (backlog.json): jede Änderung geht an alle offenen Apps, Agents legen höchstens 10 Einträge je Minute ab
 const backlog = new Backlog(STATE_DIR, () => broadcast({ type: "backlog" }));
 const backlogLimit = new NotifyLimit(10, 60_000);
+// Übergabe zwischen Agents (uebergabe.ts): offene Punkte fertiger Agents nach Recollect, zum Start des nächsten mitgeben.
+// Fertig heißt: seit QUIET_MS ruhig, beendet, schlafen gelegt oder neue Sitzung im selben Fenster (/clear).
+const handover = new Handover({ on: () => settings.handover !== false, ready: () => !!recollectTarget(), connect: connector(recollectTarget) });
+async function handoverFrom(a: Agent) {
+  if (!handover.active() || !a.sessionId) return;
+  const project = projectOfDir(homeOf(a) || a.cwd);
+  if (!project) return;
+  const msgs: SumMsg[] = [];
+  for (const x of (await session(a))?.feed || []) if (x.t === "user" || x.t === "text") msgs.push({ role: x.t === "user" ? "user" : "assistant", text: String(x.v || ""), at: x.at ? new Date(x.at).toISOString() : undefined });
+  await handover.finished({ project, session: a.sessionId, kind: a.kind || "claude", msgs, lang: L() === "en" ? "en" : "de" }, mcpSummaryAsk(a.id));
+}
+const handoverSoon = (a: Agent) => { void handoverFrom(a).catch(e => console.error("Übergabe:", a.project, e?.message || e)); };
+const handoverTimers = new Map<string, ReturnType<typeof setTimeout>>();
+hooks.onStatus.push((a, _from, to) => {
+  clearTimeout(handoverTimers.get(a.id)); handoverTimers.delete(a.id);
+  if (to !== "done" && to !== "idle") return;
+  handoverTimers.set(a.id, setTimeout(() => {
+    handoverTimers.delete(a.id);
+    const cur = agentOf(a.id);
+    if (cur && (cur.status === "done" || cur.status === "idle") && !mcpWaiting(cur)) handoverSoon(cur);
+  }, QUIET_MS));
+});
+let handoverLive = new Map<string, Agent>();
+poller.addEventListener("snapshot", () => {
+  if (!poller.snapshot.ok) return;
+  const now = new Map(poller.snapshot.agents.map(a => [a.id, a]));
+  for (const [id, a] of handoverLive) if (a.sessionId && now.get(id)?.sessionId !== a.sessionId) { clearTimeout(handoverTimers.get(id)); handoverTimers.delete(id); handoverSoon(a); }
+  handoverLive = now;
+});
+setInterval(() => { void handover.sync(); }, 5 * 60_000);
 // Projektordner zu einem Arbeitsordner (Agent in einem Worktree: dessen Hauptprojekt), leer außerhalb des Projektordners
 function projectOfDir(cwd: string): string {
   const root = projectsReal(), c = canon(normalize(cwd)), e = groupOf(c), dir = e ? e.main : c;
@@ -4076,8 +4113,9 @@ const missionsDeps = {
   setLimit: (n: number) => { saveLead(setLeadLimit(leadStore, n)); leadLog("", "", "Teilagents je Vorhaben: " + n); },
 };
 // Agent-Schnittstelle und Push erst hier: sie brauchen pushHub
-agentRoute = agentApiRoutes({ poller, settings: () => settings, pushHub, activity, limit: agentNotifyLimit, backlog, backlogLimit, projectOf: projectOfDir, end: requestEnd, lead: leadApi, leadLimit });
+agentRoute = agentApiRoutes({ poller, settings: () => settings, pushHub, activity, limit: agentNotifyLimit, backlog, backlogLimit, projectOf: projectOfDir, end: requestEnd, lead: leadApi, leadLimit, handover });
 extraRoutes.push(backlogRoutes({ backlog }));
+extraRoutes.push(handoverRoutes({ handover }));
 extraRoutes.push(missionsRoutes(missionsDeps));
 extraRoutes.push(pushRoutes({ vapidKey, pushHub, settings: () => settings, lang: L }));
 
