@@ -2,12 +2,12 @@
 import { test, expect } from "bun:test";
 import { cleanPrWatch, mergePrWatch, judge, openPrs, parsePr, repairPr, reasonText, PrWatcher, watchPush, watchText, EVERY, type Hanging, type PrInfo, type PrWatchSettings } from "../server/prwatch.ts";
 
-const pr = (x: Partial<PrInfo> = {}): PrInfo => ({ repo: "me/shop", number: 7, title: "Kasse", url: "https://github.com/me/shop/pull/7", draft: false, labels: [], mergeable: "yes", state: "CLEAN", review: "", ci: "ok", failed: [], auto: true, autoAllowed: true, sha: "abc", runs: [], method: "SQUASH", ...x });
+const pr = (x: Partial<PrInfo> = {}): PrInfo => ({ repo: "me/shop", number: 7, title: "Kasse", url: "https://github.com/me/shop/pull/7", draft: false, labels: [], mergeable: "yes", state: "CLEAN", review: "", ci: "ok", failed: [], auto: true, autoAllowed: true, sha: "abc", runs: [], method: "SQUASH", head: "feature/x", base: "main", fork: false, ...x });
 const DEF: PrWatchSettings = { ...cleanPrWatch({}), skip: ["me/app"] };
 
 test("Einstellungen: aus als Vorgabe, Repos zum Auslassen, Ungültiges abgelehnt", () => {
-  expect(cleanPrWatch({})).toEqual({ on: false, repair: true, channels: ["push"], email: "", skip: [] });
-  expect(cleanPrWatch({ on: "ja", channels: ["fax"], skip: ["a/b", "kaputt", 3] })).toEqual({ on: false, repair: true, channels: [], email: "", skip: ["a/b"] });
+  expect(cleanPrWatch({})).toEqual({ on: false, repair: true, agent: false, channels: ["push"], email: "", skip: [] });
+  expect(cleanPrWatch({ on: "ja", channels: ["fax"], skip: ["a/b", "kaputt", 3] })).toEqual({ on: false, repair: true, agent: false, channels: [], email: "", skip: ["a/b"] });
   expect(mergePrWatch(DEF, { skip: "a/b, A/B  c/d" }).skip).toEqual(["a/b", "c/d"]);
   expect(mergePrWatch(DEF, { on: true, channels: ["telegram", "push"] })).toMatchObject({ on: true, channels: ["push", "telegram"] });
   for (const b of [{ skip: "nurname" }, { channels: ["fax"] }, { email: "x" }, { on: true, channels: [] }]) expect(() => mergePrWatch(DEF, b)).toThrow();
@@ -24,11 +24,12 @@ test("Beurteilung: jeder Grund, und was in Ordnung ist", () => {
 });
 
 function setup(s: Partial<PrWatchSettings> = {}) {
-  const o = { prs: [] as PrInfo[], now: 1_800_000_000_000, quiet: false, fail: false, broken: false, noFix: false, fixes: [] as string[], sent: [] as Hanging[][] };
+  const o = { prs: [] as PrInfo[], now: 1_800_000_000_000, quiet: false, fail: false, broken: false, noFix: false, fixes: [] as string[], can: "go" as "go" | "wait" | "none" | "bad", agents: [] as string[], sent: [] as Hanging[][] };
   const w = new PrWatcher({
     settings: () => ({ ...DEF, on: true, ...s }), state: { seen: {} }, save: () => {}, ready: () => true, quiet: () => o.quiet, now: () => o.now,
     load: async () => { if (o.broken) throw new Error("GitHub weg"); return o.prs; },
     repair: async (p, r) => { o.fixes.push(p.number + " " + r); if (o.noFix) throw new Error("abgelehnt"); },
+    agent: async (p, r) => o.can === "wait" || o.can === "none" ? o.can : async () => { o.agents.push(p.sha + " " + r); if (o.can === "bad") throw new Error("kein Platz"); },
     send: { push: async l => { if (o.fail) throw new Error("kein Gerät"); o.sent.push(l); }, telegram: async () => {}, email: async () => {} },
   });
   const step = async (min = 10) => { o.now += min * 60_000; await w.tick(); };
@@ -127,4 +128,35 @@ test("Reparatur: Befehle an GitHub, Auto-Merge wird nach einem Aussetzer doch wi
   bad = 9; await expect(repairPr(exec, pr(), "stuck", async () => {})).rejects.toThrow("HTTP 502");
   expect(parsePr({ number: 1, repository: { nameWithOwner: "a/b" }, autoMergeRequest: { mergeMethod: "SQUASH" }, commits: { nodes: [{ commit: { oid: "s", statusCheckRollup: { state: "FAILURE", contexts: { nodes: [
     { name: "A", conclusion: "FAILURE", checkSuite: { workflowRun: { databaseId: 5 } } }, { name: "B", conclusion: "FAILURE", checkSuite: { workflowRun: { databaseId: 5 } } }, { name: "C", conclusion: "CANCELLED", checkSuite: { workflowRun: { databaseId: 6 } } }] } } } }] } })).toMatchObject({ sha: "s", runs: [5], method: "SQUASH" });
+});
+
+test("Agent: aus als Vorgabe; bei Konflikt einer je Commit, höchstens drei je PR, in der Meldung genannt", async () => {
+  const off = setup(); off.o.prs = [pr({ mergeable: "conflict" })]; for (let i = 0; i < 4; i++) await off.step(); expect(off.o.agents).toEqual([]);
+  const { o, w, step } = setup({ agent: true }); const c = (sha: string) => [pr({ mergeable: "conflict", sha })];
+  o.prs = c("a"); await step(); expect(o.agents).toEqual([]);
+  await w.check(false); expect(o.agents).toEqual([]);
+  for (let i = 0; i < 4; i++) await step(); expect(o.agents).toEqual(["a conflict"]);
+  expect(o.sent).toHaveLength(1); expect(reasonText(o.sent[0][0], "de")).toBe("Merge-Konflikt, ein Agent wurde dafür gestartet");
+  for (const s of ["b", "c", "d", "e"]) { o.prs = c(s); await step(); await step(); }
+  expect(o.agents).toEqual(["a conflict", "b conflict", "c conflict"]); expect(w.state.hanging![0].agent).toBe("limit");
+  o.prs = []; await step(); expect(w.state.agents).toBeUndefined();
+});
+
+test("Agent: rote CI erst nach dem Neustart; Entwurf, warten und fehlendes Auto-Merge nie", async () => {
+  const { o, step } = setup({ agent: true }), red = { ci: "fail" as const, failed: ["Tests"], runs: [5] };
+  o.prs = [pr(red)]; await step(); await step(); expect([o.fixes.length, o.agents.length]).toEqual([1, 0]);
+  o.prs = [pr({ ci: "run" })]; await step();
+  o.prs = [pr(red)]; await step(); await step(); expect(o.agents).toEqual([]);
+  await step(); expect(o.agents).toEqual(["abc ci-failed"]);
+  const n = setup({ agent: true }); n.o.prs = [pr({ auto: false }), pr({ number: 8, draft: true, mergeable: "conflict" }), pr({ number: 9, labels: ["warten"], mergeable: "conflict" })];
+  for (let i = 0; i < 4; i++) await n.step(); expect(n.o.agents).toEqual([]);
+});
+
+test("Agent: wartet, solange schon einer daran arbeitet, und meldet dann den Start; gescheiterter Start zählt; ohne Projektordner nur Meldung", async () => {
+  const a = setup({ agent: true }); a.o.can = "wait"; a.o.prs = [pr({ mergeable: "conflict" })]; for (let i = 0; i < 4; i++) await a.step();
+  expect([a.o.agents.length, a.o.sent.length]).toEqual([0, 1]);
+  a.o.can = "go"; await a.step(); expect([a.o.agents.length, a.o.sent.length, a.o.sent[1][0].agent]).toEqual([1, 2, "started"]);
+  const b = setup({ agent: true }); b.o.can = "bad"; b.o.prs = [pr({ mergeable: "conflict" })]; for (let i = 0; i < 5; i++) await b.step();
+  expect([b.o.agents.length, b.w.state.hanging![0].agent]).toEqual([1, "failed"]);
+  const c = setup({ agent: true }); c.o.can = "none"; c.o.prs = [pr({ mergeable: "conflict" })]; await c.step(); await c.step(); expect(c.o.sent[0][0].agent).toBe("none");
 });

@@ -217,6 +217,8 @@ function defs(): Def[] {
       get: v => v.on === true, put: (b, x) => { b.on = x; } },
     { key: "features.pr_watch_repair", src: "prwatch", type: "boolean", default: true, description: "The pull request watcher repairs what needs no code change before it reports: restart failed CI jobs, update a branch that is behind, set stuck auto-merge again. Once per commit and reason",
       get: v => v.repair !== false, put: (b, x) => { b.repair = x; } },
+    { key: "features.pr_watch_agent", src: "prwatch", type: "boolean", default: false, description: "The pull request watcher starts an agent for merge conflicts and for CI that is still red after the restart: one per pull request and commit, at most 3 per pull request. Uses the quota of the subscription",
+      get: v => v.agent === true, put: (b, x) => { b.agent = x; } },
     { key: "features.pr_watch_channels", src: "prwatch", type: "list", maxItems: 3, default: DEFAULT_DAY_REPORT.channels, values: CHANNELS, description: "Where the pull request watcher reports, one or more; telegram and email must be set up in the app",
       get: v => v.channels || DEFAULT_DAY_REPORT.channels, put: (b, x) => { b.channels = x; } },
     { key: "features.pr_watch_email", src: "prwatch", type: "string", maxLength: 600, default: "", description: "E-mail recipients of the pull request watcher, separated by commas; empty sends it to the sender address of the mail server",
