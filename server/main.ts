@@ -1228,8 +1228,8 @@ function deliverQueued(id: string, status?: Status) {
 }
 // Zusammenfassen wartender Nachrichten (queuemerge.ts): Zahl der zusammenfassbaren und ob die Warteschlange dafür gerade steht
 function queueView(id: string) {
-  const l = queue.list(id), n = mergeGroup(l).length;
-  return { queue: l.map(({ src, vars, auto, ...e }) => e), ...(n ? { qmerge: n } : {}), ...(queue.locked(id) ? { qlock: true } : {}) };
+  const l = queue.list(id), n = mergeGroup(l.filter(e => !queue.moving(e.id))).length;
+  return { queue: l.map(({ src, vars, auto, ...e }) => queue.moving(e.id) ? { ...e, moving: true } : e), ...(n ? { qmerge: n } : {}), ...(queue.locked(id) ? { qlock: true } : {}) };
 }
 const mergeDeps: MergeDeps = {
   queue, delivering: id => delivering.has(id), freed: id => deliverQueued(id), changed: () => scheduleState(), sleep: ms => Bun.sleep(ms),
@@ -1791,6 +1791,8 @@ async function route(req: Request, url: URL): Promise<Response> {
     try { await actions.sendPrompt(r[1], e.text, metaOf(e)); } catch (err) { queue.restore(r[1], e); scheduleState(); throw err; }
     return json({ ok: true });
   }
+  // In einen neuen Chat: Einstellungen wie bei POST /api/agents
+  if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/queue\/([\w-]+)\/newchat$/))) return json(await startFromQueue(r[1], r[2], await body()));
   if (req.method === "DELETE" && (r = m(/^\/api\/agents\/([^/]+)\/queue\/([\w-]+)$/))) {
     if (!queue.drop(r[1], r[2])) return fail(404, "Eintrag ist schon weg");
     scheduleState(); return json({ ok: true });
@@ -3630,7 +3632,7 @@ async function startedModelId(pane: string, kind: string): Promise<string | null
 // Neuer Agent wie im Dialog "Neuer Agent" (auch für die Fernsteuerung per MCP): Projekt, optional neues Projekt oder
 // eigener Worktree, Modell und Effort gegen den Katalog des Agents. waitReady: erst zurück, wenn der Agent bereit ist.
 // meta: Herkunft des Auftrags und eingesetzte Werte darin (Prompt-Verlauf)
-async function startNewAgent(b: any, waitReady = false, meta: SendMeta = { src: "start", vars: cleanSpans(b.vars, String(b.prompt || "")) }): Promise<{ pane: string; dir: string; worktree?: string; model?: string; effort?: string; warnings?: string[]; autonomous?: boolean }> {
+async function startNewAgent(b: any, waitReady = false, meta: SendMeta = { src: "start", vars: cleanSpans(b.vars, String(b.prompt || "")) }, mustSend = false): Promise<{ pane: string; dir: string; worktree?: string; model?: string; effort?: string; warnings?: string[]; autonomous?: boolean }> {
   if (!b.shell && !(FEATURES.kinds || []).includes(b.agent ? String(b.agent) : "claude")) throw new ActionError(400, "Dieser Agent ist nicht eingerichtet");
   let name = String(b.project || "");
   if (b.newProject) {
@@ -3682,7 +3684,7 @@ async function startNewAgent(b: any, waitReady = false, meta: SendMeta = { src: 
   const warnings: string[] = [];
   if (!b.shell) freshProjects.allow(agent, repoDir, [cwd], !!settings.autoTrust);
   let pane;
-  try { pane = await actions.startAgent({ ws: b.ws || undefined, newSpace: b.newSpace || undefined, cwd, mode: b.mode, model, effort, prompt: b.prompt, shell: !!b.shell, agent, name: typeof b.name === "string" ? b.name : undefined, waitReady, onWarn: waitReady ? (w: string) => warnings.push(w) : undefined, meta }); }
+  try { pane = await actions.startAgent({ ws: b.ws || undefined, newSpace: b.newSpace || undefined, cwd, mode: b.mode, model, effort, prompt: b.prompt, shell: !!b.shell, agent, name: typeof b.name === "string" ? b.name : undefined, waitReady, mustSend, onWarn: waitReady ? (w: string) => warnings.push(w) : undefined, meta }); }
   catch (e) {
     if (wt) { await dropWorktree(exec, repoDir, wt).catch(() => {}); dropWt(wt.dir); saveWts(); }
     throw e;
@@ -3695,6 +3697,25 @@ async function startNewAgent(b: any, waitReady = false, meta: SendMeta = { src: 
     catch (e: any) { warnings.push("Leitung: " + String(e?.message || e)); console.error("Leitagent eintragen:", e?.message || e); }
   }
   return { pane, dir: cwd, worktree, model, effort, warnings: warnings.length ? warnings : undefined, autonomous: auto || undefined };
+}
+// Wartende Nachricht an einen neuen Chat übergeben (Aktion an der Warteschlange): derselbe Weg wie
+// "Neuer Agent", der Text aus dem Dialog ist der erste Auftrag. Der Eintrag bleibt in der Warteschlange, bis der neue Agent
+// ihn hat. Fragt dieser erst nach dem Ordner-Vertrauen, liegt der Auftrag in dessen Warteschlange (onPending), auch das zählt.
+async function startFromQueue(from: string, id: string, b: any) {
+  const text = String(b.prompt || "").trim();
+  if (b.shell) throw new ActionError(400, "Eine Shell kann keine Nachricht übernehmen");
+  if (!text) throw new ActionError(400, "Leere Nachricht");
+  if (queue.moving(id)) throw new ActionError(409, "Die Nachricht wird schon an einen neuen Chat übergeben");
+  const e = queue.moveStart(from, id);
+  if (!e) throw new ActionError(404, "Die Nachricht ist schon zugestellt oder verworfen. Es wurde nichts gestartet.");
+  scheduleState();
+  try {
+    // Unverändert übernommen: die eingesetzten Werte (z. B. Anhänge) bleiben im Prompt-Verlauf markiert
+    const r = await startNewAgent(b, false, { src: "start", vars: text === e.text.trim() ? e.vars : undefined }, true);
+    queue.moveEnd(from, id);
+    return r;
+  } catch (err: any) { queue.moveEnd(from, id, String(err?.message || err).slice(0, 500)); throw err; }
+  finally { scheduleState(); }
 }
 // Projekte zum Anlegen eines Agents (Dialog "Neuer Agent" und Fernsteuerung per MCP). projects: Hauptprojekte ohne die
 // archivierten, archived: die archivierten, worktrees: Ordner, die zu einem Hauptprojekt gehören (Git-Worktree,

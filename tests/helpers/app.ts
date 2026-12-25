@@ -13,7 +13,10 @@ const shot = (n: string) => readFileSync(join(import.meta.dir, "../fixtures", n)
 type Pane = { agent_session?: { value: string }; pane_id: string; tab_id: string; workspace_id: string; cwd: string; agent?: string; agent_status?: string; screen: string };
 const panes: Pane[] = [], spaces: { workspace_id: string; label: string; number: number }[] = [];
 const asked: string[] = [], keys: string[] = [], prompts: { cwd: string; text: string }[] = [], lost: string[] = [];
+// herdr-Aufruf, der scheitern soll: fail.set("agent.start", "Meldung"); gate: Aufruf hängt, bis das Versprechen erfüllt ist
+const fail = new Map<string, string>(), gate = new Map<string, Promise<unknown>>();
 
+let opened = 100;
 function trusted(kind: string, dir: string): boolean {
   const git = existsSync(join(dir, ".git"));
   if (kind === "claude") {
@@ -25,10 +28,14 @@ function trusted(kind: string, dir: string): boolean {
   if (kind === "codex") { if (!git) return true; try { return (Bun.TOML.parse(readFileSync(join(home, ".codex", "config.toml"), "utf8")) as any).projects[dir].trust_level === "trusted"; } catch { return false; } }
   return true;
 }
+// Ordner für Claude als vertraut eintragen
+function trust(dir: string) { const f = join(home, ".claude.json"), c = JSON.parse(readFileSync(f, "utf8")); (c.projects ||= {})[dir] = { hasTrustDialogAccepted: true }; writeFileSync(f, JSON.stringify(c)); }
 function herdr(m: string, p: any): any {
   const pane = panes.find(x => x.pane_id === (p.pane_id || p.target));
-  const open = (cwd: string, ws: string) => { const n = panes.length + 1; panes.push({ pane_id: ws + ":p" + n, tab_id: ws + ":t" + n, workspace_id: ws, cwd, screen: "$ " }); return { tab_id: ws + ":t" + n }; };
+  const open = (cwd: string, ws: string) => { const n = ++opened; panes.push({ pane_id: ws + ":p" + n, tab_id: ws + ":t" + n, workspace_id: ws, cwd, screen: "$ " }); return { tab_id: ws + ":t" + n }; };
+  if (fail.has(m)) throw new Error(fail.get(m));
   switch (m) {
+    case "pane.close": panes.splice(panes.indexOf(pane!), 1); return {};
     case "pane.list": return { panes };
     case "workspace.list": return { workspaces: spaces };
     case "workspace.create": { const id = "w" + (spaces.length + 1); spaces.push({ workspace_id: id, label: p.label, number: spaces.length + 1 }); return { workspace: { workspace_id: id }, tab: open(p.cwd, id) }; }
@@ -62,10 +69,11 @@ async function start() {
   o.before?.(home);
   hsrv = Bun.listen<{ buf: string }>({ unix: sock, socket: {
     open(s) { s.data = { buf: "" }; },
-    data(s, c) {
+    async data(s, c) {
       s.data.buf += c.toString();
       const nl = s.data.buf.indexOf("\n"); if (nl < 0) return;
       const q = JSON.parse(s.data.buf.slice(0, nl)); s.data.buf = "";
+      await gate.get(q.method);
       let out: any; try { out = { id: q.id, result: herdr(q.method, q.params) }; } catch (e: any) { out = { id: q.id, error: { code: "error", message: String(e?.message || e) } }; }
       s.write(JSON.stringify(out) + "\n");
     },
@@ -98,5 +106,5 @@ async function api(method: string, path: string, body?: any) {
   const t = await r.text(); let d: any = t; try { d = JSON.parse(t); } catch {}
   return { status: r.status, body: d };
 }
-return { home, src, state, panes, asked, keys, prompts, lost, start, stop, mcp, api, log: () => log };
+return { home, src, state, panes, asked, keys, prompts, lost, fail, gate, trust, start, stop, mcp, api, log: () => log };
 }

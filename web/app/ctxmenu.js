@@ -237,10 +237,11 @@
   } });
   // Wartende Nachricht in der Warteschlange
   ctxAdd({ sel: ".queued", touch: true, title: "Wartende Nachricht", items: el => {
-    const tx = el.querySelector("div"), now = el.querySelector("[data-qnow]"), del = el.querySelector("[data-qdel]");
+    const tx = el.querySelector("div"), now = el.querySelector("[data-qnow]"), move = el.querySelector("[data-qmove]"), del = el.querySelector("[data-qdel]");
     return [
       tx ? { l: "Nachricht kopieren", act: () => copy(tx.textContent, "Nachricht kopiert") } : null,
       now ? { l: "Jetzt senden", act: () => now.click() } : null,
+      move ? { l: "In neuen Chat", act: () => move.click() } : null,
       $("[data-qmerge]") ? { l: "Alle zusammenfassen", act: () => { const b = $("[data-qmerge]"); if (b) b.click(); } } : null,
       del ? { l: "Verwerfen", kind: "danger", act: () => del.click() } : null,
     ];

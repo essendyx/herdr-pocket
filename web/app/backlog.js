@@ -114,11 +114,8 @@
   // startNew (actions.js) meldet nach dem Start den neuen Agent über started() zurück.
   async function start(id) {
     const x = find(id); if (!x) return;
-    await H.openSheet(x.project || undefined);
-    const sh = $("#sheetHost .sheet"); if (!sh || !$("#nt")) return;
-    sh.dataset.backlog = x.id;
-    if (x.kind && (feat().kinds || []).includes(x.kind)) { const c = document.querySelector('#kindChips [data-kind="' + x.kind + '"]'); if (c) c.click(); }
-    const nt = $("#nt"); nt.value = x.text; nt.rows = Math.min(10, Math.max(3, x.text.split("\n").length));
+    const sh = await H.openSheetWith({ project: x.project, kind: x.kind, text: x.text });
+    if (sh) sh.dataset.backlog = x.id;
   }
   function started(id, pane) {
     API.put("/api/backlog/" + encodeURIComponent(id), { started: { pane } }).then(r => {

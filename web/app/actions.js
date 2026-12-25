@@ -15,7 +15,7 @@
     get handoffCmd() { return handoffCmd; }, set handoffCmd(v) { handoffCmd = v; }, handoffSheet,
     get laterFired() { return laterFired; }, set laterFired(v) { laterFired = v; }, laterPick, markVoice, newChat, newChatNow, noteDialogs,
     optimizeMsg, get rec() { return rec; }, set rec(v) { rec = v; }, renameAgent, restartAgent, oldAcctHTML, oldAcctAsk, send, sendKey, setCfg, sleepAgent,
-    startNew, stopAgent, unqueue, autonomAsk, setAutonom, setEvery, canDictate, dictBtn, vuBars, vuMeter: meter, get voice() { return voice; }, set voice(v) { voice = v; },
+    startNew, stopAgent, unqueue, moveQueued, autonomAsk, setAutonom, setEvery, canDictate, dictBtn, vuBars, vuMeter: meter, get voice() { return voice; }, set voice(v) { voice = v; },
     get voiceBusy() { return voiceBusy; }, set voiceBusy(v) { voiceBusy = v; }, whenShort });
   // Aktionen
   const enc = encodeURIComponent;
@@ -381,13 +381,16 @@
     store.set("newDraft", draft);
     // Aus dem Backlog geöffnet (backlog.js): Eintrag nach dem Start mit dem Agent verknüpfen
     const fromBacklog = kind === "shell" ? "" : ($("#sheetHost .sheet") || { dataset: {} }).dataset.backlog || "";
+    // Aus der Warteschlange eines anderen Chats (moveQueued): der Server nimmt sie dort erst heraus, wenn der neue Agent sie hat
+    const src = ($("#sheetHost .sheet") || { dataset: {} }).dataset, fromQueue = src.qid ? "/api/agents/" + enc(src.qagent) + "/queue/" + enc(src.qid) + "/newchat" : "";
+    if (fromQueue && !body.prompt.trim()) { toast("Nachricht fehlt"); return; }
     closeSheet(); toast("Starte …");
     try {
-      const r = await API.post("/api/agents", body);
+      const r = await API.post(fromQueue || "/api/agents", body);
       if (np) H.projects = [];
       // Neuer Worktree-Ordner: Projektliste gleich neu laden, damit er beim nächsten Mal zur Wahl steht
       if (r.worktree) API.get("/api/projects").then(setProjects).catch(() => { H.projects = []; });
-      toast(r.worktree ? T(kind === "shell" ? "Shell geöffnet in {ordner}" : "Agent gestartet in {ordner}", { ordner: r.worktree }) : kind === "shell" ? "Shell geöffnet" : "Agent gestartet");
+      toast(r.worktree ? T(kind === "shell" ? "Shell geöffnet in {ordner}" : "Agent gestartet in {ordner}", { ordner: r.worktree }) : kind === "shell" ? "Shell geöffnet" : fromQueue ? "Nachricht an neuen Chat übergeben" : "Agent gestartet");
       if (kind === "shell") setTimeout(() => openShell(r.pane), 1500);
       else openWhenListed(r.pane);
       if (fromBacklog && r.pane && window.HerdrBacklog) window.HerdrBacklog.started(fromBacklog, r.pane);
@@ -673,6 +676,18 @@
   }
   // Tippen auf Code im Text (Befehle, Codes) kopiert ihn
   // „Zu {datei}: “ an den Entwurf des Agents hängen (nicht ersetzen) und in den Chat wechseln
+  // Wartende Nachricht in einen neuen Chat: "Neuer Agent" mit ihrem Text, vorbelegt mit Projekt und Art dieses Agents.
+  // Anhänge stehen als Pfad im Text und gehen so mit. Gestartet wird in startNew, eine leere Shell passt hier nicht.
+  async function moveQueued(key, qid) {
+    const a = byId(key), q = a && (a.queue || []).find(x => x.id === qid);
+    if (!q) return;
+    const sh = await H.openSheetWith({ project: projName(H.projDir(a)), kind: a.kind || "claude", text: q.text });
+    if (!sh) return;
+    sh.dataset.qagent = key; sh.dataset.qid = qid;
+    sh.querySelectorAll('#kindChips [data-kind="shell"], #firstMsg .opt-l').forEach(x => x.remove());
+    $("#naTitle").textContent = T("In neuen Chat");
+    sh.querySelector(".na-head").insertAdjacentHTML("afterend", '<div class="hint">' + esc(T("Die Nachricht verschwindet erst aus der Warteschlange, wenn der neue Chat sie bekommen hat.")) + (q.at ? " " + esc(T("Sie startet dort sofort, nicht erst zum geplanten Zeitpunkt.")) : "") + '</div>');
+  }
   // Wartende Nachricht verwerfen: aus der Warteschlange nehmen und ihren Text zum Anpassen ins Eingabefeld holen
   // (hinter schon Getipptes, mit Leerzeile). Erst nach dem Löschen, sonst ginge sie womöglich doch noch raus.
   async function unqueue(key, qid) {

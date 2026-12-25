@@ -6,7 +6,7 @@
     loadModels, mcHooks, pickFields, projDir, projName, renderMain, state, T, toast } = H;
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ archNp, banner, confirmSheet, favNp, favSync, knownProject, get newKind() { return newKind; }, set newKind(v) { newKind = v; }, openModal,
-    openSheet, get projects() { return projects; }, set projects(v) { projects = v; }, get projList() { return projList; }, setProjects,
+    openSheet, openSheetWith, get projects() { return projects; }, set projects(v) { projects = v; }, get projList() { return projList; }, setProjects,
     get report() { return report; }, set report(v) { report = v; }, reportStep, showUndo, usageSheet, wtSync,
     wtWithSync, autoSync });
   // repos: Projekte mit Git (nur dort gibt es Worktrees), projRootAbs: Projektordner als voller Pfad für die Belegt-Prüfung
@@ -112,6 +112,14 @@
     favSync();
     naSum();
     loadModels(true);
+  }
+  // "Neuer Agent" mit Projekt, Agent-Art und Text als erster Nachricht (Backlog, Warteschlange). Gibt das Fenster zurück
+  async function openSheetWith({ project, kind, text }) {
+    await openSheet(project || undefined);
+    const sh = $("#sheetHost .sheet.na"), nt = $("#nt"); if (!sh || !nt) return null;
+    if (kind && (feat().kinds || []).includes(kind)) { const c = document.querySelector('#kindChips [data-kind="' + kind + '"]'); if (c) c.click(); }
+    nt.value = text; nt.rows = Math.min(10, Math.max(3, text.split("\n").length));
+    return sh;
   }
   const slug = q => String(q).trim().replace(/\s+/g, "-");
   // Zusammenfassung der eingeklappten Optionen: die gewählten Werte (Modus, Modell, Effort) hintereinander; ohne Optionen (Shell) weg
