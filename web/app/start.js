@@ -95,7 +95,7 @@
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { loadBrief(); API.post("/api/update/probe").catch(() => {}); if (state.tab === "settings" && H.upd && !H.upd.docker) loadPr(); } });
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
-    navigator.serviceWorker.addEventListener("message", e => { if (e.data && e.data.type === "open" && e.data.pane) openAgent(e.data.pane); });
+    navigator.serviceWorker.addEventListener("message", e => { if (e.data && e.data.type === "open") { if (e.data.view === "dayreport") H.dayShow(); else if (e.data.pane) openAgent(e.data.pane); } });
   }
   // App-Kurzbefehle (lange auf das App-Symbol drücken): #waiting zeigt nur wartende Agents, #new öffnet "Neuer Agent",
   // #idea eine neue Idee im Backlog. Beim Start und, falls die App schon offen war, beim Wechsel des Hashes.

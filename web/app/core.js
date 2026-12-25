@@ -275,13 +275,16 @@
   let optBusy = null, optUndo = null;
   let armed = null, armT, toastT, undoT, undoFn = null, pending = [], cfgAgent = null;
   // Zuletzt gewählte Einstellungen beim neuen Agent: Claude (mode, model, effort) und je weiterer Engine (eng.codex, eng.agy, eng.opencode)
-  const draft = Object.assign({ mode: "auto", model: "", effort: "high" }, store.get("newDraft", {}));
+  // Leerer Effort heißt "nicht gewählt": dann gilt der Standard des Modells (claudeEffort in models.js, im Server claudeStartEffort)
+  const draft = Object.assign({ mode: "auto", model: "", effort: "" }, store.get("newDraft", {}));
   draft.eng = Object.assign({}, draft.eng);
   if (draft.cxModel && !draft.eng.codex) draft.eng.codex = { model: draft.cxModel, effort: draft.cxEffort };
   delete draft.cxModel; delete draft.cxEffort;
   // Einmalig: Früher stand im Entwurf immer ein Modell (Claude "opus", andere KIs ihre Vorgabe), auch ohne bewusste Wahl.
   // Damit "Standardmodell" (Einstellungen, KI-Standardmodelle) greift, diese Vorbelegung einmal leeren; danach bleibt jede Wahl.
-  if (draft.v !== 2) { if (draft.model === "opus") draft.model = ""; draft.eng = {}; draft.v = 2; store.set("newDraft", draft); }
+  if (!(draft.v >= 2)) { if (draft.model === "opus") draft.model = ""; draft.eng = {}; draft.v = 2; }
+  // Einmalig: "high" stand ebenso immer im Entwurf. Leeren, damit der Standard des Modells greift; danach bleibt jede Wahl.
+  if (draft.v < 3) { if (draft.effort === "high") draft.effort = ""; draft.v = 3; store.set("newDraft", draft); }
   // Für die anderen Teile: Konstanten
   Object.assign(H, { halte, haelt, losgelassen, $, aiProv, API, app, BACK, BROWSER_VERB, browserTool, CAPPED, CHEV, CLEARX, countText, draft, EFF,
     EFFORTS, esc, feat, feeds, GLOBE_SVG, hasAi, hasChat, hasJobs, home, IOS_APP, isClaude, isDesk, KEYMAP, KIND_LONG,

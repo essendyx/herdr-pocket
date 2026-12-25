@@ -103,7 +103,7 @@
       '</div>' +
       // Modell, Modus, Effort, Name: eingeklappt, die Zusammenfassung zeigt die aktuelle Wahl
       '<details class="na-more" id="naMore"><summary><span class="na-st">Modell und Optionen</span><span class="na-sum" id="naSum"></span></summary><div class="na-body">' +
-        '<div id="draftCfg" style="display:grid;gap:14px"' + (initialKind === "claude" ? "" : " hidden") + '>' + cfgFields(draft, "new-") + '</div>' +
+        '<div id="draftCfg" style="display:grid;gap:14px"' + (initialKind === "claude" ? "" : " hidden") + '>' + cfgFields(H.newCfg(), "new-") + '</div>' +
         '<div id="engCfg" style="display:grid;gap:14px"' + (initialKind === "claude" ? " hidden" : "") + '>' + (initialKind === "claude" ? "" : pickFields("new", initialKind, draft.eng[initialKind])) + '</div>' +
         '<div class="field" id="nameBox"' + (initialKind === "claude" || initialKind === "codex" ? "" : " hidden") + '><label for="nn">Name <span class="opt-l">optional</span></label><input id="nn" maxlength="80" autocomplete="off" placeholder="Wie die Unterhaltung heißen soll"><div class="hint">Ohne Namen benennt der Agent die Unterhaltung selbst.</div></div>' +
       '</div></details>' +

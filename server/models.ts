@@ -87,18 +87,21 @@ export function cleanEfforts(v: unknown, prev: EffortDefaults | undefined, list:
 
 // Modell und Effort beim Start eines Agents (neuer Agent, "hier starten", start_agent). Modell: Ausdrückliches, sonst Vorgabe
 // "Agenten"/"Allgemein" dieser KI. Effort: Ausdrückliches, sonst der Standard-Effort des Modells, sonst der der Vorgabe.
-// Für Claude zuletzt Opus mit hohem Effort. list: Kataloge mit Standard-Effort (withEfforts).
+// Für Claude zuletzt Opus, Effort dann je Modell (claudeStartEffort). list: Kataloge mit Standard-Effort (withEfforts).
 export function startPick(list: Catalog[], defaults: ModelDefaults | undefined, engine: string, model?: string, effort?: string): Pick {
   const d = model ? undefined : defaultForArea(list, defaults, "agent", { engine });
   model = model || d?.model || (engine === "claude" ? "opus" : undefined);
   const cat = catalogOf(list, engine), m = cat?.models.find(x => x.id === (model || cat.model));
-  return { model, effort: effort || (m?.own && m.effort) || d?.effort || (engine === "claude" ? "high" : undefined) };
+  return { model, effort: effort || (m?.own && m.effort) || d?.effort || (engine === "claude" ? claudeStartEffort(model!) : undefined) };
 }
 
 export const ENGINE_NAME: Record<Engine, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "opencode", openai: "Eigene API" };
 export const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+// Effort beim Start eines Claude-Agents ohne ausdrückliche Wahl: Opus mittel (Empfehlung von Anthropic), die anderen hoch.
+// Gegenstück in der Oberfläche: claudeEffort() in web/app/models.js
+export const claudeStartEffort = (model: string) => (model === "opus" ? "medium" : "high");
 export const CLAUDE_MODELS: ModelOpt[] = [
-  { id: "opus", name: "Opus", desc: "Standard für anspruchsvolle Aufgaben", efforts: CLAUDE_EFFORTS, effort: "high" },
+  { id: "opus", name: "Opus", desc: "Standard für anspruchsvolle Aufgaben", efforts: CLAUDE_EFFORTS, effort: "medium" },
   { id: "sonnet", name: "Sonnet", desc: "Schneller, für Routinearbeit", efforts: CLAUDE_EFFORTS, effort: "high" },
   { id: "haiku", name: "Haiku", desc: "Am schnellsten, für Kleinkram", efforts: CLAUDE_EFFORTS, effort: "medium" },
   { id: "fable", name: "Fable", desc: "", efforts: CLAUDE_EFFORTS, effort: "high" },

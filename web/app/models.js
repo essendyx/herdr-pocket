@@ -4,7 +4,7 @@
   const H = window.HerdrApp;
   const { $, aiProv, API, EFF, esc, feat, modelName, store, T } = H;
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
-  H.share({ areaPick, engPick, engSelect, loadModels, get MC() { return MC; }, set MC(v) { MC = v; },
+  H.share({ areaPick, claudeEffort, newCfg, engPick, engSelect, loadModels, get MC() { return MC; }, set MC(v) { MC = v; },
     effortDefaultsHTML, freshEffort, modelDefaultsHTML, normPick, optPick, ownEffort, pickFields, pickOf, saveEffort, switchModel });
   // ---------- Modellkatalog (eine Quelle für jede Modellwahl: neuer Agent, laufender Agent, Shell, Auftrag, Verbessern, Gespräch) ----------
   // Vom Server (/api/models, models.ts): je KI Modelle mit Effort-Stufen und Vorgabe. null = noch nicht geladen.
@@ -26,6 +26,11 @@
     }
     return null;
   }
+  // Claude ohne ausdrücklichen Effort: der hinterlegte Standard-Effort des Modells, sonst Opus mittel, die anderen hoch (wie
+  // startPick() im Server). Ohne Modell zählt das Standardmodell.
+  function claudeEffort(model) { return ownEffort("claude", model) || (model || areaPick("agent", { engine: "claude" })?.model || "opus") === "opus" ? "medium" : "high"; }
+  // Claude-Felder im Dialog "Neuer Agent": der Entwurf, ohne gewählten Effort mit dem Standard des Modells
+  function newCfg() { return Object.assign({}, H.draft, { effort: H.draft.effort || claudeEffort(H.draft.model) }); }
   // Was beim Start bzw. Speichern mitgeht: mit Modell die geprüfte Wahl, mit "Standardmodell" nur ein ausdrücklicher Effort
   // (das Modell bestimmt der Server beim Start bzw. bei jedem Lauf aus den Vorgaben)
   function pickOf(e, sel) { return sel && sel.model ? normPick(e, sel) : { effort: sel && sel.effort || undefined }; }

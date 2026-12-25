@@ -79,6 +79,7 @@
     if (H.zmClick && H.zmClick(t)) return;
     if (H.statusClick && H.statusClick(t)) return;
     if (H.watchClick && H.watchClick(t)) return;
+    if (H.dayClick && H.dayClick(t)) return;
     if (H.permRulesClick && H.permRulesClick(t)) return;
     if (H.mcpAgentsClick && H.mcpAgentsClick(t)) return;
     if (t.hasAttribute("data-pv-close")) { closePreview(); return; }
@@ -268,7 +269,7 @@
     }
     if (t.dataset.set) {
       const k = t.dataset.set, v = t.dataset.val;
-      if (k.startsWith("new-")) { draft[k.slice(4)] = v; if (k === "new-model" && H.ownEffort("claude", v)) draft.effort = ""; $("#draftCfg").innerHTML = cfgFields(draft, "new-"); return; }
+      if (k.startsWith("new-")) { draft[k.slice(4)] = v; if (k === "new-model" && H.ownEffort("claude", v)) draft.effort = ""; $("#draftCfg").innerHTML = cfgFields(H.newCfg(), "new-"); return; }
       const a = byId(H.cfgAgent);
       // Modell und Effort reiht setCfg ein, der Modus geht nur, wenn der Agent nichts tut
       if (k === "mode" && a && (a.status === "working" || a.status === "blocked")) { toast("Der Agent arbeitet gerade"); return; }

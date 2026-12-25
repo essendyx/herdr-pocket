@@ -42,6 +42,39 @@ test("Neuer Agent mit Codex: Modell und Effort aus der Liste von Codex, beim Sta
   } finally { st.features = was; }
 });
 
+test("Neuer Agent mit Claude: ohne Wahl gilt der Effort des Modells, altes vorbelegtes high wird einmal geleert, eine Wahl bleibt", async () => {
+  const open = async (stored?: any) => {
+    const w = await boot(w => { if (stored) w.localStorage.setItem("herdr:newDraft", JSON.stringify(stored)); }); const d = w.document;
+    (d.querySelector("[data-new]") as any).click();
+    await until(() => d.querySelector("#draftCfg [data-set]"));
+    const eff = () => d.querySelector('#draftCfg [data-set="new-effort"][aria-pressed="true"]')!.getAttribute("data-val");
+    const tap = (k: string, v: string) => (d.querySelector('#draftCfg [data-set="new-' + k + '"][data-val="' + v + '"]') as any).click();
+    const start = async () => {
+      calls.length = 0; (d.querySelector("[data-start]") as any).click();
+      return (await until(() => calls.find(c => c.m === "POST" && c.p === "/api/agents"))).body;
+    };
+    return { w, eff, tap, start, end: async () => { await w.happyDOM.abort(); w.close(); } };
+  };
+  // Frisches Gerät: Standardmodell (Opus) mittel, Sonnet hoch; ohne Wahl entscheidet der Server
+  let s = await open();
+  expect(s.eff()).toBe("medium");
+  s.tap("model", "sonnet"); expect(s.eff()).toBe("high");
+  s.tap("model", "opus"); expect(s.eff()).toBe("medium");
+  expect(await s.start()).toMatchObject({ agent: "claude", model: "opus", effort: "" });
+  await s.end();
+  // Entwurf von früher mit vorbelegtem high: einmal geleert
+  s = await open({ mode: "auto", model: "", effort: "high", eng: {}, v: 2 });
+  expect(s.eff()).toBe("medium");
+  s.tap("effort", "high"); expect(s.eff()).toBe("high");
+  expect((await s.start()).effort).toBe("high");
+  await s.end();
+  // Bewusste Wahl bleibt: nach der Umstellung auch high, vorher schon jede andere Stufe
+  s = await open({ mode: "auto", model: "", effort: "high", eng: {}, v: 3 });
+  expect(s.eff()).toBe("high"); await s.end();
+  s = await open({ mode: "auto", model: "", effort: "xhigh", eng: {}, v: 2 });
+  expect(s.eff()).toBe("xhigh"); await s.end();
+});
+
 test("Laufender Codex-Agent: Modell und Effort im Kopf, Wechsel schickt beides zusammen", async () => {
   const st = STATE as any, ag = st.agents[1], was = { ...ag };
   Object.assign(ag, { kind: "codex", model: "gpt-6-luna", effort: "medium", status: "idle", mode: null });

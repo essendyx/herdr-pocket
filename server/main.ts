@@ -122,6 +122,7 @@ import { cleanAuto, isAuto, setAuto, pruneAuto, type AutoAgent } from "./autonom
 import { cleanAfter, dueAfter, prStateOf, prTag, type AfterItem, type PrRef, type PrState } from "./mcpafter.ts";
 import { cleanWatches, addWatch, watchOf, watchFires, afterFire, pruneWatches, fazit, type Watch } from "./mcpwatch.ts";
 import { cleanStarts, syncStarts, startOf } from "./mcpday.ts";
+import { DayReporter, DayReportError, addresses, buildDayReport, cleanDayReport, dayPush, dayText, dayTitle, mergeDayReport, type Channel, type DaySource, type DayState } from "./dayreport.ts";
 import { inboxOrigin, instVersion, schluessel } from "./inbox.ts";
 import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
 import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, proxyPreview, previewBlocked, upstreamOf, type Preview } from "./preview.ts";
@@ -160,6 +161,8 @@ import { setupSteps, setupDone, shouldShow } from "./setup.ts";
 import { Waechter, hangMinOf, HANG_MINUTES, quietNow } from "./waechter.ts";
 import { WeekShare, weekWarnOf, WEEK_WARN_OPTS } from "./weekshare.ts";
 import { budgetRoutes } from "./routes/waechter.ts";
+import { nightRoutes } from "./routes/nightclean.ts";
+import { NightClean, runClean, cfgOf as nightCfgOf, stateOf as nightStateOf, cleanRefs, mergeRefs, seenWork, type AgentRef } from "./nightclean.ts";
 import { loadFeatures, saveFeatures, availability, answersState, setAnswers, usageState, setUsage, tipsState, setTips } from "./features.ts";
 
 const HOST = process.env.HOST || "127.0.0.1";
@@ -2470,6 +2473,25 @@ async function route(req: Request, url: URL): Promise<Response> {
     try { await sendMail(s, smtpPass(STATE_DIR), [to], appName() + ": " + tr("Testmail", L()), tr("Wenn du das liest, kann herdr Ergebnisse von Aufträgen per E-Mail schicken.", L()).replace("herdr", appName()), undefined, appName()); return json({ ok: true, to }); }
     catch (e: any) { return fail(e instanceof MailError ? e.status : 424, String(e?.message || e).slice(0, 300)); }
   }
+  // Tagesrückblick (dayreport.ts): Einstellungen, letzter Rückblick, sofort erstellen
+  if (req.method === "GET" && p === "/api/settings/day-report") return json(dayView());
+  if (req.method === "PUT" && p === "/api/settings/day-report") {
+    try {
+      const next = mergeDayReport(daySettings, await body());
+      const missing = next.channels.find(c => !daySettings.channels.includes(c) && !dayReady(c));
+      if (missing) return fail(409, missing === "telegram" ? "Telegram ist nicht eingerichtet" : "Kein Mailserver eingerichtet");
+      const rearm = next.on && (!daySettings.on || next.time !== daySettings.time);
+      daySettings = next; writeJson("day-report.json", daySettings);
+      if (rearm) dayReporter.rearm();
+      return json(dayView());
+    } catch (e) { if (e instanceof DayReportError) return fail(e.status, e.message); throw e; }
+  }
+  // Läuft im Hintergrund weiter (eine KI-Anfrage je Agent), die App fragt den Stand ab
+  if (req.method === "POST" && p === "/api/settings/day-report/run") {
+    if (dayReporter.running) return fail(409, "Der Tagesrückblick wird gerade erstellt");
+    void dayReporter.run().catch(e => console.error("Tagesrückblick:", e));
+    return json(dayView());
+  }
   // Zustand sichern und umziehen: Export als JSON (Geheimnisse nur verschlüsselt), Import mit Vorschau, danach Neustart
   if (req.method === "POST" && p.startsWith("/api/backup/")) {
     const b: any = await body();
@@ -2598,6 +2620,10 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (!STORAGE_DAYS.includes(d)) return fail(400, "Ungültige Frist");
     writeJson("storage.json", { days: d }); runCleanup();
     return json({ days: d, ...storageUsage(UPLOAD_DIR, IMG_DIR) });
+  }
+  // Nächtliches Aufräumen von Worktrees und Branches (routes/nightclean.ts), Probelauf unter /run
+  if ((req.method === "GET" && p === "/api/settings/worktree-cleanup") || (req.method === "PUT" && p === "/api/settings/worktree-cleanup") || p === "/api/settings/worktree-cleanup/run") {
+    const res = await nightApi(req, url); if (res) return res;
   }
   if (req.method === "GET" && p === "/api/settings/caches") return json({ disk: diskUsage(cacheDeps()), busy: cleaning(), caches: await listCaches(cacheDeps()) });
   if (req.method === "POST" && p === "/api/settings/caches/clean") {
@@ -3130,8 +3156,9 @@ const mcpSearch = makeSearcher({
 });
 // agent_summary: Haiku über den eingerichteten Anbieter oder "claude -p"; ohne Hintergrund-KI nur ein Auszug (mcpsummary.ts)
 const mcpSummaries = new SummaryCache();
-const mcpSummaryAsk = (id: string): SumAsk | null => {
-  const ask = aiAsk(), log: PromptMeta = { ...aboutPane(id), src: "brief" };
+const mcpSummaryAsk = (id: string): SumAsk | null => summaryAsk({ ...aboutPane(id), src: "brief" });
+const summaryAsk = (log: PromptMeta): SumAsk | null => {
+  const ask = aiAsk();
   if (ask) return (system, user, vars) => ask({ system, user, vars: { user: vars }, log, claudeModel: "haiku", timeoutMs: 45_000 });
   if (!aiProvider()) return null;
   return (_system, user, vars) => recorded({ ...log, kind: "claude", model: "haiku", parts: [{ k: "user", text: user, vars }] }, async () => {
@@ -4135,6 +4162,115 @@ const weekShare = new WeekShare({
 });
 setInterval(() => { void weekShare.tick().catch(e => console.error("Wochenanteil:", e)); }, 30_000);
 extraRoutes.push(budgetRoutes({ agentOf, waechter, cost: claudeCost }));
+
+// Tagesrückblick (dayreport.ts): laufende und beendete Agents des Tages, je Agent ein kurzer Aufruf der Hintergrund-KI.
+// Der Schalter "E-Mail für Aufträge" gilt hier nicht, der eigene Kanal reicht; Telegram aus heißt auch hier aus.
+let daySettings = cleanDayReport(readJson("day-report.json", {}));
+const dayReady = (c: Channel) => c === "push" || (c === "telegram" ? jobs.appTelegram() && !!telegramToken(STATE_DIR) && !!telegramOf(STATE_DIR)?.chat : smtpReady());
+const daySender = () => loadSmtp(STATE_DIR)?.from || "";
+// Verlauf ohne den Zwischenspeicher der laufenden Agents: beendete haben kein Fenster mehr
+async function dayChat(a: Agent): Promise<SumMsg[]> {
+  const file = !a.kind || a.kind === "claude" ? claudeFile(a) : null;
+  const i = !a.sessionId ? null : a.kind && a.kind !== "claude" ? await readAgentLog(a.kind, a.sessionId, a.cwd) : file ? await readSessionFile(file) : null;
+  return (i?.feed || []).filter((x: any) => x.t === "user" || x.t === "text")
+    .map((x: any) => ({ role: x.t === "user" ? "user" as const : "assistant" as const, text: String(x.v || ""), ...(x.at ? { at: new Date(x.at).toISOString() } : {}) }));
+}
+function daySources(): DaySource[] {
+  const project = (dir: string, name: string) => { try { return projectOfDir(dir) || name; } catch { return name; } };
+  const source = (a: Agent, status: string, last: number): DaySource => ({ session: a.sessionId, project: project(homeOf(a) || a.cwd, a.project), kind: a.kind || "claude", title: plainTitle(a.title), status, last, msgs: () => dayChat(a) });
+  return [
+    ...poller.snapshot.agents.map(a => source(a, mcpWaiting(a) ? "blocked" : a.status, mtimeOf(a) || a.since)),
+    ...ended.map(e => source({ ...e, id: "", ws: "", tab: "", status: "idle" } as unknown as Agent, "ended", e.lastActive ?? e.endedAt)),
+  ];
+}
+const dayReporter = new DayReporter({
+  settings: () => daySettings, state: readJson<DayState>("day-report-last.json", { handled: 0 }), save: s => writeJson("day-report-last.json", s),
+  hold: () => updateBusy || !poller.snapshot.ok,
+  async build(from, to, now) {
+    await costIndex.refresh();
+    const u = costIndex.usage({ since: from, until: to - 1 });
+    return buildDayReport({
+      sources: daySources(), from, to, now, lang: L(),
+      costs: { total: u.total.cost, bySession: new Map(u.bySession.map(s => [s.session, s.cost])),
+        tokens: async sid => { const path = codexPath(sid), t = path ? await codexTokens(path, from, to - 1) : null; return t ? t.in + t.out + t.cr : null; } },
+      ask: summaryAsk({ src: "brief" }) ? (s, system, user, vars) => summaryAsk({ src: "brief", auto: true, project: s.project, title: s.title, session: s.session })!(system, user, vars) : null,
+    });
+  },
+  send: {
+    async push(r) {
+      if (!pushHub.count()) throw new Error("Kein Gerät für Push angemeldet");
+      await pushHub.notifyAll({ ...dayPush(r, L()), pane: "", tag: "dayreport", view: "dayreport" });
+    },
+    async telegram(r) {
+      const token = telegramToken(STATE_DIR), chat = telegramOf(STATE_DIR)?.chat;
+      if (!dayReady("telegram") || !token || !chat) throw new Error("Telegram ist nicht eingerichtet");
+      await sendTelegram(token, chat, dayText(r, L(), true));
+    },
+    async email(r) {
+      const smtp = loadSmtp(STATE_DIR);
+      if (!smtp || !dayReady("email")) throw new Error("Kein Mailserver eingerichtet");
+      await sendMail(smtp, smtpPass(STATE_DIR), addresses(daySettings.email || smtp.from), appName() + ": " + dayTitle(r, L()), dayText(r, L(), false), undefined, appName());
+    },
+  },
+});
+function dayView() {
+  const { report, sent, error } = dayReporter.state;
+  return {
+    ...daySettings, ready: { push: pushHub.count() > 0, telegram: dayReady("telegram"), email: dayReady("email") }, sender: daySender(), running: dayReporter.running,
+    last: report || error ? { at: report?.at ?? null, day: report?.day ?? null, agents: report?.agents.length ?? 0, text: report?.agents.length ? dayText(report, L(), true) : "", sent: sent || [], error: error || "" } : null,
+  };
+}
+setInterval(() => { void dayReporter.tick().catch(e => console.error("Tagesrückblick:", e)); }, 30_000);
+
+// Nächtliches Aufräumen (nightclean.ts): alte Worktrees und Branches beendeter Agents, deren PR gemergt oder geschlossen ist.
+// Wer woran gearbeitet hat, merkt sich die App alle 5 Minuten in agent-work.json (Arbeitsordner und gepushte Branches).
+let agentWork: AgentRef[] = cleanRefs(readJson("agent-work.json", []));
+async function noteWork() {
+  if (!poller.snapshot.ok) return;
+  const items = await Promise.all(poller.snapshot.agents.map(async a => {
+    const s = await session(a).catch(() => null);
+    const pushed = await pushedBranches(exec, pushTargets([...(s?.pushes ?? []), ...feedPushes(s?.feed ?? [])]), homedir()).catch(() => []);
+    return { key: a.sessionId || a.id, dirs: [s?.workDir || "", a.cwd, a.home || ""].filter(Boolean).map(canon), branches: pushed.map(x => x.branch) };
+  }));
+  const seen = await seenWork(exec, items, Date.now());
+  if (seen.length) { agentWork = mergeRefs(agentWork, seen, Date.now()); writeJson("agent-work.json", agentWork); }
+}
+const noteWorkSoon = () => { void noteWork().catch(e => console.error("Agent-Branches merken:", e?.message || e)); };
+setTimeout(noteWorkSoon, 30_000); setInterval(noteWorkSoon, 5 * 60_000);
+// Arbeitsordner aller Prozesse: schützt auch Agents und Dev-Server, die außerhalb von herdr in einem Worktree laufen
+function procCwds(): string[] {
+  try { return readdirSync("/proc").filter(n => /^\d+$/.test(n)).map(n => procCwd(Number(n)) || "").filter(Boolean); } catch { return []; }
+}
+const nightCfg = () => nightCfgOf(readJson("nightclean.json", {}));
+const nightState = () => nightStateOf(readJson("nightclean-state.json", {}));
+const nightClean = new NightClean({
+  cfg: nightCfg, state: nightState, save: s => writeJson("nightclean-state.json", s), now: () => Date.now(), lang: L,
+  ready: () => poller.snapshot.ok && !!FEATURES.gh && !updateBusy, quiet: () => inQuiet(settings, new Date()),
+  run: async ({ dry, minDays }) => {
+    await noteWork();
+    const r = await runClean({
+      exec, root: () => PROJECTS_ROOT, roots: () => [ROOT_RAW, projectsReal()], canon,
+      busy: async () => {
+        const work = await Promise.all(poller.snapshot.agents.map(async a => (await session(a).catch(() => null))?.workDir || ""));
+        return poller.snapshot.ok ? [...busyPaths(), ...[...work, ...procCwds()].filter(Boolean).map(canon)] : null;
+      },
+      live: () => new Set([...poller.snapshot.agents.flatMap(a => [a.id, a.sessionId || ""]), ...sleeping.map(x => x.sessionId)].filter(Boolean)),
+      refs: () => [...agentWork, ...wts.map(e => ({ main: e.main, branch: e.branch, dir: e.dir, at: Math.max(e.at, e.freeSince || 0), by: [] }))],
+      ended: () => ended.map(e => ({ dir: canon(e.home || e.cwd), at: e.endedAt })),
+      removed: dir => { const e = wts.find(x => x.dir === dir && !x.removedAt); if (e) { e.removedAt = Date.now(); e.blocked = null; saveWts(); } },
+    }, { dry, minDays, now: Date.now() });
+    for (const x of r.gone) if (!dry) console.log("Nächtliches Aufräumen: " + x.repo + " " + x.branch + " (PR #" + x.pr + ")" + (x.dir ? ", " + x.dir : ""));
+    for (const e of r.errors) console.error("Nächtliches Aufräumen: " + (e.repo ? e.repo + ": " : "") + e.error);
+    return r;
+  },
+  notify: async p => {
+    broadcast({ type: "activity", entry: activity.add({ s: "end", pane: "", project: "", w: LABEL.nightClean, d: p.body }) });
+    await pushHub.notifyAll({ ...p, pane: "", tag: "nightclean" }).catch(e => console.error("Push:", e));
+  },
+  changed: () => scheduleState(),
+});
+setInterval(() => { void nightClean.tick().catch(e => console.error("Nächtliches Aufräumen:", e?.message || e)); }, 30_000);
+const nightApi = nightRoutes({ night: nightClean, cfg: nightCfg, saveCfg: c => writeJson("nightclean.json", c), state: nightState, gh: () => !!FEATURES.gh, ok: () => poller.snapshot.ok });
 
 poller.start(1000);
 console.log(`herdr App lauscht auf http://${HOST}:${PORT}${DEV ? " (DEV, ohne Access-Prüfung)" : ""}`);

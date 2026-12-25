@@ -461,6 +461,7 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .chips button { border: 1px solid var(--line); background: var(--surface); padding: 6px 12px; border-radius: 8px; font-size: 13.5px; }
 .chips button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--fg); font-weight: 600; }
+#dayGroup .chips button[disabled] { opacity: 0.5; cursor: default; }
 
 .toast { position: absolute; z-index: 50; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); transform: translate(-50%, 20px); opacity: 0; background: var(--fg); color: var(--bg); padding: 8px 14px; border-radius: 10px; font-size: 13.5px; transition: all 0.2s; pointer-events: none; width: max-content; max-width: min(92vw, 520px); white-space: normal; overflow-wrap: anywhere; text-align: center; box-sizing: border-box; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
@@ -1006,6 +1007,10 @@ input, textarea, select { font-size: 16px !important; }
 .psheet .pewarn { color: var(--blocked); }
 .psheet .pewarn[hidden] { display: none; }
 .psheet .pe-reset { margin-left: auto; }
+.nclist summary { cursor: pointer; font-size: 14px; padding: 6px 0; }
+.nclist ul { margin: 0; padding-left: 18px; display: grid; gap: 4px; font-size: 13px; overflow-wrap: anywhere; }
+.nclist li small { color: var(--muted); }
+.nctime { width: auto; flex: none; font: inherit; font-size: 16px; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 7px 10px; }
 .mcpcheck { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 14px; }
 #mcpGroup code { word-break: break-all; font-size: 13px; }
 .row.col .field input { width: 100%; min-width: 0; font-size: 16px; }
