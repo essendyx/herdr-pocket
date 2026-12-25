@@ -4,7 +4,7 @@ import { eventually, openSettings, calls, fake, useWebServer } from "./helpers/w
 
 useWebServer();
 
-afterEach(() => { fake.MCPS = null; fake.MCPCHECK = null; fake.MCPCHECK_DELAY = 0; });
+afterEach(() => { fake.MCPS = null; fake.MCPCHECK = null; fake.MCPCHECK_DELAY = 0; fake.MCPIMPORT = null; fake.MCPTAKE = null; });
 const tick = (ms = 80) => new Promise(r => setTimeout(r, ms));
 const MCPS = () => ({ kinds: ["claude", "codex", "opencode"], importable: ["rea", "paperless2"], servers: [
   { name: "obsidian", type: "remote", url: "http://192.0.2.12:8110/obsidian/mcp", agents: { claude: true, codex: true }, managed: { claude: true }, hasSecret: true,
@@ -204,6 +204,40 @@ test("MCP-Server: eine Zeile zum Übernehmen aus Claude Code, nur wenn es etwas 
   d = w.document;
   expect(d.querySelector(".mcpl-imp")).toBeNull();
   expect(d.getElementById("mcpsGroup")!.textContent).not.toContain("In Claude Code gefunden");
+  await w.happyDOM.abort(); w.close();
+});
+
+test("MCP-Server: Übernehmen warnt bei Servern mit eigener Anmeldung, erst dann mit force", async () => {
+  fake.MCPS = MCPS(); fake.MCPIMPORT = { imported: ["rea"], signIn: ["paperless2"] };
+  const w = await openSettings(); await tick();
+  const d = w.document;
+  (d.querySelector("[data-mcps-import]") as any).click(); await tick();
+  const sheet = d.querySelector("#sheetHost .sheet")!;
+  expect(sheet.textContent).toContain("paperless2");
+  expect(sheet.textContent).toContain("Anmeldung");
+  expect(sheet.textContent).not.toContain("rea");
+  const btns = [...sheet.querySelectorAll(".stack button")] as any[];
+  expect(btns.map(b => b.textContent)).toEqual(["So lassen", "Trotzdem übernehmen"]);
+  calls.length = 0;
+  btns[0].click(); await tick();
+  expect(calls.some(c => c.p === "/api/mcp-servers/import")).toBe(false);
+  expect(d.querySelector("#sheetHost .sheet")).toBeNull();
+  (d.querySelector("[data-mcps-import]") as any).click(); await tick();
+  calls.length = 0; fake.MCPIMPORT = null;
+  ([...d.querySelectorAll("#sheetHost .stack button")] as any[])[1].click(); await tick();
+  expect(calls.find(c => c.p === "/api/mcp-servers/import")!.body).toEqual({ names: ["paperless2"], force: true });
+  await w.happyDOM.abort(); w.close();
+});
+
+test("MCP-Server: einzelnen Eintrag übernehmen fragt bei eigener Anmeldung nach", async () => {
+  fake.MCPS = MCPS(); fake.MCPTAKE = { state: "belegt", signIn: true };
+  const w = await openSettings(); await tick();
+  const d = w.document;
+  (rowOf(d, "obsidian").querySelector("[data-mcps-take]") as any).click(); await tick();
+  expect(d.querySelector("#sheetHost .sheet")!.textContent).toContain("Codex");
+  calls.length = 0; fake.MCPTAKE = null;
+  ([...d.querySelectorAll("#sheetHost .stack button")] as any[])[1].click(); await tick();
+  expect(calls.find(c => c.p === "/api/mcp-servers/obsidian/takeover")!.body).toEqual({ kind: "codex", force: true });
   await w.happyDOM.abort(); w.close();
 });
 

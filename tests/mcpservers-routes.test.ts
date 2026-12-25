@@ -13,7 +13,7 @@ const L = "/l/herdr-mcp-bridge";
 beforeEach(() => { state = mkdtempSync(join(tmpdir(), "mr-s-")); home = mkdtempSync(join(tmpdir(), "mr-h-")); });
 afterEach(() => { srv?.stop(); srv = null; });
 const noRun: Run = async () => ({ code: 1, out: "" });
-const mk = (kinds: any[] = ["opencode"]) => mcpServerRoutes({ stateDir: state, home, run: noRun, launcher: () => L, kinds: () => kinds, selfUrls: () => ["https://app.example.org"], appPort: 7683 });
+const mk = (kinds: any[] = ["opencode"], fetchFn?: typeof fetch) => mcpServerRoutes({ fetchFn, stateDir: state, home, run: noRun, launcher: () => L, kinds: () => kinds, selfUrls: () => ["https://app.example.org"], appPort: 7683 });
 const call = async (api: any, method: string, path: string, body?: any) => {
   const r = await api(new Request("http://x" + path, { method, body: body ? JSON.stringify(body) : undefined, headers: { "content-type": "application/json" } }), new URL("http://x" + path));
   return { status: r?.status, j: r ? await r.json() : null };
@@ -74,7 +74,7 @@ test("Übernahme aus Claude Code: Vorschlag in GET, Import legt Server an", asyn
   writeFileSync(join(home, ".claude.json"), JSON.stringify({ mcpServers: {
     obsidian: { type: "stdio", command: "uv", args: ["--url", "http://192.0.2.12/mcp", "--header-file", hf] },
     rea: { type: "stdio", command: "rea", args: ["mcp"] } } }));
-  const api = mk();
+  const api = mk(["opencode"], (async () => { throw new Error("nicht erreichbar"); }) as any);
   expect((await call(api, "GET", "/api/mcp-servers")).j.importable.sort()).toEqual(["obsidian", "rea"]);
   await call(api, "POST", "/api/mcp-servers/import", { names: ["obsidian"] });
   expect(loadServers(state).map(s => s.name)).toEqual(["obsidian"]);

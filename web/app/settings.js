@@ -1217,6 +1217,27 @@
     if (s.type === "remote") b.url = s.url; else { b.command = s.command; b.args = s.args || []; }
     return b;
   }
+  // Server mit eigener Anmeldung (OAuth beim Agent) lässt der Server der App beim Übernehmen aus und meldet sie als signIn.
+  // Erst nach dieser Warnung geht es mit force weiter.
+  function mcpsSignIn(title, text, go) {
+    confirmSheet(title, text + " " + T("Die App kann diese Anmeldung nicht mitnehmen. Nach dem Übernehmen fehlen die Werkzeuge des Servers, und die Anmeldung beim Agent geht verloren."), [
+      { l: "So lassen", kind: "primary", act: () => {} },
+      { l: "Trotzdem übernehmen", kind: "danger", act: go }]);
+  }
+  function mcpsImport(names, force) {
+    toast("Übernehme …");
+    API.post("/api/mcp-servers/import", force ? { names, force: true } : { names }).then(r => {
+      const done = r.imported || [], login = r.signIn || [];
+      mcpsReload(done.length ? T("Übernommen: {names}", { names: done.join(", ") }) : login.length ? "" : "Nichts übernommen");
+      if (login.length) mcpsSignIn("Anmeldung nötig", T("Diese Server verlangen eine eigene Anmeldung und sind unverändert in Claude Code geblieben: {names}.", { names: login.join(", ") }), () => mcpsImport(login, true));
+    }, e => toast(e.message));
+  }
+  function mcpsTake(name, kind, force) {
+    API.post("/api/mcp-servers/" + encodeURIComponent(name) + "/takeover", force ? { kind, force: true } : { kind }).then(r => {
+      if (r.signIn) return mcpsSignIn("Anmeldung nötig", T("{name} verlangt eine eigene Anmeldung, der Eintrag bei {kind} ist unverändert.", { name, kind: mcpsKind(kind) }), () => mcpsTake(name, kind, true));
+      return mcpsReload("Übernommen");
+    }, e => toast(e.message));
+  }
   function mcpsClick(t) {
     const d = t.dataset;
     if (t.hasAttribute("data-mcps-new")) { mcpsEd = { name: null, type: "remote" }; mcpsDel = ""; paintInteg("mcpsGroup"); return true; }
@@ -1257,7 +1278,7 @@
       API.put("/api/mcp-servers/" + encodeURIComponent(s.name), Object.assign(mcpsBody(s), { token: null })).then(() => mcpsReload("Token entfernt"), e => toast(e.message));
       return true;
     }
-    if (d.mcpsTake) { API.post("/api/mcp-servers/" + encodeURIComponent(d.mcpsTake) + "/takeover", { kind: d.kind }).then(() => mcpsReload("Übernommen"), e => toast(e.message)); return true; }
+    if (d.mcpsTake) { mcpsTake(d.mcpsTake, d.kind); return true; }
     if (d.mcpsTest) {
       const n = d.mcpsTest;
       mcpsHealth[n] = { busy: true }; paintInteg();
@@ -1273,8 +1294,7 @@
       return true;
     }
     if (t.hasAttribute("data-mcps-import")) {
-      toast("Übernehme …");
-      API.post("/api/mcp-servers/import", { names: integ.mcps.importable }).then(r => mcpsReload("Übernommen: " + (r.imported || []).join(", ")), e => toast(e.message));
+      mcpsImport(integ.mcps.importable);
       return true;
     }
     return false;
