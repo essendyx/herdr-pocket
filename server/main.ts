@@ -120,6 +120,7 @@ import { cleanAuto, isAuto, setAuto, pruneAuto, type AutoAgent } from "./autonom
 import { cleanAfter, dueAfter, prStateOf, prTag, type AfterItem, type PrRef, type PrState } from "./mcpafter.ts";
 import { cleanWatches, addWatch, watchOf, watchFires, afterFire, pruneWatches, fazit, type Watch } from "./mcpwatch.ts";
 import { cleanStarts, syncStarts, startOf } from "./mcpday.ts";
+import { DayReporter, DayReportError, addresses, buildDayReport, cleanDayReport, dayPush, dayText, dayTitle, mergeDayReport, type Channel, type DaySource, type DayState } from "./dayreport.ts";
 import { inboxOrigin, instVersion, schluessel } from "./inbox.ts";
 import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
 import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, proxyPreview, previewBlocked, upstreamOf, type Preview } from "./preview.ts";
@@ -2444,6 +2445,25 @@ async function route(req: Request, url: URL): Promise<Response> {
     try { await sendMail(s, smtpPass(STATE_DIR), [to], appName() + ": " + tr("Testmail", L()), tr("Wenn du das liest, kann herdr Ergebnisse von Aufträgen per E-Mail schicken.", L()).replace("herdr", appName()), undefined, appName()); return json({ ok: true, to }); }
     catch (e: any) { return fail(e instanceof MailError ? e.status : 424, String(e?.message || e).slice(0, 300)); }
   }
+  // Tagesrückblick (dayreport.ts): Einstellungen, letzter Rückblick, sofort erstellen
+  if (req.method === "GET" && p === "/api/settings/day-report") return json(dayView());
+  if (req.method === "PUT" && p === "/api/settings/day-report") {
+    try {
+      const next = mergeDayReport(daySettings, await body());
+      const missing = next.channels.find(c => !daySettings.channels.includes(c) && !dayReady(c));
+      if (missing) return fail(409, missing === "telegram" ? "Telegram ist nicht eingerichtet" : "Kein Mailserver eingerichtet");
+      const rearm = next.on && (!daySettings.on || next.time !== daySettings.time);
+      daySettings = next; writeJson("day-report.json", daySettings);
+      if (rearm) dayReporter.rearm();
+      return json(dayView());
+    } catch (e) { if (e instanceof DayReportError) return fail(e.status, e.message); throw e; }
+  }
+  // Läuft im Hintergrund weiter (eine KI-Anfrage je Agent), die App fragt den Stand ab
+  if (req.method === "POST" && p === "/api/settings/day-report/run") {
+    if (dayReporter.running) return fail(409, "Der Tagesrückblick wird gerade erstellt");
+    void dayReporter.run().catch(e => console.error("Tagesrückblick:", e));
+    return json(dayView());
+  }
   // Zustand sichern und umziehen: Export als JSON (Geheimnisse nur verschlüsselt), Import mit Vorschau, danach Neustart
   if (req.method === "POST" && p.startsWith("/api/backup/")) {
     const b: any = await body();
@@ -3102,8 +3122,9 @@ const mcpSearch = makeSearcher({
 });
 // agent_summary: Haiku über den eingerichteten Anbieter oder "claude -p"; ohne Hintergrund-KI nur ein Auszug (mcpsummary.ts)
 const mcpSummaries = new SummaryCache();
-const mcpSummaryAsk = (id: string): SumAsk | null => {
-  const ask = aiAsk(), log: PromptMeta = { ...aboutPane(id), src: "brief" };
+const mcpSummaryAsk = (id: string): SumAsk | null => summaryAsk({ ...aboutPane(id), src: "brief" });
+const summaryAsk = (log: PromptMeta): SumAsk | null => {
+  const ask = aiAsk();
   if (ask) return (system, user, vars) => ask({ system, user, vars: { user: vars }, log, claudeModel: "haiku", timeoutMs: 45_000 });
   if (!aiProvider()) return null;
   return (_system, user, vars) => recorded({ ...log, kind: "claude", model: "haiku", parts: [{ k: "user", text: user, vars }] }, async () => {
@@ -4107,6 +4128,65 @@ const weekShare = new WeekShare({
 });
 setInterval(() => { void weekShare.tick().catch(e => console.error("Wochenanteil:", e)); }, 30_000);
 extraRoutes.push(budgetRoutes({ agentOf, waechter, cost: claudeCost }));
+
+// Tagesrückblick (dayreport.ts): laufende und beendete Agents des Tages, je Agent ein kurzer Aufruf der Hintergrund-KI.
+// Der Schalter "E-Mail für Aufträge" gilt hier nicht, der eigene Kanal reicht; Telegram aus heißt auch hier aus.
+let daySettings = cleanDayReport(readJson("day-report.json", {}));
+const dayReady = (c: Channel) => c === "push" || (c === "telegram" ? jobs.appTelegram() && !!telegramToken(STATE_DIR) && !!telegramOf(STATE_DIR)?.chat : smtpReady());
+const daySender = () => loadSmtp(STATE_DIR)?.from || "";
+// Verlauf ohne den Zwischenspeicher der laufenden Agents: beendete haben kein Fenster mehr
+async function dayChat(a: Agent): Promise<SumMsg[]> {
+  const file = !a.kind || a.kind === "claude" ? claudeFile(a) : null;
+  const i = !a.sessionId ? null : a.kind && a.kind !== "claude" ? await readAgentLog(a.kind, a.sessionId, a.cwd) : file ? await readSessionFile(file) : null;
+  return (i?.feed || []).filter((x: any) => x.t === "user" || x.t === "text")
+    .map((x: any) => ({ role: x.t === "user" ? "user" as const : "assistant" as const, text: String(x.v || ""), ...(x.at ? { at: new Date(x.at).toISOString() } : {}) }));
+}
+function daySources(): DaySource[] {
+  const project = (dir: string, name: string) => { try { return projectOfDir(dir) || name; } catch { return name; } };
+  const source = (a: Agent, status: string, last: number): DaySource => ({ session: a.sessionId, project: project(homeOf(a) || a.cwd, a.project), kind: a.kind || "claude", title: plainTitle(a.title), status, last, msgs: () => dayChat(a) });
+  return [
+    ...poller.snapshot.agents.map(a => source(a, mcpWaiting(a) ? "blocked" : a.status, mtimeOf(a) || a.since)),
+    ...ended.map(e => source({ ...e, id: "", ws: "", tab: "", status: "idle" } as unknown as Agent, "ended", e.lastActive ?? e.endedAt)),
+  ];
+}
+const dayReporter = new DayReporter({
+  settings: () => daySettings, state: readJson<DayState>("day-report-last.json", { handled: 0 }), save: s => writeJson("day-report-last.json", s),
+  hold: () => updateBusy || !poller.snapshot.ok,
+  async build(from, to, now) {
+    await costIndex.refresh();
+    const u = costIndex.usage({ since: from, until: to - 1 });
+    return buildDayReport({
+      sources: daySources(), from, to, now, lang: L(),
+      costs: { total: u.total.cost, bySession: new Map(u.bySession.map(s => [s.session, s.cost])),
+        tokens: async sid => { const path = codexPath(sid), t = path ? await codexTokens(path, from, to - 1) : null; return t ? t.in + t.out + t.cr : null; } },
+      ask: summaryAsk({ src: "brief" }) ? (s, system, user, vars) => summaryAsk({ src: "brief", auto: true, project: s.project, title: s.title, session: s.session })!(system, user, vars) : null,
+    });
+  },
+  send: {
+    async push(r) {
+      if (!pushHub.count()) throw new Error("Kein Gerät für Push angemeldet");
+      await pushHub.notifyAll({ ...dayPush(r, L()), pane: "", tag: "dayreport", view: "dayreport" });
+    },
+    async telegram(r) {
+      const token = telegramToken(STATE_DIR), chat = telegramOf(STATE_DIR)?.chat;
+      if (!dayReady("telegram") || !token || !chat) throw new Error("Telegram ist nicht eingerichtet");
+      await sendTelegram(token, chat, dayText(r, L(), true));
+    },
+    async email(r) {
+      const smtp = loadSmtp(STATE_DIR);
+      if (!smtp || !dayReady("email")) throw new Error("Kein Mailserver eingerichtet");
+      await sendMail(smtp, smtpPass(STATE_DIR), addresses(daySettings.email || smtp.from), appName() + ": " + dayTitle(r, L()), dayText(r, L(), false), undefined, appName());
+    },
+  },
+});
+function dayView() {
+  const { report, sent, error } = dayReporter.state;
+  return {
+    ...daySettings, ready: { push: pushHub.count() > 0, telegram: dayReady("telegram"), email: dayReady("email") }, sender: daySender(), running: dayReporter.running,
+    last: report || error ? { at: report?.at ?? null, day: report?.day ?? null, agents: report?.agents.length ?? 0, text: report?.agents.length ? dayText(report, L(), true) : "", sent: sent || [], error: error || "" } : null,
+  };
+}
+setInterval(() => { void dayReporter.tick().catch(e => console.error("Tagesrückblick:", e)); }, 30_000);
 
 poller.start(1000);
 console.log(`herdr App lauscht auf http://${HOST}:${PORT}${DEV ? " (DEV, ohne Access-Prüfung)" : ""}`);
