@@ -261,15 +261,19 @@ export async function cleanupOne(d: CleanupDeps, project: string, dir: string): 
 
 // Mehrere nacheinander (nie zwei git-Läufe auf demselben Repository zugleich), Ergebnis je Eintrag
 let running = false;
-export async function cleanup(d: CleanupDeps, items: { project: string; dir: string }[]): Promise<{ project: string; dir: string; ok: boolean; error?: string; pruned?: boolean }[]> {
+// Sperre für alles, was Worktrees löscht (Übersicht und nächtliches Aufräumen, nightclean.ts)
+export async function exclusive<T>(f: () => Promise<T>): Promise<T> {
   if (running) throw new CleanupError(409, "Aufräumen läuft schon");
   running = true;
-  try {
+  try { return await f(); } finally { running = false; }
+}
+export async function cleanup(d: CleanupDeps, items: { project: string; dir: string }[]): Promise<{ project: string; dir: string; ok: boolean; error?: string; pruned?: boolean }[]> {
+  return exclusive(async () => {
     const out = [];
     for (const it of items) {
       try { const r = await cleanupOne(d, it.project, it.dir); out.push({ ...it, ok: true, pruned: r.pruned }); }
       catch (e: any) { out.push({ ...it, ok: false, error: String(e?.message || e) }); }
     }
     return out;
-  } finally { running = false; }
+  });
 }

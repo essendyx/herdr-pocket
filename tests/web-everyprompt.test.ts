@@ -56,11 +56,13 @@ test("Knopf am Eingabefeld: nur wenn der Agent den Zusatz bekommt, schaltet ihn 
     await until(b);
     expect([b().textContent, b().getAttribute("aria-pressed")]).toEqual(["Zusatz", "true"]);
     (d2.getElementById("msg") as any).value = "Entwurf";
+    // Wie beim echten Server: der neue Wert steht schon im Stand, wenn die App ihn nach dem Umschalten neu holt
+    ag.every = false;
     calls.length = 0; b().click();
     expect(b().getAttribute("aria-pressed")).toBe("false");
     await until(() => calls.find(c => c.m === "PUT" && c.p === "/api/agents/w1:p2/every") || null);
     expect(calls.find(c => c.p === "/api/agents/w1:p2/every")!.body).toEqual({ on: false });
-    ag.every = false; await tick(150);
+    await tick(150);
     expect(b().getAttribute("aria-pressed")).toBe("false");
     expect((d2.getElementById("msg") as any).value).toBe("Entwurf");
     calls.length = 0; b().click();

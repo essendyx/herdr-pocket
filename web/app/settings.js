@@ -15,7 +15,7 @@
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ acctSubmit, applySec, mcpsReload, bkClick, browserPower, cfgFields, enablePush, integClick, kindChips, kindHint, loadInteg, loadPr,
     loadUpd, openCfg, openSec, prAlive, rbDrop, rbRestore, relInstall, relMore, relOpen, prLeave, prSwitch, refreshPushStatus, saveFeat, saveTtsSet, secClick,
-    setSearch, settingsPane, setUpd, sleepSetHTML, get upd() { return upd; }, set upd(v) { upd = v; } });
+    setSearch, rowsSetHTML, settingsPane, setUpd, sleepSetHTML, get upd() { return upd; }, set upd(v) { upd = v; } });
   // Einstellungen und Push
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   function sw(key, label, sub, on) {
@@ -80,6 +80,33 @@
       toast("Projekt wieder laut");
     }).catch(err => toast(err.message));
   });
+  // Zeilen je Agent in der Seitenleiste und ihre Bausteine (list.js, agentRows). Zeile 1 ist fest.
+  const ROW_NAMES = [["title", "Titel"], ["kind", "Art"], ["model", "Modell"], ["mode", "Modus"], ["effort", "Effort"], ["branch", "Branch"], ["plan", "Plan"], ["ctx", "Kontext"], ["cost", "Kosten"]];
+  function rowsSetHTML() {
+    const r = H.agentRows(), sets = r.lines === 2 ? [r.two] : r.lines === 3 ? r.three : [];
+    return '<div class="row"><div class="lbl">Zeilen je Agent<small>Einzeilig zeigt nur der offene Agent Modell, Modus und Effort. Gilt auf allen Geräten.</small></div><div class="chips">' +
+      [1, 2, 3].map(n => '<button type="button" data-row-lines="' + n + '" aria-pressed="' + (r.lines === n) + '">' + n + '</button>').join("") + '</div></div>' +
+      sets.map((p, i) => '<div class="row col"><div class="lbl">' + esc(T("Zeile {n} zeigt", { n: i + 2 })) + (i ? "" : '<small>Was ein Agent nicht hat, fällt weg. Die Art steht nur bei anderen als Claude, Kosten gibt es nur bei Claude.</small>') + '</div><div class="chips">' +
+        ROW_NAMES.map(([k, l]) => '<button type="button" data-row-part="' + (i + 2) + ':' + k + '" aria-pressed="' + p.includes(k) + '">' + l + '</button>').join("") + '</div></div>').join("");
+  }
+  document.addEventListener("click", e => {
+    const b = e.target && e.target.closest && e.target.closest("[data-row-lines],[data-row-part]");
+    if (!b) return;
+    const r = H.agentRows(), next = { lines: r.lines, two: [...r.two], three: r.three.map(x => [...x]) };
+    if (b.dataset.rowLines) next.lines = Number(b.dataset.rowLines);
+    else {
+      const [n, k] = b.dataset.rowPart.split(":"), order = ROW_NAMES.map(x => x[0]);
+      const flip = l => order.filter(x => (x === k ? !l.includes(k) : l.includes(x)));
+      // Bei drei Zeilen steht ein Baustein nur in einer davon
+      if (next.lines === 2) next.two = flip(next.two);
+      else next.three = next.three.map((l, i) => (i === n - 2 ? flip(l) : l.filter(x => x !== k)));
+    }
+    H.settings.agentRows = next;
+    H.store.set("agentRows", next);
+    const g = $("#rowsGroup"); if (g) keepFocus(g, () => { g.innerHTML = rowsSetHTML(); });
+    H.renderList();
+    API.put("/api/settings", H.settings).catch(err => toast(err.message));
+  });
   function settingsPane() {
     const ex = H.S.agents[0] ? H.S.agents[0].project : "Projekt";
     const secs = {
@@ -91,7 +118,7 @@
           '<div class="row col"><div class="lbl">Datumsformat<small>Gilt für alle Geräte</small></div><div class="chips">' +
           [["", "Automatisch"], ["dmy.", "31.12.2026"], ["dmy/", "31/12/2026"], ["mdy/", "12/31/2026"], ["ymd-", "2026-12-31"]].map(([v, l]) => '<button type="button" data-datefmt="' + v + '" aria-pressed="' + (I18N.datefmt === v) + '">' + l + '</button>').join("") + '</div></div>' +
           '<div class="row"><div class="field" style="flex:1;margin:0"><label for="sName">Name der App</label><input id="sName" maxlength="30" autocomplete="off" value="' + esc(H.settings.name || "herdr") + '"><small>Oben links, im Titel des Tabs und in Push-Nachrichten, auf allen Geräten</small></div><button type="button" class="btn" data-name-save>Speichern</button></div></div>') +
-        sblock("Liste", '<div class="group" id="briefGroup">' + briefSetHTML() + '</div>') +
+        sblock("Liste", '<div class="group" id="briefGroup">' + briefSetHTML() + '</div><div class="group" id="rowsGroup">' + rowsSetHTML() + '</div>') +
         sblock("Darstellung", '<div class="group">' +
           '<div class="row"><div class="lbl">Hell oder dunkel<small>Gilt für alle Geräte</small></div><div class="chips">' +
           [["auto", "Automatisch"], ["light", "Hell"], ["dark", "Dunkel"]].map(([v, l]) => '<button type="button" data-theme-set="' + v + '" aria-pressed="' + (THEME.value === v) + '">' + l + '</button>').join("") + '</div></div></div>'),
@@ -106,6 +133,7 @@
           sw("detail", "KI-Zusammenfassung bei „fertig“", "Eine Zeile in der Mitteilung: was gemacht wurde oder welche Frage offen ist. Aus: nur Projekt und Status.", H.settings.notify.detail === true) + '</div>') +
         (H.hangSetHTML ? sblock("Hänger-Wächter", sgroup("hangGroup", H.hangSetHTML())) : "") +
         (H.weekSetHTML ? sblock("Wochenlimit je Agent", sgroup("weekGroup", H.weekSetHTML())) : "") +
+        (H.daySetHTML ? sblock("Tagesrückblick", sgroup("dayGroup", H.daySetHTML())) : "") +
         sblock("Ruhe", '<div class="group">' + sw("quiet", "Ruhezeit", "„Fertig“ und „Arbeitet“ kommen dann nicht, auch kein Ton", H.settings.quiet) + quietHoursHTML() +
           sw("quietAll", "Auch keine Freigaben", "In der Ruhezeit kommt gar nichts", H.settings.quietAll === true) + '</div>') +
         sblock("Stumme Projekte", sgroup("muteProjGroup", mutedProjectsHTML())) +
@@ -116,8 +144,11 @@
       agents:
         sblock("Konten", sgroup("acctGroup", acctSetHTML())) +
         sblock("KI-Standardmodelle", sgroup("modelDefaultsGroup", modelDefaultsHTML())) +
+        sblock("Standard-Effort je Modell", sgroup("effortDefaultsGroup", H.effortDefaultsHTML())) +
         sblock("Hintergrund-KI", sgroup("aiGroup", aiSetHTML())) +
+        (feat().kinds.includes("opencode") ? sblock("Eigene API-Endpunkte (opencode)", sgroup("ocepGroup", ocepSetHTML())) : "") +
         sblock("Bei jeder Nachricht mitschicken", sgroup("everyGroup", everySetHTML())) +
+        sblock("Übergabe zwischen Agents", sgroup("handoverGroup", handoverSetHTML())) +
         sblock("Prompts", sgroup("optGroup", optSetHTML()) + sgroup("statusGroup", statusSetHTML())) +
         sblock("Vertrauen", sgroup("trustGroup", trustSetHTML())) +
         (feat().kinds.some(k => k === "claude" || k === "codex" || k === "opencode") ? sblock("Freigabe-Regeln", '<div class="group"><div class="row"><div class="lbl">Immer erlaubt<small>Regeln, mit denen die Agents Routinebefehle ohne Nachfrage ausführen. Ansehen, löschen, von Hand ergänzen.</small></div><button type="button" class="btn" data-permrules>Verwalten</button></div></div>') : "") +
@@ -136,6 +167,7 @@
         sblock("Anmeldung", sgroup("secGroup", secSetHTML()), ' id="secWrap"' + (integ.sec ? "" : " hidden")) +
         sblock("Sichern und umziehen", sgroup("bkGroup", bkSetHTML())) +
         sblock("Anhänge", sgroup("storeGroup", storeSetHTML())) +
+        sblock("Worktrees und Branches", sgroup("nightGroup", nightSetHTML())) +
         sblock("Speicherplatz", sgroup("diskGroup", diskSetHTML())),
       system:
         sblock("Systemzustand", sgroup("doctorGroup", doctorSetHTML())) +
@@ -394,7 +426,7 @@
       '<div class="chips">' + v.limits.map(n => '<button type="button" data-lead-limit="' + n + '" aria-pressed="' + (v.limit === n) + '">' + n + '</button>').join("") + '</div></div>';
   }
   // Einstellungen der Spracheingabe und der Browser-Integration: vom Server geladen, Gruppen werden einzeln neu gezeichnet
-  const integ = { every: null, lead: null, mcps: null, mcp: null, acct: null, opt: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
+  const integ = { every: null, lead: null, mcps: null, ocep: null, mcp: null, acct: null, opt: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
   // Funktionen an- und abschalten, wie im Installationsassistenten. Was nicht installiert ist, bleibt grau mit Hinweis.
   function featSetHTML() {
     const v = integ.feat;
@@ -1007,6 +1039,38 @@
     return '<div class="row col"><div class="lbl">Angehängte Dateien und Bilder löschen nach<small>' + esc(T("Belegt: {dateien} Dateien ({dgr}), {bilder} Bilder ({bgr}). Geprüft wird stündlich.", { dateien: Number(v.uploads.count) || 0, dgr: mb(v.uploads.bytes), bilder: Number(v.images.count) || 0, bgr: mb(v.images.bytes) })) + '</small></div>' +
       '<div class="chips">' + [[7, "7 Tagen"], [14, "14 Tagen"], [30, "30 Tagen"], [90, "90 Tagen"], [0, "Nie"]].map(([d, l]) => '<button type="button" data-store-days="' + d + '" aria-pressed="' + (v.days === d) + '">' + l + '</button>').join("") + '</div></div>';
   }
+  // Nächtliches Aufräumen (server/nightclean.ts): Schalter, Uhrzeit, Mindestalter, Probelauf und das letzte Ergebnis
+  const NIGHT = "/api/settings/worktree-cleanup";
+  function nightSetHTML() {
+    const v = integ.night;
+    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    const s = (k, label, sub) => '<div class="row"><div class="lbl">' + label + '<small>' + sub + '</small></div><button type="button" class="switch" role="switch" data-nc-sw="' + k + '" aria-checked="' + !!v[k] + '" aria-label="' + label + '"></button></div>';
+    const days = [...new Set([1, 3, 7, 14, 30, 90, v.minDays])].sort((a, b) => a - b);
+    return s("on", "Nachts aufräumen", "Löscht Worktrees und lokale Branches beendeter Agents, deren Pull Request gemergt oder geschlossen ist. Nie bei ungespeicherten oder nicht gepushten Änderungen, nie den Standard-Branch. Branches auf GitHub bleiben.") +
+      s("dry", "Nur Probelauf", "Zeigt nur, was gelöscht würde. Erst ausgeschaltet wird wirklich gelöscht.") +
+      '<div class="row"><label class="lbl" for="ncTime">Uhrzeit<small>Uhrzeit des Servers</small></label><input id="ncTime" class="nctime" type="time" required value="' + esc(v.time) + '"></div>' +
+      '<div class="row col"><div class="lbl">Mindestalter in Tagen<small>So lange darf sich nichts getan haben: kein Commit, kein Agent, Pull Request schon so lange zu</small></div><div class="chips">' +
+      days.map(n => '<button type="button" data-nc-days="' + n + '" aria-pressed="' + (v.minDays === n) + '">' + n + '</button>').join("") + '</div></div>' +
+      '<div class="row col">' + nightLastHTML(v) + '<div class="btnrow"><button type="button" class="btn" data-nc-run' + (v.running || !v.gh ? " disabled" : "") + '>' + (v.running ? "Prüfe …" : "Probelauf jetzt starten") + '</button></div></div>';
+  }
+  function nightLastHTML(v) {
+    if (!v.gh) return '<div class="lbl">Braucht die GitHub-Verbindung<small>Ohne sie ist nicht zu prüfen, ob ein Pull Request gemergt ist</small></div>';
+    const r = v.last;
+    if (!r) return '<div class="lbl">Noch nicht gelaufen</div>';
+    const list = (title, items, f) => items.length ? '<details class="nclist"><summary>' + esc(T(title)) + ': ' + items.length + '</summary><ul>' + items.map(x => '<li><span data-noi18n>' + esc(f(x)) + '</span>' + (x.why ? ' <small>' + esc(T(x.why)) + '</small>' : "") + '</li>').join("") + '</ul></details>' : "";
+    const name = x => x.repo + ": " + x.branch + (x.dir ? " + Worktree" : "") + " (#" + x.pr + ")";
+    return '<div class="lbl">' + (r.dry ? "Letzter Probelauf" : "Letzter Lauf") + '<small data-noi18n>' + esc(new Date(r.at).toLocaleString(I18N.dtlocale(), { dateStyle: "medium", timeStyle: "short" })) + '</small></div>' +
+      (r.gone.length ? "" : '<small class="hint">Nichts aufzuräumen</small>') +
+      list(r.dry ? "Würde löschen" : "Gelöscht", r.gone, name) + list("Behalten, weil nicht gesichert", r.kept, name) + list("Fehler", r.errors, x => (x.repo ? x.repo + ": " : "") + x.error);
+  }
+  let nightT = 0;
+  function nightGot(v) {
+    integ.night = v; paintInteg("nightGroup");
+    clearTimeout(nightT);
+    if (v.running) nightT = setTimeout(() => { API.get(NIGHT).then(nightGot).catch(() => {}); }, 2000);
+  }
+  const nightSave = body => API.put(NIGHT, body).then(v => { nightGot(v); toast("Gespeichert"); }, e => { toast(e.message); paintInteg("nightGroup"); });
+  document.addEventListener("change", e => { const t = e.target; if (t && t.id === "ncTime" && t.value) nightSave({ time: t.value }); });
   // Speicherplatz: freier Platz und die Paket-Caches (npm, bun, uv, pip, pnpm), mit einem Knopf zum Leeren. Ohne KI.
   function diskSetHTML() {
     const v = integ.disk;
@@ -1119,6 +1183,19 @@
       '<div class="field"><label for="everyPrompt">Text</label><textarea id="everyPrompt" rows="8" spellcheck="false" maxlength="' + v.max + '" data-noi18n>' + esc(v.text) + '</textarea></div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-every-save>Speichern</button></div></div>';
   }
+  // Übergabe (server/uebergabe.ts): Schalter und offene Punkte je Projekt; Erledigtes bleibt eine Woche zum Zurückholen stehen
+  function handoverSetHTML() {
+    const v = integ.handover;
+    const head = sw("handover", "Offene Punkte übergeben", "Ist ein Agent fertig, kommen seine offenen Punkte nach Recollect. Der nächste Agent im selben Projekt bekommt sie zum Start.", H.settings.handover !== false);
+    if (!v) return head;
+    const hint = v.ready ? "" : '<div class="row"><div class="lbl">Recollect fehlt<small>Unter Funktionen einen entfernten MCP-Server mit dem Namen recollect eintragen, bis dahin passiert nichts.</small></div></div>';
+    const by = {};
+    for (const p of v.points || []) (by[p.project] = by[p.project] || []).push(p);
+    const row = p => '<div class="row"><div class="lbl"><span data-noi18n>' + (p.done ? "<s>" + esc(p.text) + "</s>" : esc(p.text)) + '</span><small><span data-noi18n>' + esc(p.project) + '</span> · <span>' + (p.done ? "Erledigt" : p.kind === "user" ? "Wartet auf dich" : "Zu tun") + '</span>' + (p.saved ? "" : " · <span>noch nicht in Recollect</span>") + '</small></div>' +
+      '<button type="button" class="btn small" data-ho-done="' + esc(p.id) + '" data-ho-to="' + (p.done ? "0" : "1") + '">' + (p.done ? "Wieder öffnen" : "Erledigt") + '</button></div>';
+    const rows = Object.keys(by).sort().map(k => by[k].sort((a, b) => !!a.done - !!b.done).map(row).join("")).join("");
+    return head + hint + (rows || (v.ready ? '<div class="row"><div class="lbl">Keine offenen Punkte</div></div>' : ""));
+  }
   // Prompts fürs Optimieren: Nachricht an einen Agent und Aufgabe eines Auftrags, vorausgefüllt mit dem Standard
   function optSetHTML() {
     const v = integ.opt;
@@ -1139,6 +1216,74 @@
         (b.tabs.keep ? '<div class="field"><label for="bTabsKeep">Immer offen lassen</label><textarea id="bTabsKeep" rows="3" autocapitalize="off" spellcheck="false" placeholder="z. B. herdr-app.example.com">' + esc(b.tabs.keep.join("\n")) + '</textarea></div>' +
           '<small class="muted">Eine Adresse pro Zeile. Ohne Pfad gilt sie für die ganze Domain samt Subdomains, mit Pfad für alle Adressen, die so beginnen.</small>' : "") +
         '<div class="btnrow"><button type="button" class="btn primary" data-btabs-save>Speichern</button></div></div>' : "");
+  }
+  // Eigene OpenAI-kompatible Endpunkte für opencode (server/routes/opencodeendpoints.ts), Aufbau wie die Liste der MCP-Server.
+  // Der Schlüssel kommt nie zurück, nur ob einer da ist. ocepEd: offener Editor ({ id: null } für neu), ocepDel: Löschen ist scharf
+  let ocepEd = null, ocepDel = "";
+  const OCEP_STATE = {
+    fehlt: "Fehlt in opencode.json, Speichern trägt ihn wieder ein", belegt: "In opencode.json gibt es einen eigenen Eintrag mit diesem Namen, er bleibt unverändert",
+    fehler: "opencode.json ist nicht lesbar", gesperrt: "In opencode.json ausgeschlossen (enabled_providers oder disabled_providers)",
+  };
+  const ocepFind = id => integ.ocep && integ.ocep.endpoints.find(e => e.id === id);
+  function ocepSetHTML() {
+    const v = integ.ocep;
+    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    const rows = v.endpoints.map(e => ocepRowHTML(e) + (ocepEd && ocepEd.id === e.id ? ocepFormHTML() : "")).join("");
+    return '<div class="row"><small class="muted">OpenAI-kompatible Adressen, z. B. LiteLLM, vLLM oder OpenRouter. Ihre Modelle stehen danach bei opencode zur Wahl. Andere Einträge in opencode.json bleiben unverändert.</small></div>' +
+      (v.broken ? '<div class="row"><small class="muted">opencode-endpoints.json oder opencode-keys.json ist beschädigt, bitte prüfen</small></div>' : "") +
+      '<div class="mcpl-list">' + (rows || '<div class="mcpl-empty"><small class="muted">Noch keine eigenen Endpunkte</small></div>') + '</div>' +
+      (ocepEd && ocepEd.id === null ? ocepFormHTML() : '<div class="mcpl-add"><button type="button" class="btn small" data-ocep-new>+ Endpunkt hinzufügen</button></div>');
+  }
+  function ocepRowHTML(e) {
+    const n = e.models.length, open = !!ocepEd && ocepEd.id === e.id;
+    return '<div class="mcpl' + (open ? " open" : "") + '" data-ocep="' + esc(e.id) + '"><div class="mcpl-line"><b class="mcpl-name" data-noi18n>' + esc(e.name) + '</b>' +
+      '<span class="mcpl-tgt" data-noi18n title="' + esc(e.baseUrl) + '">' + esc(e.baseUrl) + '</span><small class="mcpl-res">' + esc(n === 1 ? T("1 Modell") : T("{n} Modelle", { n: String(n) })) + '</small>' +
+      '<span class="mcpl-btns"><button type="button" class="btn small" data-ocep-edit="' + esc(e.id) + '" aria-expanded="' + open + '">Bearbeiten</button></span></div>' +
+      (OCEP_STATE[e.state] ? '<small class="mcpl-prob">' + OCEP_STATE[e.state] + '</small>' : "") + '</div>';
+  }
+  function ocepFormHTML() {
+    const id = ocepEd.id, e = (id && ocepFind(id)) || { models: [] };
+    return '<div class="mcpl-ed">' + field("ocepName", "Name", e.name, ' maxlength="40" placeholder="z. B. OpenRouter"') +
+      field("ocepUrl", "Base-URL", e.baseUrl, ' inputmode="url" placeholder="https://api.example.com/v1"') +
+      field("ocepKey", "API-Key", "", ' type="password" placeholder="' + (e.hasKey ? "leer lassen: bleibt" : "optional") + '"') +
+      (e.hasKey ? '<button type="button" class="linkbtn" data-ocep-keydel>API-Key entfernen</button>' : "") +
+      area("ocepModels", "Modelle, eines je Zeile", e.models.map(m => m.id + (m.name ? " = " + m.name : "")).join("\n"), "modell-id = Anzeigename") +
+      '<div class="mcpl-edbtns"><button type="button" class="btn primary small" data-ocep-save>Speichern</button><button type="button" class="btn small" data-ocep-cancel>Abbrechen</button>' +
+      (id ? '<button type="button" class="btn small mcpl-del' + (ocepDel === id ? " warn" : "") + '" data-ocep-del="' + esc(id) + '">' + (ocepDel === id ? "Wirklich löschen?" : "Löschen") + '</button>' : "") + '</div></div>';
+  }
+  // Liste und Modellkatalog neu laden, damit die Modelle sofort in jeder Auswahl stehen
+  function ocepReload(msg) {
+    loadModels(true).then(() => { const g = $("#modelDefaultsGroup"); if (g) g.innerHTML = modelDefaultsHTML(); });
+    return API.get("/api/opencode-endpoints").then(v => { integ.ocep = v; paintInteg("ocepGroup"); toast(msg); }, e => toast(e.message));
+  }
+  function ocepClick(t) {
+    const d = t.dataset, open = id => { ocepEd = id === undefined ? null : { id }; ocepDel = ""; paintInteg("ocepGroup"); return true; };
+    const url = id => "/api/opencode-endpoints" + (id ? "/" + encodeURIComponent(id) : "");
+    if (t.hasAttribute("data-ocep-new")) return open(null);
+    if (t.hasAttribute("data-ocep-cancel")) return open(undefined);
+    if (d.ocepEdit) return open(ocepEd && ocepEd.id === d.ocepEdit ? undefined : d.ocepEdit);
+    if (t.hasAttribute("data-ocep-save")) {
+      if (!ocepEd) return true;
+      const b = { name: val("ocepName"), baseUrl: val("ocepUrl"), models: val("ocepModels").split("\n").map(l => {
+        const i = l.indexOf("="); return i < 0 ? { id: l.trim() } : { id: l.slice(0, i).trim(), name: l.slice(i + 1).trim() };
+      }).filter(m => m.id) };
+      const key = val("ocepKey"); if (key) b.key = key;
+      (ocepEd.id ? API.put(url(ocepEd.id), b) : API.post(url(), b)).then(() => { ocepEd = null; return ocepReload("Gespeichert"); }, e => toast(e.message));
+      return true;
+    }
+    if (t.hasAttribute("data-ocep-keydel")) {
+      const e = ocepEd && ocepFind(ocepEd.id); if (!e) return true;
+      API.put(url(e.id), { name: e.name, baseUrl: e.baseUrl, models: e.models, key: null }).then(() => ocepReload("API-Key entfernt"), x => toast(x.message));
+      return true;
+    }
+    if (d.ocepDel) {
+      const id = d.ocepDel;
+      if (ocepDel !== id) { ocepDel = id; paintInteg(); setTimeout(() => { if (ocepDel === id) { ocepDel = ""; paintInteg(); } }, 4000); return true; }
+      ocepDel = "";
+      API.del(url(id)).then(() => { ocepEd = null; return ocepReload("Gelöscht"); }, e => toast(e.message));
+      return true;
+    }
+    return false;
   }
   // MCP-Server für die Agents (server/routes/mcpservers.ts): kompakte Liste, eine Zeile je Server. Haken je Agent-Art trägt ein
   // oder entfernt den Eintrag der App, Tokens und Variablen bleiben auf dem Server. Der Editor öffnet direkt unter seiner Zeile.
@@ -1501,28 +1646,34 @@
     paintGroup("aiGroup", aiSetHTML, f("aiGroup"));
     paintGroup("optGroup", optSetHTML, f("optGroup"));
     paintGroup("everyGroup", everySetHTML, f("everyGroup"));
+    paintGroup("handoverGroup", handoverSetHTML, f("handoverGroup"));
     paintGroup("voiceGroup", voiceSetHTML, f("voiceGroup"));
     paintGroup("browserSetGroup", browserSetHTML, f("browserSetGroup"));
     paintGroup("ttsGroup", ttsSetHTML, f("ttsGroup"));
     paintGroup("tgGroup", tgSetHTML, f("tgGroup"));
     paintGroup("storeGroup", storeSetHTML, f("storeGroup"));
+    paintGroup("nightGroup", nightSetHTML, f("nightGroup"));
     paintGroup("mcpGroup", mcpSetHTML, f("mcpGroup"));
     paintGroup("diskGroup", diskSetHTML, f("diskGroup"));
     paintGroup("statusGroup", statusSetHTML, f("statusGroup"));
     paintGroup("featGroup", featSetHTML, f("featGroup"));
     paintGroup("mcpsGroup", mcpsSetHTML, f("mcpsGroup"));
+    paintGroup("ocepGroup", ocepSetHTML, f("ocepGroup"));
     paintGroup("leadGroup", leadSetHTML, f("leadGroup"));
   }
   function loadInteg() {
     loadDoctor();
     loadAcct();
+    if (H.dayLoad) H.dayLoad();
     API.get("/api/settings/voice").then(v => { integ.voice = v; paintInteg(); }).catch(e => toast(e.message));
     if (H.S.browser) API.get("/api/settings/browser").then(b => { integ.browser = b; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/tts").then(v => { integ.tts = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/telegram").then(v => { integ.tg = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/storage").then(v => { integ.store = v; paintInteg(); }).catch(e => toast(e.message));
+    API.get(NIGHT).then(nightGot).catch(() => {});
     API.get("/api/settings/mcp").then(v => { integ.mcp = v; paintInteg(); }).catch(() => {});
     API.get("/api/mcp-servers").then(v => { integ.mcps = v; paintInteg(); }).catch(() => {});
+    if (feat().kinds.includes("opencode")) API.get("/api/opencode-endpoints").then(v => { integ.ocep = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/missions").then(v => { integ.lead = { limit: Number(v.limit), limits: (Array.isArray(v.limits) ? v.limits : []).map(Number).filter(n => n > 0) }; paintInteg(); }).catch(() => {});
     loadDisk();
     API.get("/api/settings/status-prompt").then(v => { integ.status = v; paintInteg(); }).catch(e => toast(e.message));
@@ -1530,6 +1681,7 @@
     API.get("/api/settings/ai").then(v => { integ.ai = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/optimize-prompts").then(v => { integ.opt = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/every-prompt").then(v => { integ.every = v; paintInteg(); }).catch(e => toast(e.message));
+    API.get("/api/handover").then(v => { integ.handover = v; paintInteg(); }).catch(() => {});
     API.get("/api/settings/mail").then(v => { integ.mail = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/auth/security").then(v => { integ.sec = v; paintSec(); }).catch(() => { integ.sec = null; paintSec(); });
   }
@@ -1547,6 +1699,7 @@
   let restartArmed = 0;
   function integClick(t) {
     if (mcpsClick(t)) return true;
+    if (ocepClick(t)) return true;
     if (t.hasAttribute("data-doctor-run")) { loadDoctor(); return true; }
     if (t.hasAttribute("data-doctor-brestart")) { doctorRestartBrowser(t.dataset.level); return true; }
     if (acctClick(t)) return true;
@@ -1601,6 +1754,10 @@
     if (t.dataset.pedit) { openPromptEditor(t.dataset.pedit); return true; }
     if (t.dataset.pvar) { insertVar(t.dataset.pvar); return true; }
     if (t.hasAttribute("data-pe-save") || t.hasAttribute("data-pe-reset")) { const sh = t.closest("[data-pe]"); if (sh) savePrompt(sh.dataset.pe, t.hasAttribute("data-pe-reset")); return true; }
+    if (t.dataset.hoDone) {
+      API.put("/api/handover/" + t.dataset.hoDone, { done: t.dataset.hoTo === "1" }).then(v => { integ.handover = v; paintInteg("handoverGroup"); }, e => toast(e.message));
+      return true;
+    }
     if (t.hasAttribute("data-every-save")) {
       API.put("/api/settings/every-prompt", { text: $("#everyPrompt").value }).then(v => { integ.every = v; paintInteg("everyGroup"); toast(!v.text ? "Text gelöscht" : v.on ? "Gespeichert, gilt ab der nächsten Nachricht" : "Gespeichert, der Schalter ist noch aus"); }, e => toast(e.message));
       return true;
@@ -1637,6 +1794,9 @@
       API.post("/api/settings/mcp/check", {}).then(c => { mcpCheck = c; }, e => toast(e.message)).finally(() => { mcpChecking = false; paintInteg("mcpGroup"); });
       return true;
     }
+    if (t.dataset.ncSw !== undefined) { nightSave({ [t.dataset.ncSw]: t.getAttribute("aria-checked") !== "true" }); return true; }
+    if (t.dataset.ncDays !== undefined) { nightSave({ minDays: Number(t.dataset.ncDays) }); return true; }
+    if (t.hasAttribute("data-nc-run")) { t.disabled = true; API.post(NIGHT + "/run").then(nightGot, e => { toast(e.message); paintInteg("nightGroup"); }); return true; }
     if (t.dataset.storeDays !== undefined) { API.put("/api/settings/storage", { days: Number(t.dataset.storeDays) }).then(v => { integ.store = v; paintInteg(); toast("Gespeichert"); }, e => toast(e.message)); return true; }
     if (t.hasAttribute("data-vpreset")) { const p = VPRESET[t.dataset.vpreset]; $("#vBase").value = p[0]; $("#vModel").value = p[1]; return true; }
     if (t.hasAttribute("data-vsave")) { saveVoiceSet().catch(e => toast(e.message)); return true; }
@@ -1703,9 +1863,11 @@
   function cfgFields(c, pre) {
     const m = MODE[c.mode] || MODE.default;
     const gid = "cf-" + (pre || "x");
+    // Neuer Agent ohne gewählten Effort: der Standard des Modells (claudeEffort, wie startPick im Server)
+    const eff = c.effort || (pre ? H.claudeEffort(c.model) : "");
     return '<div class="field" role="group" aria-labelledby="' + gid + 'o"><label id="' + gid + 'o">Modus</label><div class="segw">' + MODES.map(x => '<button type="button" data-set="' + pre + 'mode" data-val="' + x.v + '" aria-pressed="' + (c.mode === x.v) + '">' + esc(x.s) + '</button>').join("") + '</div><div class="hint">' + esc(m.d) + '</div></div>' +
       '<div class="field" role="group" aria-labelledby="' + gid + 'm"><label id="' + gid + 'm">Modell</label><div class="radios">' + (pre ? '<button type="button" data-set="' + pre + 'model" data-val="" aria-pressed="' + !c.model + '"><span class="r"></span><span><b>Standardmodell</b></span></button>' : "") + MODELS.map(x => '<button type="button" data-set="' + pre + 'model" data-val="' + x.v + '" aria-pressed="' + (c.model === x.v) + '"><span class="r"></span><span><b>' + esc(aliasName(x.v)) + '</b>' + (x.d ? '<small>' + esc(x.d) + '</small>' : "") + '</span></button>').join("") + '</div></div>' +
-      '<div class="field" role="group" aria-labelledby="' + gid + 'e"><label id="' + gid + 'e">Effort</label><div class="segw">' + EFFORTS.map(e => '<button type="button" data-set="' + pre + 'effort" data-val="' + e[0] + '" aria-pressed="' + (c.effort === e[0]) + '">' + esc(e[1]) + '</button>').join("") + '</div><div class="hint">Mehr Effort heißt gründlicher, aber langsamer und teurer.</div></div>';
+      '<div class="field" role="group" aria-labelledby="' + gid + 'e"><label id="' + gid + 'e">Effort</label><div class="segw">' + EFFORTS.map(e => '<button type="button" data-set="' + pre + 'effort" data-val="' + e[0] + '" aria-pressed="' + (eff === e[0]) + '">' + esc(e[1]) + '</button>').join("") + '</div><div class="hint">Mehr Effort heißt gründlicher, aber langsamer und teurer.</div></div>';
   }
   // Laufender Agent ohne Claude (Codex, Antigravity, opencode): ein Tipp auf Modell oder Effort setzt die Sitzung mit den neuen Werten fort
   // Ein Knopf, eine Wahl: Tipp auf Modus, Modell oder Effort zeigt nur dieses Feld, Überschrift statt Projektname.
@@ -1727,13 +1889,16 @@
     if (note && note.classList.contains("hint") && only === "mode" && !busy) note.textContent = T("Gilt sofort, nur für diesen Agent.");
     sh.setAttribute("aria-label", T(f[1]));
   }
+  // Hinweis im Sheet, solange der Agent arbeitet: Modell und Effort warten in der Warteschlange, der Modus nicht
+  const busyHint = (only, modes) => only === "mode" ? "Der Agent arbeitet gerade. Der Modus geht erst, wenn er fertig ist."
+    : "Der Agent arbeitet gerade. Modell und Effort kommen in die Warteschlange und gelten nach diesem Zug, die laufende Arbeit geht weiter." + (only || !modes ? "" : " Der Modus geht erst, wenn er fertig ist.");
   async function openEngineCfg(a, only) {
     await loadModels();
     const busy = a.status === "working" || a.status === "blocked";
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Agent einstellen"><div class="grab"></div><h2>' + esc(a.project) + '</h2><div class="hint">' + esc(a.title) + '</div>' +
       engModeField(a.kind, a.mode) +
-      (a.sessionId ? pickFields("cfg", a.kind, { model: a.model, effort: a.effort }) : "") +
-      '<div class="hint">' + (busy ? "Der Agent arbeitet gerade. Änderungen gehen erst, wenn er fertig ist." : !a.sessionId ? "Modell und Effort gehen erst, wenn die Sitzung eine Nachricht hat." : a.kind === "opencode" ? "Modus und Effort gelten sofort, opencode merkt sich den Effort je Modell. Ein anderes Modell startet die Sitzung kurz neu, der Verlauf bleibt." : "Modell und Effort starten die Sitzung kurz neu, der Verlauf bleibt. Gilt nur für diesen Agent.") + '</div>' +
+      (a.sessionId ? pickFields("cfg", a.kind, H.cfgNext(a)) : "") +
+      '<div class="hint">' + (!a.sessionId ? "Modell und Effort gehen erst, wenn die Sitzung eine Nachricht hat." : busy ? busyHint(only, H.engModes(a.kind).length) : a.kind === "opencode" ? "Modus und Effort gelten sofort, opencode merkt sich den Effort je Modell. Ein anderes Modell startet die Sitzung kurz neu, der Verlauf bleibt." : "Modell und Effort starten die Sitzung kurz neu, der Verlauf bleibt. Gilt nur für diesen Agent.") + '</div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-close-btn style="flex:1">Fertig</button></div></div></div>';
     cfgOnly(a, only);
   }
@@ -1748,11 +1913,11 @@
     H.cfgAgent = id || state.agent;
     const a = byId(H.cfgAgent); if (!a) return;
     if (!isClaude(a)) { if (canCfg(a)) openEngineCfg(a, only); return; }
-    const c = { mode: a.mode || "default", model: modelKey(a.model), effort: a.effort || "high" };
+    const n = H.cfgNext(a), c = { mode: a.mode || "default", model: modelKey(n.model), effort: n.effort || H.claudeEffort(modelKey(n.model)) };
     const busy = a.status === "working" || a.status === "blocked";
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Agent einstellen"><div class="grab"></div><h2>' + esc(a.project) + '</h2><div class="hint">' + esc(a.title) + '</div>' +
       cfgFields(c, "") +
-      '<div class="hint">' + (busy ? "Der Agent arbeitet gerade. Änderungen gehen erst, wenn er fertig ist." : "Modell und Effort starten die Sitzung kurz neu, der Verlauf bleibt. Gilt nur für diesen Agent.") + '</div>' +
+      '<div class="hint">' + (busy ? busyHint(only, true) : "Modell und Effort starten die Sitzung kurz neu, der Verlauf bleibt. Gilt nur für diesen Agent.") + '</div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-close-btn style="flex:1">Fertig</button></div></div></div>';
     cfgOnly(a, only);
   }

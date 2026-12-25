@@ -292,18 +292,25 @@
   async function agentHere(id, kind) {
     toast("Starte " + (KIND_NAME[kind] || "Agent") + " …");
     const body = { agent: kind };
+    await loadModels(); H.freshEffort();
     if (kind === "claude") Object.assign(body, { mode: draft.mode, model: draft.model, effort: draft.effort });
-    if (kind !== "claude") { await loadModels(); const p = pickOf(kind, draft.eng[kind]); Object.assign(body, { model: p.model, effort: p.effort, mode: kind === "opencode" ? (draft.eng[kind] || {}).mode : undefined }); }
+    if (kind !== "claude") { const p = pickOf(kind, draft.eng[kind]); Object.assign(body, { model: p.model, effort: p.effort, mode: kind === "opencode" ? (draft.eng[kind] || {}).mode : undefined }); }
     try {
       await API.post("/api/shells/" + enc(id) + "/agent", body);
       state.shell = null;
       setTimeout(() => { if (byId(id)) openAgent(id); else goBack(); }, 2000);
     } catch (e) { toast(e.message); }
   }
+  // Modell und Effort, die nach allen wartenden Wechseln gelten
+  const cfgNext = a => Object.assign({ model: a.model, effort: a.effort }, ...(a.queue || []).filter(q => q.cfg).map(q => q.cfg));
+  H.cfgNext = cfgNext;
   async function setCfg(id, k, v) {
     const a = byId(id); if (!a) return;
-    toast(k === "mode" ? "Modus wird gesetzt …" : "Sitzung startet mit neuen Einstellungen …");
-    if (k !== "mode") H.halte(id);
+    // Arbeitet der Agent, geht der Wechsel in die Warteschlange; umgestellt wird nach dem Zug (server/queuedeliver.ts)
+    const busy = k !== "mode" && (a.status === "working" || a.status === "blocked");
+    if (!busy) toast(k === "mode" ? "Modus wird gesetzt …" : "Sitzung startet mit neuen Einstellungen …");
+    if (k !== "mode" && !busy) H.halte(id);
+    const QUEUED = "Eingereiht, gilt nach diesem Zug";
     if (!isClaude(a) && k === "mode") {
       try {
         await API.post("/api/agents/" + enc(id) + "/config", { mode: v });
@@ -313,16 +320,16 @@
     }
     if (!isClaude(a)) {
       // Beides mitschicken: Fortsetzen ohne Modell nähme sonst die Vorgabe des Agents statt des bisherigen Modells
-      const p = normPick(a.kind, { model: k === "model" ? v : a.model, effort: k === "effort" ? v : a.effort });
+      const p = normPick(a.kind, { model: k === "model" ? v : cfgNext(a).model, effort: k === "effort" ? v : cfgNext(a).effort });
       try {
-        await API.post("/api/agents/" + enc(id) + "/config", { model: p.model, effort: p.effort });
-        toast(k === "model" ? "Modell: " + engModelName(a.kind, v) : "Effort: " + (EFF[v] || v));
+        const r = await API.post("/api/agents/" + enc(id) + "/config", { model: p.model, effort: p.effort });
+        toast(r && r.queued ? QUEUED : k === "model" ? "Modell: " + engModelName(a.kind, v) : "Effort: " + (EFF[v] || v));
       } catch (e) { toast(e.message); }
       return;
     }
     try {
-      await API.post("/api/agents/" + enc(id) + "/config", { [k]: v });
-      toast(k === "mode" ? "Modus: " + MODE[v].l : k === "model" ? "Modell: " + aliasName(v) : "Effort: " + EFF[v]);
+      const r = await API.post("/api/agents/" + enc(id) + "/config", { [k]: v });
+      toast(r && r.queued ? QUEUED : k === "mode" ? "Modus: " + MODE[v].l : k === "model" ? "Modell: " + aliasName(v) : "Effort: " + EFF[v]);
     } catch (e) { toast(e.message); }
   }
   // Unterhaltung umbenennen ("/rename"), Claude, Codex, Antigravity und opencode (dort erst mit Sitzung).

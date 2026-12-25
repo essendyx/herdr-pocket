@@ -9,9 +9,9 @@ import { join } from "path";
 export class BackupError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 
 // Einstellungen ohne Geheimnisse
-export const PLAIN = ["settings.json", "features.json", "ai.json", "smtp.json", "telegram.json", "voice.json", "tts.json", "storage.json", "jobs.json", "tips.json", "snippets.json", "mutes.json", "backlog.json", "project-favorites.json", "optimize-prompts.json", "mcp.json", "every-prompt.md", "every-prompt.json"];
+export const PLAIN = ["settings.json", "features.json", "ai.json", "smtp.json", "telegram.json", "voice.json", "tts.json", "storage.json", "nightclean.json", "jobs.json", "tips.json", "snippets.json", "mutes.json", "backlog.json", "project-favorites.json", "optimize-prompts.json", "mcp.json", "opencode-endpoints.json", "every-prompt.md", "every-prompt.json", "day-report.json"];
 // Geheimnisse: Schlüssel, Passwörter, Push-Schlüssel samt Abos, Anmeldung (Passwort-Hash, TOTP, Passkeys)
-export const SECRET = ["telegram.key", "ai-key", "smtp-pass", "voice.key", "tts.key", "vapid.json", "push-subs.json", "auth.json"];
+export const SECRET = ["telegram.key", "ai-key", "smtp-pass", "voice.key", "tts.key", "opencode-keys.json", "vapid.json", "push-subs.json", "auth.json"];
 // Diese Dateien sind Listen, alle anderen .json Objekte
 const LISTS = ["jobs.json", "push-subs.json", "snippets.json", "mutes.json", "backlog.json", "project-favorites.json"];
 const MAX_FILE = 2 * 1024 * 1024;

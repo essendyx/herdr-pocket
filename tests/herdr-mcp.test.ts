@@ -7,6 +7,7 @@ import { join } from "path";
 const got: any[] = [];
 // Antworten der Leitagent-Routen (Name nach /api/agent/lead/), je Test gesetzt
 const lead: Record<string, { body: any; status?: number }> = {};
+let open: { id: string; kind: string; text: string }[] | null = null;   // Übergabe, je Test gesetzt
 let srv: ReturnType<typeof Bun.serve>;
 const dir = mkdtempSync(join(tmpdir(), "mcp-"));
 beforeAll(() => {
@@ -16,6 +17,7 @@ beforeAll(() => {
     const u = new URL(req.url);
     if (u.pathname === "/api/agent/notify") { got.push(await req.json()); return Response.json({ ok: true, devices: 2 }); }
     if (u.pathname === "/api/agent/backlog") { const b: any = await req.json(); got.push(b); return Response.json({ ok: true, id: "b1", project: b.project || "app" }); }
+    if (u.pathname === "/api/agent/handover" && open) { const b: any = await req.json(); got.push(b); return Response.json(b.id ? { ok: true, text: open[0].text } : { on: true, project: "app", points: open }); }
     if (u.pathname === "/api/agent/end") { const b: any = await req.json(); got.push(b); return Response.json({ ok: true, project: "app" }); }
     if (u.pathname === "/api/agent/agents") return Response.json({ agents: [{ project: "app", kind: "claude", status: "working", cwd: "/p/app" }] });
     if (u.pathname.startsWith("/api/agent/lead/")) {
@@ -35,13 +37,13 @@ test("MCP: initialize und tools/list", async () => {
   const i = await handle({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18" } });
   expect(i.result.serverInfo.name).toBe("herdr");
   const l = await handle({ jsonrpc: "2.0", id: 2, method: "tools/list" });
-  expect(l.result.tools.map((t: any) => t.name)).toEqual(["notify_user", "list_agents", "end_session", "add_backlog_item", "list_projects", "propose_plan", "plan_status", "start_task", "message_agent", "agent_result", "stop_agent", "finish_plan"]);
+  expect(l.result.tools.map((t: any) => t.name)).toEqual(["notify_user", "list_agents", "end_session", "add_backlog_item", "list_open_points", "complete_open_point", "list_projects", "propose_plan", "plan_status", "start_task", "message_agent", "agent_result", "stop_agent", "finish_plan"]);
   const byName = (n: string) => l.result.tools.find((x: any) => x.name === n);
   expect(byName("message_agent").description).not.toContain("answer");
   expect(byName("agent_result").description).toContain("the user");
   const taskProps = byName("propose_plan").inputSchema.properties.tasks.items.properties;
   for (const [k, p] of Object.entries<any>(taskProps)) expect(`${k}:${p.description ? "ok" : "fehlt"}`).toBe(k + ":ok");
-  for (const t of l.result.tools.slice(4)) { expect(t.description.startsWith("Lead agents only.")).toBe(true); expect(t.description.length).toBeLessThan(300); }
+  for (const t of l.result.tools.slice(6)) { expect(t.description.startsWith("Lead agents only.")).toBe(true); expect(t.description.length).toBeLessThan(300); }
   expect(await handle({ jsonrpc: "2.0", method: "notifications/initialized" })).toBeNull();
   expect((await handle({ jsonrpc: "2.0", id: 3, method: "unbekannt" })).error.code).toBe(-32601);
 });
@@ -60,6 +62,24 @@ test("MCP: add_backlog_item legt die Aufgabe samt Ordner im Backlog ab", async (
   expect(r.result.isError).toBeFalsy();
   expect(r.result.content[0].text).toBe("Added to the backlog for project app.");
   expect(got.at(-1)).toMatchObject({ text: "Später: Tests für den Export", cwd: process.cwd() });
+});
+
+test("MCP: Übergabe in der Einleitung nur als Zahl, Liste und Erledigt über die Werkzeuge", async () => {
+  const { handle } = await import("../bin/herdr-mcp.ts");
+  const init = () => handle({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
+  const tool = async (name: string, args: any = {}) => (await handle({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } })).result;
+  expect((await init()).result.instructions).toBeUndefined();
+  open = [];
+  expect((await init()).result.instructions).toBeUndefined();
+  expect((await tool("list_open_points")).content[0].text).toBe("No open points in this project.");
+  open = [{ id: "0123456789ab", kind: "user", text: "PR ansehen" }];
+  const text = (await init()).result.instructions;
+  expect(text).toContain("1 open point"); expect(text).not.toContain("PR ansehen");
+  expect(got.at(-1)).toEqual({ quick: true, cwd: process.cwd() });
+  expect((await tool("list_open_points")).content[0].text).toContain("[0123456789ab] waits for the user: PR ansehen");
+  expect((await tool("complete_open_point", { id: "0123456789ab" })).content[0].text).toBe("Marked as done: PR ansehen");
+  expect(got.at(-1)).toEqual({ id: "0123456789ab", cwd: process.cwd() });
+  open = null;
 });
 
 test("MCP: list_agents liefert eine lesbare Liste, falsches Token ergibt einen Fehler statt Absturz", async () => {
@@ -83,7 +103,7 @@ test("MCP: Zeitlimit je Werkzeug, langsame Leit-Routen warten länger", async ()
   expect(toolTimeout("start_task")).toBe(120_000);
   expect(toolTimeout("agent_result")).toBe(60_000);
   expect(toolTimeout("stop_agent")).toBe(60_000);
-  for (const n of ["notify_user", "list_agents", "end_session", "add_backlog_item", "list_projects", "propose_plan", "plan_status", "message_agent", "finish_plan"]) expect(toolTimeout(n)).toBe(10_000);
+  for (const n of ["notify_user", "list_agents", "end_session", "add_backlog_item", "list_open_points", "complete_open_point", "list_projects", "propose_plan", "plan_status", "message_agent", "finish_plan"]) expect(toolTimeout(n)).toBe(10_000);
 });
 
 test("MCP: agent_result nimmt auch die Aufgaben-ID", async () => {

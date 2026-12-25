@@ -72,7 +72,9 @@
   // Aufbau: das Wichtige oben (Projekt, Agent, Auftrag), darunter die Arbeitsweise als Karte mit Schaltern,
   // Modell, Modus, Effort und Name eingeklappt mit einer Zusammenfassung. Starten steht unten fest.
   async function openSheet(folder) {
-    await loadModels();
+    // Frisch laden: der Standard-Effort kann auf einem anderen Gerät geändert worden sein
+    await loadModels(true);
+    H.freshEffort();
     const preferred = areaPick("agent", { engines: feat().kinds })?.engine, initialKind = feat().kinds.includes(preferred) ? preferred : feat().kinds[0];
     // Bei jedem Öffnen neu laden: neue Ordner im Projektordner sollen ohne Neuladen der Seite auftauchen. Klappt der Abruf nicht, bleibt die alte Liste
     try { setProjects(await API.get("/api/projects")); } catch (_) {}
@@ -101,7 +103,7 @@
       '</div>' +
       // Modell, Modus, Effort, Name: eingeklappt, die Zusammenfassung zeigt die aktuelle Wahl
       '<details class="na-more" id="naMore"><summary><span class="na-st">Modell und Optionen</span><span class="na-sum" id="naSum"></span></summary><div class="na-body">' +
-        '<div id="draftCfg" style="display:grid;gap:14px"' + (initialKind === "claude" ? "" : " hidden") + '>' + cfgFields(draft, "new-") + '</div>' +
+        '<div id="draftCfg" style="display:grid;gap:14px"' + (initialKind === "claude" ? "" : " hidden") + '>' + cfgFields(H.newCfg(), "new-") + '</div>' +
         '<div id="engCfg" style="display:grid;gap:14px"' + (initialKind === "claude" ? " hidden" : "") + '>' + (initialKind === "claude" ? "" : pickFields("new", initialKind, draft.eng[initialKind])) + '</div>' +
         '<div class="field" id="nameBox"' + (initialKind === "claude" || initialKind === "codex" ? "" : " hidden") + '><label for="nn">Name <span class="opt-l">optional</span></label><input id="nn" maxlength="80" autocomplete="off" placeholder="Wie die Unterhaltung heißen soll"><div class="hint">Ohne Namen benennt der Agent die Unterhaltung selbst.</div></div>' +
         // Kostendeckel nur bei Claude (waechter.js)

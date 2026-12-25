@@ -10,7 +10,15 @@ import { PROMPT_SRC, type PromptSrc } from "./promptlog.ts";
 // err: die Übergabe an einen neuen Chat ist gescheitert. Der Eintrag bleibt stehen, bis der Nutzer entscheidet, und wird nicht von
 // selbst zugestellt: er gehört nicht in diesen Chat, und nach einem Abbruch mittendrin soll er nicht doppelt laufen.
 // src, vars, auto: für den Prompt-Verlauf (promptlog.ts), eingetragen wird beim Zustellen. "none": Befehl der App, kein Prompt
-export type QueueEntry = { id: string; text: string; at?: number; cwd?: string; err?: string; src?: PromptSrc | "none"; vars?: Span[]; auto?: boolean };
+// cfg: keine Nachricht, sondern ein Wechsel von Modell und/oder Effort (queuedeliver.ts), text ist dann leer. In der Datei fehlt
+// text bei diesen Einträgen: ältere Versionen lassen sie so beim Laden weg, statt eine leere Nachricht zu schicken.
+// err bei cfg: die Umstellung ist gescheitert, der Eintrag hält alles dahinter auf
+export type CfgWish = { model?: string; effort?: string };
+export type QueueEntry = { id: string; text: string; at?: number; cwd?: string; err?: string; src?: PromptSrc | "none"; vars?: Span[]; auto?: boolean; cfg?: CfgWish };
+const loadCfg = (c: any): CfgWish | undefined => {
+  const o: CfgWish = { ...(typeof c?.model === "string" && c.model ? { model: c.model } : {}), ...(typeof c?.effort === "string" && c.effort ? { effort: c.effort } : {}) };
+  return o.model || o.effort ? o : undefined;
+};
 export type SendMeta = { src?: PromptSrc | null; vars?: Span[]; auto?: boolean };
 const keep = (m: SendMeta): Partial<QueueEntry> => ({ ...(m.src !== undefined ? { src: m.src ?? "none" } : {}), ...(m.vars?.length ? { vars: m.vars } : {}), ...(m.auto ? { auto: true } : {}) });
 // Ältere Einträge ohne Herkunft kamen fast immer aus dem Chat
@@ -39,13 +47,13 @@ export class PromptQueue {
     try {
       const raw = JSON.parse(readFileSync(file, "utf8"));
       for (const [k, v] of Object.entries(raw || {})) {
-        if (Array.isArray(v)) this.q[k] = v.filter((e: any) => e && typeof e.text === "string").map((e: any) => ({ id: String(e.id || crypto.randomUUID()), text: e.text, ...(typeof e.at === "number" && e.at > 0 ? { at: e.at } : {}), ...(typeof e.cwd === "string" && e.cwd ? { cwd: e.cwd } : {}), ...(typeof e.err === "string" && e.err ? { err: e.err } : {}), ...loadMeta(e) }));
+        if (Array.isArray(v)) this.q[k] = v.filter((e: any) => e && (typeof e.text === "string" || loadCfg(e.cfg))).map((e: any) => ({ id: String(e.id || crypto.randomUUID()), text: typeof e.text === "string" ? e.text : "", ...(loadCfg(e.cfg) ? { cfg: loadCfg(e.cfg) } : {}), ...(typeof e.at === "number" && e.at > 0 ? { at: e.at } : {}), ...(typeof e.cwd === "string" && e.cwd ? { cwd: e.cwd } : {}), ...(typeof e.err === "string" && e.err ? { err: e.err } : {}), ...loadMeta(e) }));
       }
     } catch { this.q = {}; }
   }
   private save() {
     for (const k of Object.keys(this.q)) if (!this.q[k].length) delete this.q[k];
-    writeAtomic(this.file, JSON.stringify(this.q), 0o600, true);
+    writeAtomic(this.file, JSON.stringify(this.q, (_k, v) => v?.cfg ? { ...v, text: undefined } : v), 0o600, true);
   }
   list(pane: string): QueueEntry[] { return [...(this.q[pane] || [])]; }
   push(pane: string, text: string, at?: number, cwd?: string, meta: SendMeta = {}): QueueEntry {
@@ -53,6 +61,24 @@ export class PromptQueue {
     (this.q[pane] ||= []).push(e);
     this.save();
     return e;
+  }
+  // Wechsel von Modell oder Effort einreihen. Steht am Ende schon einer, ergänzt der neue ihn (ein Neustart statt zwei); einen
+  // gescheiterten ersetzt die neue Wahl, er gilt damit wieder als offen
+  pushCfg(pane: string, cfg: CfgWish, cwd?: string): QueueEntry {
+    const l = (this.q[pane] ||= []), last = l[l.length - 1];
+    const e: QueueEntry = { id: last?.cfg ? last.id : crypto.randomUUID(), text: "", cfg: { ...last?.cfg, ...cfg }, ...(cwd ? { cwd } : {}) };
+    if (last?.cfg) l[l.length - 1] = e; else l.push(e);
+    this.save();
+    return e;
+  }
+  // Gescheiterte Umstellung noch einmal versuchen, an ihrem Platz
+  retryCfg(pane: string, id: string): boolean {
+    const l = this.q[pane] || [], i = l.findIndex(e => e.id === id && e.cfg);
+    if (i < 0) return false;
+    const { err, ...e } = l[i];
+    l[i] = e;
+    this.save();
+    return true;
   }
   take(pane: string, id: string): QueueEntry | null {
     const l = this.q[pane] || [];
@@ -68,7 +94,7 @@ export class PromptQueue {
   // null: Eintrag fehlt oder ist schon unterwegs
   moveStart(pane: string, id: string): QueueEntry | null {
     const e = (this.q[pane] || []).find(x => x.id === id);
-    if (!e || this.moves.has(id)) return null;
+    if (!e || e.cfg || this.moves.has(id)) return null;
     this.moves.add(id);
     return e;
   }
@@ -120,6 +146,11 @@ export class PromptQueue {
   }
   // Darf von selbst zugestellt werden: nicht gerade auf dem Weg in einen neuen Chat und dort nicht gescheitert
   private free(e: QueueEntry): boolean { return !e.err && !this.moves.has(e.id); }
+  // Einträge bis zu einer gescheiterten Umstellung: was dahinter steht, soll nicht mit dem alten Modell laufen
+  private open(pane: string): QueueEntry[] {
+    const l = this.q[pane] || [], i = l.findIndex(e => e.cfg && e.err);
+    return i < 0 ? l : l.slice(0, i);
+  }
   // Nicht zugestellte Nachricht wieder vorne einreihen
   restore(pane: string, e: QueueEntry) { (this.q[pane] ||= []).unshift(e); this.save(); }
   // Agents, deren Nachricht beim Statuswechsel nicht zugestellt werden konnte (z. B. Menü offen) und die seitdem
@@ -128,7 +159,7 @@ export class PromptQueue {
     // Zeitversetzte Einträge: ab ihrem Zeitpunkt gilt der Agent sofort als fällig, er ist ja schon untätig
     return agents.filter(a => {
       if ((a.status !== "idle" && a.status !== "done") || this.locked(a.id, now) || this.paused(a.id)) return false;
-      const l = (this.q[a.id] || []).filter(e => (!e.at || e.at <= now) && this.free(e));
+      const l = this.open(a.id).filter(e => (!e.at || e.at <= now) && this.free(e));
       return l.length > 0 && (now - a.since >= quietMs || l.some(e => e.at));
     }).map(a => a.id);
   }
@@ -144,7 +175,7 @@ export class PromptQueue {
     if ((to !== "idle" && to !== "done") || this.locked(pane, now) || this.paused(pane)) return null;
     const l = this.q[pane];
     if (!l?.length) return null;
-    const i = l.findIndex(e => this.free(e) && (!e.at || e.at <= now) && (!cwd || !e.cwd || sameDir(e.cwd, cwd)));
+    const i = this.open(pane).findIndex(e => this.free(e) && (!e.at || e.at <= now) && (!cwd || !e.cwd || sameDir(e.cwd, cwd)));
     if (i < 0) return null;
     const [e] = l.splice(i, 1);
     this.save();

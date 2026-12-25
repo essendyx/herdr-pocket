@@ -21,12 +21,12 @@ export class MergeError extends Error { constructor(public status: number, msg: 
 export const isCommand = (t: string) => /^\s*(?:\/[A-Za-z][\w:-]*(?=\s|$)|!)/.test(t);
 
 // Welche Einträge zusammen gehören: mindestens zwei Nachrichten mit demselben Zeitpunkt (ohne Zeit bzw. fällig zählt
-// gleich) ohne Befehl dazwischen, denn ein Befehl trennt davor und danach. Mehrere solche Gruppen: die erste.
+// gleich) ohne Befehl dazwischen, denn ein Befehl trennt davor und danach (ebenso ein Wechsel von Modell oder Effort). Mehrere solche Gruppen: die erste.
 export function mergeGroup(list: QueueEntry[], now = Date.now()): QueueEntry[] {
   let groups = new Map<number, QueueEntry[]>();
   const first = () => [...groups.values()].find(g => g.length > 1);
   for (const e of list) {
-    if (isCommand(e.text)) { const g = first(); if (g) return g; groups = new Map(); continue; }
+    if (e.cfg || isCommand(e.text)) { const g = first(); if (g) return g; groups = new Map(); continue; }
     const k = e.at && e.at > now ? Math.round(e.at / 60_000) : 0;
     groups.set(k, [...(groups.get(k) || []), e]);
   }

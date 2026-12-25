@@ -495,6 +495,14 @@ test("main.ts: Projekte aus derselben Quelle wie Neuer Agent, Start wie in der A
   expect(src).toContain("MCP_MAX_AGENTS.includes(Number(b.maxAgents))");
 });
 
+test("agent_options: in der App hinterlegter Standard-Effort ist als solcher erkennbar", async () => {
+  const { d } = fakeDeps("read"), was = d.options;
+  d.options = () => was().map(o => o.kind === "claude" ? { ...o, models: o.models.map((m, i) => i ? m : { ...m, effort: "medium", own: true }) } : o);
+  const c = JSON.parse(text(await call(d, "agent_options", { kind: "claude" })))[0];
+  expect(c.models[0]).toMatchObject({ id: "opus", default_effort: "medium", default_effort_source: "app_setting" });
+  expect(c.models.slice(1).every((m: any) => m.default_effort_source === undefined)).toBe(true);
+});
+
 test("agent_options: Modelle mit Effort, Modi und Vorgaben je Art, Antigravity unter seinem Namen", async () => {
   const { d } = fakeDeps("read");
   const all = JSON.parse(text(await call(d, "agent_options")));

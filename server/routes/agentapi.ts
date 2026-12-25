@@ -9,6 +9,7 @@ import { json, fail } from "../http.ts";
 import { LeadError } from "../lead.ts";
 import { ActionError } from "../actions.ts";
 import { leadResultText } from "../mcpprompts.ts";
+import { HandoverError, type Handover } from "../uebergabe.ts";
 
 // Aufrufer des Leitagents: das Fenster, das ruft
 export type LeadCaller = { id: string; project: string; cwd: string; home?: string };
@@ -30,7 +31,9 @@ export type AgentApiDeps = { poller: Poller; settings: () => Settings; pushHub: 
   // end_session: den Agent nach seinem laufenden Schritt beenden (archiviert) und das Fazit melden
   end?: (pane: string, summary: string) => void;
   // lead: Schnittstelle des Leitagents, leadLimit begrenzt plan, start, message, stop und finish
-  lead?: LeadApi; leadLimit?: NotifyLimit };
+  lead?: LeadApi; leadLimit?: NotifyLimit;
+  // handover: offene Punkte früherer Agents im Projekt lesen und erledigt melden
+  handover?: Handover };
 
 // Die acht Routen des Leitagents: limited zählt gegen leadLimit, run ruft die LeadApi mit gekürzten Texten
 const cut = (v: unknown, n: number) => String(v ?? "").trim().slice(0, n);
@@ -94,6 +97,18 @@ export function agentApiRoutes(d: AgentApiDeps): (req: Request, url: URL) => Pro
         const item = d.backlog.add({ text, project, by: a?.project || project || "Agent" });
         return json({ ok: true, id: item.id, project: item.project });
       } catch (e) { if (e instanceof BacklogError) return fail(e.status, e.message); throw e; }
+    }
+    // Ohne id: offene Punkte des Projekts (quick: nur die Arbeitskopie, für die Einleitung des MCP-Servers). Mit id: erledigt.
+    if (req.method === "POST" && url.pathname === "/api/agent/handover" && d.handover) {
+      const b: any = await req.json().catch(() => ({}));
+      const project = d.projectOf ? d.projectOf(String(b?.cwd || "")) : "";
+      if (!d.handover.active()) return b?.id ? fail(409, "Übergabe ist ausgeschaltet") : json({ on: false, project, points: [] });
+      if (!project) return fail(404, "Projekt nicht gefunden");
+      try {
+        if (b?.id) return json({ ok: true, text: d.handover.setDone(String(b.id), true, project).text });
+        const points = b?.quick === true ? d.handover.open(project) : await d.handover.fresh(project);
+        return json({ on: true, project, points: points.map(p => ({ id: p.id, kind: p.art, text: p.text })) });
+      } catch (e) { if (e instanceof HandoverError) return fail(e.status, e.message); throw e; }
     }
     const lr = req.method === "POST" && d.lead && url.pathname.startsWith("/api/agent/lead/") ? (n => Object.hasOwn(LEAD_ROUTES, n) ? LEAD_ROUTES[n] : undefined)(url.pathname.slice("/api/agent/lead/".length)) : undefined;
     if (lr && d.lead) {
