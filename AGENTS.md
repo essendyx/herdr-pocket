@@ -19,7 +19,7 @@ Nach einer Änderung:
 Den Rest erledigt GitHub: Wird der Check `CI grün` grün, merged GitHub den PR. Danach baut der Workflow Image das Image,
 und der Workflow Release veröffentlicht automatisch eine neue Version. Rote Läufe meldet der Workflow Meldungen per
 Telegram; dann setzt der Mensch gezielt einen Agent auf den PR an. Bleibt ein PR hängen (Konflikt mit `main`, CI nie
-gestartet, kein Auto-Merge), meldet das der Workflow PR-Wächter und setzt ein Label `hängt: ...`. Das Label entfernt er selbst.
+gestartet, kein Auto-Merge), meldet das der PR-Wächter in der App, wenn er eingeschaltet ist.
 
 Ausnahmen:
 

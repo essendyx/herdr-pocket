@@ -14,7 +14,7 @@ Updates are offered from releases. Every merge to `main` becomes a release autom
 
 Pull requests merge themselves: `main` has a ruleset that requires the check `CI grün` (a summary job of `ci.yml`), and maintainers enable auto-merge (`gh pr merge --auto --squash`) right after opening a pull request. Pull requests from outside are never auto-merged; they wait for a maintainer. [`AGENTS.md`](../AGENTS.md) holds these rules for coding agents. [`.github/workflows/meldungen.yml`](../.github/workflows/meldungen.yml) reports failed runs and new outside pull requests via Telegram (secrets `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`).
 
-[`.github/workflows/pr-waechter.yml`](../.github/workflows/pr-waechter.yml) looks after pull requests that got stuck. After every merge, after every CI run and every 30 minutes it checks all open ones for a merge conflict with `main`, a CI that never started or never ends, auto-merge that is off, or everything green and still open. Each reason is reported once via Telegram and kept as a label (`hängt: ...`), which goes away when the reason does. A red CI is restarted once; only if it stays red does the watcher report it. It never merges and skips forks, drafts and pull requests labelled `warten`. The rules are in [`scripts/pr-waechter.ts`](../scripts/pr-waechter.ts); `--probe` only prints what it would do.
+Pull requests that get stuck (conflict with `main`, CI never started, auto-merge off) are reported by the app itself: *Settings > Notifications > PR watcher*, see [features](features.md). It is off by default and only reports, it neither restarts a CI nor merges.
 
 ## Updates in the app
 
