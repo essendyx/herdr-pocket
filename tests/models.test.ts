@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, writeFileSync, mkdirSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { catalogs, catalogOf, pick, engineArgs, opencodeCatalog, codexCatalog, openaiCatalog, claudeCatalog, defaultForArea, withGlobalModel, BUILTIN_DEFAULTS, cleanOptFavs } from "../server/models.ts";
+import { catalogs, catalogOf, pick, engineArgs, opencodeCatalog, codexCatalog, openaiCatalog, claudeCatalog, claudeStartEffort, defaultForArea, withGlobalModel, BUILTIN_DEFAULTS, cleanOptFavs } from "../server/models.ts";
 
 function home() {
   const h = mkdtempSync(join(tmpdir(), "models-"));
@@ -93,6 +93,15 @@ test("Vorgabe passend zur KI: fremde Bereichsvorgabe verdeckt nicht den allgemei
   // Eingebauter Effort wird Vorgabe des Modells
   expect(pick(withGlobalModel(catalogOf(cats, "claude")!, BUILTIN_DEFAULTS.job), {}, false)).toEqual({ model: "sonnet", effort: "medium" });
   expect(pick(withGlobalModel(catalogOf(cats, "claude")!, BUILTIN_DEFAULTS.job), { effort: "high" }, false)).toEqual({ model: "sonnet", effort: "high" });
+});
+
+test("Claude ohne gewählten Effort: Opus mittel, Sonnet und Fable hoch, ausdrücklicher Effort bleibt", () => {
+  const cat = claudeCatalog();
+  expect(pick(cat, { model: "opus" }, true)).toEqual({ model: "opus", effort: "medium" });
+  expect(pick(cat, { model: "opus", effort: "high" }, true)).toEqual({ model: "opus", effort: "high" });
+  expect(pick(cat, { model: "sonnet" }, true)).toEqual({ model: "sonnet", effort: "high" });
+  expect(pick(cat, { model: "fable" }, true)).toEqual({ model: "fable", effort: "high" });
+  expect(["opus", "sonnet", "haiku", "fable"].map(claudeStartEffort)).toEqual(["medium", "high", "high", "high"]);
 });
 
 test("Favoriten fürs Optimieren: Liste ki|modell, Doppelte raus, Unsinn abgelehnt", () => {

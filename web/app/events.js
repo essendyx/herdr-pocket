@@ -271,7 +271,7 @@
     }
     if (t.dataset.set) {
       const k = t.dataset.set, v = t.dataset.val;
-      if (k.startsWith("new-")) { draft[k.slice(4)] = v; $("#draftCfg").innerHTML = cfgFields(draft, "new-"); return; }
+      if (k.startsWith("new-")) { draft[k.slice(4)] = v; $("#draftCfg").innerHTML = cfgFields(H.newCfg(), "new-"); return; }
       const a = byId(H.cfgAgent);
       if (a && (a.status === "working" || a.status === "blocked")) { toast("Der Agent arbeitet gerade"); return; }
       closeSheet(); setCfg(H.cfgAgent, k, v); return;

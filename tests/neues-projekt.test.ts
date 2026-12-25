@@ -20,6 +20,14 @@ for (const kind of ["claude", "codex"]) test("Fernsteuerung, " + kind + ": neues
   expect(prompts.filter(p => p.cwd === dir).map(p => p.text)).toEqual([LONG]);
 }, 30000);
 
+test("Claude ohne Angabe startet mit Opus und mittlerem Effort, Sonnet weiter mit hohem, ausdrücklicher Effort gilt", async () => {
+  await mcp("create_project", { name: "effort", git_init: true });
+  const start = (o: object) => mcp("start_agent", { project: "effort", kind: "claude", ...o });
+  expect(await start({})).toMatchObject({ model: "opus", effort: "medium" });
+  expect(await start({ model: "sonnet" })).toMatchObject({ model: "sonnet", effort: "high" });
+  expect(await start({ model: "opus", effort: "high" })).toMatchObject({ model: "opus", effort: "high" });
+}, 30000);
+
 test("App: neues Projekt mit Auftrag läuft ohne Rückfrage los", async () => {
   const r = await t.api("POST", "/api/agents", { agent: "claude", newProject: "app-neu", project: "app-neu", mode: "auto", model: "opus", effort: "high", prompt: LONG });
   expect(r.status).toBe(200);
