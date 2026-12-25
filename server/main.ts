@@ -25,7 +25,7 @@ import { agyPath, searchAgy, refreshAgyModels, agyAccount, agyDir } from "./agy.
 import { readAgentLog, codexPath, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, opencodeStale, codexUsage, codexHome, codexFreshScreen, codexProcs, opencodeDb } from "./agentlogs.ts";
 import { codexModels } from "./codexmodels.ts";
 import { ocFooter, ocEffort, refreshOcCache } from "./opencode.ts";
-import { catalogs, catalogOf, cleanOptFavs, pick, CLAUDE_MODELS, defaultForArea, withGlobalModel, setClaudeIds, type ModelArea, type ModelDefaults } from "./models.ts";
+import { catalogs, catalogOf, cleanOptFavs, pick, CLAUDE_MODELS, claudeStartEffort, defaultForArea, withGlobalModel, setClaudeIds, type ModelArea, type ModelDefaults } from "./models.ts";
 import { installedClaudeIds, resolveClaudeIds } from "./claudenames.ts";
 import { nextTip, answerTip } from "./agenttips.ts";
 import { describeDrop, matchSent, pruneDismissed, HeldDrops, heldStatus } from "./dropped.ts";
@@ -705,10 +705,10 @@ const refreshOc = async (force = false) => {
 setTimeout(() => void refreshOc(), 30_000); setInterval(() => void refreshOc(), 3600_000);
 const areaDefault = (area: ModelArea, opts: { engine?: string; engines?: string[] } = {}) => defaultForArea(modelCatalogs(), settings.modelDefaults, area, opts);
 // Modell und Effort beim Start eines Agents (neuer Agent und "hier starten"): Ausdrückliches, sonst Vorgabe "Agenten"/"Allgemein"
-// dieser KI, für Claude zuletzt Opus mit hohem Effort
+// dieser KI, für Claude zuletzt Opus; Effort ohne Wahl je Modell (claudeStartEffort)
 const agentPick = (kind: string, model?: string, effort?: string) => {
   if (!model) { const d = areaDefault("agent", { engine: kind }); if (d) { model = d.model; effort = effort || d.effort; } }
-  if (kind === "claude") { model = model || "opus"; effort = effort || "high"; }
+  if (kind === "claude") { model = model || "opus"; effort = effort || claudeStartEffort(model); }
   return { model, effort };
 };
 actions.catalogs = modelCatalogs;

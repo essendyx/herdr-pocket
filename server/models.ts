@@ -52,8 +52,11 @@ export function defaultForArea(list: Catalog[], defaults: ModelDefaults | undefi
 
 export const ENGINE_NAME: Record<Engine, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "opencode", openai: "Eigene API" };
 export const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+// Effort beim Start eines Claude-Agents ohne ausdrückliche Wahl: Opus mittel (Empfehlung von Anthropic), die anderen hoch.
+// Gegenstück in der Oberfläche: claudeEffort() in web/app/models.js
+export const claudeStartEffort = (model: string) => (model === "opus" ? "medium" : "high");
 export const CLAUDE_MODELS: ModelOpt[] = [
-  { id: "opus", name: "Opus", desc: "Standard für anspruchsvolle Aufgaben", efforts: CLAUDE_EFFORTS, effort: "high" },
+  { id: "opus", name: "Opus", desc: "Standard für anspruchsvolle Aufgaben", efforts: CLAUDE_EFFORTS, effort: "medium" },
   { id: "sonnet", name: "Sonnet", desc: "Schneller, für Routinearbeit", efforts: CLAUDE_EFFORTS, effort: "high" },
   { id: "haiku", name: "Haiku", desc: "Am schnellsten, für Kleinkram", efforts: CLAUDE_EFFORTS, effort: "medium" },
   { id: "fable", name: "Fable", desc: "", efforts: CLAUDE_EFFORTS, effort: "high" },

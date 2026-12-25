@@ -1747,7 +1747,7 @@
     H.cfgAgent = id || state.agent;
     const a = byId(H.cfgAgent); if (!a) return;
     if (!isClaude(a)) { if (canCfg(a)) openEngineCfg(a, only); return; }
-    const c = { mode: a.mode || "default", model: modelKey(a.model), effort: a.effort || "high" };
+    const c = { mode: a.mode || "default", model: modelKey(a.model), effort: a.effort || H.claudeEffort(modelKey(a.model)) };
     const busy = a.status === "working" || a.status === "blocked";
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Agent einstellen"><div class="grab"></div><h2>' + esc(a.project) + '</h2><div class="hint">' + esc(a.title) + '</div>' +
       cfgFields(c, "") +
