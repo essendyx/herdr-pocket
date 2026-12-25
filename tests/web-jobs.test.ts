@@ -8,18 +8,17 @@ test("Aufträge: eigener Tab mit Karte, Editor baut den Zeitplan, Speichern schi
   const w = await boot();
   const d = w.document;
   (d.querySelector('.tabbar [data-tab="jobs"]') as any).click();
-  await new Promise(r => setTimeout(r, 80));
+  await until(() => d.querySelector(".jcard"));
   const card = d.querySelector(".jcard")!;
   expect(card.textContent).toContain("Morgen-Briefing");
   expect(card.textContent).toContain("werktags 07:00");
   expect(card.textContent).toContain("3 neue Mails");
   calls.length = 0;
   (d.querySelector("[data-job-run]") as any).click();
-  await new Promise(r => setTimeout(r, 30));
-  expect(calls.some(c => c.m === "POST" && c.p === "/api/jobs/j1/run")).toBe(true);
+  await until(() => calls.some(c => c.m === "POST" && c.p === "/api/jobs/j1/run"));
   // Neuer Auftrag: wöchentlich Mo und Mi um 06:30, Haiku, Mail
   (d.querySelector("[data-job-new]") as any).click();
-  await new Promise(r => setTimeout(r, 60));
+  await until(() => d.getElementById("jName"));
   (d.getElementById("jName") as any).value = "Wochenputz";
   (d.getElementById("jPrompt") as any).value = "Räum auf";
   (d.querySelector('[data-jkind="weekly"]') as any).click();
@@ -37,8 +36,7 @@ test("Aufträge: eigener Tab mit Karte, Editor baut den Zeitplan, Speichern schi
   sel.value = "-2";
   calls.length = 0;
   (d.querySelector("[data-jsave]") as any).click();
-  await new Promise(r => setTimeout(r, 40));
-  const post = calls.find(c => c.m === "POST" && c.p === "/api/jobs")!;
+  const post = await until(() => calls.find(c => c.m === "POST" && c.p === "/api/jobs"));
   expect(post.body).toMatchObject({ name: "Wochenputz", prompt: "Räum auf", cwd: "/home/alex/src/idlegame", cron: "30 6 * * 1,3", engine: "claude", model: "haiku", effort: "medium", email: "ich@example.org", telegram: true, tgChat: "-2" });
   await w.happyDOM.abort(); w.close();
 });
@@ -47,15 +45,14 @@ test("Bearbeiten erkennt den Zeitplan wieder", async () => {
   const w = await boot();
   const d = w.document;
   (d.querySelector('.tabbar [data-tab="jobs"]') as any).click();
-  await new Promise(r => setTimeout(r, 80));
+  await until(() => d.querySelector(".jcard"));
   (d.querySelector('[data-job-edit="j1"]') as any).click();
-  await new Promise(r => setTimeout(r, 60));
+  await until(() => d.querySelector(".jedit"));
   expect(d.querySelector('[data-jkind="weekdays"]')!.getAttribute("aria-pressed")).toBe("true");
   expect((d.getElementById("jTime") as any).value).toBe("07:00");
   calls.length = 0;
   (d.querySelector("[data-jsave]") as any).click();
-  await new Promise(r => setTimeout(r, 40));
-  expect(calls.find(c => c.m === "PUT" && c.p === "/api/jobs/j1")!.body.cron).toBe("0 7 * * 1-5");
+  expect((await until(() => calls.find(c => c.m === "PUT" && c.p === "/api/jobs/j1"))).body.cron).toBe("0 7 * * 1-5");
   await w.happyDOM.abort(); w.close();
 });
 
@@ -63,17 +60,17 @@ test("Kopieren öffnet den Editor als neuen Auftrag mit allen Feldern", async ()
   const w = await boot();
   const d = w.document;
   (d.querySelector('.tabbar [data-tab="jobs"]') as any).click();
-  await new Promise(r => setTimeout(r, 80));
+  await until(() => d.querySelector(".jcard"));
   (d.querySelector('[data-job-copy="j1"]') as any).click();
-  await new Promise(r => setTimeout(r, 60));
+  await until(() => d.querySelector(".jedit"));
   expect(d.querySelector(".jedit h2")!.textContent).toBe("Auftrag kopieren");
   expect((d.getElementById("jName") as any).value).toBe("Morgen-Briefing (Kopie)");
   expect(d.querySelector("[data-jdel]")).toBeNull();
   calls.length = 0;
   (d.querySelector("[data-jsave]") as any).click();
-  await new Promise(r => setTimeout(r, 40));
+  const post = await until(() => calls.find(c => c.m === "POST" && c.p === "/api/jobs"));
   expect(calls.some(c => c.m === "PUT")).toBe(false);
-  expect(calls.find(c => c.m === "POST" && c.p === "/api/jobs")!.body).toMatchObject({ name: "Morgen-Briefing (Kopie)", prompt: "Mails sichten", cwd: "/home/alex/src/idlegame", cron: "0 7 * * 1-5", model: "sonnet", effort: "medium", telegram: true, enabled: true });
+  expect(post.body).toMatchObject({ name: "Morgen-Briefing (Kopie)", prompt: "Mails sichten", cwd: "/home/alex/src/idlegame", cron: "0 7 * * 1-5", model: "sonnet", effort: "medium", telegram: true, enabled: true });
   await w.happyDOM.abort(); w.close();
 });
 
@@ -81,9 +78,9 @@ test("Aufgabe mit KI verbessern: Opus vorausgewählt, Modell wählbar, Rückgän
   const w = await boot();
   const d = w.document;
   (d.querySelector('.tabbar [data-tab="jobs"]') as any).click();
-  await new Promise(r => setTimeout(r, 80));
+  await until(() => d.querySelector(".jcard"));
   (d.querySelector('[data-job-edit="j1"]') as any).click();
-  await new Promise(r => setTimeout(r, 60));
+  await until(() => d.querySelector(".jedit"));
   expect((d.getElementById("jOptModel") as any).value).toBe("");
   (d.getElementById("jPrompt") as any).value = "such radios";
   (d.getElementById("jName") as any).value = "Radios";
@@ -91,9 +88,8 @@ test("Aufgabe mit KI verbessern: Opus vorausgewählt, Modell wählbar, Rückgän
   sel.value = "claude|sonnet"; sel.dispatchEvent(new w.Event("change", { bubbles: true }));
   calls.length = 0;
   (d.querySelector("[data-jopt]") as any).click();
-  await new Promise(r => setTimeout(r, 60));
-  expect(calls.find(c => c.p === "/api/jobs/optimize")!.body).toMatchObject({ prompt: "such radios", name: "Radios", optEngine: "claude", optModel: "sonnet", cwd: "/home/alex/src/idlegame", telegram: true });
-  expect((d.getElementById("jPrompt") as any).value).toBe("Besser: such radios");
+  expect((await until(() => calls.find(c => c.p === "/api/jobs/optimize"))).body).toMatchObject({ prompt: "such radios", name: "Radios", optEngine: "claude", optModel: "sonnet", cwd: "/home/alex/src/idlegame", telegram: true });
+  await eventually(() => expect((d.getElementById("jPrompt") as any).value).toBe("Besser: such radios"));
   expect((d.getElementById("jName") as any).value).toBe("Radios");
   expect((d.getElementById("jOptModel") as any).querySelector("option[selected]").value).toBe("claude|sonnet");
   (d.querySelector("[data-jopt-undo]") as any).click();
@@ -106,16 +102,14 @@ test("Löschen auf der Karte fragt einmal nach", async () => {
   const w = await boot();
   const d = w.document;
   (d.querySelector('.tabbar [data-tab="jobs"]') as any).click();
-  await new Promise(r => setTimeout(r, 80));
+  await until(() => d.querySelector(".jcard"));
   calls.length = 0;
   const b = d.querySelector('[data-job-del="j1"]') as any;
   b.click();
-  await new Promise(r => setTimeout(r, 30));
-  expect(b.textContent).toBe("Wirklich löschen?");
+  await eventually(() => expect(b.textContent).toBe("Wirklich löschen?"));
   expect(calls.some(c => c.m === "DELETE")).toBe(false);
   b.click();
-  await new Promise(r => setTimeout(r, 30));
-  expect(calls.some(c => c.m === "DELETE" && c.p === "/api/jobs/j1")).toBe(true);
+  await until(() => calls.some(c => c.m === "DELETE" && c.p === "/api/jobs/j1"));
   await w.happyDOM.abort(); w.close();
 });
 
@@ -262,9 +256,9 @@ test("Auftrag mit Codex oder opencode: Agent wählbar, Modelle und Effort aus de
   const w = await boot();
   const d = w.document;
   (d.querySelector('.tabbar [data-tab="jobs"]') as any).click();
-  await new Promise(r => setTimeout(r, 80));
+  await until(() => d.querySelector(".jcard"));
   (d.querySelector("[data-job-new]") as any).click();
-  await new Promise(r => setTimeout(r, 80));
+  await until(() => d.getElementById("jName"));
   (d.getElementById("jName") as any).value = "Codex-Lauf";
   (d.getElementById("jPrompt") as any).value = "Prüf was";
   (d.querySelector('[data-jengine="codex"]') as any).click();
@@ -277,11 +271,12 @@ test("Auftrag mit Codex oder opencode: Agent wählbar, Modelle und Effort aus de
   expect((d.getElementById("jName") as any).value).toBe("Codex-Lauf");
   calls.length = 0;
   (d.querySelector("[data-jsave]") as any).click();
-  await new Promise(r => setTimeout(r, 40));
-  expect(calls.find(c => c.m === "POST" && c.p === "/api/jobs")!.body).toMatchObject({ name: "Codex-Lauf", engine: "codex", model: "", effort: "high" });
+  expect((await until(() => calls.find(c => c.m === "POST" && c.p === "/api/jobs"))).body).toMatchObject({ name: "Codex-Lauf", engine: "codex", model: "", effort: "high" });
+  // Erst wenn der gespeicherte Editor zu ist, sonst träfe das Warten unten noch dessen Felder
+  await until(() => !d.querySelector(".jedit"));
   // opencode: Modelle des Anbieters; Effort (Variante) nur bei Modellen mit Varianten, Standard vorgewählt
   (d.querySelector("[data-job-new]") as any).click();
-  await new Promise(r => setTimeout(r, 80));
+  await until(() => d.getElementById("jName"));
   (d.getElementById("jName") as any).value = "Lokal";
   (d.getElementById("jPrompt") as any).value = "x";
   (d.querySelector('[data-jengine="opencode"]') as any).click();
@@ -290,8 +285,7 @@ test("Auftrag mit Codex oder opencode: Agent wählbar, Modelle und Effort aus de
   expect([...d.querySelectorAll('[data-pick="job"][data-k="effort"]')].map((b: any) => b.dataset.val)).toEqual(["default", "high"]);
   calls.length = 0;
   (d.querySelector("[data-jsave]") as any).click();
-  await new Promise(r => setTimeout(r, 40));
-  expect(calls.find(c => c.m === "POST" && c.p === "/api/jobs")!.body).toMatchObject({ engine: "opencode", model: "ollama/llama", effort: "default" });
+  expect((await until(() => calls.find(c => c.m === "POST" && c.p === "/api/jobs"))).body).toMatchObject({ engine: "opencode", model: "ollama/llama", effort: "default" });
   await w.happyDOM.abort(); w.close();
 });
 
