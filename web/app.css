@@ -581,6 +581,10 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .work .tool, .work .diff { background: var(--bg); }
 .queued { align-self: flex-end; max-width: 85%; border: 1.5px dashed color-mix(in srgb, var(--accent) 60%, var(--line)); border-radius: 10px 10px 3px 10px; padding: 9px 12px; display: grid; gap: 6px; }
 .queued small { color: var(--muted); font-size: 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.queued .qerr { color: #d14343; flex-basis: 100%; overflow-wrap: anywhere; }
+.queued .qerr + button { margin-left: -6px; }
+/* Schmal: Status in eigener Zeile, die drei Aktionen darunter nebeneinander */
+@media (max-width: 640px) { .queued .qst { flex-basis: 100%; } .queued .qst + button { margin-left: -6px; } }
 .queued small button { color: var(--accent); font-weight: 600; font-size: 12.5px; }
 .qmerge { align-self: flex-end; }
 .qmerge button { color: var(--accent); font-weight: 600; font-size: 13.5px; padding: 6px 12px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: 999px; }

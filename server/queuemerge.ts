@@ -89,7 +89,7 @@ export async function queueMerge(d: MergeDeps, id: string, op: MergeOp, b: any, 
   let token = String(b?.token || "");
   const free = () => { if (q.unlock(id, token)) d.freed(id); d.changed(); };
   const group = () => {
-    const g = mergeGroup(q.list(id));
+    const g = mergeGroup(q.list(id).filter(e => !q.moving(e.id)));
     if (g.length < 2) throw new MergeError(409, "Es warten keine zwei Nachrichten mehr, die sich zusammenfassen lassen");
     return g;
   };

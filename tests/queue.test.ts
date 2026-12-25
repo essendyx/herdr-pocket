@@ -94,6 +94,39 @@ test("Eintrag mit Ordner geht nur an einen Agent im selben Ordner (Pane-ID neu v
   expect(new PromptQueue(f).list("w1:p3")[0].cwd).toBe("/home/a/src/c");
 });
 
+test("Übergabe an einen neuen Chat: der Eintrag bleibt liegen und ist für alles andere tabu, die übrigen laufen weiter", () => {
+  const f = file(), q = new PromptQueue(f), agents = [{ id: "p", status: "idle", since: 0 }] as any[];
+  const a = q.push("p", "A", undefined, "/x"), b = q.push("p", "B", undefined, "/x");
+  expect(q.moveStart("p", "fehlt")).toBeNull();
+  expect(q.moveStart("p", a.id)!.text).toBe("A");
+  expect(q.moveStart("p", a.id)).toBeNull();
+  expect(q.take("p", a.id)).toBeNull();
+  expect(q.drop("p", a.id)).toBe(false);
+  expect(q.replace("p", [a.id, b.id], "AB")).toBeNull();
+  expect(q.stale("p", "/y").map(e => e.text)).toEqual(["B"]);
+  // Absturz mitten in der Übergabe: die Nachricht steht noch in der Datei
+  expect(new PromptQueue(f).list("p").map(e => e.text)).toEqual(["A"]);
+  expect(q.due(agents)).toEqual([]);
+  q.push("p", "C");
+  expect(q.onStatus("p", "done")!.text).toBe("C");
+  expect(q.onStatus("p", "done")).toBeNull();
+  q.moveEnd("p", a.id);
+  expect(new PromptQueue(f).list("p")).toEqual([]);
+});
+
+test("Übergabe gescheitert: Eintrag bleibt an seinem Platz, mit Fehler, und geht nicht von selbst raus, auch nach einem Neustart", () => {
+  const f = file(), q = new PromptQueue(f);
+  const a = q.push("p", "A"); q.push("p", "B");
+  q.moveStart("p", a.id); q.moveEnd("p", a.id, "kaputt");
+  for (const x of [q, new PromptQueue(f)]) expect(x.list("p").map(e => [e.text, e.err])).toEqual([["A", "kaputt"], ["B", undefined]]);
+  expect(q.onStatus("p", "done")!.text).toBe("B");
+  expect(q.onStatus("p", "done")).toBeNull();
+  expect(q.due([{ id: "p", status: "idle", since: 0 }])).toEqual([]);
+  // Von Hand geht alles: noch einmal übergeben, senden, verwerfen
+  expect(q.moveStart("p", a.id)!.text).toBe("A"); q.moveEnd("p", a.id, "wieder");
+  expect(q.take("p", a.id)!.text).toBe("A");
+});
+
 test("Ordnerbindung ist streng: Unter- und Oberordner sind andere Agents, auch / und Home", () => {
   const q = new PromptQueue(join(tmpdir(), `q-strict-${Date.now()}.json`));
   q.push("w1:p2", "a", undefined, "/home/dennis");

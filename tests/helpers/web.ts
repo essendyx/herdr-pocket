@@ -114,6 +114,7 @@ function startServer() {
         const vars = { agent: [{ name: "nachricht", desc: "Deine Nachricht" }, { name: "verlauf", desc: "Chatverlauf" }], job: [{ name: "aufgabe", desc: "Die Aufgabe" }] };
         return J({ prompts: fake.OPT, standard: D, vars, isDefault: { agent: fake.OPT.agent === D.agent, job: fake.OPT.job === D.job } });
       }
+      if (/\/queue\/[^/]+\/newchat$/.test(u.pathname)) return fake.newAgentFail ? Response.json({ error: fake.newAgentFail.error }, { status: fake.newAgentFail.status }) : J({ pane: "w1:p9" });
       if (u.pathname === "/api/agents" && req.method === "POST") return body && body.worktree === "dup" ? Response.json({ error: "Den Ordner idlegame-dup gibt es schon" }, { status: 409 }) : J({ pane: "w1:p9", ...(body && body.worktree ? { worktree: "idlegame-" + body.worktree.replace(/\//g, "-") } : {}) });
       if (u.pathname === "/api/preview/ticket") return J({ url: "http://localhost:" + srv.port + "/__herdr/auth?t=tk&to=%2Fpreview%2F" + body.port + "%2F" });
       // Fehler zu einem Chat: Vorschau und Absenden (Antworten der Reihe nach aus fake.CR_SEND)

@@ -7,8 +7,10 @@ import { PROMPT_SRC, type PromptSrc } from "./promptlog.ts";
 
 // at: frühester Zeitpunkt (ms), z. B. wenn das Limit zurückgesetzt wird
 // cwd: fester Ordner (home) des Agents beim Einreihen; geht nur an einen Agent mit demselben (Pane-IDs werden neu vergeben)
+// err: die Übergabe an einen neuen Chat ist gescheitert. Der Eintrag bleibt stehen, bis der Nutzer entscheidet, und wird nicht von
+// selbst zugestellt: er gehört nicht in diesen Chat, und nach einem Abbruch mittendrin soll er nicht doppelt laufen.
 // src, vars, auto: für den Prompt-Verlauf (promptlog.ts), eingetragen wird beim Zustellen. "none": Befehl der App, kein Prompt
-export type QueueEntry = { id: string; text: string; at?: number; cwd?: string; src?: PromptSrc | "none"; vars?: Span[]; auto?: boolean };
+export type QueueEntry = { id: string; text: string; at?: number; cwd?: string; err?: string; src?: PromptSrc | "none"; vars?: Span[]; auto?: boolean };
 export type SendMeta = { src?: PromptSrc | null; vars?: Span[]; auto?: boolean };
 const keep = (m: SendMeta): Partial<QueueEntry> => ({ ...(m.src !== undefined ? { src: m.src ?? "none" } : {}), ...(m.vars?.length ? { vars: m.vars } : {}), ...(m.auto ? { auto: true } : {}) });
 // Ältere Einträge ohne Herkunft kamen fast immer aus dem Chat
@@ -29,11 +31,13 @@ export const LOCK_LEASE = 90_000, LOCK_MAX = 15 * 60_000;
 export class PromptQueue {
   private q: Record<string, QueueEntry[]> = {};
   private locks = new Map<string, Lock>();
+  // Einträge (IDs), die gerade an einen neuen Chat gehen. Nur im Speicher: nach einem Neustart läuft keine Übergabe mehr
+  private moves = new Set<string>();
   constructor(private file: string) {
     try {
       const raw = JSON.parse(readFileSync(file, "utf8"));
       for (const [k, v] of Object.entries(raw || {})) {
-        if (Array.isArray(v)) this.q[k] = v.filter((e: any) => e && typeof e.text === "string").map((e: any) => ({ id: String(e.id || crypto.randomUUID()), text: e.text, ...(typeof e.at === "number" && e.at > 0 ? { at: e.at } : {}), ...(typeof e.cwd === "string" && e.cwd ? { cwd: e.cwd } : {}), ...loadMeta(e) }));
+        if (Array.isArray(v)) this.q[k] = v.filter((e: any) => e && typeof e.text === "string").map((e: any) => ({ id: String(e.id || crypto.randomUUID()), text: e.text, ...(typeof e.at === "number" && e.at > 0 ? { at: e.at } : {}), ...(typeof e.cwd === "string" && e.cwd ? { cwd: e.cwd } : {}), ...(typeof e.err === "string" && e.err ? { err: e.err } : {}), ...loadMeta(e) }));
       }
     } catch { this.q = {}; }
   }
@@ -50,11 +54,29 @@ export class PromptQueue {
   }
   take(pane: string, id: string): QueueEntry | null {
     const l = this.q[pane] || [];
-    const i = l.findIndex(e => e.id === id);
+    const i = l.findIndex(e => e.id === id && !this.moves.has(e.id));
     if (i < 0) return null;
     const [e] = l.splice(i, 1);
     this.save();
     return e;
+  }
+  // ---------- Übergabe an einen neuen Chat: der Eintrag bleibt an seinem Platz, bis sie geklappt hat. So lange fasst ihn
+  // nichts anderes an (Zustellung, Jetzt senden, Verwerfen, Zusammenfassen), die übrigen Einträge laufen weiter. ----------
+  moving(id: string): boolean { return this.moves.has(id); }
+  // null: Eintrag fehlt oder ist schon unterwegs
+  moveStart(pane: string, id: string): QueueEntry | null {
+    const e = (this.q[pane] || []).find(x => x.id === id);
+    if (!e || this.moves.has(id)) return null;
+    this.moves.add(id);
+    return e;
+  }
+  // Ohne err: übergeben, Eintrag weg. Mit err: er bleibt, wo er stand
+  moveEnd(pane: string, id: string, err?: string) {
+    if (!this.moves.delete(id)) return;
+    const l = this.q[pane] || [], i = l.findIndex(e => e.id === id);
+    if (i < 0) return;
+    if (err === undefined) l.splice(i, 1); else l[i] = { ...l[i], err: err || "Fehler" };
+    this.save();
   }
   drop(pane: string, id: string): boolean { return this.take(pane, id) !== null; }
   // ---------- Sperre: onStatus und due liefern so lange nichts, push und restore gehen weiter ----------
@@ -87,13 +109,15 @@ export class PromptQueue {
   // verworfen), bleibt alles, wie es ist (null). Alle anderen Einträge behalten ihren Platz.
   replace(pane: string, ids: string[], text: string, now = Date.now()): QueueEntry | null {
     const l = this.q[pane] || [], set = new Set(ids), old = l.filter(e => set.has(e.id));
-    if (!set.size || old.length !== set.size) return null;
+    if (!set.size || old.length !== set.size || old.some(e => this.moves.has(e.id))) return null;
     const at = Math.max(0, ...old.map(e => e.at || 0)), cwd = old.find(e => e.cwd)?.cwd, src = old.find(e => e.src)?.src;
     const e: QueueEntry = { id: crypto.randomUUID(), text, ...(at > now ? { at } : {}), ...(cwd ? { cwd } : {}), ...(src ? { src } : {}) };
     this.q[pane] = l.flatMap(x => x === old[0] ? [e] : set.has(x.id) ? [] : [x]);
     this.save();
     return e;
   }
+  // Darf von selbst zugestellt werden: nicht gerade auf dem Weg in einen neuen Chat und dort nicht gescheitert
+  private free(e: QueueEntry): boolean { return !e.err && !this.moves.has(e.id); }
   // Nicht zugestellte Nachricht wieder vorne einreihen
   restore(pane: string, e: QueueEntry) { (this.q[pane] ||= []).unshift(e); this.save(); }
   // Agents, deren Nachricht beim Statuswechsel nicht zugestellt werden konnte (z. B. Menü offen) und die seitdem
@@ -102,7 +126,7 @@ export class PromptQueue {
     // Zeitversetzte Einträge: ab ihrem Zeitpunkt gilt der Agent sofort als fällig, er ist ja schon untätig
     return agents.filter(a => {
       if ((a.status !== "idle" && a.status !== "done") || this.locked(a.id, now)) return false;
-      const l = (this.q[a.id] || []).filter(e => !e.at || e.at <= now);
+      const l = (this.q[a.id] || []).filter(e => (!e.at || e.at <= now) && this.free(e));
       return l.length > 0 && (now - a.since >= quietMs || l.some(e => e.at));
     }).map(a => a.id);
   }
@@ -110,7 +134,7 @@ export class PromptQueue {
   stale(pane: string, cwd?: string): QueueEntry[] {
     if (!cwd) return [];
     const l = this.q[pane] || [];
-    const out = l.filter(e => e.cwd && !sameDir(e.cwd, cwd));
+    const out = l.filter(e => e.cwd && !sameDir(e.cwd, cwd) && !this.moves.has(e.id));
     if (out.length) { this.q[pane] = l.filter(e => !out.includes(e)); this.save(); }
     return out;
   }
@@ -118,7 +142,7 @@ export class PromptQueue {
     if ((to !== "idle" && to !== "done") || this.locked(pane, now)) return null;
     const l = this.q[pane];
     if (!l?.length) return null;
-    const i = l.findIndex(e => (!e.at || e.at <= now) && (!cwd || !e.cwd || sameDir(e.cwd, cwd)));
+    const i = l.findIndex(e => this.free(e) && (!e.at || e.at <= now) && (!cwd || !e.cwd || sameDir(e.cwd, cwd)));
     if (i < 0) return null;
     const [e] = l.splice(i, 1);
     this.save();

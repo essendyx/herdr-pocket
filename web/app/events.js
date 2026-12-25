@@ -316,6 +316,7 @@
     if (H.ctxClick(t)) return;
     if (t.dataset.comment) { commentOn(t.dataset.comment); return; }
     if (t.dataset.qnow != null) { act(() => API.post("/api/agents/" + enc(state.agent) + "/queue/" + enc(t.dataset.qnow) + "/send"), "Sofort gesendet"); return; }
+    if (t.dataset.qmove != null) { H.moveQueued(state.agent, t.dataset.qmove); return; }
     if (t.dataset.qdel != null) { unqueue(state.agent, t.dataset.qdel); return; }
     if (t.dataset.key && CAPPED.test(t.dataset.key) && H.armed !== t.dataset.key) {
       // Gefährliche Tasten brauchen ein zweites Tippen

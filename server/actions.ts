@@ -747,7 +747,9 @@ export class Actions {
   // Modell und Effort bei claude und codex (bei codex frei aus der Liste von Codex, hier nur das Format geprüft).
   // Neuer Agent in einem Tab. Scheitert ein Schritt, wird der angelegte Tab wieder geschlossen, außer der Agent läuft
   // schon (dann nennt die Meldung seine ID). waitReady: auch ohne erste Nachricht warten, bis der Agent bereit ist.
-  async startAgent(o: { ws?: string; newSpace?: string; cwd: string; mode?: Mode | string; model?: string; effort?: string; prompt?: string; shell?: boolean; agent?: string; name?: string; waitReady?: boolean; onWarn?: (msg: string) => void; meta?: SendMeta }): Promise<string> {
+  // mustSend: Kommt die erste Nachricht nicht an, den neuen Agent wieder schließen. Der Aufrufer behält sie dann, und auch eine
+  // nur scheinbar gescheiterte (Zeitüberschreitung bei herdr) läuft nicht doppelt.
+  async startAgent(o: { ws?: string; newSpace?: string; cwd: string; mode?: Mode | string; model?: string; effort?: string; prompt?: string; shell?: boolean; agent?: string; name?: string; waitReady?: boolean; mustSend?: boolean; onWarn?: (msg: string) => void; meta?: SendMeta }): Promise<string> {
     if (!o.cwd) throw new ActionError(400, "Projektordner fehlt");
     const kind = o.agent || "claude";
     if (!o.shell && !AGENT_KINDS.has(kind)) throw new ActionError(400, "Unbekannter Agent");
@@ -815,7 +817,9 @@ export class Actions {
           }
           // Der Agent läuft: mit onWarn (Fernsteuerung) nur ein Hinweis, ein gescheiterter Name hält den Auftrag nicht auf
           if (o.onWarn) { o.onWarn(step + ": " + herdrMsg(e)); continue; }
-          throw new StartError(e instanceof ActionError ? e.status : 502, step, herdrMsg(e), pane, true);
+          const gone = !!o.mustSend && await this.callFn("pane.close", { pane_id: pane }).then(() => true, () => false);
+          if (gone && ws) await this.closeIfEmpty(ws);
+          throw new StartError(e instanceof ActionError ? e.status : 502, step, herdrMsg(e), pane, !gone);
         }
         // Codex braucht nach /rename einen Moment, sonst landet die Nachricht im Namensdialog
         if (i < first.length - 1) await this.sleep(this.waitMs ? 1000 : 0);
