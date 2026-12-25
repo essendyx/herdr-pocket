@@ -19,6 +19,7 @@ function views() {
     "/api/settings/mcp": { available: true, configured: true, mode: "full", maxAgents: 20, autoClose: { hours: 6, scope: "all" }, searchMaxFileMb: 20, url: "https://mcp.example.com/mcp", audHint: "…abcdef" },
     "/api/settings/storage": { days: 30, bytes: 1000 },
     "/api/settings/day-report": { on: false, time: "21:00", channels: ["push"], email: "", ready: { push: true, telegram: true, email: false } },
+    "/api/settings/worktree-cleanup": { on: true, time: "03:30", minDays: 7, dry: true, gh: true, running: false, last: null },
     "/api/settings/browser/tabs": { tabs: { on: true, minutes: 30, keep: ["mail.google.com"] } },
     "/api/settings/status-prompt": { prompt: "x".repeat(500), standard: "x".repeat(500), isDefault: true },
     "/api/settings/optimize-prompts": { prompts: { agent: "Eigener Prompt", job: "Standard" }, isDefault: { agent: false, job: true } },
@@ -296,4 +297,13 @@ test("initialize nennt die Einstellungen und verlangt vor set_settings ein klare
   const r = await handleMcp(setup().d, { jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
   expect(r.result.instructions).toContain("list_settings");
   expect(r.result.instructions).toContain("set_settings");
+});
+
+test("Nächtliches Aufräumen: lesbar und einzeln änderbar", async () => {
+  const { d, writes } = setup();
+  const sec = (await call(d, "get_setting", { key: "storage" })).json();
+  expect(Object.fromEntries(sec.settings.map((s: any) => [s.key, s.value]))).toMatchObject({ "storage.worktree_cleanup": true, "storage.worktree_cleanup_time": "03:30", "storage.worktree_cleanup_min_days": 7, "storage.worktree_cleanup_dry_run": true });
+  await call(d, "set_settings", { settings: { "storage.worktree_cleanup_min_days": 14 } });
+  expect(writes).toEqual([{ path: "/api/settings/worktree-cleanup", body: { minDays: 14 } }]);
+  expect((await call(d, "set_settings", { settings: { "storage.worktree_cleanup_min_days": 0 } })).err).toBe(true);
 });

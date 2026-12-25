@@ -136,6 +136,7 @@
         sblock("Anmeldung", sgroup("secGroup", secSetHTML()), ' id="secWrap"' + (integ.sec ? "" : " hidden")) +
         sblock("Sichern und umziehen", sgroup("bkGroup", bkSetHTML())) +
         sblock("Anhänge", sgroup("storeGroup", storeSetHTML())) +
+        sblock("Worktrees und Branches", sgroup("nightGroup", nightSetHTML())) +
         sblock("Speicherplatz", sgroup("diskGroup", diskSetHTML())),
       system:
         sblock("Systemzustand", sgroup("doctorGroup", doctorSetHTML())) +
@@ -1007,6 +1008,38 @@
     return '<div class="row col"><div class="lbl">Angehängte Dateien und Bilder löschen nach<small>' + esc(T("Belegt: {dateien} Dateien ({dgr}), {bilder} Bilder ({bgr}). Geprüft wird stündlich.", { dateien: Number(v.uploads.count) || 0, dgr: mb(v.uploads.bytes), bilder: Number(v.images.count) || 0, bgr: mb(v.images.bytes) })) + '</small></div>' +
       '<div class="chips">' + [[7, "7 Tagen"], [14, "14 Tagen"], [30, "30 Tagen"], [90, "90 Tagen"], [0, "Nie"]].map(([d, l]) => '<button type="button" data-store-days="' + d + '" aria-pressed="' + (v.days === d) + '">' + l + '</button>').join("") + '</div></div>';
   }
+  // Nächtliches Aufräumen (server/nightclean.ts): Schalter, Uhrzeit, Mindestalter, Probelauf und das letzte Ergebnis
+  const NIGHT = "/api/settings/worktree-cleanup";
+  function nightSetHTML() {
+    const v = integ.night;
+    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    const s = (k, label, sub) => '<div class="row"><div class="lbl">' + label + '<small>' + sub + '</small></div><button type="button" class="switch" role="switch" data-nc-sw="' + k + '" aria-checked="' + !!v[k] + '" aria-label="' + label + '"></button></div>';
+    const days = [...new Set([1, 3, 7, 14, 30, 90, v.minDays])].sort((a, b) => a - b);
+    return s("on", "Nachts aufräumen", "Löscht Worktrees und lokale Branches beendeter Agents, deren Pull Request gemergt oder geschlossen ist. Nie bei ungespeicherten oder nicht gepushten Änderungen, nie den Standard-Branch. Branches auf GitHub bleiben.") +
+      s("dry", "Nur Probelauf", "Zeigt nur, was gelöscht würde. Erst ausgeschaltet wird wirklich gelöscht.") +
+      '<div class="row"><label class="lbl" for="ncTime">Uhrzeit<small>Uhrzeit des Servers</small></label><input id="ncTime" class="nctime" type="time" required value="' + esc(v.time) + '"></div>' +
+      '<div class="row col"><div class="lbl">Mindestalter in Tagen<small>So lange darf sich nichts getan haben: kein Commit, kein Agent, Pull Request schon so lange zu</small></div><div class="chips">' +
+      days.map(n => '<button type="button" data-nc-days="' + n + '" aria-pressed="' + (v.minDays === n) + '">' + n + '</button>').join("") + '</div></div>' +
+      '<div class="row col">' + nightLastHTML(v) + '<div class="btnrow"><button type="button" class="btn" data-nc-run' + (v.running || !v.gh ? " disabled" : "") + '>' + (v.running ? "Prüfe …" : "Probelauf jetzt starten") + '</button></div></div>';
+  }
+  function nightLastHTML(v) {
+    if (!v.gh) return '<div class="lbl">Braucht die GitHub-Verbindung<small>Ohne sie ist nicht zu prüfen, ob ein Pull Request gemergt ist</small></div>';
+    const r = v.last;
+    if (!r) return '<div class="lbl">Noch nicht gelaufen</div>';
+    const list = (title, items, f) => items.length ? '<details class="nclist"><summary>' + esc(T(title)) + ': ' + items.length + '</summary><ul>' + items.map(x => '<li><span data-noi18n>' + esc(f(x)) + '</span>' + (x.why ? ' <small>' + esc(T(x.why)) + '</small>' : "") + '</li>').join("") + '</ul></details>' : "";
+    const name = x => x.repo + ": " + x.branch + (x.dir ? " + Worktree" : "") + " (#" + x.pr + ")";
+    return '<div class="lbl">' + (r.dry ? "Letzter Probelauf" : "Letzter Lauf") + '<small data-noi18n>' + esc(new Date(r.at).toLocaleString(I18N.dtlocale(), { dateStyle: "medium", timeStyle: "short" })) + '</small></div>' +
+      (r.gone.length ? "" : '<small class="hint">Nichts aufzuräumen</small>') +
+      list(r.dry ? "Würde löschen" : "Gelöscht", r.gone, name) + list("Behalten, weil nicht gesichert", r.kept, name) + list("Fehler", r.errors, x => (x.repo ? x.repo + ": " : "") + x.error);
+  }
+  let nightT = 0;
+  function nightGot(v) {
+    integ.night = v; paintInteg("nightGroup");
+    clearTimeout(nightT);
+    if (v.running) nightT = setTimeout(() => { API.get(NIGHT).then(nightGot).catch(() => {}); }, 2000);
+  }
+  const nightSave = body => API.put(NIGHT, body).then(v => { nightGot(v); toast("Gespeichert"); }, e => { toast(e.message); paintInteg("nightGroup"); });
+  document.addEventListener("change", e => { const t = e.target; if (t && t.id === "ncTime" && t.value) nightSave({ time: t.value }); });
   // Speicherplatz: freier Platz und die Paket-Caches (npm, bun, uv, pip, pnpm), mit einem Knopf zum Leeren. Ohne KI.
   function diskSetHTML() {
     const v = integ.disk;
@@ -1506,6 +1539,7 @@
     paintGroup("ttsGroup", ttsSetHTML, f("ttsGroup"));
     paintGroup("tgGroup", tgSetHTML, f("tgGroup"));
     paintGroup("storeGroup", storeSetHTML, f("storeGroup"));
+    paintGroup("nightGroup", nightSetHTML, f("nightGroup"));
     paintGroup("mcpGroup", mcpSetHTML, f("mcpGroup"));
     paintGroup("diskGroup", diskSetHTML, f("diskGroup"));
     paintGroup("statusGroup", statusSetHTML, f("statusGroup"));
@@ -1522,6 +1556,7 @@
     API.get("/api/settings/tts").then(v => { integ.tts = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/telegram").then(v => { integ.tg = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/storage").then(v => { integ.store = v; paintInteg(); }).catch(e => toast(e.message));
+    API.get(NIGHT).then(nightGot).catch(() => {});
     API.get("/api/settings/mcp").then(v => { integ.mcp = v; paintInteg(); }).catch(() => {});
     API.get("/api/mcp-servers").then(v => { integ.mcps = v; paintInteg(); }).catch(() => {});
     API.get("/api/missions").then(v => { integ.lead = { limit: Number(v.limit), limits: (Array.isArray(v.limits) ? v.limits : []).map(Number).filter(n => n > 0) }; paintInteg(); }).catch(() => {});
@@ -1638,6 +1673,9 @@
       API.post("/api/settings/mcp/check", {}).then(c => { mcpCheck = c; }, e => toast(e.message)).finally(() => { mcpChecking = false; paintInteg("mcpGroup"); });
       return true;
     }
+    if (t.dataset.ncSw !== undefined) { nightSave({ [t.dataset.ncSw]: t.getAttribute("aria-checked") !== "true" }); return true; }
+    if (t.dataset.ncDays !== undefined) { nightSave({ minDays: Number(t.dataset.ncDays) }); return true; }
+    if (t.hasAttribute("data-nc-run")) { t.disabled = true; API.post(NIGHT + "/run").then(nightGot, e => { toast(e.message); paintInteg("nightGroup"); }); return true; }
     if (t.dataset.storeDays !== undefined) { API.put("/api/settings/storage", { days: Number(t.dataset.storeDays) }).then(v => { integ.store = v; paintInteg(); toast("Gespeichert"); }, e => toast(e.message)); return true; }
     if (t.hasAttribute("data-vpreset")) { const p = VPRESET[t.dataset.vpreset]; $("#vBase").value = p[0]; $("#vModel").value = p[1]; return true; }
     if (t.hasAttribute("data-vsave")) { saveVoiceSet().catch(e => toast(e.message)); return true; }

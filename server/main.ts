@@ -159,6 +159,8 @@ import { setupSteps, setupDone, shouldShow } from "./setup.ts";
 import { Waechter, hangMinOf, HANG_MINUTES, quietNow } from "./waechter.ts";
 import { WeekShare, weekWarnOf, WEEK_WARN_OPTS } from "./weekshare.ts";
 import { budgetRoutes } from "./routes/waechter.ts";
+import { nightRoutes } from "./routes/nightclean.ts";
+import { NightClean, runClean, cfgOf as nightCfgOf, stateOf as nightStateOf, cleanRefs, mergeRefs, seenWork, type AgentRef } from "./nightclean.ts";
 import { loadFeatures, saveFeatures, availability, answersState, setAnswers, usageState, setUsage, tipsState, setTips } from "./features.ts";
 
 const HOST = process.env.HOST || "127.0.0.1";
@@ -2593,6 +2595,10 @@ async function route(req: Request, url: URL): Promise<Response> {
     writeJson("storage.json", { days: d }); runCleanup();
     return json({ days: d, ...storageUsage(UPLOAD_DIR, IMG_DIR) });
   }
+  // Nächtliches Aufräumen von Worktrees und Branches (routes/nightclean.ts), Probelauf unter /run
+  if ((req.method === "GET" && p === "/api/settings/worktree-cleanup") || (req.method === "PUT" && p === "/api/settings/worktree-cleanup") || p === "/api/settings/worktree-cleanup/run") {
+    const res = await nightApi(req, url); if (res) return res;
+  }
   if (req.method === "GET" && p === "/api/settings/caches") return json({ disk: diskUsage(cacheDeps()), busy: cleaning(), caches: await listCaches(cacheDeps()) });
   if (req.method === "POST" && p === "/api/settings/caches/clean") {
     if (cleaning()) return fail(409, "Aufräumen läuft schon");
@@ -4187,6 +4193,56 @@ function dayView() {
   };
 }
 setInterval(() => { void dayReporter.tick().catch(e => console.error("Tagesrückblick:", e)); }, 30_000);
+
+// Nächtliches Aufräumen (nightclean.ts): alte Worktrees und Branches beendeter Agents, deren PR gemergt oder geschlossen ist.
+// Wer woran gearbeitet hat, merkt sich die App alle 5 Minuten in agent-work.json (Arbeitsordner und gepushte Branches).
+let agentWork: AgentRef[] = cleanRefs(readJson("agent-work.json", []));
+async function noteWork() {
+  if (!poller.snapshot.ok) return;
+  const items = await Promise.all(poller.snapshot.agents.map(async a => {
+    const s = await session(a).catch(() => null);
+    const pushed = await pushedBranches(exec, pushTargets([...(s?.pushes ?? []), ...feedPushes(s?.feed ?? [])]), homedir()).catch(() => []);
+    return { key: a.sessionId || a.id, dirs: [s?.workDir || "", a.cwd, a.home || ""].filter(Boolean).map(canon), branches: pushed.map(x => x.branch) };
+  }));
+  const seen = await seenWork(exec, items, Date.now());
+  if (seen.length) { agentWork = mergeRefs(agentWork, seen, Date.now()); writeJson("agent-work.json", agentWork); }
+}
+const noteWorkSoon = () => { void noteWork().catch(e => console.error("Agent-Branches merken:", e?.message || e)); };
+setTimeout(noteWorkSoon, 30_000); setInterval(noteWorkSoon, 5 * 60_000);
+// Arbeitsordner aller Prozesse: schützt auch Agents und Dev-Server, die außerhalb von herdr in einem Worktree laufen
+function procCwds(): string[] {
+  try { return readdirSync("/proc").filter(n => /^\d+$/.test(n)).map(n => procCwd(Number(n)) || "").filter(Boolean); } catch { return []; }
+}
+const nightCfg = () => nightCfgOf(readJson("nightclean.json", {}));
+const nightState = () => nightStateOf(readJson("nightclean-state.json", {}));
+const nightClean = new NightClean({
+  cfg: nightCfg, state: nightState, save: s => writeJson("nightclean-state.json", s), now: () => Date.now(), lang: L,
+  ready: () => poller.snapshot.ok && !!FEATURES.gh && !updateBusy, quiet: () => inQuiet(settings, new Date()),
+  run: async ({ dry, minDays }) => {
+    await noteWork();
+    const r = await runClean({
+      exec, root: () => PROJECTS_ROOT, roots: () => [ROOT_RAW, projectsReal()], canon,
+      busy: async () => {
+        const work = await Promise.all(poller.snapshot.agents.map(async a => (await session(a).catch(() => null))?.workDir || ""));
+        return poller.snapshot.ok ? [...busyPaths(), ...[...work, ...procCwds()].filter(Boolean).map(canon)] : null;
+      },
+      live: () => new Set([...poller.snapshot.agents.flatMap(a => [a.id, a.sessionId || ""]), ...sleeping.map(x => x.sessionId)].filter(Boolean)),
+      refs: () => [...agentWork, ...wts.map(e => ({ main: e.main, branch: e.branch, dir: e.dir, at: Math.max(e.at, e.freeSince || 0), by: [] }))],
+      ended: () => ended.map(e => ({ dir: canon(e.home || e.cwd), at: e.endedAt })),
+      removed: dir => { const e = wts.find(x => x.dir === dir && !x.removedAt); if (e) { e.removedAt = Date.now(); e.blocked = null; saveWts(); } },
+    }, { dry, minDays, now: Date.now() });
+    for (const x of r.gone) if (!dry) console.log("Nächtliches Aufräumen: " + x.repo + " " + x.branch + " (PR #" + x.pr + ")" + (x.dir ? ", " + x.dir : ""));
+    for (const e of r.errors) console.error("Nächtliches Aufräumen: " + (e.repo ? e.repo + ": " : "") + e.error);
+    return r;
+  },
+  notify: async p => {
+    broadcast({ type: "activity", entry: activity.add({ s: "end", pane: "", project: "", w: LABEL.nightClean, d: p.body }) });
+    await pushHub.notifyAll({ ...p, pane: "", tag: "nightclean" }).catch(e => console.error("Push:", e));
+  },
+  changed: () => scheduleState(),
+});
+setInterval(() => { void nightClean.tick().catch(e => console.error("Nächtliches Aufräumen:", e?.message || e)); }, 30_000);
+const nightApi = nightRoutes({ night: nightClean, cfg: nightCfg, saveCfg: c => writeJson("nightclean.json", c), state: nightState, gh: () => !!FEATURES.gh, ok: () => poller.snapshot.ok });
 
 poller.start(1000);
 console.log(`herdr App lauscht auf http://${HOST}:${PORT}${DEV ? " (DEV, ohne Access-Prüfung)" : ""}`);
