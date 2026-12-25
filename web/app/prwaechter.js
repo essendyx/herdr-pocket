@@ -24,6 +24,8 @@
     const need = CH.filter(c => c[0] !== "push" && !v.ready[c[0]]).map(c => c[1]);
     let h = row(T("PR-Wächter"), v.gh ? T("Prüft alle 10 Minuten alle deine offenen Pull Requests auf GitHub. Du bekommst eine Nachricht, wenn einer nicht von selbst weiterkommt, zum Beispiel weil Tests rot sind, es einen Konflikt gibt oder das automatische Mergen nicht eingeschaltet ist.") : T("Braucht die GitHub-Verbindung"),
       '<button type="button" class="switch" role="switch" data-prw-on aria-checked="' + v.on + '" aria-label="' + esc(T("PR-Wächter")) + '"' + (!v.gh && !v.on ? " disabled" : "") + "></button>");
+    h += row(T("Selbst reparieren"), T("Startet rote Tests einmal neu, bringt veraltete Branches auf den neuen Stand und setzt hängendes Auto-Merge neu. Der PR kann dadurch gemergt werden. Du bekommst erst eine Nachricht, wenn das nicht hilft. Konflikte meldet er nur."),
+      '<button type="button" class="switch" role="switch" data-prw-repair aria-checked="' + v.repair + '" aria-label="' + esc(T("Selbst reparieren")) + '"></button>');
     h += row(T("Schicken per"), need.length ? T("Erst unter Benachrichtigungen einrichten: {namen}", { namen: need.join(", ") }) : T("Auch mehrere"),
       '<div class="chips">' + CH.map(([k, l]) => { const on = v.channels.includes(k); return '<button type="button" data-prw-ch="' + k + '" aria-pressed="' + on + '"' + (!on && k !== "push" && !v.ready[k] ? " disabled" : "") + ">" + esc(l) + "</button>"; }).join("") + "</div>", true);
     if (v.channels.includes("email")) h += field("prwMail", T("E-Mail-Empfänger"), v.email, v.sender || "ich@example.com", 'data-prw-mail');
@@ -58,6 +60,7 @@
   // Klicks aus events.js: true, wenn erledigt
   function click(t) {
     if (t.hasAttribute("data-prw-on")) { save({ on: !v.on }); return true; }
+    if (t.hasAttribute("data-prw-repair")) { save({ repair: !v.repair }); return true; }
     if (t.dataset.prwCh) { const k = t.dataset.prwCh; save({ channels: v.channels.includes(k) ? v.channels.filter(x => x !== k) : [...v.channels, k] }); return true; }
     if (t.hasAttribute("data-prw-mail")) { save({ email: $("#prwMail").value.trim() }); return true; }
     if (t.hasAttribute("data-prw-skip")) { save({ skip: $("#prwSkip").value }); return true; }

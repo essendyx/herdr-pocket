@@ -167,7 +167,7 @@ import { WeekShare, weekWarnOf, WEEK_WARN_OPTS } from "./weekshare.ts";
 import { budgetRoutes } from "./routes/waechter.ts";
 import { nightRoutes } from "./routes/nightclean.ts";
 import { prWatchRoutes } from "./routes/prwatch.ts";
-import { PrWatcher, cleanPrWatch, openPrs, watchPush, watchText, watchTitle, type PrWatchState } from "./prwatch.ts";
+import { PrWatcher, cleanPrWatch, openPrs, repairPr, watchPush, watchText, watchTitle, type PrWatchState } from "./prwatch.ts";
 import { NightClean, runClean, cfgOf as nightCfgOf, stateOf as nightStateOf, cleanRefs, mergeRefs, seenWork, type AgentRef } from "./nightclean.ts";
 import { cleanRows } from "./agentrows.ts";
 import { loadFeatures, saveFeatures, availability, answersState, setAnswers, usageState, setUsage, tipsState, setTips } from "./features.ts";
@@ -4299,7 +4299,7 @@ setInterval(() => { void dayReporter.tick().catch(e => console.error("Tagesrück
 let prWatchSettings = cleanPrWatch(readJson("pr-watch.json", {}));
 const prWatcher = new PrWatcher({
   settings: () => prWatchSettings, state: readJson<PrWatchState>("pr-watch-state.json", { seen: {} }), save: s => writeJson("pr-watch-state.json", s),
-  load: () => openPrs(exec), ready: () => !!FEATURES.gh && !updateBusy, quiet: () => inQuiet(settings, new Date()),
+  load: () => openPrs(exec), repair: (p, r) => repairPr(exec, p, r), ready: () => !!FEATURES.gh && !updateBusy, quiet: () => inQuiet(settings, new Date()),
   send: {
     async push(l) {
       if (!pushHub.count()) throw new Error("Kein Gerät für Push angemeldet");

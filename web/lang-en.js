@@ -1,6 +1,8 @@
 // Englische Fassung der Oberflächentexte (Schlüssel: deutscher Text im Code), siehe i18n.js
 window.I18N_EN = {
 "PR-Wächter": "PR watcher",
+"Selbst reparieren": "Repair by itself",
+"Startet rote Tests einmal neu, bringt veraltete Branches auf den neuen Stand und setzt hängendes Auto-Merge neu. Der PR kann dadurch gemergt werden. Du bekommst erst eine Nachricht, wenn das nicht hilft. Konflikte meldet er nur.": "Restarts failed tests once, updates branches that are behind and sets stuck auto-merge again. This can lead to the pull request being merged. You only get a message if that does not help. Conflicts are only reported.",
 "Prüft alle 10 Minuten alle deine offenen Pull Requests auf GitHub. Du bekommst eine Nachricht, wenn einer nicht von selbst weiterkommt, zum Beispiel weil Tests rot sind, es einen Konflikt gibt oder das automatische Mergen nicht eingeschaltet ist.": "Checks all your open pull requests on GitHub every 10 minutes. You get a message when one cannot move on by itself, for example because tests failed, there is a conflict or automatic merging is not switched on.",
 "Erst unter Benachrichtigungen einrichten: {namen}": "Set up under Notifications first: {namen}",
 "Repos auslassen": "Skip repos",
