@@ -2,7 +2,8 @@
 window.I18N_EN = {
 "PR-Wächter": "PR watcher",
 "Selbst reparieren": "Repair by itself",
-"Startet rote Tests einmal neu, bringt veraltete Branches auf den neuen Stand und setzt hängendes Auto-Merge neu. Der PR kann dadurch gemergt werden. Du bekommst erst eine Nachricht, wenn das nicht hilft. Konflikte meldet er nur.": "Restarts failed tests once, updates branches that are behind and sets stuck auto-merge again. This can lead to the pull request being merged. You only get a message if that does not help. Conflicts are only reported.",
+"Startet bei Konflikten und bei Tests, die auch nach dem Neustart rot sind, einen Agent, der das behebt und auf den Branch pusht. Höchstens einen je Commit und drei je PR, auch in der Ruhezeit. Verbraucht dein Kontingent.": "On conflicts, and on tests that are still red after the restart, starts an agent that fixes it and pushes to the branch. At most one per commit and three per pull request, also during quiet hours. Uses your quota.",
+"Startet rote Tests einmal neu, bringt veraltete Branches auf den neuen Stand und setzt hängendes Auto-Merge neu. Der PR kann dadurch gemergt werden. Du bekommst erst eine Nachricht, wenn das nicht hilft.": "Restarts failed tests once, updates branches that are behind and sets stuck auto-merge again. This can lead to the pull request being merged. You only get a message if that does not help.",
 "Prüft alle 10 Minuten alle deine offenen Pull Requests auf GitHub. Du bekommst eine Nachricht, wenn einer nicht von selbst weiterkommt, zum Beispiel weil Tests rot sind, es einen Konflikt gibt oder das automatische Mergen nicht eingeschaltet ist.": "Checks all your open pull requests on GitHub every 10 minutes. You get a message when one cannot move on by itself, for example because tests failed, there is a conflict or automatic merging is not switched on.",
 "Erst unter Benachrichtigungen einrichten: {namen}": "Set up under Notifications first: {namen}",
 "Repos auslassen": "Skip repos",

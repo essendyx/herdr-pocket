@@ -2,7 +2,8 @@
 // rote, fehlende oder endlose CI, Auto-Merge aus, Branch veraltet, alles grün und trotzdem offen) und meldet jeden Grund einmal
 // per Push, Telegram oder E-Mail. Standardmäßig aus. Was sich ohne Eingriff in den Code beheben lässt, repariert er vorher selbst
 // (repairPr: rote CI neu starten, Branch aktualisieren, hängendes Auto-Merge neu setzen), je Commit und Grund einmal.
-// Nie: Auto-Merge einschalten, wo es aus war, Konflikte lösen, Entwürfe und PRs mit dem Label "warten" anfassen.
+// Auf Wunsch (agent) startet er für Konflikte und CI, die danach noch rot ist, einen Agent (prfix.ts), je Commit einen.
+// Nie: Auto-Merge einschalten, wo es aus war, Entwürfe und PRs mit dem Label "warten" anfassen.
 // Eine Suchanfrage liefert alle Repos des Kontos auf einmal, auch solche ohne Ordner auf diesem Rechner.
 // Reines Modul: GitHub, Versand und Uhr kommen von außen (main.ts).
 import type { Lang } from "./i18n.ts";
@@ -10,8 +11,9 @@ import type { Exec } from "./git.ts";
 import { cleanChannels, cleanEmail, mergeChannels, mergeEmail, DayReportError, type Channel, type Sent } from "./dayreport.ts";
 
 // ---------- Einstellungen (pr-watch.json) ----------
-// skip: Repos (owner/name), die er auslässt; Vorgabe: keine. repair: selbst reparieren (fehlt = an)
-export type PrWatchSettings = { on: boolean; repair: boolean; channels: Channel[]; email: string; skip: string[] };
+// skip: Repos (owner/name), die er auslässt; Vorgabe: keine. repair: selbst reparieren (fehlt = an).
+// agent: Agents starten (fehlt = aus, das kostet Kontingent)
+export type PrWatchSettings = { on: boolean; repair: boolean; agent: boolean; channels: Channel[]; email: string; skip: string[] };
 export class PrWatchError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 export const MAX_SKIP = 50;
 const REPO = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
@@ -19,7 +21,7 @@ const uniq = (l: string[]) => l.filter((x, i) => l.findIndex(y => y.toLowerCase(
 
 export function cleanPrWatch(raw: any): PrWatchSettings {
   return {
-    on: raw?.on === true, repair: raw?.repair !== false, channels: cleanChannels(raw?.channels), email: cleanEmail(raw?.email),
+    on: raw?.on === true, repair: raw?.repair !== false, agent: raw?.agent === true, channels: cleanChannels(raw?.channels), email: cleanEmail(raw?.email),
     skip: Array.isArray(raw?.skip) ? uniq(raw.skip.filter((x: unknown) => typeof x === "string" && REPO.test(x))).slice(0, MAX_SKIP) : [],
   };
 }
@@ -28,6 +30,7 @@ export function mergePrWatch(prev: PrWatchSettings, b: any): PrWatchSettings {
   const next = { ...prev };
   if (typeof b?.on === "boolean") next.on = b.on;
   if (typeof b?.repair === "boolean") next.repair = b.repair;
+  if (typeof b?.agent === "boolean") next.agent = b.agent;
   try {
     if (b?.channels !== undefined) next.channels = mergeChannels(b.channels);
     if (b?.email !== undefined) next.email = mergeEmail(b.email);
@@ -47,6 +50,7 @@ export type PrInfo = {
   mergeable: "yes" | "conflict" | "unknown"; state: string; review: string;
   ci: "ok" | "fail" | "run" | "none"; failed: string[]; auto: boolean; autoAllowed: boolean;
   sha: string; runs: number[]; method: string;   // letzter Commit, gescheiterte Actions-Läufe, Merge-Art des Auto-Merge
+  head: string; base: string; fork: boolean;
 };
 export type Reason = "conflict" | "ci-failed" | "ci-missing" | "ci-long" | "no-auto" | "behind" | "stuck";
 // So lange muss ein Grund bestehen: Agents setzen Auto-Merge kurz nach dem Anlegen und bessern rote CI oft selbst nach
@@ -80,17 +84,23 @@ const TEXT: Record<Reason, [de: string, en: string]> = {
   "behind": ["Branch veraltet, Auto-Merge wartet auf ein Update", "Branch is behind, auto-merge waits for an update"],
   "stuck": ["Grün und trotzdem offen, Auto-Merge aus- und wieder einschalten", "Green but still open, switch auto-merge off and on again"],
 };
-export type Hanging = { repo: string; number: number; title: string; url: string; reason: Reason; failed?: string[]; repair?: "now" | "done" | "failed" };
+export type Hanging = { repo: string; number: number; title: string; url: string; reason: Reason; failed?: string[]; repair?: "now" | "done" | "failed"; agent?: "started" | "failed" | "limit" | "none" };
+const AGENT: Record<NonNullable<Hanging["agent"]>, [de: string, en: string]> = {
+  started: ["ein Agent wurde dafür gestartet", "an agent was started for it"],
+  failed: ["ein Agent ließ sich nicht starten", "an agent could not be started"],
+  limit: ["mehrere Agents haben es nicht behoben", "several agents did not fix it"],
+  none: ["kein Agent möglich, das Projekt liegt nicht auf diesem Rechner", "no agent possible, the project is not on this machine"],
+};
 const REPAIR: Record<NonNullable<Hanging["repair"]>, [de: string, en: string]> = {
   now: ["wird gerade repariert", "being repaired"],
   done: ["automatische Reparatur hat nicht geholfen", "automatic repair did not help"],
   failed: ["automatische Reparatur gescheitert", "automatic repair failed"],
 };
-export const reasonText = (h: Hanging, l: Lang) => TEXT[h.reason][l === "en" ? 1 : 0] + (h.reason === "ci-failed" && h.failed?.length ? " (" + h.failed.slice(0, 3).join(", ") + (h.failed.length > 3 ? ", …" : "") + ")" : "") + (h.repair ? ", " + REPAIR[h.repair][l === "en" ? 1 : 0] : "");
+export const reasonText = (h: Hanging, l: Lang) => TEXT[h.reason][l === "en" ? 1 : 0] + (h.reason === "ci-failed" && h.failed?.length ? " (" + h.failed.slice(0, 3).join(", ") + (h.failed.length > 3 ? ", …" : "") + ")" : "") + (h.repair ? ", " + REPAIR[h.repair][l === "en" ? 1 : 0] : "") + (h.agent ? ", " + AGENT[h.agent][l === "en" ? 1 : 0] : "");
 
 // ---------- GitHub ----------
 const QUERY = `query($q: String!, $after: String) { search(query: $q, type: ISSUE, first: 50, after: $after) { pageInfo { hasNextPage endCursor } nodes { ... on PullRequest {
-  number title url isDraft mergeable mergeStateStatus reviewDecision autoMergeRequest { mergeMethod } labels(first: 30) { nodes { name } }
+  number title url isDraft isCrossRepository headRefName baseRefName mergeable mergeStateStatus reviewDecision autoMergeRequest { mergeMethod } labels(first: 30) { nodes { name } }
   repository { nameWithOwner autoMergeAllowed }
   commits(last: 1) { nodes { commit { oid statusCheckRollup { state contexts(first: 100) { nodes { ... on CheckRun { name conclusion checkSuite { workflowRun { databaseId } } } ... on StatusContext { context state } } } } } } } } } } }`;
 // Eigene PRs in eigenen Repos: PRs bei anderen warten auf deren Betreuer, PRs von anderen entscheidet der Nutzer
@@ -111,6 +121,7 @@ export function parsePr(n: any): PrInfo | null {
     failed: (roll?.contexts?.nodes || []).filter((c: any) => BAD.test(String(c?.conclusion || c?.state || ""))).map((c: any) => String(c.name || c.context || "check")),
     auto: !!n.autoMergeRequest, autoAllowed: !!n.repository.autoMergeAllowed,
     sha: String(n.commits?.nodes?.[0]?.commit?.oid || ""), method: String(n.autoMergeRequest?.mergeMethod || ""),
+    head: String(n.headRefName || ""), base: String(n.baseRefName || ""), fork: !!n.isCrossRepository,
     runs: [...new Set<number>((roll?.contexts?.nodes || []).filter((c: any) => RERUN.test(String(c?.conclusion || ""))).map((c: any) => c.checkSuite?.workflowRun?.databaseId).filter((x: unknown) => typeof x === "number"))],
   };
 }
@@ -178,11 +189,17 @@ type Seen = { reason: Reason; since: number; told?: boolean };
 // fixed je PR: Reparaturen am Commit sha, je Grund Zahl der Fehlversuche und ob es geklappt hat. Bleibt, solange der PR offen ist
 type Fixed = { sha: string; tries: Partial<Record<Reason, { ok: boolean; errors: number }>> };
 const MAX_ERRORS = 3;
-export type PrWatchState = { seen: Record<string, Seen>; fixed?: Record<string, Fixed>; at?: number; hanging?: Hanging[]; checked?: number; error?: string; sent?: Sent[] };
+// agents je PR: letzter Commit, für den ein Agent dran war, und wie viele es schon waren. Jeder Push eines Agents ist ein neuer
+// Commit, ohne Obergrenze ginge das bei einer unlösbaren CI ewig weiter. Bleibt, solange der PR offen ist
+type Agents = { sha: string; count: number; ok: boolean };
+export const MAX_AGENTS = 3;
+export type PrWatchState = { seen: Record<string, Seen>; fixed?: Record<string, Fixed>; agents?: Record<string, Agents>; at?: number; hanging?: Hanging[]; checked?: number; error?: string; sent?: Sent[] };
 export type PrWatchDeps = {
   settings: () => PrWatchSettings; state: PrWatchState; save: (s: PrWatchState) => void;
   load: () => Promise<PrInfo[]>; send: Record<Channel, (l: Hanging[]) => Promise<void>>;
   repair: (p: PrInfo, r: Reason) => Promise<void>;
+  // Agent zum Beheben: "wait" gerade nicht (es arbeitet schon einer daran, zu viele), "none" nicht möglich, sonst startet ihn der Aufruf
+  agent: (p: PrInfo, r: Reason) => Promise<"wait" | "none" | (() => Promise<void>)>;
   ready: () => boolean;   // GitHub-Verbindung da, kein Update im Gang
   quiet: () => boolean;   // Ruhezeit: prüfen ja, melden erst danach
   now?: () => number;
@@ -207,6 +224,7 @@ export class PrWatcher {
       if (notify) this.tried = this.now();
       const all = await this.d.load(), now = this.now(), s = this.d.settings(), skip = new Set(s.skip.map(x => x.toLowerCase()));
       const prs = all.filter(p => !skip.has(p.repo.toLowerCase())), seen: Record<string, Seen> = {}, hanging: Hanging[] = [], due: string[] = [], fixed: Record<string, Fixed> = {};
+      const agents = Object.fromEntries(Object.entries(this.state.agents || {}).filter(([k]) => prs.some(p => p.repo + "#" + p.number === k)));
       for (const p of prs) {
         const key = p.repo + "#" + p.number, old = this.state.seen[key], j = judge(p), was = this.state.fixed?.[key];
         const fix: Fixed | null = was?.sha === p.sha ? { sha: was.sha, tries: { ...was.tries } } : null;
@@ -224,7 +242,24 @@ export class PrWatcher {
         }
         // Laufende CI ist erst nach einer Stunde ein Grund, vorher gehört sie nicht in die Liste
         if (reason === "ci-long" && !ripe) continue;
-        hanging.push({ repo: p.repo, number: p.number, title: p.title, url: p.url, reason, ...(reason === "ci-failed" && p.failed.length ? { failed: p.failed.slice(0, 10) } : {}), ...(repair ? { repair } : {}) });
+        // Ein Agent erst, wenn der Grund lange genug besteht und der Neustart der CI nichts gebracht hat
+        let ag: Hanging["agent"] = agents[key]?.sha === p.sha ? (agents[key].ok ? "started" : "failed") : undefined;
+        if (s.agent && !ag && j !== "unknown" && ripe && repair !== "now" && (reason === "conflict" || (reason === "ci-failed" && p.runs.length > 0 && (!s.repair || !!repair)))) {
+          if ((agents[key]?.count || 0) >= MAX_AGENTS) ag = "limit";
+          else if (notify && s.on) {
+            const go = await this.d.agent(p, reason).catch(x => { console.error("PR-Wächter, Agent " + key + ":", x?.message || x); return "wait" as const; });
+            if (go === "none") ag = "none";
+            else if (go !== "wait") {
+              // Erst merken, dann starten: auch nach einem Absturz gibt es nie zwei Agents zum selben Commit
+              agents[key] = { sha: p.sha, count: (agents[key]?.count || 0) + 1, ok: true };
+              this.set({ ...this.state, agents: { ...this.state.agents, [key]: agents[key] } });
+              ag = "started";
+              delete e.told; // Hing der PR schon gemeldet und wartend: der Start ist eine neue Nachricht wert
+              try { await go(); } catch (x: any) { console.error("PR-Wächter, Agent " + key + ":", x?.message || x); agents[key] = { ...agents[key], ok: false }; ag = "failed"; }
+            }
+          }
+        }
+        hanging.push({ repo: p.repo, number: p.number, title: p.title, url: p.url, reason, ...(reason === "ci-failed" && p.failed.length ? { failed: p.failed.slice(0, 10) } : {}), ...(repair ? { repair } : {}), ...(ag ? { agent: ag } : {}) });
         if (ripe && repair !== "now" && !e.told) due.push(key);
       }
       let sent = this.state.sent;
@@ -237,7 +272,7 @@ export class PrWatcher {
         // Kam die Meldung nirgends an, beim nächsten Mal noch einmal versuchen
         if (sent.some(x => !x.error)) for (const k of due) seen[k].told = true;
       }
-      this.set({ seen, ...(Object.keys(fixed).length ? { fixed } : {}), at: now, hanging, checked: prs.length, ...(sent ? { sent } : {}) });
+      this.set({ seen, ...(Object.keys(fixed).length ? { fixed } : {}), ...(Object.keys(agents).length ? { agents } : {}), at: now, hanging, checked: prs.length, ...(sent ? { sent } : {}) });
     } catch (e: any) {
       // Letzter Stand bleibt stehen, sonst käme nach einer Störung alles noch einmal
       this.set({ ...this.state, error: String(e?.message || e).slice(0, 200) });

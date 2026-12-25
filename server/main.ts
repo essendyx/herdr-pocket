@@ -166,6 +166,7 @@ import { Waechter, hangMinOf, HANG_MINUTES, quietNow, startCap, costCapOf, parse
 import { WeekShare, weekWarnOf, WEEK_WARN_OPTS } from "./weekshare.ts";
 import { budgetRoutes } from "./routes/waechter.ts";
 import { nightRoutes } from "./routes/nightclean.ts";
+import { fixable, fixBranch, fixPrompt, mustWait, projectFor } from "./prfix.ts";
 import { prWatchRoutes } from "./routes/prwatch.ts";
 import { PrWatcher, cleanPrWatch, openPrs, repairPr, watchPush, watchText, watchTitle, type PrWatchState } from "./prwatch.ts";
 import { NightClean, runClean, cfgOf as nightCfgOf, stateOf as nightStateOf, cleanRefs, mergeRefs, seenWork, type AgentRef } from "./nightclean.ts";
@@ -4299,7 +4300,22 @@ setInterval(() => { void dayReporter.tick().catch(e => console.error("Tagesrück
 let prWatchSettings = cleanPrWatch(readJson("pr-watch.json", {}));
 const prWatcher = new PrWatcher({
   settings: () => prWatchSettings, state: readJson<PrWatchState>("pr-watch-state.json", { seen: {} }), save: s => writeJson("pr-watch-state.json", s),
-  load: () => openPrs(exec), repair: (p, r) => repairPr(exec, p, r), ready: () => !!FEATURES.gh && !updateBusy, quiet: () => inQuiet(settings, new Date()),
+  load: () => openPrs(exec), repair: (p, r) => repairPr(exec, p, r),
+  async agent(p, r) {
+    if (!fixable(p)) return "none";
+    const project = await projectFor(exec, PROJECTS_ROOT, listRepos(PROJECTS_ROOT), p.repo);
+    if (!project) return "none";
+    if (!poller.snapshot.ok) return "wait";
+    await noteWork();
+    if (mustWait(p, project, poller.snapshot.agents, agentWork, mcpMaxAgents())) return "wait";
+    const kinds = FEATURES.kinds || [], kind = areaDefault("agent", { engines: kinds })?.engine || kinds[0];
+    if (!kind) return "none";
+    return async () => {
+      await startNewAgent({ agent: kind, project, mode: kind === "claude" ? "auto" : undefined, prompt: fixPrompt(p, r, L()), name: L() === "en" ? "Fix PR #" + p.number : "PR #" + p.number + " reparieren", worktree: fixBranch(p) }, false, { src: "waechter", auto: true });
+      scheduleState();
+    };
+  },
+  ready: () => !!FEATURES.gh && !updateBusy, quiet: () => inQuiet(settings, new Date()),
   send: {
     async push(l) {
       if (!pushHub.count()) throw new Error("Kein Gerät für Push angemeldet");
