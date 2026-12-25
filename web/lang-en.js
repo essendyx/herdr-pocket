@@ -3107,5 +3107,13 @@ window.I18N_EN = {
 "1 ignorierte Datei nicht gesichert": "1 ignored file not saved",
 "Ungültige Uhrzeit": "Invalid time",
 "Ungültiger Wert": "Invalid value",
-"Ungültiges Mindestalter": "Invalid minimum age"
+"Ungültiges Mindestalter": "Invalid minimum age",
+"Zeilen je Agent": "Lines per agent",
+"Einzeilig zeigt nur der offene Agent Modell, Modus und Effort. Gilt auf allen Geräten.": "With one line only the open agent shows model, mode and effort. Applies to all devices.",
+"Zeile {n} zeigt": "Line {n} shows",
+"Was ein Agent nicht hat, fällt weg. Die Art steht nur bei anderen als Claude, Kosten gibt es nur bei Claude.": "What an agent does not have is left out. The type only appears for agents other than Claude, costs are only available for Claude.",
+"Art": "Type",
+"Kontext": "Context",
+"Plan {n}/{m}": "Plan {n}/{m}",
+"Kontext {n} %": "Context {n}%"
 };
