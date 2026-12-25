@@ -140,7 +140,7 @@ test("MCP-Server: hinzufügen öffnet den Editor am Ende, alle Agents angehakt, 
   expect(add.textContent).toBe("+ MCP-Server hinzufügen");
   add.click(); await tick(20);
   const ed = d.querySelector(".mcpl-ed")!;
-  expect(d.querySelector(".mcpl-list")!.nextElementSibling).toBe(ed);
+  expect(d.querySelector("#mcpsGroup .mcpl-list")!.nextElementSibling).toBe(ed);
   expect(d.querySelector("[data-mcps-new]")).toBeNull();
   expect(ed.querySelector("[data-mcps-del]")).toBeNull();
   expect((d.getElementById("mcpsName") as any).readOnly).toBe(false);
@@ -194,7 +194,7 @@ test("MCP-Server: eine Zeile zum Übernehmen aus Claude Code, nur wenn es etwas 
   const imp = d.querySelectorAll(".mcpl-imp");
   expect(imp.length).toBe(1);
   expect(imp[0].textContent).toContain("In Claude Code gefunden: rea, paperless2");
-  expect(d.querySelector(".mcpl-list")!.previousElementSibling).toBe(imp[0]);
+  expect(d.querySelector("#mcpsGroup .mcpl-list")!.previousElementSibling).toBe(imp[0]);
   calls.length = 0;
   (d.querySelector("[data-mcps-import]") as any).click(); await tick();
   expect(calls.find(c => c.p === "/api/mcp-servers/import")!.body).toEqual({ names: ["rea", "paperless2"] });

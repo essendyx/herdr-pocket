@@ -85,6 +85,8 @@ export function agyCatalog(stateDir: string): Catalog {
   return { engine: "agy", name: ENGINE_NAME.agy, models, model: models[0]?.id ?? null, hint: "" };
 }
 
+// Anbieter-IDs der eigenen Endpunkte beginnen so (opencodeendpoints.ts)
+export const OWN_PREFIX = "custom-";
 export function opencodeCatalog(home: string, label = "", stateDir = ""): Catalog {
   let j: any = null;
   try { j = JSON.parse(readFileSync(join(home, ".config/opencode/opencode.json"), "utf8")); } catch {}
@@ -92,16 +94,22 @@ export function opencodeCatalog(home: string, label = "", stateDir = ""): Catalo
   const provName = (pid: string) => String(j?.provider?.[pid]?.name || pid);
   // Varianten (opencodes Effort): "default" ist opencodes Standard ohne Variante
   const opt = (id: string, name: string, variants: string[]): ModelOpt => ({ id, name, desc: provName(id.split("/")[0]), efforts: variants.length ? ["default", ...variants] : [], effort: variants.length ? "default" : null });
-  const models: ModelOpt[] = cache.models.filter(m => SAFE_MODEL.test(m.id)).map(m => opt(m.id, m.name, m.variants));
+  // Eigene Endpunkte (opencodeendpoints.ts): es gilt die Konfiguration, die gemerkte Liste liefert nur die Varianten. So
+  // verschwinden gelöschte Modelle sofort und nicht erst mit der nächsten Liste von opencode.
+  const own = (id: string) => { const i = id.indexOf("/"); return j && id.startsWith(OWN_PREFIX) ? { m: j.provider?.[id.slice(0, i)]?.models?.[id.slice(i + 1)] } : null; };
+  let models: ModelOpt[] = cache.models.filter(m => SAFE_MODEL.test(m.id) && (!own(m.id) || own(m.id)!.m)).map(m => opt(m.id, String(own(m.id)?.m?.name || m.name), m.variants));
   for (const [pid, p] of Object.entries<any>(j?.provider || {})) {
     for (const [mid, m] of Object.entries<any>(p?.models || {})) {
       const id = pid + "/" + mid;
       if (SAFE_MODEL.test(id) && !models.some(x => x.id === id)) models.push(opt(id, String(m?.name || mid), Object.keys(m?.variants || {}).filter(v => SAFE_EFFORT.test(v) && v !== "default")));
     }
   }
+  const first = models[0]?.id ?? null;
+  // Eigene Endpunkte zuerst: hinter den vielen Modellen von opencode selbst fielen sie in gekürzten Listen (agent_options) heraus
+  models = [...models.filter(m => m.id.startsWith(OWN_PREFIX)), ...models.filter(m => !m.id.startsWith(OWN_PREFIX))];
   const def = typeof j?.model === "string" && SAFE_MODEL.test(j.model) ? j.model : null;
   if (def && !models.some(m => m.id === def)) models.unshift({ id: def, name: label || def.split("/").pop()!, desc: def.split("/")[0], efforts: [], effort: null });
-  return { engine: "opencode", name: ENGINE_NAME.opencode, models, model: def ?? models[0]?.id ?? null, modes: cache.modes.length ? cache.modes : undefined, hint: models.length ? "" : "In ~/.config/opencode/opencode.json ist kein Modell eingetragen. Bis dahin gilt die Vorgabe von opencode." };
+  return { engine: "opencode", name: ENGINE_NAME.opencode, models, model: def ?? first, modes: cache.modes.length ? cache.modes : undefined, hint: models.length ? "" : "In ~/.config/opencode/opencode.json ist kein Modell eingetragen. Bis dahin gilt die Vorgabe von opencode." };
 }
 
 export function openaiCatalog(model: string): Catalog {

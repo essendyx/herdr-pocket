@@ -53,6 +53,8 @@ import { fileRoutes } from "./routes/files.ts";
 import { previewRoutes } from "./routes/preview.ts";
 import { setupRoutes } from "./routes/setup.ts";
 import { mcpServerRoutes } from "./routes/mcpservers.ts";
+import { opencodeEndpointRoutes } from "./routes/opencodeendpoints.ts";
+import { syncEndpoints } from "./opencodeendpoints.ts";
 import { ensureLauncher } from "./mcplauncher.ts";
 import type { Kind as McpKind } from "./mcpservers.ts";
 import { webRoutes } from "./routes/web.ts";
@@ -1616,6 +1618,13 @@ const mcpServersApi = mcpServerRoutes({ stateDir: STATE_DIR, home: homedir(), ru
   runIn: async (cmd, cwd, timeoutMs) => { const r = await exec(cmd, { cwd, timeoutMs }); return { code: r.code, out: r.out + r.err }; },
   localHosts: () => [hostname(), ...Object.values(networkInterfaces()).flat().map(a => a ? a.address : "").filter(Boolean)] });
 setTimeout(() => { try { mcpLauncher(); } catch (e) { console.error("MCP-Brücke, Starter:", e); } void mcpServersApi.syncAll().catch(e => console.error("MCP-Server abgleichen:", e)); }, 10_000);
+// Eigene OpenAI-kompatible Endpunkte für opencode; danach die Modellliste neu lesen (Varianten)
+const ocEndpointsApi = opencodeEndpointRoutes({ stateDir: STATE_DIR, home: homedir(), changed: () => { scheduleState(); void refreshOc(true).catch(e => console.error("opencode-Modelle:", e?.message || e)); } });
+function syncOcEndpoints() {
+  if (!(FEATURES.kinds || []).includes("opencode")) return;
+  try { syncEndpoints({ stateDir: STATE_DIR, home: homedir() }); } catch (e: any) { console.error("opencode-Endpunkte abgleichen:", e?.message || e); }
+}
+syncOcEndpoints();
 async function route(req: Request, url: URL): Promise<Response> {
   const p = url.pathname;
   const m = (re: RegExp) => matchRoute(p, re);
@@ -2430,6 +2439,7 @@ async function route(req: Request, url: URL): Promise<Response> {
   }
   { const res = await setupApi(req, url); if (res) return res; }
   { const res = await mcpServersApi(req, url); if (res) return res; }
+  { const res = await ocEndpointsApi(req, url); if (res) return res; }
   { const res = await permRuleApi(req, url); if (res) return res; }
   // Funktionen an- und abschalten (wie install.sh): features.json, dazu Antwortknöpfe und Abo-Anzeige in Claudes Einstellungen
   if (req.method === "GET" && p === "/api/settings/features") return json(featureView());
@@ -2535,6 +2545,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     // Prompt bei jeder Nachricht folgt den Agents wie die Antwortknöpfe
     if (Array.isArray(b.kinds)) { syncEveryPrompt(homedir(), STATE_DIR, FEATURES.kinds); everyKinds.at = 0; }
     if (Array.isArray(b.kinds)) void mcpServersApi.syncAll().catch(e => console.error("MCP-Server abgleichen:", e));
+    if (Array.isArray(b.kinds)) syncOcEndpoints();
     if (Array.isArray(b.kinds) && b.kinds.includes("agy")) void refreshAgy(true);
     if (Array.isArray(b.kinds) && b.kinds.includes("opencode")) void refreshOc(true);
     scheduleState();
