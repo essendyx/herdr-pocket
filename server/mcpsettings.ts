@@ -17,6 +17,7 @@ import { VOICE_DEFAULT } from "./voice.ts";
 import { TTS_DEFAULT, TALK_ENGINES } from "./integ.ts";
 import { DEFAULT_TABS, MIN_MINUTES, MAX_MINUTES, MAX_KEEP } from "./browsertabs.ts";
 import { MAX_OPT_PROMPT } from "./optprompts.ts";
+import { CHANNELS, DEFAULT_DAY_REPORT } from "./dayreport.ts";
 
 // Fristen für alte Anhänge (Tage, 0 = nie löschen), auch von main.ts geprüft
 export const STORAGE_DAYS = [0, 7, 14, 30, 90];
@@ -40,7 +41,7 @@ export type McpSettingsApi = {
   server(): ServerInfo;
 };
 
-type Src = "app" | "features" | "ai" | "mail" | "voice" | "tts" | "telegram" | "remote" | "storage" | "browser" | "status" | "opt" | "models" | "server";
+type Src = "app" | "features" | "ai" | "mail" | "voice" | "tts" | "telegram" | "remote" | "storage" | "browser" | "status" | "opt" | "models" | "dayreport" | "server";
 // Wege je Quelle; base: was PUT braucht, aus dem aktuellen Stand (manche Wege wollen alle Felder, sonst fiele etwas zurück)
 export const SOURCES: Partial<Record<Src, { get: string; put?: string; base?: (v: any) => any }>> = {
   app: { get: "/api/settings", put: "/api/settings", base: v => { const b = JSON.parse(JSON.stringify(v || {})); delete b.modelDefaults; delete b.optFavs; return b; } },
@@ -55,6 +56,7 @@ export const SOURCES: Partial<Record<Src, { get: string; put?: string; base?: (v
   browser: { get: "/api/settings/browser/tabs", put: "/api/settings/browser/tabs", base: v => ({ ...v.tabs }) },
   status: { get: "/api/settings/status-prompt", put: "/api/settings/status-prompt", base: () => ({}) },
   opt: { get: "/api/settings/optimize-prompts", put: "/api/settings/optimize-prompts", base: () => ({}) },
+  dayreport: { get: "/api/settings/day-report", put: "/api/settings/day-report", base: () => ({}) },
   models: { get: "/api/models" },
 };
 
@@ -75,7 +77,7 @@ type Def = {
 };
 
 export const SECTIONS: { id: string; title: string; description: string }[] = [
-  { id: "notifications", title: "Notifications", description: "Push notifications to the user's devices and quiet hours" },
+  { id: "notifications", title: "Notifications", description: "Push notifications to the user's devices, quiet hours and the daily review" },
   { id: "general", title: "General", description: "Name and language of the app, summary above the list" },
   { id: "display", title: "Display", description: "Clock, date format and theme, the same on all devices" },
   { id: "agents", title: "Agents", description: "Putting idle agents to sleep, hang and budget warnings, folder trust" },
@@ -137,6 +139,14 @@ function defs(): Def[] {
     app("notifications.quiet_from", { type: "integer", min: 0, max: 23, default: 22, description: "Start of the quiet hours, full hour 0 to 23", get: v => v.quietFrom ?? 22, put: (b, x) => { b.quietFrom = x; } }),
     app("notifications.quiet_to", { type: "integer", min: 0, max: 23, default: 7, description: "End of the quiet hours, full hour 0 to 23", get: v => v.quietTo ?? 7, put: (b, x) => { b.quietTo = x; } }),
     app("notifications.quiet_all", { type: "boolean", default: false, description: "During quiet hours also no approval pushes, nothing at all", get: v => v.quietAll === true, put: (b, x) => { b.quietAll = x; } }),
+    { key: "notifications.day_report", src: "dayreport", type: "boolean", default: false, description: "Daily review: at day_report_time a summary of what every agent did that day (project, task, result, open points, cost)",
+      get: v => v.on === true, put: (b, x) => { b.on = x; } },
+    { key: "notifications.day_report_time", src: "dayreport", type: "string", maxLength: 5, default: DEFAULT_DAY_REPORT.time, description: "Time of the daily review as HH:MM (server time); 00:00 to 04:59 covers the whole previous day",
+      get: v => v.time || DEFAULT_DAY_REPORT.time, put: (b, x) => { b.time = x; } },
+    { key: "notifications.day_report_channels", src: "dayreport", type: "list", maxItems: 3, default: DEFAULT_DAY_REPORT.channels, values: CHANNELS, description: "Where the daily review goes, one or more; telegram and email must be set up in the app",
+      get: v => v.channels || DEFAULT_DAY_REPORT.channels, put: (b, x) => { b.channels = x; } },
+    { key: "notifications.day_report_email", src: "dayreport", type: "string", maxLength: 600, default: "", description: "E-mail recipients of the daily review, separated by commas; empty sends it to the sender address of the mail server",
+      get: v => v.email || "", put: (b, x) => { b.email = x; } },
     // ---------- Allgemein und Anzeige ----------
     app("general.name", { type: "string", maxLength: 30, default: "herdr", description: "Name of the app (top left, tab title, push), the same on all devices; empty means herdr", get: v => v.name || "herdr", put: (b, x) => { b.name = x; } }),
     app("general.language", { type: "enum", values: ["de", "en"], default: "en", description: "Language of push notifications, mails and texts the app sends to agents (each device keeps its own interface language)", get: v => v.lang || "en", put: (b, x) => { b.lang = x; } }),

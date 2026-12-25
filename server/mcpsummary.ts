@@ -21,11 +21,11 @@ export function prLink(msgs: SumMsg[]): string | undefined {
   return undefined;
 }
 
-const oneLine = (s: string) => s.replace(/```[\s\S]*?```/g, " ").replace(/[*_`#>|]+/g, "").replace(/\s+/g, " ").trim();
+export const oneLine = (s: string) => s.replace(/```[\s\S]*?```/g, " ").replace(/[*_`#>|]+/g, "").replace(/\s+/g, " ").trim();
 // Gedankenstriche durch Komma ersetzen (Vorgabe des Nutzers, gilt auch für vorgelesene Texte)
 export const noDashes = (s: string) => s.replace(/\s*[\u2013\u2014]\s*/g, ", ");
-const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n).replace(/\s+\S*$/, "") + " …" : s);
-const sentences = (s: string, n: number) => (s.match(/[^.!?]+[.!?]+(\s|$)|[^.!?]+$/g) || [s]).slice(0, n).join("").trim();
+export const cut = (s: string, n: number) => (s.length > n ? s.slice(0, n).replace(/\s+\S*$/, "") + " …" : s);
+export const sentences = (s: string, n: number) => (s.match(/[^.!?]+[.!?]+(\s|$)|[^.!?]+$/g) || [s]).slice(0, n).join("").trim();
 
 export const MAX_REPLY = 2500, MAX_INPUT = 9000;
 
@@ -37,7 +37,8 @@ function tasks(msgs: SumMsg[]): { first: string; last: string } {
 }
 
 export const summaryPrompt = (i: SummaryInput): string => summaryMarked(i).text;
-export function summaryMarked(i: SummaryInput): Marked {
+// Was der Agent zu tun hatte und zuletzt geantwortet hat, ohne Anweisung (auch für den Tagesrückblick, dayreport.ts)
+export function summaryContext(i: SummaryInput): Marked {
   const { first, last } = tasks(i.msgs);
   // Die letzten Antworten des Agents, neueste zuletzt, zusammen höchstens MAX_INPUT Zeichen
   const replies: string[] = [];
@@ -49,7 +50,6 @@ export function summaryMarked(i: SummaryInput): Marked {
     if (size + t.length > MAX_INPUT && replies.length) break;
     replies.unshift(t); size += t.length;
   }
-  const lang = i.lang === "en" ? "English" : "German";
   const task = cut(first, 2000), done = replies.join("\n\n---\n\n");
   return joinMarked([
     mark("A coding agent (", v("agent", i.kind), ') worked in the project "', v("projekt", i.project), '"', ...(i.title ? [' on "', v("titel", i.title), '"'] : []), ". Its status now: ", v("status", i.status), "."),
@@ -57,12 +57,18 @@ export function summaryMarked(i: SummaryInput): Marked {
     i.pr ? mark("Pull request ", v("pull request", `#${i.pr.number} (${i.pr.state}): ${i.pr.url}`)) : "",
     "", "<task>", task && mark(v("auftrag", task)), "</task>",
     last ? mark("<latest_request>\n", v("letzter auftrag", cut(last, 1500)), "\n</latest_request>") : "",
-    "", "<latest_replies>", done && mark(v("antworten", done)), "</latest_replies>", "",
+    "", "<latest_replies>", done && mark(v("antworten", done)), "</latest_replies>",
+  ].filter(x => x !== ""), "\n");
+}
+export function summaryMarked(i: SummaryInput): Marked {
+  const lang = i.lang === "en" ? "English" : "German";
+  return joinMarked([
+    summaryContext(i),
     `Summarize the result in ${lang} in 3 to 5 short lines, one plain sentence of at most 25 words each, suited to be read aloud: `
     + "1. what the task was, 2. what was done, 3. what is open or what the agent waits for, 4. the pull request link. "
     + "Leave out points that do not apply: no line saying that nothing is open or that there is no pull request. "
     + "No markdown, no bullets, no numbering, no dashes as punctuation, no introduction.",
-  ].filter(x => x !== ""), "\n");
+  ], "\n");
 }
 
 // Ohne KI: Aufgabe aus der ersten Nachricht, Ergebnis aus der letzten Antwort, PR-Link aus den Nachrichten

@@ -39,7 +39,7 @@ self.addEventListener("push", e => {
     tag: d.tag || d.pane || "herdr",
     // Neue Freigabe im selben Agent: noch einmal melden, nicht still ersetzen
     renotify: !!(d.pane && d.status === "blocked"),
-    data: { pane: d.pane || "", hash: d.hash || "", actions },
+    data: { pane: d.pane || "", hash: d.hash || "", actions, view: d.view || "" },
   };
   // Mit Knöpfen bleibt die Mitteilung stehen, bis man reagiert (wo der Browser das kann)
   if (actions.length) { opts.actions = actions; opts.requireInteraction = true; }
@@ -58,11 +58,12 @@ function setBadge(d) {
   } catch (_) {}
   return Promise.resolve();
 }
-async function openApp(pane) {
-  const url = pane ? "/#agent-" + pane.replace(/:/g, "-") : "/";
+// view: eigene Ansicht statt eines Agents (dayreport: Tagesrückblick)
+async function openApp(pane, view) {
+  const url = view === "dayreport" ? "/#dayreport" : pane ? "/#agent-" + pane.replace(/:/g, "-") : "/";
   const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   for (const c of all) {
-    if ("focus" in c) { c.postMessage({ type: "open", pane }); return c.focus(); }
+    if ("focus" in c) { c.postMessage({ type: "open", pane, view: view || "" }); return c.focus(); }
   }
   return self.clients.openWindow(url);
 }
@@ -99,5 +100,5 @@ self.addEventListener("notificationclick", e => {
     e.waitUntil(answer(data.pane, data.hash, Number(m[1]), a ? a.title : ""));
     return;
   }
-  e.waitUntil(openApp(data.pane || ""));
+  e.waitUntil(openApp(data.pane || "", data.view || ""));
 });

@@ -79,6 +79,7 @@
     if (H.zmClick && H.zmClick(t)) return;
     if (H.statusClick && H.statusClick(t)) return;
     if (H.watchClick && H.watchClick(t)) return;
+    if (H.dayClick && H.dayClick(t)) return;
     if (H.permRulesClick && H.permRulesClick(t)) return;
     if (H.mcpAgentsClick && H.mcpAgentsClick(t)) return;
     if (t.hasAttribute("data-pv-close")) { closePreview(); return; }

@@ -18,6 +18,7 @@ function views() {
     "/api/settings/telegram": { chat: "-100123", groups: [{ id: "-100123", title: "Familie" }, { id: "-100456", title: "Arbeit" }], keyHint: "1234…abcd" },
     "/api/settings/mcp": { available: true, configured: true, mode: "full", maxAgents: 20, autoClose: { hours: 6, scope: "all" }, searchMaxFileMb: 20, url: "https://mcp.example.com/mcp", audHint: "…abcdef" },
     "/api/settings/storage": { days: 30, bytes: 1000 },
+    "/api/settings/day-report": { on: false, time: "21:00", channels: ["push"], email: "", ready: { push: true, telegram: true, email: false } },
     "/api/settings/browser/tabs": { tabs: { on: true, minutes: 30, keep: ["mail.google.com"] } },
     "/api/settings/status-prompt": { prompt: "x".repeat(500), standard: "x".repeat(500), isDefault: true },
     "/api/settings/optimize-prompts": { prompts: { agent: "Eigener Prompt", job: "Standard" }, isDefault: { agent: false, job: true } },
