@@ -57,6 +57,8 @@ function startServer() {
       if (u.pathname === "/api/health/browser" && fake.bhealth) return Response.json(fake.bhealth, { status: fake.bhealth.ok ? 200 : 503 });
       if (u.pathname === "/api/settings/browser/restart" && fake.brestartFail) return Response.json({ error: fake.brestartFail }, { status: 502 });
       if (u.pathname === "/api/settings/browser/restart" && fake.bhealthAfter) { fake.bhealth = fake.bhealthAfter; fake.bhealthAfter = null; return J({ ok: true }); }
+      // Eigene Endpunkte für opencode: fake.OCEP als Liste, Änderungen bestätigt
+      if (u.pathname.startsWith("/api/opencode-endpoints")) return J(req.method === "GET" ? fake.OCEP || { endpoints: [] } : { ok: true });
       // MCP-Server für die Agents: fake.MCPS als Liste, alles andere bestätigt
       if (u.pathname.startsWith("/api/mcp-servers")) {
         if (u.pathname === "/api/mcp-servers/agents") { calls[calls.length - 1].p += u.search; return J(fake.MCPAGENTS || { kinds: ["claude"], entries: [], projects: [], projectNames: [] }); }

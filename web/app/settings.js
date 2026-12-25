@@ -146,6 +146,7 @@
         sblock("KI-Standardmodelle", sgroup("modelDefaultsGroup", modelDefaultsHTML())) +
         sblock("Standard-Effort je Modell", sgroup("effortDefaultsGroup", H.effortDefaultsHTML())) +
         sblock("Hintergrund-KI", sgroup("aiGroup", aiSetHTML())) +
+        (feat().kinds.includes("opencode") ? sblock("Eigene API-Endpunkte (opencode)", sgroup("ocepGroup", ocepSetHTML())) : "") +
         sblock("Bei jeder Nachricht mitschicken", sgroup("everyGroup", everySetHTML())) +
         sblock("Prompts", sgroup("optGroup", optSetHTML()) + sgroup("statusGroup", statusSetHTML())) +
         sblock("Vertrauen", sgroup("trustGroup", trustSetHTML())) +
@@ -423,7 +424,7 @@
       '<div class="chips">' + v.limits.map(n => '<button type="button" data-lead-limit="' + n + '" aria-pressed="' + (v.limit === n) + '">' + n + '</button>').join("") + '</div></div>';
   }
   // Einstellungen der Spracheingabe und der Browser-Integration: vom Server geladen, Gruppen werden einzeln neu gezeichnet
-  const integ = { every: null, lead: null, mcps: null, mcp: null, acct: null, opt: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
+  const integ = { every: null, lead: null, mcps: null, ocep: null, mcp: null, acct: null, opt: null, doctor: null, voice: null, browser: null, tts: null, tg: null, store: null, disk: null, feat: null, ai: null, mail: null, mailSec: null, sec: null, secTotp: null };
   // Funktionen an- und abschalten, wie im Installationsassistenten. Was nicht installiert ist, bleibt grau mit Hinweis.
   function featSetHTML() {
     const v = integ.feat;
@@ -1201,6 +1202,74 @@
           '<small class="muted">Eine Adresse pro Zeile. Ohne Pfad gilt sie für die ganze Domain samt Subdomains, mit Pfad für alle Adressen, die so beginnen.</small>' : "") +
         '<div class="btnrow"><button type="button" class="btn primary" data-btabs-save>Speichern</button></div></div>' : "");
   }
+  // Eigene OpenAI-kompatible Endpunkte für opencode (server/routes/opencodeendpoints.ts), Aufbau wie die Liste der MCP-Server.
+  // Der Schlüssel kommt nie zurück, nur ob einer da ist. ocepEd: offener Editor ({ id: null } für neu), ocepDel: Löschen ist scharf
+  let ocepEd = null, ocepDel = "";
+  const OCEP_STATE = {
+    fehlt: "Fehlt in opencode.json, Speichern trägt ihn wieder ein", belegt: "In opencode.json gibt es einen eigenen Eintrag mit diesem Namen, er bleibt unverändert",
+    fehler: "opencode.json ist nicht lesbar", gesperrt: "In opencode.json ausgeschlossen (enabled_providers oder disabled_providers)",
+  };
+  const ocepFind = id => integ.ocep && integ.ocep.endpoints.find(e => e.id === id);
+  function ocepSetHTML() {
+    const v = integ.ocep;
+    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    const rows = v.endpoints.map(e => ocepRowHTML(e) + (ocepEd && ocepEd.id === e.id ? ocepFormHTML() : "")).join("");
+    return '<div class="row"><small class="muted">OpenAI-kompatible Adressen, z. B. LiteLLM, vLLM oder OpenRouter. Ihre Modelle stehen danach bei opencode zur Wahl. Andere Einträge in opencode.json bleiben unverändert.</small></div>' +
+      (v.broken ? '<div class="row"><small class="muted">opencode-endpoints.json oder opencode-keys.json ist beschädigt, bitte prüfen</small></div>' : "") +
+      '<div class="mcpl-list">' + (rows || '<div class="mcpl-empty"><small class="muted">Noch keine eigenen Endpunkte</small></div>') + '</div>' +
+      (ocepEd && ocepEd.id === null ? ocepFormHTML() : '<div class="mcpl-add"><button type="button" class="btn small" data-ocep-new>+ Endpunkt hinzufügen</button></div>');
+  }
+  function ocepRowHTML(e) {
+    const n = e.models.length, open = !!ocepEd && ocepEd.id === e.id;
+    return '<div class="mcpl' + (open ? " open" : "") + '" data-ocep="' + esc(e.id) + '"><div class="mcpl-line"><b class="mcpl-name" data-noi18n>' + esc(e.name) + '</b>' +
+      '<span class="mcpl-tgt" data-noi18n title="' + esc(e.baseUrl) + '">' + esc(e.baseUrl) + '</span><small class="mcpl-res">' + esc(n === 1 ? T("1 Modell") : T("{n} Modelle", { n: String(n) })) + '</small>' +
+      '<span class="mcpl-btns"><button type="button" class="btn small" data-ocep-edit="' + esc(e.id) + '" aria-expanded="' + open + '">Bearbeiten</button></span></div>' +
+      (OCEP_STATE[e.state] ? '<small class="mcpl-prob">' + OCEP_STATE[e.state] + '</small>' : "") + '</div>';
+  }
+  function ocepFormHTML() {
+    const id = ocepEd.id, e = (id && ocepFind(id)) || { models: [] };
+    return '<div class="mcpl-ed">' + field("ocepName", "Name", e.name, ' maxlength="40" placeholder="z. B. OpenRouter"') +
+      field("ocepUrl", "Base-URL", e.baseUrl, ' inputmode="url" placeholder="https://api.example.com/v1"') +
+      field("ocepKey", "API-Key", "", ' type="password" placeholder="' + (e.hasKey ? "leer lassen: bleibt" : "optional") + '"') +
+      (e.hasKey ? '<button type="button" class="linkbtn" data-ocep-keydel>API-Key entfernen</button>' : "") +
+      area("ocepModels", "Modelle, eines je Zeile", e.models.map(m => m.id + (m.name ? " = " + m.name : "")).join("\n"), "modell-id = Anzeigename") +
+      '<div class="mcpl-edbtns"><button type="button" class="btn primary small" data-ocep-save>Speichern</button><button type="button" class="btn small" data-ocep-cancel>Abbrechen</button>' +
+      (id ? '<button type="button" class="btn small mcpl-del' + (ocepDel === id ? " warn" : "") + '" data-ocep-del="' + esc(id) + '">' + (ocepDel === id ? "Wirklich löschen?" : "Löschen") + '</button>' : "") + '</div></div>';
+  }
+  // Liste und Modellkatalog neu laden, damit die Modelle sofort in jeder Auswahl stehen
+  function ocepReload(msg) {
+    loadModels(true).then(() => { const g = $("#modelDefaultsGroup"); if (g) g.innerHTML = modelDefaultsHTML(); });
+    return API.get("/api/opencode-endpoints").then(v => { integ.ocep = v; paintInteg("ocepGroup"); toast(msg); }, e => toast(e.message));
+  }
+  function ocepClick(t) {
+    const d = t.dataset, open = id => { ocepEd = id === undefined ? null : { id }; ocepDel = ""; paintInteg("ocepGroup"); return true; };
+    const url = id => "/api/opencode-endpoints" + (id ? "/" + encodeURIComponent(id) : "");
+    if (t.hasAttribute("data-ocep-new")) return open(null);
+    if (t.hasAttribute("data-ocep-cancel")) return open(undefined);
+    if (d.ocepEdit) return open(ocepEd && ocepEd.id === d.ocepEdit ? undefined : d.ocepEdit);
+    if (t.hasAttribute("data-ocep-save")) {
+      if (!ocepEd) return true;
+      const b = { name: val("ocepName"), baseUrl: val("ocepUrl"), models: val("ocepModels").split("\n").map(l => {
+        const i = l.indexOf("="); return i < 0 ? { id: l.trim() } : { id: l.slice(0, i).trim(), name: l.slice(i + 1).trim() };
+      }).filter(m => m.id) };
+      const key = val("ocepKey"); if (key) b.key = key;
+      (ocepEd.id ? API.put(url(ocepEd.id), b) : API.post(url(), b)).then(() => { ocepEd = null; return ocepReload("Gespeichert"); }, e => toast(e.message));
+      return true;
+    }
+    if (t.hasAttribute("data-ocep-keydel")) {
+      const e = ocepEd && ocepFind(ocepEd.id); if (!e) return true;
+      API.put(url(e.id), { name: e.name, baseUrl: e.baseUrl, models: e.models, key: null }).then(() => ocepReload("API-Key entfernt"), x => toast(x.message));
+      return true;
+    }
+    if (d.ocepDel) {
+      const id = d.ocepDel;
+      if (ocepDel !== id) { ocepDel = id; paintInteg(); setTimeout(() => { if (ocepDel === id) { ocepDel = ""; paintInteg(); } }, 4000); return true; }
+      ocepDel = "";
+      API.del(url(id)).then(() => { ocepEd = null; return ocepReload("Gelöscht"); }, e => toast(e.message));
+      return true;
+    }
+    return false;
+  }
   // MCP-Server für die Agents (server/routes/mcpservers.ts): kompakte Liste, eine Zeile je Server. Haken je Agent-Art trägt ein
   // oder entfernt den Eintrag der App, Tokens und Variablen bleiben auf dem Server. Der Editor öffnet direkt unter seiner Zeile.
   // mcpsEd: offener Editor ({ name: null } für neu, type), mcpsDel: Name, dessen Löschen scharf ist, mcpsHealth: Testergebnisse
@@ -1573,6 +1642,7 @@
     paintGroup("statusGroup", statusSetHTML, f("statusGroup"));
     paintGroup("featGroup", featSetHTML, f("featGroup"));
     paintGroup("mcpsGroup", mcpsSetHTML, f("mcpsGroup"));
+    paintGroup("ocepGroup", ocepSetHTML, f("ocepGroup"));
     paintGroup("leadGroup", leadSetHTML, f("leadGroup"));
   }
   function loadInteg() {
@@ -1587,6 +1657,7 @@
     API.get(NIGHT).then(nightGot).catch(() => {});
     API.get("/api/settings/mcp").then(v => { integ.mcp = v; paintInteg(); }).catch(() => {});
     API.get("/api/mcp-servers").then(v => { integ.mcps = v; paintInteg(); }).catch(() => {});
+    if (feat().kinds.includes("opencode")) API.get("/api/opencode-endpoints").then(v => { integ.ocep = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/missions").then(v => { integ.lead = { limit: Number(v.limit), limits: (Array.isArray(v.limits) ? v.limits : []).map(Number).filter(n => n > 0) }; paintInteg(); }).catch(() => {});
     loadDisk();
     API.get("/api/settings/status-prompt").then(v => { integ.status = v; paintInteg(); }).catch(e => toast(e.message));
@@ -1611,6 +1682,7 @@
   let restartArmed = 0;
   function integClick(t) {
     if (mcpsClick(t)) return true;
+    if (ocepClick(t)) return true;
     if (t.hasAttribute("data-doctor-run")) { loadDoctor(); return true; }
     if (t.hasAttribute("data-doctor-brestart")) { doctorRestartBrowser(t.dataset.level); return true; }
     if (acctClick(t)) return true;
