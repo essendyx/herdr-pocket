@@ -19,6 +19,7 @@ function views() {
     "/api/settings/mcp": { available: true, configured: true, mode: "full", maxAgents: 20, autoClose: { hours: 6, scope: "all" }, searchMaxFileMb: 20, url: "https://mcp.example.com/mcp", audHint: "…abcdef" },
     "/api/settings/storage": { days: 30, bytes: 1000 },
     "/api/settings/day-report": { on: false, time: "21:00", channels: ["push"], email: "", ready: { push: true, telegram: true, email: false } },
+    "/api/settings/pr-watch": { on: false, channels: ["push"], email: "", skip: ["me/app"], gh: true, ready: { push: true, telegram: true, email: false }, last: null },
     "/api/settings/worktree-cleanup": { on: true, time: "03:30", minDays: 7, dry: true, gh: true, running: false, last: null },
     "/api/settings/browser/tabs": { tabs: { on: true, minutes: 30, keep: ["mail.google.com"] } },
     "/api/settings/status-prompt": { prompt: "x".repeat(500), standard: "x".repeat(500), isDefault: true },

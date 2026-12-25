@@ -18,6 +18,7 @@ import { TTS_DEFAULT, TALK_ENGINES } from "./integ.ts";
 import { DEFAULT_TABS, MIN_MINUTES, MAX_MINUTES, MAX_KEEP } from "./browsertabs.ts";
 import { MAX_OPT_PROMPT } from "./optprompts.ts";
 import { CHANNELS, DEFAULT_DAY_REPORT } from "./dayreport.ts";
+import { MAX_SKIP } from "./prwatch.ts";
 import { CLEAN_DEFAULT, MAX_DAYS } from "./nightclean.ts";
 import { ROW_PARTS, ROWS_DEFAULT } from "./agentrows.ts";
 
@@ -43,7 +44,7 @@ export type McpSettingsApi = {
   server(): ServerInfo;
 };
 
-type Src = "app" | "features" | "ai" | "mail" | "voice" | "tts" | "telegram" | "remote" | "storage" | "nightclean" | "browser" | "status" | "opt" | "models" | "dayreport" | "server";
+type Src = "app" | "features" | "ai" | "mail" | "voice" | "tts" | "telegram" | "remote" | "storage" | "nightclean" | "browser" | "status" | "opt" | "models" | "dayreport" | "prwatch" | "server";
 // Wege je Quelle; base: was PUT braucht, aus dem aktuellen Stand (manche Wege wollen alle Felder, sonst fiele etwas zurück)
 export const SOURCES: Partial<Record<Src, { get: string; put?: string; base?: (v: any) => any }>> = {
   app: { get: "/api/settings", put: "/api/settings", base: v => { const b = JSON.parse(JSON.stringify(v || {})); delete b.modelDefaults; delete b.effortDefaults; delete b.optFavs; return b; } },
@@ -60,6 +61,7 @@ export const SOURCES: Partial<Record<Src, { get: string; put?: string; base?: (v
   status: { get: "/api/settings/status-prompt", put: "/api/settings/status-prompt", base: () => ({}) },
   opt: { get: "/api/settings/optimize-prompts", put: "/api/settings/optimize-prompts", base: () => ({}) },
   dayreport: { get: "/api/settings/day-report", put: "/api/settings/day-report", base: () => ({}) },
+  prwatch: { get: "/api/settings/pr-watch", put: "/api/settings/pr-watch", base: () => ({}) },
   models: { get: "/api/models" },
 };
 
@@ -80,7 +82,7 @@ type Def = {
 };
 
 export const SECTIONS: { id: string; title: string; description: string }[] = [
-  { id: "notifications", title: "Notifications", description: "Push notifications to the user's devices, quiet hours and the daily review" },
+  { id: "notifications", title: "Notifications", description: "Push notifications to the user's devices, quiet hours, the daily review and the pull request watcher" },
   { id: "general", title: "General", description: "Name and language of the app, summary above the list" },
   { id: "display", title: "Display", description: "Clock, date format, theme and the lines per agent in the list, the same on all devices" },
   { id: "agents", title: "Agents", description: "Putting idle agents to sleep, hang and budget warnings, cost limit, folder trust" },
@@ -152,6 +154,14 @@ function defs(): Def[] {
       get: v => v.channels || DEFAULT_DAY_REPORT.channels, put: (b, x) => { b.channels = x; } },
     { key: "notifications.day_report_email", src: "dayreport", type: "string", maxLength: 600, default: "", description: "E-mail recipients of the daily review, separated by commas; empty sends it to the sender address of the mail server",
       get: v => v.email || "", put: (b, x) => { b.email = x; } },
+    { key: "notifications.pr_watch", src: "prwatch", type: "boolean", default: false, description: "Pull request watcher: checks the user's open pull requests in their own GitHub repositories every 10 minutes and reports each one that is stuck once (conflict, CI failed or never started, auto-merge off). Read only, needs the GitHub connection",
+      get: v => v.on === true, put: (b, x) => { b.on = x; } },
+    { key: "notifications.pr_watch_channels", src: "prwatch", type: "list", maxItems: 3, default: DEFAULT_DAY_REPORT.channels, values: CHANNELS, description: "Where the pull request watcher reports, one or more; telegram and email must be set up in the app",
+      get: v => v.channels || DEFAULT_DAY_REPORT.channels, put: (b, x) => { b.channels = x; } },
+    { key: "notifications.pr_watch_email", src: "prwatch", type: "string", maxLength: 600, default: "", description: "E-mail recipients of the pull request watcher, separated by commas; empty sends it to the sender address of the mail server",
+      get: v => v.email || "", put: (b, x) => { b.email = x; } },
+    { key: "notifications.pr_watch_skip", src: "prwatch", type: "list", maxItems: MAX_SKIP, maxLength: 201, description: "Repositories the pull request watcher leaves out, each as owner/name",
+      get: v => v.skip || [], put: (b, x) => { b.skip = x; } },
     // ---------- Allgemein und Anzeige ----------
     app("general.name", { type: "string", maxLength: 30, default: "herdr", description: "Name of the app (top left, tab title, push), the same on all devices; empty means herdr", get: v => v.name || "herdr", put: (b, x) => { b.name = x; } }),
     app("general.language", { type: "enum", values: ["de", "en"], default: "en", description: "Language of push notifications, mails and texts the app sends to agents (each device keeps its own interface language)", get: v => v.lang || "en", put: (b, x) => { b.lang = x; } }),

@@ -1,0 +1,79 @@
+// herdr App, Teil prwaechter.js. PR-Wächter (server/prwatch.ts): Einstellungen unter Benachrichtigungen (an/aus, Kanäle,
+// ausgelassene Repos), „Jetzt prüfen“ und die hängenden Pull Requests als Sheet, das auch die Push-Nachricht öffnet (#prwatch).
+// Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
+(function () {
+  const H = window.HerdrApp;
+  const { $, API, esc, T, PL, toast } = H;
+  const URL_SET = "/api/settings/pr-watch";
+  let v = null, timer = 0;
+  const CH = [["push", "Push"], ["telegram", "Telegram"], ["email", "E-Mail"]];
+  const row = (label, sub, inner, col) => '<div class="row' + (col ? " col" : "") + '"><div class="lbl">' + esc(label) + (sub ? "<small>" + esc(sub) + "</small>" : "") + "</div>" + inner + "</div>";
+  const field = (id, label, val, ph, attr) => '<div class="row"><div class="field" style="flex:1;margin:0"><label for="' + id + '">' + esc(label) + '</label><input id="' + id + '" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="' + esc(val) + '" placeholder="' + esc(ph) + '"></div><button type="button" class="btn" ' + attr + ">" + esc(T("Speichern")) + "</button></div>";
+
+  function lastText() {
+    const l = v.last;
+    if (v.running) return T("Prüft gerade …");
+    if (!l) return T("Noch nicht geprüft");
+    if (l.error) return T("Fehlgeschlagen: {fehler}", { fehler: T(l.error) });
+    const bad = l.sent.filter(s => s.error).map(s => CH.find(c => c[0] === s.channel)[1] + ": " + T(s.error));
+    const when = I18N.date(new Date(l.at), { day: "numeric", month: "long" }) + ", " + new Date(l.at).toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" });
+    return when + ": " + PL(l.checked, "{n} offener PR", "{n} offene PRs") + ", " + (l.hanging.length ? PL(l.hanging.length, "{n} hängt", "{n} hängen") : T("keiner hängt")) + (bad.length ? ". " + T("Nicht verschickt: {fehler}", { fehler: bad.join("; ") }) : "");
+  }
+  function setHTML() {
+    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    const need = CH.filter(c => c[0] !== "push" && !v.ready[c[0]]).map(c => c[1]);
+    let h = row(T("PR-Wächter"), v.gh ? T("Prüft alle 10 Minuten deine offenen Pull Requests in deinen GitHub-Repos und meldet, wenn einer hängt: Konflikt, CI rot oder nie gestartet, Auto-Merge aus.") : T("Braucht die GitHub-Verbindung"),
+      '<button type="button" class="switch" role="switch" data-prw-on aria-checked="' + v.on + '" aria-label="' + esc(T("PR-Wächter")) + '"' + (!v.gh && !v.on ? " disabled" : "") + "></button>");
+    h += row(T("Schicken per"), need.length ? T("Erst weiter unten einrichten: {namen}", { namen: need.join(", ") }) : T("Auch mehrere"),
+      '<div class="chips">' + CH.map(([k, l]) => { const on = v.channels.includes(k); return '<button type="button" data-prw-ch="' + k + '" aria-pressed="' + on + '"' + (!on && k !== "push" && !v.ready[k] ? " disabled" : "") + ">" + esc(l) + "</button>"; }).join("") + "</div>", true);
+    if (v.channels.includes("email")) h += field("prwMail", T("E-Mail-Empfänger"), v.email, v.sender || "ich@example.com", 'data-prw-mail');
+    h += field("prwSkip", T("Repos auslassen"), v.skip.join(", "), T("besitzer/name, mehrere mit Komma"), "data-prw-skip");
+    return h + '<div class="row col"><div class="lbl">' + esc(T("Letzte Prüfung")) + '<small id="prwLast" role="status" data-noi18n>' + esc(lastText()) + "</small></div>" +
+      '<div class="btnrow"><button type="button" class="btn" data-prw-run' + (v.running || !v.gh ? " disabled" : "") + ">" + esc(T("Jetzt prüfen")) + "</button>" +
+      (v.last && v.last.hanging.length ? '<button type="button" class="btn" data-prw-show>' + esc(T("Ansehen")) + "</button>" : "") + "</div></div>";
+  }
+  // Wer gerade in einem Feld tippt, verliert es nicht: dann nur die Zeile mit dem Stand auffrischen
+  function paint(force) {
+    const g = $("#prwGroup"); if (!g) return;
+    const f = document.activeElement;
+    if (!force && v && f && (f.id === "prwSkip" || f.id === "prwMail")) { const l = $("#prwLast"); if (l) l.textContent = lastText(); return; }
+    g.innerHTML = setHTML();
+  }
+  // Solange geprüft wird, den Stand nachfragen
+  function got(x, force) {
+    v = x; paint(force);
+    clearTimeout(timer);
+    if (v.running) timer = setTimeout(load, 1500);
+  }
+  const load = () => API.get(URL_SET).then(x => { if (x && x.ready) got(x); }).catch(() => {});
+  const save = b => API.put(URL_SET, b).then(x => { got(x, true); toast(T("Gespeichert")); }).catch(e => { toast(e.message); });
+
+  async function show() {
+    await load();
+    const l = v && v.last ? v.last.hanging : [];
+    $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="' + esc(T("Hängende Pull Requests")) + '"><div class="grab"></div><h3>' + esc(T("Hängende Pull Requests")) + "</h3>" +
+      (l.length ? '<div class="group prwlist">' + l.map(p => '<div class="row"><div class="lbl" data-noi18n>' + (/^https:\/\/github\.com\//.test(p.url) ? '<a href="' + esc(p.url) + '" target="_blank" rel="noopener">' + esc(p.repo + " #" + p.number) + "</a>" : esc(p.repo + " #" + p.number)) + "<small>" + esc(p.title) + "</small><small>" + esc(p.text) + "</small></div></div>").join("") + "</div>" : "<p>" + esc(T("Gerade hängt kein Pull Request")) + "</p>") +
+      '<div class="stack"><button type="button" class="btn" data-close-btn>' + esc(T("Schließen")) + "</button></div></div></div>";
+  }
+  // Klicks aus events.js: true, wenn erledigt
+  function click(t) {
+    if (t.hasAttribute("data-prw-on")) { save({ on: !v.on }); return true; }
+    if (t.dataset.prwCh) { const k = t.dataset.prwCh; save({ channels: v.channels.includes(k) ? v.channels.filter(x => x !== k) : [...v.channels, k] }); return true; }
+    if (t.hasAttribute("data-prw-mail")) { save({ email: $("#prwMail").value.trim() }); return true; }
+    if (t.hasAttribute("data-prw-skip")) { save({ skip: $("#prwSkip").value }); return true; }
+    if (t.hasAttribute("data-prw-run")) { API.post(URL_SET + "/run", {}).then(x => got(x)).catch(e => toast(e.message)); return true; }
+    if (t.hasAttribute("data-prw-show")) { show(); return true; }
+    return false;
+  }
+  // Direkt-Link aus der Push-Nachricht, beim Start und in der offenen App
+  function hash() {
+    if (location.hash !== "#prwatch") return;
+    history.replaceState(history.state, "", location.pathname);
+    const w = setInterval(() => { if (H.loaded) { clearInterval(w); show(); } }, 100);
+    setTimeout(() => clearInterval(w), 10000);
+  }
+  hash();
+  window.addEventListener("hashchange", hash);
+
+  Object.assign(H, { prwSetHTML: setHTML, prwLoad: load, prwShow: show, prwClick: click });
+})();

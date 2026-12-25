@@ -11,7 +11,7 @@ import { mark, v, type Marked, type Span } from "./spans.ts";
 // view: beim Antippen diese Ansicht öffnen statt eines Agents
 // tag: eigene Kennung der Mitteilung (sonst das Fenster), damit sie eine andere desselben Agents nicht ersetzt
 export type PushAction = { action: string; title: string };
-export type Payload = { title: string; body: string; pane: string; status?: Status; waiting?: number; hash?: string; actions?: PushAction[]; tag?: string; view?: "dayreport"; budget?: number };
+export type Payload = { title: string; body: string; pane: string; status?: Status; waiting?: number; hash?: string; actions?: PushAction[]; tag?: string; view?: "dayreport" | "prwatch"; budget?: number };
 type Sub = { endpoint: string; keys: { p256dh: string; auth: string } };
 type Sender = (sub: Sub, data: string) => Promise<unknown>;
 

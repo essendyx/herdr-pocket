@@ -59,9 +59,9 @@ function setBadge(d) {
   } catch (_) {}
   return Promise.resolve();
 }
-// view: eigene Ansicht statt eines Agents (dayreport: Tagesrückblick)
+// view: eigene Ansicht statt eines Agents (dayreport: Tagesrückblick, prwatch: hängende Pull Requests)
 async function openApp(pane, view) {
-  const url = view === "dayreport" ? "/#dayreport" : pane ? "/#agent-" + pane.replace(/:/g, "-") : "/";
+  const url = view === "dayreport" || view === "prwatch" ? "/#" + view : pane ? "/#agent-" + pane.replace(/:/g, "-") : "/";
   const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   for (const c of all) {
     if ("focus" in c) { c.postMessage({ type: "open", pane, view: view || "" }); return c.focus(); }

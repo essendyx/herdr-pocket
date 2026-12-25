@@ -166,6 +166,8 @@ import { Waechter, hangMinOf, HANG_MINUTES, quietNow, startCap, costCapOf, parse
 import { WeekShare, weekWarnOf, WEEK_WARN_OPTS } from "./weekshare.ts";
 import { budgetRoutes } from "./routes/waechter.ts";
 import { nightRoutes } from "./routes/nightclean.ts";
+import { prWatchRoutes } from "./routes/prwatch.ts";
+import { PrWatcher, cleanPrWatch, openPrs, watchPush, watchText, watchTitle, type PrWatchState } from "./prwatch.ts";
 import { NightClean, runClean, cfgOf as nightCfgOf, stateOf as nightStateOf, cleanRefs, mergeRefs, seenWork, type AgentRef } from "./nightclean.ts";
 import { cleanRows } from "./agentrows.ts";
 import { loadFeatures, saveFeatures, availability, answersState, setAnswers, usageState, setUsage, tipsState, setTips } from "./features.ts";
@@ -2645,6 +2647,10 @@ async function route(req: Request, url: URL): Promise<Response> {
   if ((req.method === "GET" && p === "/api/settings/worktree-cleanup") || (req.method === "PUT" && p === "/api/settings/worktree-cleanup") || p === "/api/settings/worktree-cleanup/run") {
     const res = await nightApi(req, url); if (res) return res;
   }
+  // PR-Wächter (routes/prwatch.ts), sofort prüfen unter /run
+  if ((req.method === "GET" && p === "/api/settings/pr-watch") || (req.method === "PUT" && p === "/api/settings/pr-watch") || p === "/api/settings/pr-watch/run") {
+    const res = await prWatchApi(req, url); if (res) return res;
+  }
   if (req.method === "GET" && p === "/api/settings/caches") return json({ disk: diskUsage(cacheDeps()), busy: cleaning(), caches: await listCaches(cacheDeps()) });
   if (req.method === "POST" && p === "/api/settings/caches/clean") {
     if (cleaning()) return fail(409, "Aufräumen läuft schon");
@@ -4287,6 +4293,35 @@ function dayView() {
   };
 }
 setInterval(() => { void dayReporter.tick().catch(e => console.error("Tagesrückblick:", e)); }, 30_000);
+
+// PR-Wächter (prwatch.ts): hängende eigene Pull Requests in allen Repos des GitHub-Kontos. herdr-pocket lässt er als Vorgabe
+// aus, dort meldet schon der Workflow pr-waechter.yml. Kanäle wie beim Tagesrückblick.
+let prWatchSettings = cleanPrWatch(readJson("pr-watch.json", {}), [POCKET_REPO]);
+const prWatcher = new PrWatcher({
+  settings: () => prWatchSettings, state: readJson<PrWatchState>("pr-watch-state.json", { seen: {} }), save: s => writeJson("pr-watch-state.json", s),
+  load: () => openPrs(exec), ready: () => !!FEATURES.gh && !updateBusy, quiet: () => inQuiet(settings, new Date()),
+  send: {
+    async push(l) {
+      if (!pushHub.count()) throw new Error("Kein Gerät für Push angemeldet");
+      await pushHub.notifyAll({ ...watchPush(l, L()), pane: "", tag: "prwatch", view: "prwatch" });
+    },
+    async telegram(l) {
+      const token = telegramToken(STATE_DIR), chat = telegramOf(STATE_DIR)?.chat;
+      if (!dayReady("telegram") || !token || !chat) throw new Error("Telegram ist nicht eingerichtet");
+      await sendTelegram(token, chat, watchText(l, L(), true));
+    },
+    async email(l) {
+      const smtp = loadSmtp(STATE_DIR);
+      if (!smtp || !dayReady("email")) throw new Error("Kein Mailserver eingerichtet");
+      await sendMail(smtp, smtpPass(STATE_DIR), addresses(prWatchSettings.email || smtp.from), appName() + ": " + watchTitle(l.length, L()), watchText(l, L(), false), undefined, appName());
+    },
+  },
+});
+const prWatchApi = prWatchRoutes({
+  watcher: prWatcher, settings: () => prWatchSettings, save: s => { prWatchSettings = s; writeJson("pr-watch.json", s); },
+  gh: () => !!FEATURES.gh, ready: dayReady, devices: () => pushHub.count(), sender: daySender, lang: L,
+});
+setInterval(() => { void prWatcher.tick().catch(e => console.error("PR-Wächter:", e?.message || e)); }, 30_000);
 
 // Nächtliches Aufräumen (nightclean.ts): alte Worktrees und Branches beendeter Agents, deren PR gemergt oder geschlossen ist.
 // Wer woran gearbeitet hat, merkt sich die App alle 5 Minuten in agent-work.json (Arbeitsordner und gepushte Branches).
