@@ -162,7 +162,7 @@ import { ctlRequest, ctlAvailable, ctlFailure } from "./ctlclient.ts";
 import { BrowserPower } from "./browserpower.ts";
 import { Accounts } from "./accounts.ts";
 import { setupSteps, setupDone, shouldShow } from "./setup.ts";
-import { Waechter, hangMinOf, HANG_MINUTES, quietNow } from "./waechter.ts";
+import { Waechter, hangMinOf, HANG_MINUTES, quietNow, startCap, costCapOf, parseCostCap, BudgetError } from "./waechter.ts";
 import { WeekShare, weekWarnOf, WEEK_WARN_OPTS } from "./weekshare.ts";
 import { budgetRoutes } from "./routes/waechter.ts";
 import { nightRoutes } from "./routes/nightclean.ts";
@@ -847,9 +847,12 @@ const shares = new Map<string, { at: number; title: string; text: string; url: s
 // Startauftrag, den ein blockierendes Terminal (z. B. Ordner-Vertrauen) aufhält: geht raus, sobald der Agent frei ist
 actions.onPending = (pane, text, cwd, meta) => { queue.push(pane, text, undefined, cwd || homeOf(agentOf(pane)), meta); scheduleState(); };
 const queue = new PromptQueue(join(STATE_DIR, "queue.json"));
-// Neue Nachricht einreihen statt senden: der Agent arbeitet, seine Warteschlange wird gerade zusammengefasst (queuemerge.ts)
-// oder davor steht noch ein Wechsel von Modell oder Effort (queuedeliver.ts)
-const holdsBack = (a: Agent) => a.status === "working" || queue.locked(a.id) || delivery.waits(a.id);
+// Neue Nachricht einreihen statt senden: der Agent arbeitet, seine Warteschlange wird gerade zusammengefasst (queuemerge.ts),
+// davor steht noch ein Wechsel von Modell oder Effort (queuedeliver.ts) oder sein Kostendeckel ist erreicht und du hast noch
+// nicht entschieden (waechter.ts)
+const atCap = (id: string) => { const a = agentOf(id); return !!a && !!waechter?.capped(a); };
+queue.paused = atCap;
+const holdsBack = (a: Agent) => a.status === "working" || queue.locked(a.id) || delivery.waits(a.id) || atCap(a.id);
 const prc = new PrComments(join(STATE_DIR, "prcomments.json"), exec);
 // Dieselbe Nachricht an denselben Agent kurz hintereinander nur einmal (server/doppelt.ts)
 const doppelt = new Doppelsperre();
@@ -1747,7 +1750,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     let at: number | undefined;
     try { at = sendAt(b, usageFor(a.kind, USAGE_SRC)); } catch (e: any) { return fail(400, e.message); }
     if (at) { queue.push(a.id, text, at, homeOf(a), meta); scheduleState(); return json({ queued: true, at }); }
-    if (((a.status === "working" || delivery.waits(a.id)) && !b.now) || queue.locked(a.id) || delivery.applying(a.id)) {
+    if (((a.status === "working" || delivery.waits(a.id)) && !b.now) || queue.locked(a.id) || delivery.applying(a.id) || atCap(a.id)) {
       queue.push(a.id, text, undefined, homeOf(a), meta); scheduleState();
       if (b.runline) { markRunSent(a, text); broadcast({ type: "feed", pane: a.id }); }
       return json({ queued: true });
@@ -1817,6 +1820,7 @@ async function route(req: Request, url: URL): Promise<Response> {
   }
   if ((r = m(/^\/api\/agents\/([^/]+)\/queue\//)) && queue.locked(r[1])) return fail(409, "Die Warteschlange wird gerade zusammengefasst");
   if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/queue\/([\w-]+)\/send$/))) {
+    if (atCap(r[1])) return fail(409, "Kostendeckel erreicht: erst weitermachen oder das Limit erhöhen");
     if (delivery.applying(r[1])) return fail(409, "Modell und Effort werden gerade umgestellt");
     // Gescheiterter Wechsel von Modell oder Effort: noch einmal versuchen
     if (queue.retryCfg(r[1], r[2])) { scheduleState(); deliverQueued(r[1]); return json({ ok: true }); }
@@ -1974,7 +1978,9 @@ async function route(req: Request, url: URL): Promise<Response> {
     const b = await body();
     const kind = r[2] === "claude" ? "claude" : String(b.agent || "");
     if (!(FEATURES.kinds || []).includes(kind)) return fail(400, "Dieser Agent ist nicht eingerichtet");
-    await actions.agentHere(r[1], kind, { mode: b.mode, ...agentPick(kind, b.model ? String(b.model) : undefined, b.effort ? String(b.effort) : undefined) }); return json({ ok: true });
+    await actions.agentHere(r[1], kind, { mode: b.mode, ...agentPick(kind, b.model ? String(b.model) : undefined, b.effort ? String(b.effort) : undefined) });
+    waechter.started(r[1], "", kind, startCap(undefined, kind, settings));
+    return json({ ok: true });
   }
   if (req.method === "DELETE" && (r = m(/^\/api\/panes\/([^/]+)$/))) { await actions.closePane(r[1]); return json({ ok: true }); }
   if (req.method === "DELETE" && (r = m(/^\/api\/spaces\/([^/]+)$/))) { await actions.closeSpace(r[1]); return json({ ok: true }); }
@@ -2906,12 +2912,14 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (b.effortDefaults !== undefined) { const r = cleanEfforts(b.effortDefaults, effortDefaults, baseCatalogs()); if (typeof r === "string") return fail(400, r); effortDefaults = r; }
     let optFavs = settings.optFavs;
     if (b.optFavs !== undefined) { const r = cleanOptFavs(b.optFavs); if (typeof r === "string") return fail(400, r); optFavs = r; }
+    let costCap = costCapOf(settings);
+    if (b.costCap !== undefined) { try { costCap = parseCostCap(b.costCap); } catch (e) { if (e instanceof BudgetError) return fail(400, e.message); throw e; } }
     const agentRows = cleanRows(b.agentRows, settings.agentRows);
     const hour = (v: unknown, old: number | undefined) => (v != null && Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 23 ? Number(v) : old);
     settings = { notify: { blocked: !!b.notify?.blocked, done: !!b.notify?.done, working: !!b.notify?.working, detail: typeof b.notify?.detail === "boolean" ? b.notify.detail : settings.notify.detail === true, ask: typeof b.notify?.ask === "boolean" ? b.notify.ask : settings.notify.ask !== false, buttons: typeof b.notify?.buttons === "boolean" ? b.notify.buttons : settings.notify.buttons !== false },
       quiet: !!b.quiet, quietFrom: hour(b.quietFrom, settings.quietFrom), quietTo: hour(b.quietTo, settings.quietTo), quietAll: typeof b.quietAll === "boolean" ? b.quietAll : settings.quietAll === true, sleepHours, lang, name: cleanName(b.name, settings.name || "herdr"), autoTrust: typeof b.autoTrust === "boolean" ? b.autoTrust : !!settings.autoTrust, modelDefaults, ...(effortDefaults ? { effortDefaults } : {}),
       hangMin: b.hangMin != null && HANG_MINUTES.includes(Number(b.hangMin)) ? Number(b.hangMin) : hangMinOf(settings),
-      weekWarn: b.weekWarn != null && WEEK_WARN_OPTS.includes(Number(b.weekWarn)) ? Number(b.weekWarn) : weekWarnOf(settings), brief: typeof b.brief === "boolean" ? b.brief : settings.brief === true, handover: typeof b.handover === "boolean" ? b.handover : settings.handover !== false, ...(optFavs ? { optFavs } : {}), ...(agentRows ? { agentRows } : {}), ...pickPrefs(b, settings) };
+      weekWarn: b.weekWarn != null && WEEK_WARN_OPTS.includes(Number(b.weekWarn)) ? Number(b.weekWarn) : weekWarnOf(settings), brief: typeof b.brief === "boolean" ? b.brief : settings.brief === true, handover: typeof b.handover === "boolean" ? b.handover : settings.handover !== false, ...(costCap ? { costCap } : {}), ...(optFavs ? { optFavs } : {}), ...(agentRows ? { agentRows } : {}), ...pickPrefs(b, settings) };
     setAppLang(lang);
     writeJson("settings.json", settings);
     return json(settings);
@@ -3429,7 +3437,7 @@ const mcpDeps: McpDeps = {
       ended: ended.map(e => ({ project: e.project, kind: e.kind, title: e.title, started: startOf(starts, { sessionId: e.sessionId }), endedAt: e.endedAt, origin: e.origin, session: e.sessionId })),
     };
   },
-  agents: () => poller.snapshot.agents.map(a => ({ id: a.id, project: a.project, kind: a.kind || "claude", status: mcpWaiting(a) ? "blocked" : a.status, title: plainTitle(a.title), waiting: mcpWaiting(a), session: a.sessionId || undefined, queued: queue.list(a.id).length, origin: originOf(origins, a), autonomous: isAuto(autoAgents, a.id) || undefined })),
+  agents: () => poller.snapshot.agents.map(a => ({ id: a.id, project: a.project, kind: a.kind || "claude", status: mcpWaiting(a) ? "blocked" : a.status, title: plainTitle(a.title), waiting: mcpWaiting(a), session: a.sessionId || undefined, queued: queue.list(a.id).length, origin: originOf(origins, a), autonomous: isAuto(autoAgents, a.id) || undefined, budget: waechter.view(a) })),
   async chat(id, limit) {
     const a = agentOf(id); if (!a) return [];
     const i = await session(a);
@@ -3663,7 +3671,7 @@ const mcpDeps: McpDeps = {
     mcpWrite();
     const mode = o.mode || (o.kind === "claude" ? "auto" : undefined);
     let r: Awaited<ReturnType<typeof startNewAgent>>;
-    try { r = await startNewAgent({ agent: o.kind, project: o.project, mode, model: o.model, effort: o.effort, prompt: o.prompt, name: o.title, worktree: o.branch }, true, { src: o.origin === "lead" ? "lead" : "mcp", auto: o.origin === "lead", vars: o.vars }); }
+    try { r = await startNewAgent({ agent: o.kind, project: o.project, mode, model: o.model, effort: o.effort, prompt: o.prompt, name: o.title, worktree: o.branch, costLimit: o.costLimit }, true, { src: o.origin === "lead" ? "lead" : "mcp", auto: o.origin === "lead", vars: o.vars }); }
     catch (e: any) {
       if (/too many/i.test(String(e?.message || ""))) throw new ActionError(409, "herdr cannot open another tab right now (too many panes). Close an agent in the app first.");
       if (e instanceof WorktreeError || e instanceof GitError) throw new ActionError(e.status, "Worktree anlegen: " + e.message);
@@ -3674,7 +3682,7 @@ const mcpDeps: McpDeps = {
     // Erst zurück, wenn der Agent in der Liste steht
     for (let i = 0; i < 20 && !poller.snapshot.agents.some(a => a.id === r.pane); i++) { await poller.tick(); if (!poller.snapshot.agents.some(a => a.id === r.pane)) await Bun.sleep(500); }
     scheduleState();
-    return { id: r.pane, dir: r.dir, model: r.model, modelId: await startedModelId(r.pane, o.kind), effort: r.effort, mode, worktree: r.worktree, warnings: r.warnings };
+    return { id: r.pane, dir: r.dir, model: r.model, modelId: await startedModelId(r.pane, o.kind), effort: r.effort, mode, worktree: r.worktree, warnings: r.warnings, costLimit: r.costLimit };
   },
   async createProject(o) {
     mcpWrite();
@@ -3702,8 +3710,11 @@ async function startedModelId(pane: string, kind: string): Promise<string | null
 // Neuer Agent wie im Dialog "Neuer Agent" (auch für die Fernsteuerung per MCP): Projekt, optional neues Projekt oder
 // eigener Worktree, Modell und Effort gegen den Katalog des Agents. waitReady: erst zurück, wenn der Agent bereit ist.
 // meta: Herkunft des Auftrags und eingesetzte Werte darin (Prompt-Verlauf)
-async function startNewAgent(b: any, waitReady = false, meta: SendMeta = { src: "start", vars: cleanSpans(b.vars, String(b.prompt || "")) }, mustSend = false): Promise<{ pane: string; dir: string; worktree?: string; model?: string; effort?: string; warnings?: string[]; autonomous?: boolean }> {
+async function startNewAgent(b: any, waitReady = false, meta: SendMeta = { src: "start", vars: cleanSpans(b.vars, String(b.prompt || "")) }, mustSend = false): Promise<{ pane: string; dir: string; worktree?: string; model?: string; effort?: string; warnings?: string[]; autonomous?: boolean; costLimit?: number }> {
   if (!b.shell && !(FEATURES.kinds || []).includes(b.agent ? String(b.agent) : "claude")) throw new ActionError(400, "Dieser Agent ist nicht eingerichtet");
+  // Kostendeckel vor allem anderen prüfen, damit bei einer falschen Angabe kein Worktree liegen bleibt
+  let cap: number | null = null;
+  if (!b.shell) try { cap = startCap(b.costLimit, b.agent ? String(b.agent) : "claude", settings); } catch (e) { if (e instanceof BudgetError) throw new ActionError(400, e.message); throw e; }
   let name = String(b.project || "");
   if (b.newProject) {
     try { name = createProject(PROJECTS_ROOT, String(b.newProject)); }
@@ -3764,6 +3775,7 @@ async function startNewAgent(b: any, waitReady = false, meta: SendMeta = { src: 
     if (wt) { await dropWorktree(exec, repoDir, wt).catch(() => {}); dropWt(wt.dir); saveWts(); }
     throw e;
   }
+  if (!b.shell) waechter.started(pane, cwd, agent, cap);
   if (auto) saveAuto(setAuto(autoAgents, { id: pane, project: name }, true, Date.now()));
   // Als Leitagent eintragen, mit dem Startordner; den festen Ordner des Fensters übernimmt rehome, sobald herdr ihn meldet
   if (lead) {
@@ -3771,7 +3783,7 @@ async function startNewAgent(b: any, waitReady = false, meta: SendMeta = { src: 
     try { saveLead(setLead(setLead(leadStore, { id: pane, project: name, cwd }, false, Date.now()), { id: pane, project: name, cwd }, true, Date.now())); }
     catch (e: any) { warnings.push("Leitung: " + String(e?.message || e)); console.error("Leitagent eintragen:", e?.message || e); }
   }
-  return { pane, dir: cwd, worktree, model, effort, warnings: warnings.length ? warnings : undefined, autonomous: auto || undefined };
+  return { pane, dir: cwd, worktree, model, effort, warnings: warnings.length ? warnings : undefined, autonomous: auto || undefined, costLimit: cap ?? undefined };
 }
 // Wartende Nachricht an einen neuen Chat übergeben (Aktion an der Warteschlange): derselbe Weg wie
 // "Neuer Agent", der Text aus dem Dialog ist der erste Auftrag. Der Eintrag bleibt in der Warteschlange, bis der neue Agent
@@ -3927,6 +3939,8 @@ function scheduleWatchPush(a: Agent, to: Status) {
 function schedulePush(a: Agent, to: Status) {
   // Beendet sich gleich selbst (end_session): statt "fertig" kommt die Mitteilung mit seinem Fazit
   if (to === "done" && endAfterTurn.has(a.id)) { pushDebounce.cancel(a.id); return; }
+  // Am Kostendeckel angehalten: dazu kommt schon die Frage, ob er weitermachen soll
+  if (to === "done" && atCap(a.id)) { pushDebounce.cancel(a.id); return; }
   if (watchFires(watchOf(mcpWatches, a.id), to)) { scheduleWatchPush(a, to); return; }
   pushDebounce.cancel(a.id);
   if (!shouldNotify(to, settings, new Date(), isListed(mutes, a), projectMuted(a))) return;
@@ -4199,6 +4213,7 @@ waechter = new Waechter({
   keys: (id, k) => actions.sendKeys(id, k), prompt: (id, t) => actions.sendPrompt(id, t, { src: "waechter", auto: true }),
   notify: p => pushHub.notifyAll(p).catch(e => console.error("Push:", e)),
   settings: () => settings, muted: a => isListed(mutes, a) || projectMuted(a), lang: L,
+  mayAsk: a => shouldNotify("blocked", settings, new Date(), false, projectMuted(a)),
   changed: pane => { scheduleState(); if (pane) broadcast({ type: "feed", pane }); },
   log: (a, w) => broadcast({ type: "activity", entry: activity.add({ s: "end", pane: a.id, project: a.project, w, d: a.title }) }),
 });

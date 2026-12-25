@@ -39,15 +39,37 @@
   // Im Chat unter "Arbeitet seit …": dezenter Hinweis mit dem Stopp-Knopf
   const chat = a => stalled(a) ? '<div class="stallhint" data-noi18n>' + stallSpan(a, "Keine Ausgabe seit {n} Min, der Agent scheint zu hängen.") +
     '<button type="button" class="btn danger' + (H.armed === "stop:" + a.id ? " armed" : "") + '" data-armkey data-stop>' + esc(T("Stopp")) + '</button></div>' : "";
-  // Karte "Budget erreicht"
+  // Karte "Budget erreicht"; beim Kostendeckel fragt sie, ob er weitermachen soll, und bietet einen anderen Betrag an
   function hitCard(a) {
     const b = a.budget; if (!b || !b.hit) return "";
+    const cap = !!b.cap;
     const lim = b.hit.why === "cost" ? usd(b.usd) : T("{n} Min", { n: String(b.min) });
     const note = b.hit.stopped ? T("Der Agent wurde angehalten.") : a.status === "blocked" ? T("Er wartet gerade auf dich, darum nicht angehalten.") : "";
-    return '<div class="tipcard budgetcard" data-noi18n><div class="tiph"><span class="spark">⏸</span>' + esc(T("Budget von {x} erreicht", { x: lim })) + '</div>' +
-      '<div class="tipt">' + esc(budgetText(b) + (note ? ". " + note : "")) + '</div>' +
-      '<div class="btnrow"><button type="button" class="btn primary" data-budget-more="' + esc(a.id) + '">' + esc(T("Weitermachen (+gleiches Budget)")) + '</button>' +
-      '<button type="button" class="btn" data-budget-del="' + esc(a.id) + '">' + esc(T("Budget entfernen")) + '</button></div></div>';
+    return '<div class="tipcard budgetcard" data-noi18n><div class="tiph"><span class="spark">⏸</span>' + esc(T(cap ? "Kostendeckel von {x} erreicht. Weitermachen?" : "Budget von {x} erreicht", { x: lim })) + '</div>' +
+      '<div class="tipt">' + esc(budgetText(b) + (note ? ". " + note : "") + (cap ? (note ? " " : ". ") + T("Nachrichten warten so lange.") : "")) + '</div>' +
+      '<div class="btnrow"><button type="button" class="btn primary" data-budget-more="' + esc(a.id) + '">' + esc(T(cap ? "Weitermachen (+gleicher Betrag)" : "Weitermachen (+gleiches Budget)")) + '</button>' +
+      (cap && b.usd != null ? '<button type="button" class="btn" data-budget-raise="' + esc(a.id) + '">' + esc(T("Limit erhöhen …")) + '</button>' : "") +
+      '<button type="button" class="btn" data-budget-del="' + esc(a.id) + '">' + esc(T(cap ? "Limit entfernen" : "Budget entfernen")) + '</button></div></div>';
+  }
+  // Limit um einen eigenen Betrag erhöhen, danach macht der Agent weiter
+  function raiseSheet(id) {
+    const a = byId(id); if (!a || !a.budget) return;
+    const head = T("Limit erhöhen");
+    $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter budgetsheet" role="dialog" aria-label="' + esc(head) + '"><div class="grab"></div><h2>' + esc(head) + '</h2>' +
+      '<div class="hint" data-noi18n>' + esc(T("Aktuell: {x}", { x: budgetText(a.budget) })) + '</div>' +
+      '<div class="field"><label for="bdRaise">' + esc(T("Um wie viel $ erhöhen?")) + '</label><input id="bdRaise" type="text" inputmode="decimal" autocomplete="off"></div>' +
+      '<div class="hint" id="bdErr" role="alert"></div>' +
+      '<div class="stack"><button type="button" class="btn primary" data-budget-raise-go="' + esc(a.id) + '">' + esc(T("Erhöhen und weitermachen")) + '</button>' +
+      '<button type="button" class="btn" data-close-btn>' + esc(T("Abbrechen")) + '</button></div></div></div>';
+    setTimeout(() => { const i = $("#bdRaise"); if (i) i.focus(); }, 0);
+  }
+  async function raise(id) {
+    const v = ($("#bdRaise") || {}).value || "", err = $("#bdErr");
+    if (!v.trim()) { if (err) err.textContent = T("Bitte einen Betrag angeben"); return; }
+    try {
+      await API.post("/api/agents/" + enc(id) + "/budget/continue", { usd: v.trim() });
+      $("#sheetHost").innerHTML = ""; toast(T("Budget erhöht, es geht weiter")); H.refreshState();
+    } catch (e) { if (err) err.textContent = e.message; else toast(e.message); }
   }
 
   // Sheet: Budget setzen (Zeit für alle, Kosten nur bei Claude)
@@ -85,8 +107,32 @@
   const weekSetHTML = () => '<div class="row col"><div class="lbl">' + esc(T("Agent verbraucht viel vom Wochenlimit")) + '<small>' + esc(T("Mitteilung, sobald eine einzelne Agent-Sitzung diesen Anteil des Wochenlimits verbraucht hat, einmal je Sitzung und Schwelle. Geschätzt aus dem Anstieg des Abo-Verbrauchs, verteilt nach den Kosten (Claude) bzw. der Arbeitszeit (Codex) der arbeitenden Sitzungen. Ruhezeit und stummgeschaltete Agents gelten.")) + '</small></div><div class="chips">' +
     WEEK_OPTS.map(p => '<button type="button" data-week-warn="' + p + '" aria-pressed="' + (weekWarn() === p) + '">' + esc(p ? p + " %" : T("Aus")) + '</button>').join("") + '</div></div>';
 
+  // Einstellungen > Agents: Standard-Kostendeckel neuer Claude-Agents, leer = keiner
+  const capNow = () => { const n = Number(H.settings && H.settings.costCap); return n > 0 ? n : 0; };
+  const capNum = n => I18N.num(n, { maximumFractionDigits: 2, useGrouping: false });
+  const capSetHTML = () => '<div class="row"><div class="field" style="flex:1;margin:0"><label for="capUsd">' + esc(T("Standard-Kostendeckel in $")) + '</label>' +
+    '<input id="capUsd" type="text" inputmode="decimal" autocomplete="off" placeholder="' + esc(T("Kein Limit")) + '" value="' + (capNow() ? esc(capNum(capNow())) : "") + '">' +
+    '<small>' + esc(T("Für neu gestartete Claude-Agents, zu API-Listenpreisen. Ist er erreicht, hält die App den Agent an und fragt per Push, ob er weitermachen soll. Beim Start änderbar. Leer: kein Limit.")) + '</small></div>' +
+    '<button type="button" class="btn" data-cap-save>' + esc(T("Speichern")) + '</button></div>';
+  async function saveCap() {
+    const v = ($("#capUsd") || {}).value || "";
+    try {
+      const s = await API.put("/api/settings", { ...H.settings, costCap: v.trim() });
+      H.settings.costCap = (s && s.costCap) || 0;
+      const g = $("#capGroup"); if (g) g.innerHTML = capSetHTML();
+      toast(T(capNow() ? "Kostendeckel gespeichert" : "Kostendeckel aus"));
+    } catch (e) { toast(e.message); }
+  }
+  // Feld im Dialog "Neuer Agent"
+  const capField = shown => '<div class="field" id="capBox"' + (shown ? "" : " hidden") + '><label for="ncap">' + esc(T("Kostendeckel in $")) + ' <span class="opt-l">optional</span></label>' +
+    '<input id="ncap" type="text" inputmode="decimal" autocomplete="off" placeholder="' + esc(capNow() ? T("Standard: {x}", { x: usd(capNow()) }) : T("Kein Limit")) + '">' +
+    '<div class="hint">' + esc(T("Zu API-Listenpreisen. Leer: Standard aus den Einstellungen, 0: kein Limit.")) + '</div></div>';
+
   // Klicks aus events.js: true, wenn erledigt
   function click(t) {
+    if (t.hasAttribute("data-cap-save")) { saveCap(); return true; }
+    if (t.dataset.budgetRaise) { raiseSheet(t.dataset.budgetRaise); return true; }
+    if (t.dataset.budgetRaiseGo) { raise(t.dataset.budgetRaiseGo); return true; }
     if (t.dataset.weekWarn != null) {
       H.settings.weekWarn = Number(t.dataset.weekWarn);
       const g = $("#weekGroup"); if (g) g.innerHTML = weekSetHTML();
@@ -123,5 +169,5 @@
     document.querySelectorAll(".stalltx[data-at]").forEach(el => { el.textContent = T(el.dataset.k, { n: String(stallMin(Number(el.dataset.at))) }); });
   }, 30_000);
 
-  Object.assign(H, { watchHead: head, watchCard: card, watchChat: chat, budgetCard: hitCard, budgetSheet: sheet, hangSetHTML: setHTML, weekSetHTML, watchClick: click });
+  Object.assign(H, { watchHead: head, watchCard: card, watchChat: chat, budgetCard: hitCard, budgetSheet: sheet, hangSetHTML: setHTML, weekSetHTML, capSetHTML, capField, watchClick: click });
 })();

@@ -41,6 +41,8 @@ export class PromptQueue {
   private locks = new Map<string, Lock>();
   // Einträge (IDs), die gerade an einen neuen Chat gehen. Nur im Speicher: nach einem Neustart läuft keine Übergabe mehr
   private moves = new Set<string>();
+  // Von außen angehalten (Kostendeckel erreicht, main.ts): wie eine Sperre, aber ohne Ablauf
+  paused: (pane: string) => boolean = () => false;
   constructor(private file: string) {
     try {
       const raw = JSON.parse(readFileSync(file, "utf8"));
@@ -156,7 +158,7 @@ export class PromptQueue {
   due(agents: { id: string; status: Status; since: number }[], now = Date.now(), quietMs = 20_000): string[] {
     // Zeitversetzte Einträge: ab ihrem Zeitpunkt gilt der Agent sofort als fällig, er ist ja schon untätig
     return agents.filter(a => {
-      if ((a.status !== "idle" && a.status !== "done") || this.locked(a.id, now)) return false;
+      if ((a.status !== "idle" && a.status !== "done") || this.locked(a.id, now) || this.paused(a.id)) return false;
       const l = this.open(a.id).filter(e => (!e.at || e.at <= now) && this.free(e));
       return l.length > 0 && (now - a.since >= quietMs || l.some(e => e.at));
     }).map(a => a.id);
@@ -170,7 +172,7 @@ export class PromptQueue {
     return out;
   }
   onStatus(pane: string, to: Status, now = Date.now(), cwd?: string): QueueEntry | null {
-    if ((to !== "idle" && to !== "done") || this.locked(pane, now)) return null;
+    if ((to !== "idle" && to !== "done") || this.locked(pane, now) || this.paused(pane)) return null;
     const l = this.q[pane];
     if (!l?.length) return null;
     const i = this.open(pane).findIndex(e => this.free(e) && (!e.at || e.at <= now) && (!cwd || !e.cwd || sameDir(e.cwd, cwd)));

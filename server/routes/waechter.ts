@@ -19,7 +19,11 @@ export function budgetRoutes(d: BudgetDeps): Route {
         return json({ budget: d.waechter.set(a, b, cost) });
       }
       if (!r[2] && req.method === "DELETE") { d.waechter.remove(a); return json({ budget: null }); }
-      if (r[2] && req.method === "POST") return json({ budget: await d.waechter.resume(a) });
+      if (r[2] && req.method === "POST") {
+        let b: any = {};
+        try { b = (await req.json()) || {}; } catch {}
+        return json({ budget: await d.waechter.resume(a, { usd: b.usd ?? undefined, hit: b.hit ?? undefined }) });
+      }
     } catch (e) {
       if (e instanceof BudgetError) return fail(400, e.message);
       throw e;

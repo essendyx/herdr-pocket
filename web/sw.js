@@ -31,15 +31,16 @@ self.addEventListener("push", e => {
   try { d = e.data ? e.data.json() : {}; } catch (_) { d = { title: "herdr", body: e.data ? e.data.text() : "" }; }
   const max = typeof Notification !== "undefined" && Notification.maxActions ? Notification.maxActions : 2;
   // Antwort-Knöpfe nur bei offener Freigabe mit Hash; Browser ohne Knöpfe (iOS) öffnen beim Antippen den Agent
-  const actions = d.hash && Array.isArray(d.actions) ? d.actions.slice(0, max) : [];
+  // oder bei erreichtem Kostendeckel (budget: Zeitpunkt)
+  const actions = (d.hash || d.budget) && Array.isArray(d.actions) ? d.actions.slice(0, max) : [];
   const opts = {
     body: d.body || "",
     icon: "/icon-192.png",
     badge: "/icon-192.png",
     tag: d.tag || d.pane || "herdr",
     // Neue Freigabe im selben Agent: noch einmal melden, nicht still ersetzen
-    renotify: !!(d.pane && d.status === "blocked"),
-    data: { pane: d.pane || "", hash: d.hash || "", actions, view: d.view || "" },
+    renotify: !!(d.pane && (d.status === "blocked" || d.budget)),
+    data: { pane: d.pane || "", hash: d.hash || "", actions, view: d.view || "", ...(d.budget ? { budget: d.budget } : {}) },
   };
   // Mit Knöpfen bleibt die Mitteilung stehen, bis man reagiert (wo der Browser das kann)
   if (actions.length) { opts.actions = actions; opts.requireInteraction = true; }
@@ -70,24 +71,26 @@ async function openApp(pane, view) {
 
 // Texte des Workers in der Sprache des Geräts (die App-Einstellung kennt er nicht)
 const swText = () => /^de\b/i.test(self.navigator.language || "")
-  ? { answered: "Beantwortet", failed: "Ging nicht, bitte in der App antworten" }
-  : { answered: "Answered", failed: "Did not work, please answer in the app" };
+  ? { answered: "Beantwortet", more: "Limit erhöht, es geht weiter", failed: "Ging nicht, bitte in der App antworten" }
+  : { answered: "Answered", more: "Limit raised, continuing", failed: "Did not work, please answer in the app" };
 
 // Antwort-Knopf: dieselbe Schnittstelle wie die App, der Hash sorgt dafür, dass nur genau diese Frage beantwortet wird.
 // Klappt das nicht (Frage geändert, Anmeldung abgelaufen, offline), öffnet sich der Agent.
-async function answer(pane, hash, option, label) {
+const answer = (pane, hash, option, label) => act(pane, "/answer", { hash, option }, swText().answered + (label ? ": " + label : ""));
+// tag: Kennung der Mitteilung, die der Knopf ersetzt
+async function act(pane, path, body, done, tag = pane) {
   const t = swText(), icon = "/icon-192.png";
   try {
-    const res = await fetch("/api/agents/" + encodeURIComponent(pane) + "/answer", {
+    const res = await fetch("/api/agents/" + encodeURIComponent(pane) + path, {
       method: "POST", credentials: "same-origin", redirect: "manual",
       headers: { "Content-Type": "application/json", "X-Herdr-App": "1" },
-      body: JSON.stringify({ hash, option }),
+      body: JSON.stringify(body),
     });
     if (res.ok && (res.headers.get("content-type") || "").includes("application/json")) {
-      return self.registration.showNotification(t.answered + (label ? ": " + label : ""), { icon, badge: icon, tag: pane, data: { pane } });
+      return self.registration.showNotification(done, { icon, badge: icon, tag, data: { pane } });
     }
   } catch (_) {}
-  await self.registration.showNotification(t.failed, { icon, badge: icon, tag: pane, data: { pane } });
+  await self.registration.showNotification(t.failed, { icon, badge: icon, tag, data: { pane } });
   return openApp(pane);
 }
 
@@ -98,6 +101,12 @@ self.addEventListener("notificationclick", e => {
   if (m && data.pane && data.hash) {
     const a = (data.actions || []).find(x => x.action === e.action);
     e.waitUntil(answer(data.pane, data.hash, Number(m[1]), a ? a.title : ""));
+    return;
+  }
+  // Kostendeckel: weitermachen mit demselben Betrag obendrauf; der Zeitpunkt verhindert, dass ein alter Knopf noch einmal erhöht.
+  // "Limit erhöhen" öffnet wie Antippen den Agent, dort steht die Karte mit dem Betrag
+  if (e.action === "budget:more" && data.pane && data.budget) {
+    e.waitUntil(act(data.pane, "/budget/continue", { hit: data.budget }, swText().more, "budget:" + data.pane));
     return;
   }
   e.waitUntil(openApp(data.pane || "", data.view || ""));

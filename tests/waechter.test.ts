@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { tmpdir } from "os";
 import { join } from "path";
 import { mkdtempSync } from "fs";
-import { progressText, progressPrint, HangWatch, hangMinOf, quietNow, parseLimits, newBudget, advance, reached, extend, budgetView, budgetFor, usedUsd, Waechter, loadBudgets, BudgetError, type WaechterDeps } from "../server/waechter.ts";
+import { progressText, progressPrint, HangWatch, hangMinOf, quietNow, parseLimits, newBudget, advance, reached, extend, budgetView, budgetFor, usedUsd, Waechter, loadBudgets, BudgetError, startCap, costCapOf, parseCostCap, type WaechterDeps } from "../server/waechter.ts";
 import { DEFAULT_SETTINGS, type Settings } from "../server/store.ts";
 import type { Agent } from "../server/model.ts";
 
@@ -180,4 +180,106 @@ test("Budget entfernen", () => {
   expect(t.w.remove(t.a)).toBe(true);
   expect(t.w.view(t.a)).toBeNull();
   expect(loadBudgets(t.dir)).toEqual([]);
+});
+
+// ---------- Kostendeckel ----------
+test("Kostendeckel beim Start: Einstellung als Vorgabe, eigener Betrag, 0 = keiner, nur Claude", () => {
+  expect(startCap(undefined, "claude", {})).toBeNull();
+  expect(startCap("", "claude", { costCap: 5 })).toBe(5);
+  expect(startCap("2,50", "claude", { costCap: 5 })).toBe(2.5);
+  expect(startCap(0, "claude", { costCap: 5 })).toBeNull();
+  expect(startCap(undefined, "codex", { costCap: 5 })).toBeNull();
+  expect(startCap(0, "codex", {})).toBeNull();
+  expect(() => startCap(3, "codex", {})).toThrow(BudgetError);
+  expect(() => startCap("abc", "claude", {})).toThrow(BudgetError);
+  expect(costCapOf({ costCap: "x" })).toBe(0);
+  expect(parseCostCap("")).toBe(0);
+  expect(parseCostCap("7,5")).toBe(7.5);
+  expect(() => parseCostCap(-1)).toThrow(BudgetError);
+});
+
+test("Kostendeckel: zählt ab dem Start, hält an und fragt mit Knöpfen; Weitermachen einmal, auch mit eigenem Betrag", async () => {
+  const t = setup();
+  t.w.started(t.a.id, "/anderer/pfad", "claude", 5, 0);
+  // Der erste Blick zählt schon mit, was die neue Sitzung bis dahin gekostet hat
+  t.setCost(2);
+  await t.w.tick(1_000);
+  expect(t.w.view(t.a)).toMatchObject({ usd: 5, usedUsd: 2, hit: null, cap: true });
+  expect(t.w.capped(t.a)).toBe(false);
+  t.setCost(5.2);
+  await t.w.tick(16_000);
+  expect(t.keys).toEqual([["esc"]]);
+  expect(t.w.capped(t.a)).toBe(true);
+  expect(t.pushes).toHaveLength(1);
+  expect(t.pushes[0]).toMatchObject({ title: "app: Kostendeckel erreicht", body: "5,00 $ erreicht, der Agent ist angehalten. Weitermachen?", budget: 16_000, tag: "budget:" + t.a.id,
+    actions: [{ action: "budget:more", title: "Weiter (+5,00 $)" }, { action: "budget:raise", title: "Limit erhöhen" }] });
+  await t.w.resume(t.a, { hit: 16_000 });
+  expect(t.w.view(t.a)).toMatchObject({ usd: 10, hit: null });
+  expect(t.prompts).toHaveLength(1);
+  // Alter Knopf noch einmal: erhöht nicht
+  await expect(t.w.resume(t.a, { hit: 16_000 })).rejects.toThrow(BudgetError);
+  expect(t.w.view(t.a)!.usd).toBe(10);
+  t.a = { ...t.a, status: "working" }; t.setCost(10);
+  await t.w.tick(31_000);
+  await expect(t.w.resume(t.a, { usd: "abc" })).rejects.toThrow(BudgetError);
+  expect(t.w.capped(t.a)).toBe(true);
+  await t.w.resume(t.a, { usd: "20" });
+  expect(t.w.view(t.a)!.usd).toBe(30);
+});
+
+test("Kostendeckel: läuft der Agent danach weiter, wird er wieder angehalten, gemeldet nur einmal", async () => {
+  const o = { dialog: true }, t = setup(o);
+  t.w.started(t.a.id, t.a.cwd, "claude", 1, 0);
+  t.setCost(1.5);
+  await t.w.tick(1_000);
+  // Offene Freigabe: nicht unterbrechen, nur fragen
+  expect(t.keys).toHaveLength(0);
+  expect(t.pushes.map(p => p.body)).toEqual(["1,00 $ erreicht, der Agent wartet gerade auf dich. Weitermachen?"]);
+  // Freigabe beantwortet, er arbeitet weiter: jetzt anhalten
+  o.dialog = false;
+  await t.w.tick(16_000);
+  expect(t.keys).toHaveLength(1);
+  expect(t.w.view(t.a)!.hit!.stopped).toBe(true);
+  t.a = { ...t.a, status: "working" };
+  await t.w.tick(31_000);
+  expect(t.keys).toHaveLength(2);
+  expect(t.pushes).toHaveLength(2);
+});
+
+test("Kostendeckel: Frage folgt den Regeln für Freigaben, ohne Knöpfe wenn abgeschaltet", async () => {
+  const t = setup({ settings: { quiet: true, quietFrom: 0, quietTo: 23, notify: { ...DEFAULT_SETTINGS.notify, buttons: false } } });
+  (t.w as any).d.mayAsk = () => true;
+  t.w.started(t.a.id, t.a.cwd, "claude", 1, 0);
+  t.setCost(2);
+  await t.w.tick(1_000);
+  expect(t.pushes).toHaveLength(1);
+  expect(t.pushes[0].actions).toBeUndefined();
+  const n = setup();
+  (n.w as any).d.mayAsk = () => false;
+  n.w.started(n.a.id, n.a.cwd, "claude", 1, 0);
+  n.setCost(2);
+  await n.w.tick(1_000);
+  expect(n.keys).toHaveLength(1);
+  expect(n.pushes).toHaveLength(0);
+});
+
+test("Kostendeckel: neuer Agent im selben Fenster erbt nichts, die alte Sitzung behält ihren; Budget ändern bleibt Deckel", async () => {
+  const t = setup();
+  t.w.started(t.a.id, t.a.cwd, "claude", 5, 0);
+  await t.w.tick(1_000);
+  const old = t.a;
+  t.w.started(old.id, old.cwd, "claude", null, 2_000);
+  expect(t.w.view({ ...old, sessionId: "neu" })).toBeNull();
+  expect(t.w.view({ ...old, id: "w9:p9" })!.usd).toBe(5);
+  t.w.set(old, { usd: 8 }, 0, 3_000);
+  expect(t.w.view(old)).toMatchObject({ usd: 8, cap: true });
+  // Von Hand gesetztes Budget ohne Deckel: Verhalten wie bisher
+  const m = setup();
+  m.w.set(m.a, { usd: 1 }, 0, 0); m.setCost(2);
+  await m.w.tick(1_000);
+  expect(m.w.capped(m.a)).toBe(false);
+  expect(m.pushes[0].actions).toBeUndefined();
+  m.a = { ...m.a, status: "working" };
+  await m.w.tick(16_000);
+  expect(m.keys).toHaveLength(1);
 });

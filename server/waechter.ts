@@ -10,6 +10,10 @@
 // Budget: Arbeitszeit (nur Zeit im Zustand "arbeitet") für alle Agent-Arten, Kosten zu API-Listenpreisen nur für
 // Claude (cost.ts). Ist es erreicht, unterbricht die App den laufenden Schritt wie der Stopp-Knopf, aber nie, während
 // der Agent auf eine Freigabe oder Antwort wartet; dann meldet sie es nur.
+//
+// Kostendeckel (cap): Budget, das schon beim Start gilt (Einstellung costCap oder Angabe beim Start), nur Claude. Strenger
+// als ein von Hand gesetztes Budget: Ist er erreicht, ruht auch die Warteschlange, und läuft der Agent trotzdem weiter (nach
+// einer Freigabe, durch eine neue Nachricht), hält ihn die App wieder an, bis der Nutzer weitermachen lässt oder erhöht.
 import type { Agent, Status } from "./model.ts";
 import type { Settings } from "./store.ts";
 import { readJson, writeJson, STATE_DIR } from "./store.ts";
@@ -78,18 +82,39 @@ export type Budget = {
   min?: number; usd?: number; step: { min?: number; usd?: number };
   setAt: number; seenAt: number; workedMs: number; costBase: number; cost: number; costAcc: number;
   hit?: { at: number; why: "time" | "cost"; stopped: boolean };
+  cap?: boolean;     // Kostendeckel, siehe oben
+  start?: boolean;   // beim Start gesetzt, Sitzung noch unbekannt: ab 0 zählen, Ordner noch nicht von herdr bestätigt
 };
-export type BudgetView = { min: number | null; usd: number | null; usedMin: number; usedUsd: number | null; hit: Budget["hit"] | null };
+export type BudgetView = { cap?: boolean; min: number | null; usd: number | null; usedMin: number; usedUsd: number | null; hit: Budget["hit"] | null };
 
 type Who = Pick<Agent, "id" | "kind" | "sessionId" | "cwd"> & { home?: string };
 const homeOf = (a: Who) => a.home || a.cwd;
 
 export function budgetFor(list: Budget[], a: Who): Budget | undefined {
-  return (a.sessionId && list.find(b => b.key === a.sessionId)) || list.find(b => b.pane === a.id && b.home === homeOf(a));
+  return (a.sessionId && list.find(b => b.key === a.sessionId)) || list.find(b => b.pane === a.id && (b.home === homeOf(a) || b.start));
 }
 
 export const MAX_MIN = 24 * 60, MAX_USD = 10_000;
 export class BudgetError extends Error { constructor(msg: string) { super(msg); } }
+
+export function parseUsd(v: unknown): number {
+  const n = Math.round(Number(String(v).trim().replace(",", ".")) * 100) / 100;
+  if (!Number.isFinite(n) || n < 0.01 || n > MAX_USD) throw new BudgetError("Kosten: 0,01 bis 10000 $");
+  return n;
+}
+const isZero = (v: unknown) => /^0+([.,]0*)?$/.test(String(v).trim());
+const isEmpty = (v: unknown) => v == null || String(v).trim() === "";
+// Einstellung costCap: Standard-Kostendeckel in Dollar, 0 oder fehlend = keiner
+export const costCapOf = (s: { costCap?: unknown }): number => { try { return isEmpty(s.costCap) || isZero(s.costCap) ? 0 : parseUsd(s.costCap); } catch { return 0; } };
+// Aus der Anfrage (PUT /api/settings): leer oder 0 schaltet ab, Ungültiges wirft BudgetError
+export const parseCostCap = (v: unknown): number => (isEmpty(v) || isZero(v) ? 0 : parseUsd(v));
+// Kostendeckel eines neuen Agents: ohne Angabe die Einstellung, 0 = ausdrücklich keiner; Kosten gibt es nur bei Claude
+export function startCap(v: unknown, kind: string, s: { costCap?: unknown }): number | null {
+  if (isEmpty(v)) return kind === "claude" ? costCapOf(s) || null : null;
+  if (isZero(v)) return null;
+  if (kind !== "claude") throw new BudgetError("Kosten gibt es nur bei Claude");
+  return parseUsd(v);
+}
 
 // Grenzen aus der Anfrage prüfen: Minuten ganzzahlig 1 bis 1440, Dollar 0,01 bis 10000 und nur für Claude
 export function parseLimits(b: any, kind: string): { min?: number; usd?: number } {
@@ -101,9 +126,7 @@ export function parseLimits(b: any, kind: string): { min?: number; usd?: number 
   }
   if (b?.usd != null && b.usd !== "") {
     if (kind !== "claude") throw new BudgetError("Kosten gibt es nur bei Claude");
-    const n = Math.round(Number(String(b.usd).replace(",", ".")) * 100) / 100;
-    if (!Number.isFinite(n) || n < 0.01 || n > MAX_USD) throw new BudgetError("Kosten: 0,01 bis 10000 $");
-    out.usd = n;
+    out.usd = parseUsd(b.usd);
   }
   if (out.min == null && out.usd == null) throw new BudgetError("Bitte Zeit oder Kosten angeben");
   return out;
@@ -128,27 +151,28 @@ export function reached(b: Budget): "time" | "cost" | null {
 export function advance(b: Budget, a: Who & { status: Status }, cost: number | null, dtMs: number, now: number): void {
   if (a.sessionId && a.sessionId !== b.sid) {
     if (b.sid) { b.costAcc += b.cost - b.costBase; b.costBase = 0; b.cost = 0; }
-    else { b.costBase = cost ?? 0; }   // Sitzung erst jetzt bekannt: ab hier zählen
+    else { b.costBase = b.start ? 0 : cost ?? 0; }   // Sitzung erst jetzt bekannt: ab hier zählen, beim Start gesetzt ab 0
     b.sid = a.sessionId; b.key = a.sessionId;
   }
+  if (b.start) { b.home = homeOf(a); if (b.sid) delete b.start; }
   b.pane = a.id; b.seenAt = now;
   if (a.status === "working" && dtMs > 0) b.workedMs += Math.min(dtMs, 120_000);   // Lücke (Rechner schlief): höchstens 2 Min
   if (cost != null && cost >= b.cost) b.cost = cost;
 }
 
-// Weitermachen: dieselben Grenzen noch einmal drauf, Hinweis weg
-export function extend(b: Budget): void {
+// Weitermachen: dieselben Grenzen noch einmal drauf, Hinweis weg. usd: diesmal um diesen Betrag erhöhen
+export function extend(b: Budget, usd = b.step.usd): void {
   if (b.step.min != null) b.min = (b.min ?? 0) + b.step.min;
-  if (b.step.usd != null) b.usd = Math.round(((b.usd ?? 0) + b.step.usd) * 100) / 100;
+  if (b.usd != null && usd != null) b.usd = Math.round((b.usd + usd) * 100) / 100;
   // Liegt der Verbrauch schon weiter drüber (Agent lief trotz Hinweis weiter), ab jetzt gerechnet
   if (b.min != null && usedMin(b) >= b.min) b.min = Math.ceil(usedMin(b)) + (b.step.min ?? 0);
-  if (b.usd != null && usedUsd(b) >= b.usd) b.usd = Math.round((usedUsd(b) + (b.step.usd ?? 0)) * 100) / 100;
+  if (b.usd != null && usedUsd(b) >= b.usd) b.usd = Math.round((usedUsd(b) + (usd ?? 0)) * 100) / 100;
   delete b.hit;
 }
 
 export function budgetView(b: Budget | undefined): BudgetView | null {
   if (!b) return null;
-  return { min: b.min ?? null, usd: b.kind === "claude" ? b.usd ?? null : null, usedMin: Math.floor(usedMin(b)), usedUsd: b.kind === "claude" ? Math.round(usedUsd(b) * 100) / 100 : null, hit: b.hit ?? null };
+  return { min: b.min ?? null, usd: b.kind === "claude" ? b.usd ?? null : null, usedMin: Math.floor(usedMin(b)), usedUsd: b.kind === "claude" ? Math.round(usedUsd(b) * 100) / 100 : null, hit: b.hit ?? null, ...(b.cap ? { cap: true } : {}) };
 }
 
 // Text für Mitteilung und Karte: welche Grenze erreicht ist
@@ -157,13 +181,25 @@ export function limitText(b: Budget, why: "time" | "cost", lang: Lang): string {
   return tr("{n} Min", lang).replace("{n}", String(b.min));
 }
 // how: angehalten, nicht angehalten weil er gerade fragt, oder er lief ohnehin nicht
-export function budgetPayload(a: { id: string; project: string }, b: Budget, why: "time" | "cost", how: "stopped" | "waiting" | "idle", lang: Lang): Payload {
+export function budgetPayload(a: { id: string; project: string }, b: Budget, why: "time" | "cost", how: "stopped" | "waiting" | "idle", lang: Lang, buttons = true): Payload {
+  if (b.cap) return capPayload(a, b, why, how, lang, buttons);
   const t = how === "stopped" ? "Budget von {x} erreicht, angehalten" : how === "waiting" ? "Budget von {x} erreicht, wartet gerade auf dich" : "Budget von {x} erreicht";
   return { title: tr("{name}: Budget erreicht", lang).replace("{name}", a.project), body: tr(t, lang).replace("{x}", limitText(b, why, lang)), pane: a.id };
 }
 
+// Kostendeckel erreicht: die Mitteilung fragt, ob es weitergehen soll. Knöpfe (Service Worker): weiter mit demselben Betrag
+// obendrauf, oder die App öffnen und einen anderen wählen. Eigene Kennung, damit kein "fertig" sie ersetzt.
+function capPayload(a: { id: string; project: string }, b: Budget, why: "time" | "cost", how: "stopped" | "waiting" | "idle", lang: Lang, buttons: boolean): Payload {
+  const t = how === "stopped" ? "{x} erreicht, der Agent ist angehalten. Weitermachen?" : how === "waiting" ? "{x} erreicht, der Agent wartet gerade auf dich. Weitermachen?" : "{x} erreicht. Weitermachen?";
+  const p: Payload = { title: tr("{name}: Kostendeckel erreicht", lang).replace("{name}", a.project), body: tr(t, lang).replace("{x}", limitText(b, why, lang)), pane: a.id, tag: "budget:" + a.id };
+  if (!buttons || !b.hit) return p;
+  const step = why === "cost" ? limitText({ ...b, usd: b.step.usd ?? b.usd }, why, lang) : limitText({ ...b, min: b.step.min ?? b.min }, why, lang);
+  return { ...p, budget: b.hit.at, actions: [{ action: "budget:more", title: tr("Weiter (+{x})", lang).replace("{x}", step) }, { action: "budget:raise", title: tr("Limit erhöhen", lang) }] };
+}
+
 // Gespeichert in budgets.json; alte Einträge (Agent seit einem Tag weg) fallen raus
-export const BUDGET_TTL = 24 * 3600_000;
+// Ein Kostendeckel bleibt länger an seiner Sitzung, damit er nach Schlafen und Fortsetzen noch gilt
+export const BUDGET_TTL = 24 * 3600_000, CAP_TTL = 30 * BUDGET_TTL;
 export function loadBudgets(dir = STATE_DIR): Budget[] {
   const l = readJson<unknown>("budgets.json", [], dir);
   return Array.isArray(l) ? l.filter((b: any) => b && typeof b.key === "string" && typeof b.pane === "string" && typeof b.workedMs === "number" && b.step && typeof b.step === "object") as Budget[] : [];
@@ -183,6 +219,7 @@ export type WaechterDeps = {
   notify: (p: Payload) => Promise<unknown>;
   settings: () => Settings;
   muted: (a: Agent) => boolean;
+  mayAsk?: (a: Agent) => boolean;   // Frage zum Kostendeckel erlaubt: Regeln wie bei einer Freigabe (kommt auch in der Ruhezeit)
   lang: () => Lang;
   changed: (pane?: string) => void;
   log?: (a: Agent, text: string) => void;
@@ -205,6 +242,14 @@ export class Waechter {
 
   stallAt(id: string, now = Date.now()): number | null { return this.hang.since(id, now, this.limitMs()); }
   view(a: Agent): BudgetView | null { return budgetView(budgetFor(this.budgets, a)); }
+
+  // Kostendeckel erreicht und noch nicht entschieden: Nachrichten warten, der Agent soll nicht weiterlaufen
+  capped(a: Agent): boolean { const b = budgetFor(this.budgets, a); return !!(b?.cap && b.hit); }
+  private async tell(a: Agent, b: Budget, how: "stopped" | "waiting" | "idle") {
+    const s = this.d.settings();
+    if (b.cap && this.d.mayAsk ? !this.d.mayAsk(a) : this.quiet(a)) return;
+    await this.d.notify(budgetPayload(a, b, b.hit!.why, how, this.d.lang(), s.notify?.buttons !== false));
+  }
 
   // Stopp wie der Knopf in der App: Esc (opencode zweimal), vorher frisch prüfen, dass er arbeitet und nichts fragt
   async stop(a: Agent): Promise<boolean> {
@@ -250,28 +295,52 @@ export class Waechter {
         if (Math.floor(usedMin(b)) + "|" + usedUsd(b).toFixed(2) !== before) this.d.changed();
         const why = b.hit ? null : reached(b);
         if (why) {
-          const stopped = a.status === "working" ? await this.stop(a).catch(() => false) : false;
-          b.hit = { at: now, why, stopped };
+          // Vor dem Anhalten eintragen: sonst ginge beim Statuswechsel gleich die nächste wartende Nachricht raus
+          const hit: NonNullable<Budget["hit"]> = b.hit = { at: now, why, stopped: false };
           dirty = true;
+          const stopped = hit.stopped = a.status === "working" ? await this.stop(a).catch(() => false) : false;
           this.d.log?.(a, tr("Budget von {x} erreicht", this.d.lang()).replace("{x}", limitText(b, why, this.d.lang())));
           this.d.changed(a.id);
           // Hält die App ihn nicht an, weil er gerade fragt: nur melden
           const how = stopped ? "stopped" : a.status === "working" || a.status === "blocked" ? "waiting" : "idle";
-          if (!this.quiet(a)) await this.d.notify(budgetPayload(a, b, why, how, this.d.lang()));
+          // Schon entschieden, während das Anhalten lief: nicht mehr fragen
+          if (b.hit === hit) await this.tell(a, b, how);
+        } else if (b.cap && b.hit && a.status === "working") {
+          // Kostendeckel erreicht, der Agent läuft trotzdem (Freigabe beantwortet, neue Nachricht): wieder anhalten
+          const hit = b.hit, first = !hit.stopped;
+          if (await this.stop(a).catch(() => false)) {
+            hit.stopped = true; dirty = true;
+            this.d.changed(a.id);
+            if (first && b.hit === hit) await this.tell(a, b, "stopped");
+          }
         }
       } catch (e) { console.error("Budget:", e); }
     }
     this.hang.keep(new Set(agents.map(a => a.id)));
     for (const id of [...this.flagged]) if (!agents.some(a => a.id === id)) this.flagged.delete(id);
     const n = this.budgets.length;
-    this.budgets = this.budgets.filter(b => now - b.seenAt < BUDGET_TTL);
+    this.budgets = this.budgets.filter(b => now - b.seenAt < (b.cap && b.sid ? CAP_TTL : BUDGET_TTL));
+    // Lange weg: nur noch über die Sitzung wiederfinden, das Fenster kann inzwischen einem anderen Agent gehören
+    for (const b of this.budgets) if (b.pane && now - b.seenAt >= BUDGET_TTL) { b.pane = ""; dirty = true; }
     if (dirty || this.budgets.length !== n || (this.budgets.length && now - this.savedAt > 60_000)) this.save(now);
+  }
+
+  // Neuer Agent in diesem Fenster: Budgets früherer Agents davon lösen (über ihre Sitzung gelten sie weiter), Kostendeckel setzen
+  started(pane: string, cwd: string, kind: string, usd: number | null, now = Date.now()) {
+    const old = this.budgets.filter(b => b.pane === pane);
+    if (!old.length && usd == null) return;
+    for (const b of old) b.pane = "";
+    this.budgets = this.budgets.filter(b => b.pane || b.sid);
+    if (usd != null) this.budgets.push({ ...newBudget({ id: pane, kind, sessionId: null, cwd }, { usd }, 0, now), cap: true, start: true });
+    this.save(now); this.d.changed(pane);
   }
 
   // Aus der App: setzen, entfernen, weitermachen
   set(a: Agent, body: any, cost: number, now = Date.now()): BudgetView {
     const lim = parseLimits(body, a.kind || "claude");
-    this.budgets = this.budgets.filter(b => b !== budgetFor(this.budgets, a)).concat(newBudget(a, lim, cost, now));
+    // Ein neues Budget für einen Agent mit Kostendeckel bleibt ein Kostendeckel
+    const old = budgetFor(this.budgets, a);
+    this.budgets = this.budgets.filter(b => b !== old).concat({ ...newBudget(a, lim, cost, now), ...(old?.cap ? { cap: true } : {}) });
     this.save(now); this.d.changed(a.id);
     return this.view(a)!;
   }
@@ -282,11 +351,15 @@ export class Waechter {
     this.save(Date.now()); this.d.changed(a.id);
     return true;
   }
-  async resume(a: Agent): Promise<BudgetView> {
+  // hit: Zeitpunkt aus der Mitteilung, damit ein alter oder doppelter Knopfdruck nicht noch einmal erhöht. usd: anderer Betrag
+  async resume(a: Agent, o: { usd?: unknown; hit?: unknown } = {}): Promise<BudgetView> {
     const b = budgetFor(this.budgets, a);
     if (!b) throw new BudgetError("Kein Budget gesetzt");
+    if (o.hit != null && b.hit?.at !== o.hit) throw new BudgetError("Darüber ist schon entschieden");
+    if (o.usd != null && b.usd == null) throw new BudgetError("Kein Kostenlimit gesetzt");
+    const usd = o.usd != null ? parseUsd(o.usd) : undefined;
     const stopped = !!b.hit?.stopped;
-    extend(b);
+    extend(b, usd);
     this.save(Date.now()); this.d.changed(a.id);
     // Von der App angehalten und nicht von selbst weitergelaufen: anstoßen. War er ohnehin fertig, bleibt er es.
     if (stopped && (a.status === "done" || a.status === "idle")) await this.d.prompt(a.id, tr("Mach bitte da weiter, wo du aufgehört hast.", this.d.lang()));

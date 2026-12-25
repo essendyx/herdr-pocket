@@ -385,6 +385,9 @@
     if (kind !== "claude" && kind !== "shell") { const mo = (draft.eng[kind] || {}).mode, p = pickOf(kind, draft.eng[kind]); draft.eng[kind] = Object.assign(p, mo ? { mode: mo } : {}); Object.assign(body, { mode: kind === "opencode" ? mo : undefined, model: p.model, effort: p.effort }); }
     if (autoOn) { body.autonomous = true; if (kind === "claude") body.mode = "auto"; }
     if (leadOn) body.lead = true;
+    const cap = kind === "claude" && $("#ncap") ? $("#ncap").value.trim() : "";
+    if (cap && !/^\d{1,5}([.,]\d{1,2})?$/.test(cap)) { toast("Kostendeckel: Betrag in $, z. B. 5 oder 2,50"); return; }
+    if (cap) body.costLimit = cap;
     store.set("newDraft", draft);
     // Aus dem Backlog geöffnet (backlog.js): Eintrag nach dem Start mit dem Agent verknüpfen
     const fromBacklog = kind === "shell" ? "" : ($("#sheetHost .sheet") || { dataset: {} }).dataset.backlog || "";

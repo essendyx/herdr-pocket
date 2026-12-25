@@ -178,3 +178,15 @@ test("replace: ersetzt genau die genannten Einträge am Platz des ersten, Ordner
   expect(q.replace("p", [a.id, b.id], "AB", T)).toMatchObject({ text: "AB", at: T + 2000, cwd: "/h/x" });
   expect(new PromptQueue(f).list("p").map(e => e.text)).toEqual(["/compact", "AB", "neu"]);
 });
+
+test("paused (Kostendeckel erreicht): nichts wird zugestellt, bis es weitergeht", () => {
+  const q = new PromptQueue(file());
+  let on = true;
+  q.paused = () => on;
+  q.push("w1:p1", "weiter");
+  expect(q.onStatus("w1:p1", "done")).toBeNull();
+  expect(q.due([{ id: "w1:p1", status: "done", since: 0 }], 60_000)).toEqual([]);
+  on = false;
+  expect(q.due([{ id: "w1:p1", status: "done", since: 0 }], 60_000)).toEqual(["w1:p1"]);
+  expect(q.onStatus("w1:p1", "done")!.text).toBe("weiter");
+});
