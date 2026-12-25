@@ -19,6 +19,7 @@ import { DEFAULT_TABS, MIN_MINUTES, MAX_MINUTES, MAX_KEEP } from "./browsertabs.
 import { MAX_OPT_PROMPT } from "./optprompts.ts";
 import { CHANNELS, DEFAULT_DAY_REPORT } from "./dayreport.ts";
 import { CLEAN_DEFAULT, MAX_DAYS } from "./nightclean.ts";
+import { ROW_PARTS, ROWS_DEFAULT } from "./agentrows.ts";
 
 // Fristen für alte Anhänge (Tage, 0 = nie löschen), auch von main.ts geprüft
 export const STORAGE_DAYS = [0, 7, 14, 30, 90];
@@ -81,7 +82,7 @@ type Def = {
 export const SECTIONS: { id: string; title: string; description: string }[] = [
   { id: "notifications", title: "Notifications", description: "Push notifications to the user's devices, quiet hours and the daily review" },
   { id: "general", title: "General", description: "Name and language of the app, summary above the list" },
-  { id: "display", title: "Display", description: "Clock, date format and theme, the same on all devices" },
+  { id: "display", title: "Display", description: "Clock, date format, theme and the lines per agent in the list, the same on all devices" },
   { id: "agents", title: "Agents", description: "Putting idle agents to sleep, hang and budget warnings, folder trust" },
   { id: "models", title: "Model defaults", description: "Default AI and model per area of the app" },
   { id: "features", title: "Features", description: "Which parts of the app are on, and settings the app keeps in the agents' own configuration" },
@@ -103,6 +104,8 @@ const inK = (k: string) => (k === "antigravity" ? "agy" : k);
 const yes = (b: unknown, dflt: boolean) => (typeof b === "boolean" ? b : dflt);
 const SECRET_RO = "Secret: enter or change it in the app's settings";
 const known = (list: readonly number[], x: unknown, dflt: number) => (x != null && list.includes(Number(x)) ? Number(x) : dflt);
+
+const rowsOf = (v: any) => v?.agentRows || ROWS_DEFAULT;
 
 function defs(): Def[] {
   const app = (key: string, def: Omit<Def, "key" | "src">): Def => ({ key, src: "app", ...def });
@@ -156,6 +159,14 @@ function defs(): Def[] {
     app("display.clock", { type: "enum", values: ["", "12", "24"], default: "", description: "Clock: 12 or 24 hours, empty follows the language", get: v => v.clock ?? "", put: (b, x) => { b.clock = x; } }),
     app("display.date_format", { type: "enum", values: ["", "dmy.", "dmy/", "mdy/", "ymd-"], default: "", description: "Date format: dmy. 31.12.2026, dmy/ 31/12/2026, mdy/ 12/31/2026, ymd- 2026-12-31, empty follows the language", get: v => v.datefmt ?? "", put: (b, x) => { b.datefmt = x; } }),
     app("display.theme", { type: "enum", values: ["auto", "light", "dark"], default: "auto", description: "Light or dark theme, auto follows the device", get: v => v.theme || "auto", put: (b, x) => { b.theme = x; } }),
+    app("display.agent_lines", { type: "enum", values: [1, 2, 3], default: 1, description: "Lines per agent in the agent list. 1: project and title in one line, details only for the open agent",
+      get: v => rowsOf(v).lines, put: (b, x) => { b.agentRows = { ...rowsOf(b), lines: Number(x) }; } }),
+    app("display.agent_two_lines_2", { type: "list", values: ROW_PARTS, maxItems: ROW_PARTS.length, default: ROWS_DEFAULT.two, description: "What line 2 shows with agent_lines 2; what an agent does not have is left out. kind only appears for agents other than Claude, cost only for Claude",
+      get: v => rowsOf(v).two, put: (b, x) => { b.agentRows = { ...rowsOf(b), two: x }; } }),
+    app("display.agent_three_lines_2", { type: "list", values: ROW_PARTS, maxItems: ROW_PARTS.length, default: ROWS_DEFAULT.three[0], description: "What line 2 shows with agent_lines 3; an item moves here from line 3",
+      get: v => rowsOf(v).three[0], put: (b, x) => { const r = rowsOf(b); b.agentRows = { ...r, three: [x, r.three[1].filter((p: string) => !x.includes(p))] }; } }),
+    app("display.agent_three_lines_3", { type: "list", values: ROW_PARTS, maxItems: ROW_PARTS.length, default: ROWS_DEFAULT.three[1], description: "What line 3 shows with agent_lines 3; an item moves here from line 2",
+      get: v => rowsOf(v).three[1], put: (b, x) => { const r = rowsOf(b); b.agentRows = { ...r, three: [r.three[0].filter((p: string) => !x.includes(p)), x] }; } }),
     // ---------- Agents ----------
     app("agents.sleep_hours", { type: "integer", values: SLEEP_HOURS, default: DEFAULT_SLEEP_HOURS, description: "Put idle agents to sleep after this many hours (ends the process, the app can wake it again); 0 = never", get: v => known(SLEEP_HOURS, v.sleepHours, DEFAULT_SLEEP_HOURS), put: (b, x) => { b.sleepHours = x; } }),
     app("agents.hang_minutes", { type: "integer", values: HANG_MINUTES, default: DEFAULT_HANG_MIN, description: "Warn when a working agent shows no progress for this many minutes; 0 = off", get: v => known(HANG_MINUTES, v.hangMin, DEFAULT_HANG_MIN), put: (b, x) => { b.hangMin = x; } }),

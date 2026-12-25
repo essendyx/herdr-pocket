@@ -161,6 +161,7 @@ import { WeekShare, weekWarnOf, WEEK_WARN_OPTS } from "./weekshare.ts";
 import { budgetRoutes } from "./routes/waechter.ts";
 import { nightRoutes } from "./routes/nightclean.ts";
 import { NightClean, runClean, cfgOf as nightCfgOf, stateOf as nightStateOf, cleanRefs, mergeRefs, seenWork, type AgentRef } from "./nightclean.ts";
+import { cleanRows } from "./agentrows.ts";
 import { loadFeatures, saveFeatures, availability, answersState, setAnswers, usageState, setUsage, tipsState, setTips } from "./features.ts";
 
 const HOST = process.env.HOST || "127.0.0.1";
@@ -2864,11 +2865,12 @@ async function route(req: Request, url: URL): Promise<Response> {
     }
     let optFavs = settings.optFavs;
     if (b.optFavs !== undefined) { const r = cleanOptFavs(b.optFavs); if (typeof r === "string") return fail(400, r); optFavs = r; }
+    const agentRows = cleanRows(b.agentRows, settings.agentRows);
     const hour = (v: unknown, old: number | undefined) => (v != null && Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 23 ? Number(v) : old);
     settings = { notify: { blocked: !!b.notify?.blocked, done: !!b.notify?.done, working: !!b.notify?.working, detail: typeof b.notify?.detail === "boolean" ? b.notify.detail : settings.notify.detail === true, ask: typeof b.notify?.ask === "boolean" ? b.notify.ask : settings.notify.ask !== false, buttons: typeof b.notify?.buttons === "boolean" ? b.notify.buttons : settings.notify.buttons !== false },
       quiet: !!b.quiet, quietFrom: hour(b.quietFrom, settings.quietFrom), quietTo: hour(b.quietTo, settings.quietTo), quietAll: typeof b.quietAll === "boolean" ? b.quietAll : settings.quietAll === true, sleepHours, lang, name: cleanName(b.name, settings.name || "herdr"), autoTrust: typeof b.autoTrust === "boolean" ? b.autoTrust : !!settings.autoTrust, modelDefaults,
       hangMin: b.hangMin != null && HANG_MINUTES.includes(Number(b.hangMin)) ? Number(b.hangMin) : hangMinOf(settings),
-      weekWarn: b.weekWarn != null && WEEK_WARN_OPTS.includes(Number(b.weekWarn)) ? Number(b.weekWarn) : weekWarnOf(settings), brief: typeof b.brief === "boolean" ? b.brief : settings.brief === true, ...(optFavs ? { optFavs } : {}), ...pickPrefs(b, settings) };
+      weekWarn: b.weekWarn != null && WEEK_WARN_OPTS.includes(Number(b.weekWarn)) ? Number(b.weekWarn) : weekWarnOf(settings), brief: typeof b.brief === "boolean" ? b.brief : settings.brief === true, ...(optFavs ? { optFavs } : {}), ...(agentRows ? { agentRows } : {}), ...pickPrefs(b, settings) };
     setAppLang(lang);
     writeJson("settings.json", settings);
     return json(settings);

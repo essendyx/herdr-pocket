@@ -220,7 +220,7 @@ function startServer() {
       if (u.pathname === "/api/tts") return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "audio/mpeg" } });
       if (u.pathname === "/api/settings/browser") return J(BSTAT);
       if (u.pathname === "/api/settings/browser/restart") return J({ ok: true });
-      if (u.pathname === "/api/settings") return J(req.method === "PUT" ? { ...body, name: String(body.name || "").trim() || "herdr" } : { notify: { blocked: true, done: true, working: false }, quiet: true, name: "Werkbank", ...(fake.BRIEF === undefined ? {} : { brief: fake.BRIEF }), ...(fake.PREFS_UNSYNCED ? {} : { clock: "" }) });
+      if (u.pathname === "/api/settings") return J(req.method === "PUT" ? { ...body, name: String(body.name || "").trim() || "herdr" } : { notify: { blocked: true, done: true, working: false }, quiet: true, name: "Werkbank", ...(fake.BRIEF === undefined ? {} : { brief: fake.BRIEF }), ...(fake.ROWS ? { agentRows: fake.ROWS } : {}), ...(fake.PREFS_UNSYNCED ? {} : { clock: "" }) });
       if (u.pathname.endsWith("/dropped")) return J(body && body.send ? { ok: true } : { ok: true, text: "Hallo nochmal" });
       if (u.pathname.endsWith("/feed") && fake.withWelcome) return J({ feed: [], screen: " ▐▛███▛█   Claude Code v2.1.330\n reflect · roher Text", dialog: null, pending: [] });
       if (u.pathname.endsWith("/feed") && fake.withDrop) return J({ feed: [{ t: "user", v: "Vorher" }], screen: null, dialog: null, pending: [],

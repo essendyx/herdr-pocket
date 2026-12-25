@@ -855,6 +855,14 @@ input, textarea, select { font-size: 16px !important; }
 .card.arow.cur, .card.arow[aria-current="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
 .card.arow.sleeping .proj, .card.arow.sleeping .title, .card.arow.old .proj, .card.arow.old .title { opacity: 0.62; }
 .card.arow.old .proj { font-weight: 500; }
+/* Zwei oder drei Zeilen je Agent (Einstellung): feste Zeilen unter der ersten, auch leer gleich hoch */
+.card.arow.multi { align-content: center; padding-block: 6px; }
+.card.arow.multi .time { grid-column: 4; }
+.card.arow.tlow .proj { grid-column: 2 / 4; max-width: none; }
+.card.arow .rline { grid-column: 2 / -1; min-width: 0; min-height: 1.5em; font-size: 12px; line-height: 1.5; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card.arow .rline .title { display: inline; font-size: 13px; color: var(--fg); }
+.card.arow.sleeping .rline, .card.arow.old .rline { opacity: 0.62; }
+.card.arow.sleeping .rline .title, .card.arow.old .rline .title { opacity: 1; }
 @media (pointer: coarse) { .card.arow { min-height: 44px; } }
 
 /* Tabellen im Chat: eigener Kasten, breite Tabellen seitlich wischbar, die Seite bleibt stehen */
