@@ -82,7 +82,7 @@ type Def = {
 };
 
 export const SECTIONS: { id: string; title: string; description: string }[] = [
-  { id: "notifications", title: "Notifications", description: "Push notifications to the user's devices, quiet hours, the daily review and the pull request watcher" },
+  { id: "notifications", title: "Notifications", description: "Push notifications to the user's devices, quiet hours and the daily review" },
   { id: "general", title: "General", description: "Name and language of the app, summary above the list" },
   { id: "display", title: "Display", description: "Clock, date format, theme and the lines per agent in the list, the same on all devices" },
   { id: "agents", title: "Agents", description: "Putting idle agents to sleep, hang and budget warnings, cost limit, folder trust" },
@@ -154,14 +154,6 @@ function defs(): Def[] {
       get: v => v.channels || DEFAULT_DAY_REPORT.channels, put: (b, x) => { b.channels = x; } },
     { key: "notifications.day_report_email", src: "dayreport", type: "string", maxLength: 600, default: "", description: "E-mail recipients of the daily review, separated by commas; empty sends it to the sender address of the mail server",
       get: v => v.email || "", put: (b, x) => { b.email = x; } },
-    { key: "notifications.pr_watch", src: "prwatch", type: "boolean", default: false, description: "Pull request watcher: checks the user's open pull requests in their own GitHub repositories every 10 minutes and reports each one that is stuck once (conflict, CI failed or never started, auto-merge off). Read only, needs the GitHub connection",
-      get: v => v.on === true, put: (b, x) => { b.on = x; } },
-    { key: "notifications.pr_watch_channels", src: "prwatch", type: "list", maxItems: 3, default: DEFAULT_DAY_REPORT.channels, values: CHANNELS, description: "Where the pull request watcher reports, one or more; telegram and email must be set up in the app",
-      get: v => v.channels || DEFAULT_DAY_REPORT.channels, put: (b, x) => { b.channels = x; } },
-    { key: "notifications.pr_watch_email", src: "prwatch", type: "string", maxLength: 600, default: "", description: "E-mail recipients of the pull request watcher, separated by commas; empty sends it to the sender address of the mail server",
-      get: v => v.email || "", put: (b, x) => { b.email = x; } },
-    { key: "notifications.pr_watch_skip", src: "prwatch", type: "list", maxItems: MAX_SKIP, maxLength: 201, description: "Repositories the pull request watcher leaves out, each as owner/name",
-      get: v => v.skip || [], put: (b, x) => { b.skip = x; } },
     // ---------- Allgemein und Anzeige ----------
     app("general.name", { type: "string", maxLength: 30, default: "herdr", description: "Name of the app (top left, tab title, push), the same on all devices; empty means herdr", get: v => v.name || "herdr", put: (b, x) => { b.name = x; } }),
     app("general.language", { type: "enum", values: ["de", "en"], default: "en", description: "Language of push notifications, mails and texts the app sends to agents (each device keeps its own interface language)", get: v => v.lang || "en", put: (b, x) => { b.lang = x; } }),
@@ -221,6 +213,14 @@ function defs(): Def[] {
       get: v => v.usage === "an", note: v => (v.usage === "fremd" ? "Claude Code has another status line; switching on replaces it" : undefined), put: (b, x) => { b.usage = x; } },
     { key: "features.claude_tips_plugin", src: "features", type: "boolean", description: "Claude Code plugin with tips while working",
       get: v => !!v.tips, put: (b, x) => { b.tips = x; } },
+    { key: "features.pr_watch", src: "prwatch", type: "boolean", default: false, description: "Pull request watcher: checks the user's open pull requests in their own GitHub repositories every 10 minutes and reports each one that is stuck once (conflict, CI failed or never started, auto-merge off). Read only, needs the GitHub connection",
+      get: v => v.on === true, put: (b, x) => { b.on = x; } },
+    { key: "features.pr_watch_channels", src: "prwatch", type: "list", maxItems: 3, default: DEFAULT_DAY_REPORT.channels, values: CHANNELS, description: "Where the pull request watcher reports, one or more; telegram and email must be set up in the app",
+      get: v => v.channels || DEFAULT_DAY_REPORT.channels, put: (b, x) => { b.channels = x; } },
+    { key: "features.pr_watch_email", src: "prwatch", type: "string", maxLength: 600, default: "", description: "E-mail recipients of the pull request watcher, separated by commas; empty sends it to the sender address of the mail server",
+      get: v => v.email || "", put: (b, x) => { b.email = x; } },
+    { key: "features.pr_watch_skip", src: "prwatch", type: "list", maxItems: MAX_SKIP, maxLength: 201, description: "Repositories the pull request watcher leaves out, each as owner/name",
+      get: v => v.skip || [], put: (b, x) => { b.skip = x; } },
     // ---------- Hintergrund-KI ----------
     { key: "ai.provider", src: "ai", type: "enum", values: ["auto", ...PROVIDERS.map(pubK)], default: "auto", description: "AI for background tasks: auto picks Claude, Codex, Antigravity, own API, opencode in that order; openai = own OpenAI compatible API (needs base_url and model)",
       get: v => pubK(v.provider || "auto"), put: (b, x) => { b.provider = inK(x); } },

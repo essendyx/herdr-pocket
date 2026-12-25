@@ -1,4 +1,4 @@
-// herdr App, Teil prwaechter.js. PR-Wächter (server/prwatch.ts): Einstellungen unter Benachrichtigungen (an/aus, Kanäle,
+// herdr App, Teil prwaechter.js. PR-Wächter (server/prwatch.ts): Einstellungen unter Funktionen (an/aus, Kanäle,
 // ausgelassene Repos), „Jetzt prüfen“ und die hängenden Pull Requests als Sheet, das auch die Push-Nachricht öffnet (#prwatch).
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
@@ -22,9 +22,9 @@
   function setHTML() {
     if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
     const need = CH.filter(c => c[0] !== "push" && !v.ready[c[0]]).map(c => c[1]);
-    let h = row(T("PR-Wächter"), v.gh ? T("Prüft alle 10 Minuten deine offenen Pull Requests in deinen GitHub-Repos und meldet, wenn einer hängt: Konflikt, CI rot oder nie gestartet, Auto-Merge aus.") : T("Braucht die GitHub-Verbindung"),
+    let h = row(T("PR-Wächter"), v.gh ? T("Prüft alle 10 Minuten alle deine offenen Pull Requests auf GitHub. Du bekommst eine Nachricht, wenn einer nicht von selbst weiterkommt, zum Beispiel weil Tests rot sind, es einen Konflikt gibt oder das automatische Mergen nicht eingeschaltet ist.") : T("Braucht die GitHub-Verbindung"),
       '<button type="button" class="switch" role="switch" data-prw-on aria-checked="' + v.on + '" aria-label="' + esc(T("PR-Wächter")) + '"' + (!v.gh && !v.on ? " disabled" : "") + "></button>");
-    h += row(T("Schicken per"), need.length ? T("Erst weiter unten einrichten: {namen}", { namen: need.join(", ") }) : T("Auch mehrere"),
+    h += row(T("Schicken per"), need.length ? T("Erst unter Benachrichtigungen einrichten: {namen}", { namen: need.join(", ") }) : T("Auch mehrere"),
       '<div class="chips">' + CH.map(([k, l]) => { const on = v.channels.includes(k); return '<button type="button" data-prw-ch="' + k + '" aria-pressed="' + on + '"' + (!on && k !== "push" && !v.ready[k] ? " disabled" : "") + ">" + esc(l) + "</button>"; }).join("") + "</div>", true);
     if (v.channels.includes("email")) h += field("prwMail", T("E-Mail-Empfänger"), v.email, v.sender || "ich@example.com", 'data-prw-mail');
     h += field("prwSkip", T("Repos auslassen"), v.skip.join(", "), T("besitzer/name, mehrere mit Komma"), "data-prw-skip");

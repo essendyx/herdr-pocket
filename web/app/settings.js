@@ -134,7 +134,6 @@
         (H.hangSetHTML ? sblock("Hänger-Wächter", sgroup("hangGroup", H.hangSetHTML())) : "") +
         (H.weekSetHTML ? sblock("Wochenlimit je Agent", sgroup("weekGroup", H.weekSetHTML())) : "") +
         (H.daySetHTML ? sblock("Tagesrückblick", sgroup("dayGroup", H.daySetHTML())) : "") +
-        (H.prwSetHTML ? sblock("PR-Wächter", sgroup("prwGroup", H.prwSetHTML())) : "") +
         sblock("Ruhe", '<div class="group">' + sw("quiet", "Ruhezeit", "„Fertig“ und „Arbeitet“ kommen dann nicht, auch kein Ton", H.settings.quiet) + quietHoursHTML() +
           sw("quietAll", "Auch keine Freigaben", "In der Ruhezeit kommt gar nichts", H.settings.quietAll === true) + '</div>') +
         sblock("Stumme Projekte", sgroup("muteProjGroup", mutedProjectsHTML())) +
@@ -161,6 +160,7 @@
         sblock("Gespräch und Stimme", sgroup("ttsGroup", ttsSetHTML())),
       features:
         sblock("Ein- und ausschalten", sgroup("featGroup", featSetHTML())) +
+        (H.prwSetHTML ? sblock("PR-Wächter", sgroup("prwGroup", H.prwSetHTML())) : "") +
         sblock("Fernsteuerung (MCP)", sgroup("mcpGroup", mcpSetHTML())) +
         (H.S.browser ? sblock("Browser", sgroup("browserSetGroup", browserSetHTML())) : "") +
         sblock("MCP-Server für die Agents", sgroup("mcpsGroup", mcpsSetHTML())),
