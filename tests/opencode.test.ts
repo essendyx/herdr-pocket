@@ -204,6 +204,12 @@ test("opencode anderes Modell: Sitzung mit -m und dem bisherigen Modus fortgeset
   expect((await mk(ocSim(), ocSnap("idle", null)).setConfig("w1:p1", { model: "mock/m2" }).catch(e => e)).status).toBe(409);
 });
 
+test("opencode in einer Shell starten: Effort danach per Strg+T", async () => {
+  const s = ocSim();
+  await mk(s).agentHere("w1:p1", "opencode", { effort: "low" });
+  expect(s.keys()).toEqual(["ctrl+t"]);
+});
+
 test("opencode Start: Modus als --agent, Effort danach per Strg+T; unbekannter Modus 400", async () => {
   const s = ocSim();
   const a = mk(s);

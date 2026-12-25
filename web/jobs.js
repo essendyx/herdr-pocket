@@ -214,7 +214,7 @@
     if (d.jkind) { readForm(); ed.kind = d.jkind; paintEditor(); return true; }
     if (d.jday) { readForm(); const n = Number(d.jday); ed.days = ed.days.includes(n) ? ed.days.filter(x => x !== n) : [...ed.days, n]; paintEditor(); return true; }
     if (d.jengine) { readForm(); if (ed.engine !== d.jengine) Object.assign(ed, { engine: d.jengine, model: "", effort: "" }); paintEditor(); return true; }
-    if (d.pick === "job") { readForm(); if (d.k === "model" && !d.val) Object.assign(ed, { model: "", effort: "" }); else if (d.k === "effort" && !ed.model) ed.effort = d.val; else Object.assign(ed, U().normPick(ed.engine, Object.assign({ model: ed.model, effort: ed.effort }, { [d.k]: d.val }))); paintEditor(); return true; }
+    if (d.pick === "job") { readForm(); if (d.k === "model" && !d.val) Object.assign(ed, { model: "", effort: "" }); else if (d.k === "effort" && !ed.model) ed.effort = d.val; else if (d.k === "model") Object.assign(ed, U().switchModel(ed.engine, { model: ed.model, effort: ed.effort }, d.val)); else Object.assign(ed, U().normPick(ed.engine, Object.assign({ model: ed.model, effort: ed.effort }, { [d.k]: d.val }))); paintEditor(); return true; }
     if (t.hasAttribute("data-jtg")) { readForm(); ed.telegram = !ed.telegram; paintEditor(); return true; }
     if (t.hasAttribute("data-jsave")) { save(); return true; }
     if (t.hasAttribute("data-jopt")) { optimize(); return true; }

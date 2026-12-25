@@ -97,6 +97,23 @@
     const label = evs.length === 1 ? T("Systemmeldung: {art}", { art: kinds }) : T("{n} Systemmeldungen: {art}", { n: evs.length, art: kinds });
     return '<div class="msg-sys" title="' + esc(evs.map(e => e.raw).join("\n")) + '"><span>' + esc(label) + (waiting ? " · " + esc(T("wartet")) : "") + '</span></div>';
   }
+  // Wechsel von Modell oder Effort in Worten: "Opus, Effort mittel"; nur Effort: "Effort mittel"
+  function cfgText(a, c) {
+    const m = c.model ? (H.isClaude(a) ? H.aliasName(c.model) : H.engModelName(a.kind, c.model)) : "";
+    const e = c.effort ? T("Effort {stufe}", { stufe: T(EFF[c.effort] || c.effort) }) : "";
+    return [m, e].filter(Boolean).join(", ");
+  }
+  // Hinweis im Verlauf, sobald ein Wechsel wirklich übernommen ist (server/cfgnotes.ts)
+  const cfgNoteHTML = (a, n) => '<div class="msg-cfg" role="status" data-noi18n><span>' + esc(n.model ? T("Modell geändert: {wahl}", { wahl: cfgText(a, n) }) : T("Effort geändert: {wahl}", { wahl: T(EFF[n.effort] || n.effort) })) + '</span>' + msgTime(n.at) + '</div>';
+  // Wartender Wechsel in der Warteschlange: gerade dabei, wartend oder gescheitert
+  function cfgQueuedHTML(a, q) {
+    const btn = (k, l) => '<button type="button" data-' + k + '="' + esc(q.id) + '">' + l + '</button>';
+    return '<div class="queued qcfg' + (q.err ? " bad" : "") + '"><div data-noi18n>' + esc(T(q.cfg.model ? "Modell wechseln: {wahl}" : "Effort wechseln: {wahl}", { wahl: q.cfg.model ? cfgText(a, q.cfg) : T(EFF[q.cfg.effort] || q.cfg.effort) })) + '</div><small>' +
+      (q.applying ? '<span class="qst">Wird gerade umgestellt …</span>'
+        : a.qlock ? '<span class="qst">Angehalten, wird gerade zusammengefasst</span>'
+        : q.err ? '<span class="qerr" role="alert"><span>Wechsel gescheitert. Nachrichten dahinter warten, bis du entscheidest.</span> <span>' + esc(T(q.err)) + '</span></span>' + btn("qnow", "Erneut versuchen") + btn("qdel", "Verwerfen")
+        : '<span class="qst">Gilt nach diesem Zug</span>' + btn("qdel", "Verwerfen")) + '</small></div>';
+  }
   // Eigene Nachricht; mit Verweis auf eine frühere Antwort (Antwortknopf nachträglich gedrückt) steht der als Zitat
   // darüber, Tippen springt zur Antwort
   function userBody(v) {
@@ -393,11 +410,16 @@
     // Vorlese-Knopf an der letzten Antwort jeder Runde (danach kommt deine nächste Nachricht oder nichts mehr)
     const endsTurn = i => { for (let j = i + 1; j < F.feed.length; j++) { const t = F.feed[j].t; if (t === "user" || t === "compact") return true; if (t === "text") return false; } return a.status !== "working"; };
     // Eigene Nachrichten nach jeder Stelle (Verlauf, dann wartende und eingereihte) für die Markierung der Antwortknöpfe
-    const pendU = [...(F.pending || []).filter(v => !sysEvent(v)), ...(a.queue || []).map(q => q.text)];
+    const pendU = [...(F.pending || []).filter(v => !sysEvent(v)), ...(a.queue || []).filter(q => !q.cfg).map(q => q.text)];
     const users = F.feed.map((x, i) => (x.t === "user" && !sysEvent(x.v) ? i : -1)).filter(i => i >= 0);
     const laterUsers = i => [...users.filter(j => j > i).map(j => F.feed[j].v), ...pendU];
     const last = F.feed.length - 1, live = a.status === "working" && !F.turnDone;
+    // Hinweise zu Modell und Effort nach ihrer Zeit vor den nächsten späteren Eintrag. Liegt einer vor dem geladenen Teil
+    // des Verlaufs, erscheint er erst mit den älteren Nachrichten.
+    const first = F.feed.find(x => x.at), notes = (F.cfgnotes || []).filter(n => !(F.more && first && n.at < first.at));
+    const notesTo = at => { while (notes.length && notes[0].at < at) { flush(); h.push(cfgNoteHTML(a, notes.shift())); } };
     F.feed.forEach((x, i) => {
+      if (x.at) notesTo(x.at);
       if (x.t === "tool" || x.t === "diff") { grp.push(x); return; }
       flush(); h.push(itemHTML(x, x.t === "text" && endsTurn(i)));
       // Antwortknöpfe bleiben an ihrer Antwort stehen, nur an der gerade entstehenden noch nicht
@@ -405,6 +427,7 @@
     });
     // Die letzte Gruppe gehört zur laufenden Runde, auch wenn gerade kein Werkzeug läuft (Claude denkt zwischen zwei Schritten)
     flush(a.status === "working" && F.feed.length && (F.feed[F.feed.length - 1].t === "tool" || F.feed[F.feed.length - 1].t === "diff"));
+    notesTo(Infinity);
     if (a.status === "working") h.push(thinkingHTML(a, F) + (H.watchChat ? H.watchChat(a) : ""));
     const lastIt = F.feed[F.feed.length - 1];
     if (lastIt && lastIt.t === "text" && (a.status !== "working" || F.turnDone) && a.status !== "blocked" && !(F.pending || []).length && !(a.queue || []).length) {
@@ -424,7 +447,7 @@
     if (a.budget && a.budget.hit && H.budgetCard) h.push(H.budgetCard(a));
     // Neue Kommentare zum PR (prkommentare.js)
     const prc = H.prcCardHTML ? H.prcCardHTML(a) : ""; if (prc) h.push(prc);
-    h.push((a.queue || []).map(q => '<div class="queued"><div data-noi18n>' + esc(q.text) + '</div><small>' + (q.moving ? esc(T("Wird an einen neuen Chat übergeben …")) + '</small></div>' : a.qlock ? esc(T("Angehalten, wird gerade zusammengefasst")) + '</small></div>' : (q.err ? '<span class="qerr" role="alert"><span>' + esc(T("Übergabe an neuen Chat gescheitert, Nachricht angehalten.")) + '</span> <span>' + esc(T(q.err)) + '</span></span>' : '<span class="qst">' + esc(q.at ? T("Wird um {zeit} gesendet", { zeit: whenShort(q.at) }) : T("Wird nach diesem Zug gesendet")) + '</span>') + '<button type="button" data-qnow="' + esc(q.id) + '">Jetzt senden</button><button type="button" data-qmove="' + esc(q.id) + '">In neuen Chat</button><button type="button" data-qdel="' + esc(q.id) + '">Verwerfen</button></small></div>')).join("") + (H.qmBtnHTML ? H.qmBtnHTML(a) : ""));
+    h.push((a.queue || []).map((q, i, all) => q.cfg ? cfgQueuedHTML(a, q) : '<div class="queued"><div data-noi18n>' + esc(q.text) + '</div><small>' + (q.moving ? esc(T("Wird an einen neuen Chat übergeben …")) + '</small></div>' : a.qlock ? esc(T("Angehalten, wird gerade zusammengefasst")) + '</small></div>' : (q.err ? '<span class="qerr" role="alert"><span>' + esc(T("Übergabe an neuen Chat gescheitert, Nachricht angehalten.")) + '</span> <span>' + esc(T(q.err)) + '</span></span>' : '<span class="qst">' + esc(all.slice(0, i).some(x => x.cfg && x.err) ? T("Wartet auf den gescheiterten Wechsel davor") : q.at ? T("Wird um {zeit} gesendet", { zeit: whenShort(q.at) }) : T("Wird nach diesem Zug gesendet")) + '</span>') + '<button type="button" data-qnow="' + esc(q.id) + '">Jetzt senden</button><button type="button" data-qmove="' + esc(q.id) + '">In neuen Chat</button><button type="button" data-qdel="' + esc(q.id) + '">Verwerfen</button></small></div>')).join("") + (H.qmBtnHTML ? H.qmBtnHTML(a) : ""));
     return h;
   }
   function changesHTML(a) {

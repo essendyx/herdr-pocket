@@ -2,7 +2,7 @@ import { test, expect } from "bun:test";
 import { mkdtempSync, writeFileSync, mkdirSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { catalogs, catalogOf, pick, engineArgs, opencodeCatalog, codexCatalog, openaiCatalog, claudeCatalog, claudeStartEffort, defaultForArea, withGlobalModel, BUILTIN_DEFAULTS, cleanOptFavs } from "../server/models.ts";
+import { catalogs, catalogOf, pick, engineArgs, opencodeCatalog, codexCatalog, openaiCatalog, claudeCatalog, claudeStartEffort, defaultForArea, withGlobalModel, BUILTIN_DEFAULTS, cleanOptFavs, withEfforts, cleanEfforts, startPick } from "../server/models.ts";
 
 function home() {
   const h = mkdtempSync(join(tmpdir(), "models-"));
@@ -109,4 +109,45 @@ test("Favoriten fürs Optimieren: Liste ki|modell, Doppelte raus, Unsinn abgeleh
   expect(cleanOptFavs([])).toEqual([]);
   for (const bad of [null, "claude|opus", [1], ["claude"], ["claude|op us"], ["Claude|opus"], ["a|b|c"], Array(41).fill("claude|opus"), ["claude|" + "x".repeat(200)]])
     expect(cleanOptFavs(bad)).toBe("Favoriten sind ungültig");
+});
+
+test("Standard-Effort: gilt beim Start ohne Angabe, Ausdrückliches geht vor, ohne Einstellung bleibt alles", () => {
+  const { h, cx } = home();
+  const base = catalogs({ kinds: ["claude", "codex", "opencode"], home: h, codexDir: cx });
+  expect(withEfforts(base, undefined)).toBe(base);
+  // Ohne Einstellung: Claude Opus/medium (claudeStartEffort), die anderen überlassen es dem Katalog
+  expect(startPick(base, undefined, "claude")).toEqual({ model: "opus", effort: "medium" });
+  expect(startPick(base, undefined, "claude", "haiku")).toEqual({ model: "haiku", effort: "high" });
+  expect(startPick(base, undefined, "codex")).toEqual({ model: undefined, effort: undefined });
+  const cats = withEfforts(base, { claude: { opus: "low", haiku: "gibtsnicht" }, codex: { "gpt-6-luna": "low" } });
+  expect(startPick(cats, undefined, "claude")).toEqual({ model: "opus", effort: "low" });
+  expect(startPick(cats, undefined, "claude", "opus", "max")).toEqual({ model: "opus", effort: "max" });
+  expect(startPick(cats, undefined, "claude", "sonnet").effort).toBe("high");
+  expect(startPick(cats, undefined, "claude", "haiku").effort).toBe("high");
+  // Ohne Modell zählt das Modell, das dann läuft
+  expect(startPick(cats, undefined, "codex").effort).toBe("low");
+  expect(startPick(cats, { agent: { engine: "codex", model: "gpt-6.2-sol" } }, "codex")).toEqual({ model: "gpt-6.2-sol", effort: undefined });
+  expect(startPick(cats, { global: { engine: "claude", model: "opus" } }, "claude")).toEqual({ model: "opus", effort: "low" });
+  // Der Katalog trägt ihn als Vorgabe (agent_options, Oberfläche)
+  expect(catalogOf(cats, "claude")!.models[0]).toMatchObject({ id: "opus", effort: "low", own: true });
+  expect(catalogOf(base, "claude")!.models[0].own).toBeUndefined();
+});
+
+test("Standard-Effort bei Aufträgen: geht der eingebauten Vorgabe vor, nicht einem gewählten Effort", () => {
+  const { h, cx } = home();
+  const cats = withEfforts(catalogs({ kinds: ["claude"], home: h, codexDir: cx }), { claude: { sonnet: "low" } });
+  const cat = withGlobalModel(catalogOf(cats, "claude")!, BUILTIN_DEFAULTS.job);
+  expect(pick(cat, {}, false)).toEqual({ model: "sonnet", effort: "low" });
+  expect(pick(cat, { effort: "high" }, false)).toEqual({ model: "sonnet", effort: "high" });
+  expect(pick(cat, { model: "opus" }, false)).toEqual({ model: "opus", effort: "medium" });
+});
+
+test("Standard-Effort speichern: gegen den Katalog geprüft, Leeres entfällt, Altes blockiert nicht", () => {
+  const { h, cx } = home();
+  const cats = catalogs({ kinds: ["claude", "codex"], home: h, codexDir: cx });
+  expect(cleanEfforts({ claude: { opus: "medium", sonnet: "" }, codex: null }, undefined, cats)).toEqual({ claude: { opus: "medium" } });
+  expect(cleanEfforts({ codex: { "gpt-6-luna": "ultra" } }, undefined, cats)).toBe("Unbekannter Effort für dieses Modell");
+  expect(cleanEfforts({ claude: { weg: "low" } }, undefined, cats)).toBe("Unbekanntes Modell");
+  expect(cleanEfforts({ claude: { weg: "low" } }, { claude: { weg: "low" } }, cats)).toEqual({ claude: { weg: "low" } });
+  for (const v of [null, [], "x", { claude: "low" }, { claude: { opus: 1 } }]) expect(cleanEfforts(v, undefined, cats)).toBe("Standard-Effort ist ungültig");
 });

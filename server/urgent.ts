@@ -69,7 +69,7 @@ export async function sendUrgent(d: UrgentDeps, id: string, o: { mode: UrgentMod
       }
       await d.settle?.(id).catch(() => {});
     }
-    if (o.dropQueued) for (const e of d.queue.list(id)) if (d.queue.take(id, e.id)) dropped.push({ text: e.text, ...(e.at ? { at: e.at } : {}) });
+    if (o.dropQueued) for (const e of d.queue.list(id)) if (!e.cfg && d.queue.take(id, e.id)) dropped.push({ text: e.text, ...(e.at ? { at: e.at } : {}) });
   } catch (e) {
     if (text) d.forget(id, text);
     throw e;

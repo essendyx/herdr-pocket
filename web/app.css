@@ -398,6 +398,10 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .ssec.on { display: grid; }
 .shead h2 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
 .shead p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+.effdef + .effdef, .effdef + .row { border-top: 1px solid var(--line); }
+.effdef > summary { cursor: pointer; padding: 10px 14px; font-size: 13.5px; font-weight: 600; color: var(--muted); }
+.effdef > .row .lbl { overflow-wrap: anywhere; }
+.effdef > .row select { width: auto; max-width: 55%; font: inherit; font-size: 14px; color: var(--fg); background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; }
 .sblock { display: grid; gap: 8px; min-width: 0; }
 .sblock:empty, .sblock[hidden] { display: none; }
 .set .gh { font-size: 13px; letter-spacing: 0; text-transform: none; margin: 0; padding-left: 2px; color: var(--muted); }
@@ -587,6 +591,12 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 /* Schmal: Status in eigener Zeile, die drei Aktionen darunter nebeneinander */
 @media (max-width: 640px) { .queued .qst { flex-basis: 100%; } .queued .qst + button { margin-left: -6px; } }
 .queued small button { color: var(--accent); font-weight: 600; font-size: 12.5px; }
+/* Wartender Wechsel von Modell oder Effort: wie eine wartende Nachricht, als Einstellung erkennbar */
+.queued.qcfg > div { font-weight: 600; font-size: 14px; }
+.queued.qcfg.bad { border-color: #d14343; }
+/* Übernommener Wechsel im Verlauf */
+.msg-cfg { align-self: center; max-width: 100%; display: inline-flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px 8px; padding: 4px 12px; border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--line)); border-radius: 999px; background: var(--accent-soft); color: var(--fg); font-size: 12.5px; font-weight: 600; text-align: center; overflow-wrap: anywhere; }
+.msg-cfg .msgtime { margin: 0; font-weight: 400; }
 .qmerge { align-self: flex-end; }
 .qmerge button { color: var(--accent); font-weight: 600; font-size: 13.5px; padding: 6px 12px; border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius: 999px; }
 /* Fenster "Nachrichten zusammenfassen" (app/queuemerge.js) */
@@ -839,6 +849,11 @@ input, textarea, select { font-size: 16px !important; }
 @media (hover: hover) { .card.arow:hover .hasnew .ago, .card.arow .hasnew:has(.rownew:focus-visible) .ago { visibility: hidden; } }
 /* Ohne Maus gibt es kein Überfahren: Neue Anfrage und Entfernen stehen dort im Menü (langer Druck) */
 @media (hover: none) { .card.arow .hov { display: none; } }
+/* Nicht abgeschickter Text im Eingabefeld: pulsiert nur in der Deckkraft (bei reduzierter Bewegung steht die Marke still) */
+.draftmark { display: inline-flex; flex: none; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 6px; background: var(--accent); color: var(--accent-fg); font-size: 10.5px; font-weight: 700; line-height: 1.45; white-space: nowrap; animation: draftpulse 1.8s ease-in-out infinite; }
+.draftmark.still { animation: none; background: none; color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.draftmark svg { width: 11px; height: 11px; }
+@keyframes draftpulse { 50% { opacity: 0.45; } }
 .card.arow .bmark { margin: 0; padding: 1px 6px; gap: 3px; font-size: 11px; pointer-events: auto; cursor: pointer; }
 .card.arow .bmark svg { width: 12px; height: 12px; }
 .card.arow .cfgmini { padding: 0 5px; font-size: 10.5px; }

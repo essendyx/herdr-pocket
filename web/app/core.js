@@ -123,7 +123,11 @@
   const IOS_APP = /iPhone|iPad|iPod/.test(navigator.userAgent) && (navigator.standalone === true || matchMedia("(display-mode: standalone)").matches);
   const store = {
     get(k, d) { try { const v = localStorage.getItem("herdr:" + k); return v == null ? d : JSON.parse(v); } catch (_) { return d; } },
-    set(k, v) { try { localStorage.setItem("herdr:" + k, JSON.stringify(v)); } catch (_) {} },
+    set(k, v) {
+      try { localStorage.setItem("herdr:" + k, JSON.stringify(v)); } catch (_) {}
+      // Entwurf dazugekommen, geleert oder gesendet: Marke in der Agent-Liste nachführen (list.js)
+      if (k === "drafts" && H.draftMarks) H.draftMarks();
+    },
   };
   // Anzeige-Einstellungen, wie diese Seite sie gerade nutzt; der Server merkt sie sich für alle Geräte
   H.uiPrefs = () => ({ lang: I18N.lang, clock: I18N.clock, datefmt: I18N.datefmt, theme: window.THEME ? THEME.value : "auto" });

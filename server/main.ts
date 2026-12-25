@@ -16,7 +16,9 @@ import { join, extname, normalize, basename, dirname } from "path";
 import { randomBytes } from "crypto";
 import { Poller } from "./poller.ts";
 import { Actions, ActionError, codexMode } from "./actions.ts";
-import { PromptQueue, metaOf, type SendMeta } from "./queue.ts";
+import { PromptQueue, metaOf, type CfgWish, type SendMeta } from "./queue.ts";
+import { CfgBusy, QueueDelivery } from "./queuedeliver.ts";
+import { CfgNotes } from "./cfgnotes.ts";
 import { queueMerge, mergeGroup, isCommand, MergeError, RemoteMerge, smallModel, type MergeDeps, type MergeOp } from "./queuemerge.ts";
 import { Activity, LABEL, answerLabel, toJsonl } from "./activity.ts";
 import { findTranscript, readSession, readSessionFile, transcriptPath, type SessionInfo } from "./transcript.ts";
@@ -25,7 +27,7 @@ import { agyPath, searchAgy, refreshAgyModels, agyAccount, agyDir } from "./agy.
 import { readAgentLog, codexPath, agentLogMtime, searchCodex, searchOpencode, agentSessionExists, codexSessionFallback, codexSessionFits, opencodeStale, codexUsage, codexHome, codexFreshScreen, codexProcs, opencodeDb } from "./agentlogs.ts";
 import { codexModels } from "./codexmodels.ts";
 import { ocFooter, ocEffort, refreshOcCache } from "./opencode.ts";
-import { catalogs, catalogOf, cleanOptFavs, pick, CLAUDE_MODELS, claudeStartEffort, defaultForArea, withGlobalModel, setClaudeIds, type ModelArea, type ModelDefaults } from "./models.ts";
+import { catalogs, catalogOf, cleanEfforts, cleanOptFavs, pick, CLAUDE_MODELS, defaultForArea, startPick, withEfforts, withGlobalModel, setClaudeIds, type ModelArea, type ModelDefaults } from "./models.ts";
 import { installedClaudeIds, resolveClaudeIds } from "./claudenames.ts";
 import { nextTip, answerTip } from "./agenttips.ts";
 import { describeDrop, matchSent, pruneDismissed, HeldDrops, heldStatus } from "./dropped.ts";
@@ -689,7 +691,10 @@ const refreshClaudeNames = async () => {
   if (updateClaudeNames()) scheduleState();
 };
 setTimeout(() => void refreshClaudeNames(), 3_000); setInterval(() => void refreshClaudeNames(), 10 * 60_000);
-const modelCatalogs = () => catalogs({ kinds: FEATURES.kinds || [], home: homedir(), localModel: FEATURES.localModel, apiModel: aiSettings.baseUrl ? aiSettings.model : "", stateDir: STATE_DIR });
+const baseCatalogs = () => catalogs({ kinds: FEATURES.kinds || [], home: homedir(), localModel: FEATURES.localModel, apiModel: aiSettings.baseUrl ? aiSettings.model : "", stateDir: STATE_DIR });
+// Mit dem Standard-Effort je Modell aus den Einstellungen: für Agents, Aufträge und die Oberfläche. Kurze Aufrufe der
+// Hintergrund-KI (Verbessern, Gespräch, siehe aiModel) nehmen die Kataloge ohne ihn.
+const modelCatalogs = () => withEfforts(baseCatalogs(), settings.effortDefaults);
 // Antigravity: Modelle samt Effort-Stufen des angemeldeten Kontos ("agy models"),
 // beim Start, nach der Anmeldung, dann alle 6 Stunden; ohne Anmeldung die eingebaute Liste
 let agyModelsAt = 0;
@@ -708,13 +713,7 @@ const refreshOc = async (force = false) => {
 };
 setTimeout(() => void refreshOc(), 30_000); setInterval(() => void refreshOc(), 3600_000);
 const areaDefault = (area: ModelArea, opts: { engine?: string; engines?: string[] } = {}) => defaultForArea(modelCatalogs(), settings.modelDefaults, area, opts);
-// Modell und Effort beim Start eines Agents (neuer Agent und "hier starten"): Ausdrückliches, sonst Vorgabe "Agenten"/"Allgemein"
-// dieser KI, für Claude zuletzt Opus; Effort ohne Wahl je Modell (claudeStartEffort)
-const agentPick = (kind: string, model?: string, effort?: string) => {
-  if (!model) { const d = areaDefault("agent", { engine: kind }); if (d) { model = d.model; effort = effort || d.effort; } }
-  if (kind === "claude") { model = model || "opus"; effort = effort || claudeStartEffort(model); }
-  return { model, effort };
-};
+const agentPick = (kind: string, model?: string, effort?: string) => startPick(modelCatalogs(), settings.modelDefaults, kind, model, effort);
 actions.catalogs = modelCatalogs;
 
 // Aufräumen: angehängte Dateien und Bilder nach einer Frist (Vorgabe 30 Tage, 0 = nie), stündlich geprüft
@@ -820,7 +819,7 @@ jobs.migrate(() => (aiProvider() === "codex" && jobEngines().includes("codex") ?
 // Modell der Hintergrund-KI aus ihrem Katalog: strict für Auswahlen der Oberfläche, sonst Vorgabe statt Unbekanntem
 function aiModel(want: unknown, strict: boolean, engine?: string | null, area: ModelArea = "optimize"): { model?: string; effort?: string } | string {
   const p = engine || aiProvider(); if (!p) return "Kein KI-Anbieter eingerichtet";
-  const cat = catalogOf(modelCatalogs(), p);
+  const cat = catalogOf(baseCatalogs(), p);
   if (!cat) return {};
   return pick(withGlobalModel(cat, areaDefault(area, { engine: cat.engine })), { model: want ? String(want) : undefined }, strict);
 }
@@ -844,14 +843,22 @@ const shares = new Map<string, { at: number; title: string; text: string; url: s
 // Startauftrag, den ein blockierendes Terminal (z. B. Ordner-Vertrauen) aufhält: geht raus, sobald der Agent frei ist
 actions.onPending = (pane, text, cwd, meta) => { queue.push(pane, text, undefined, cwd || homeOf(agentOf(pane)), meta); scheduleState(); };
 const queue = new PromptQueue(join(STATE_DIR, "queue.json"));
-// Neue Nachricht einreihen statt senden: der Agent arbeitet, oder seine Warteschlange wird gerade zusammengefasst (queuemerge.ts)
-const holdsBack = (a: Agent) => a.status === "working" || queue.locked(a.id);
+// Neue Nachricht einreihen statt senden: der Agent arbeitet, seine Warteschlange wird gerade zusammengefasst (queuemerge.ts)
+// oder davor steht noch ein Wechsel von Modell oder Effort (queuedeliver.ts)
+const holdsBack = (a: Agent) => a.status === "working" || queue.locked(a.id) || delivery.waits(a.id);
 const prc = new PrComments(join(STATE_DIR, "prcomments.json"), exec);
 // Dieselbe Nachricht an denselben Agent kurz hintereinander nur einmal (server/doppelt.ts)
 const doppelt = new Doppelsperre();
 // Agents, an die gerade eine Nachricht aus der Warteschlange geht (Statuswechsel und Wiederholung teilen sich das).
 // Auch dringendes Senden per MCP (urgent.ts) trägt den Agent hier ein, damit nach seinem Esc nichts aus der Warteschlange dazwischenkommt.
 const delivering = new Set<string>();
+const delivery = new QueueDelivery({
+  queue, delivering,
+  agent: id => { const a = agentOf(id); if (!a) return undefined; dropStale(a); return { status: a.status, home: homeOf(a) }; },
+  send: (id, text, meta) => actions.sendPrompt(id, text, meta), apply: applyCfg,
+  changed: () => scheduleState(), log: m => console.error("Warteschlange:", m),
+});
+const cfgNotes = new CfgNotes(readJson("cfgnotes.json", {}), v => writeJson("cfgnotes.json", v));
 // Warteschlange eines Agents anhalten; eine laufende Zustellung erst abwarten (höchstens etwa 10 s)
 async function holdQueue(id: string): Promise<() => void> {
   for (let i = 0; delivering.has(id); i++) {
@@ -1197,17 +1204,8 @@ poller.addEventListener("status", (e: any) => {
     broadcast({ type: "activity", entry });
   } catch (err) { console.error("Aktivität:", err); }
   try {
-    // Läuft schon eine Zustellung (Wiederholung alle 20 s), nicht eine zweite Nachricht hinterher tippen
-    dropStale(agent);
-    const next = delivering.has(agent.id) ? null : queue.onStatus(agent.id, to, Date.now(), homeOf(agent));
-    if (next) {
-      delivering.add(agent.id);
-      actions.sendPrompt(agent.id, next.text, metaOf(next)).catch(err => {
-        // Nicht zugestellt: wieder vorne einreihen, nichts geht verloren
-        queue.restore(agent.id, next); scheduleState();
-        console.error("Warteschlange:", err.message);
-      }).finally(() => { delivering.delete(agent.id); scheduleState(); });
-    }
+    // Läuft schon eine Zustellung (Wiederholung alle 20 s), nicht eine zweite Nachricht hinterher tippen (delivering)
+    deliverQueued(agent.id, to);
   } catch (err) { console.error("Warteschlange:", err); }
   for (const h of hooks.onStatus) { try { h(agent, from, to, settings); } catch (err) { console.error(err); } }
 });
@@ -1215,25 +1213,43 @@ poller.addEventListener("status", (e: any) => {
 // Nachrichten für einen Agent, dessen Pane inzwischen ein anderer Agent (anderer Ordner) hat: nicht zustellen, melden
 function dropStale(a: { id: string; project: string; cwd: string; home?: string }) {
   for (const e of queue.stale(a.id, homeOf(a))) {
-    const entry = activity.add({ s: "end", pane: a.id, project: a.project, w: "Nachricht nicht zugestellt, der Agent dafür läuft nicht mehr", d: e.text.slice(0, 4000) });
+    const entry = activity.add({ s: "end", pane: a.id, project: a.project, w: "Nachricht nicht zugestellt, der Agent dafür läuft nicht mehr", d: e.cfg ? [e.cfg.model, e.cfg.effort].filter(Boolean).join(", ") : e.text.slice(0, 4000) });
     broadcast({ type: "activity", entry });
   }
 }
 
 // Nächste fällige Nachricht aus der Warteschlange zustellen, wenn der Agent fertig ist und nichts anderes gerade zustellt.
 // status: frisch bekannter Status, wenn der Snapshot noch hinterherhinkt (nach einem Abbruch per Esc)
-function deliverQueued(id: string, status?: Status) {
-  if (delivering.has(id)) return;
-  const a = agentOf(id); if (a) dropStale(a);
-  const next = a && queue.onStatus(id, status ?? a.status, Date.now(), homeOf(a));
-  if (!next) return;
-  delivering.add(id);
-  actions.sendPrompt(id, next.text, metaOf(next)).catch(() => queue.restore(id, next)).finally(() => { delivering.delete(id); scheduleState(); });
+function deliverQueued(id: string, status?: Status) { void delivery.next(id, status).catch(e => console.error("Warteschlange:", e)); }
+// Modell oder Effort eines Agents umstellen, sofort oder aus der Warteschlange. Kehrt erst zurück, wenn der Agent mit den
+// neuen Werten bereit ist; erst dann kommt der Hinweis in den Chat (cfgnotes.ts)
+async function applyCfg(id: string, cfg: CfgWish) {
+  // Offene Frage: das Beenden würde sie wegwerfen
+  const dialog = await actions.dialog(id).catch(() => null);
+  const a = agentOf(id);
+  if (!a || dialog || a.status === "working" || a.status === "blocked") throw new CfgBusy("Der Agent ist gerade beschäftigt");
+  if (!a.sessionId || !(await session(a))) throw new ActionError(409, "Modell und Effort gehen erst, wenn die Sitzung eine Nachricht hat");
+  // Claude: früher hier gewähltes mitgeben, sonst nähme der Neustart dafür wieder die Vorgabe
+  const old = a.kind === "claude" ? cfgSet.get(a.sessionId) : undefined;
+  const model = cfg.model || old?.model || undefined, effort = cfg.effort || old?.effort || undefined;
+  await actions.setConfig(id, { model, effort });
+  if (await actions.waitReady(id) === "timeout") throw new ActionError(504, "Der Agent ist nach der Umstellung nicht wieder bereit");
+  // Nach einem Neustart fehlen Agent oder Sitzung kurz im Snapshot: erst abwarten, sonst hinge der nächste Eintrag der
+  // Warteschlange bis zur Wiederholung oder ein weiterer Wechsel hielte die Sitzung für unbekannt (höchstens 10 s)
+  for (let i = 0; i < 50; i++) {
+    const x = agentOf(id);
+    if (x?.sessionId && (x.status === "idle" || x.status === "done")) break;
+    await Bun.sleep(200);
+  }
+  cfgSet.set(a.sessionId, { model: model || null, effort: effort || null, at: Date.now() });
+  cfgNotes.add(a.sessionId, cfg);
+  ocFootCache.delete(id); sessions.delete(id);
+  broadcast({ type: "feed", pane: id });
 }
 // Zusammenfassen wartender Nachrichten (queuemerge.ts): Zahl der zusammenfassbaren und ob die Warteschlange dafür gerade steht
 function queueView(id: string) {
-  const l = queue.list(id), n = mergeGroup(l.filter(e => !queue.moving(e.id))).length;
-  return { queue: l.map(({ src, vars, auto, ...e }) => queue.moving(e.id) ? { ...e, moving: true } : e), ...(n ? { qmerge: n } : {}), ...(queue.locked(id) ? { qlock: true } : {}) };
+  const now = delivery.applying(id), l = queue.list(id), n = mergeGroup(l.filter(e => !queue.moving(e.id))).length;
+  return { queue: [...(now ? [{ id: now.id, text: "", cfg: now.cfg, applying: true }] : []), ...l.map(({ src, vars, auto, ...e }) => queue.moving(e.id) ? { ...e, moving: true } : e)], ...(n ? { qmerge: n } : {}), ...(queue.locked(id) ? { qlock: true } : {}) };
 }
 const mergeDeps: MergeDeps = {
   queue, delivering: id => delivering.has(id), freed: id => deliverQueued(id), changed: () => scheduleState(), sleep: ms => Bun.sleep(ms),
@@ -1665,7 +1681,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (!rw) rewound.delete(a.id);
     // Nur das Ende des Verlaufs; ältere Seiten holt der Chat beim Hochscrollen mit ?before= (more: es gibt noch welche)
     const page = feedPage(rw ?? i?.feed ?? [], null);
-    return json({ ...page, screen, fallback, dialog, runsent: runSentOf(a), tip: ownTip || (tipInfoNow && tipScreen ? { ...tipInfoNow, options: tipScreen.options } : null), auth,
+    return json({ ...page, cfgnotes: cfgNotes.list(a.sessionId), screen, fallback, dialog, runsent: runSentOf(a), tip: ownTip || (tipInfoNow && tipScreen ? { ...tipInfoNow, options: tipScreen.options } : null), auth,
       panel,
       // Statuszeile beim Arbeiten (Dauer, Tokens), damit man sieht, dass wirklich noch etwas passiert
       spinner: a.status === "working" ? parseSpinner(visible) : null,
@@ -1720,7 +1736,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     let at: number | undefined;
     try { at = sendAt(b, usageFor(a.kind, USAGE_SRC)); } catch (e: any) { return fail(400, e.message); }
     if (at) { queue.push(a.id, text, at, homeOf(a), meta); scheduleState(); return json({ queued: true, at }); }
-    if ((a.status === "working" && !b.now) || queue.locked(a.id)) {
+    if (((a.status === "working" || delivery.waits(a.id)) && !b.now) || queue.locked(a.id) || delivery.applying(a.id)) {
       queue.push(a.id, text, undefined, homeOf(a), meta); scheduleState();
       if (b.runline) { markRunSent(a, text); broadcast({ type: "feed", pane: a.id }); }
       return json({ queued: true });
@@ -1790,6 +1806,9 @@ async function route(req: Request, url: URL): Promise<Response> {
   }
   if ((r = m(/^\/api\/agents\/([^/]+)\/queue\//)) && queue.locked(r[1])) return fail(409, "Die Warteschlange wird gerade zusammengefasst");
   if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/queue\/([\w-]+)\/send$/))) {
+    if (delivery.applying(r[1])) return fail(409, "Modell und Effort werden gerade umgestellt");
+    // Gescheiterter Wechsel von Modell oder Effort: noch einmal versuchen
+    if (queue.retryCfg(r[1], r[2])) { scheduleState(); deliverQueued(r[1]); return json({ ok: true }); }
     const e = queue.take(r[1], r[2]); if (!e) return fail(404, "Eintrag ist schon weg");
     scheduleState();
     try { await actions.sendPrompt(r[1], e.text, metaOf(e)); } catch (err) { queue.restore(r[1], e); scheduleState(); throw err; }
@@ -1798,7 +1817,9 @@ async function route(req: Request, url: URL): Promise<Response> {
   // In einen neuen Chat: Einstellungen wie bei POST /api/agents
   if (req.method === "POST" && (r = m(/^\/api\/agents\/([^/]+)\/queue\/([\w-]+)\/newchat$/))) return json(await startFromQueue(r[1], r[2], await body()));
   if (req.method === "DELETE" && (r = m(/^\/api\/agents\/([^/]+)\/queue\/([\w-]+)$/))) {
-    if (!queue.drop(r[1], r[2])) return fail(404, "Eintrag ist schon weg");
+    const e = queue.take(r[1], r[2]); if (!e) return fail(404, "Eintrag ist schon weg");
+    // Nachrichten, die hinter einem verworfenen Wechsel warteten, gehen gleich weiter
+    if (e.cfg) deliverQueued(r[1]);
     scheduleState(); return json({ ok: true });
   }
   // Stopp-Knopf: laufenden Schritt unterbrechen (actions.interrupt, dieselbe Logik wie send_message mit force/cancel per MCP).
@@ -1836,9 +1857,14 @@ async function route(req: Request, url: URL): Promise<Response> {
     const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
     const b = await body();
     if ((b.model || b.effort) && !(await session(a))) return fail(409, "Modell und Effort gehen erst, wenn die Sitzung eine Nachricht hat");
-    await actions.setConfig(a.id, { mode: b.mode, model: b.model, effort: b.effort });
-    if (a.sessionId && (b.model || b.effort)) cfgSet.set(a.sessionId, { model: b.model || null, effort: b.effort || null, at: Date.now() });
-    if (b.mode) codexModeCache.delete(a.id);
+    // Modell und Effort gehen auch während der Arbeit: dann warten sie in der Warteschlange auf das Ende des Zuges
+    if (b.model || b.effort) {
+      const cfg: CfgWish = { ...(b.model ? { model: String(b.model) } : {}), ...(b.effort ? { effort: String(b.effort) } : {}) };
+      actions.checkConfig(a.id, cfg);
+      const queued = await delivery.change(a.id, cfg, a.status === "working" || a.status === "blocked" || maybeBlocked.has(a.id));
+      if (queued && !b.mode) return json({ ok: true, queued: true });
+    }
+    if (b.mode) { await actions.setConfig(a.id, { mode: b.mode }); codexModeCache.delete(a.id); }
     ocFootCache.delete(a.id);
     sessions.delete(a.id); scheduleState(); return json({ ok: true });
   }
@@ -2863,12 +2889,14 @@ async function route(req: Request, url: URL): Promise<Response> {
       }
       modelDefaults = next;
     }
+    let effortDefaults = settings.effortDefaults;
+    if (b.effortDefaults !== undefined) { const r = cleanEfforts(b.effortDefaults, effortDefaults, baseCatalogs()); if (typeof r === "string") return fail(400, r); effortDefaults = r; }
     let optFavs = settings.optFavs;
     if (b.optFavs !== undefined) { const r = cleanOptFavs(b.optFavs); if (typeof r === "string") return fail(400, r); optFavs = r; }
     const agentRows = cleanRows(b.agentRows, settings.agentRows);
     const hour = (v: unknown, old: number | undefined) => (v != null && Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 23 ? Number(v) : old);
     settings = { notify: { blocked: !!b.notify?.blocked, done: !!b.notify?.done, working: !!b.notify?.working, detail: typeof b.notify?.detail === "boolean" ? b.notify.detail : settings.notify.detail === true, ask: typeof b.notify?.ask === "boolean" ? b.notify.ask : settings.notify.ask !== false, buttons: typeof b.notify?.buttons === "boolean" ? b.notify.buttons : settings.notify.buttons !== false },
-      quiet: !!b.quiet, quietFrom: hour(b.quietFrom, settings.quietFrom), quietTo: hour(b.quietTo, settings.quietTo), quietAll: typeof b.quietAll === "boolean" ? b.quietAll : settings.quietAll === true, sleepHours, lang, name: cleanName(b.name, settings.name || "herdr"), autoTrust: typeof b.autoTrust === "boolean" ? b.autoTrust : !!settings.autoTrust, modelDefaults,
+      quiet: !!b.quiet, quietFrom: hour(b.quietFrom, settings.quietFrom), quietTo: hour(b.quietTo, settings.quietTo), quietAll: typeof b.quietAll === "boolean" ? b.quietAll : settings.quietAll === true, sleepHours, lang, name: cleanName(b.name, settings.name || "herdr"), autoTrust: typeof b.autoTrust === "boolean" ? b.autoTrust : !!settings.autoTrust, modelDefaults, ...(effortDefaults ? { effortDefaults } : {}),
       hangMin: b.hangMin != null && HANG_MINUTES.includes(Number(b.hangMin)) ? Number(b.hangMin) : hangMinOf(settings),
       weekWarn: b.weekWarn != null && WEEK_WARN_OPTS.includes(Number(b.weekWarn)) ? Number(b.weekWarn) : weekWarnOf(settings), brief: typeof b.brief === "boolean" ? b.brief : settings.brief === true, ...(optFavs ? { optFavs } : {}), ...(agentRows ? { agentRows } : {}), ...pickPrefs(b, settings) };
     setAppLang(lang);
@@ -3585,7 +3613,7 @@ const mcpDeps: McpDeps = {
     if (c.engine === "claude") try { own = readFileSync(join(homedir(), ".claude", "settings.json"), "utf8"); } catch {}
     const pinned: Record<string, string> = c.engine === "claude" ? configuredClaudeIds(TOOL_ENV, own) : {};
     return {
-      kind: c.engine, name: c.name, models: c.models.map(m => ({ id: m.id, name: m.name, efforts: m.efforts, effort: m.effort, modelId: pinned[m.id] })),
+      kind: c.engine, name: c.name, models: c.models.map(m => ({ id: m.id, name: m.name, efforts: m.efforts, effort: m.effort, own: m.own, modelId: pinned[m.id] })),
       model: d.model ?? c.model, title: c.engine === "claude" || c.engine === "codex",
       modes: c.engine === "claude" ? MCP_CLAUDE_MODES : c.engine === "opencode" ? (c.modes || []).map(m => ({ id: m.id, desc: m.name })) : [],
       mode: c.engine === "claude" ? "auto" : null,

@@ -32,7 +32,7 @@
   // Nachrichten, die seit dem Entwurf bzw. dem Öffnen dazugekommen sind: sie bleiben hinter der neuen stehen
   function noteHTML() {
     const a = byId(M.agent), known = new Set([...M.entries.map(e => e.id), ...M.rest]);
-    const n = a && M.entries.length ? (a.queue || []).filter(e => !known.has(e.id)).length : 0;
+    const n = a && M.entries.length ? (a.queue || []).filter(e => !e.cfg && !known.has(e.id)).length : 0;
     return (M.err ? '<div class="qmerr" role="alert">' + esc(T(M.err)) + '</div>' : "") +
       (M.lost && M.text !== null ? '<div class="hint">' + esc(T("Die Warteschlange ist wieder frei. Übernehmen geht noch, solange keine der Nachrichten zugestellt ist.")) + '</div>' : "") +
       (n ? '<div class="hint">' + esc(PL(n, "{n} neue Nachricht ist dazugekommen und bleibt dahinter stehen.", "{n} neue Nachrichten sind dazugekommen und bleiben dahinter stehen.")) + '</div>' : "");

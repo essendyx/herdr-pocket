@@ -165,6 +165,19 @@
     const p = byId(a.parent);
     return '<span class="originmark childmark" data-noi18n title="' + esc(I18N.t("Teilagent eines Leitagents, gestartet nach dem Plan")) + '">' + esc(p ? T("von {projekt}", { projekt: p.project }) : T("Teilagent")) + '</span>';
   }
+  // Text im Eingabefeld, der noch nicht abgeschickt ist: Marke mit Stift, pulsiert ruhig (nur die Deckkraft, die Zeile bleibt
+  // gleich groß). Beim offenen Agent steht sie still, dort sieht man den Text ja.
+  const hasDraft = id => !!String((H.drafts || {})[id] || "").trim();
+  const DRAFT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/></svg>';
+  const draftHTML = (a, cur) => hasDraft(a.id) ? '<span class="draftmark' + (cur ? " still" : "") + '" title="Im Eingabefeld steht Text, der noch nicht gesendet ist">' + DRAFT_SVG + '<span>Entwurf</span></span>' : "";
+  // Nur neu zeichnen, wenn bei einem Agent ein Entwurf dazukommt oder wegfällt, nicht bei jedem Buchstaben
+  let draftSig = "";
+  H.draftMarks = () => {
+    const sig = Object.keys(H.drafts || {}).filter(hasDraft).sort().join("|");
+    if (sig === draftSig) return;
+    draftSig = sig;
+    if (H.loaded) renderList();
+  };
   // Zeilen je Agent (Einstellungen > Allgemein > Liste, agentRows): 1 ist der Einzeiler. Bei 2 und 3 stehen darunter feste
   // Zeilen aus Bausteinen, bei jedem Eintrag gleich viele, auch wenn Angaben fehlen: so springt beim Öffnen und Überfahren
   // nichts. Reihenfolge und Vorgabe wie in server/agentrows.ts. Bis die Einstellungen da sind, gilt der letzte Stand des Geräts.
@@ -250,6 +263,7 @@
       '<button type="button" class="cardhit" data-agent="' + esc(a.id) + '"' + (cur ? ' aria-current="true"' : "") + ' title="' + esc(where) + '" data-noi18n aria-labelledby="' + labelIds(cid, inGroup) + '"></button>' +
       '<span class="dot ' + esc(st) + '"></span>' + projHTML(a, cid, inGroup) + (low ? "" : title) +
       '<span class="time' + (H.canNewChat(a) ? " hasnew" : "") + '">' + (a.muted || a.projectMuted ? '<span class="mutemark" role="img" title="' + (a.projectMuted ? "Projekt stummgeschaltet" : "Mitteilungen aus") + '" aria-label="' + (a.projectMuted ? "Projekt stummgeschaltet" : "Mitteilungen aus") + '">' + MUTE_SVG + '</span>' : "") +
+      draftHTML(a, cur) +
       // In der Ansicht eines Projekts unterscheidet der Branch die Agents (Worktrees), dort steht er in der Zeile
       (inGroup && a.branch && (!cur || lines.length) && !below("branch") ? '<code class="br" data-noi18n>' + esc(a.branch) + '</code>' : "") +
       (mixedKinds && (!cur || lines.length) && !below("kind") && !isClaude(a) ? cfgHTML(a) : "") +

@@ -46,7 +46,7 @@ export type McpSettingsApi = {
 type Src = "app" | "features" | "ai" | "mail" | "voice" | "tts" | "telegram" | "remote" | "storage" | "nightclean" | "browser" | "status" | "opt" | "models" | "dayreport" | "server";
 // Wege je Quelle; base: was PUT braucht, aus dem aktuellen Stand (manche Wege wollen alle Felder, sonst fiele etwas zurück)
 export const SOURCES: Partial<Record<Src, { get: string; put?: string; base?: (v: any) => any }>> = {
-  app: { get: "/api/settings", put: "/api/settings", base: v => { const b = JSON.parse(JSON.stringify(v || {})); delete b.modelDefaults; delete b.optFavs; return b; } },
+  app: { get: "/api/settings", put: "/api/settings", base: v => { const b = JSON.parse(JSON.stringify(v || {})); delete b.modelDefaults; delete b.effortDefaults; delete b.optFavs; return b; } },
   features: { get: "/api/settings/features", put: "/api/settings/features", base: () => ({}) },
   ai: { get: "/api/settings/ai", put: "/api/settings/ai", base: v => ({ provider: v.provider, baseUrl: v.baseUrl, model: v.model }) },
   mail: { get: "/api/settings/mail", put: "/api/settings/mail", base: v => v.smtp ? { ...v.smtp } : { host: "", port: 465, user: "", from: "" } },
@@ -84,7 +84,7 @@ export const SECTIONS: { id: string; title: string; description: string }[] = [
   { id: "general", title: "General", description: "Name and language of the app, summary above the list" },
   { id: "display", title: "Display", description: "Clock, date format, theme and the lines per agent in the list, the same on all devices" },
   { id: "agents", title: "Agents", description: "Putting idle agents to sleep, hang and budget warnings, folder trust" },
-  { id: "models", title: "Model defaults", description: "Default AI and model per area of the app" },
+  { id: "models", title: "Model defaults", description: "Default AI and model per area of the app, default effort per model" },
   { id: "features", title: "Features", description: "Which parts of the app are on, and settings the app keeps in the agents' own configuration" },
   { id: "ai", title: "Background AI", description: "AI for summaries, status checks, names and improving texts" },
   { id: "mail", title: "E-mail", description: "SMTP server for sending results of schedules" },
@@ -178,6 +178,15 @@ function defs(): Def[] {
     model("job", "Default for schedules (only engines that can run schedules)"),
     model("optimize", "Default for improving texts"),
     model("talk", "Default for spoken conversations"),
+    { key: "models.effort", src: "app", type: "map", default: {}, needs: ["models"],
+      description: 'Default effort per model for new agents and schedules when none is given, keys engine|model, e.g. {"claude|opus": "medium"}; agent_options lists the effort levels per model. Only the models given are changed, an empty string resets one to the built-in default',
+      values: v => [...new Set([...engines(v).flatMap(c => (c.models || []).filter(m => m.efforts?.length).map(m => pubK(c.engine) + "|" + m.id)), ...Object.keys(effortMap(v.app))])],
+      get: v => effortMap(v),
+      put: (b, x, v) => {
+        const all: Record<string, Record<string, string>> = JSON.parse(JSON.stringify(v.effortDefaults || {}));
+        for (const [k, e] of Object.entries<string>(x)) { const i = k.indexOf("|"); (all[inK(k.slice(0, i))] ||= {})[k.slice(i + 1)] = e; }
+        b.effortDefaults = all;
+      } },
     app("models.optimize_favorites", { type: "list", maxItems: 40, maxLength: 200, default: [], description: "Favourite models in the menu for improving texts, each as engine|model, e.g. claude|sonnet",
       get: v => (v.optFavs || []).map((s: string) => { const i = s.indexOf("|"); return i > 0 ? pubK(s.slice(0, i)) + s.slice(i) : s; }),
       put: (b, x) => { b.optFavs = x.map((s: string) => { const i = s.indexOf("|"); return i > 0 ? inK(s.slice(0, i)) + s.slice(i) : s; }); } }),
@@ -335,7 +344,9 @@ async function loadViews(api: McpSettingsApi, srcs: Set<Src>): Promise<Views> {
 
 const allowedOf = (d: Def, v: Views) => (typeof d.values === "function" ? d.values(v) : d.values);
 const viewOf = (d: Def, v: Views) => (d.src === "server" ? {} : v[d.src]);
-const engines = (v: Views) => (v.models?.engines || []) as { engine: string; models?: { id: string }[] }[];
+const engines = (v: Views) => (v.models?.engines || []) as { engine: string; models?: { id: string; efforts?: string[] }[] }[];
+// Standard-Effort je Modell als flache Liste "ki|modell": Stufe
+const effortMap = (app: any): Record<string, string> => Object.fromEntries(Object.entries<Record<string, string>>(app?.effortDefaults || {}).flatMap(([e, ms]) => Object.entries(ms).map(([m, x]) => [pubK(e) + "|" + m, x])));
 
 function describe(d: Def, v: Views, full: boolean) {
   const view = viewOf(d, v);
@@ -442,11 +453,11 @@ function coerce(d: Def, raw: unknown, v: Views): unknown {
     }
     case "map": {
       const o = raw as any;
-      if (!o || typeof o !== "object" || Array.isArray(o)) bad('must be an object such as {"claude": "sonnet"}');
+      if (!o || typeof o !== "object" || Array.isArray(o)) bad("must be an object such as " + (d.key === "models.effort" ? '{"claude|opus": "medium"}' : '{"claude": "sonnet"}'));
       const out: Record<string, string> = {};
       for (const [e, m] of Object.entries(o)) {
-        if (!allowed?.includes(e)) bad("unknown AI " + e + "; allowed: " + (allowed || []).join(", "));
-        if (m !== null && typeof m !== "string") bad("models must be strings");
+        if (!allowed?.includes(e)) bad("unknown " + (d.key === "models.effort" ? "model " : "AI ") + e + "; allowed: " + (allowed || []).join(", "));
+        if (m !== null && typeof m !== "string") bad("values must be strings");
         out[e] = String(m ?? "").trim();
       }
       return out;
@@ -487,7 +498,7 @@ function guard(src: Src, body: any, view: any, changed: Def[], v: Views, notes: 
 export type SettingChange = { key: string; from: unknown; to: unknown };
 export type SetResult = { applied: SettingChange[]; unchanged: string[]; failed: { keys: string[]; error: string }[]; notes: string[]; dryRun: boolean };
 
-// Gesprächsmodelle (map): nur die genannten KIs vergleichen und zeigen
+// Gesprächsmodelle und Standard-Effort (map): nur die genannten Schlüssel vergleichen und zeigen
 const partOf = (d: Def, value: unknown, keys: unknown) => (d.type === "map" ? Object.fromEntries(Object.keys(keys as object).map(e => [e, (value as any)?.[e] ?? ""])) : value);
 
 // set_settings: alles prüfen, dann je Quelle ein PUT (wie Speichern in der App)
