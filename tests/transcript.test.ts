@@ -1,7 +1,18 @@
-import { test, expect } from "bun:test";
+import { test, expect, afterAll } from "bun:test";
+import { rmSync } from "fs";
+import { tmpdir } from "os";
 import { parseTranscript, transcriptPath, readSession, patchLines } from "../server/transcript.ts";
 
 const text = await Bun.file(import.meta.dir + "/fixtures/transcript.jsonl").text();
+
+// Dateien in /tmp nach dem Lauf löschen, auch wenn ein Test scheitert: Ein Verlauf hier ist über 40 MB groß
+const tmpFiles: string[] = [];
+const tmpFile = (name = "verlauf") => {
+  const f = tmpdir() + "/" + name + "-" + Math.random().toString(36).slice(2) + ".jsonl";
+  tmpFiles.push(f);
+  return f;
+};
+afterAll(() => { for (const f of tmpFiles) rmSync(f, { force: true }); });
 
 test("Feed hat die erwartete Reihenfolge, Meta-Nachrichten fehlen", () => {
   const s = parseTranscript(text);
@@ -66,7 +77,7 @@ test("gültiges JSON mit fremder Form wirft nicht", () => {
 
 test("readTail liest nur das Ende ab einer Zeilengrenze", async () => {
   const { readTail } = await import("../server/transcript.ts");
-  const f = require("os").tmpdir() + "/tail-" + Math.random().toString(36).slice(2) + ".jsonl";
+  const f = tmpFile("tail");
   await Bun.write(f, Array.from({ length: 1000 }, (_, i) => JSON.stringify({ n: i })).join("\n") + "\n");
   const t = await readTail(f, 200);
   expect(t.length).toBeLessThanOrEqual(200);
@@ -185,7 +196,6 @@ test("patchLines: Abschnitte mit Kopfzeile und Kontext, neue Datei komplett als 
 });
 
 // Verlaufsdatei nach und nach gelesen (readSessionFile): dasselbe Ergebnis wie die ganze Datei auf einmal, ohne Obergrenze
-const tmpFile = () => require("os").tmpdir() + "/verlauf-" + Math.random().toString(36).slice(2) + ".jsonl";
 test("readSessionFile: langer Verlauf mit großen Werkzeug-Ergebnissen ist bis zur ersten Nachricht da", async () => {
   const { readSessionFile } = await import("../server/transcript.ts");
   const f = tmpFile(), big = "x y ".repeat(5_000), at = "2026-12-24T10:00:00.000Z";
