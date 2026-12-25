@@ -15,7 +15,7 @@
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ acctSubmit, applySec, mcpsReload, bkClick, browserPower, cfgFields, enablePush, integClick, kindChips, kindHint, loadInteg, loadPr,
     loadUpd, openCfg, openSec, prAlive, rbDrop, rbRestore, relInstall, relMore, relOpen, prLeave, prSwitch, refreshPushStatus, saveFeat, saveTtsSet, secClick,
-    setSearch, settingsPane, setUpd, sleepSetHTML, get upd() { return upd; }, set upd(v) { upd = v; } });
+    setSearch, rowsSetHTML, settingsPane, setUpd, sleepSetHTML, get upd() { return upd; }, set upd(v) { upd = v; } });
   // Einstellungen und Push
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
   function sw(key, label, sub, on) {
@@ -80,6 +80,33 @@
       toast("Projekt wieder laut");
     }).catch(err => toast(err.message));
   });
+  // Zeilen je Agent in der Seitenleiste und ihre Bausteine (list.js, agentRows). Zeile 1 ist fest.
+  const ROW_NAMES = [["title", "Titel"], ["kind", "Art"], ["model", "Modell"], ["mode", "Modus"], ["effort", "Effort"], ["branch", "Branch"], ["plan", "Plan"], ["ctx", "Kontext"], ["cost", "Kosten"]];
+  function rowsSetHTML() {
+    const r = H.agentRows(), sets = r.lines === 2 ? [r.two] : r.lines === 3 ? r.three : [];
+    return '<div class="row"><div class="lbl">Zeilen je Agent<small>Einzeilig zeigt nur der offene Agent Modell, Modus und Effort. Gilt auf allen Geräten.</small></div><div class="chips">' +
+      [1, 2, 3].map(n => '<button type="button" data-row-lines="' + n + '" aria-pressed="' + (r.lines === n) + '">' + n + '</button>').join("") + '</div></div>' +
+      sets.map((p, i) => '<div class="row col"><div class="lbl">' + esc(T("Zeile {n} zeigt", { n: i + 2 })) + (i ? "" : '<small>Was ein Agent nicht hat, fällt weg. Die Art steht nur bei anderen als Claude, Kosten gibt es nur bei Claude.</small>') + '</div><div class="chips">' +
+        ROW_NAMES.map(([k, l]) => '<button type="button" data-row-part="' + (i + 2) + ':' + k + '" aria-pressed="' + p.includes(k) + '">' + l + '</button>').join("") + '</div></div>').join("");
+  }
+  document.addEventListener("click", e => {
+    const b = e.target && e.target.closest && e.target.closest("[data-row-lines],[data-row-part]");
+    if (!b) return;
+    const r = H.agentRows(), next = { lines: r.lines, two: [...r.two], three: r.three.map(x => [...x]) };
+    if (b.dataset.rowLines) next.lines = Number(b.dataset.rowLines);
+    else {
+      const [n, k] = b.dataset.rowPart.split(":"), order = ROW_NAMES.map(x => x[0]);
+      const flip = l => order.filter(x => (x === k ? !l.includes(k) : l.includes(x)));
+      // Bei drei Zeilen steht ein Baustein nur in einer davon
+      if (next.lines === 2) next.two = flip(next.two);
+      else next.three = next.three.map((l, i) => (i === n - 2 ? flip(l) : l.filter(x => x !== k)));
+    }
+    H.settings.agentRows = next;
+    H.store.set("agentRows", next);
+    const g = $("#rowsGroup"); if (g) keepFocus(g, () => { g.innerHTML = rowsSetHTML(); });
+    H.renderList();
+    API.put("/api/settings", H.settings).catch(err => toast(err.message));
+  });
   function settingsPane() {
     const ex = H.S.agents[0] ? H.S.agents[0].project : "Projekt";
     const secs = {
@@ -91,7 +118,7 @@
           '<div class="row col"><div class="lbl">Datumsformat<small>Gilt für alle Geräte</small></div><div class="chips">' +
           [["", "Automatisch"], ["dmy.", "31.12.2026"], ["dmy/", "31/12/2026"], ["mdy/", "12/31/2026"], ["ymd-", "2026-12-31"]].map(([v, l]) => '<button type="button" data-datefmt="' + v + '" aria-pressed="' + (I18N.datefmt === v) + '">' + l + '</button>').join("") + '</div></div>' +
           '<div class="row"><div class="field" style="flex:1;margin:0"><label for="sName">Name der App</label><input id="sName" maxlength="30" autocomplete="off" value="' + esc(H.settings.name || "herdr") + '"><small>Oben links, im Titel des Tabs und in Push-Nachrichten, auf allen Geräten</small></div><button type="button" class="btn" data-name-save>Speichern</button></div></div>') +
-        sblock("Liste", '<div class="group" id="briefGroup">' + briefSetHTML() + '</div>') +
+        sblock("Liste", '<div class="group" id="briefGroup">' + briefSetHTML() + '</div><div class="group" id="rowsGroup">' + rowsSetHTML() + '</div>') +
         sblock("Darstellung", '<div class="group">' +
           '<div class="row"><div class="lbl">Hell oder dunkel<small>Gilt für alle Geräte</small></div><div class="chips">' +
           [["auto", "Automatisch"], ["light", "Hell"], ["dark", "Dunkel"]].map(([v, l]) => '<button type="button" data-theme-set="' + v + '" aria-pressed="' + (THEME.value === v) + '">' + l + '</button>').join("") + '</div></div></div>'),
