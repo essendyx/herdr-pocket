@@ -1,13 +1,13 @@
 // PR-Wächter (server/prwatch.ts): Einstellungen, Beurteilung, einmalige Meldung, Ruhezeit, Störungen
 import { test, expect } from "bun:test";
-import { cleanPrWatch, mergePrWatch, judge, openPrs, parsePr, PrWatcher, watchPush, watchText, EVERY, type Hanging, type PrInfo, type PrWatchSettings } from "../server/prwatch.ts";
+import { cleanPrWatch, mergePrWatch, judge, openPrs, parsePr, repairPr, reasonText, PrWatcher, watchPush, watchText, EVERY, type Hanging, type PrInfo, type PrWatchSettings } from "../server/prwatch.ts";
 
-const pr = (x: Partial<PrInfo> = {}): PrInfo => ({ repo: "me/shop", number: 7, title: "Kasse", url: "https://github.com/me/shop/pull/7", draft: false, labels: [], mergeable: "yes", state: "CLEAN", review: "", ci: "ok", failed: [], auto: true, autoAllowed: true, ...x });
+const pr = (x: Partial<PrInfo> = {}): PrInfo => ({ repo: "me/shop", number: 7, title: "Kasse", url: "https://github.com/me/shop/pull/7", draft: false, labels: [], mergeable: "yes", state: "CLEAN", review: "", ci: "ok", failed: [], auto: true, autoAllowed: true, sha: "abc", runs: [], method: "SQUASH", ...x });
 const DEF: PrWatchSettings = { ...cleanPrWatch({}), skip: ["me/app"] };
 
 test("Einstellungen: aus als Vorgabe, Repos zum Auslassen, Ungültiges abgelehnt", () => {
-  expect(cleanPrWatch({})).toEqual({ on: false, channels: ["push"], email: "", skip: [] });
-  expect(cleanPrWatch({ on: "ja", channels: ["fax"], skip: ["a/b", "kaputt", 3] })).toEqual({ on: false, channels: [], email: "", skip: ["a/b"] });
+  expect(cleanPrWatch({})).toEqual({ on: false, repair: true, channels: ["push"], email: "", skip: [] });
+  expect(cleanPrWatch({ on: "ja", channels: ["fax"], skip: ["a/b", "kaputt", 3] })).toEqual({ on: false, repair: true, channels: [], email: "", skip: ["a/b"] });
   expect(mergePrWatch(DEF, { skip: "a/b, A/B  c/d" }).skip).toEqual(["a/b", "c/d"]);
   expect(mergePrWatch(DEF, { on: true, channels: ["telegram", "push"] })).toMatchObject({ on: true, channels: ["push", "telegram"] });
   for (const b of [{ skip: "nurname" }, { channels: ["fax"] }, { email: "x" }, { on: true, channels: [] }]) expect(() => mergePrWatch(DEF, b)).toThrow();
@@ -24,10 +24,11 @@ test("Beurteilung: jeder Grund, und was in Ordnung ist", () => {
 });
 
 function setup(s: Partial<PrWatchSettings> = {}) {
-  const o = { prs: [] as PrInfo[], now: 1_800_000_000_000, quiet: false, fail: false, broken: false, sent: [] as Hanging[][] };
+  const o = { prs: [] as PrInfo[], now: 1_800_000_000_000, quiet: false, fail: false, broken: false, noFix: false, fixes: [] as string[], sent: [] as Hanging[][] };
   const w = new PrWatcher({
     settings: () => ({ ...DEF, on: true, ...s }), state: { seen: {} }, save: () => {}, ready: () => true, quiet: () => o.quiet, now: () => o.now,
     load: async () => { if (o.broken) throw new Error("GitHub weg"); return o.prs; },
+    repair: async (p, r) => { o.fixes.push(p.number + " " + r); if (o.noFix) throw new Error("abgelehnt"); },
     send: { push: async l => { if (o.fail) throw new Error("kein Gerät"); o.sent.push(l); }, telegram: async () => {}, email: async () => {} },
   });
   const step = async (min = 10) => { o.now += min * 60_000; await w.tick(); };
@@ -92,4 +93,38 @@ test("Texte: Einzahl, Mehrzahl, rote Checks, kurze Push", () => {
   expect(watchText([h], "de", true)).toBe("**Pull Request hängt**\n\n**me/shop #7**: Kasse\nCI rot (Tests)\nhttps://x");
   expect(watchPush([h, { ...h, reason: "conflict" }], "en")).toEqual({ title: "2 pull requests are stuck", body: "shop #7: CI failed (Tests)\nshop #7: Merge conflict" });
   expect(watchPush(Array(50).fill(h), "de", 100).body).toMatch(/\+ \d+ weitere$/);
+});
+
+test("Reparatur: rote CI einmal je Commit neu starten, gemeldet erst, wenn sie rot bleibt; auch in der Ruhezeit", async () => {
+  const { o, w, step } = setup(); const red = { ci: "fail" as const, failed: ["Tests"], runs: [5] };
+  o.quiet = true; o.prs = [pr(red)]; await step(); expect(o.fixes).toEqual([]);
+  await step(); expect(o.fixes).toEqual(["7 ci-failed"]); expect(w.state.hanging![0].repair).toBe("now");
+  o.quiet = false; o.prs = [pr({ ci: "run" })]; await step();
+  o.prs = [pr(red)]; await step(); await step(); expect(o.sent.length).toBe(0);
+  await step(); expect(o.fixes.length).toBe(1); expect(o.sent).toHaveLength(1);
+  expect(reasonText(o.sent[0][0], "de")).toBe("CI rot (Tests), automatische Reparatur hat nicht geholfen");
+  o.prs = [pr({ ...red, sha: "neu" })]; await step(); expect(o.fixes.length).toBe(2);
+});
+
+test("Reparatur: hängendes Auto-Merge ohne Meldung, abgelehnt höchstens dreimal, nie bei Konflikt, ohne Auto-Merge oder abgeschaltet", async () => {
+  const a = setup(); a.o.prs = [pr()]; await a.step(); await a.step(); expect([a.o.fixes, a.o.sent.length]).toEqual([["7 stuck"], 0]);
+  a.o.prs = []; await a.step(); expect([a.w.state.fixed, a.o.sent.length]).toEqual([undefined, 0]);
+  const b = setup(); b.o.noFix = true; b.o.prs = [pr({ state: "BEHIND" })]; for (let i = 0; i < 8; i++) await b.step();
+  expect([b.o.fixes.length, b.o.sent.length, b.w.state.hanging![0].repair]).toEqual([3, 1, "failed"]);
+  const c = setup(); c.o.prs = [pr({ mergeable: "conflict" }), pr({ number: 8, auto: false }), pr({ number: 9, labels: ["warten"] }), pr({ number: 10, ci: "fail" })];
+  const d = setup({ repair: false }); d.o.prs = [pr()];
+  for (const x of [c, d]) { for (let i = 0; i < 4; i++) await x.step(); await x.w.check(false); expect(x.o.fixes).toEqual([]); expect(x.o.sent.length).toBeGreaterThan(0); }
+});
+
+test("Reparatur: Befehle an GitHub, Auto-Merge wird nach einem Aussetzer doch wieder eingeschaltet", async () => {
+  const calls: string[] = []; let bad = 0;
+  const exec = async (a: string[]) => { calls.push(a.slice(1).join(" ")); return a.includes("--auto") && bad-- > 0 ? { code: 1, out: "", err: "HTTP 502\n" } : { code: 0, out: "", err: "" }; };
+  await repairPr(exec, pr({ runs: [5, 6] }), "ci-failed"); await repairPr(exec, pr(), "behind");
+  bad = 1; await repairPr(exec, pr(), "stuck", async () => {});
+  const on = "pr merge 7 -R me/shop --auto --squash --match-head-commit abc";
+  expect(calls).toEqual(["api -X POST repos/me/shop/actions/runs/5/rerun-failed-jobs", "api -X POST repos/me/shop/actions/runs/6/rerun-failed-jobs",
+    "api -X PUT repos/me/shop/pulls/7/update-branch -f expected_head_sha=abc", "pr merge 7 -R me/shop --disable-auto", on, on]);
+  bad = 9; await expect(repairPr(exec, pr(), "stuck", async () => {})).rejects.toThrow("HTTP 502");
+  expect(parsePr({ number: 1, repository: { nameWithOwner: "a/b" }, autoMergeRequest: { mergeMethod: "SQUASH" }, commits: { nodes: [{ commit: { oid: "s", statusCheckRollup: { state: "FAILURE", contexts: { nodes: [
+    { name: "A", conclusion: "FAILURE", checkSuite: { workflowRun: { databaseId: 5 } } }, { name: "B", conclusion: "FAILURE", checkSuite: { workflowRun: { databaseId: 5 } } }, { name: "C", conclusion: "CANCELLED", checkSuite: { workflowRun: { databaseId: 6 } } }] } } } }] } })).toMatchObject({ sha: "s", runs: [5], method: "SQUASH" });
 });
