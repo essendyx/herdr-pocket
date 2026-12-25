@@ -264,15 +264,14 @@
       $("#engCfg").innerHTML = pickFields("new", e, draft.eng[e]); return;
     }
     if (t.dataset.pick === "cfg") {
-      const a = byId(H.cfgAgent);
-      if (a && (a.status === "working" || a.status === "blocked")) { toast("Der Agent arbeitet gerade"); return; }
       closeSheet(); setCfg(H.cfgAgent, t.dataset.k, t.dataset.val); return;
     }
     if (t.dataset.set) {
       const k = t.dataset.set, v = t.dataset.val;
       if (k.startsWith("new-")) { draft[k.slice(4)] = v; if (k === "new-model" && H.ownEffort("claude", v)) draft.effort = ""; $("#draftCfg").innerHTML = cfgFields(draft, "new-"); return; }
       const a = byId(H.cfgAgent);
-      if (a && (a.status === "working" || a.status === "blocked")) { toast("Der Agent arbeitet gerade"); return; }
+      // Modell und Effort reiht setCfg ein, der Modus geht nur, wenn der Agent nichts tut
+      if (k === "mode" && a && (a.status === "working" || a.status === "blocked")) { toast("Der Agent arbeitet gerade"); return; }
       closeSheet(); setCfg(H.cfgAgent, k, v); return;
     }
     if (t.hasAttribute("data-fav")) { H.toggleFav(t.dataset.fav, t.getAttribute("aria-pressed") !== "true"); return; }

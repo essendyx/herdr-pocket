@@ -131,9 +131,9 @@ test("missingRefs: fehlende Links und Pfade; mergeInput lehnt Überlanges ab", (
 
 test("main.ts: jede Stelle, die sonst direkt senden würde, reiht bei gesperrter Warteschlange ein", () => {
   const src = readFileSync(join(import.meta.dir, "../server/main.ts"), "utf8");
-  expect(src).toContain('const holdsBack = (a: Agent) => a.status === "working" || queue.locked(a.id);');
+  expect(src).toContain('const holdsBack = (a: Agent) => a.status === "working" || queue.locked(a.id) || delivery.waits(a.id);');
   expect(src.match(/holdsBack\((a|cur)\)/g)!.length).toBe(5);
-  expect(src).toContain('(a.status === "working" && !b.now) || queue.locked(a.id)');
+  expect(src).toContain('((a.status === "working" || delivery.waits(a.id)) && !b.now) || queue.locked(a.id) || delivery.applying(a.id)');
   expect(src).toMatch(/queue\.expire\(\)\) \{ scheduleState\(\); deliverQueued\(id\); \}/);
 });
 

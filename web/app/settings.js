@@ -1729,13 +1729,16 @@
     if (note && note.classList.contains("hint") && only === "mode" && !busy) note.textContent = T("Gilt sofort, nur für diesen Agent.");
     sh.setAttribute("aria-label", T(f[1]));
   }
+  // Hinweis im Sheet, solange der Agent arbeitet: Modell und Effort warten in der Warteschlange, der Modus nicht
+  const busyHint = (only, modes) => only === "mode" ? "Der Agent arbeitet gerade. Der Modus geht erst, wenn er fertig ist."
+    : "Der Agent arbeitet gerade. Modell und Effort kommen in die Warteschlange und gelten nach diesem Zug, die laufende Arbeit geht weiter." + (only || !modes ? "" : " Der Modus geht erst, wenn er fertig ist.");
   async function openEngineCfg(a, only) {
     await loadModels();
     const busy = a.status === "working" || a.status === "blocked";
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Agent einstellen"><div class="grab"></div><h2>' + esc(a.project) + '</h2><div class="hint">' + esc(a.title) + '</div>' +
       engModeField(a.kind, a.mode) +
-      (a.sessionId ? pickFields("cfg", a.kind, { model: a.model, effort: a.effort }) : "") +
-      '<div class="hint">' + (busy ? "Der Agent arbeitet gerade. Änderungen gehen erst, wenn er fertig ist." : !a.sessionId ? "Modell und Effort gehen erst, wenn die Sitzung eine Nachricht hat." : a.kind === "opencode" ? "Modus und Effort gelten sofort, opencode merkt sich den Effort je Modell. Ein anderes Modell startet die Sitzung kurz neu, der Verlauf bleibt." : "Modell und Effort starten die Sitzung kurz neu, der Verlauf bleibt. Gilt nur für diesen Agent.") + '</div>' +
+      (a.sessionId ? pickFields("cfg", a.kind, H.cfgNext(a)) : "") +
+      '<div class="hint">' + (!a.sessionId ? "Modell und Effort gehen erst, wenn die Sitzung eine Nachricht hat." : busy ? busyHint(only, H.engModes(a.kind).length) : a.kind === "opencode" ? "Modus und Effort gelten sofort, opencode merkt sich den Effort je Modell. Ein anderes Modell startet die Sitzung kurz neu, der Verlauf bleibt." : "Modell und Effort starten die Sitzung kurz neu, der Verlauf bleibt. Gilt nur für diesen Agent.") + '</div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-close-btn style="flex:1">Fertig</button></div></div></div>';
     cfgOnly(a, only);
   }
@@ -1750,11 +1753,11 @@
     H.cfgAgent = id || state.agent;
     const a = byId(H.cfgAgent); if (!a) return;
     if (!isClaude(a)) { if (canCfg(a)) openEngineCfg(a, only); return; }
-    const c = { mode: a.mode || "default", model: modelKey(a.model), effort: a.effort || "high" };
+    const n = H.cfgNext(a), c = { mode: a.mode || "default", model: modelKey(n.model), effort: n.effort || "high" };
     const busy = a.status === "working" || a.status === "blocked";
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Agent einstellen"><div class="grab"></div><h2>' + esc(a.project) + '</h2><div class="hint">' + esc(a.title) + '</div>' +
       cfgFields(c, "") +
-      '<div class="hint">' + (busy ? "Der Agent arbeitet gerade. Änderungen gehen erst, wenn er fertig ist." : "Modell und Effort starten die Sitzung kurz neu, der Verlauf bleibt. Gilt nur für diesen Agent.") + '</div>' +
+      '<div class="hint">' + (busy ? busyHint(only, true) : "Modell und Effort starten die Sitzung kurz neu, der Verlauf bleibt. Gilt nur für diesen Agent.") + '</div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-close-btn style="flex:1">Fertig</button></div></div></div>';
     cfgOnly(a, only);
   }

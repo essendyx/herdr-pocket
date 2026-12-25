@@ -533,6 +533,15 @@ export class Actions {
     })());
   }
 
+  // Modell und Effort vorab prüfen, wie setConfig, aber ohne umzustellen: für Wechsel, die in der Warteschlange warten
+  checkConfig(pane: string, cfg: { model?: string; effort?: string }) {
+    const a = this.agent(pane), kind = a.kind || "claude";
+    if (kind === "codex" || kind === "agy" || kind === "opencode") this.engineCfg(kind, cfg, true);
+    else if (kind !== "claude") throw new ActionError(400, "Bei diesem Agent lässt sich kein Modell wählen");
+    else if (cfg.model && !MODELS.has(cfg.model)) throw new ActionError(400, "Unbekanntes Modell");
+    else if (cfg.effort && !EFFORTS.has(cfg.effort)) throw new ActionError(400, "Unbekannter Effort");
+    if (!a.sessionId) throw new ActionError(409, "Sitzung unbekannt");
+  }
   async setConfig(pane: string, cfg: Cfg) {
     const a = this.agent(pane);
     if (a.kind === "codex" || a.kind === "agy" || a.kind === "opencode") return this.setEngineConfig(a, a.kind, cfg);

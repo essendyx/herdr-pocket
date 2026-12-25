@@ -32,6 +32,8 @@
     noteDialogs();
     // Ein Agent ist weg: Ansicht schließen
     if (state.agent && byId(state.agent) && !prev.agents.some(a => a.id === state.agent)) H.losgelassen(state.agent);
+    // Modell oder Effort wird gerade umgestellt (auch aus der Warteschlange): der Agent fehlt gleich kurz, sein Chat bleibt offen
+    if (state.agent && ((byId(state.agent) || {}).queue || []).some(q => q.applying)) H.halte(state.agent);
     if (state.agent && !byId(state.agent) && prev.agents.some(a => a.id === state.agent) && !H.haelt(state.agent)) { if (!isDesk()) app.dataset.mview = "list"; state.agent = null; }
     // Tipp im offenen Agent neu aufgetaucht oder verschwunden: Karte nachladen
     if (state.agent) { const o = prev.agents.find(a => a.id === state.agent), n = byId(state.agent); if (n && (o ? o.tip && o.tip.line : null) !== (n.tip ? n.tip.line : null)) loadFeed(state.agent); }
