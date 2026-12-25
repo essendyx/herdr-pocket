@@ -486,7 +486,7 @@ test("main.ts: Projekte aus derselben Quelle wie Neuer Agent, Start wie in der A
   expect(deps).toContain("mcpWrite();");
   // Derselbe Weg wie POST /api/agents, mit Warten auf die Bereitschaft
   expect(src).toContain('if (req.method === "POST" && p === "/api/agents") return json(await startNewAgent(await body()));');
-  expect(deps).toContain("r = await startNewAgent({ agent: o.kind, project: o.project, mode, model: o.model, effort: o.effort, prompt: o.prompt, name: o.title, worktree: o.branch }, true, {");
+  expect(deps).toContain("r = await startNewAgent({ agent: o.kind, project: o.project, mode, model: o.model, effort: o.effort, prompt: o.prompt, name: o.title, worktree: o.branch, costLimit: o.costLimit }, true, {");
   expect(deps).toContain('const mode = o.mode || (o.kind === "claude" ? "auto" : undefined);');
   expect(deps).toContain("poller.snapshot.agents.some(a => a.id === r.pane)");
   expect(deps).toContain("newProject(PROJECTS_ROOT, o.name, { git: o.git, clone: o.clone }, gitRun)");
@@ -1153,4 +1153,24 @@ test("merge_queued_messages: Entwurf ersetzt nichts, apply und cancel nur mit me
   const ro = fakeDeps("read");
   expect((await call(ro.d, "merge_queued_messages", { agent: "blog" })).result.isError).toBe(true);
   expect(ro.calls).toEqual([]);
+});
+
+test("start_agent mit cost_limit_usd: Betrag, 0 = keiner, nur Claude; list_agents zeigt das Limit", async () => {
+  const { d, calls } = fakeDeps();
+  const start = () => calls.filter(c => c[0] === "start").at(-1)![1];
+  await call(d, "start_agent", { project: "shop", kind: "claude", cost_limit_usd: 2.5 });
+  expect(start().costLimit).toBe(2.5);
+  await call(d, "start_agent", { project: "shop", kind: "claude", cost_limit_usd: 0 });
+  expect(start().costLimit).toBe(0);
+  await call(d, "start_agent", { project: "shop", kind: "claude" });
+  expect(start().costLimit).toBeUndefined();
+  const n = calls.length;
+  for (const bad of [{ cost_limit_usd: "5" }, { cost_limit_usd: -1 }, { cost_limit_usd: 0.001 }, { kind: "codex", cost_limit_usd: 5 }])
+    expect(text(await call(d, "start_agent", { project: "shop", ...bad }))).toContain("cost_limit_usd");
+  expect(calls.slice(n).some(c => c[0] === "start")).toBe(false);
+  const list = d.agents();
+  d.agents = () => list.map((a, i) => i ? a : { ...a, budget: { min: null, usd: 5, usedMin: 3, usedUsd: 5.1, hit: { at: 1, why: "cost", stopped: true }, cap: true } });
+  const out = JSON.parse(text(await call(d, "list_agents")));
+  expect(out[0].cost_limit).toEqual({ limit_usd: 5, used_usd: 5.1, reached: true });
+  expect(out[1].cost_limit).toBeUndefined();
 });

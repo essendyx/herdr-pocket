@@ -7,7 +7,7 @@
 // Ändert ein Client eine Adresse, an die ein gespeicherter Schlüssel geht (KI, Mailserver, Sprache), verfällt der Schlüssel
 // (wie in der App, beim Mailserver hier zusätzlich); kommt er aus der Umgebung des Servers, wird die Änderung abgelehnt.
 import { SLEEP_HOURS, DEFAULT_SLEEP_HOURS } from "./sleep.ts";
-import { HANG_MINUTES, DEFAULT_HANG_MIN } from "./waechter.ts";
+import { HANG_MINUTES, DEFAULT_HANG_MIN, MAX_USD, costCapOf } from "./waechter.ts";
 import { WEEK_WARN_OPTS, DEFAULT_WEEK_WARN } from "./weekshare.ts";
 import { AUTO_CLOSE_HOURS } from "./mcpcleanup.ts";
 import { SEARCH_FILE_MB, SEARCH_FILE_MB_DEFAULT } from "./mcpsearch.ts";
@@ -58,7 +58,7 @@ export const SOURCES: Partial<Record<Src, { get: string; put?: string; base?: (v
   models: { get: "/api/models" },
 };
 
-export type SettingType = "boolean" | "integer" | "enum" | "string" | "text" | "list" | "model" | "map" | "secret" | "info";
+export type SettingType = "boolean" | "integer" | "number" | "enum" | "string" | "text" | "list" | "model" | "map" | "secret" | "info";
 type Views = Partial<Record<Src, any>> & { server?: ServerInfo };
 type Def = {
   key: string; type: SettingType; description: string;
@@ -78,7 +78,7 @@ export const SECTIONS: { id: string; title: string; description: string }[] = [
   { id: "notifications", title: "Notifications", description: "Push notifications to the user's devices and quiet hours" },
   { id: "general", title: "General", description: "Name and language of the app, summary above the list" },
   { id: "display", title: "Display", description: "Clock, date format and theme, the same on all devices" },
-  { id: "agents", title: "Agents", description: "Putting idle agents to sleep, hang and budget warnings, folder trust" },
+  { id: "agents", title: "Agents", description: "Putting idle agents to sleep, hang and budget warnings, cost limit, folder trust" },
   { id: "models", title: "Model defaults", description: "Default AI and model per area of the app" },
   { id: "features", title: "Features", description: "Which parts of the app are on, and settings the app keeps in the agents' own configuration" },
   { id: "ai", title: "Background AI", description: "AI for summaries, status checks, names and improving texts" },
@@ -148,6 +148,7 @@ function defs(): Def[] {
     app("agents.sleep_hours", { type: "integer", values: SLEEP_HOURS, default: DEFAULT_SLEEP_HOURS, description: "Put idle agents to sleep after this many hours (ends the process, the app can wake it again); 0 = never", get: v => known(SLEEP_HOURS, v.sleepHours, DEFAULT_SLEEP_HOURS), put: (b, x) => { b.sleepHours = x; } }),
     app("agents.hang_minutes", { type: "integer", values: HANG_MINUTES, default: DEFAULT_HANG_MIN, description: "Warn when a working agent shows no progress for this many minutes; 0 = off", get: v => known(HANG_MINUTES, v.hangMin, DEFAULT_HANG_MIN), put: (b, x) => { b.hangMin = x; } }),
     app("agents.week_warn_percent", { type: "integer", values: WEEK_WARN_OPTS, default: DEFAULT_WEEK_WARN, description: "Push when a single running session has used this share (percent) of the weekly subscription limit; 0 = off", get: v => known(WEEK_WARN_OPTS, v.weekWarn, DEFAULT_WEEK_WARN), put: (b, x) => { b.weekWarn = x; } }),
+    app("agents.cost_limit_usd", { type: "number", min: 0, max: MAX_USD, default: 0, description: "Default cost limit of newly started Claude agents in US dollars at API list prices; when reached, the app stops the agent and asks the user by push whether to continue. 0 = no limit. start_agent can override it per agent (cost_limit_usd)", get: v => costCapOf(v), put: (b, x) => { b.costCap = x; } }),
     app("agents.auto_trust", { type: "boolean", default: false, description: 'Answer Claude Code\'s "Trust this folder?" automatically. Security relevant: off is safer, the question protects against hooks and MCP servers from foreign repositories', get: v => !!v.autoTrust, put: (b, x) => { b.autoTrust = x; } }),
     // ---------- Modellvorgaben ----------
     model("global", "Default AI and model for everything without an own default"),
@@ -375,6 +376,15 @@ function coerce(d: Def, raw: unknown, v: Views): unknown {
       if (d.min !== undefined && i < d.min) bad("at least " + d.min);
       if (d.max !== undefined && i > d.max) bad("at most " + d.max);
       return i;
+    }
+    case "number": {
+      const n = typeof raw === "string" && raw.trim() !== "" ? Number(raw) : raw;
+      if (typeof n !== "number" || !Number.isFinite(n)) bad("must be a number");
+      const x = Math.round((n as number) * 100) / 100;
+      if ((d.min !== undefined && x < d.min) || (n as number) < 0) bad("at least " + (d.min ?? 0));
+      if (x === 0 && n !== 0) bad("0 or at least 0.01");
+      if (d.max !== undefined && x > d.max) bad("at most " + d.max);
+      return x;
     }
     case "enum": {
       const s = typeof raw === "number" ? String(raw) : raw;

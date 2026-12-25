@@ -4,7 +4,7 @@
 // Reines Modul: Speichern (mcp-after.json im Zustandsordner) und die Abfrage bei GitHub kommen von außen.
 
 export type PrRef = { repo: string; number: number };
-export type AfterStart = { project: string; kind: string; prompt?: string; title?: string; model?: string; effort?: string; mode?: string; branch?: string; autonomous?: boolean; notify?: boolean };
+export type AfterStart = { project: string; kind: string; prompt?: string; title?: string; model?: string; effort?: string; mode?: string; branch?: string; costLimit?: number; autonomous?: boolean; notify?: boolean };
 export type AfterItem = {
   id: string; pr: PrRef; created: number; checked?: number;
   // start: neuer Agent; message: Nachricht an einen laufenden Agent (Fenster und, falls bekannt, Sitzung)
@@ -72,7 +72,7 @@ export function prStateOf(out: string): PrState {
 export function afterView(it: AfterItem, now: number) {
   return {
     id: it.id, waits_for: prTag(it.pr), waiting_minutes: Math.round((now - it.created) / 60_000),
-    ...(it.start ? { action: "start_agent", project: it.start.project, kind: it.start.kind, first_message: it.start.prompt ? it.start.prompt.slice(0, 200) : undefined, autonomous: it.start.autonomous || undefined }
+    ...(it.start ? { action: "start_agent", project: it.start.project, kind: it.start.kind, first_message: it.start.prompt ? it.start.prompt.slice(0, 200) : undefined, autonomous: it.start.autonomous || undefined, ...(it.start.costLimit != null ? { cost_limit_usd: it.start.costLimit } : {}) }
       : { action: "send_message", agent: it.message!.agent, project: it.message!.project, text: it.message!.text.slice(0, 200) }),
   };
 }

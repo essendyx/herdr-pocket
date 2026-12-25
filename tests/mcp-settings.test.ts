@@ -296,3 +296,12 @@ test("initialize nennt die Einstellungen und verlangt vor set_settings ein klare
   expect(r.result.instructions).toContain("list_settings");
   expect(r.result.instructions).toContain("set_settings");
 });
+
+test("agents.cost_limit_usd: Dollar mit Cent, 0 schaltet aus, Unsinn abgelehnt", async () => {
+  const { d, writes } = setup();
+  await call(d, "set_settings", { settings: { "agents.cost_limit_usd": 7.5 } });
+  expect(writes.at(-1)!.body.costCap).toBe(7.5);
+  await call(d, "set_settings", { settings: { "agents.cost_limit_usd": null } });
+  expect(writes.at(-1)!.body.costCap).toBe(0);
+  for (const x of [-1, 10_001, "viel", 0.001]) expect((await call(d, "set_settings", { settings: { "agents.cost_limit_usd": x } })).err).toBe(true);
+});

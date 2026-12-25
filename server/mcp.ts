@@ -26,6 +26,7 @@ import { exactModelId, modelAlias, newestPerAlias, MODEL_ID_UNKNOWN } from "./mc
 import { parsePrRef, PrRefError, prTag, afterView, AFTER_MAX, type PrRef, type PrState, type AfterItem } from "./mcpafter.ts";
 import { scheduleBody, scheduleOut, runOut, findSchedule, jobErrorText, where, ScheduleArgError, CRON_HELP, MUTABLE, localIso, timeZone, type McpJobs, type McpJobView } from "./mcpjobs.ts";
 import { JobError } from "./jobs.ts";
+import { parseUsd, type BudgetView } from "./waechter.ts";
 import { listSettings, getSetting, setSettings, SettingsArgError, SECTIONS, MCP_MAX_AGENTS, MCP_MAX_DEFAULT, type McpSettingsApi } from "./mcpsettings.ts";
 import { agentMcpTool, AgentMcpArgError, AGENT_MCP_READ, AGENT_MCP_WRITE, type AgentMcpApi } from "./mcpagenttools.ts";
 
@@ -33,15 +34,15 @@ export type McpMode = "off" | "read" | "full";
 export const MCP_MODES: McpMode[] = ["off", "read", "full"];
 
 // origin "mcp": über die Fernsteuerung gestartet (start_agent), siehe server/history.ts
-export type McpAgent = { id: string; project: string; kind: string; status: string; title: string; waiting: boolean; session?: string; queued?: number; origin?: string; autonomous?: boolean };
+export type McpAgent = { id: string; project: string; kind: string; status: string; title: string; waiting: boolean; session?: string; queued?: number; origin?: string; autonomous?: boolean; budget?: BudgetView | null };
 export type McpMessage = { role: "user" | "assistant"; text: string; at?: string };
 export type McpDialog = { question: string; options: { n: number; label: string; desc?: string }[]; hash: string; unsupported?: string };
 // main: Ordner ist ein Worktree (oder Sammelordner voller Worktrees) dieses Hauptprojekts; archived: im Archiv der App
 export type McpProject = { name: string; path: string; agents: number; git?: boolean; archived?: boolean; main?: string; branch?: string };
-export type McpStart = { project: string; kind: string; prompt?: string; title?: string; model?: string; effort?: string; mode?: string; branch?: string; origin?: "mcp" | "lead"; vars?: Span[] };
+export type McpStart = { project: string; kind: string; prompt?: string; title?: string; model?: string; effort?: string; mode?: string; branch?: string; costLimit?: number; origin?: "mcp" | "lead"; vars?: Span[] };
 // modelId: genaue ID, wie die neue Sitzung sie meldet
 // dir: Ordner, in dem der Agent gestartet wurde (Projekt oder Worktree)
-export type McpStarted = { id: string; dir?: string; modelId?: string | null; model?: string; effort?: string; mode?: string; worktree?: string; warnings?: string[] };
+export type McpStarted = { id: string; dir?: string; modelId?: string | null; model?: string; effort?: string; mode?: string; worktree?: string; warnings?: string[]; costLimit?: number };
 // modelId: in Claude Code für dieses Alias fest eingestellte Version
 export type McpModel = { id: string; name: string; efforts: string[]; effort: string | null; modelId?: string };
 // Abo-Verbrauch je Agent-Art wie in der App (server/usage.ts): Prozent und Zeitpunkt des Zurücksetzens in ms
@@ -165,7 +166,7 @@ const searchText = (maxFileMb: number) =>
 const READ_TOOLS = [
   {
     name: "list_agents",
-    description: "List the coding agents (Claude Code, Codex, Antigravity, opencode) running on the user's server: id, project, kind, status (working, blocked = waits for the user, done, idle), whether a question or approval is pending, queued = number of messages waiting in the app's queue until the agent is free (missing if none), started_via mcp for agents started with start_agent, and its model: model (the name start_agent accepts, e.g. opus), model_id (exact id or version, e.g. claude-opus-5-5, from the running session) and effort. Values that cannot be determined are null, for model_id with model_id_note.",
+    description: "List the coding agents (Claude Code, Codex, Antigravity, opencode) running on the user's server: id, project, kind, status (working, blocked = waits for the user, done, idle), whether a question or approval is pending, queued = number of messages waiting in the app's queue until the agent is free (missing if none), started_via mcp for agents started with start_agent, and its model: model (the name start_agent accepts, e.g. opus), model_id (exact id or version, e.g. claude-opus-5-5, from the running session) and effort; cost_limit (limit_usd, used_usd at API list prices) if the agent has one, with reached true when the app stopped it there: it then waits until the user continues or raises the limit in the app, messages stay queued. Values that cannot be determined are null, for model_id with model_id_note.",
     inputSchema: { type: "object", properties: {} },
     annotations: { readOnlyHint: true },
   },
@@ -381,6 +382,7 @@ const WRITE_TOOLS = [
         mode: S("Optional permission mode, per kind in agent_options. claude: default (asks before changes), acceptEdits (edits files without asking), plan (plans only, changes nothing), auto (app default, decides itself). opencode: its agents such as build or plan. codex and antigravity have none at start."),
         branch: S("Optional: start in a new git worktree on this new branch, next to the project (the project must be a git repository)"),
         autonomous: { type: "boolean", description: "Autonomous mode (default false): the agent works without asking, opens a pull request with auto-merge, waits for the CI, fixes failures and conflicts itself until it is merged and live, then ends itself. Needs prompt and a git project; without branch it gets its own new worktree branch auto/<name>. Claude runs in mode auto." },
+        cost_limit_usd: { type: "number", minimum: 0, maximum: 10000, description: "Optional cost limit in US dollars at API list prices (claude only). When the agent reaches it, the app stops it and asks the user by push whether it may continue. Default: the app setting agents.cost_limit_usd; 0 starts without a limit" },
         after_pr: S("Optional: start the agent only once this pull request is merged (checked every minute; the start is dropped if the pull request is closed without merge or waits longer than 7 days). A pull request URL, owner/repo#12, or #12 for the project's repository"),
         notify: { type: "boolean", description: "Send the user a push notification with a short summary when the agent has finished this or waits for the user (default false)" },
       },
@@ -597,6 +599,8 @@ export function missingScope(d: Pick<McpDeps, "mode" | "grant">, msgs: any[]): {
 }
 
 // Agent per ID oder eindeutigem Projektnamen (bei Sprache wird eher der Projektname genannt)
+// Kostenlimit für list_agents: Grenze, Verbrauch und ob der Agent daran angehalten ist (dann entscheidet der Nutzer)
+const costLimitOf = (b?: BudgetView | null) => b && b.usd != null ? { limit_usd: b.usd, used_usd: b.usedUsd, reached: b.hit ? true : undefined } : undefined;
 export function findAgent(list: McpAgent[], key: unknown): McpAgent {
   const k = String(key ?? "").trim();
   if (!k) throw new McpToolError("agent is missing");
@@ -665,6 +669,13 @@ export function checkStart(ko: McpKindOptions | undefined, kind: string, args: a
     if (!BRANCH.test(branch) || branch.startsWith("-") || branch.includes("..")) throw new McpToolError("Invalid branch name: letters, digits, dot, slash, dash and underscore, at most 100 characters");
     if (!project.git) throw new McpToolError(`Project ${project.name} is not a git repository; a branch needs one (create_project with git_init or clone_url makes one)`);
     out.branch = branch;
+  }
+  // Kostendeckel: 0 = ausdrücklich keiner, auch wenn in den Einstellungen einer steht
+  if (args.cost_limit_usd !== undefined && args.cost_limit_usd !== null) {
+    const n = args.cost_limit_usd;
+    if (typeof n !== "number" || !Number.isFinite(n) || n < 0) throw new McpToolError("cost_limit_usd must be a number of US dollars, 0 for no limit");
+    if (n > 0 && kind !== "claude") throw new McpToolError(`cost_limit_usd works only for claude, there are no costs for ${k}`);
+    try { out.costLimit = n === 0 ? 0 : parseUsd(n); } catch { throw new McpToolError("cost_limit_usd must be 0 (no limit) or between 0.01 and 10000"); }
   }
   return out;
 }
@@ -1021,7 +1032,7 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
   switch (name) {
     case "list_agents":
       if (!list.length) return "No agents are running.";
-      return JSON.stringify(await Promise.all(list.map(async a => ({ id: a.id, project: a.project, kind: pubKind(a.kind), status: a.status, title: a.title || undefined, waiting_for_user: a.waiting || undefined, queued: a.queued || undefined, started_via: a.origin || undefined, autonomous: a.autonomous || undefined, ...await agentModel(d, a) }))));
+      return JSON.stringify(await Promise.all(list.map(async a => ({ id: a.id, project: a.project, kind: pubKind(a.kind), status: a.status, title: a.title || undefined, waiting_for_user: a.waiting || undefined, queued: a.queued || undefined, started_via: a.origin || undefined, autonomous: a.autonomous || undefined, cost_limit: costLimitOf(a.budget), ...await agentModel(d, a) }))));
     case "read_chat": {
       const a = findAgent(list, args.agent);
       const limit = Math.min(30, Math.max(1, Math.floor(Number(args.limit) || 8)));
@@ -1342,7 +1353,7 @@ async function callTool(d: McpDeps, name: string, args: any, ctx: McpCtx = {}): 
       return JSON.stringify({
         agent: r.id, project: p.name, kind: pubKind(kind), model: r.model ?? null, model_id: modelId,
         model_id_note: modelId ? undefined : MODEL_ID_UNKNOWN + "; see list_agents after its first reply",
-        effort: r.effort ?? null, mode: r.mode, worktree: r.worktree,
+        effort: r.effort ?? null, mode: r.mode, worktree: r.worktree, cost_limit_usd: r.costLimit,
         title: opts.title ? (failedName ? "not set" : opts.title) : undefined, first_message: prompt ? (failedFirst ? "failed" : queuedFirst ? "queued" : "sent") : "none", notify: args.notify ? true : undefined,
         autonomous: auto || undefined, branch: auto ? opts.branch : undefined,
         warnings: warn.length ? warn : undefined,

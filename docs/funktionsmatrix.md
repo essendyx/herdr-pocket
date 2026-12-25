@@ -33,6 +33,7 @@ Zeichen: ✓ geht, ◐ teilweise, ✗ geht nicht, n/a ergibt keinen Sinn.
 | Hänger-Wächter | ✓ | ✓ | ✓ | Fingerabdruck aus Änderungszeit des Verlaufs und Bildschirm ohne Uhr und Spinner (`server/waechter.ts`); Claude zeigt zusätzlich den Token-Zähler |
 | Budget: Arbeitszeit | ✓ | ✓ | ✓ | Zeit im Zustand „arbeitet“; Anhalten mit Esc wie der Stopp-Knopf (opencode zweimal) |
 | Budget: Kosten | ✓ | ✗ | ✗ | wie Kosten oben bewusst nur Claude (`cost.ts`) |
+| Kostendeckel: Standard in den Einstellungen, beim Start überschreibbar, Frage per Push | ✓ | ✗ | ✗ | `server/waechter.ts` (`cap`): wie Budget: Kosten bewusst nur Claude; hält auch die Warteschlange an, bis du entscheidest |
 | Budget-Warnung: Anteil am Wochenlimit je Sitzung | ✓ | ◐ | ✗ | `server/weekshare.ts`: Anstieg des Wochenwerts aus dem Abo (`usage.ts`) verteilt auf die arbeitenden Sitzungen derselben Art, Push ab der Schwelle der Einstellungen (Vorgabe 5 %), einmal je Sitzung und Schwelle. Claude nach Kosten (`cost.ts`, braucht die Abo-Anzeige); Codex nur nach Arbeitszeit, weil es keine Preise gibt; opencode und Antigravity melden kein Wochenlimit |
 | Suche in allen Verläufen | ✓ | ✓ | ✓ | Claude und Codex per ripgrep, opencode per SQLite; Fortsetzen aus der Suche je Agent |
 | Zusammenfassung (Briefing) | ◐ | ◐ | ◐ | Zählung nur aus Claude-Verläufen, Text über die Hintergrund-KI |

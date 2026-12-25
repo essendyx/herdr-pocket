@@ -364,3 +364,18 @@ test("Kein Zoom am Handy: Viewport fest und Pinch-Geste von Safari gesperrt", as
   }
   await w.happyDOM.abort(); w.close();
 });
+
+test("Service Worker: Kostendeckel, Weiter erhöht genau einmal für diese Meldung, Limit erhöhen öffnet den Agent", async () => {
+  const src = await Bun.file(join(WEB, "sw.js")).text();
+  const s = loadSw(src, "de-DE", JSON_OK);
+  await s.push({ title: "app: Kostendeckel erreicht", body: "x", pane: "w1:p1", tag: "budget:w1:p1", budget: 123, actions: [{ action: "budget:more", title: "Weiter (+5,00 $)" }, { action: "budget:raise", title: "Limit erhöhen" }] });
+  expect(s.shown[0].actions).toHaveLength(2);
+  await s.click(s.shown[0].data, "budget:more");
+  expect(s.fetched[0].url).toBe("/api/agents/w1%3Ap1/budget/continue");
+  expect(s.fetched[0].body).toEqual({ hit: 123 });
+  expect(s.shown[1]).toMatchObject({ title: "Limit erhöht, es geht weiter", tag: "budget:w1:p1" });
+  expect(s.opened).toEqual([]);
+  await s.click(s.shown[0].data, "budget:raise");
+  expect(s.fetched).toHaveLength(1);
+  expect(s.opened).toEqual(["/#agent-w1-p1"]);
+});

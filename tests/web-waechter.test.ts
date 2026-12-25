@@ -55,3 +55,45 @@ test("Einstellungen: Schwelle der Budget-Warnung je Agent, Vorgabe 5 %, Wechsel 
   H.API.put = orig;
   await w.happyDOM.abort(); w.close();
 });
+
+test("Kostendeckel: Feld im Startdialog nur bei Claude, Einstellung speichert, Karte fragt und erhöht um eigenen Betrag", async () => {
+  const w = await boot();
+  const d = w.document, H = (w as any).HerdrApp, wait = (ms = 50) => new Promise(r => setTimeout(r, ms));
+  const sent: any[] = [], put = H.API.put, post = H.API.post;
+  H.API.put = (p: string, b: any) => { sent.push({ p, b }); return Promise.resolve({ ...b, costCap: 7.5 }); };
+  H.API.post = (p: string, b: any) => { sent.push({ p, b }); return Promise.resolve({ pane: "w1:p1" }); };
+  // Einstellung
+  const g = d.createElement("div"); g.id = "capGroup"; g.innerHTML = H.capSetHTML(); d.body.appendChild(g);
+  (d.getElementById("capUsd") as any).value = "7,5";
+  (g.querySelector("[data-cap-save]") as any).click();
+  await wait();
+  expect(sent.at(-1)).toMatchObject({ p: "/api/settings", b: { costCap: "7,5" } });
+  expect((d.getElementById("capUsd") as any).value).toBe("7,5");
+  // Startdialog: Vorgabe als Platzhalter, eigener Betrag geht mit
+  (d.querySelector("[data-new]") as any).click();
+  await wait(150);
+  const f = d.getElementById("ncap") as any;
+  expect((d.getElementById("capBox") as any).hidden).toBe(false);
+  expect(f.placeholder).toBe("Standard: 7,50 $");
+  f.value = "viel";
+  (d.querySelector("[data-start]") as any).click();
+  await wait();
+  expect(sent.some(x => x.p === "/api/agents")).toBe(false);
+  f.value = "2,50";
+  (d.querySelector("[data-start]") as any).click();
+  await wait();
+  expect(sent.find(x => x.p === "/api/agents")!.b.costLimit).toBe("2,50");
+  // Karte
+  const a = { ...STATE.agents[0], status: "done", dialog: null, budget: { min: null, usd: 5, usedMin: 9, usedUsd: 5.1, cap: true, hit: { at: 5, why: "cost", stopped: true } } };
+  H.onState({ ...STATE, agents: [a, ...STATE.agents.slice(1)] });
+  (d.querySelector('[data-agent="w1:p1"]') as any).click();
+  await wait(150);
+  expect(d.querySelector(".budgetcard")!.textContent).toContain("Weitermachen?");
+  (d.querySelector("[data-budget-raise]") as any).click();
+  (d.getElementById("bdRaise") as any).value = "20";
+  (d.querySelector("[data-budget-raise-go]") as any).click();
+  await wait();
+  expect(sent.at(-1)).toEqual({ p: "/api/agents/w1%3Ap1/budget/continue", b: { usd: "20" } });
+  H.API.put = put; H.API.post = post;
+  await w.happyDOM.abort(); w.close();
+});

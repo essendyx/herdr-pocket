@@ -104,6 +104,8 @@
         '<div id="draftCfg" style="display:grid;gap:14px"' + (initialKind === "claude" ? "" : " hidden") + '>' + cfgFields(draft, "new-") + '</div>' +
         '<div id="engCfg" style="display:grid;gap:14px"' + (initialKind === "claude" ? " hidden" : "") + '>' + (initialKind === "claude" ? "" : pickFields("new", initialKind, draft.eng[initialKind])) + '</div>' +
         '<div class="field" id="nameBox"' + (initialKind === "claude" || initialKind === "codex" ? "" : " hidden") + '><label for="nn">Name <span class="opt-l">optional</span></label><input id="nn" maxlength="80" autocomplete="off" placeholder="Wie die Unterhaltung heißen soll"><div class="hint">Ohne Namen benennt der Agent die Unterhaltung selbst.</div></div>' +
+        // Kostendeckel nur bei Claude (waechter.js)
+        (H.capField ? H.capField(initialKind === "claude") : "") +
       '</div></details>' +
       '<div class="na-foot"><button type="button" class="btn" data-close-btn>Abbrechen</button><button type="button" class="btn primary" data-start>Starten</button></div></div></div>';
     newKind = initialKind;

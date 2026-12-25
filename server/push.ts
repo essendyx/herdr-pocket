@@ -7,9 +7,10 @@ import { mark, v, type Marked, type Span } from "./spans.ts";
 
 // status: neuer Zustand des Agents; waiting: so viele Agents warten gerade (Zähler am App-Symbol, Service Worker)
 // hash/actions: offene Freigabe, die der Service Worker per Knopf direkt beantworten kann (action "opt:<Nummer>")
+// budget: Kostendeckel erreicht (Zeitpunkt), Knöpfe "budget:more" und "budget:raise" (waechter.ts)
 // tag: eigene Kennung der Mitteilung (sonst das Fenster), damit sie eine andere desselben Agents nicht ersetzt
 export type PushAction = { action: string; title: string };
-export type Payload = { title: string; body: string; pane: string; status?: Status; waiting?: number; hash?: string; actions?: PushAction[]; tag?: string };
+export type Payload = { title: string; body: string; pane: string; status?: Status; waiting?: number; hash?: string; actions?: PushAction[]; tag?: string; budget?: number };
 type Sub = { endpoint: string; keys: { p256dh: string; auth: string } };
 type Sender = (sub: Sub, data: string) => Promise<unknown>;
 
