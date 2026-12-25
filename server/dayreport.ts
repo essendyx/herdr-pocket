@@ -19,6 +19,18 @@ const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const ADDR = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
 export const addresses = (s: string) => s.split(/[\s,;]+/).filter(Boolean);
 const pickChannels = (v: unknown): Channel[] => (Array.isArray(v) ? CHANNELS.filter(c => v.includes(c)) : []);
+// Kanäle und Empfänger prüft auch der PR-Wächter so (prwatch.ts): clean für gelesene Dateien, merge für Anfragen der App
+export const cleanChannels = (v: unknown): Channel[] => (Array.isArray(v) ? pickChannels(v) : [...DEFAULT_DAY_REPORT.channels]);
+export const cleanEmail = (v: unknown): string => (typeof v === "string" && addresses(v).every(a => ADDR.test(a)) ? addresses(v).join(", ") : "");
+export function mergeChannels(v: unknown): Channel[] {
+  if (!Array.isArray(v) || v.some((c: unknown) => !CHANNELS.includes(c as Channel))) throw new DayReportError(400, "Unbekannter Kanal");
+  return pickChannels(v);
+}
+export function mergeEmail(v: unknown): string {
+  const list = addresses(String(v ?? ""));
+  if (list.length > 10 || list.some(a => a.length > 254 || !ADDR.test(a))) throw new DayReportError(400, "E-Mail-Adresse ist ungültig");
+  return list.join(", ");
+}
 
 // Gelesene Datei: Unbekanntes und Kaputtes fällt auf die Vorgabe zurück
 export function cleanDayReport(raw: any): DayReportSettings {
@@ -26,8 +38,8 @@ export function cleanDayReport(raw: any): DayReportSettings {
   return {
     on: raw?.on === true,
     time: typeof raw?.time === "string" && TIME.test(raw.time) ? raw.time : d.time,
-    channels: Array.isArray(raw?.channels) ? pickChannels(raw.channels) : [...d.channels],
-    email: typeof raw?.email === "string" && addresses(raw.email).every(a => ADDR.test(a)) ? addresses(raw.email).join(", ") : "",
+    channels: cleanChannels(raw?.channels),
+    email: cleanEmail(raw?.email),
   };
 }
 // Anfrage der App: nur genannte Felder ändern, Ungültiges ablehnen
@@ -38,15 +50,8 @@ export function mergeDayReport(prev: DayReportSettings, b: any): DayReportSettin
     if (typeof b.time !== "string" || !TIME.test(b.time)) throw new DayReportError(400, "Uhrzeit ist ungültig");
     next.time = b.time;
   }
-  if (b?.channels !== undefined) {
-    if (!Array.isArray(b.channels) || b.channels.some((c: unknown) => !CHANNELS.includes(c as Channel))) throw new DayReportError(400, "Unbekannter Kanal");
-    next.channels = pickChannels(b.channels);
-  }
-  if (b?.email !== undefined) {
-    const list = addresses(String(b.email ?? ""));
-    if (list.length > 10 || list.some(a => a.length > 254 || !ADDR.test(a))) throw new DayReportError(400, "E-Mail-Adresse ist ungültig");
-    next.email = list.join(", ");
-  }
+  if (b?.channels !== undefined) next.channels = mergeChannels(b.channels);
+  if (b?.email !== undefined) next.email = mergeEmail(b.email);
   if (next.on && !next.channels.length) throw new DayReportError(400, "Mindestens einen Kanal wählen");
   return next;
 }

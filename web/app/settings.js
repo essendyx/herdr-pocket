@@ -134,6 +134,7 @@
         (H.hangSetHTML ? sblock("Hänger-Wächter", sgroup("hangGroup", H.hangSetHTML())) : "") +
         (H.weekSetHTML ? sblock("Wochenlimit je Agent", sgroup("weekGroup", H.weekSetHTML())) : "") +
         (H.daySetHTML ? sblock("Tagesrückblick", sgroup("dayGroup", H.daySetHTML())) : "") +
+        (H.prwSetHTML ? sblock("PR-Wächter", sgroup("prwGroup", H.prwSetHTML())) : "") +
         sblock("Ruhe", '<div class="group">' + sw("quiet", "Ruhezeit", "„Fertig“ und „Arbeitet“ kommen dann nicht, auch kein Ton", H.settings.quiet) + quietHoursHTML() +
           sw("quietAll", "Auch keine Freigaben", "In der Ruhezeit kommt gar nichts", H.settings.quietAll === true) + '</div>') +
         sblock("Stumme Projekte", sgroup("muteProjGroup", mutedProjectsHTML())) +
@@ -1665,6 +1666,7 @@
     loadDoctor();
     loadAcct();
     if (H.dayLoad) H.dayLoad();
+    if (H.prwLoad) H.prwLoad();
     API.get("/api/settings/voice").then(v => { integ.voice = v; paintInteg(); }).catch(e => toast(e.message));
     if (H.S.browser) API.get("/api/settings/browser").then(b => { integ.browser = b; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/tts").then(v => { integ.tts = v; paintInteg(); }).catch(e => toast(e.message));
