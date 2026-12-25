@@ -49,6 +49,7 @@ Zeichen: ✓ geht, ◐ teilweise, ✗ geht nicht, n/a ergibt keinen Sinn.
 | Browser per Fernsteuerung (Connector) | ✗ | ✗ | ✗ | entfernt: `/mcp` der App bietet keine Browser-Werkzeuge, entfernte Clients erreichen den Browser nur über ein eigenes MCP-Gateway |
 | Zweitmeinung (Prüfer) | ✓ | ✓ | ✓ | headless und nur lesend: `claude -p` nur mit Read, Grep, Glob; `codex exec --sandbox read-only`; opencode mit Agent `plan` und `OPENCODE_PERMISSION` (Schreiben, Shell, Netz verboten); Antigravity `--mode plan --sandbox` |
 | E-Mail aus Aufträgen | ✓ | ✓ | ✓ | die App schickt per SMTP, egal welche KI den Auftrag ausführt |
+| Nächtliches Aufräumen von Worktrees und Branches | ✓ | ✓ | ✓ | unabhängig vom Agent: Register der Branches laufender Agents (`agent-work.json`), Prüfung mit git und `gh` (`server/nightclean.ts`); braucht die GitHub-Verbindung |
 | Tipps („Wusste ich schon“, „Im Chat besprechen“) | ✓ | ✓ | ✓ | Claude: Plugin `cc-plugin-you-should-know@builtin`; Codex und opencode: eigener Katalog `install/tips/*.json`, gemerkt in `tips.json` |
 | Zitieren einer älteren Antwort | ✓ | ✓ | ✓ | Chatverlauf |
 | Fehler melden, Idee vorschlagen | ✓ | ✓ | ✓ | über den Einreichungsdienst (`HERDR_APP_INBOX_URL`, Art `meldung` bzw. `idee`) an ein privates Repo, mit Prüfung (Turnstile), zurück kommt nur eine Nummer |

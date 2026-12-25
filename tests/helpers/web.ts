@@ -206,6 +206,7 @@ function startServer() {
       if (u.pathname === "/api/settings/mcp" && fake.MCP) { if (req.method === "PUT") fake.MCP = { ...fake.MCP, ...body, configured: !!(body.aud || fake.MCP.configured), audHint: body.aud ? "…" + body.aud.slice(-6) : fake.MCP.audHint, audFrom: body.aud ? "app" : fake.MCP.audFrom, urlFrom: body.url ? "app" : fake.MCP.urlFrom }; return J(fake.MCP); }
       if (u.pathname === "/api/settings/mcp/check") return J({ reach: true, oauth: true, issuer: true, registration: false, detail: "Die Selbstregistrierung (Dynamic Client Registration) ist an der Access-App aus" });
       if (u.pathname === "/api/settings/storage") return J({ days: body && body.days !== undefined ? body.days : 30, uploads: { count: 3, bytes: 4_500_000 }, images: { count: 12, bytes: 21_000_000 } });
+      if (u.pathname.startsWith("/api/settings/worktree-cleanup")) return J(fake.NIGHT = { on: true, time: "03:30", minDays: 7, dry: true, gh: true, running: false, last: null, ...(fake.NIGHT || {}), ...(req.method === "PUT" ? body : {}) });
       if (u.pathname === "/api/optimize") return J({ prompt: "Klarer: " + body.prompt });
       if (u.pathname === "/api/jobs/optimize") return J({ prompt: "Besser: " + body.prompt });
       if (u.pathname === "/api/jobs" && req.method === "GET") return J({ jobs: JOBS, telegram: true, tgGroups: TG_GROUPS, tgDefault: "-1" });

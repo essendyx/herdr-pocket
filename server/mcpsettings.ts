@@ -18,6 +18,7 @@ import { TTS_DEFAULT, TALK_ENGINES } from "./integ.ts";
 import { DEFAULT_TABS, MIN_MINUTES, MAX_MINUTES, MAX_KEEP } from "./browsertabs.ts";
 import { MAX_OPT_PROMPT } from "./optprompts.ts";
 import { CHANNELS, DEFAULT_DAY_REPORT } from "./dayreport.ts";
+import { CLEAN_DEFAULT, MAX_DAYS } from "./nightclean.ts";
 
 // Fristen für alte Anhänge (Tage, 0 = nie löschen), auch von main.ts geprüft
 export const STORAGE_DAYS = [0, 7, 14, 30, 90];
@@ -41,7 +42,7 @@ export type McpSettingsApi = {
   server(): ServerInfo;
 };
 
-type Src = "app" | "features" | "ai" | "mail" | "voice" | "tts" | "telegram" | "remote" | "storage" | "browser" | "status" | "opt" | "models" | "dayreport" | "server";
+type Src = "app" | "features" | "ai" | "mail" | "voice" | "tts" | "telegram" | "remote" | "storage" | "nightclean" | "browser" | "status" | "opt" | "models" | "dayreport" | "server";
 // Wege je Quelle; base: was PUT braucht, aus dem aktuellen Stand (manche Wege wollen alle Felder, sonst fiele etwas zurück)
 export const SOURCES: Partial<Record<Src, { get: string; put?: string; base?: (v: any) => any }>> = {
   app: { get: "/api/settings", put: "/api/settings", base: v => { const b = JSON.parse(JSON.stringify(v || {})); delete b.modelDefaults; delete b.optFavs; return b; } },
@@ -53,6 +54,7 @@ export const SOURCES: Partial<Record<Src, { get: string; put?: string; base?: (v
   telegram: { get: "/api/settings/telegram", put: "/api/settings/telegram", base: () => ({}) },
   remote: { get: "/api/settings/mcp", put: "/api/settings/mcp", base: () => ({}) },
   storage: { get: "/api/settings/storage", put: "/api/settings/storage", base: v => ({ days: v.days }) },
+  nightclean: { get: "/api/settings/worktree-cleanup", put: "/api/settings/worktree-cleanup", base: () => ({}) },
   browser: { get: "/api/settings/browser/tabs", put: "/api/settings/browser/tabs", base: v => ({ ...v.tabs }) },
   status: { get: "/api/settings/status-prompt", put: "/api/settings/status-prompt", base: () => ({}) },
   opt: { get: "/api/settings/optimize-prompts", put: "/api/settings/optimize-prompts", base: () => ({}) },
@@ -89,7 +91,7 @@ export const SECTIONS: { id: string; title: string; description: string }[] = [
   { id: "voice_output", title: "Voice output", description: "Text to speech and the AI for spoken conversations" },
   { id: "telegram", title: "Telegram", description: "Telegram bot for results of schedules" },
   { id: "remote_control", title: "Remote control", description: "This MCP access" },
-  { id: "storage", title: "Storage", description: "Cleaning up old attachments" },
+  { id: "storage", title: "Storage", description: "Cleaning up old attachments, and old git worktrees and branches of ended agents" },
   { id: "browser", title: "Agent browser", description: "Closing unused tabs of the agents' browser" },
   { id: "prompts", title: "Prompts", description: "System prompts of the status check and of improving texts" },
   { id: "server", title: "Server", description: "Set in the server environment or by the installer; read only" },
@@ -254,6 +256,14 @@ function defs(): Def[] {
     // ---------- Speicher und Browser ----------
     { key: "storage.cleanup_days", src: "storage", type: "integer", values: STORAGE_DAYS, default: STORAGE_DAYS_DEFAULT, description: "Delete attachments (images, files sent to agents) after this many days; 0 = keep",
       get: v => v.days, put: (b, x) => { b.days = x; } },
+    { key: "storage.worktree_cleanup", src: "nightclean", type: "boolean", default: CLEAN_DEFAULT.on, description: "Once a night clean up git worktrees and local branches of ended agents whose pull request is merged or closed; never anything unsaved or unpushed, never the default branch",
+      get: v => v.on, put: (b, x) => { b.on = x; } },
+    { key: "storage.worktree_cleanup_time", src: "nightclean", type: "string", maxLength: 5, default: CLEAN_DEFAULT.time, description: "Time of the nightly cleanup, HH:MM in the server's local time",
+      get: v => v.time, put: (b, x) => { b.time = x; } },
+    { key: "storage.worktree_cleanup_min_days", src: "nightclean", type: "integer", min: 1, max: MAX_DAYS, default: CLEAN_DEFAULT.minDays, description: "Clean up only what has seen no activity (commit, pull request closed, agent) for this many days",
+      get: v => v.minDays, put: (b, x) => { b.minDays = x; } },
+    { key: "storage.worktree_cleanup_dry_run", src: "nightclean", type: "boolean", default: CLEAN_DEFAULT.dry, description: "Dry run: the nightly cleanup only reports what it would delete. Off: it really deletes",
+      get: v => v.dry, put: (b, x) => { b.dry = x; } },
     { key: "browser.close_idle_tabs", src: "browser", type: "boolean", default: DEFAULT_TABS.on, description: "Close tabs of the agents' browser that were not used for idle_tab_minutes",
       get: v => !!v.tabs?.on, put: (b, x) => { b.on = x; } },
     { key: "browser.idle_tab_minutes", src: "browser", type: "integer", min: MIN_MINUTES, max: MAX_MINUTES, default: DEFAULT_TABS.minutes, description: "Minutes after which an unused tab is closed",
