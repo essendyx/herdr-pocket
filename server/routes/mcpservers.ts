@@ -8,6 +8,7 @@ import { type Kind, type McpServer, KINDS_MCP, McpServerError, RESERVED, loadSer
 import { applyServer, removeServer, takeOver, inspect, importClaude, claudeNames, type EntryState } from "../mcpwriters.ts";
 import { withSession, listTools } from "../mcpclient.ts";
 import { stdioToolCount } from "../mcpstdio.ts";
+import { needsSignIn } from "../mcpsignin.ts";
 import { adoptBrowser } from "../mcpbrowser.ts";
 import { type AgentCtx, type AgentEntry, type RunIn, type Status, agentEntries, projectOnly, loadGlobals, switchGlobal, switchProject, addToProject, removeFromProject, parseClaudeList } from "../mcpagents.ts";
 
@@ -61,6 +62,7 @@ export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<
       return { ok: true, tools: n, at: Date.now() };
     } catch (e: any) { return { ok: false, error: String(e?.message || e).slice(0, 200), at: Date.now() }; }
   }
+  const signIn = (s: McpServer) => needsSignIn(d.home, s, readSecretHeaders(d.stateDir, s.name), { fetchFn: d.fetchFn, ms: d.testTimeoutMs });
   const actx: AgentCtx = { home: d.home, codexHome: d.codexHome, stateDir: d.stateDir };
   function projectDir(raw: unknown): { name: string; dir: string } | null {
     const n = String(raw ?? "").trim();
@@ -221,8 +223,12 @@ export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<
         return json(await serial(async () => {
           const list = loadServers(d.stateDir);
           const have = new Set(list.map(s => s.name));
-          const done: string[] = [];
-          for (const s of await importClaude(d.home, d.stateDir, names.filter(n => !have.has(n)))) {
+          const done: string[] = [], login: string[] = [];
+          const found = await importClaude(d.home, d.stateDir, names.filter(n => !have.has(n)));
+          // Server mit eigener Anmeldung bleiben, wie sie sind, bis der Nutzer ausdrücklich zustimmt (force)
+          const need = b.force === true ? [] : await Promise.all(found.map(signIn));
+          for (const [i, s] of found.entries()) {
+            if (need[i]) { writeSecretHeaders(d.stateDir, s.name, null); login.push(s.name); continue; }
             let v: McpServer;
             try { v = validateServer({ ...s, agents: Object.fromEntries(kinds().map(k => [k, true])) }, ctx()); }
             catch { writeSecretHeaders(d.stateDir, s.name, null); writeSecretEnv(d.stateDir, s.name, null); continue; }
@@ -231,7 +237,7 @@ export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<
             saveServers(d.stateDir, list);
             done.push(v.name);
           }
-          return { imported: done };
+          return { imported: done, signIn: login };
         }));
       }
       if (req.method === "POST" && p === "/api/mcp-servers/remove-kind") {
@@ -255,6 +261,7 @@ export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<
         if (!kinds().includes(b.kind)) return fail(400, "Agent-Art ist nicht eingeschaltet");
         return json(await serial(async () => {
           const { list, s } = find();
+          if (b.force !== true && await signIn(s!)) return { state: await inspect(d.run, d.home, b.kind, s!), signIn: true, server: await view(s!) };
           const st = await takeOver(d.run, d.home, b.kind, s!, d.launcher(), d.stateDir);
           saveServers(d.stateDir, list);
           return { state: st, server: await view(s!) };

@@ -62,7 +62,8 @@ function startServer() {
         if (u.pathname === "/api/mcp-servers/agents") { calls[calls.length - 1].p += u.search; return J(fake.MCPAGENTS || { kinds: ["claude"], entries: [], projects: [], projectNames: [] }); }
         if (req.method === "GET") return J(fake.MCPS || { servers: [], kinds: ["claude"], importable: [] });
         if (u.pathname.endsWith("/check")) { if (fake.MCPCHECK_DELAY) await new Promise(r => setTimeout(r, fake.MCPCHECK_DELAY)); return J({ health: fake.MCPCHECK || { ok: true, tools: 3, at: 1 } }); }
-        if (u.pathname.endsWith("/import")) return J({ imported: body?.names || [] });
+        if (u.pathname.endsWith("/import")) return J(fake.MCPIMPORT || { imported: body?.names || [], signIn: [] });
+        if (u.pathname.endsWith("/takeover") && fake.MCPTAKE) return J(fake.MCPTAKE);
         return J({ ok: true });
       }
       // Prompt-Verlauf: fake.PROMPTS als ganze Liste (neueste zuerst, mit parts), Seiten zu 50
