@@ -117,7 +117,7 @@
   async function saveCap() {
     const v = ($("#capUsd") || {}).value || "";
     try {
-      const s = await API.put("/api/settings", { ...H.settings, costCap: v.trim() });
+      const s = await API.put("/api/settings", { costCap: v.trim() });
       H.settings.costCap = (s && s.costCap) || 0;
       const g = $("#capGroup"); if (g) g.innerHTML = capSetHTML();
       toast(T(capNow() ? "Kostendeckel gespeichert" : "Kostendeckel aus"));

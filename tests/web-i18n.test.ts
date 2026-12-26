@@ -38,8 +38,8 @@ test("Englisch ist Standard: Oberfläche übersetzt, Chat-Inhalte bleiben, Umsch
     await new Promise(r => setTimeout(r, 100));
     expect(w.localStorage.getItem("herdr-lang")).toBe("de");
     expect(reloaded).toBe(true);
-    // Gilt für alle Geräte: der Server bekommt die Sprache mit den übrigen Anzeige-Einstellungen
-    expect(calls.find(c => c.p === "/api/settings" && c.m === "PUT")!.body).toMatchObject({ lang: "de", clock: "", datefmt: "", theme: "auto" });
+    // Gilt für alle Geräte: der Server bekommt die Sprache, sonst nichts
+    expect(calls.find(c => c.p === "/api/settings" && c.m === "PUT")!.body).toEqual({ lang: "de" });
   } finally { fake.LANG = "de"; }
 });
 
@@ -302,9 +302,10 @@ test("Server ohne Anzeige-Einstellungen: das erste Gerät überträgt seine bish
     // boot wertet i18n.js vor pre aus: einmal neu, wie beim echten Laden mit diesen Werten
     (w as any).eval(await Bun.file(join(WEB, "i18n.js")).text());
     calls.length = 0;
+    delete (w as any).HerdrApp.settings.clock;   // der Start hat sie im Test schon übertragen
     (w as any).HerdrApp.savePrefs({});
     await new Promise(r => setTimeout(r, 100));
-    expect(calls.find(c => c.p === "/api/settings" && c.m === "PUT")!.body).toMatchObject({ lang: "de", clock: "24", datefmt: "ymd-", theme: "auto", name: "Werkbank" });
+    expect(calls.find(c => c.p === "/api/settings" && c.m === "PUT")!.body).toEqual({ lang: "de", clock: "24", datefmt: "ymd-", theme: "auto" });
     w.localStorage.removeItem("herdr-clock"); w.localStorage.removeItem("herdr-datefmt");
   } finally { fake.PREFS_UNSYNCED = false; }
 });

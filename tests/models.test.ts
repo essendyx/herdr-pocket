@@ -149,5 +149,10 @@ test("Standard-Effort speichern: gegen den Katalog geprüft, Leeres entfällt, A
   expect(cleanEfforts({ codex: { "gpt-6-luna": "ultra" } }, undefined, cats)).toBe("Unbekannter Effort für dieses Modell");
   expect(cleanEfforts({ claude: { weg: "low" } }, undefined, cats)).toBe("Unbekanntes Modell");
   expect(cleanEfforts({ claude: { weg: "low" } }, { claude: { weg: "low" } }, cats)).toEqual({ claude: { weg: "low" } });
+  // Nur Genanntes ändert sich, leer oder null nimmt weg
+  const had = { claude: { opus: "low", sonnet: "low" }, codex: { "gpt-6-luna": "low" } };
+  expect(cleanEfforts({ claude: { opus: "medium" } }, had, cats)).toEqual({ claude: { opus: "medium", sonnet: "low" }, codex: { "gpt-6-luna": "low" } });
+  expect(cleanEfforts({ claude: { opus: "" }, codex: null }, had, cats)).toEqual({ claude: { sonnet: "low" } });
+  expect(had.claude.opus).toBe("low");
   for (const v of [null, [], "x", { claude: "low" }, { claude: { opus: 1 } }]) expect(cleanEfforts(v, undefined, cats)).toBe("Standard-Effort ist ungültig");
 });

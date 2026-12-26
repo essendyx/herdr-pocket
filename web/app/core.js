@@ -131,20 +131,22 @@
   };
   // Anzeige-Einstellungen, wie diese Seite sie gerade nutzt; der Server merkt sie sich für alle Geräte
   H.uiPrefs = () => ({ lang: I18N.lang, clock: I18N.clock, datefmt: I18N.datefmt, theme: window.THEME ? THEME.value : "auto" });
-  // Eine davon ändern: erst beim Server speichern (die ganzen Einstellungen, PUT ersetzt sie), dann then (meist neu laden)
+  // An den Server geht immer nur die Änderung: ein älterer offener Tab soll Neueres von anderen Geräten nicht überschreiben.
+  // Eine davon ändern: erst beim Server speichern, dann then (meist neu laden). Kennt der Server noch keine, gehen alle mit
   H.savePrefs = (patch, then) => {
     if (!H.settings) { if (then) then(); return; }
-    const old = { ...H.settings };
-    Object.assign(H.settings, H.uiPrefs(), patch);
-    API.put("/api/settings", H.settings).then(s => { H.settings = s; if (then) then(); }, e => { H.settings = old; H.toast(e.message); });
+    const old = { ...H.settings }, send = H.settings.clock === undefined ? { ...H.uiPrefs(), ...patch } : patch;
+    Object.assign(H.settings, send);
+    API.put("/api/settings", send).then(s => { H.settings = s; if (then) then(); }, e => { H.settings = old; H.toast(e.message); });
   };
   // Einstellung ändern: sofort zeigen (show), geht das Speichern nicht, zurück auf den alten Stand
-  H.saveSet = (patch, show) => {
+  // send: was an den Server geht, wenn patch mehr enthält als die Änderung
+  H.saveSet = (patch, show, send) => {
     const old = {};
     for (const k in patch) old[k] = H.settings[k];
     Object.assign(H.settings, patch);
     if (show) show();
-    return API.put("/api/settings", H.settings).then(() => true, e => { Object.assign(H.settings, old); if (show) show(); H.toast(e.message); return false; });
+    return API.put("/api/settings", send || patch).then(() => true, e => { Object.assign(H.settings, old); if (show) show(); H.toast(e.message); return false; });
   };
   // Auswahl der Telegram-Gruppe (Aufträge, PR-Wächter, Tagesrückblick): Standardgruppe zuerst, leer = Standard.
   // Eine gespeicherte Gruppe, die es nicht mehr gibt, bleibt sichtbar

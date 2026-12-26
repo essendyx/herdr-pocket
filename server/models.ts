@@ -62,17 +62,17 @@ export function withEfforts(list: Catalog[], defs: EffortDefaults | undefined): 
     return d ? { ...c, models: c.models.map(m => m.efforts.includes(d[m.id]) ? { ...m, effort: d[m.id], own: true } : m) } : c;
   });
 }
-// Eingabe für den Standard-Effort prüfen (ganze Liste, leer = kein Standard). Unverändertes bleibt stehen, auch wenn das
+// Eingabe für den Standard-Effort prüfen: nur Genanntes ändert sich, leer oder null = kein Standard. Unverändertes bleibt stehen, auch wenn das
 // Modell gerade fehlt: es darf das Speichern anderer Einstellungen nicht blockieren.
 export function cleanEfforts(v: unknown, prev: EffortDefaults | undefined, list: Catalog[]): EffortDefaults | string {
   const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
   if (!isObj(v)) return "Standard-Effort ist ungültig";
-  const out: EffortDefaults = {};
+  const out: EffortDefaults = Object.fromEntries(Object.entries(prev || {}).map(([e, m]) => [e, { ...m }]));
   for (const [engine, models] of Object.entries(v)) {
-    if (models === null) continue;
+    if (models === null) { delete out[engine]; continue; }
     if (!isObj(models)) return "Standard-Effort ist ungültig";
     for (const [model, effort] of Object.entries(models)) {
-      if (effort === null || effort === "") continue;
+      if (effort === null || effort === "") { if (out[engine]) delete out[engine][model]; continue; }
       if (typeof effort !== "string") return "Standard-Effort ist ungültig";
       if (prev?.[engine]?.[model] !== effort) {
         const m = catalogOf(list, engine)?.models.find(x => x.id === model);
@@ -81,6 +81,7 @@ export function cleanEfforts(v: unknown, prev: EffortDefaults | undefined, list:
       }
       (out[engine] ||= {})[model] = effort;
     }
+    if (out[engine] && !Object.keys(out[engine]).length) delete out[engine];
   }
   return out;
 }

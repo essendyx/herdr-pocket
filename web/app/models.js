@@ -61,11 +61,9 @@
     }).join("") + '<div class="row"><small class="muted">Gilt für neue Agents und Aufträge, wenn kein Effort gewählt ist, auch über die Fernsteuerung (MCP).</small></div>';
   }
   function saveEffort(key, val) {
-    const { engine, model } = splitPick(key), defs = { ...(H.settings.effortDefaults || {}) };
-    defs[engine] = { ...(defs[engine] || {}) };
-    if (val) defs[engine][model] = val; else delete defs[engine][model];
+    const { engine, model } = splitPick(key);
     // Katalog neu laden: darin steht der neue Standard für die Startdialoge
-    return API.put("/api/settings", { ...H.settings, effortDefaults: defs }).then(s => { H.settings = s; H.toast("Gespeichert"); return loadModels(true); },
+    return API.put("/api/settings", { effortDefaults: { [engine]: { [model]: val || "" } } }).then(s => { H.settings = s; H.toast("Gespeichert"); return loadModels(true); },
       e => { H.toast(e.message); const el = $("#effortDefaultsGroup"); if (el) el.innerHTML = effortDefaultsHTML(); });
   }
   // Hinterlegter Standard-Effort des Modells, mit dem ein neuer Agent startet (ohne Modell: das Standardmodell), sonst undefined
@@ -186,13 +184,13 @@
   function optFavs() { const all = optList(); return optFavKeys().map(k => all.find(x => pkey(x) === k)).filter(Boolean); }
   // Name im Menü; die KI dazu nur, wenn derselbe Name bei mehreren KIs vorkommt
   function optName(x) { return x.name + (optList().filter(y => y.name === x.name).length > 1 ? " · " + engName(x.engine) : ""); }
-  // Speichern in den Einstellungen: sofort anzeigen, bei Fehler zurück
-  function saveSettings(patch) {
+  // Speichern in den Einstellungen: sofort anzeigen, bei Fehler zurück. send: nur die Änderung, wenn patch mehr enthält
+  function saveSettings(patch, send) {
     if (!setReady()) { H.toast(T("Einstellungen laden noch, bitte gleich nochmal")); return Promise.resolve(false); }
     const before = H.settings;
     H.settings = { ...H.settings, ...patch };
     optRepaint();
-    return API.put("/api/settings", H.settings).then(s => { H.settings = s; optRepaint(); return true; }, e => { H.settings = before; optRepaint(); H.toast(e.message); return false; });
+    return API.put("/api/settings", send || patch).then(s => { H.settings = s; optRepaint(); return true; }, e => { H.settings = before; optRepaint(); H.toast(e.message); return false; });
   }
   function optRepaint() {
     H.renderMain();
@@ -203,7 +201,7 @@
   function optSave(p) {
     const defs = { ...((H.settings && H.settings.modelDefaults) || {}) };
     if (p && p.engine) defs.optimize = { engine: p.engine, model: p.model }; else delete defs.optimize;
-    return saveSettings({ modelDefaults: defs });
+    return saveSettings({ modelDefaults: defs }, { modelDefaults: { optimize: defs.optimize || null } });
   }
   function toggleFav(k) { const cur = optFavKeys(); return saveSettings({ optFavs: cur.includes(k) ? cur.filter(x => x !== k) : [...cur, k] }); }
   // Frühere Wahl, die nur dieses Gerät kannte (herdr:opt): einmal in die Einstellungen übernehmen

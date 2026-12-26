@@ -923,7 +923,7 @@
       field("tBase", "Adresse (OpenAI-kompatibel)", v.baseUrl, ' inputmode="url"') +
       field("tModel", "Sprachmodell", v.model) +
       field("tInstr", "Sprechweise", v.instructions) +
-      field("tKey", "API-Schlüssel", "", ' type="password" placeholder="' + esc(v.keyHint ? "gespeichert: " + v.keyHint + ", leer lassen zum Behalten" : "OpenAI-API-Schlüssel (sk-…)") + '"') +
+      field("tKey", "API-Schlüssel", "", ' type="password" placeholder="' + esc(v.keyHint ? T("gespeichert: {hint}, leer lassen zum Behalten", { hint: v.keyHint }) : "OpenAI-API-Schlüssel (sk-…)") + '"') +
       '<div class="btnrow"><button type="button" class="btn primary" data-tsave>Speichern</button><button type="button" class="btn" data-ttest>Probehören</button>' +
       (v.keyHint ? '<button type="button" class="btn" data-tclear>Schlüssel löschen</button>' : "") + '</div>' +
     '</div>';
@@ -934,8 +934,9 @@
     const groups = v.groups || [];
     return '<div class="row col">' +
       '<div class="lbl">Bot<small>' + (v.keyHint ? "Eingerichtet, Bot " + esc(v.keyHint) : "Bot bei @BotFather anlegen und den Token hier eintragen") + '</small></div>' +
-      field("gToken", "Bot-Token", "", ' type="password" placeholder="' + esc(v.keyHint ? "gespeichert: " + v.keyHint + ", leer lassen zum Behalten" : "123456789:ABC…") + '"') +
-      '<div class="btnrow"><button type="button" class="btn primary" data-gsave>Token speichern</button></div>' +
+      field("gToken", "Bot-Token", "", ' type="password" placeholder="' + esc(v.keyHint ? T("gespeichert: {hint}, leer lassen zum Behalten", { hint: v.keyHint }) : "123456789:ABC…") + '"') +
+      '<div class="btnrow"><button type="button" class="btn primary" data-gsave>Token speichern</button>' +
+      (v.keyHint ? '<button type="button" class="btn" data-gclear>Token löschen</button>' : "") + '</div>' +
     '</div>' +
     groups.map(g => {
       const def = g.id === v.chat;
@@ -1112,7 +1113,7 @@
       field("vBase", "Adresse (OpenAI-kompatibel)", v.baseUrl, ' inputmode="url"') +
       field("vModel", "Modell", v.model) +
       field("vLang", "Sprache", v.language, ' placeholder="leer: erkennt der Anbieter"') +
-      field("vKey", "API-Schlüssel", "", ' type="password" placeholder="' + esc(v.keyHint ? "gespeichert: " + v.keyHint + ", leer lassen zum Behalten" : "API-Schlüssel") + '"') +
+      field("vKey", "API-Schlüssel", "", ' type="password" placeholder="' + esc(v.keyHint ? T("gespeichert: {hint}, leer lassen zum Behalten", { hint: v.keyHint }) : "API-Schlüssel") + '"') +
       '<div class="btnrow"><button type="button" class="btn primary" data-vsave>Speichern</button><button type="button" class="btn" data-vtest>Testen</button>' +
       (v.keySource === "app" ? '<button type="button" class="btn" data-vclear>App-Schlüssel löschen</button>' : "") + '</div>' +
     '</div>';
@@ -1744,6 +1745,11 @@
       API.put("/api/settings/telegram", { token: tk }).then(v => { setTg(v); toast("Gespeichert"); }).catch(e => toast(e.message));
       return true;
     }
+    if (t.hasAttribute("data-gclear")) {
+      confirmSheet("Bot-Token löschen?", "Danach kommt nichts mehr per Telegram, auch nicht von Aufträgen, PR-Wächter und Tagesrückblick, bis du wieder einen Token einträgst. Die Gruppen bleiben gespeichert.", [
+        { l: "Token löschen", kind: "danger", act: () => API.put("/api/settings/telegram", { clearKey: true }).then(v => { setTg(v); toast("Token gelöscht"); }).catch(e => toast(e.message)) }, { l: "Abbrechen" }]);
+      return true;
+    }
     if (t.hasAttribute("data-gadd") || t.dataset.gname) {
       const id = t.dataset.gname || val("gNew"); if (!id) { toast("Chat-ID fehlt"); return true; }
       const had = !t.dataset.gname && ((integ.tg && integ.tg.groups) || []).some(x => x.id === id);
@@ -1754,8 +1760,19 @@
     if (t.dataset.gdef) { API.put("/api/settings/telegram", { chat: t.dataset.gdef }).then(v => { setTg(v); toast("Standardgruppe geändert"); }).catch(e => toast(e.message)); return true; }
     if (t.dataset.gtest) { API.post("/api/settings/telegram/test", { chat: t.dataset.gtest }).then(() => toast("Testnachricht gesendet")).catch(e => toast(e.message)); return true; }
     if (t.dataset.gdel) {
+      const id = t.dataset.gdel, all = (integ.tg && integ.tg.groups) || [], rest = all.filter(g => g.id !== id);
+      const del = next => API.del("/api/settings/telegram/groups/" + encodeURIComponent(id), next ? { next } : undefined).then(v => { setTg(v); toast("Entfernt"); }).catch(e => toast(e.message));
+      // Standardgruppe: fragen, welche nachrückt
+      if (integ.tg && integ.tg.chat === id) {
+        const name = (all.find(g => g.id === id) || {}).title || id;
+        confirmSheet(T("Standardgruppe „{name}“ entfernen?", { name }), rest.length
+          ? "Allgemeine Meldungen und alles, wofür keine andere Gruppe gewählt ist, gehen danach in die neue Standardgruppe. Welche soll das sein?"
+          : "Es ist die letzte Gruppe. Danach kommt nichts mehr per Telegram, bis du wieder eine hinzufügst.",
+          [...(rest.length ? rest.map(g => ({ l: T("Entfernen, neuer Standard: {name}", { name: g.title || g.id }), act: () => del(g.id) })) : [{ l: "Entfernen", kind: "danger", act: () => del() }]), { l: "Abbrechen" }]);
+        return true;
+      }
       if (t.dataset.armed !== "1") { t.dataset.armed = "1"; t.textContent = "Wirklich entfernen?"; setTimeout(() => { if (t.isConnected) { t.dataset.armed = ""; t.textContent = "Entfernen"; } }, 4000); return true; }
-      API.del("/api/settings/telegram/groups/" + encodeURIComponent(t.dataset.gdel)).then(v => { setTg(v); toast("Entfernt"); }).catch(e => toast(e.message));
+      del();
       return true;
     }
     if (t.dataset.pedit) { openPromptEditor(t.dataset.pedit); return true; }
