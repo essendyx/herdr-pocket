@@ -8,6 +8,7 @@ import { json, fail } from "../http.ts";
 export type PrWatchRouteDeps = {
   watcher: PrWatcher; settings: () => PrWatchSettings; save: (s: PrWatchSettings) => void;
   gh: () => boolean; ready: (c: Channel) => boolean; devices: () => number; sender: () => string; lang: () => Lang;
+  tg: () => { on: boolean; groups: { id: string; title: string }[]; def: string };
 };
 const PATH = "/api/settings/pr-watch";
 
@@ -15,7 +16,7 @@ export function prWatchRoutes(d: PrWatchRouteDeps): Route {
   const view = () => {
     const s = d.watcher.state;
     return json({
-      ...d.settings(), gh: d.gh(), ready: { push: d.devices() > 0, telegram: d.ready("telegram"), email: d.ready("email") }, sender: d.sender(), running: d.watcher.running,
+      ...d.settings(), gh: d.gh(), ready: { push: d.devices() > 0, telegram: d.ready("telegram"), email: d.ready("email") }, sender: d.sender(), tg: d.tg(), running: d.watcher.running,
       last: s.at || s.error ? { at: s.at ?? null, checked: s.checked ?? 0, hanging: (s.hanging || []).map(h => ({ ...h, text: reasonText(h, d.lang()) })), sent: s.sent || [], error: s.error || "" } : null,
     });
   };

@@ -2153,6 +2153,11 @@ async function route(req: Request, url: URL): Promise<Response> {
     const id = decodeURIComponent(r[1]);
     const used = jobs.jobs.filter(j => j.tgChat === id).map(j => j.name);
     if (used.length) return fail(409, "Wird noch von Aufträgen genutzt: " + used.join(", "));
+    const by = tgUser(s => s.tgChat === id);
+    if (by) return fail(409, by === "prwatch" ? "Der PR-Wächter schickt noch in diese Gruppe, erst dort umstellen" : "Der Tagesrückblick schickt noch in diese Gruppe, erst dort umstellen");
+    // Gemerkt, aber Telegram dort aus: die Wahl ist nicht zu sehen und darf nicht im Weg stehen
+    if (prWatchSettings.tgChat === id) { prWatchSettings = { ...prWatchSettings, tgChat: "" }; writeJson("pr-watch.json", prWatchSettings); }
+    if (daySettings.tgChat === id) { daySettings = { ...daySettings, tgChat: "" }; writeJson("day-report.json", daySettings); }
     removeTelegramGroup(STATE_DIR, id);
     return json(telegramView(STATE_DIR));
   }
@@ -2572,6 +2577,9 @@ async function route(req: Request, url: URL): Promise<Response> {
     const b = await body();
     // Erst die Aufträge, dann die Funktion: sonst bliebe Telegram an Aufträgen an, die nichts mehr schicken
     if (b.telegram === false && jobs.appTelegram() && jobs.telegramJobs().length) return fail(409, "Telegram ist noch in Aufträgen an, erst dort ausschalten");
+    // Ebenso PR-Wächter und Tagesrückblick: ihre Meldungen kämen sonst still nicht mehr an
+    const by = b.telegram === false && jobs.appTelegram() ? tgUser(s => s.on) : null;
+    if (by) return fail(409, by === "prwatch" ? "Der PR-Wächter schickt noch per Telegram, erst dort ausschalten" : "Der Tagesrückblick schickt noch per Telegram, erst dort ausschalten");
     try {
       const was = answersState(homedir(), FEATURES.kinds).state !== "aus";
       saveFeatures(STATE_DIR, b);
@@ -4240,6 +4248,8 @@ extraRoutes.push(budgetRoutes({ agentOf, waechter, cost: claudeCost }));
 // Der Schalter "E-Mail für Aufträge" gilt hier nicht, der eigene Kanal reicht; Telegram aus heißt auch hier aus.
 let daySettings = cleanDayReport(readJson("day-report.json", {}));
 const dayReady = (c: Channel) => c === "push" || (c === "telegram" ? jobs.appTelegram() && !!telegramToken(STATE_DIR) && !!telegramOf(STATE_DIR)?.chat : smtpReady());
+// Gruppen zur Auswahl in den Einstellungen; on: Schalter Telegram unter Funktionen
+const tgView = () => ({ on: jobs.appTelegram(), groups: telegramGroups(STATE_DIR), def: telegramOf(STATE_DIR)?.chat || "" });
 const daySender = () => loadSmtp(STATE_DIR)?.from || "";
 // Verlauf ohne den Zwischenspeicher der laufenden Agents: beendete haben kein Fenster mehr
 async function dayChat(a: Agent): Promise<SumMsg[]> {
@@ -4275,7 +4285,7 @@ const dayReporter = new DayReporter({
       await pushHub.notifyAll({ ...dayPush(r, L()), pane: "", tag: "dayreport", view: "dayreport" });
     },
     async telegram(r) {
-      const token = telegramToken(STATE_DIR), chat = telegramOf(STATE_DIR)?.chat;
+      const token = telegramToken(STATE_DIR), chat = daySettings.tgChat || telegramOf(STATE_DIR)?.chat;
       if (!dayReady("telegram") || !token || !chat) throw new Error("Telegram ist nicht eingerichtet");
       await sendTelegram(token, chat, dayText(r, L(), true));
     },
@@ -4289,7 +4299,7 @@ const dayReporter = new DayReporter({
 function dayView() {
   const { report, sent, error } = dayReporter.state;
   return {
-    ...daySettings, ready: { push: pushHub.count() > 0, telegram: dayReady("telegram"), email: dayReady("email") }, sender: daySender(), running: dayReporter.running,
+    ...daySettings, ready: { push: pushHub.count() > 0, telegram: dayReady("telegram"), email: dayReady("email") }, sender: daySender(), tg: tgView(), running: dayReporter.running,
     last: report || error ? { at: report?.at ?? null, day: report?.day ?? null, agents: report?.agents.length ?? 0, text: report?.agents.length ? dayText(report, L(), true) : "", sent: sent || [], error: error || "" } : null,
   };
 }
@@ -4298,6 +4308,11 @@ setInterval(() => { void dayReporter.tick().catch(e => console.error("Tagesrück
 // PR-Wächter (prwatch.ts): hängende eigene Pull Requests in allen Repos des GitHub-Kontos.
 // Kanäle wie beim Tagesrückblick.
 let prWatchSettings = cleanPrWatch(readJson("pr-watch.json", {}));
+// Wer von beiden Telegram als Kanal hat und die Bedingung erfüllt
+function tgUser(ok: (s: { on: boolean; tgChat: string }) => boolean): "prwatch" | "dayreport" | null {
+  const uses = (s: { on: boolean; tgChat: string; channels: Channel[] }) => s.channels.includes("telegram") && ok(s);
+  return uses(prWatchSettings) ? "prwatch" : uses(daySettings) ? "dayreport" : null;
+}
 const prWatcher = new PrWatcher({
   settings: () => prWatchSettings, state: readJson<PrWatchState>("pr-watch-state.json", { seen: {} }), save: s => writeJson("pr-watch-state.json", s),
   load: () => openPrs(exec), repair: (p, r) => repairPr(exec, p, r),
@@ -4322,7 +4337,7 @@ const prWatcher = new PrWatcher({
       await pushHub.notifyAll({ ...watchPush(l, L()), pane: "", tag: "prwatch", view: "prwatch" });
     },
     async telegram(l) {
-      const token = telegramToken(STATE_DIR), chat = telegramOf(STATE_DIR)?.chat;
+      const token = telegramToken(STATE_DIR), chat = prWatchSettings.tgChat || telegramOf(STATE_DIR)?.chat;
       if (!dayReady("telegram") || !token || !chat) throw new Error("Telegram ist nicht eingerichtet");
       await sendTelegram(token, chat, watchText(l, L(), true));
     },
@@ -4335,7 +4350,7 @@ const prWatcher = new PrWatcher({
 });
 const prWatchApi = prWatchRoutes({
   watcher: prWatcher, settings: () => prWatchSettings, save: s => { prWatchSettings = s; writeJson("pr-watch.json", s); },
-  gh: () => !!FEATURES.gh, ready: dayReady, devices: () => pushHub.count(), sender: daySender, lang: L,
+  gh: () => !!FEATURES.gh, ready: dayReady, devices: () => pushHub.count(), sender: daySender, lang: L, tg: tgView,
 });
 setInterval(() => { void prWatcher.tick().catch(e => console.error("PR-Wächter:", e?.message || e)); }, 30_000);
 

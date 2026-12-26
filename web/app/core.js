@@ -134,8 +134,33 @@
   // Eine davon ändern: erst beim Server speichern (die ganzen Einstellungen, PUT ersetzt sie), dann then (meist neu laden)
   H.savePrefs = (patch, then) => {
     if (!H.settings) { if (then) then(); return; }
+    const old = { ...H.settings };
     Object.assign(H.settings, H.uiPrefs(), patch);
-    API.put("/api/settings", H.settings).then(s => { H.settings = s; }, () => {}).finally(() => { if (then) then(); });
+    API.put("/api/settings", H.settings).then(s => { H.settings = s; if (then) then(); }, e => { H.settings = old; H.toast(e.message); });
+  };
+  // Einstellung ändern: sofort zeigen (show), geht das Speichern nicht, zurück auf den alten Stand
+  H.saveSet = (patch, show) => {
+    const old = {};
+    for (const k in patch) old[k] = H.settings[k];
+    Object.assign(H.settings, patch);
+    if (show) show();
+    return API.put("/api/settings", H.settings).then(() => true, e => { Object.assign(H.settings, old); if (show) show(); H.toast(e.message); return false; });
+  };
+  // Auswahl der Telegram-Gruppe (Aufträge, PR-Wächter, Tagesrückblick): Standardgruppe zuerst, leer = Standard.
+  // Eine gespeicherte Gruppe, die es nicht mehr gibt, bleibt sichtbar
+  H.tgOptions = (groups, def, cur) => {
+    const opt = (v, l) => '<option value="' + H.esc(v) + '"' + ((cur || "") === v ? " selected" : "") + ' data-noi18n>' + H.esc(l) + '</option>';
+    const d = groups.find(g => g.id === def), T = H.T;
+    return opt("", d ? T("Standard ({name})", { name: d.title || d.id }) : T("Standard")) +
+      groups.filter(g => g.id !== def || g.id === cur).map(g => opt(g.id, g.title || g.id)).join("") +
+      (!cur || groups.some(g => g.id === cur) ? "" : opt(cur, T("{name} (nicht mehr in den Einstellungen)", { name: cur })));
+  };
+  // Zeile dazu in den Einstellungen; tg kommt vom Server ({ on, groups, def })
+  H.tgRow = (id, tg, cur) => (tg && tg.groups.length ? '<div class="row"><div class="field" style="flex:1;margin:0"><label for="' + id + '">' + H.esc(H.T("Telegram-Gruppe")) + '</label><select id="' + id + '">' + H.tgOptions(tg.groups, tg.def, cur) + '</select></div></div>' : "");
+  // Hinweis unter „Schicken per“: was fehlt und wo man es einrichtet. where: Text für Fehlendes unter Benachrichtigungen
+  H.chHint = (need, tg, where) => {
+    const off = !!tg && !tg.on, rest = need.filter(n => !(off && n === "Telegram"));
+    return [off ? H.T("Telegram ist unter Funktionen ausgeschaltet") : "", rest.length ? H.T(where, { namen: rest.join(", ") }) : ""].filter(Boolean).join(". ") || H.T("Auch mehrere");
   };
 
   // Anzeige-Texte

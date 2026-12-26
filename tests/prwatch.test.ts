@@ -6,8 +6,11 @@ const pr = (x: Partial<PrInfo> = {}): PrInfo => ({ repo: "me/shop", number: 7, t
 const DEF: PrWatchSettings = { ...cleanPrWatch({}), skip: ["me/app"] };
 
 test("Einstellungen: aus als Vorgabe, Repos zum Auslassen, Ungültiges abgelehnt", () => {
-  expect(cleanPrWatch({})).toEqual({ on: false, repair: true, agent: false, channels: ["push"], email: "", skip: [] });
-  expect(cleanPrWatch({ on: "ja", channels: ["fax"], skip: ["a/b", "kaputt", 3] })).toEqual({ on: false, repair: true, agent: false, channels: [], email: "", skip: ["a/b"] });
+  expect(cleanPrWatch({})).toEqual({ on: false, repair: true, agent: false, channels: ["push"], email: "", tgChat: "", skip: [] });
+  expect(cleanPrWatch({ tgChat: "-5" }).tgChat).toBe("");
+  expect(mergePrWatch(cleanPrWatch({}), { tgChat: "-5119708328" }).tgChat).toBe("-5119708328");
+  expect(() => mergePrWatch(cleanPrWatch({}), { tgChat: "abc" })).toThrow("Telegram-Gruppe ist ungültig");
+  expect(cleanPrWatch({ on: "ja", channels: ["fax"], skip: ["a/b", "kaputt", 3] })).toEqual({ on: false, repair: true, agent: false, channels: [], email: "", tgChat: "", skip: ["a/b"] });
   expect(mergePrWatch(DEF, { skip: "a/b, A/B  c/d" }).skip).toEqual(["a/b", "c/d"]);
   expect(mergePrWatch(DEF, { on: true, channels: ["telegram", "push"] })).toMatchObject({ on: true, channels: ["push", "telegram"] });
   for (const b of [{ skip: "nurname" }, { channels: ["fax"] }, { email: "x" }, { on: true, channels: [] }]) expect(() => mergePrWatch(DEF, b)).toThrow();

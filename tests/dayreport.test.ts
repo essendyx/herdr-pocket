@@ -13,10 +13,10 @@ const src = (o: Partial<DaySource> & { chat?: SumMsg[] }): DaySource => ({ sessi
 const costs = (m: Record<string, number> = {}, total = 0) => ({ total, bySession: new Map(Object.entries(m)), tokens: async () => 1200 });
 
 test("Einstellungen: aus als Vorgabe, Ungültiges abgelehnt, kaputte Datei fällt auf die Vorgabe zurück", () => {
-  expect(cleanDayReport({})).toEqual({ on: false, time: "21:00", channels: ["push"], email: "" });
-  expect(cleanDayReport({ on: "ja", time: "25:00", channels: ["fax", "email"], email: "kaputt" })).toEqual({ on: false, time: "21:00", channels: ["email"], email: "" });
+  expect(cleanDayReport({})).toEqual({ on: false, time: "21:00", channels: ["push"], email: "", tgChat: "" });
+  expect(cleanDayReport({ on: "ja", time: "25:00", channels: ["fax", "email"], email: "kaputt" })).toEqual({ on: false, time: "21:00", channels: ["email"], email: "", tgChat: "" });
   expect(mergeDayReport(DEFAULT_DAY_REPORT, { on: true, time: "18:30", channels: ["email", "telegram"], email: "a@b.de; c@d.de" }))
-    .toEqual({ on: true, time: "18:30", channels: ["telegram", "email"], email: "a@b.de, c@d.de" });
+    .toEqual({ on: true, time: "18:30", channels: ["telegram", "email"], email: "a@b.de, c@d.de", tgChat: "" });
   for (const b of [{ time: "9:00" }, { channels: ["fax"] }, { channels: "push" }, { email: "x" }, { on: true, channels: [] }]) expect(() => mergeDayReport(DEFAULT_DAY_REPORT, b)).toThrow();
 });
 

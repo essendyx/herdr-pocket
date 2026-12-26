@@ -8,12 +8,12 @@
 // Reines Modul: GitHub, Versand und Uhr kommen von außen (main.ts).
 import type { Lang } from "./i18n.ts";
 import type { Exec } from "./git.ts";
-import { cleanChannels, cleanEmail, mergeChannels, mergeEmail, DayReportError, type Channel, type Sent } from "./dayreport.ts";
+import { cleanChannels, cleanEmail, mergeChannels, mergeEmail, cleanTgChat, mergeTgChat, DayReportError, type Channel, type Sent } from "./dayreport.ts";
 
 // ---------- Einstellungen (pr-watch.json) ----------
 // skip: Repos (owner/name), die er auslässt; Vorgabe: keine. repair: selbst reparieren (fehlt = an).
 // agent: Agents starten (fehlt = aus, das kostet Kontingent)
-export type PrWatchSettings = { on: boolean; repair: boolean; agent: boolean; channels: Channel[]; email: string; skip: string[] };
+export type PrWatchSettings = { on: boolean; repair: boolean; agent: boolean; channels: Channel[]; email: string; tgChat: string; skip: string[] };
 export class PrWatchError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 export const MAX_SKIP = 50;
 const REPO = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
@@ -21,7 +21,7 @@ const uniq = (l: string[]) => l.filter((x, i) => l.findIndex(y => y.toLowerCase(
 
 export function cleanPrWatch(raw: any): PrWatchSettings {
   return {
-    on: raw?.on === true, repair: raw?.repair !== false, agent: raw?.agent === true, channels: cleanChannels(raw?.channels), email: cleanEmail(raw?.email),
+    on: raw?.on === true, repair: raw?.repair !== false, agent: raw?.agent === true, channels: cleanChannels(raw?.channels), email: cleanEmail(raw?.email), tgChat: cleanTgChat(raw?.tgChat),
     skip: Array.isArray(raw?.skip) ? uniq(raw.skip.filter((x: unknown) => typeof x === "string" && REPO.test(x))).slice(0, MAX_SKIP) : [],
   };
 }
@@ -34,6 +34,7 @@ export function mergePrWatch(prev: PrWatchSettings, b: any): PrWatchSettings {
   try {
     if (b?.channels !== undefined) next.channels = mergeChannels(b.channels);
     if (b?.email !== undefined) next.email = mergeEmail(b.email);
+    if (b?.tgChat !== undefined) next.tgChat = mergeTgChat(b.tgChat);
   } catch (e) { if (e instanceof DayReportError) throw new PrWatchError(e.status, e.message); throw e; }
   if (b?.skip !== undefined) {
     const l = (Array.isArray(b.skip) ? b.skip.map(String) : String(b.skip ?? "").split(/[\s,;]+/)).map((x: string) => x.trim()).filter(Boolean);

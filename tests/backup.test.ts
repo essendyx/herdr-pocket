@@ -68,4 +68,6 @@ test("Export enthält auch Vorlagen, stummgeschaltete Agents und den Backlog", a
   expect(PLAIN).toContain("snippets.json");
   expect(PLAIN).toContain("mutes.json");
   expect(PLAIN).toContain("backlog.json");
+  expect(PLAIN).toContain("mute-projects.json");
+  expect(PLAIN).toContain("browsertabs.json");
 });

@@ -134,15 +134,11 @@
     if (t.dataset.budgetRaise) { raiseSheet(t.dataset.budgetRaise); return true; }
     if (t.dataset.budgetRaiseGo) { raise(t.dataset.budgetRaiseGo); return true; }
     if (t.dataset.weekWarn != null) {
-      H.settings.weekWarn = Number(t.dataset.weekWarn);
-      const g = $("#weekGroup"); if (g) g.innerHTML = weekSetHTML();
-      API.put("/api/settings", H.settings).catch(e => toast(e.message));
+      H.saveSet({ weekWarn: Number(t.dataset.weekWarn) }, () => { const g = $("#weekGroup"); if (g) g.innerHTML = weekSetHTML(); });
       return true;
     }
     if (t.dataset.hangMin != null) {
-      H.settings.hangMin = Number(t.dataset.hangMin);
-      const g = $("#hangGroup"); if (g) g.innerHTML = setHTML();
-      API.put("/api/settings", H.settings).catch(e => toast(e.message));
+      H.saveSet({ hangMin: Number(t.dataset.hangMin) }, () => { const g = $("#hangGroup"); if (g) g.innerHTML = setHTML(); });
       return true;
     }
     if (t.dataset.wstop) {

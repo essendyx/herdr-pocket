@@ -101,16 +101,10 @@
     const mi = v("jMin"); if (mi !== undefined) ed.minute = Math.max(0, Math.min(59, Number(mi) || 0));
   }
   // Gruppe für Nachrichten dieses Auftrags: die Kurzfassung der App und alles, was der Auftrag selbst schickt (HERDR_TELEGRAM_CHAT)
-  function tgSelect(e, esc) {
+  function tgSelect(e) {
     const groups = (data && data.tgGroups) || [];
     if (!groups.length) return "";
-    const name = g => g ? (g.title || g.id) : "";
-    const def = groups.find(g => g.id === data.tgDefault);
-    const known = !e.tgChat || groups.some(g => g.id === e.tgChat);
-    return '<div class="field jtgchat"><label for="jTgChat">Telegram-Gruppe</label><select id="jTgChat">' +
-      '<option value=""' + (e.tgChat ? "" : " selected") + '>Standard' + (def ? " (" + esc(name(def)) + ")" : "") + '</option>' +
-      groups.filter(g => g.id !== data.tgDefault).map(g => '<option value="' + esc(g.id) + '"' + (e.tgChat === g.id ? " selected" : "") + '>' + esc(name(g)) + '</option>').join("") +
-      (known ? "" : '<option value="' + esc(e.tgChat) + '" selected>' + esc(e.tgChat) + ' (nicht mehr in den Einstellungen)</option>') +
+    return '<div class="field jtgchat"><label for="jTgChat">Telegram-Gruppe</label><select id="jTgChat">' + window.HerdrApp.tgOptions(groups, data.tgDefault, e.tgChat) +
       '</select></div>';
   }
   function paintEditor() {
@@ -140,7 +134,7 @@
         // Telegram und Mail nur, wenn eingerichtet (features vom Server); Push geht immer
         // Funktion aus, am Auftrag aber noch an (Stand von früher): Schalter bleibt da, damit man ihn ausschalten kann
         (F().telegram ? '<div class="row jrow"><div class="lbl">Telegram<small>' + (data && data.telegram ? "Kurzfassung als Nachricht" : "Erst in den Einstellungen einrichten") + '</small></div><button type="button" class="switch" role="switch" aria-checked="' + !!e.telegram + '" aria-label="Telegram" data-jtg></button></div>' +
-        tgSelect(e, esc)
+        tgSelect(e)
         : e.telegram ? '<div class="row jrow"><div class="lbl">Telegram<small>In den Einstellungen unter Funktionen ausgeschaltet, es wird nichts geschickt</small></div><button type="button" class="switch" role="switch" aria-checked="true" aria-label="Telegram" data-jtg></button></div>' : "") +
         (F().mail ? '<input id="jEmail" type="text" inputmode="email" value="' + esc(e.email) + '" placeholder="E-Mail-Adressen (optional, mehrere mit Komma trennen)" autocapitalize="off" spellcheck="false">' : "") +
         (!F().telegram && !F().mail ? '<div class="hint">Das Ergebnis kommt als Push-Nachricht.</div>' : "") + '</div>' +

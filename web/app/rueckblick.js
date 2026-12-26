@@ -25,8 +25,9 @@
     let h = row(T("Tagesrückblick"), T("Am Tagesende eine Zusammenfassung, was jeder Agent gemacht hat: Projekt, Aufgabe, Ergebnis, Offenes, Kosten."),
       '<button type="button" class="switch" role="switch" data-day-on aria-checked="' + v.on + '" aria-label="' + esc(T("Tagesrückblick")) + '"></button>');
     h += row(T("Uhrzeit"), T("Umfasst den Tag bis zu dieser Uhrzeit. Von 00:00 bis 04:59 den ganzen Vortag."), '<input type="time" id="dayTime" value="' + esc(v.time) + '" aria-label="' + esc(T("Uhrzeit")) + '">');
-    h += row(T("Schicken per"), need.length ? T("Erst weiter unten einrichten: {namen}", { namen: need.join(", ") }) : T("Auch mehrere"),
+    h += row(T("Schicken per"), H.chHint(need, v.tg, "Erst weiter unten einrichten: {namen}"),
       '<div class="chips">' + CH.map(([k, l]) => { const on = v.channels.includes(k); return '<button type="button" data-day-ch="' + k + '" aria-pressed="' + on + '"' + (!on && k !== "push" && !v.ready[k] ? " disabled" : "") + ">" + esc(l) + "</button>"; }).join("") + "</div>", true);
+    if (v.channels.includes("telegram")) h += H.tgRow("dayTg", v.tg, v.tgChat);
     if (v.channels.includes("email")) h += '<div class="row"><div class="field" style="flex:1;margin:0"><label for="dayMail">' + esc(T("E-Mail-Empfänger")) + '</label><input id="dayMail" type="text" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" value="' + esc(v.email) + '" placeholder="' + esc(v.sender || "ich@example.com") + '"></div><button type="button" class="btn" data-day-mail>' + esc(T("Speichern")) + "</button></div>";
     return h + '<div class="row col"><div class="lbl">' + esc(T("Letzter Rückblick")) + '<small id="dayLast" role="status" data-noi18n>' + esc(lastText()) + "</small></div>" +
       '<div class="btnrow"><button type="button" class="btn" data-day-run' + (v.running ? " disabled" : "") + ">" + esc(T("Jetzt senden")) + "</button>" +
@@ -65,6 +66,7 @@
     if (t.hasAttribute("data-day-show")) { show(); return true; }
     return false;
   }
+  document.addEventListener("change", e => { if (e.target && e.target.id === "dayTg") save({ tgChat: e.target.value }); });
   // Browser melden beim Tippen jede Teilangabe: erst speichern, wenn kurz nichts mehr kommt
   let timeT = 0;
   document.addEventListener("change", e => {
