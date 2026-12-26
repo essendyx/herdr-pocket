@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { usageView, usageFor, sendAt } from "../server/usage.ts";
+import { usageView, usageFor, sendAt, UsageTracker } from "../server/usage.ts";
 
 const raw = { at: 1000, rate_limits: { five_hour: { used_percentage: 23.5, resets_at: 5000 }, seven_day: { used_percentage: 41.2, resets_at: 90000 } } };
 
@@ -90,14 +90,34 @@ test("keepHigher: im selben Fenster zählt der höchste Stand, neues Fenster gil
   expect(keepHigher(null, u(3, now + 5000), now)!.five!.pct).toBe(3);
 });
 
-test("keepHigher: niedrigerer Stand aus der zuletzt aktiven Sitzung gilt (Limit von Anthropic zurückgesetzt)", async () => {
-  const { keepHigher } = await import("../server/usage.ts");
-  const now = 1_000_000, at = now + 9e8;
-  const w = (pct: number, src?: number) => ({ at: now, five: null, week: { pct, resetsAt: at, src } });
-  // Aktivere Sitzung meldet nach dem Zurücksetzen 61 statt 93: gilt
-  expect(keepHigher(w(93, 100), w(61, 200), now)!.week!.pct).toBe(61);
-  // Ruhende Sitzung (älter) mit altem Stand: bleibt beim höheren
-  expect(keepHigher(w(93, 200), w(61, 100), now)!.week!.pct).toBe(93);
-  // Ohne src (Codex): wie bisher der höchste
-  expect(keepHigher(w(93), w(61), now)!.week!.pct).toBe(93);
+// Stände einzelner Sitzungen in der Reihenfolge, in der die Statuszeile sie schreibt
+const MIN = 60_000, T0 = 1_800_000_000_000, WEEK = T0 + 3 * 86_400_000;
+const track = (state?: any) => {
+  const t = new UsageTracker(state); let now = T0;
+  return { t, wait: (min: number) => { now += min * MIN; }, say: (tp: string, pct: number, resetsAt = WEEK) => t.take({ at: now, five: null, week: { pct, resetsAt } }, tp, now)?.week?.pct };
+};
+
+test("Abo-Anzeige springt nicht: geweckte Sitzung meldet erst ihren alten Stand, dann den neuen", () => {
+  const { say, wait } = track();
+  expect(say("alt", 61)).toBe(61); expect(say("neu", 78)).toBe(78); wait(120); expect(say("neu", 80)).toBe(80);
+  // Nachricht an die ruhende Sitzung: Verlauf frisch geschrieben, Wert noch von vorhin
+  wait(60); expect(say("alt", 61)).toBe(80); expect(say("alt", 80)).toBe(80); expect(say("alt", 81)).toBe(81);
+  // Unbekannte Sitzung (nach App-Neustart, /clear) mit altem Stand, parallele Anfragen überholen sich
+  expect(say("fremd", 55)).toBe(81); expect(say("neu", 82)).toBe(82); expect(say("neu", 81)).toBe(82); expect(say("", 40)).toBe(82); expect(say("", 30)).toBe(82);
+});
+
+test("Limit von Anthropic zurückgesetzt: neuer Stand gilt, alte Stände heben ihn nicht wieder an", () => {
+  const { t, say, wait } = track();
+  say("a", 93); say("b", 92); wait(5);
+  expect(say("a", 61)).toBe(61); expect(say("b", 92)).toBe(61); expect(say("c", 93)).toBe(61); expect(say("a", 62)).toBe(62); expect(say("b", 62)).toBe(62); expect(say("b", 64)).toBe(64);
+  // Auch nach einem Neustart der App
+  const n = track(JSON.parse(JSON.stringify(t.state))); expect(n.say("c", 93)).toBe(64); expect(n.say("b", 64)).toBe(64); expect(n.say("b", 65)).toBe(65);
+  // Nur eine neue Sitzung aktiv: gilt, sobald sich ihr Wert ändert und der höchste Stand lange feststeht
+  const m = track(); m.say("a", 93); m.wait(60); expect(m.say("x", 4)).toBe(93); expect(m.say("x", 5)).toBe(5); expect(m.say("a", 93)).toBe(5);
+});
+
+test("Fensterwechsel: das neue gilt sofort, ruhende Sitzungen holen das alte nicht zurück, Abgelaufenes fällt weg", () => {
+  const { t, say } = track(); const next = WEEK + 7 * 86_400_000;
+  say("a", 93); expect(say("b", 2, next)).toBe(2); expect(say("a", 93)).toBe(2); expect(say("b", 3, next)).toBe(3);
+  expect(t.take(null, "", next - 1)!.week!.pct).toBe(3); expect(t.take(null, "", next + 1)).toBeNull();
 });

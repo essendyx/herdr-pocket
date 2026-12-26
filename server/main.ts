@@ -1,7 +1,7 @@
 // herdr App: HTTP-API, WebSocket und statische Dateien.
 import { Doppelsperre } from "./doppelt.ts";
 import { DialogWatch } from "./dialogwatch.ts";
-import { usageView, limitAlerts, sendAt, usageFor, keepHigher } from "./usage.ts";
+import { usageView, limitAlerts, sendAt, usageFor, keepHigher, UsageTracker, type TrackerState } from "./usage.ts";
 import { cleanSnippets } from "./snippets.ts";
 import { diagnose, render as renderCheck } from "./doctor.ts";
 import { ensureAgentToken, agentAuthOk, NotifyLimit } from "./agentapi.ts";
@@ -623,20 +623,24 @@ function staleNow(force = false): Stale[] {
 }
 // Claude: usage.json schreibt die Statuszeile jeder laufenden Sitzung; stammt der Stand aus einer Sitzung mit
 // vorherigem Konto (tp: ihr Verlauf), gilt der letzte passende
-// Ältere Stände anderer Sitzungen desselben Fensters drücken die Anzeige nicht nach unten (keepHigher), wohl aber der
-// Stand der zuletzt aktiven Sitzung (src: Änderungszeit ihres Verlaufs), etwa nach einem Zurücksetzen des Limits
-let claudeUsageGood: ReturnType<typeof usageView> = null, claudeUsageAcct = "";
+// Alte Stände ruhender Sitzungen drücken die Anzeige nicht nach unten, ein echtes Zurücksetzen des Limits schon (UsageTracker).
+// Der gültige Stand liegt in usage-good.json, sonst zeigte die App nach ihrem Neustart, was zufällig zuletzt geschrieben wurde.
+const usageSaved = readJson<Partial<TrackerState> & { acct?: string } | null>("usage-good.json", null);
+let claudeUsageAcct = usageSaved?.acct || "", claudeUsageMarks = JSON.stringify(usageSaved?.marks || {});
+let claudeTracker = new UsageTracker({ good: usageSaved?.good || null, marks: usageSaved?.marks || {} });
 function claudeUsage() {
   const raw = readJson<any>("usage.json", null);
   const tp = typeof raw?.tp === "string" && raw.tp.startsWith(PROJECTS_DIR + "/") && raw.tp.endsWith(".jsonl") ? raw.tp : "";
   const me = claudeIdent(homedir());
-  // Anderes Konto: der bisher höchste Stand gehört nicht mehr dazu
-  if ((me?.id || "") !== claudeUsageAcct) { claudeUsageAcct = me?.id || ""; claudeUsageGood = null; }
+  // Anderes Konto: der bisherige Stand gehört nicht mehr dazu
+  if ((me?.id || "") !== claudeUsageAcct) { claudeUsageAcct = me?.id || ""; claudeTracker = new UsageTracker(); }
   const owner = tp && me ? sessionOwner(tp) : null;
-  if (owner && me && owner !== me.id) return claudeUsageGood;
-  const v = usageView(raw);
-  if (v && tp) { let src = 0; try { src = statSync(tp).mtimeMs; } catch {} if (src) for (const w of [v.five, v.week]) if (w) w.src = src; }
-  return (claudeUsageGood = keepHigher(claudeUsageGood, v));
+  const other = !!(owner && me && owner !== me.id);
+  const good = claudeTracker.take(other ? null : usageView(raw), other ? "" : tp);
+  // marks ändert sich genau dann, wenn ein anderer Stand gilt
+  const marks = JSON.stringify(claudeTracker.state.marks);
+  if (marks !== claudeUsageMarks) { claudeUsageMarks = marks; try { writeJson("usage-good.json", { acct: claudeUsageAcct, ...claudeTracker.state }); } catch {} }
+  return good;
 }
 let codexUsageGood: ReturnType<typeof usageView> = null, codexUsageAcct = "";
 function codexUsageNow() {
