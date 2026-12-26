@@ -194,9 +194,7 @@
       return;
     }
     if (t.dataset.sleepHours != null) {
-      H.settings.sleepHours = Number(t.dataset.sleepHours);
-      $("#sleepGroup").innerHTML = sleepSetHTML();
-      API.put("/api/settings", H.settings).catch(err => toast(err.message));
+      H.saveSet({ sleepHours: Number(t.dataset.sleepHours) }, () => { const g = $("#sleepGroup"); if (g) g.innerHTML = sleepSetHTML(); });
       return;
     }
     if (t.dataset.agent) { openAgent(t.dataset.agent); return; }
@@ -482,12 +480,12 @@
     }
     if (t.hasAttribute("data-pling-test") && window.HerdrPling) { HerdrPling.play(); return; }
     if (t.dataset.sw) {
-      const k = t.dataset.sw;
-      // detail fehlt bei alten Einstellungen und gilt dann als aus, ask und buttons fehlen und gelten als an
-      const TOP = ["quiet", "autoTrust", "quietAll"], ON = ["ask", "buttons"];
-      if (k === "handover") H.settings.handover = H.settings.handover === false; else if (k === "brief") { H.settings.brief = H.settings.brief !== true; if (H.settings.brief) loadBrief(); } else if (TOP.includes(k)) H.settings[k] = !H.settings[k]; else if (k === "detail") H.settings.notify.detail = H.settings.notify.detail !== true; else if (ON.includes(k)) H.settings.notify[k] = H.settings.notify[k] === false; else H.settings.notify[k] = !H.settings.notify[k];
-      t.setAttribute("aria-checked", k === "handover" ? H.settings.handover !== false : k === "brief" ? H.settings.brief === true : TOP.includes(k) ? !!H.settings[k] : k === "detail" ? H.settings.notify.detail === true : ON.includes(k) ? H.settings.notify[k] !== false : H.settings.notify[k]);
-      API.put("/api/settings", H.settings).catch(err => toast(err.message));
+      const k = t.dataset.sw, on = t.getAttribute("aria-checked") !== "true";
+      // Diese stehen direkt in den Einstellungen, die übrigen unter notify
+      const patch = ["quiet", "autoTrust", "quietAll", "handover", "brief"].includes(k) ? { [k]: on } : { notify: { ...H.settings.notify, [k]: on } };
+      let first = true;
+      H.saveSet(patch, () => { const b = document.querySelector('[data-sw="' + k + '"]') || t; b.setAttribute("aria-checked", String(first ? on : !on)); first = false; });
+      if (k === "brief" && on) loadBrief();
       return;
     }
     if (integClick(t)) return;

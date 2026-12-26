@@ -1,7 +1,7 @@
 // Tagesrückblick Ende zu Ende: echter Server, nachgebildetes herdr mit einem Agent, nachgebildeter Mailserver
 import { test, expect, beforeAll, afterAll } from "bun:test";
 import { createServer, type Server } from "net";
-import { mkdirSync, writeFileSync } from "fs";
+import { mkdirSync, utimesSync, writeFileSync } from "fs";
 import { join } from "path";
 import { appServer } from "./helpers/app.ts";
 
@@ -10,9 +10,12 @@ const SID = "11111111-2222-4333-8444-666666666666";
 const t = appServer({ kinds: ["codex"], before(home) {
   const dir = join(home, "src", "demo"), pd = join(home, ".claude", "projects", dir.replace(/[^a-zA-Z0-9]/g, "-"));
   mkdirSync(pd, { recursive: true }); mkdirSync(dir, { recursive: true });
-  const at = new Date().toISOString(), l = (o: any) => JSON.stringify({ timestamp: at, cwd: dir, sessionId: SID, ...o }) + "\n";
+  // Vor 5 Uhr beschreibt der Rückblick den Vortag, dann liegt auch der Chat am Vortag
+  const day = new Date(); if (day.getHours() < 5) { day.setDate(day.getDate() - 1); day.setHours(12); }
+  const at = day.toISOString(), l = (o: any) => JSON.stringify({ timestamp: at, cwd: dir, sessionId: SID, ...o }) + "\n";
   writeFileSync(join(pd, SID + ".jsonl"), l({ type: "user", uuid: "u1", message: { role: "user", content: "Baue die Anmeldung um" } })
     + l({ type: "assistant", uuid: "a1", parentUuid: "u1", message: { id: "m1", role: "assistant", model: "claude-opus-5-6", content: [{ type: "text", text: "Die Anmeldung ist umgebaut." }], usage: { input_tokens: 1000, output_tokens: 100000 } } }));
+  utimesSync(join(pd, SID + ".jsonl"), day, day);
 } });
 let smtp: Server, mail = "", port = 0;
 beforeAll(async () => {

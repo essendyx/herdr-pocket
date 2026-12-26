@@ -128,7 +128,7 @@ Die App kann in die Terminals tippen und startet ohne Anmeldung nicht.
 
 ## 12. Telegram (wählbar)
 
-- Ergebnisse von Aufträgen per Telegram.
+- Ergebnisse von Aufträgen, Meldungen des PR-Wächters und der Tagesrückblick per Telegram, je mit wählbarer Gruppe.
 - Bot bei @BotFather anlegen, Token in `telegram.key` (600). Standard-Chat und weitere Gruppen in `telegram.json`.
 - Bot in die Gruppe aufnehmen, Chat-ID ermitteln. Die App prüft IDs per `getChat` und ruft nie `getUpdates` auf, damit ein Bot gemeinsam mit anderen Diensten nutzbar bleibt. Die Chat-ID muss der Assistent darum anders ermitteln: einmal `getUpdates` nur bei einem eigenen, neuen Bot, sonst von Hand.
 

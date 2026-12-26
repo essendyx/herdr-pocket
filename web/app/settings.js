@@ -67,8 +67,8 @@
   document.addEventListener("change", e => {
     const t = e.target;
     if (!t || !t.dataset || !t.dataset.quietHour) return;
-    H.settings[t.dataset.quietHour] = Number(t.value);
-    API.put("/api/settings", H.settings).catch(err => toast(err.message));
+    const k = t.dataset.quietHour;
+    H.saveSet({ [k]: Number(t.value) }, () => { const s = document.querySelector('[data-quiet-hour="' + k + '"]'); if (s) s.value = String(hourOf(H.settings[k], k === "quietFrom" ? 22 : 7)); });
   });
   document.addEventListener("click", e => {
     const b = e.target && e.target.closest && e.target.closest("[data-unmute-project]");
@@ -101,11 +101,11 @@
       if (next.lines === 2) next.two = flip(next.two);
       else next.three = next.three.map((l, i) => (i === n - 2 ? flip(l) : l.filter(x => x !== k)));
     }
-    H.settings.agentRows = next;
-    H.store.set("agentRows", next);
-    const g = $("#rowsGroup"); if (g) keepFocus(g, () => { g.innerHTML = rowsSetHTML(); });
-    H.renderList();
-    API.put("/api/settings", H.settings).catch(err => toast(err.message));
+    H.saveSet({ agentRows: next }, () => {
+      H.store.set("agentRows", H.settings.agentRows || null);
+      const g = $("#rowsGroup"); if (g) keepFocus(g, () => { g.innerHTML = rowsSetHTML(); });
+      H.renderList();
+    });
   });
   function settingsPane() {
     const ex = H.S.agents[0] ? H.S.agents[0].project : "Projekt";
@@ -124,7 +124,7 @@
           [["auto", "Automatisch"], ["light", "Hell"], ["dark", "Dunkel"]].map(([v, l]) => '<button type="button" data-theme-set="' + v + '" aria-pressed="' + (THEME.value === v) + '">' + l + '</button>').join("") + '</div></div></div>'),
       notify:
         sblock("Push auf diesem Gerät", '<div class="group" id="pushGroup"><div class="row"><div class="lbl">Push-Nachrichten<small id="pushInfo">Prüfe …</small></div><span id="pushAction"></span></div></div>') +
-        sblock("Ton auf diesem Gerät", '<div class="group"><div class="row"><div class="lbl">Ton, wenn ein Agent fertig ist<small>Kurzes Pling, solange die App offen ist. Nicht bei stummgeschalteten Agents und in der Nachtruhe.</small></div>' +
+        sblock("Ton auf diesem Gerät", '<div class="group"><div class="row"><div class="lbl">Ton, wenn ein Agent fertig ist<small>Kurzes Pling, solange die App offen ist. Nicht bei stummgeschalteten Agents und in der Ruhezeit.</small></div>' +
           '<button type="button" class="btn small" data-pling-test>Probehören</button>' +
           '<button type="button" class="switch" role="switch" data-pling-sw aria-checked="' + !!(window.HerdrPling && HerdrPling.on()) + '" aria-label="Ton, wenn ein Agent fertig ist"></button></div></div>') +
         sblock("Benachrichtigen, wenn ein Agent", '<div class="group">' + sw("blocked", "auf eine Freigabe wartet", "Kommt auch in der Ruhezeit, außer „Auch keine Freigaben“ ist an", H.settings.notify.blocked) +
@@ -134,8 +134,8 @@
         (H.hangSetHTML ? sblock("Hänger-Wächter", sgroup("hangGroup", H.hangSetHTML())) : "") +
         (H.weekSetHTML ? sblock("Wochenlimit je Agent", sgroup("weekGroup", H.weekSetHTML())) : "") +
         (H.daySetHTML ? sblock("Tagesrückblick", sgroup("dayGroup", H.daySetHTML())) : "") +
-        sblock("Ruhe", '<div class="group">' + sw("quiet", "Ruhezeit", "„Fertig“ und „Arbeitet“ kommen dann nicht, auch kein Ton", H.settings.quiet) + quietHoursHTML() +
-          sw("quietAll", "Auch keine Freigaben", "In der Ruhezeit kommt gar nichts", H.settings.quietAll === true) + '</div>') +
+        sblock("Ruhe", '<div class="group">' + sw("quiet", "Ruhezeit", "Dann kommen kein „Fertig“, kein „Arbeitet“ und kein Ton. Der PR-Wächter meldet sich erst danach.", H.settings.quiet) + quietHoursHTML() +
+          sw("quietAll", "Auch keine Freigaben", "Dann kommen in der Ruhezeit auch keine Freigaben. Tagesrückblick, Aufträge, Warnungen der App und Nachrichten, die ein Agent selbst verschickt, kommen trotzdem.", H.settings.quietAll === true) + '</div>') +
         sblock("Stumme Projekte", sgroup("muteProjGroup", mutedProjectsHTML())) +
         sblock("So sieht eine Push-Nachricht aus", '<div class="lock"><div class="clock">' + new Date().toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) + '</div><div class="date">' + I18N.date(new Date(), { weekday: "long", day: "numeric", month: "long" }) + '</div>' +
           '<div class="notif"><div class="ic">' + esc((H.settings.name || "h").charAt(0).toLowerCase()) + '</div><div class="a">' + esc(ex) + ' wartet auf dich</div><div class="w">jetzt</div><div class="b">Titel der Sitzung</div></div></div>') +
@@ -445,8 +445,8 @@
       kind("opencode", "Lokale KI", "opencode mit lokalem Modell") +
       (f.kinds.includes("opencode") ? '<div class="row col">' + field("fModel", "Name des lokalen Modells", f.localModel, 'placeholder="z. B. Qwen 3.5 9B" maxlength="40"') + '</div>' : "") +
       (v.docker ? browserRow(v, row) : row("browser", "Browser-Tab", a.browser ? "Chrome der Agents ansehen und bedienen" : "nicht eingerichtet, einrichten mit install.sh", f.browser && a.browser, a.browser)) +
-      row("telegram", "Telegram", "Ergebnisse von Aufträgen per Telegram", f.telegram, true) +
-      row("mail", "E-Mail für Aufträge", a.smtp ? "Versand aus der App über deinen Mailserver (unten bei E-Mail)" : a.mailMcp ? "kein Mailserver eingerichtet, der Agent schickt über sein Mail-Werkzeug" : "unten bei E-Mail einen Mailserver eintragen", f.mail, true) +
+      row("telegram", "Telegram", "Für Aufträge, PR-Wächter und Tagesrückblick. Einrichten unter Benachrichtigungen", f.telegram, true) +
+      row("mail", "E-Mail für Aufträge", a.smtp ? "Versand aus der App über deinen Mailserver (unter Benachrichtigungen, E-Mail)" : a.mailMcp ? "kein Mailserver eingerichtet, der Agent schickt über sein Mail-Werkzeug" : "unter Benachrichtigungen bei E-Mail einen Mailserver eintragen", f.mail, true) +
       row("search", "Suche in allen Verläufen", a.rg ? "über ripgrep" : "ripgrep fehlt", f.search, a.rg || f.search) +
       row("gh", "Pull Requests und CI", a.gh ? "über die GitHub CLI" : "GitHub CLI fehlt", f.gh, a.gh || f.gh) +
       row("answers", "Antwortknöpfe", answersSub(v.answers), v.answers.state !== "aus", Object.values(v.answers.agents).some(x => x !== "eigen")) +
@@ -895,9 +895,11 @@
     return "Regel in " + Object.keys(x.agents).map(k => RULE_PATH[k] || k).join(", ") + (parts.length > 1 || x.state !== "aus" ? " (" + parts.join(", ") + ")" : "") + ". Gilt für neu gestartete Sitzungen";
   }
   function saveFeat(patch) {
-    API.put("/api/settings/features", patch).then(v => { integ.feat = v; paintInteg("featGroup"); refreshState(); toast("Gespeichert"); })
-      .catch(e => { toast(e.message || "Ging nicht"); paintInteg(); });
+    API.put("/api/settings/features", patch).then(v => { integ.feat = v; paintInteg("featGroup"); refreshState(); chReload(); toast("Gespeichert"); })
+      .catch(e => { toast(e.message || "Ging nicht"); paintInteg("featGroup"); });
   }
+  // PR-Wächter und Tagesrückblick zeigen Telegram-Gruppen und fehlende Kanäle: nach Änderungen daran neu laden
+  const chReload = () => { if (H.dayLoad) H.dayLoad(); if (H.prwLoad) H.prwLoad(); };
   // Modell fürs Gespräch: aus dem Katalog der Hintergrund-KI, je KI gemerkt; nur bei mehr als einem Modell
   // KI und Modell fürs Gespräch: jede eingerichtete KI wählbar, ohne Wahl die Hintergrund-KI; Modell je KI gemerkt
   function talkPick(v) {
@@ -937,7 +939,7 @@
     '</div>' +
     groups.map(g => {
       const def = g.id === v.chat;
-      return '<div class="row tgrow"><div class="lbl">' + esc(g.title || "Ohne Namen") + (def ? ' <span class="tgdef">Standard</span>' : "") + '<small>' + esc(g.id) + (def ? " · allgemeine Benachrichtigungen und Aufträge ohne eigene Gruppe" : "") + '</small></div>' +
+      return '<div class="row tgrow"><div class="lbl">' + esc(g.title || "Ohne Namen") + (def ? ' <span class="tgdef">Standard</span>' : "") + '<small>' + esc(g.id) + (def ? " · allgemeine Meldungen und alles, wofür keine andere Gruppe gewählt ist" : "") + '</small></div>' +
         '<div class="btnrow">' + (def ? "" : '<button type="button" class="btn" data-gdef="' + esc(g.id) + '">Als Standard</button>') +
         '<button type="button" class="btn" data-gtest="' + esc(g.id) + '">Test</button>' +
         (g.title ? "" : '<button type="button" class="btn" data-gname="' + esc(g.id) + '">Namen holen</button>') +
@@ -1346,7 +1348,7 @@
           (f.name && s.hasSecret && s.type === "remote" ? '<button type="button" class="linkbtn" data-mcps-tokdel>Token entfernen</button>' : "")
         : field("mcpsCmd", "Befehl", s.type === "local" ? s.command : "", ' placeholder="z. B. npx"') +
           area("mcpsArgs", "Argumente, eines je Zeile", s.type === "local" ? (s.args || []).join("\n") : "", "") +
-          area("mcpsSecret", "Variablen, KEY=wert je Zeile", "", f.name && s.type === "local" && keys.length ? "leer lassen: bleiben (" + keys.join(", ") + ")" : "optional, geheim, z. B. API_KEY=…")) +
+          area("mcpsSecret", "Variablen, KEY=wert je Zeile", "", f.name && s.type === "local" && keys.length ? T("leer lassen: bleiben ({namen}), sonst alle neu eintragen", { namen: keys.join(", ") }) : "optional, geheim, z. B. API_KEY=…")) +
       '<div class="mcpl-edbtns"><button type="button" class="btn primary small" data-mcps-save>Speichern</button><button type="button" class="btn small" data-mcps-cancel>Abbrechen</button>' +
       (f.name ? '<button type="button" class="btn small mcpl-del' + (mcpsDel === f.name ? " warn" : "") + '" data-mcps-del="' + esc(f.name) + '">' + (mcpsDel === f.name ? "Wirklich löschen?" : "Löschen") + '</button>' : "") +
       '</div></div>';
@@ -1469,7 +1471,7 @@
     const m = integ.mail, cur = (m && m.smtp) || {};
     const body = Object.assign({ host: val("mHost"), port: Number(val("mPort")) || 0, security: (integ.mailSec || cur.security || ""), from: val("mFrom"), user: val("mUser") }, extra || {});
     const pass = $("#mPass") ? $("#mPass").value : ""; if (pass) body.pass = pass;
-    return API.put("/api/settings/mail", body).then(v => { integ.mail = v; integ.mailSec = null; paintInteg("mailGroup"); API.get("/api/settings/features").then(f => { integ.feat = f; paintInteg(); }); toast(body.host ? "Gespeichert" : "Mailserver entfernt"); });
+    return API.put("/api/settings/mail", body).then(v => { integ.mail = v; integ.mailSec = null; paintInteg("mailGroup"); chReload(); API.get("/api/settings/features").then(f => { integ.feat = f; paintInteg(); }); toast(body.host ? "Gespeichert" : "Mailserver entfernt"); });
   }
   // Hintergrund-KI: wer Optimierer, Zusammenfassung, Gespräch und Aufträge übernimmt
   const AI_NAME = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "opencode", openai: "Eigene API" };
@@ -1714,7 +1716,7 @@
     if (t.dataset.mailSec) { integ.mailSec = t.dataset.mailSec; document.querySelectorAll("[data-mail-sec]").forEach(b => b.setAttribute("aria-pressed", b === t)); return true; }
     if (t.hasAttribute("data-mail-save")) { saveMailSet().catch(e => toast(e.message)); return true; }
     if (t.hasAttribute("data-mail-off")) { saveMailSet({ host: "" }).catch(e => toast(e.message)); return true; }
-    if (t.hasAttribute("data-mail-test")) { toast("Sende Testmail …"); API.post("/api/settings/mail/test", {}).then(r => toast(T("Testmail an {an} verschickt", { an: r.to }))).catch(e => toast(e.message)); return true; }
+    if (t.hasAttribute("data-mail-test")) { toast("Sende Testmail …"); saveMailSet().then(() => API.post("/api/settings/mail/test", {})).then(r => toast(T("Testmail an {an} verschickt", { an: r.to }))).catch(e => toast(e.message)); return true; }
     if (t.dataset.aiProv) {
       integ.ai.provider = t.dataset.aiProv;
       // Eigene API ohne Adresse: erst die Felder zeigen, gespeichert wird mit "Speichern"
@@ -1725,15 +1727,18 @@
     if (t.hasAttribute("data-ai-save")) { saveAiSet().catch(e => toast(e.message)); return true; }
     if (t.hasAttribute("data-ai-clear")) { saveAiSet({ key: "" }).catch(e => toast(e.message)); return true; }
     if (t.hasAttribute("data-ai-test")) {
-      toast("Frage an " + (integ.ai.effective ? AI_NAME[integ.ai.effective] : "…") + " …");
-      API.post("/api/settings/ai/test", {}).then(r => toast(T("{ki} antwortet: {text}", { ki: AI_NAME[r.provider] || r.provider, text: r.text }))).catch(e => toast(e.message));
+      // Eigene API: ungespeicherte Änderungen zuerst speichern, sonst testet man den alten Stand
+      (integ.ai.provider === "openai" ? saveAiSet() : Promise.resolve()).then(() => {
+        toast("Frage an " + (integ.ai.effective ? AI_NAME[integ.ai.effective] : "…") + " …");
+        return API.post("/api/settings/ai/test", {});
+      }).then(r => toast(T("{ki} antwortet: {text}", { ki: AI_NAME[r.provider] || r.provider, text: r.text }))).catch(e => toast(e.message));
       return true;
     }
     if (t.dataset.ttsVoice) { integ.tts.voice = t.dataset.ttsVoice; saveTtsSet().catch(e => toast(e.message)); return true; }
     if (t.hasAttribute("data-tsave")) { saveTtsSet().catch(e => toast(e.message)); return true; }
     if (t.hasAttribute("data-tclear")) { saveTtsSet({ clearKey: true }).catch(e => toast(e.message)); return true; }
     if (t.hasAttribute("data-ttest")) { saveTtsSet().then(() => window.HerdrTalk && window.HerdrTalk.sample(T("Hallo, so klinge ich im Gespräch. Frag mich einfach, was dein Agent gerade macht."))).catch(e => toast(e.message)); return true; }
-    const setTg = v => { integ.tg = v; paintInteg("tgGroup"); };
+    const setTg = v => { integ.tg = v; paintInteg("tgGroup"); chReload(); };
     if (t.hasAttribute("data-gsave")) {
       const tk = val("gToken"); if (!tk) { toast("Erst einen Token eintragen"); return true; }
       API.put("/api/settings/telegram", { token: tk }).then(v => { setTg(v); toast("Gespeichert"); }).catch(e => toast(e.message));

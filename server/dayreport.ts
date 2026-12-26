@@ -6,13 +6,15 @@ import { addDays, dayKey, startOfDay } from "./costs.ts";
 import { mapLimit } from "./brief.ts";
 import { cut, noDashes, oneLine, prLink, sentences, summaryContext, type SumMsg, type SummaryInput } from "./mcpsummary.ts";
 import { joinMarked, type Marked, type Span } from "./spans.ts";
+import { TG_CHAT_RE } from "./integ.ts";
 
 // ---------- Einstellungen (day-report.json) ----------
 export type Channel = "push" | "telegram" | "email";
 export const CHANNELS: readonly Channel[] = ["push", "telegram", "email"];
 // email: Empfänger, mit Komma getrennt; leer = Absenderadresse des Mailservers (Mail an sich selbst)
-export type DayReportSettings = { on: boolean; time: string; channels: Channel[]; email: string };
-export const DEFAULT_DAY_REPORT: DayReportSettings = { on: false, time: "21:00", channels: ["push"], email: "" };
+// tgChat: Telegram-Gruppe, leer = Standardgruppe (wie bei Aufträgen)
+export type DayReportSettings = { on: boolean; time: string; channels: Channel[]; email: string; tgChat: string };
+export const DEFAULT_DAY_REPORT: DayReportSettings = { on: false, time: "21:00", channels: ["push"], email: "", tgChat: "" };
 export class DayReportError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -22,6 +24,12 @@ const pickChannels = (v: unknown): Channel[] => (Array.isArray(v) ? CHANNELS.fil
 // Kanäle und Empfänger prüft auch der PR-Wächter so (prwatch.ts): clean für gelesene Dateien, merge für Anfragen der App
 export const cleanChannels = (v: unknown): Channel[] => (Array.isArray(v) ? pickChannels(v) : [...DEFAULT_DAY_REPORT.channels]);
 export const cleanEmail = (v: unknown): string => (typeof v === "string" && addresses(v).every(a => ADDR.test(a)) ? addresses(v).join(", ") : "");
+export const cleanTgChat = (v: unknown): string => (typeof v === "string" && TG_CHAT_RE.test(v) ? v : "");
+export function mergeTgChat(v: unknown): string {
+  const s = String(v ?? "").trim();
+  if (s && !TG_CHAT_RE.test(s)) throw new DayReportError(400, "Telegram-Gruppe ist ungültig");
+  return s;
+}
 export function mergeChannels(v: unknown): Channel[] {
   if (!Array.isArray(v) || v.some((c: unknown) => !CHANNELS.includes(c as Channel))) throw new DayReportError(400, "Unbekannter Kanal");
   return pickChannels(v);
@@ -39,7 +47,7 @@ export function cleanDayReport(raw: any): DayReportSettings {
     on: raw?.on === true,
     time: typeof raw?.time === "string" && TIME.test(raw.time) ? raw.time : d.time,
     channels: cleanChannels(raw?.channels),
-    email: cleanEmail(raw?.email),
+    email: cleanEmail(raw?.email), tgChat: cleanTgChat(raw?.tgChat),
   };
 }
 // Anfrage der App: nur genannte Felder ändern, Ungültiges ablehnen
@@ -52,6 +60,7 @@ export function mergeDayReport(prev: DayReportSettings, b: any): DayReportSettin
   }
   if (b?.channels !== undefined) next.channels = mergeChannels(b.channels);
   if (b?.email !== undefined) next.email = mergeEmail(b.email);
+  if (b?.tgChat !== undefined) next.tgChat = mergeTgChat(b.tgChat);
   if (next.on && !next.channels.length) throw new DayReportError(400, "Mindestens einen Kanal wählen");
   return next;
 }

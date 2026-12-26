@@ -28,8 +28,9 @@
       '<button type="button" class="switch" role="switch" data-prw-repair aria-checked="' + v.repair + '" aria-label="' + esc(T("Selbst reparieren")) + '"></button>');
     h += row(T("Agent starten"), T("Startet bei Konflikten und bei Tests, die auch nach dem Neustart rot sind, einen Agent, der das behebt und auf den Branch pusht. Höchstens einen je Commit und drei je PR, auch in der Ruhezeit. Verbraucht dein Kontingent."),
       '<button type="button" class="switch" role="switch" data-prw-agent aria-checked="' + v.agent + '" aria-label="' + esc(T("Agent starten")) + '"></button>');
-    h += row(T("Schicken per"), need.length ? T("Erst unter Benachrichtigungen einrichten: {namen}", { namen: need.join(", ") }) : T("Auch mehrere"),
+    h += row(T("Schicken per"), H.chHint(need, v.tg, "Erst unter Benachrichtigungen einrichten: {namen}"),
       '<div class="chips">' + CH.map(([k, l]) => { const on = v.channels.includes(k); return '<button type="button" data-prw-ch="' + k + '" aria-pressed="' + on + '"' + (!on && k !== "push" && !v.ready[k] ? " disabled" : "") + ">" + esc(l) + "</button>"; }).join("") + "</div>", true);
+    if (v.channels.includes("telegram")) h += H.tgRow("prwTg", v.tg, v.tgChat);
     if (v.channels.includes("email")) h += field("prwMail", T("E-Mail-Empfänger"), v.email, v.sender || "ich@example.com", 'data-prw-mail');
     h += field("prwSkip", T("Repos auslassen"), v.skip.join(", "), T("besitzer/name, mehrere mit Komma"), "data-prw-skip");
     return h + '<div class="row col"><div class="lbl">' + esc(T("Letzte Prüfung")) + '<small id="prwLast" role="status" data-noi18n>' + esc(lastText()) + "</small></div>" +
@@ -50,7 +51,7 @@
     if (v.running) timer = setTimeout(load, 1500);
   }
   const load = () => API.get(URL_SET).then(x => { if (x && x.ready) got(x); }).catch(() => {});
-  const save = b => API.put(URL_SET, b).then(x => { got(x, true); toast(T("Gespeichert")); }).catch(e => { toast(e.message); });
+  const save = b => API.put(URL_SET, b).then(x => { got(x, true); toast(T("Gespeichert")); }).catch(e => { toast(e.message); paint(true); });
 
   async function show() {
     await load();
@@ -71,6 +72,7 @@
     if (t.hasAttribute("data-prw-show")) { show(); return true; }
     return false;
   }
+  document.addEventListener("change", e => { if (e.target && e.target.id === "prwTg") save({ tgChat: e.target.value }); });
   // Direkt-Link aus der Push-Nachricht, beim Start und in der offenen App
   function hash() {
     if (location.hash !== "#prwatch") return;

@@ -154,9 +154,11 @@ function defs(): Def[] {
       get: v => v.channels || DEFAULT_DAY_REPORT.channels, put: (b, x) => { b.channels = x; } },
     { key: "notifications.day_report_email", src: "dayreport", type: "string", maxLength: 600, default: "", description: "E-mail recipients of the daily review, separated by commas; empty sends it to the sender address of the mail server",
       get: v => v.email || "", put: (b, x) => { b.email = x; } },
+    { key: "notifications.day_report_telegram_group", src: "dayreport", type: "string", maxLength: 41, default: "", description: "Telegram chat id of the group the daily review goes to, one of the groups set up in the app; empty means the default group",
+      get: v => v.tgChat || "", put: (b, x) => { b.tgChat = x; } },
     // ---------- Allgemein und Anzeige ----------
     app("general.name", { type: "string", maxLength: 30, default: "herdr", description: "Name of the app (top left, tab title, push), the same on all devices; empty means herdr", get: v => v.name || "herdr", put: (b, x) => { b.name = x; } }),
-    app("general.language", { type: "enum", values: ["de", "en"], default: "en", description: "Language of push notifications, mails and texts the app sends to agents (each device keeps its own interface language)", get: v => v.lang || "en", put: (b, x) => { b.lang = x; } }),
+    app("general.language", { type: "enum", values: ["de", "en"], default: "en", description: "Language of the app on all devices, of push notifications, mails and texts the app sends to agents", get: v => v.lang || "en", put: (b, x) => { b.lang = x; } }),
     app("general.summary_above_list", { type: "boolean", default: false, description: 'Show what happened since the last "read" above the agent list, on all devices', get: v => v.brief === true, put: (b, x) => { b.brief = x; } }),
     app("display.clock", { type: "enum", values: ["", "12", "24"], default: "", description: "Clock: 12 or 24 hours, empty follows the language", get: v => v.clock ?? "", put: (b, x) => { b.clock = x; } }),
     app("display.date_format", { type: "enum", values: ["", "dmy.", "dmy/", "mdy/", "ymd-"], default: "", description: "Date format: dmy. 31.12.2026, dmy/ 31/12/2026, mdy/ 12/31/2026, ymd- 2026-12-31, empty follows the language", get: v => v.datefmt ?? "", put: (b, x) => { b.datefmt = x; } }),
@@ -223,6 +225,8 @@ function defs(): Def[] {
       get: v => v.channels || DEFAULT_DAY_REPORT.channels, put: (b, x) => { b.channels = x; } },
     { key: "features.pr_watch_email", src: "prwatch", type: "string", maxLength: 600, default: "", description: "E-mail recipients of the pull request watcher, separated by commas; empty sends it to the sender address of the mail server",
       get: v => v.email || "", put: (b, x) => { b.email = x; } },
+    { key: "features.pr_watch_telegram_group", src: "prwatch", type: "string", maxLength: 41, default: "", description: "Telegram chat id of the group the report of the pull request watcher goes to, one of the groups set up in the app; empty means the default group",
+      get: v => v.tgChat || "", put: (b, x) => { b.tgChat = x; } },
     { key: "features.pr_watch_skip", src: "prwatch", type: "list", maxItems: MAX_SKIP, maxLength: 201, description: "Repositories the pull request watcher leaves out, each as owner/name",
       get: v => v.skip || [], put: (b, x) => { b.skip = x; } },
     // ---------- Hintergrund-KI ----------

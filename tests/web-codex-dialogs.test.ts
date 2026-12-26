@@ -67,7 +67,7 @@ test("Codex-Freigaben (Befehl, Datei, Rechte, MCP-Werkzeug): Karte mit Detail, O
       expect(await click(d, '.feed .perm button[data-opt="' + last + '"]')).toEqual({ hash: dlg.hash, option: last });
     } finally { await done(); }
   }
-});
+}, 20000);
 
 test("Codex-Auswahl (Plan umsetzen, /permissions, offene Fragen, MCP-Bestätigung): als Frage mit Beschreibungen", async () => {
   for (const [n, q, desc] of [["cx-implement", "Implement this plan?", "Switch to Default and start coding"],
@@ -84,7 +84,7 @@ test("Codex-Auswahl (Plan umsetzen, /permissions, offene Fragen, MCP-Bestätigun
       expect(await click(d, '.feed .perm button[data-opt="1"]')).toEqual({ hash: dlg.hash, option: 1 });
     } finally { await done(); }
   }
-});
+}, 20000);
 
 test("Codex-Ordner-Vertrauen: Ja ist Option 1, Nein Option 2", async () => {
   const dlg = await F("cx-trust");

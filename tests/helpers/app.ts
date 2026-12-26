@@ -7,7 +7,8 @@ import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { generateKeyPair, exportJWK, SignJWT } from "jose";
 
-export function appServer(o: { kinds?: string[]; before?: (home: string) => void } = {}) {
+// preload: Datei, die der Server vor allem anderen lädt (z. B. um Aufrufe nach außen abzufangen)
+export function appServer(o: { kinds?: string[]; preload?: string; before?: (home: string) => void } = {}) {
 const home = realpathSync(mkdtempSync(join(tmpdir(), "app-e2e-"))), src = join(home, "src"), state = join(home, "state"), sock = join(home, "h.sock");
 const shot = (n: string) => readFileSync(join(import.meta.dir, "../fixtures", n), "utf8");
 type Pane = { agent_session?: { value: string }; pane_id: string; tab_id: string; workspace_id: string; cwd: string; agent?: string; agent_status?: string; screen: string };
@@ -86,7 +87,7 @@ async function start() {
   token = await new SignJWT({ scope: "alfred:read alfred:write" }).setProtectedHeader({ alg: "RS256", kid: "k" }).setIssuer(iss()).setAudience(aud).setSubject("u").setIssuedAt().setExpirationTime("10m").sign(privateKey);
   const free = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() }), port = free.port; await free.stop(true);
   base = "http://127.0.0.1:" + port;
-  app = Bun.spawn([process.execPath, join(import.meta.dir, "../../server/main.ts")], { cwd: home, stdout: "pipe", stderr: "pipe", env: {
+  app = Bun.spawn([process.execPath, ...(o.preload ? ["--preload", o.preload] : []), join(import.meta.dir, "../../server/main.ts")], { cwd: home, stdout: "pipe", stderr: "pipe", env: {
     PATH: "/usr/bin:/bin", HOME: home, HOST: "127.0.0.1", PORT: String(port), HERDR_APP_DEV: "1", HERDR_APP_STATE: state, HERDR_APP_PROJECTS: src, HERDR_SOCKET: sock,
     HERDR_APP_MCP_URL: aud, HERDR_APP_MCP_OIDC_ISSUER: iss(), HERDR_APP_MCP_OIDC_AUDIENCE: aud } });
   for (const s of [app.stdout, app.stderr]) void (async () => { for await (const c of s) log += new TextDecoder().decode(c); })();
@@ -106,5 +107,5 @@ async function api(method: string, path: string, body?: any) {
   const t = await r.text(); let d: any = t; try { d = JSON.parse(t); } catch {}
   return { status: r.status, body: d };
 }
-return { home, src, state, panes, asked, keys, prompts, lost, fail, gate, trust, start, stop, mcp, api, log: () => log };
+return { home, src, state, panes, asked, keys, prompts, lost, fail, gate, trust, start, stop, mcp, api, url: () => base, log: () => log };
 }
