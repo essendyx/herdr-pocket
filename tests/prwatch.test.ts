@@ -1,6 +1,6 @@
 // PR-Wächter (server/prwatch.ts): Einstellungen, Beurteilung, einmalige Meldung, Ruhezeit, Störungen
 import { test, expect } from "bun:test";
-import { cleanPrWatch, mergePrWatch, judge, mainItems, mainRuns, openPrs, parsePr, repairPr, reasonText, PrWatcher, watchPush, watchText, EVERY, type Hanging, type Mains, type PrInfo, type Run, type PrWatchSettings } from "../server/prwatch.ts";
+import { cleanPrWatch, mergePrWatch, judge, addEvent, eventText, mainItems, mainRuns, openPrs, parsePr, repairPr, reasonText, PrWatcher, watchPush, watchText, EVERY, type Hanging, type Mains, type PrInfo, type Run, type WatchEvent, type PrWatchSettings } from "../server/prwatch.ts";
 
 const pr = (x: Partial<PrInfo> = {}): PrInfo => ({ repo: "me/shop", number: 7, title: "Kasse", url: "https://github.com/me/shop/pull/7", draft: false, labels: [], mergeable: "yes", state: "CLEAN", review: "", ci: "ok", failed: [], auto: true, autoAllowed: true, sha: "abc", runs: [], method: "SQUASH", head: "feature/x", base: "main", fork: false, ...x });
 const DEF: PrWatchSettings = { ...cleanPrWatch({}), skip: ["me/app"] };
@@ -213,4 +213,40 @@ test("Hauptbranch: Texte der Meldung", () => {
   const h: Hanging = { main: "main", repo: "me/shop", number: 9, title: "CI", url: "https://x", reason: "ci-failed" }, p: Hanging = { repo: "me/shop", number: 7, title: "Kasse", url: "https://y", reason: "conflict" };
   expect(watchText([h], "de", true)).toBe("**CI auf dem Hauptbranch rot**\n\n**me/shop (main)**: CI\nCI rot\nhttps://x");
   expect(watchPush([h, p], "de")).toEqual({ title: "2 Probleme auf GitHub", body: "shop (main): CI, CI rot\nshop #7: Merge-Konflikt" });
+});
+
+const kinds = (w: PrWatcher) => (w.state.log || []).map(e => e.kind).reverse();
+test("Verlauf: gefunden, neu gestartet, wieder grün; Agent mit Chat, gemeldet, gemergt", async () => {
+  const { o, w, step } = setup({ agent: true }), red = { ci: "fail" as const, failed: ["Tests"], runs: [5] };
+  o.prs = [pr(red)]; await step(); await step(); expect(kinds(w)).toEqual(["found", "repair"]);
+  // Läuft die CI noch, ist der Ausgang offen
+  o.prs = [pr({ ci: "run" })]; await step(); expect(kinds(w)).toEqual(["found", "repair"]);
+  o.prs = [pr()]; await w.check(false); expect(kinds(w)).toEqual(["found", "repair", "green"]);
+  // Frisch grün und noch offen ist ein Übergang, erst nach der Frist steht er im Verlauf
+  await step(); expect(kinds(w)).toEqual(["found", "repair", "green", "found", "repair"]);
+  const c = setup({ agent: true }); (c.w as any).d.agent = async () => async () => ({ pane: "w1:p2", dir: "/src/shop-autofix" });
+  c.o.prs = [pr({ mergeable: "conflict" })]; for (let i = 0; i < 4; i++) await c.step();
+  expect(kinds(c.w)).toEqual(["found", "agent", "sent"]);
+  expect(c.w.state.log![1]).toMatchObject({ pane: "w1:p2", dir: "/src/shop-autofix", repo: "me/shop", number: 7, title: "Kasse", at: c.o.now - 2 * EVERY });
+  c.o.prs = []; await c.step(); expect(kinds(c.w)).toEqual(["found", "agent", "sent", "closed"]); expect(c.w.state.cases).toBeUndefined();
+});
+
+test("Verlauf: Hauptbranch wieder grün; ausgelassen endet still; übersteht den Neustart ohne Doppelte", async () => {
+  const a = setup(); a.o.mains = { list: main(), bad: [] }; await a.step(); expect(kinds(a.w)).toEqual(["found"]);
+  // Neustart: neuer Wächter mit dem gespeicherten Stand
+  const b = setup(); b.w.state = JSON.parse(JSON.stringify(a.w.state)); b.o.now = a.o.now; b.o.mains = a.o.mains; await b.step(); expect(kinds(b.w)).toEqual(["found", "repair"]);
+  b.o.mains = { list: [], bad: ["me/shop"], error: "me/shop: HTTP 502" }; await b.step(); await b.step(); expect(kinds(b.w)).toEqual(["found", "repair", "main-error"]);
+  b.o.mains = { list: main({ conclusion: "success" }), bad: [] }; await b.step(); expect(b.w.state.log![0]).toMatchObject({ kind: "green", main: "main", title: "CI" });
+  const c = setup(); c.o.prs = [pr({ mergeable: "conflict" })]; await c.step(); (c.w as any).d.settings = () => ({ ...DEF, on: true, skip: ["me/shop"] }); await c.step(); expect([kinds(c.w), c.w.state.cases]).toEqual([["found"], undefined]);
+});
+
+test("Verlauf: Fehler stehen darin, dieselbe Störung zählt hoch, höchstens 100 Einträge", async () => {
+  const { o, w, step } = setup(); o.broken = true; await step(); await step(); await step();
+  expect(w.state.log).toHaveLength(1); expect(w.state.log![0]).toMatchObject({ kind: "error", error: "GitHub weg", n: 3, at: o.now });
+  o.broken = false; o.noFix = true; o.fail = true; o.prs = [pr({ state: "BEHIND" })]; for (let i = 0; i < 4; i++) await step();
+  expect(w.state.log!.find(e => e.kind === "repair-failed")).toMatchObject({ error: "abgelehnt", n: 3 });
+  expect(w.state.log!.find(e => e.kind === "send-failed")).toMatchObject({ error: "kein Gerät", channels: ["push"] });
+  let l: WatchEvent[] = []; for (let i = 0; i < 130; i++) l = addEvent(l, { at: i, kind: "found", repo: "a/b", number: i }); expect([l.length, l[0].at]).toEqual([100, 129]);
+  expect(eventText({ at: 0, kind: "repair", reason: "ci-failed" }, "de")).toBe("CI neu gestartet");
+  expect(eventText({ at: 0, kind: "sent", channels: ["telegram", "email"] }, "en")).toBe("Reported by Telegram, Email");
 });

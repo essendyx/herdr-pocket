@@ -6,7 +6,9 @@ import { appServer } from "./helpers/app.ts";
 
 const P = "/api/settings/pr-watch";
 const node = (repo: string) => ({ number: 3, title: "Kasse", url: "https://github.com/" + repo + "/pull/3", isDraft: false, mergeable: "CONFLICTING", mergeStateStatus: "DIRTY", labels: { nodes: [] }, commits: { nodes: [] }, repository: { nameWithOwner: repo, autoMergeAllowed: true } });
+let home1 = "";
 const t = appServer({ kinds: ["codex"], before(home) {
+  home1 = home;
   const bin = join(home, ".local", "bin"), gh = join(bin, "gh"), out = join(home, "prs.json");
   mkdirSync(bin, { recursive: true });
   writeFileSync(out, JSON.stringify({ data: { search: { pageInfo: { hasNextPage: false }, nodes: [node("me/shop"), node("me/app")] } } }));
@@ -30,6 +32,13 @@ test("aus als Vorgabe, Jetzt prüfen zeigt den Konflikt, ausgelassene Repos fehl
   for (let i = 0; i < 100; i++) { v = (await t.api("GET", P)).body; if (!v.running && v.last) break; await Bun.sleep(100); }
   expect(v.last).toMatchObject({ checked: 1, error: "", mainError: "", hanging: [{ repo: "me/shop", number: 3, reason: "conflict" }, { repo: "me/shop", main: "main", title: "CI", reason: "ci-failed", text: "CI failed" }] });
   expect(v.last.hanging).toHaveLength(2);
+  expect(v.log.map((e: any) => [e.kind, e.number, e.text])).toEqual([["found", 9, "Stuck: CI failed"], ["found", 3, "Stuck: Merge conflict"]]);
   expect((await t.api("PUT", P, { main: false })).body.main).toBe(false); expect((await t.api("GET", P)).body.main).toBe(false);
   expect((await t.api("PUT", P, { on: true, skip: "" })).body).toMatchObject({ on: true, skip: [] });
+}, 30000);
+
+test("Verlauf übersteht einen Neustart der App", async () => {
+  const f = readFileSync(join(home1, "state", "pr-watch-state.json"), "utf8");
+  const n = appServer({ kinds: ["codex"], before(home) { writeFileSync(join(home, "state", "pr-watch-state.json"), f); } });
+  try { await n.start(); const log = (await n.api("GET", P)).body.log; expect(log).toHaveLength(2); expect(log[0]).toMatchObject({ kind: "found", repo: "me/shop" }); } finally { await n.stop(); }
 }, 30000);

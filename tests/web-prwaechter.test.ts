@@ -23,12 +23,12 @@ test("PR-Wächter: einschalten, Kanal, Repos auslassen, hängende PRs ansehen", 
   q("[data-prw-main]").click(); await until(() => q('[data-prw-main][aria-checked="false"]'));
   q("#prwSkip").value = "me/app, me/alt"; q("[data-prw-skip]").click(); await until(() => puts.length === 6 || null);
   expect(puts).toEqual([{ on: true }, { channels: ["push", "telegram"] }, { repair: false }, { agent: true }, { main: false }, { skip: "me/app, me/alt" }]);
-  expect(q("#prwLast").textContent).toContain("2 offene PRs, 1 hängt, 1 Workflow auf dem Hauptbranch rot");
-  q("[data-prw-show]").click();
-  const sheet = await until(() => d.querySelector("#sheetHost .sheet"));
-  expect(sheet.textContent).toContain("<b>Kasse</b>");
-  expect(sheet.textContent).toContain("Merge-Konflikt"); expect(sheet.textContent).toContain("me/app (main)");
-  expect(sheet.querySelector("a")!.getAttribute("href")).toBe("https://github.com/me/shop/pull/7");
+  expect(q("#prwLast").textContent).toContain("2 Fälle offen");
+  // Von den Einstellungen zur Seite und zurück
+  q('[data-tab="prwatch"]').click();
+  const page = await until(() => d.querySelector(".prwpage"));
+  expect([...page.querySelectorAll(".prwnum b")].map((b: any) => b.textContent)).toEqual(["2", "1", "aus"]);
+  (d.querySelector("[data-prw-set]") as any).click(); await until(() => d.querySelector("#prwGroup [data-prw-on]"));
   await w.happyDOM.abort(); w.close();
 });
 
@@ -78,5 +78,39 @@ test("Einstellungen: scheitert das Speichern, springen Schalter und Auswahl zur�
   const q = d.querySelector('[data-quiet-hour="quietFrom"]') as any;
   q.value = "20"; q.dispatchEvent(new w.Event("change", { bubbles: true }));
   await until(() => (d.querySelector('[data-quiet-hour="quietFrom"]') as any).value === "22");
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Seite PR-Wächter: Knopf mit Zähler, Status, Fälle, Verlauf mit Link zum Chat, leerer Verlauf, Live-Update", async () => {
+  const w = await boot(), d = w.document, H = (w as any).HerdrApp, P = "/api/settings/pr-watch", at = Date.now();
+  const nav = () => d.querySelector('.blnav[data-tab="prwatch"]') as any;
+  expect(nav().hidden).toBe(true);
+  let v: any = { on: true, repair: true, agent: true, main: true, channels: ["push"], email: "", skip: [], gh: true, ready: { push: true, telegram: false, email: false }, sender: "", running: false, next: at + 60_000, quiet: true, tgChat: "", tg: { on: false, def: "", groups: [] }, log: [], last: null };
+  const get = H.API.get, runs: string[] = [];
+  H.API.get = (p: string) => (p === P ? Promise.resolve(v) : p === "/api/history" ? Promise.resolve({ items: [{ key: "s:1", sessionId: "s-alt", kind: "claude", project: "app", cwd: "/x/app-autofix", title: "" }] }) : get(p));
+  H.API.post = (p: string) => { runs.push(p); v = { ...v, running: false }; return Promise.resolve(v); };
+  H.prwLoad(); await until(() => !nav().hidden || null);
+  expect(nav().querySelector(".badge").hidden).toBe(true);
+  expect(d.querySelector('.tabbar [data-tab="prwatch"]')).toBeNull();
+  nav().click();
+  const page = () => d.querySelector(".prwpage") as any;
+  await until(() => page());
+  for (const s of ["Eingeschaltet", "Nächste Prüfung gegen", "Ruhezeit", "Noch nicht geprüft", "Gerade hängt nichts", "Noch keine Ereignisse"]) expect(page().textContent).toContain(s);
+  const live = H.S.agents[0], c = { repo: "me/shop", number: 7, title: "<b>Kasse</b>", url: "https://github.com/me/shop/pull/7", reason: "conflict" };
+  v = { ...v, quiet: false, last: { at, checked: 3, sent: [], error: "GitHub weg", mainError: "", hanging: [{ ...c, text: "Merge-Konflikt, ein Agent wurde dafür gestartet" }] }, log: [
+    { ...c, at, kind: "agent", text: "Agent gestartet", pane: live.id, dir: live.home || live.cwd }, { ...c, at, kind: "agent", text: "Agent gestartet", pane: live.id, dir: "/x/app-autofix" },
+    { at: at - 86400_000 * 3, kind: "error", text: "Prüfung gescheitert", error: "GitHub weg", n: 4 }, { ...c, url: "javascript:alert(1)", at, kind: "found", text: "Hängt: Merge-Konflikt" }] };
+  // So meldet der Server eine Prüfung über den WebSocket
+  H.prwLoad(); await until(() => page().querySelector(".prwlog"));
+  expect(nav().querySelector(".badge").textContent).toBe("1");
+  const rows = [...page().querySelectorAll(".prwlog .row")] as any[];
+  expect(rows).toHaveLength(4); expect(rows[0].textContent).toContain("<b>Kasse</b>"); expect(rows[2].textContent).toContain("4-mal"); expect(rows[2].className).toContain("bad");
+  expect(rows[3].querySelector("a")).toBeNull(); expect(rows[0].querySelector("a").getAttribute("href")).toBe("https://github.com/me/shop/pull/7");
+  expect(page().textContent).toContain("Fehlgeschlagen: GitHub weg");
+  (d.querySelector("[data-prw-run]") as any).click(); expect(runs).toEqual([P + "/run"]);
+  // Beendeter Agent: seine Sitzung, nicht der Agent, der jetzt dieselbe Fensternummer hat
+  let opened: any = null; H.openSession = (s: any) => { opened = s; };
+  rows[1].querySelector("[data-prw-agentof]").click(); await until(() => opened); expect(opened.sessionId).toBe("s-alt");
+  (page().querySelector('[data-prw-agentof="0"]') as any).click(); expect(H.state.agent).toBe(live.id);
   await w.happyDOM.abort(); w.close();
 });

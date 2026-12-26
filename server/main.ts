@@ -4333,10 +4333,12 @@ const prWatcher = new PrWatcher({
     const kinds = FEATURES.kinds || [], kind = areaDefault("agent", { engines: kinds })?.engine || kinds[0];
     if (!kind) return "none";
     return async () => {
-      await startNewAgent({ agent: kind, project, mode: kind === "claude" ? "auto" : undefined, prompt: fixPrompt(p, r, L()), name: p.main ? (L() === "en" ? "Fix CI on " + p.base : "CI auf " + p.base + " reparieren") : L() === "en" ? "Fix PR #" + p.number : "PR #" + p.number + " reparieren", worktree: fixBranch(p) }, false, { src: "waechter", auto: true });
+      const started = await startNewAgent({ agent: kind, project, mode: kind === "claude" ? "auto" : undefined, prompt: fixPrompt(p, r, L()), name: p.main ? (L() === "en" ? "Fix CI on " + p.base : "CI auf " + p.base + " reparieren") : L() === "en" ? "Fix PR #" + p.number : "PR #" + p.number + " reparieren", worktree: fixBranch(p) }, false, { src: "waechter", auto: true });
       scheduleState();
+      return { pane: started.pane, dir: started.dir };
     };
   },
+  changed: () => broadcast({ type: "prwatch" }),
   ready: () => !!FEATURES.gh && !updateBusy, quiet: () => inQuiet(settings, new Date()),
   send: {
     async push(l) {
@@ -4357,7 +4359,7 @@ const prWatcher = new PrWatcher({
 });
 const prWatchApi = prWatchRoutes({
   watcher: prWatcher, settings: () => prWatchSettings, save: s => { prWatchSettings = s; writeJson("pr-watch.json", s); },
-  gh: () => !!FEATURES.gh, ready: dayReady, devices: () => pushHub.count(), sender: daySender, lang: L, tg: tgView,
+  gh: () => !!FEATURES.gh, ready: dayReady, devices: () => pushHub.count(), sender: daySender, lang: L, quiet: () => inQuiet(settings, new Date()), tg: tgView,
 });
 setInterval(() => { void prWatcher.tick().catch(e => console.error("PR-Wächter:", e?.message || e)); }, 30_000);
 
