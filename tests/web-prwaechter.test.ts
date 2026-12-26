@@ -6,8 +6,8 @@ useWebServer();
 
 test("PR-Wächter: einschalten, Kanal, Repos auslassen, hängende PRs ansehen", async () => {
   const w = await boot(), d = w.document, H = (w as any).HerdrApp, P = "/api/settings/pr-watch";
-  let v: any = { on: false, repair: true, agent: false, channels: ["push"], email: "", skip: ["me/app"], gh: true, ready: { push: true, telegram: true, email: false }, sender: "", running: false, tgChat: "", tg: { on: true, def: "-1", groups: [{ id: "-1", title: "Allgemein" }, { id: "-2", title: "Mails" }] },
-    last: { at: Date.now(), checked: 2, sent: [], error: "", hanging: [{ repo: "me/shop", number: 7, title: "<b>Kasse</b>", url: "https://github.com/me/shop/pull/7", reason: "conflict", text: "Merge-Konflikt" }] } };
+  let v: any = { on: false, repair: true, agent: false, main: true, channels: ["push"], email: "", skip: ["me/app"], gh: true, ready: { push: true, telegram: true, email: false }, sender: "", running: false, tgChat: "", tg: { on: true, def: "-1", groups: [{ id: "-1", title: "Allgemein" }, { id: "-2", title: "Mails" }] },
+    last: { at: Date.now(), checked: 2, sent: [], error: "", hanging: [{ repo: "me/shop", number: 7, title: "<b>Kasse</b>", url: "https://github.com/me/shop/pull/7", reason: "conflict", text: "Merge-Konflikt" }, { main: "main", repo: "me/app", number: 9, title: "CI", url: "https://github.com/me/app/actions/runs/5", reason: "ci-failed", text: "CI rot" }] } };
   const puts: any[] = [], get = H.API.get, put = H.API.put;
   H.API.get = (p: string) => (p === P ? Promise.resolve(v) : get(p));
   H.API.put = (p: string, b: any) => { if (p !== P) return put(p, b); puts.push(b); v = { ...v, ...b, ...(b.skip !== undefined ? { skip: b.skip.split(", ") } : {}) }; return Promise.resolve(v); };
@@ -20,13 +20,14 @@ test("PR-Wächter: einschalten, Kanal, Repos auslassen, hängende PRs ansehen", 
   q('[data-prw-ch="telegram"]').click(); await until(() => q('[data-prw-ch="telegram"][aria-pressed="true"]'));
   q("[data-prw-repair]").click(); await until(() => q('[data-prw-repair][aria-checked="false"]'));
   q("[data-prw-agent]").click(); await until(() => q('[data-prw-agent][aria-checked="true"]'));
-  q("#prwSkip").value = "me/app, me/alt"; q("[data-prw-skip]").click(); await until(() => puts.length === 5 || null);
-  expect(puts).toEqual([{ on: true }, { channels: ["push", "telegram"] }, { repair: false }, { agent: true }, { skip: "me/app, me/alt" }]);
-  expect(q("#prwLast").textContent).toContain("2 offene PRs, 1 hängt");
+  q("[data-prw-main]").click(); await until(() => q('[data-prw-main][aria-checked="false"]'));
+  q("#prwSkip").value = "me/app, me/alt"; q("[data-prw-skip]").click(); await until(() => puts.length === 6 || null);
+  expect(puts).toEqual([{ on: true }, { channels: ["push", "telegram"] }, { repair: false }, { agent: true }, { main: false }, { skip: "me/app, me/alt" }]);
+  expect(q("#prwLast").textContent).toContain("2 offene PRs, 1 hängt, 1 Workflow auf dem Hauptbranch rot");
   q("[data-prw-show]").click();
   const sheet = await until(() => d.querySelector("#sheetHost .sheet"));
   expect(sheet.textContent).toContain("<b>Kasse</b>");
-  expect(sheet.textContent).toContain("Merge-Konflikt");
+  expect(sheet.textContent).toContain("Merge-Konflikt"); expect(sheet.textContent).toContain("me/app (main)");
   expect(sheet.querySelector("a")!.getAttribute("href")).toBe("https://github.com/me/shop/pull/7");
   await w.happyDOM.abort(); w.close();
 });

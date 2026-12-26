@@ -3,6 +3,7 @@
 // per Push, Telegram oder E-Mail. Standardmäßig aus. Was sich ohne Eingriff in den Code beheben lässt, repariert er vorher selbst
 // (repairPr: rote CI neu starten, Branch aktualisieren, hängendes Auto-Merge neu setzen), je Commit und Grund einmal.
 // Auf Wunsch (agent) startet er für Konflikte und CI, die danach noch rot ist, einen Agent (prfix.ts), je Commit einen.
+// Dasselbe für rote CI auf dem Hauptbranch eigener Repos (main): je Workflow einmal neu starten, dann ein Agent mit eigenem PR.
 // Nie: Auto-Merge einschalten, wo es aus war, Entwürfe und PRs mit dem Label "warten" anfassen.
 // Eine Suchanfrage liefert alle Repos des Kontos auf einmal, auch solche ohne Ordner auf diesem Rechner.
 // Reines Modul: GitHub, Versand und Uhr kommen von außen (main.ts).
@@ -12,8 +13,8 @@ import { cleanChannels, cleanEmail, mergeChannels, mergeEmail, cleanTgChat, merg
 
 // ---------- Einstellungen (pr-watch.json) ----------
 // skip: Repos (owner/name), die er auslässt; Vorgabe: keine. repair: selbst reparieren (fehlt = an).
-// agent: Agents starten (fehlt = aus, das kostet Kontingent)
-export type PrWatchSettings = { on: boolean; repair: boolean; agent: boolean; channels: Channel[]; email: string; tgChat: string; skip: string[] };
+// agent: Agents starten (fehlt = aus, das kostet Kontingent). main: auch die CI der Hauptbranches prüfen (fehlt = an)
+export type PrWatchSettings = { on: boolean; repair: boolean; agent: boolean; main: boolean; channels: Channel[]; email: string; tgChat: string; skip: string[] };
 export class PrWatchError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 export const MAX_SKIP = 50;
 const REPO = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
@@ -21,7 +22,7 @@ const uniq = (l: string[]) => l.filter((x, i) => l.findIndex(y => y.toLowerCase(
 
 export function cleanPrWatch(raw: any): PrWatchSettings {
   return {
-    on: raw?.on === true, repair: raw?.repair !== false, agent: raw?.agent === true, channels: cleanChannels(raw?.channels), email: cleanEmail(raw?.email), tgChat: cleanTgChat(raw?.tgChat),
+    on: raw?.on === true, repair: raw?.repair !== false, agent: raw?.agent === true, main: raw?.main !== false, channels: cleanChannels(raw?.channels), email: cleanEmail(raw?.email), tgChat: cleanTgChat(raw?.tgChat),
     skip: Array.isArray(raw?.skip) ? uniq(raw.skip.filter((x: unknown) => typeof x === "string" && REPO.test(x))).slice(0, MAX_SKIP) : [],
   };
 }
@@ -31,6 +32,7 @@ export function mergePrWatch(prev: PrWatchSettings, b: any): PrWatchSettings {
   if (typeof b?.on === "boolean") next.on = b.on;
   if (typeof b?.repair === "boolean") next.repair = b.repair;
   if (typeof b?.agent === "boolean") next.agent = b.agent;
+  if (typeof b?.main === "boolean") next.main = b.main;
   try {
     if (b?.channels !== undefined) next.channels = mergeChannels(b.channels);
     if (b?.email !== undefined) next.email = mergeEmail(b.email);
@@ -52,7 +54,11 @@ export type PrInfo = {
   ci: "ok" | "fail" | "run" | "none"; failed: string[]; auto: boolean; autoAllowed: boolean;
   sha: string; runs: number[]; method: string;   // letzter Commit, gescheiterte Actions-Läufe, Merge-Art des Auto-Merge
   head: string; base: string; fork: boolean;
+  // Workflow auf dem Hauptbranch statt PR: number ist seine Nummer, title sein Name, head und base der Branch.
+  // stale: der rote Lauf gehört zu einem älteren Commit. Ein Neustart ließe alten Code laufen, womöglich ein altes Deployment
+  main?: boolean; stale?: boolean;
 };
+export const keyOf = (p: { repo: string; number: number; main?: unknown }) => p.repo + (p.main ? "@" : "#") + p.number;
 export type Reason = "conflict" | "ci-failed" | "ci-missing" | "ci-long" | "no-auto" | "behind" | "stuck";
 // So lange muss ein Grund bestehen: Agents setzen Auto-Merge kurz nach dem Anlegen und bessern rote CI oft selbst nach
 const MIN = 60_000;
@@ -61,6 +67,7 @@ export const EVERY = 10 * MIN, REPAIR_AFTER = 9 * MIN;
 
 // null: in Ordnung. "unknown": GitHub rechnet noch, der bisherige Stand gilt weiter
 export function judge(p: PrInfo): Reason | "unknown" | null {
+  if (p.main) return p.ci === "fail" ? "ci-failed" : null;
   if (p.draft || p.labels.includes("warten")) return null;
   // Bei einem Konflikt startet GitHub keine CI: dann ist er der Grund, nicht die fehlende CI
   if (p.mergeable === "conflict") return "conflict";
@@ -85,7 +92,8 @@ const TEXT: Record<Reason, [de: string, en: string]> = {
   "behind": ["Branch veraltet, Auto-Merge wartet auf ein Update", "Branch is behind, auto-merge waits for an update"],
   "stuck": ["Grün und trotzdem offen, Auto-Merge aus- und wieder einschalten", "Green but still open, switch auto-merge off and on again"],
 };
-export type Hanging = { repo: string; number: number; title: string; url: string; reason: Reason; failed?: string[]; repair?: "now" | "done" | "failed"; agent?: "started" | "failed" | "limit" | "none" };
+// main: Name des Hauptbranches, wenn es kein PR ist
+export type Hanging = { main?: string; repo: string; number: number; title: string; url: string; reason: Reason; failed?: string[]; repair?: "now" | "done" | "failed"; agent?: "started" | "failed" | "limit" | "none" };
 const AGENT: Record<NonNullable<Hanging["agent"]>, [de: string, en: string]> = {
   started: ["ein Agent wurde dafür gestartet", "an agent was started for it"],
   failed: ["ein Agent ließ sich nicht starten", "an agent could not be started"],
@@ -147,9 +155,64 @@ export async function openPrs(exec: Exec, sleep: (ms: number) => Promise<unknown
   return load();
 }
 
+// ---------- Hauptbranches ----------
+const REPOS = `query($after: String) { viewer { repositories(first: 100, after: $after, ownerAffiliations: OWNER, isFork: false, isArchived: false) { pageInfo { hasNextPage endCursor } nodes { nameWithOwner defaultBranchRef { name target { oid } } } } } }`;
+// Ältere rote Läufe bleiben liegen: sonst starteten beim ersten Einschalten Agents für längst vergessene Projekte
+export const MAIN_DAYS = 7;
+export type Run = { id: number; wf: number; name: string; path: string; event: string; status: string; conclusion: string | null; sha: string; url: string };
+const RUNS_JQ = "[.workflow_runs[] | {id, wf: .workflow_id, name, path, event, status, conclusion, sha: .head_sha, url: .html_url}]";
+
+// Je Workflow zählt der neueste Lauf (runs: neueste zuerst). Abgebrochene sagen nichts aus. Läufe von Pull Requests gehören
+// nicht zum Hauptbranch, auch wenn der Branch eines Forks genauso heißt; Dependabot meldet seine Fehler selbst
+export function mainItems(repo: string, branch: string, head: string, runs: Run[]): PrInfo[] {
+  const seen = new Map<number, Run>();
+  for (const r of runs) if (!seen.has(r.wf) && r.conclusion !== "cancelled" && !r.event.startsWith("pull_request") && !r.path.startsWith("dynamic/dependabot")) seen.set(r.wf, r);
+  return [...seen.values()].map(r => {
+    const ci = r.status !== "completed" ? "run" : RERUN.test(String(r.conclusion).toUpperCase()) ? "fail" : "ok";
+    return { repo, number: r.wf, title: r.name, url: r.url, draft: false, labels: [], mergeable: "yes", state: "", review: "", ci, failed: [], auto: false, autoAllowed: false,
+      sha: r.sha, runs: ci === "fail" ? [r.id] : [], method: "", head: branch, base: branch, fork: false, main: true, stale: r.sha !== head };
+  });
+}
+// bad: Repos, die gerade nicht zu prüfen waren (null: alle). Für sie gilt der bisherige Stand weiter
+export type Mains = { list: PrInfo[]; bad: string[] | null; error?: string };
+export async function mainRuns(exec: Exec, skip: Set<string>, now = Date.now()): Promise<Mains> {
+  const api = async (...a: string[]) => {
+    const r = await exec(["gh", "api", ...a], { timeoutMs: 30_000, env: { GH_PROMPT_DISABLED: "1" } });
+    if (r.code !== 0) throw new Error((r.err.trim().split("\n").filter(Boolean).pop() || "gh: exit " + r.code).slice(0, 200));
+    return JSON.parse(r.out);
+  };
+  const repos: { name: string; branch: string; head: string }[] = [], list: PrInfo[] = [], bad: string[] = [];
+  let error = "";
+  try {
+    for (let after = "", i = 0; i < 5; i++) {
+      const s = (await api("graphql", "-f", "query=" + REPOS, ...(after ? ["-f", "after=" + after] : [])))?.data?.viewer?.repositories;
+      if (!s) throw new Error("GitHub hat keine Daten geliefert");
+      for (const n of s.nodes || []) if (n?.defaultBranchRef?.target?.oid && !skip.has(String(n.nameWithOwner).toLowerCase())) repos.push({ name: n.nameWithOwner, branch: n.defaultBranchRef.name, head: n.defaultBranchRef.target.oid });
+      if (!s.pageInfo?.hasNextPage || !s.pageInfo.endCursor) break;
+      after = s.pageInfo.endCursor;
+    }
+  } catch (e: any) { return { list: [], bad: null, error: String(e?.message || e) }; }
+  const since = new Date(now - MAIN_DAYS * 86400_000).toISOString().slice(0, 10), queue = [...repos];
+  await Promise.all(Array.from({ length: 5 }, async () => {
+    for (let r; (r = queue.shift());) {
+      try {
+        const runs: Run[] = await api("-X", "GET", "repos/" + r.name + "/actions/runs", "-f", "branch=" + r.branch, "-f", "created=>=" + since, "-f", "per_page=100", "--jq", RUNS_JQ);
+        let l = mainItems(r.name, r.branch, r.head, runs);
+        // Gelöschte und abgeschaltete Workflows laufen nie wieder: ihr letzter Lauf bliebe für immer rot
+        if (l.some(p => p.ci === "fail")) {
+          const active = new Set<number>(await api("repos/" + r.name + "/actions/workflows?per_page=100", "--jq", '[.workflows[] | select(.state == "active") | .id]'));
+          l = l.filter(p => active.has(p.number));
+        }
+        list.push(...l);
+      } catch (e: any) { bad.push(r.name); error = r.name + ": " + String(e?.message || e); }
+    }
+  }));
+  return { list, bad, ...(error ? { error } : {}) };
+}
+
 // ---------- Reparatur ----------
 const METHOD: Record<string, string> = { SQUASH: "--squash", MERGE: "--merge", REBASE: "--rebase" };
-export const canRepair = (p: PrInfo, r: Reason) => !!p.sha && (r === "ci-failed" ? p.runs.length > 0 : r === "behind" || (r === "stuck" && !!METHOD[p.method]));
+export const canRepair = (p: PrInfo, r: Reason) => !!p.sha && !p.stale && (r === "ci-failed" ? p.runs.length > 0 : r === "behind" || (r === "stuck" && !!METHOD[p.method]));
 // Wirft, wenn GitHub ablehnt. Der erwartete Commit geht mit: kam inzwischen ein Push, passiert nichts
 export async function repairPr(exec: Exec, p: PrInfo, r: Reason, sleep: (ms: number) => Promise<unknown> = Bun.sleep): Promise<void> {
   const gh = async (...a: string[]) => {
@@ -169,19 +232,26 @@ export async function repairPr(exec: Exec, p: PrInfo, r: Reason, sleep: (ms: num
 }
 
 // ---------- Darstellung ----------
-export const watchTitle = (n: number, l: Lang) => l === "en" ? (n === 1 ? "Pull request is stuck" : n + " pull requests are stuck") : n === 1 ? "Pull Request hängt" : n + " Pull Requests hängen";
+const prTitle = (n: number, l: Lang) => l === "en" ? (n === 1 ? "Pull request is stuck" : n + " pull requests are stuck") : n === 1 ? "Pull Request hängt" : n + " Pull Requests hängen";
+export function watchTitle(list: Hanging[], l: Lang): string {
+  const n = list.length, m = list.filter(h => h.main).length;
+  if (!m) return prTitle(n, l);
+  if (m < n) return l === "en" ? n + " problems on GitHub" : n + " Probleme auf GitHub";
+  return l === "en" ? "CI failed on the default branch" : "CI auf dem Hauptbranch rot";
+}
+const where = (h: Hanging, repo = h.repo) => repo + (h.main ? " (" + h.main + ")" : " #" + h.number);
 export function watchText(list: Hanging[], l: Lang, md: boolean): string {
   const b = (s: string) => (md ? "**" + s.replace(/\*/g, "") + "**" : s);
-  return [b(watchTitle(list.length, l)), ...list.flatMap(h => ["", b(h.repo + " #" + h.number) + ": " + h.title, reasonText(h, l), h.url])].join("\n");
+  return [b(watchTitle(list, l)), ...list.flatMap(h => ["", b(where(h)) + ": " + h.title, reasonText(h, l), h.url])].join("\n");
 }
 export function watchPush(list: Hanging[], l: Lang, max = 700): { title: string; body: string } {
   const lines: string[] = [];
   for (const [i, h] of list.entries()) {
-    const line = h.repo.split("/")[1] + " #" + h.number + ": " + reasonText(h, l);
+    const line = where(h, h.repo.split("/")[1]) + ": " + (h.main ? h.title + ", " : "") + reasonText(h, l);
     if (lines.join("\n").length + line.length > max) { lines.push("+ " + (list.length - i) + (l === "en" ? " more" : " weitere")); break; }
     lines.push(line);
   }
-  return { title: watchTitle(list.length, l), body: lines.join("\n") };
+  return { title: watchTitle(list, l), body: lines.join("\n") };
 }
 
 // ---------- Ablauf ----------
@@ -194,10 +264,10 @@ const MAX_ERRORS = 3;
 // Commit, ohne Obergrenze ginge das bei einer unlösbaren CI ewig weiter. Bleibt, solange der PR offen ist
 type Agents = { sha: string; count: number; ok: boolean };
 export const MAX_AGENTS = 3;
-export type PrWatchState = { seen: Record<string, Seen>; fixed?: Record<string, Fixed>; agents?: Record<string, Agents>; at?: number; hanging?: Hanging[]; checked?: number; error?: string; sent?: Sent[] };
+export type PrWatchState = { seen: Record<string, Seen>; fixed?: Record<string, Fixed>; agents?: Record<string, Agents>; at?: number; hanging?: Hanging[]; checked?: number; error?: string; mainError?: string; sent?: Sent[] };
 export type PrWatchDeps = {
   settings: () => PrWatchSettings; state: PrWatchState; save: (s: PrWatchState) => void;
-  load: () => Promise<PrInfo[]>; send: Record<Channel, (l: Hanging[]) => Promise<void>>;
+  load: () => Promise<PrInfo[]>; mains: (skip: Set<string>) => Promise<Mains>; send: Record<Channel, (l: Hanging[]) => Promise<void>>;
   repair: (p: PrInfo, r: Reason) => Promise<void>;
   // Agent zum Beheben: "wait" gerade nicht (es arbeitet schon einer daran, zu viele), "none" nicht möglich, sonst startet ihn der Aufruf
   agent: (p: PrInfo, r: Reason) => Promise<"wait" | "none" | (() => Promise<void>)>;
@@ -223,11 +293,20 @@ export class PrWatcher {
     this.running = true;
     try {
       if (notify) this.tried = this.now();
-      const all = await this.d.load(), now = this.now(), s = this.d.settings(), skip = new Set(s.skip.map(x => x.toLowerCase()));
-      const prs = all.filter(p => !skip.has(p.repo.toLowerCase())), seen: Record<string, Seen> = {}, hanging: Hanging[] = [], due: string[] = [], fixed: Record<string, Fixed> = {};
-      const agents = Object.fromEntries(Object.entries(this.state.agents || {}).filter(([k]) => prs.some(p => p.repo + "#" + p.number === k)));
-      for (const p of prs) {
-        const key = p.repo + "#" + p.number, old = this.state.seen[key], j = judge(p), was = this.state.fixed?.[key];
+      const skipped = () => new Set(this.d.settings().skip.map(x => x.toLowerCase()));
+      const all = await this.d.load(), mains: Mains = this.d.settings().main ? await this.d.mains(skipped()) : { list: [], bad: [] };
+      const now = this.now(), s = this.d.settings(), skip = skipped();
+      const prs = all.filter(p => !skip.has(p.repo.toLowerCase())), items = [...prs, ...(s.main ? mains.list.filter(p => !skip.has(p.repo.toLowerCase())) : [])];
+      const seen: Record<string, Seen> = {}, hanging: Hanging[] = [], due: string[] = [], fixed: Record<string, Fixed> = {};
+      // Hauptbranch gerade nicht zu prüfen: der bisherige Stand bleibt, sonst käme danach alles noch einmal
+      const keep = (k: string) => { const i = k.indexOf("@"), repo = k.slice(0, i); return i > 0 && s.main && !skip.has(repo.toLowerCase()) && (mains.bad === null || mains.bad.includes(repo)); };
+      for (const [k, x] of Object.entries(this.state.seen)) if (keep(k)) seen[k] = x;
+      for (const [k, x] of Object.entries(this.state.fixed || {})) if (keep(k)) fixed[k] = x;
+      hanging.push(...(this.state.hanging || []).filter(h => keep(keyOf(h))));
+      // Auf dem Hauptbranch zählen die Agents, bis der Workflow wieder grün ist
+      const agents = Object.fromEntries(Object.entries(this.state.agents || {}).filter(([k]) => keep(k) || items.some(p => keyOf(p) === k && !(p.main && p.ci === "ok"))));
+      for (const p of items) {
+        const key = keyOf(p), old = this.state.seen[key], j = judge(p), was = this.state.fixed?.[key];
         const fix: Fixed | null = was?.sha === p.sha ? { sha: was.sha, tries: { ...was.tries } } : null;
         if (fix) fixed[key] = fix;
         const reason = j === "unknown" ? old?.reason : j;
@@ -245,7 +324,7 @@ export class PrWatcher {
         if (reason === "ci-long" && !ripe) continue;
         // Ein Agent erst, wenn der Grund lange genug besteht und der Neustart der CI nichts gebracht hat
         let ag: Hanging["agent"] = agents[key]?.sha === p.sha ? (agents[key].ok ? "started" : "failed") : undefined;
-        if (s.agent && !ag && j !== "unknown" && ripe && repair !== "now" && (reason === "conflict" || (reason === "ci-failed" && p.runs.length > 0 && (!s.repair || !!repair)))) {
+        if (s.agent && !ag && j !== "unknown" && ripe && repair !== "now" && (reason === "conflict" || (reason === "ci-failed" && p.runs.length > 0 && (!s.repair || !!repair || !canRepair(p, reason))))) {
           if ((agents[key]?.count || 0) >= MAX_AGENTS) ag = "limit";
           else if (notify && s.on) {
             const go = await this.d.agent(p, reason).catch(x => { console.error("PR-Wächter, Agent " + key + ":", x?.message || x); return "wait" as const; });
@@ -260,12 +339,12 @@ export class PrWatcher {
             }
           }
         }
-        hanging.push({ repo: p.repo, number: p.number, title: p.title, url: p.url, reason, ...(reason === "ci-failed" && p.failed.length ? { failed: p.failed.slice(0, 10) } : {}), ...(repair ? { repair } : {}), ...(ag ? { agent: ag } : {}) });
+        hanging.push({ ...(p.main ? { main: p.base } : {}), repo: p.repo, number: p.number, title: p.title, url: p.url, reason, ...(reason === "ci-failed" && p.failed.length ? { failed: p.failed.slice(0, 10) } : {}), ...(repair ? { repair } : {}), ...(ag ? { agent: ag } : {}) });
         if (ripe && repair !== "now" && !e.told) due.push(key);
       }
       let sent = this.state.sent;
       if (notify && s.on && due.length && !this.d.quiet()) {
-        const list = hanging.filter(h => due.includes(h.repo + "#" + h.number));
+        const list = hanging.filter(h => due.includes(keyOf(h)));
         sent = await Promise.all(s.channels.map(async (channel): Promise<Sent> => {
           try { await this.d.send[channel](list); return { channel }; }
           catch (e: any) { return { channel, error: String(e?.message || e).slice(0, 200) }; }
@@ -273,7 +352,7 @@ export class PrWatcher {
         // Kam die Meldung nirgends an, beim nächsten Mal noch einmal versuchen
         if (sent.some(x => !x.error)) for (const k of due) seen[k].told = true;
       }
-      this.set({ seen, ...(Object.keys(fixed).length ? { fixed } : {}), ...(Object.keys(agents).length ? { agents } : {}), at: now, hanging, checked: prs.length, ...(sent ? { sent } : {}) });
+      this.set({ seen, ...(Object.keys(fixed).length ? { fixed } : {}), ...(Object.keys(agents).length ? { agents } : {}), at: now, hanging, checked: prs.length, ...(mains.error ? { mainError: mains.error.slice(0, 200) } : {}), ...(sent ? { sent } : {}) });
     } catch (e: any) {
       // Letzter Stand bleibt stehen, sonst käme nach einer Störung alles noch einmal
       this.set({ ...this.state, error: String(e?.message || e).slice(0, 200) });

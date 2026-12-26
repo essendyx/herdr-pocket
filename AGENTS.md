@@ -21,6 +21,7 @@ und der Workflow Release veröffentlicht automatisch eine neue Version. Rote Lä
 Telegram; dann setzt der Mensch gezielt einen Agent auf den PR an. Bleibt ein PR hängen (Konflikt mit `main`, CI nie
 gestartet, kein Auto-Merge), meldet das der PR-Wächter in der App, wenn er eingeschaltet ist. Rote CI startet er vorher
 einmal neu, veraltete Branches aktualisiert er, und auf Wunsch startet er einen Agent für Konflikte und bleibend rote CI.
+Dasselbe macht er bei roter CI auf `main`, der Agent legt dafür einen eigenen PR an.
 
 Ausnahmen:
 
