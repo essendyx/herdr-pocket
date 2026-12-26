@@ -6,6 +6,7 @@
 // Dasselbe für rote CI auf dem Hauptbranch eigener Repos (main): je Workflow einmal neu starten, dann ein Agent mit eigenem PR.
 // Nie: Auto-Merge einschalten, wo es aus war, Entwürfe und PRs mit dem Label "warten" anfassen.
 // Eine Suchanfrage liefert alle Repos des Kontos auf einmal, auch solche ohne Ordner auf diesem Rechner.
+// Was er tut, steht im Verlauf (log, die letzten 100 Ereignisse), zu sehen auf der Seite PR-Wächter der App.
 // Reines Modul: GitHub, Versand und Uhr kommen von außen (main.ts).
 import type { Lang } from "./i18n.ts";
 import type { Exec } from "./git.ts";
@@ -254,6 +255,40 @@ export function watchPush(list: Hanging[], l: Lang, max = 700): { title: string;
   return { title: watchTitle(list, l), body: lines.join("\n") };
 }
 
+// ---------- Verlauf ----------
+// found: hängt seit, repair/agent: versucht, sent: gemeldet, green/solved/closed: vorbei, error: Prüfung gescheitert
+export type EventKind = "found" | "repair" | "repair-failed" | "agent" | "agent-failed" | "agent-none" | "agent-limit" | "sent" | "send-failed" | "green" | "solved" | "closed" | "error" | "main-error";
+type Case = { repo: string; number: number; title: string; url: string; main?: string; reason: Reason };
+// n: so oft hintereinander (Störungen), at ist dann das letzte Mal. pane und dir gehören zum gestarteten Agent
+export type WatchEvent = Partial<Case> & { at: number; kind: EventKind; channels?: Channel[]; error?: string; pane?: string; dir?: string; n?: number };
+export const MAX_LOG = 100;
+const DID: Partial<Record<Reason, [de: string, en: string]>> = {
+  "ci-failed": ["CI neu gestartet", "CI restarted"], "behind": ["Branch aktualisiert", "Branch updated"], "stuck": ["Auto-Merge neu gesetzt", "Auto-merge set again"],
+};
+const EVENT: Record<EventKind, [de: string, en: string]> = {
+  "found": ["Hängt", "Stuck"], "repair": ["Repariert", "Repaired"], "repair-failed": ["Reparatur gescheitert", "Repair failed"],
+  "agent": ["Agent gestartet", "Agent started"], "agent-failed": ["Agent ließ sich nicht starten", "Agent could not be started"],
+  "agent-none": ["Kein Agent möglich, das Projekt liegt nicht auf diesem Rechner", "No agent possible, the project is not on this machine"],
+  "agent-limit": ["Kein weiterer Agent, mehrere haben es nicht behoben", "No further agent, several did not fix it"],
+  "sent": ["Gemeldet", "Reported"], "send-failed": ["Meldung nicht verschickt", "Message not sent"],
+  "green": ["Wieder grün", "Green again"], "solved": ["Hängt nicht mehr", "No longer stuck"], "closed": ["Gemergt oder geschlossen", "Merged or closed"],
+  "error": ["Prüfung gescheitert", "Check failed"], "main-error": ["Hauptbranches nicht vollständig geprüft", "Default branches not fully checked"],
+};
+const CHANNEL: Record<Channel, [de: string, en: string]> = { push: ["Push", "Push"], telegram: ["Telegram", "Telegram"], email: ["E-Mail", "Email"] };
+export function eventText(e: WatchEvent, l: Lang): string {
+  const i = l === "en" ? 1 : 0, ch = e.channels?.length ? e.channels.map(c => CHANNEL[c][i]).join(", ") : "";
+  if (e.kind === "found" && e.reason) return EVENT.found[i] + ": " + TEXT[e.reason][i];
+  if (e.kind === "repair" && e.reason) return (DID[e.reason] || EVENT.repair)[i];
+  return EVENT[e.kind][i] + (ch ? (e.kind === "sent" ? (i ? " by " : " per ") : ": ") + ch : "");
+}
+// Neueste zuerst. Dieselbe Störung alle 10 Minuten zählt hoch, sonst verdrängte sie alles andere
+const REPEAT = /^(error|main-error|repair-failed|agent-failed|send-failed)$/;
+const same = (a: WatchEvent, b: WatchEvent) => a.kind === b.kind && a.repo === b.repo && a.number === b.number && a.error === b.error && a.channels?.join() === b.channels?.join();
+export function addEvent(log: WatchEvent[], e: WatchEvent): WatchEvent[] {
+  const i = REPEAT.test(e.kind) ? log.slice(0, 10).findIndex(x => same(x, e)) : -1;
+  return i < 0 ? [e, ...log].slice(0, MAX_LOG) : [{ ...e, n: (log[i].n || 1) + 1 }, ...log.slice(0, i), ...log.slice(i + 1)];
+}
+
 // ---------- Ablauf ----------
 // seen je PR: Grund, seit wann, schon gemeldet. Verschwindet der Grund, fällt der Eintrag weg; kommt er wieder, zählt er neu
 type Seen = { reason: Reason; since: number; told?: boolean };
@@ -264,17 +299,22 @@ const MAX_ERRORS = 3;
 // Commit, ohne Obergrenze ginge das bei einer unlösbaren CI ewig weiter. Bleibt, solange der PR offen ist
 type Agents = { sha: string; count: number; ok: boolean };
 export const MAX_AGENTS = 3;
-export type PrWatchState = { seen: Record<string, Seen>; fixed?: Record<string, Fixed>; agents?: Record<string, Agents>; at?: number; hanging?: Hanging[]; checked?: number; error?: string; mainError?: string; sent?: Sent[] };
+export type PrWatchState = { seen: Record<string, Seen>; fixed?: Record<string, Fixed>; agents?: Record<string, Agents>; at?: number; hanging?: Hanging[]; checked?: number; error?: string; mainError?: string; sent?: Sent[];
+  // cases: Fälle, deren Anfang im Verlauf steht und deren Ende noch fehlt
+  log?: WatchEvent[]; cases?: Record<string, Case> };
 export type PrWatchDeps = {
   settings: () => PrWatchSettings; state: PrWatchState; save: (s: PrWatchState) => void;
   load: () => Promise<PrInfo[]>; mains: (skip: Set<string>) => Promise<Mains>; send: Record<Channel, (l: Hanging[]) => Promise<void>>;
   repair: (p: PrInfo, r: Reason) => Promise<void>;
   // Agent zum Beheben: "wait" gerade nicht (es arbeitet schon einer daran, zu viele), "none" nicht möglich, sonst startet ihn der Aufruf
-  agent: (p: PrInfo, r: Reason) => Promise<"wait" | "none" | (() => Promise<void>)>;
+  agent: (p: PrInfo, r: Reason) => Promise<"wait" | "none" | (() => Promise<{ pane: string; dir: string } | void>)>;
   ready: () => boolean;   // GitHub-Verbindung da, kein Update im Gang
   quiet: () => boolean;   // Ruhezeit: prüfen ja, melden erst danach
   now?: () => number;
+  changed?: () => void;   // Prüfung begonnen oder fertig: die offenen Apps laden neu
 };
+const isCi = (r: Reason) => r === "ci-failed" || r === "ci-long";
+const err = (e: any) => String(e?.message || e).slice(0, 200);
 export class PrWatcher {
   state: PrWatchState;
   running = false;
@@ -282,6 +322,12 @@ export class PrWatcher {
   constructor(private d: PrWatchDeps) { this.state = { ...d.state, seen: d.state.seen || {} }; }
   private now() { return (this.d.now || Date.now)(); }
   private set(s: PrWatchState) { this.state = s; this.d.save(s); }
+  // Sofort speichern: ein gestarteter Agent steht auch nach einem Absturz im Verlauf
+  private note(kind: EventKind, c: Case | null, more: Partial<WatchEvent> = {}) {
+    this.set({ ...this.state, log: addEvent(this.state.log || [], { at: this.now(), kind, ...(c || {}), ...more }) });
+  }
+  // Nächste Prüfung nach Plan, null: aus oder gleich
+  get next(): number | null { return this.d.settings().on && this.tried ? this.tried + EVERY : null; }
 
   async tick(): Promise<void> {
     if (!this.d.settings().on || this.running || !this.d.ready() || this.now() - this.tried < EVERY) return;
@@ -291,6 +337,7 @@ export class PrWatcher {
   async check(notify: boolean): Promise<void> {
     if (this.running) throw new PrWatchError(409, "Prüfung läuft schon");
     this.running = true;
+    this.d.changed?.();
     try {
       if (notify) this.tried = this.now();
       const skipped = () => new Set(this.d.settings().skip.map(x => x.toLowerCase()));
@@ -298,6 +345,7 @@ export class PrWatcher {
       const now = this.now(), s = this.d.settings(), skip = skipped();
       const prs = all.filter(p => !skip.has(p.repo.toLowerCase())), items = [...prs, ...(s.main ? mains.list.filter(p => !skip.has(p.repo.toLowerCase())) : [])];
       const seen: Record<string, Seen> = {}, hanging: Hanging[] = [], due: string[] = [], fixed: Record<string, Fixed> = {};
+      const cases: Record<string, Case> = { ...this.state.cases };
       // Hauptbranch gerade nicht zu prüfen: der bisherige Stand bleibt, sonst käme danach alles noch einmal
       const keep = (k: string) => { const i = k.indexOf("@"), repo = k.slice(0, i); return i > 0 && s.main && !skip.has(repo.toLowerCase()) && (mains.bad === null || mains.bad.includes(repo)); };
       for (const [k, x] of Object.entries(this.state.seen)) if (keep(k)) seen[k] = x;
@@ -312,22 +360,32 @@ export class PrWatcher {
         const reason = j === "unknown" ? old?.reason : j;
         if (!reason) continue;
         const e = seen[key] = old?.reason === reason ? { ...old } : { reason, since: now };
+        const c: Case = { repo: p.repo, number: p.number, title: p.title, url: p.url, ...(p.main ? { main: p.base } : {}), reason };
+        const begin = () => { if (cases[key]?.reason !== reason) this.note("found", c); cases[key] = c; };
         const ripe = now - e.since >= WAIT[reason];
+        // Der alte Grund ist vorbei, ein anderer hält den PR noch auf
+        const prev = cases[key];
+        if (prev && prev.reason !== reason && j !== "unknown") {
+          const ended = isCi(prev.reason) ? p.ci === "ok" && "green" : prev.reason === "conflict" && p.mergeable === "yes" && "solved";
+          if (ended) { this.note(ended, prev); delete cases[key]; }
+        }
         let t = fix?.tries[reason], repair: Hanging["repair"] = t?.ok ? "done" : t && t.errors >= MAX_ERRORS ? "failed" : undefined;
         // Nach 10 Minuten selbst versuchen, auch in der Ruhezeit. Danach zählt die Frist bis zur Meldung neu
         if (notify && s.on && s.repair && !repair && j !== "unknown" && now - e.since >= REPAIR_AFTER && canRepair(p, reason)) {
-          try { await this.d.repair(p, reason); t = { ok: true, errors: 0 }; e.since = now; delete e.told; repair = "now"; }
-          catch (x: any) { console.error("PR-Wächter, Reparatur " + key + ":", x?.message || x); t = { ok: false, errors: (t?.errors || 0) + 1 }; if (t.errors >= MAX_ERRORS) repair = "failed"; }
+          try { await this.d.repair(p, reason); begin(); this.note("repair", c); t = { ok: true, errors: 0 }; e.since = now; delete e.told; repair = "now"; }
+          catch (x: any) { console.error("PR-Wächter, Reparatur " + key + ":", x?.message || x); begin(); this.note("repair-failed", c, { error: err(x) }); t = { ok: false, errors: (t?.errors || 0) + 1 }; if (t.errors >= MAX_ERRORS) repair = "failed"; }
           (fixed[key] ||= { sha: p.sha, tries: {} }).tries[reason] = t;
         }
         // Laufende CI ist erst nach einer Stunde ein Grund, vorher gehört sie nicht in die Liste
         if (reason === "ci-long" && !ripe) continue;
+        // Der Rest ist oft nur ein Übergang: Agents setzen Auto-Merge gleich nach dem Anlegen, ein grüner PR wird sofort gemergt
+        if (ripe || reason === "conflict" || reason === "ci-failed") begin();
         // Ein Agent erst, wenn der Grund lange genug besteht und der Neustart der CI nichts gebracht hat
         let ag: Hanging["agent"] = agents[key]?.sha === p.sha ? (agents[key].ok ? "started" : "failed") : undefined;
         if (s.agent && !ag && j !== "unknown" && ripe && repair !== "now" && (reason === "conflict" || (reason === "ci-failed" && p.runs.length > 0 && (!s.repair || !!repair || !canRepair(p, reason))))) {
           if ((agents[key]?.count || 0) >= MAX_AGENTS) ag = "limit";
           else if (notify && s.on) {
-            const go = await this.d.agent(p, reason).catch(x => { console.error("PR-Wächter, Agent " + key + ":", x?.message || x); return "wait" as const; });
+            const go = await this.d.agent(p, reason).catch(x => { console.error("PR-Wächter, Agent " + key + ":", x?.message || x); this.note("agent-failed", c, { error: err(x) }); return "wait" as const; });
             if (go === "none") ag = "none";
             else if (go !== "wait") {
               // Erst merken, dann starten: auch nach einem Absturz gibt es nie zwei Agents zum selben Commit
@@ -335,13 +393,26 @@ export class PrWatcher {
               this.set({ ...this.state, agents: { ...this.state.agents, [key]: agents[key] } });
               ag = "started";
               delete e.told; // Hing der PR schon gemeldet und wartend: der Start ist eine neue Nachricht wert
-              try { await go(); } catch (x: any) { console.error("PR-Wächter, Agent " + key + ":", x?.message || x); agents[key] = { ...agents[key], ok: false }; ag = "failed"; }
+              try { const a = await go(); this.note("agent", c, a ? { pane: a.pane, dir: a.dir } : {}); }
+              catch (x: any) { console.error("PR-Wächter, Agent " + key + ":", x?.message || x); this.note("agent-failed", c, { error: err(x) }); agents[key] = { ...agents[key], ok: false }; ag = "failed"; }
             }
           }
         }
+        if ((ag === "none" || ag === "limit") && this.state.hanging?.find(h => keyOf(h) === key)?.agent !== ag) this.note(ag === "none" ? "agent-none" : "agent-limit", c);
         hanging.push({ ...(p.main ? { main: p.base } : {}), repo: p.repo, number: p.number, title: p.title, url: p.url, reason, ...(reason === "ci-failed" && p.failed.length ? { failed: p.failed.slice(0, 10) } : {}), ...(repair ? { repair } : {}), ...(ag ? { agent: ag } : {}) });
         if (ripe && repair !== "now" && !e.told) due.push(key);
       }
+      // Was nicht mehr hängt. Läuft die CI noch (etwa nach dem Neustart), ist der Ausgang offen
+      for (const [k, c] of Object.entries(cases)) {
+        if (keep(k) || hanging.some(h => keyOf(h) === k)) continue;
+        const p = items.find(x => keyOf(x) === k);
+        const ci = isCi(c.reason);
+        if (ci && p?.ci === "run") continue;
+        delete cases[k];
+        // Ausgelassen, abgeschaltet oder Workflow gelöscht: nichts ist gelöst, der Fall endet still
+        if (p) this.note(ci && p.ci === "ok" ? "green" : "solved", c); else if (!c.main && !skip.has(c.repo.toLowerCase())) this.note("closed", c);
+      }
+      if (mains.error) this.note("main-error", null, { error: mains.error.slice(0, 200) });
       let sent = this.state.sent;
       if (notify && s.on && due.length && !this.d.quiet()) {
         const list = hanging.filter(h => due.includes(keyOf(h)));
@@ -350,12 +421,16 @@ export class PrWatcher {
           catch (e: any) { return { channel, error: String(e?.message || e).slice(0, 200) }; }
         }));
         // Kam die Meldung nirgends an, beim nächsten Mal noch einmal versuchen
-        if (sent.some(x => !x.error)) for (const k of due) seen[k].told = true;
+        const okay = sent.filter(x => !x.error).map(x => x.channel);
+        if (okay.length) for (const h of list) this.note("sent", cases[keyOf(h)], { channels: okay });
+        for (const x of sent) if (x.error) this.note("send-failed", null, { channels: [x.channel], error: x.error });
+        if (okay.length) for (const k of due) seen[k].told = true;
       }
-      this.set({ seen, ...(Object.keys(fixed).length ? { fixed } : {}), ...(Object.keys(agents).length ? { agents } : {}), at: now, hanging, checked: prs.length, ...(mains.error ? { mainError: mains.error.slice(0, 200) } : {}), ...(sent ? { sent } : {}) });
+      this.set({ log: this.state.log || [], ...(Object.keys(cases).length ? { cases } : {}), seen, ...(Object.keys(fixed).length ? { fixed } : {}), ...(Object.keys(agents).length ? { agents } : {}), at: now, hanging, checked: prs.length, ...(mains.error ? { mainError: mains.error.slice(0, 200) } : {}), ...(sent ? { sent } : {}) });
     } catch (e: any) {
       // Letzter Stand bleibt stehen, sonst käme nach einer Störung alles noch einmal
+      this.note("error", null, { error: err(e) });
       this.set({ ...this.state, error: String(e?.message || e).slice(0, 200) });
-    } finally { this.running = false; }
+    } finally { this.running = false; this.d.changed?.(); }
   }
 }

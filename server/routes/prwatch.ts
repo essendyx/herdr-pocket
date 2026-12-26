@@ -1,5 +1,5 @@
 // Einstellungen des PR-Wächters: lesen, ändern, sofort prüfen (siehe prwatch.ts)
-import { mergePrWatch, PrWatchError, reasonText, type PrWatcher, type PrWatchSettings } from "../prwatch.ts";
+import { mergePrWatch, PrWatchError, eventText, reasonText, type PrWatcher, type PrWatchSettings } from "../prwatch.ts";
 import type { Channel } from "../dayreport.ts";
 import type { Lang } from "../i18n.ts";
 import { type Route } from "../route.ts";
@@ -7,7 +7,7 @@ import { json, fail } from "../http.ts";
 
 export type PrWatchRouteDeps = {
   watcher: PrWatcher; settings: () => PrWatchSettings; save: (s: PrWatchSettings) => void;
-  gh: () => boolean; ready: (c: Channel) => boolean; devices: () => number; sender: () => string; lang: () => Lang;
+  gh: () => boolean; ready: (c: Channel) => boolean; devices: () => number; sender: () => string; lang: () => Lang; quiet: () => boolean;
   tg: () => { on: boolean; groups: { id: string; title: string }[]; def: string };
 };
 const PATH = "/api/settings/pr-watch";
@@ -16,7 +16,8 @@ export function prWatchRoutes(d: PrWatchRouteDeps): Route {
   const view = () => {
     const s = d.watcher.state;
     return json({
-      ...d.settings(), gh: d.gh(), ready: { push: d.devices() > 0, telegram: d.ready("telegram"), email: d.ready("email") }, sender: d.sender(), tg: d.tg(), running: d.watcher.running,
+      ...d.settings(), gh: d.gh(), ready: { push: d.devices() > 0, telegram: d.ready("telegram"), email: d.ready("email") }, sender: d.sender(), tg: d.tg(), running: d.watcher.running, next: d.watcher.next, quiet: d.quiet(),
+      log: (s.log || []).map(e => ({ ...e, text: eventText(e, d.lang()) })),
       last: s.at || s.error ? { at: s.at ?? null, checked: s.checked ?? 0, hanging: (s.hanging || []).map(h => ({ ...h, text: reasonText(h, d.lang()) })), sent: s.sent || [], error: s.error || "", mainError: s.mainError || "" } : null,
     });
   };

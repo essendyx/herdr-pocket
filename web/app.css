@@ -463,6 +463,28 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .chips button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--fg); font-weight: 600; }
 #dayGroup .field + .btn, #prwGroup .field + .btn { align-self: flex-end; }
 .prwlist a { color: var(--accent); }
+/* Seite PR-Wächter (app/prwaechter.js) */
+.prwwrap { display: contents; }
+.prwpage { display: grid; gap: 18px; padding-block: 14px 24px; max-width: 860px; }
+.prwpage > *, .prwsec > * { min-width: 0; }
+.prwsec h3 { margin: 0 0 8px; font-size: 15px; }
+.prwsec .jempty { margin-top: 0; }
+.prwpage .lbl { overflow-wrap: anywhere; }
+.prwpage .row .btn { flex: none; }
+.prwstat .dot { margin: 0; flex: none; }
+.prwnums { display: grid; grid-template-columns: repeat(3, 1fr); border-top: 1px solid var(--line); }
+.prwnum { padding: 10px 14px; display: grid; min-width: 0; }
+.prwnum + .prwnum { border-left: 1px solid var(--line); }
+.prwnum b { font-size: 20px; }
+.prwnum span { color: var(--muted); font-size: 12.5px; }
+.prwnum.bad b, .prwlog .bad .lbl b { color: #d14343; }
+.prwlog .good .lbl b { color: var(--ok, #2f9e6b); }
+.prwlog .row { align-items: flex-start; }
+.prwlog .lbl b { font-weight: 600; }
+.prwlog time { flex: none; width: 92px; color: var(--muted); font-size: 13px; padding-top: 1px; }
+.prwpage .hint { margin: 0; }
+.prwlog .lbl .btn { display: block; margin-top: 8px; }
+@media (max-width: 599px) { .prwlog time { width: 72px; } }
 #dayGroup .chips button[disabled], #prwGroup .chips button[disabled] { opacity: 0.5; cursor: default; }
 
 .toast { position: absolute; z-index: 50; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); transform: translate(-50%, 20px); opacity: 0; background: var(--fg); color: var(--bg); padding: 8px 14px; border-radius: 10px; font-size: 13.5px; transition: all 0.2s; pointer-events: none; width: max-content; max-width: min(92vw, 520px); white-space: normal; overflow-wrap: anywhere; text-align: center; box-sizing: border-box; }
@@ -1351,8 +1373,11 @@ input, textarea, select { font-size: 16px !important; }
 
 /* Backlog (app/backlog.js) */
 .blnav { position: relative; }
+/* Sieben Symbole neben dem App-Namen: am Rechner enger, sonst liegen sie über ihm */
+@media (min-width: 960px) { #p-list > .topbar { gap: 2px; } #p-list > .topbar .iconbtn { width: 34px; } #p-list > .topbar .brand { margin-left: 6px; } #p-list > .topbar .brand b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
 .blnav .badge { top: 0; left: auto; right: -2px; }
 .blnav .badge, .rail [data-tab="backlog"] .badge { background: var(--accent); }
+.badge[data-prw-badge] { background: var(--blocked) !important; }
 .bllist { display: grid; gap: 12px; }
 .blcard { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; display: grid; gap: 8px; }
 .blcard.started { border-color: var(--accent); }
