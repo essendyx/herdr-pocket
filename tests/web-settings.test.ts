@@ -190,6 +190,30 @@ test("Einstellungen: Stimme, Telegram und Anhänge", async () => {
   await w.happyDOM.abort(); w.close();
 });
 
+test("Telegram: Token löschen fragt nach, Standardgruppe entfernen fragt nach der neuen", async () => {
+  const w = await boot();
+  const d = w.document, tg = () => d.getElementById("tgGroup")!;
+  (d.querySelector('.tabbar [data-tab="settings"]') as any).click();
+  await until(() => d.querySelector("[data-gclear]"));
+  calls.length = 0;
+  (d.querySelector("[data-gclear]") as any).click();
+  expect(d.getElementById("sheetHost")!.textContent).toContain("Bot-Token löschen?");
+  expect(calls.some(c => c.m === "PUT")).toBe(false);
+  (d.querySelector('#sheetHost [data-act="0"]') as any).click();
+  await until(() => calls.some(c => c.m === "PUT"));
+  expect(calls.find(c => c.m === "PUT")).toMatchObject({ p: "/api/settings/telegram", body: { clearKey: true } });
+  await until(() => tg().querySelector('[data-gdel="-1"]'));
+  (tg().querySelector('[data-gdel="-1"]') as any).click();
+  const host = d.getElementById("sheetHost")!;
+  expect(host.textContent).toContain("Standardgruppe „Allgemein“ entfernen?");
+  expect(host.textContent).toContain("neuer Standard:");
+  expect(calls.some(c => c.m === "DELETE")).toBe(false);
+  (host.querySelector('[data-act="0"]') as any).click();
+  await until(() => calls.some(c => c.m === "DELETE"));
+  expect(calls.find(c => c.m === "DELETE")).toMatchObject({ p: "/api/settings/telegram/groups/-1", body: { next: "-2" } });
+  await w.happyDOM.abort(); w.close();
+});
+
 test("Einstellungen: Speicherplatz zeigt freien Platz und Caches, ein Klick leert sie", async () => {
   const w = await boot();
   const d = w.document;
@@ -450,8 +474,7 @@ test("Ordner-Vertrauen selbst bestätigen: Schalter in den Einstellungen, PUT sc
   await tick(30);
   await eventually(() => expect(sw.getAttribute("aria-checked")).toBe("true"));
   const put = calls.find(c => c.p === "/api/settings" && c.m === "PUT")!;
-  expect(put.body.autoTrust).toBe(true);
-  expect(put.body.notify).toEqual({ blocked: true, done: true, working: false });
+  expect(put.body).toEqual({ autoTrust: true });
   await w.happyDOM.abort(); w.close();
 });
 
@@ -569,7 +592,7 @@ test("Systemzustand: Browser neu starten direkt an der Browser-Zeile, Lade-Zusta
   } finally { fake.DOCTOR = null; fake.bhealth = null; fake.bhealthAfter = null; fake.brestartFail = null; }
 });
 
-test("Einstellungen: Push-Details schalten notify.detail, Vorgabe aus, ganzes Objekt geht mit", async () => {
+test("Einstellungen: Push-Details schalten notify.detail, Vorgabe aus, nur die Änderung geht mit", async () => {
   const w = await openSettings();
   const d = w.document;
   const sw = d.querySelector('[data-sw="detail"]') as any;
@@ -580,13 +603,12 @@ test("Einstellungen: Push-Details schalten notify.detail, Vorgabe aus, ganzes Ob
   await tick(40);
   await eventually(() => expect(sw.getAttribute("aria-checked")).toBe("true"));
   let put = calls.find(c => c.p === "/api/settings" && c.m === "PUT")!;
-  expect(put.body.notify).toEqual({ blocked: true, done: true, working: false, detail: true });
-  expect(put.body.quiet).toBe(true);
+  expect(put.body).toEqual({ notify: { detail: true } });
   calls.length = 0;
   (d.querySelector('[data-sw="done"]') as any).click();
   await tick(40);
   put = calls.find(c => c.p === "/api/settings" && c.m === "PUT")!;
-  expect(put.body.notify).toEqual({ blocked: true, done: false, working: false, detail: true });
+  expect(put.body).toEqual({ notify: { done: false } });
   calls.length = 0;
   sw.click();
   await tick(40);
@@ -791,9 +813,9 @@ test("Einstellungen: Standard-Effort je Modell wählen und zurücksetzen", async
     // Nur Modelle mit Effort-Stufen
     expect(sel("opencode|litellm/qwen")).toBeNull();
     const put = async (k: string, v: string) => { calls.length = 0; sel(k).value = v; sel(k).dispatchEvent(new w.Event("change", { bubbles: true })); await until(() => calls.some(c => c.m === "PUT" && c.p === "/api/settings")); return calls.find(c => c.m === "PUT" && c.p === "/api/settings")!.body.effortDefaults; };
-    expect(await put("claude|opus", "medium")).toEqual({ claude: { sonnet: "low", opus: "medium" } });
+    expect(await put("claude|opus", "medium")).toEqual({ claude: { opus: "medium" } });
     await tick();
-    expect((await put("claude|sonnet", "")).claude.sonnet).toBeUndefined();
+    expect(await put("claude|sonnet", "")).toEqual({ claude: { sonnet: "" } });
     await w.happyDOM.abort(); w.close();
   } finally { delete fake.EFFORTS; }
 });

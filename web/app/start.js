@@ -129,9 +129,8 @@
   document.addEventListener("toggle", e => { const d = e.target; if (d && d.dataset && d.dataset.tipx) tipOpen[d.dataset.tipx] = d.open; }, true);
   document.addEventListener("change", e => {
     if (e.target?.dataset?.modelDefault) {
-      const key = e.target.dataset.modelDefault, defs = { ...(H.settings.modelDefaults || {}) };
-      if (e.target.value) defs[key] = splitPick(e.target.value); else delete defs[key];
-      API.put("/api/settings", { ...H.settings, modelDefaults: defs }).then(s => { H.settings = s; toast("Gespeichert"); }, err => { toast(err.message); const el = $("#modelDefaultsGroup"); if (el) el.innerHTML = modelDefaultsHTML(); }); return;
+      const key = e.target.dataset.modelDefault, pick = e.target.value ? splitPick(e.target.value) : null;
+      API.put("/api/settings", { modelDefaults: { [key]: pick } }).then(s => { H.settings = s; toast("Gespeichert"); }, err => { toast(err.message); const el = $("#modelDefaultsGroup"); if (el) el.innerHTML = modelDefaultsHTML(); }); return;
     }
     if (e.target?.dataset?.effortDefault) { H.saveEffort(e.target.dataset.effortDefault, e.target.value); return; }
     if (e.target.id === "fModel") { e.target.blur(); saveFeat({ localModel: e.target.value }); return; }

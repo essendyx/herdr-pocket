@@ -2155,10 +2155,14 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (used.length) return fail(409, "Wird noch von Aufträgen genutzt: " + used.join(", "));
     const by = tgUser(s => s.tgChat === id);
     if (by) return fail(409, by === "prwatch" ? "Der PR-Wächter schickt noch in diese Gruppe, erst dort umstellen" : "Der Tagesrückblick schickt noch in diese Gruppe, erst dort umstellen");
+    // Standardgruppe: die nächste rückt nicht still nach, die App fragt, welche es sein soll
+    const next = String((await body())?.next || ""), rest = telegramGroups(STATE_DIR).filter(g => g.id !== id);
+    if (next && !rest.some(g => g.id === next)) return fail(400, "Diese Gruppe gibt es nicht mehr");
+    if (!next && rest.length && telegramView(STATE_DIR).chat === id) return fail(409, "Das ist die Standardgruppe, erst eine andere als Standard wählen");
     // Gemerkt, aber Telegram dort aus: die Wahl ist nicht zu sehen und darf nicht im Weg stehen
     if (prWatchSettings.tgChat === id) { prWatchSettings = { ...prWatchSettings, tgChat: "" }; writeJson("pr-watch.json", prWatchSettings); }
     if (daySettings.tgChat === id) { daySettings = { ...daySettings, tgChat: "" }; writeJson("day-report.json", daySettings); }
-    removeTelegramGroup(STATE_DIR, id);
+    removeTelegramGroup(STATE_DIR, id, next);
     return json(telegramView(STATE_DIR));
   }
   if (req.method === "POST" && p === "/api/settings/telegram/test") {
@@ -2899,8 +2903,10 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (n) { writeJson("seen.json", seen); scheduleState(); }
     return json({ marked: n });
   }
+  // Nur Genanntes ändert sich: die App schickt bloß die Änderung, sonst überschriebe ein älterer offener Tab Neueres
   if (req.method === "PUT" && p === "/api/settings") {
     const b = await body();
+    const flag = (v: unknown, old: boolean) => (typeof v === "boolean" ? v : old), n = b.notify, was = settings.notify;
     const sleepHours = SLEEP_HOURS.includes(Number(b.sleepHours)) ? Number(b.sleepHours) : settings.sleepHours;
     const lang = b.lang === "de" || b.lang === "en" ? b.lang : settings.lang || "en";
     let modelDefaults = settings.modelDefaults;
@@ -2909,13 +2915,14 @@ async function route(req: Request, url: URL): Promise<Response> {
       // Geprüft wird nur, was sich ändert: eine früher gültige Vorgabe, deren Modell inzwischen fehlt
       // (Codex entfernt, API-Modell gewechselt), darf das Speichern anderer Einstellungen nicht blockieren.
       // Sie bleibt stehen und wird beim Auflösen übersprungen (defaultForArea).
-      const prev: any = settings.modelDefaults || {}, next: any = {};
+      // Nur Genanntes ändert sich, null nimmt eine Vorgabe weg
+      const prev: any = settings.modelDefaults || {}, next: any = { ...prev };
       const allowed: Record<string, string[] | null> = { global: null, optimize: null, talk: null, agent: FEATURES.kinds || [], job: jobEngines() };
       for (const [area, value] of Object.entries(b.modelDefaults)) {
         if (!(area in allowed)) return fail(400, "Unbekannter Modellbereich");
-        if (value === null) continue;
+        if (value === null) { delete next[area]; continue; }
         const v = value as any, old = prev[area];
-        if (old && v?.engine === old.engine && v?.model === old.model) { next[area] = old; continue; }
+        if (old && v?.engine === old.engine && v?.model === old.model) continue;
         const cat = typeof v?.engine === "string" ? catalogOf(modelCatalogs(), v.engine) : null;
         if (!cat || typeof v.model !== "string" || !cat.models.some(m => m.id === v.model)) return fail(400, "Unbekanntes Modell");
         if (allowed[area] && !allowed[area]!.includes(cat.engine)) return fail(400, "Diese KI kann das hier nicht");
@@ -2931,8 +2938,8 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (b.costCap !== undefined) { try { costCap = parseCostCap(b.costCap); } catch (e) { if (e instanceof BudgetError) return fail(400, e.message); throw e; } }
     const agentRows = cleanRows(b.agentRows, settings.agentRows);
     const hour = (v: unknown, old: number | undefined) => (v != null && Number.isInteger(Number(v)) && Number(v) >= 0 && Number(v) <= 23 ? Number(v) : old);
-    settings = { notify: { blocked: !!b.notify?.blocked, done: !!b.notify?.done, working: !!b.notify?.working, detail: typeof b.notify?.detail === "boolean" ? b.notify.detail : settings.notify.detail === true, ask: typeof b.notify?.ask === "boolean" ? b.notify.ask : settings.notify.ask !== false, buttons: typeof b.notify?.buttons === "boolean" ? b.notify.buttons : settings.notify.buttons !== false },
-      quiet: !!b.quiet, quietFrom: hour(b.quietFrom, settings.quietFrom), quietTo: hour(b.quietTo, settings.quietTo), quietAll: typeof b.quietAll === "boolean" ? b.quietAll : settings.quietAll === true, sleepHours, lang, name: cleanName(b.name, settings.name || "herdr"), autoTrust: typeof b.autoTrust === "boolean" ? b.autoTrust : !!settings.autoTrust, modelDefaults, ...(effortDefaults ? { effortDefaults } : {}),
+    settings = { notify: { blocked: flag(n?.blocked, !!was.blocked), done: flag(n?.done, !!was.done), working: flag(n?.working, !!was.working), detail: flag(n?.detail, was.detail === true), ask: flag(n?.ask, was.ask !== false), buttons: flag(n?.buttons, was.buttons !== false) },
+      quiet: flag(b.quiet, !!settings.quiet), quietFrom: hour(b.quietFrom, settings.quietFrom), quietTo: hour(b.quietTo, settings.quietTo), quietAll: typeof b.quietAll === "boolean" ? b.quietAll : settings.quietAll === true, sleepHours, lang, name: cleanName(b.name, settings.name || "herdr"), autoTrust: typeof b.autoTrust === "boolean" ? b.autoTrust : !!settings.autoTrust, modelDefaults, ...(effortDefaults ? { effortDefaults } : {}),
       hangMin: b.hangMin != null && HANG_MINUTES.includes(Number(b.hangMin)) ? Number(b.hangMin) : hangMinOf(settings),
       weekWarn: b.weekWarn != null && WEEK_WARN_OPTS.includes(Number(b.weekWarn)) ? Number(b.weekWarn) : weekWarnOf(settings), brief: typeof b.brief === "boolean" ? b.brief : settings.brief === true, handover: typeof b.handover === "boolean" ? b.handover : settings.handover !== false, ...(costCap ? { costCap } : {}), ...(optFavs ? { optFavs } : {}), ...(agentRows ? { agentRows } : {}), ...pickPrefs(b, settings) };
     setAppLang(lang);

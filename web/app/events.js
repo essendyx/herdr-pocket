@@ -482,9 +482,10 @@
     if (t.dataset.sw) {
       const k = t.dataset.sw, on = t.getAttribute("aria-checked") !== "true";
       // Diese stehen direkt in den Einstellungen, die übrigen unter notify
-      const patch = ["quiet", "autoTrust", "quietAll", "handover", "brief"].includes(k) ? { [k]: on } : { notify: { ...H.settings.notify, [k]: on } };
+      const own = ["quiet", "autoTrust", "quietAll", "handover", "brief"].includes(k), send = own ? { [k]: on } : { notify: { [k]: on } };
+      const patch = own ? send : { notify: { ...H.settings.notify, [k]: on } };
       let first = true;
-      H.saveSet(patch, () => { const b = document.querySelector('[data-sw="' + k + '"]') || t; b.setAttribute("aria-checked", String(first ? on : !on)); first = false; });
+      H.saveSet(patch, () => { const b = document.querySelector('[data-sw="' + k + '"]') || t; b.setAttribute("aria-checked", String(first ? on : !on)); first = false; }, send);
       if (k === "brief" && on) loadBrief();
       return;
     }
@@ -492,7 +493,7 @@
     if (secClick(t)) return;
     if (t.closest("[data-name-save]")) {
       const n = $("#sName").value;
-      API.put("/api/settings", { ...H.settings, name: n }).then(s => { H.settings = s; $("#sName").value = s.name; showName(s.name); syncAppIcon(); toast("Gespeichert"); }).catch(err => toast(err.message));
+      API.put("/api/settings", { name: n }).then(s => { H.settings = s; $("#sName").value = s.name; showName(s.name); syncAppIcon(); toast("Gespeichert"); }).catch(err => toast(err.message));
       return;
     }
     if (t.dataset.clock !== undefined && t.closest(".set")) {

@@ -57,3 +57,30 @@ test("PR-Wächter: Gruppe wählen, bleibt gespeichert, Meldung geht dorthin, Gru
   expect((await t.api("DELETE", TG + "/groups/-200")).status).toBe(200);
   expect((await t.api("GET", PR)).body.tgChat).toBe("");
 }, 60000);
+
+test("Standardgruppe: rückt nur nach, wenn die neue genannt ist; Bot-Token löschen lässt die Gruppen stehen", async () => {
+  await t.api("PUT", DAY, { channels: ["push"] });
+  expect((await t.api("DELETE", TG + "/groups/-100")).status).toBe(409);
+  expect((await t.api("DELETE", TG + "/groups/-100", { next: "-999" })).status).toBe(400);
+  await t.api("PUT", TG, { chat: "-100" });
+  const r = await t.api("DELETE", TG + "/groups/-100", { next: "-300" });
+  expect(r.body).toMatchObject({ chat: "-300", groups: [{ id: "-300" }] });
+  const c = await t.api("PUT", TG, { clearKey: true });
+  expect(c.body).toMatchObject({ chat: "-300", keyHint: null });
+  expect(existsSync(join(t.state, "telegram.key"))).toBe(false);
+}, 30000);
+
+test("Allgemeine Einstellungen: nur Genanntes ändert sich, ein zweites Gerät überschreibt nichts", async () => {
+  const S = "/api/settings", put = (b: any) => t.api("PUT", S, b);
+  await put({ notify: { working: true }, quiet: true, quietFrom: 21, name: "Alfred", costCap: "5", optFavs: ["claude|opus"] });
+  await put({ notify: { done: false } });
+  const s = (await put({ theme: "dark" })).body;
+  expect(s).toMatchObject({ notify: { blocked: true, done: false, working: true }, quiet: true, quietFrom: 21, name: "Alfred", costCap: 5, optFavs: ["claude|opus"], theme: "dark" });
+  expect((await t.api("GET", S)).body).toEqual(s);
+  // Modellvorgaben je Bereich, null nimmt eine weg
+  const pick = { engine: "openai", model: "probe" };
+  expect((await t.api("PUT", "/api/settings/ai", { provider: "openai", baseUrl: "http://127.0.0.1:9/v1", model: "probe" })).status).toBe(200);
+  await put({ modelDefaults: { optimize: pick } });
+  expect((await put({ modelDefaults: { global: pick } })).body.modelDefaults).toEqual({ optimize: pick, global: pick });
+  expect((await put({ modelDefaults: { optimize: null } })).body.modelDefaults).toEqual({ global: pick });
+}, 30000);

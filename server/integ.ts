@@ -57,9 +57,10 @@ export function saveTelegramGroup(dir: string, g: TgGroup) {
   if (i >= 0) list[i] = g; else list.push(g);
   writeJson("telegram.json", { ...f, chat: f.chat || g.id, groups: list }, dir);
 }
-export function removeTelegramGroup(dir: string, id: string) {
+// next: neue Standardgruppe, falls die bisherige geht
+export function removeTelegramGroup(dir: string, id: string, next = "") {
   const f = tgFile(dir), list = telegramGroups(dir).filter(x => x.id !== id);
-  writeJson("telegram.json", { ...f, chat: f.chat === id ? list[0]?.id || "" : f.chat || "", groups: list }, dir);
+  writeJson("telegram.json", { ...f, chat: f.chat === id ? next || list[0]?.id || "" : f.chat || "", groups: list }, dir);
 }
 // Name der Gruppe über den Bot: klappt nur, wenn der Bot Mitglied ist, prüft also gleich die Einrichtung
 export async function telegramChatTitle(token: string, id: string, fetchFn: typeof fetch = fetch): Promise<string> {
