@@ -39,3 +39,16 @@ test("Auftrag: Befehle für Konflikt und rote CI, ohne Titel aus GitHub", () => 
     expect(c).toContain("origin/main"); expect(r).toContain("gh run view 5 -R me/shop --log-failed");
   }
 });
+
+test("Hauptbranch: eigener Branch und eigener PR, nie auf den Hauptbranch pushen, nur ein Agent je Repo", () => {
+  const m: PrInfo = { ...p, main: true, number: 9, title: "CI", head: "main", url: "https://github.com/me/shop/actions/runs/5" };
+  expect(fixable(m)).toBe(true); expect(fixBranch(m)).toBe("autofix/main-9-abcdef1");
+  for (const l of ["de", "en"] as const) {
+    const t = fixPrompt(m, "ci-failed", l);
+    for (const x of ["git reset --hard origin/main", "git push -u origin HEAD", "gh pr create -R me/shop --base main", "gh run view 5 -R me/shop --log-failed"]) expect(t).toContain(x);
+    expect(t).not.toContain("HEAD:refs/heads/main");
+  }
+  expect(mustWait(m, "shop", [ag({ status: "done", cwd: "/src/shop-autofix-main-8-1234567" })], [], 5)).toBe(true);
+  expect(mustWait(m, "shop", [ag({ status: "done", cwd: "/src/shop-autofix-pr-7-1234567" })], [], 5)).toBe(false);
+  expect(mustWait(m, "shop", [ag({ branch: "main" })], [], 5)).toBe(true);
+});

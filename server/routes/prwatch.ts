@@ -17,7 +17,7 @@ export function prWatchRoutes(d: PrWatchRouteDeps): Route {
     const s = d.watcher.state;
     return json({
       ...d.settings(), gh: d.gh(), ready: { push: d.devices() > 0, telegram: d.ready("telegram"), email: d.ready("email") }, sender: d.sender(), tg: d.tg(), running: d.watcher.running,
-      last: s.at || s.error ? { at: s.at ?? null, checked: s.checked ?? 0, hanging: (s.hanging || []).map(h => ({ ...h, text: reasonText(h, d.lang()) })), sent: s.sent || [], error: s.error || "" } : null,
+      last: s.at || s.error ? { at: s.at ?? null, checked: s.checked ?? 0, hanging: (s.hanging || []).map(h => ({ ...h, text: reasonText(h, d.lang()) })), sent: s.sent || [], error: s.error || "", mainError: s.mainError || "" } : null,
     });
   };
   return async (req, url) => {

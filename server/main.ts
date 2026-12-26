@@ -168,7 +168,7 @@ import { budgetRoutes } from "./routes/waechter.ts";
 import { nightRoutes } from "./routes/nightclean.ts";
 import { fixable, fixBranch, fixPrompt, mustWait, projectFor } from "./prfix.ts";
 import { prWatchRoutes } from "./routes/prwatch.ts";
-import { PrWatcher, cleanPrWatch, openPrs, repairPr, watchPush, watchText, watchTitle, type PrWatchState } from "./prwatch.ts";
+import { PrWatcher, cleanPrWatch, mainRuns, openPrs, repairPr, watchPush, watchText, watchTitle, type PrWatchState } from "./prwatch.ts";
 import { NightClean, runClean, cfgOf as nightCfgOf, stateOf as nightStateOf, cleanRefs, mergeRefs, seenWork, type AgentRef } from "./nightclean.ts";
 import { cleanRows } from "./agentrows.ts";
 import { loadFeatures, saveFeatures, availability, answersState, setAnswers, usageState, setUsage, tipsState, setTips } from "./features.ts";
@@ -4312,7 +4312,7 @@ function dayView() {
 }
 setInterval(() => { void dayReporter.tick().catch(e => console.error("Tagesrückblick:", e)); }, 30_000);
 
-// PR-Wächter (prwatch.ts): hängende eigene Pull Requests in allen Repos des GitHub-Kontos.
+// PR-Wächter (prwatch.ts): hängende eigene Pull Requests und rote Hauptbranches in allen Repos des GitHub-Kontos.
 // Kanäle wie beim Tagesrückblick.
 let prWatchSettings = cleanPrWatch(readJson("pr-watch.json", {}));
 // Wer von beiden Telegram als Kanal hat und die Bedingung erfüllt
@@ -4322,7 +4322,7 @@ function tgUser(ok: (s: { on: boolean; tgChat: string }) => boolean): "prwatch" 
 }
 const prWatcher = new PrWatcher({
   settings: () => prWatchSettings, state: readJson<PrWatchState>("pr-watch-state.json", { seen: {} }), save: s => writeJson("pr-watch-state.json", s),
-  load: () => openPrs(exec), repair: (p, r) => repairPr(exec, p, r),
+  load: () => openPrs(exec), mains: skip => mainRuns(exec, skip), repair: (p, r) => repairPr(exec, p, r),
   async agent(p, r) {
     if (!fixable(p)) return "none";
     const project = await projectFor(exec, PROJECTS_ROOT, listRepos(PROJECTS_ROOT), p.repo);
@@ -4333,7 +4333,7 @@ const prWatcher = new PrWatcher({
     const kinds = FEATURES.kinds || [], kind = areaDefault("agent", { engines: kinds })?.engine || kinds[0];
     if (!kind) return "none";
     return async () => {
-      await startNewAgent({ agent: kind, project, mode: kind === "claude" ? "auto" : undefined, prompt: fixPrompt(p, r, L()), name: L() === "en" ? "Fix PR #" + p.number : "PR #" + p.number + " reparieren", worktree: fixBranch(p) }, false, { src: "waechter", auto: true });
+      await startNewAgent({ agent: kind, project, mode: kind === "claude" ? "auto" : undefined, prompt: fixPrompt(p, r, L()), name: p.main ? (L() === "en" ? "Fix CI on " + p.base : "CI auf " + p.base + " reparieren") : L() === "en" ? "Fix PR #" + p.number : "PR #" + p.number + " reparieren", worktree: fixBranch(p) }, false, { src: "waechter", auto: true });
       scheduleState();
     };
   },
@@ -4351,7 +4351,7 @@ const prWatcher = new PrWatcher({
     async email(l) {
       const smtp = loadSmtp(STATE_DIR);
       if (!smtp || !dayReady("email")) throw new Error("Kein Mailserver eingerichtet");
-      await sendMail(smtp, smtpPass(STATE_DIR), addresses(prWatchSettings.email || smtp.from), appName() + ": " + watchTitle(l.length, L()), watchText(l, L(), false), undefined, appName());
+      await sendMail(smtp, smtpPass(STATE_DIR), addresses(prWatchSettings.email || smtp.from), appName() + ": " + watchTitle(l, L()), watchText(l, L(), false), undefined, appName());
     },
   },
 });

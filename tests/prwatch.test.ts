@@ -1,16 +1,16 @@
 // PR-Wächter (server/prwatch.ts): Einstellungen, Beurteilung, einmalige Meldung, Ruhezeit, Störungen
 import { test, expect } from "bun:test";
-import { cleanPrWatch, mergePrWatch, judge, openPrs, parsePr, repairPr, reasonText, PrWatcher, watchPush, watchText, EVERY, type Hanging, type PrInfo, type PrWatchSettings } from "../server/prwatch.ts";
+import { cleanPrWatch, mergePrWatch, judge, mainItems, mainRuns, openPrs, parsePr, repairPr, reasonText, PrWatcher, watchPush, watchText, EVERY, type Hanging, type Mains, type PrInfo, type Run, type PrWatchSettings } from "../server/prwatch.ts";
 
 const pr = (x: Partial<PrInfo> = {}): PrInfo => ({ repo: "me/shop", number: 7, title: "Kasse", url: "https://github.com/me/shop/pull/7", draft: false, labels: [], mergeable: "yes", state: "CLEAN", review: "", ci: "ok", failed: [], auto: true, autoAllowed: true, sha: "abc", runs: [], method: "SQUASH", head: "feature/x", base: "main", fork: false, ...x });
 const DEF: PrWatchSettings = { ...cleanPrWatch({}), skip: ["me/app"] };
 
 test("Einstellungen: aus als Vorgabe, Repos zum Auslassen, Ungültiges abgelehnt", () => {
-  expect(cleanPrWatch({})).toEqual({ on: false, repair: true, agent: false, channels: ["push"], email: "", tgChat: "", skip: [] });
+  expect(cleanPrWatch({})).toEqual({ on: false, repair: true, agent: false, main: true, channels: ["push"], email: "", tgChat: "", skip: [] });
   expect(cleanPrWatch({ tgChat: "-5" }).tgChat).toBe("");
   expect(mergePrWatch(cleanPrWatch({}), { tgChat: "-5119708328" }).tgChat).toBe("-5119708328");
   expect(() => mergePrWatch(cleanPrWatch({}), { tgChat: "abc" })).toThrow("Telegram-Gruppe ist ungültig");
-  expect(cleanPrWatch({ on: "ja", channels: ["fax"], skip: ["a/b", "kaputt", 3] })).toEqual({ on: false, repair: true, agent: false, channels: [], email: "", tgChat: "", skip: ["a/b"] });
+  expect(cleanPrWatch({ on: "ja", channels: ["fax"], skip: ["a/b", "kaputt", 3] })).toEqual({ on: false, repair: true, agent: false, main: true, channels: [], email: "", tgChat: "", skip: ["a/b"] });
   expect(mergePrWatch(DEF, { skip: "a/b, A/B  c/d" }).skip).toEqual(["a/b", "c/d"]);
   expect(mergePrWatch(DEF, { on: true, channels: ["telegram", "push"] })).toMatchObject({ on: true, channels: ["push", "telegram"] });
   for (const b of [{ skip: "nurname" }, { channels: ["fax"] }, { email: "x" }, { on: true, channels: [] }]) expect(() => mergePrWatch(DEF, b)).toThrow();
@@ -27,10 +27,10 @@ test("Beurteilung: jeder Grund, und was in Ordnung ist", () => {
 });
 
 function setup(s: Partial<PrWatchSettings> = {}) {
-  const o = { prs: [] as PrInfo[], now: 1_800_000_000_000, quiet: false, fail: false, broken: false, noFix: false, fixes: [] as string[], can: "go" as "go" | "wait" | "none" | "bad", agents: [] as string[], sent: [] as Hanging[][] };
+  const o = { prs: [] as PrInfo[], mains: { list: [], bad: [] } as Mains, now: 1_800_000_000_000, quiet: false, fail: false, broken: false, noFix: false, fixes: [] as string[], can: "go" as "go" | "wait" | "none" | "bad", agents: [] as string[], sent: [] as Hanging[][] };
   const w = new PrWatcher({
     settings: () => ({ ...DEF, on: true, ...s }), state: { seen: {} }, save: () => {}, ready: () => true, quiet: () => o.quiet, now: () => o.now,
-    load: async () => { if (o.broken) throw new Error("GitHub weg"); return o.prs; },
+    load: async () => { if (o.broken) throw new Error("GitHub weg"); return o.prs; }, mains: async () => o.mains,
     repair: async (p, r) => { o.fixes.push(p.number + " " + r); if (o.noFix) throw new Error("abgelehnt"); },
     agent: async (p, r) => o.can === "wait" || o.can === "none" ? o.can : async () => { o.agents.push(p.sha + " " + r); if (o.can === "bad") throw new Error("kein Platz"); },
     send: { push: async l => { if (o.fail) throw new Error("kein Gerät"); o.sent.push(l); }, telegram: async () => {}, email: async () => {} },
@@ -162,4 +162,55 @@ test("Agent: wartet, solange schon einer daran arbeitet, und meldet dann den Sta
   const b = setup({ agent: true }); b.o.can = "bad"; b.o.prs = [pr({ mergeable: "conflict" })]; for (let i = 0; i < 5; i++) await b.step();
   expect([b.o.agents.length, b.w.state.hanging![0].agent]).toEqual([1, "failed"]);
   const c = setup({ agent: true }); c.o.can = "none"; c.o.prs = [pr({ mergeable: "conflict" })]; await c.step(); await c.step(); expect(c.o.sent[0][0].agent).toBe("none");
+});
+
+const run = (x: Partial<Run> = {}): Run => ({ id: 50, wf: 9, name: "CI", path: ".github/workflows/ci.yml", event: "push", status: "completed", conclusion: "failure", sha: "abc", url: "https://github.com/me/shop/actions/runs/50", ...x });
+const main = (x: Partial<Run> = {}, head = "abc") => mainItems("me/shop", "main", head, [run(x)]);
+
+test("Hauptbranch: der neueste aussagekräftige Lauf je Workflow zählt", () => {
+  const f = (...l: Partial<Run>[]) => mainItems("me/shop", "main", "abc", l.map(run)).map(p => p.ci);
+  expect(f({}, { conclusion: "success" })).toEqual(["fail"]); expect(f({ conclusion: "success" }, {})).toEqual(["ok"]);
+  expect(f({ conclusion: "skipped" }, {})).toEqual(["ok"]); expect(f({ conclusion: "cancelled" }, {})).toEqual(["fail"]);
+  expect(f({ status: "in_progress", conclusion: null }, {})).toEqual(["run"]);
+  expect(f({ event: "pull_request" }, { path: "dynamic/dependabot/dependabot-updates" })).toEqual([]);
+  expect(f({}, { wf: 10, conclusion: "timed_out" })).toEqual(["fail", "fail"]);
+  expect(judge(main()[0])).toBe("ci-failed"); expect(judge(main({ conclusion: "success" })[0])).toBeNull();
+});
+
+test("Hauptbranch: gelöschte Workflows und ausgelassene Repos fehlen, ein kaputtes Repo stört die anderen nicht", async () => {
+  const calls: string[] = [], repo = (n: string) => ({ nameWithOwner: n, defaultBranchRef: { name: "main", target: { oid: "abc" } } });
+  const exec = async (a: string[]) => {
+    const c = a.slice(2).join(" "); calls.push(c); const ok = (x: unknown) => ({ code: 0, out: JSON.stringify(x), err: "" });
+    if (c.startsWith("graphql")) return ok({ data: { viewer: { repositories: { pageInfo: { hasNextPage: false }, nodes: [repo("me/shop"), repo("me/App"), repo("me/weg"), { nameWithOwner: "me/leer", defaultBranchRef: null }] } } } });
+    if (c.includes("me/weg")) return { code: 1, out: "", err: "HTTP 502\n" };
+    return c.includes("/workflows") ? ok([9]) : ok([run(), run({ wf: 10, name: "Alt" })]);
+  };
+  const r = await mainRuns(exec, new Set(["me/app"]), Date.parse("2026-12-26T10:00:00Z"));
+  expect(r.list.map(p => p.title)).toEqual(["CI"]); expect(r).toMatchObject({ bad: ["me/weg"], error: "me/weg: HTTP 502" });
+  expect(calls.join()).toContain("created=>=2026-12-19"); expect(calls.join()).not.toContain("me/App/");
+  expect(await mainRuns(async () => ({ code: 1, out: "", err: "aus" }), new Set())).toEqual({ list: [], bad: null, error: "aus" });
+});
+
+test("Hauptbranch: einmal neu starten, dann ein Agent und eine Meldung; Störung vergisst nichts, grün räumt auf", async () => {
+  const { o, w, step } = setup({ agent: true }), set = (list: PrInfo[], bad: string[] | null = []) => { o.mains = { list, bad }; };
+  set(main()); await step(); await step(); expect([o.fixes, o.agents, o.sent.length]).toEqual([["9 ci-failed"], [], 0]);
+  set(main({ status: "in_progress", conclusion: null })); await step(); expect(w.state.hanging).toEqual([]);
+  set(main()); await step(); await step(); await step();
+  expect([o.fixes.length, o.agents, o.sent.length]).toEqual([1, ["abc ci-failed"], 1]);
+  expect(o.sent[0][0]).toMatchObject({ main: "main", repo: "me/shop", title: "CI", repair: "done", agent: "started" });
+  for (const bad of [null, ["me/shop"]]) { set([], bad); await step(); expect(w.state.hanging!.length).toBe(1); }
+  set(main()); await step(); await step(); expect([o.fixes.length, o.agents.length, o.sent.length, w.state.checked]).toEqual([1, 1, 1, 0]);
+  set(main({ conclusion: "success" })); await step(); expect([w.state.hanging, w.state.agents, w.state.fixed]).toEqual([[], undefined, { "me/shop@9": expect.anything() }]);
+});
+
+test("Hauptbranch: alter Commit wird nicht neu gestartet, der Agent kommt trotzdem; Schalter aus und ausgelassen: nichts", async () => {
+  const a = setup({ agent: true }); a.o.mains = { list: main({}, "neuer"), bad: [] }; for (let i = 0; i < 4; i++) await a.step();
+  expect([a.o.fixes, a.o.agents, a.o.sent.length]).toEqual([[], ["abc ci-failed"], 1]);
+  for (const s of [{ main: false }, { skip: ["ME/shop"] }]) { const b = setup({ agent: true, ...s }); b.o.mains = { list: main(), bad: [] }; for (let i = 0; i < 4; i++) await b.step(); expect([b.o.fixes, b.o.agents, b.o.sent, b.w.state.hanging]).toEqual([[], [], [], []]); }
+});
+
+test("Hauptbranch: Texte der Meldung", () => {
+  const h: Hanging = { main: "main", repo: "me/shop", number: 9, title: "CI", url: "https://x", reason: "ci-failed" }, p: Hanging = { repo: "me/shop", number: 7, title: "Kasse", url: "https://y", reason: "conflict" };
+  expect(watchText([h], "de", true)).toBe("**CI auf dem Hauptbranch rot**\n\n**me/shop (main)**: CI\nCI rot\nhttps://x");
+  expect(watchPush([h, p], "de")).toEqual({ title: "2 Probleme auf GitHub", body: "shop (main): CI, CI rot\nshop #7: Merge-Konflikt" });
 });

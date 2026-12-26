@@ -10,7 +10,11 @@ const t = appServer({ kinds: ["codex"], before(home) {
   const bin = join(home, ".local", "bin"), gh = join(bin, "gh"), out = join(home, "prs.json");
   mkdirSync(bin, { recursive: true });
   writeFileSync(out, JSON.stringify({ data: { search: { pageInfo: { hasNextPage: false }, nodes: [node("me/shop"), node("me/app")] } } }));
-  writeFileSync(gh, '#!/bin/sh\n[ "$1 $2" = "api graphql" ] && cat "' + out + '"\nexit 0\n'); chmodSync(gh, 0o755);
+  const run = (id: number, wf: number, name: string) => ({ id, wf, name, path: ".github/workflows/" + name + ".yml", event: "push", status: "completed", conclusion: "failure", sha: "abcdef1", url: "https://github.com/me/shop/actions/runs/" + id });
+  const put = (n: string, x: unknown) => { const f = join(home, n); writeFileSync(f, JSON.stringify(x)); return 'cat "' + f + '";;\n'; };
+  // Alt (10) ist gelöscht: der Workflow steht nicht mehr in der Liste
+  writeFileSync(gh, '#!/bin/sh\ncase "$*" in\n*viewer*) ' + put("repos.json", { data: { viewer: { repositories: { pageInfo: { hasNextPage: false }, nodes: [{ nameWithOwner: "me/shop", defaultBranchRef: { name: "main", target: { oid: "abcdef1" } } }] } } } }) +
+    '*graphql*) cat "' + out + '";;\n*actions/runs*) ' + put("runs.json", [run(5, 9, "CI"), run(6, 10, "Alt")]) + "*actions/workflows*) " + put("wf.json", [9]) + "esac\nexit 0\n"); chmodSync(gh, 0o755);
   const f = join(home, "state", "features.json"); writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, "utf8")), gh: true }));
 } });
 beforeAll(async () => { await t.start(); }, 30000);
@@ -24,6 +28,8 @@ test("aus als Vorgabe, Jetzt prüfen zeigt den Konflikt, ausgelassene Repos fehl
   expect((await t.api("POST", P + "/run", {})).status).toBe(200);
   let v: any;
   for (let i = 0; i < 100; i++) { v = (await t.api("GET", P)).body; if (!v.running && v.last) break; await Bun.sleep(100); }
-  expect(v.last).toMatchObject({ checked: 1, error: "", hanging: [{ repo: "me/shop", number: 3, reason: "conflict" }] });
+  expect(v.last).toMatchObject({ checked: 1, error: "", mainError: "", hanging: [{ repo: "me/shop", number: 3, reason: "conflict" }, { repo: "me/shop", main: "main", title: "CI", reason: "ci-failed", text: "CI failed" }] });
+  expect(v.last.hanging).toHaveLength(2);
+  expect((await t.api("PUT", P, { main: false })).body.main).toBe(false); expect((await t.api("GET", P)).body.main).toBe(false);
   expect((await t.api("PUT", P, { on: true, skip: "" })).body).toMatchObject({ on: true, skip: [] });
 }, 30000);
