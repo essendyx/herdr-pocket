@@ -3,13 +3,13 @@
 (function () {
   const H = window.HerdrApp;
   const { $, act, agentHereAsk, answer, API, app, applySec, applyUpd, autoGrow, bkClick, briefSummarize,
-    browserPower, byId, CAPPED, cfgFields, closePreview, closeProject, closeSheet,
+    browserPower, byId, CAPPED, cfgFields, closePreview, closeSheet,
     closeShell, commentOn, COMMIT_PROMPT, confirmSheet, copyText, delImgToken, dictate, draft, dShort, enablePush, enc,
     esc, feeds, gdiff, gitCommitSend, gitCommitSheet, gitPrompt, gits, goBack, imgs, integ,
     integClick, isDesk, isListTab, kindHint, kindName, laterPick, loadBrief, loadChanges, loadCosts,
     loadDiff, loadFeed, loadGit, loadUpd, markRunSent, newReport, normPick, openAgent, openBrowser, openCfg, openCosts,
     openHit, openPreview, openSec, openSession, openSheet, openShell, paintReport, pickFields, PL,
-    pollScreen, postSeen, PR_PROMPT, rbDrop, rbRestore, relInstall, relMore, relOpen, previewLogin, previewSignin, prLeave, projName, prSwitch, quoteInto, renderAll, renderBrowser, renderList, renderMain, renderSide, reportStep, reviewOf,
+    pollScreen, postSeen, PR_PROMPT, rbDrop, rbRestore, relInstall, relMore, relOpen, previewLogin, previewSignin, prLeave, prSwitch, quoteInto, renderAll, renderBrowser, renderList, renderMain, renderSide, reportStep, reviewOf,
     reviewSave, reviewSend, runBtnHTML, runSearch, saveFeat, saveReviews, secClick, send, sendKey, setCfg, setSearch,
     setTab, setUpd, showImage, shown, showName, sleepers, sleepSetHTML, snipClick, speak, speakTexts,
     stale, startNew, state, stopSpeak, store, syncAppIcon, syncClear, T, tipOpen, toast, toggleBZoom,
@@ -180,7 +180,7 @@
       if (twice(t, "forget:" + t.dataset.endedForget, T("Nochmal tippen: aus der Liste entfernen"))) H.forgetEnded(t.dataset.endedForget, true);
       return;
     }
-    if (t.hasAttribute("data-ended-toggle")) { H.toggleEnded(); return; }
+    if (t.hasAttribute("data-ended-toggle")) { H.toggleEnded(t.dataset.endedToggle === "p"); return; }
     if (t.dataset.forget) {
       e.stopPropagation();
       if (twice(t, "forget:" + t.dataset.forget, T("Nochmal tippen: aus der Liste entfernen"))) forgetSleeper(t.dataset.forget, true);
@@ -201,12 +201,6 @@
       return;
     }
     if (t.dataset.oldAcct !== undefined) { H.oldAcctAsk(t.dataset.oldAcct); return; }
-    if (t.dataset.closeProject) {
-      const dir = t.dataset.closeProject;
-      confirmSheet(T("Projekt „{name}“ beenden?", { name: projName(dir) }), "Alle Agents und Shells in diesem Ordner werden beendet.", [
-        { l: "Projekt beenden", kind: "danger", act: () => closeProject(dir) }, { l: "Abbrechen" }]);
-      return;
-    }
     if (t.hasAttribute("data-stop")) {
       const id = state.agent; if (!id) return;
       stopTwice(t, id);
@@ -237,12 +231,8 @@
     if (t.hasAttribute("data-fav")) { H.toggleFav(t.dataset.fav, t.getAttribute("aria-pressed") !== "true"); return; }
     if (t.hasAttribute("data-fav-np")) { H.favNp(); return; }
     if (t.hasAttribute("data-arch-np")) { H.archNp(); return; }
-    if (t.dataset.arch) { H.toggleArch(t.dataset.arch, !H.isArch(t.dataset.arch)); return; }
-    if (t.hasAttribute("data-show-arch")) { H.showArch = !H.showArch; renderList(); return; }
-    if (t.hasAttribute("data-show-all")) { H.showAll = !H.showAll; renderList(); return; }
     if (t.dataset.startIn) { openSheet(t.dataset.startIn); return; }
-    if (t.dataset.project) { state.project = t.dataset.project; state.q = ""; $("#q").value = ""; $("#listScroll").scrollTop = 0; renderList(); return; }
-    if (t.hasAttribute("data-projects-back")) { state.project = null; renderList(); return; }
+    if (H.projClick(t)) return;
     if (t.hasAttribute("data-clear")) { const list = H.doneShown(); list.forEach(a => { H.seenDone[a.id] = a.since; }); store.set("seenDone", H.seenDone); postSeen(list.map(a => a.id)); toast("Als gesehen markiert"); renderAll(); return; }
     if (t.dataset.tab) { setTab(t.dataset.tab); return; }
     if (t.hasAttribute("data-new")) { openSheet(); return; }
@@ -256,12 +246,6 @@
       return;
     }
     if (t.dataset.wtStart) { openSheet(t.dataset.wtStart); return; }
-    if (t.dataset.wtDel) {
-      const x = (H.S.worktrees || []).find(w => w.name === t.dataset.wtDel); if (!x) return;
-      confirmSheet(T("Worktree {branch} löschen?", { branch: x.branch }), T("Der Ordner {name} wird entfernt, ungesicherte Änderungen darin gehen verloren. Der Branch bleibt.", { name: x.name }), [
-        { l: "Trotzdem löschen", kind: "danger", act: () => act(() => API.del("/api/worktrees/" + enc(x.name), { force: true }), "Worktree gelöscht").catch(() => {}) }, { l: "Abbrechen" }]);
-      return;
-    }
     if (t.hasAttribute("data-back")) { goBack(); return; }
     if (t.dataset.view) {
       state.view = t.dataset.view; renderMain();
@@ -738,7 +722,7 @@
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && state.agent) { renderAll(); loadFeed(state.agent); } });
   addEventListener("resize", () => {
     if (isDesk()) app.dataset.mview = "main";
-    else if (isListTab(state.tab)) app.dataset.mview = state.agent || state.shell ? "main" : "list";
+    else if (isListTab(state.tab)) app.dataset.mview = state.agent || state.shell || H.projOpen() ? "main" : "list";
     renderAll();
   });
 })();

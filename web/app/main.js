@@ -271,12 +271,13 @@
       if (x) { keepComposer(() => patchMain(m, shellPane(x), "s:" + x.id)); scrollTerm(); return; }
       state.shell = null;
     }
+    if (H.projOpen()) { H.projRender(m); return; }
     let a = byId(state.agent);
     // Agent startet gerade neu (Modell, Effort): Chat stehen lassen, nicht auf einen anderen springen
     if (!a && H.haelt(state.agent)) return;
     if (!a && isDesk() && H.S.agents.length) { a = [...H.S.agents].sort((x, y) => RANK[shown(x)] - RANK[shown(y)])[0]; state.agent = a.id; loadFeed(a.id); }
     if (!a) {
-      if (state.agent && !isDesk()) { state.agent = null; app.dataset.mview = "list"; }
+      if (state.agent && !isDesk()) { state.agent = null; if (H.projOpen()) { H.projRender(m); return; } app.dataset.mview = "list"; }
       m.innerHTML = isDesk() ? '<div class="empty">Wähle links einen Agent.</div>' : "";
       return;
     }

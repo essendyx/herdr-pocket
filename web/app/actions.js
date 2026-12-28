@@ -273,7 +273,7 @@
   }
   // Projekt beenden: alle Fenster in diesem Ordner, leere Spaces räumt der Server mit weg
   async function closeProject(dir) {
-    try { const r = await API.post("/api/projects/close", { dir }); if (state.project === dir) state.project = null; toast(r.closed ? "Projekt beendet" : "Nichts mehr offen"); renderList(); } catch (e) { toast(e.message); }
+    try { const r = await API.post("/api/projects/close", { dir }); toast(r.closed ? "Projekt beendet" : "Nichts mehr offen"); renderList(); } catch (e) { toast(e.message); }
   }
   async function closeShell(id) {
     const x = shellById(id);

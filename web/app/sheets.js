@@ -91,7 +91,7 @@
     H.freshEffort();
     const preferred = areaPick("agent", { engines: feat().kinds })?.engine, initialKind = feat().kinds.includes(preferred) ? preferred : feat().kinds[0];
     // Projekt vorbelegen: das gerade geöffnete Projekt oder das des offenen Agents
-    const here = state.list === "projects" && state.project ? projName(state.project) : (byId(state.agent) ? projName(projDir(byId(state.agent))) : "");
+    const here = H.projOpen() ? projName(state.project) : (byId(state.agent) ? projName(projDir(byId(state.agent))) : "");
     const pp = folder || (here && knownProject(here) ? here : favNames()[0] || projects[0]);
     const opts = sheetOpts = folder && !knownProject(folder) ? [folder, ...projects] : projects;
     showArch = !!folder && isArchived(folder);

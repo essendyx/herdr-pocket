@@ -3439,5 +3439,16 @@ window.I18N_EN = {
 "z. B. -5119708328": "e.g. -5119708328",
 "Bitte committe die aktuellen Änderungen in sinnvollen Commits mit passenden Commit-Nachrichten. Noch nicht pushen.": "Please commit the current changes in sensible commits with fitting commit messages. Do not push yet.",
 "Bitte pushe den aktuellen Branch und erstelle mit gh einen Pull Request mit passendem Titel und kurzer Beschreibung.": "Please push the current branch and create a pull request with gh, with a fitting title and a short description.",
-"Pushen?": "Push?"
+"Pushen?": "Push?",
+"{n} Worktree übrig": "{n} worktree left over",
+"{n} Worktrees übrig": "{n} worktrees left over",
+"Ohne Fenster": "No window",
+"Listenoptionen": "List options",
+"{n} verwaisten Worktree aufräumen": "Clean up {n} orphaned worktree",
+"{n} verwaiste Worktrees aufräumen": "Clean up {n} orphaned worktrees",
+"Entfernt nur Ordner ohne ungesicherte Arbeit, der Server prüft das vorher noch einmal.": "Only removes folders without unsaved work, the server checks that again first.",
+"ohne Git": "no Git",
+"{n} geändert": "{n} changed",
+"{n} PR": "{n} PR",
+"{n} PRs": "{n} PRs"
 };

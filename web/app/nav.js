@@ -7,7 +7,7 @@
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const renderAll = (...a) => H.renderAll(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
-  H.share({ navCount, goBack, loadActivity, loadChanges, loadFeed, loadOlder, markSeen, markTabs, openAgent, openShell, pollScreen,
+  H.share({ navCount, goBack, loadActivity, loadChanges, loadFeed, loadOlder, markSeen, markTabs, openAgent, openShell, pollScreen, showProjects, lastAgentBack,
     postSeen, renderSide, setHash, setTab, openRoute, restoreView, syncHash });
   // Navigation
   const isListTab = t => t === "agents" || t === "projects";
@@ -26,11 +26,22 @@
     const l = state.tab === "projects" ? "projects" : "agents";
     if (state.list !== l) { state.list = l; $("#listScroll").scrollTop = 0; }
   }
+  // Bereich Projekte ohne eigenes Neuzeichnen, für die Projektseite (projekte.js)
+  function showProjects() { state.tab = "projects"; syncList(); markTabs(); }
+  // Am Rechner nach der Projektseite wieder den Agent zeigen, der davor offen war
+  function lastAgentBack() {
+    if (state.agent || state.shell || !byId(state.lastAgent)) return;
+    state.agent = state.lastAgent; loadFeed(state.agent);
+  }
   function setTab(t) {
     if (isListTab(t)) {
-      if (state.tab === t && t === "projects") state.project = null;
+      // Nochmal auf Projekte: zurück zur Liste. Am Handy beginnt der Bereich immer mit ihr
+      if (t === "projects" && (state.tab === t || !isDesk())) state.project = null;
       state.tab = t; syncList();
       if (!isDesk()) { state.agent = null; state.shell = null; }
+      // Am Rechner steht die zuletzt offene Projektseite wieder da, sonst der Chat
+      else if (t === "projects" && state.project) { if (state.agent) state.lastAgent = state.agent; state.agent = null; state.shell = null; }
+      else lastAgentBack();
       app.dataset.mview = isDesk() ? "main" : "list";
       $("#listScroll").scrollTop = 0;
     } else {
@@ -57,6 +68,7 @@
   const ACT_VIEWS = ["tl", "costs", "prompts"];
   function viewHash() {
     if (isListTab(state.tab) && state.agent) return "#agent-" + state.agent.replace(/:/g, "-");
+    if (H.projOpen()) return "#projects/" + encodeURIComponent(H.canFav(state.project) ? H.projName(state.project) : state.project);
     if (state.tab === "settings") return "#settings" + (H.setSecId ? "/" + H.setSecId : "");
     if (state.tab === "activity") return "#activity" + (state.actView && state.actView !== "tl" ? "/" + state.actView : "");
     return TABS.includes(state.tab) ? "#" + state.tab : "";
@@ -85,8 +97,14 @@
       if (name === "settings") { if (state.tab !== "settings") setTab("settings"); H.openSec(sub || null); }
       else if (name === "activity" && sub === "projects") { setTab("projects"); setHash("#projects"); }   // frühere Adresse der Projekt-Übersicht
       else if (name === "activity") { state.actView = ACT_VIEWS.includes(sub) ? sub : "tl"; setTab("activity"); }
+      else if (name === "projects") {
+        // #projects/<name> öffnet die Seite eines Projekts, außerhalb des Projektordners steht dort der ganze Pfad
+        let p = ""; try { p = decodeURIComponent(sub || ""); } catch (_) {}
+        if (p) H.projShow(p.startsWith("/") ? p : H.rootDir() + "/" + p);
+        else { if (state.tab !== name) setTab(name); if (state.project) H.projClose(); }
+      }
       else if (TABS.includes(name)) { if (state.tab !== name) setTab(name); }
-      else if (!isListTab(state.tab)) setTab("agents");
+      else if (state.tab !== "agents") setTab("agents");
       else if (state.agent || state.shell) goBack();
     } finally { routing = false; }
     return true;
@@ -100,6 +118,8 @@
   window.addEventListener("popstate", () => { if (H.loaded) openRoute(location.hash); });
   function openAgent(id) {
     if (!byId(id)) { toast("Agent läuft nicht mehr"); return; }
+    // Am Handy führt Zurück auf die Projektseite, am Rechner steht der Chat an ihrer Stelle
+    if (isDesk()) state.project = null;
     state.shell = null; state.agent = id; state.view = hasChat(byId(id)) ? "chat" : "term"; state.planOpen = false; H.feedStick = true; dropOlder(id);
     if (!isListTab(state.tab)) state.tab = state.list;
     markTabs(); app.dataset.mview = "main";
@@ -108,12 +128,13 @@
     if (isDesk()) setTimeout(() => { const ta = $("#msg"); if (ta && state.agent === id && !ta.closest("[inert]")) try { ta.focus({ preventScroll: true }); } catch (_) {} }, 0);
   }
   function openShell(id) {
-    state.shell = id; state.agent = null;
+    state.shell = id; state.agent = null; if (isDesk()) state.project = null;
     if (!isListTab(state.tab)) state.tab = state.list;
     markTabs(); app.dataset.mview = "main"; renderAll(); syncHash(); pollScreen();
   }
   function goBack() {
-    state.agent = null; state.shell = null; app.dataset.mview = "list";
+    // Am Handy aus einem Agent der Projektseite zurück auf diese Seite
+    state.agent = null; state.shell = null; app.dataset.mview = H.projOpen() ? "main" : "list";
     renderAll(); syncHash();
   }
 

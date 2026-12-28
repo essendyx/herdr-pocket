@@ -346,6 +346,7 @@ test("Englisch: Hauptansichten und alle Einstellungsbereiche ohne deutsche Reste
   try {
     await tick(150); scan(w, "Liste");
     for (const tab of ["jobs", "activity", "projects", "backlog", "prwatch"]) { H.setTab(tab); await tick(150); scan(w, tab); }
+    for (const p of ["smarthome", "ideen"]) { H.setTab("projects"); (d.querySelector('[data-project$="/' + p + '"]') as any).click(); await tick(150); scan(w, "Projektseite " + p); }
     H.setTab("activity");
     for (const v of ["costs", "prompts"]) { (d.querySelector('[data-actview="' + v + '"]') as any).click(); await tick(150); scan(w, "activity " + v); }
     H.setTab("agents");
