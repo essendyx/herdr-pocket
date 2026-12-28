@@ -65,6 +65,7 @@ import { backlogRoutes } from "./routes/backlog.ts";
 import { Backlog } from "./backlog.ts";
 import { Handover, connector, recollectTarget, startText, QUIET_MS } from "./uebergabe.ts";
 import { handoverRoutes } from "./routes/uebergabe.ts";
+import { PointCheck } from "./punktecheck.ts";
 import { pushRoutes } from "./routes/push.ts";
 import { talkAllRoutes } from "./routes/talkall.ts";
 import type { OvAgent } from "./talkall.ts";
@@ -141,7 +142,7 @@ import { CostIndex } from "./costs.ts";
 import { readTail } from "./transcript.ts";
 import { claudeRewind, nthFromEnd, rewoundFeed, REWIND_KINDS, type Rewound } from "./rewind.ts";
 import { clearRename } from "./clearname.ts";
-import { SecondOpinions, zweitmeinungRoutes, reviewerName, ZM_KINDS } from "./zweitmeinung.ts";
+import { SecondOpinions, zweitmeinungRoutes, reviewerName, ZM_KINDS, type ZmRun } from "./zweitmeinung.ts";
 import { readFile } from "fs/promises";
 import type { Agent, Status } from "./model.ts";
 import { lookForQuestion, homeOf } from "./model.ts";
@@ -1576,9 +1577,11 @@ const gitApi = gitRoutes({ agentOf, exec, activity, features: () => FEATURES, wo
   return agentBranches.merge(a.id + "\0" + (a.project || ""), await pushedBranches(exec, targets, homedir()));
 } });
 // Zweitmeinung (zweitmeinung.ts): ein anderer Agent prüft headless und nur lesend die Änderungen, im selben Ordner wie Git
-const zm = new SecondOpinions({ exec, stateDir: STATE_DIR, lang: L, gh: () => !!FEATURES.gh,
-  run: (cmd, o) => runCmd(cmd, { cwd: o.cwd, env: { ...TOOL_ENV, ...(o.env || {}) }, timeoutMs: o.timeoutMs, signal: o.signal }),
-  modelOf: kind => { const cat = catalogOf(modelCatalogs(), kind); const r = cat ? pick(withGlobalModel(cat, areaDefault("job", { engine: cat.engine })), {}, false) : {}; return typeof r === "string" ? {} : r; },
+// PWD: opencode nimmt es als Projektordner, geerbt wäre es der Ordner der App, und jede Datei des Projekts gälte als fremd
+const zmRun: ZmRun = (cmd, o) => runCmd(cmd, { cwd: o.cwd, env: { ...TOOL_ENV, PWD: o.cwd, ...(o.env || {}) }, timeoutMs: o.timeoutMs, signal: o.signal });
+const zmModel = (kind: string): { model?: string; effort?: string } => { const cat = catalogOf(modelCatalogs(), kind); const r = cat ? pick(withGlobalModel(cat, areaDefault("job", { engine: cat.engine })), {}, false) : {}; return typeof r === "string" ? {} : r; };
+const zmAvail = () => (FEATURES.kinds || []).filter(k => ZM_KINDS.includes(k) && !!whichTool(k));
+const zm = new SecondOpinions({ exec, stateDir: STATE_DIR, lang: L, gh: () => !!FEATURES.gh, run: zmRun, modelOf: zmModel,
   // Fertig und der Chat ist auf keinem Gerät offen: Push (nicht für stumme Agents, nicht in der Ruhezeit)
   onDone: j => {
     const a = agentOf(j.pane); if (!a || zm.watched(j.pane) || isListed(mutes, a) || projectMuted(a)) return;
@@ -1587,7 +1590,7 @@ const zm = new SecondOpinions({ exec, stateDir: STATE_DIR, lang: L, gh: () => !!
     pushHub.notifyAll({ title: tr("Zweitmeinung fertig", L()) + ": " + a.project, body: body.slice(0, 180), pane: a.id }).catch(e => console.error("Push:", e));
   } });
 const zmApi = zweitmeinungRoutes({ zm, agentOf, homeOf, dirOf: async a => (await agentWorkDir(a).catch(() => undefined)) || homeOf(a)!,
-  avail: () => (FEATURES.kinds || []).filter(k => ZM_KINDS.includes(k) && !!whichTool(k)) });
+  avail: zmAvail });
 // Kommentare zum offenen PR (server/prcomments.ts): beim Öffnen des Chats und im Hintergrund für alle Agents
 const prDir = async (a: Agent) => (await agentWorkDir(a).catch(() => undefined)) || homeOf(a) || a.cwd;
 const prcApi = prcRoutes({ agentOf, prc, features: () => FEATURES, dirOf: prDir, changed: () => scheduleState() });
@@ -3899,7 +3902,10 @@ const backlog = new Backlog(STATE_DIR, () => broadcast({ type: "backlog" }));
 const backlogLimit = new NotifyLimit(10, 60_000);
 // Übergabe zwischen Agents (uebergabe.ts): offene Punkte fertiger Agents nach Recollect, zum Start des nächsten mitgeben.
 // Fertig heißt: seit QUIET_MS ruhig, beendet, schlafen gelegt oder neue Sitzung im selben Fenster (/clear).
-const handover = new Handover({ on: () => settings.handover !== false, ready: () => !!recollectTarget(), connect: connector(recollectTarget) });
+const handover = new Handover({ on: () => settings.handover !== false, ready: () => !!recollectTarget(), connect: connector(recollectTarget), changed: () => broadcast({ type: "handover" }) });
+// Offene Punkte prüfen lassen (punktecheck.ts): derselbe headless Aufruf, nur lesend, und dieselben Modelle wie bei der Zweitmeinung
+const pointCheck = new PointCheck({ handover, exec, run: zmRun, modelOf: zmModel, avail: zmAvail, preferred: aiProvider, lang: L, gh: () => !!FEATURES.gh,
+  dirOf: project => join(projectsReal(), project), changed: () => broadcast({ type: "handover" }) });
 async function handoverFrom(a: Agent) {
   if (!handover.active() || !a.sessionId) return;
   const project = projectOfDir(homeOf(a) || a.cwd);
@@ -4273,7 +4279,7 @@ const missionsDeps = {
 // Agent-Schnittstelle und Push erst hier: sie brauchen pushHub
 agentRoute = agentApiRoutes({ poller, settings: () => settings, pushHub, activity, limit: agentNotifyLimit, backlog, backlogLimit, projectOf: projectOfDir, end: requestEnd, lead: leadApi, leadLimit, handover });
 extraRoutes.push(backlogRoutes({ backlog }));
-extraRoutes.push(handoverRoutes({ handover }));
+extraRoutes.push(handoverRoutes({ handover, check: pointCheck }));
 extraRoutes.push(missionsRoutes(missionsDeps));
 extraRoutes.push(pushRoutes({ vapidKey, pushHub, settings: () => settings, lang: L }));
 

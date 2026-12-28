@@ -16,7 +16,7 @@
     chat: ["Chat", "a"], start: ["Neuer Agent", "a"], answer: ["Antwort auf Rückfrage", "a"], direct: ["Direkt beim Agent", "n"], old: ["Aus dem Verlauf", "n"], script: ["Skript", "n"],
     optimize: ["Optimieren", "b"], merge: ["Zusammenfassen der Warteschlange", "b"], report: ["Fehlerbericht", "b"],
     talk: ["Gespräch", "c"], job: ["Auftrag", "d"], mcp: ["Fernsteuerung", "e"], lead: ["Leitung", "e"], autonom: ["Autonom", "e"], waechter: ["Wächter", "e"],
-    status: ["Statusprüfung", "f"], name: ["KI-Name", "f"], brief: ["Zusammenfassung", "f"], review: ["Zweitmeinung", "f"], push: ["Mitteilung", "f"], test: ["Test", "f"],
+    status: ["Statusprüfung", "f"], name: ["KI-Name", "f"], brief: ["Zusammenfassung", "f"], review: ["Zweitmeinung", "f"], points: ["Offene Punkte prüfen", "f"], push: ["Mitteilung", "f"], test: ["Test", "f"],
   };
   const GROUPS = [["me", "Von mir"], ["all", "Alle"], ["chat", "Chat"], ["optimize", "Optimieren"], ["talk", "Gespräch"], ["job", "Aufträge"], ["mcp", "Fernsteuerung"], ["ai", "KI-Helfer"], ["auto", "Automatisch"]];
   const KIND = { claude: "Claude", codex: "Codex", opencode: "OpenCode", agy: "Antigravity", openai: "API" };

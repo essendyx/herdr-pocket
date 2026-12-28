@@ -121,6 +121,7 @@ function startServer() {
       }
       if (u.pathname === "/api/handover" || u.pathname.startsWith("/api/handover/")) {
         const v = fake.HANDOVER || { on: true, ready: true, points: [] };
+        if (u.pathname.endsWith("/check")) { v.check = { ...v.check, job: { state: req.method === "DELETE" ? "cancelled" : "running", reviewer: body?.reviewer || "claude", name: "Codex", scope: body?.project || "", at: 1, ended: null, total: 2, checked: 0, current: "app", done: 0, open: 0, unclear: 0, errors: [] } }; return J(v); }
         if (req.method === "PUT") v.points = v.points.map((p: any) => u.pathname.endsWith("/" + p.id) ? { ...p, done: body.done ? 1 : null } : p);
         return J(v);
       }

@@ -17,7 +17,7 @@ test("Weitere Bereiche: am Rechner mit Aufträgen, am Handy ohne das, was unten 
     expect([badge.textContent, badge.hidden, badge.classList.contains("bad")]).toEqual(["3", false, false]);
     H.navCount("prwatch", 2, "data-prw-badge");
     expect([badge.textContent, badge.classList.contains("bad")]).toEqual(["5", true]);
-    expect(openMore(d)).toEqual([...(on ? ["Aufträge"] : []), "Backlog3", "PR-Wächter2", "Gespräch über alle Agents"]);
+    expect(openMore(d)).toEqual([...(on ? ["Aufträge"] : []), "Offene Punkte", "Backlog3", "PR-Wächter2", "Gespräch über alle Agents"]);
     expect(d.querySelector("[data-more]").getAttribute("aria-expanded")).toBe("true");
     // Nochmal auf den Knopf: nur zu, nicht gleich wieder auf
     d.querySelector("[data-more]").dispatchEvent(new w.Event("pointerdown", { bubbles: true }));

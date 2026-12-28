@@ -503,6 +503,53 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .chips button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--fg); font-weight: 600; }
 #dayGroup .field + .btn, #prwGroup .field + .btn { align-self: flex-end; }
 .prwlist a { color: var(--accent); }
+/* Seite Offene Punkte (app/punkte.js) */
+.ptwrap { display: contents; }
+.ptpage { display: grid; gap: 12px; padding-block: 14px 24px; max-width: 860px; }
+.ptpage > * { min-width: 0; }
+.ptpage .hint { margin: 4px 0 0; }
+.ptpage .jempty { margin-top: 0; }
+.ptcheckbox .lbl { overflow-wrap: anywhere; }
+.ptcheckbox .btn { flex: none; }
+.ptby { flex: none; display: grid; gap: 2px; font-size: 12.5px; color: var(--muted); }
+.ptby select { font: inherit; font-size: 14px; color: var(--fg); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; max-width: 42vw; }
+.ptbar { height: 3px; background: var(--surface-2); }
+.ptbar i { display: block; height: 100%; background: var(--accent); transition: width 0.3s; }
+.pttools { display: flex; align-items: center; gap: 10px; margin-top: 6px; }
+.pttools .segw { flex: 1; max-width: 420px; }
+.pttools .segw span { font-weight: 400; font-variant-numeric: tabular-nums; }
+.pttools .btn { flex: none; margin-left: auto; }
+.ptgroup { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
+.pthead { display: flex; align-items: center; gap: 8px; padding-right: 12px; }
+.ptfold { flex: 1; min-width: 0; display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 12px 4px 12px 12px; min-height: 48px; text-align: left; }
+.ptfold:focus-visible { outline-offset: -2px; }
+.ptfold svg { width: 16px; height: 16px; color: var(--muted); transition: transform 0.15s; }
+.ptfold[aria-expanded="true"] svg { transform: rotate(90deg); }
+.ptname { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ptsub { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pthead .btn { flex: none; }
+.ptpage .btn[disabled], .ptwrap .topbar .btn[disabled] { opacity: 0.5; cursor: default; }
+.ptlist { list-style: none; margin: 0; padding: 0; }
+.ptrow { display: flex; align-items: flex-start; border-top: 1px solid var(--line); padding: 6px 14px 12px 0; }
+/* Tippfläche 44px, sichtbar nur das Kästchen */
+.ptcheck { flex: none; width: 44px; height: 44px; display: grid; place-items: center; }
+.ptcheck span { width: 22px; height: 22px; border: 2px solid var(--idle); border-radius: 50%; display: grid; place-items: center; }
+.ptcheck svg { width: 14px; height: 14px; color: var(--accent); opacity: 0; }
+.ptcheck[aria-checked="true"] span { background: var(--accent); border-color: var(--accent); }
+.ptcheck[aria-checked="true"] svg { color: var(--accent-fg); opacity: 1; }
+.ptcheck[disabled] { opacity: 0.5; }
+@media (hover: hover) { .ptcheck:hover span { border-color: var(--accent); } .ptcheck[aria-checked="false"]:hover svg { opacity: 1; } }
+.ptbody { flex: 1; min-width: 0; display: grid; gap: 5px; padding-top: 11px; }
+.pttext { font-size: 14.5px; overflow-wrap: anywhere; }
+.ptrow.done .pttext { color: var(--muted); }
+.ptmeta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12.5px; color: var(--muted); }
+.ptmeta .pill { padding: 1px 7px; }
+.ptverdict { font-size: 13px; color: var(--muted); border-left: 2px solid var(--line); padding-left: 8px; overflow-wrap: anywhere; }
+.ptverdict b { font-weight: 600; }
+.ptverdict.open { border-color: var(--blocked); }
+.ptverdict.done { border-color: var(--done); }
+.ptdone { background: none; }
+@media (max-width: 599px) { .pttools { flex-wrap: wrap; } .pttools .segw { flex-basis: 100%; max-width: none; } .pttools .btn { background: none; border-color: transparent; color: var(--muted); padding: 2px 6px; margin-block: -4px; } .ptfold { grid-template-columns: 18px minmax(0, 1fr); } .ptsub { grid-column: 2; margin-top: -6px; } }
 /* Seite PR-Wächter (app/prwaechter.js) */
 .prwwrap { display: contents; }
 .prwpage { display: grid; gap: 18px; padding-block: 14px 24px; max-width: 860px; }

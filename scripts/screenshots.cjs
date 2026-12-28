@@ -108,6 +108,7 @@ async function page(b, opts) {
       if (u.pathname === "/api/state") return J(STATE);
       if (u.pathname === "/api/activity") return J({ entries: ACT });
       if (u.pathname === "/api/settings") return J({ notify: { blocked: true, done: true, working: false }, quiet: true });
+      if (u.pathname === "/api/handover") return J(HANDOVER);
       if (u.pathname === "/api/missions") return J({ limit: 5, limits: [3, 5, 10], missions });
       if (u.pathname === "/api/projects") return J({ root: "/home/alex/src", projects: ["blog", "dotfiles", "garden-planner", "homelab", "recipes", "webshop"] });
       if (u.pathname.endsWith("/commands")) return J({ commands: COMMANDS });
@@ -162,6 +163,18 @@ async function shootPhone(p, b, name, scheme) {
   await (await fp.$(".wrap")).screenshot({ path: path.join(OUT, name + ".png"), omitBackground: true });
   await ctx.close();
 }
+
+// Offene Punkte (GET /api/handover): Seite nach Projekt, mit Ergebnis der letzten Prüfung
+const pt = (n, project, kind, text, days, done) => ({ id: "00000000000" + n.toString(16), project, kind, text, created: now - days * 24 * H, done: done ? now - 40 * min : null, saved: true });
+const HANDOVER = { on: true, ready: true, points: [
+  pt(1, "webshop", "user", "Entscheiden, ob der Newsletter eine Bestätigungsmail bekommt, bevor das Formular live geht.", 1), pt(2, "webshop", "todo", "Checkout auf einem echten iPhone testen, bisher lief er nur im Simulator.", 2),
+  pt(3, "webshop", "todo", "Lagerbestand beim Abbruch der Zahlung wieder freigeben (server/stock.ts).", 3), pt(4, "blog", "todo", "Bildgrößen auch für alte Artikel neu erzeugen.", 2),
+  pt(5, "homelab", "user", "Zugangsdaten für das zweite NAS eintragen, danach läuft die Sicherung.", 4), pt(6, "homelab", "todo", "Wiederherstellung einmal komplett durchspielen.", 4),
+  pt(7, "webshop", "todo", "Warten, bis PR 42 gemergt ist.", 3, true), pt(8, "blog", "todo", "Tests für den Bild-Build ergänzen.", 5, true)],
+  check: { avail: [{ kind: "claude", name: "Claude" }, { kind: "codex", name: "Codex" }, { kind: "opencode", name: "OpenCode" }], preferred: "codex",
+    job: { state: "done", reviewer: "codex", name: "Codex", scope: "", at: now - 45 * min, ended: now - 40 * min, total: 8, checked: 8, current: "", done: 2, open: 2, unclear: 4, errors: [] },
+    results: { "000000000002": { verdict: "unclear", evidence: "Ein Test auf einem echten Gerät lässt sich im Projekt nicht nachweisen.", at: now, by: "codex" }, "000000000003": { verdict: "open", evidence: "In server/stock.ts gibt es noch keine Freigabe.", at: now, by: "codex" },
+      "000000000007": { verdict: "done", evidence: "PR 42 ist seit gestern gemergt.", at: now, by: "codex" }, "000000000008": { verdict: "done", evidence: "Commit 3fa91c2 ergänzt tests/images.test.ts.", at: now, by: "codex" } } } };
 
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
@@ -246,6 +259,18 @@ async function shootPhone(p, b, name, scheme) {
       await p.screenshot({ path: path.join(OUT, "desktop-lead-" + name + "-" + scheme + ".png") });
       await p.context().close();
     }
+  }
+
+  // Seite Offene Punkte
+  for (const scheme of ["dark", "light"]) {
+    p = await fresh(scheme);
+    await p.evaluate(() => window.HerdrApp.setTab("points")); await p.waitForTimeout(400);
+    await shootPhone(p, b, "mobile-points-" + scheme, scheme);
+    await p.context().close();
+    p = await page(b, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: scheme });
+    await p.evaluate(() => window.HerdrApp.setTab("points")); await p.waitForTimeout(400);
+    await p.screenshot({ path: path.join(OUT, "desktop-points-" + scheme + ".png") });
+    await p.context().close();
   }
 
   await b.close();
