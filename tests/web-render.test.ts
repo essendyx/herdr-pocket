@@ -4,9 +4,9 @@ import { eventually, boot, fake, FakeWS, STATE, tick, useWebServer } from "./hel
 
 useWebServer();
 
-// 40 Agents in 10 Projekten, der zweite ist im Chat offen
+// 40 Agents, jeder in eigenem Ordner (also mit eigener Karte), der zweite ist im Chat offen
 const AGENTS = Array.from({ length: 40 }, (_, i) => ({
-  ...STATE.agents[1], id: "w1:p" + (i + 1), tab: "w1:t" + (i + 1), project: "proj" + (i % 10), cwd: "/home/alex/src/proj" + (i % 10),
+  ...STATE.agents[1], id: "w1:p" + (i + 1), tab: "w1:t" + (i + 1), project: "proj" + (i % 10), cwd: "/home/alex/src/proj" + (i % 10) + "-" + i,
   title: "Aufgabe " + (i + 1), status: i % 4 === 0 ? "working" : "idle", sessionId: "s" + (i + 1), since: 1_700_000_000_000 + i, lastActive: 1_700_000_000_000 + i * 1000, dialog: null, plan: [], queue: [],
 }));
 const BIG = { ...STATE, agents: AGENTS };

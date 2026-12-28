@@ -81,7 +81,7 @@ test("Stand-Karte: Zustände in Worten, Tipp öffnet den Teilagent, Alle stoppen
     expect(q(d, ".vhcard").textContent).toContain("1,50");
     (d.querySelectorAll(".vhrow[data-vh-open]")[0] as any).click();
     await tick(60);
-    await eventually(() => expect(q(d, ".dhead .t b").textContent).toBe("Firmware-Update"));
+    await eventually(() => expect(q(d, '#agTabs [aria-selected="true"] .agt').textContent).toBe("Firmware-Update"));
   });
   await mit([m], async (_w, d) => {
     q(d, "[data-vh-stop]").click();
@@ -118,7 +118,7 @@ test("Chat eines Teilagents: Zeile Teil von mit Tipp zum Leitagent; ohne Vorhabe
     const line = q(d, ".vhparent");
     expect(line.textContent).toBe("Teil von: Login bauen");
     line.click(); await tick(60);
-    expect(q(d, ".dhead .t b").textContent).toBe("Prio 1");
+    expect(q(d, '#agTabs [aria-selected="true"] .agt').textContent).toBe("Prio 1");
     expect(d.querySelector(".vhcard")).not.toBeNull();
   }, { child: true });
   await mit([], async (_w, d) => { expect(d.querySelector(".vhparent")).toBeNull(); }, { child: true });
@@ -355,7 +355,7 @@ test("Stand-Karte: auch eine fertige Zeile mit offenem Teilagent öffnet ihn; R�
     expect(q(d, "#sheetHost").textContent).toContain("auch fertige");
     q(d, "#sheetHost [data-act]:not(.danger)").click();
     q(d, 'button.vhrow[data-vh-open="w1:p1"]').click(); await tick(60);
-    expect(q(d, ".dhead .t b").textContent).toBe("Firmware-Update");
+    expect(q(d, '#agTabs [aria-selected="true"] .agt').textContent).toBe("Firmware-Update");
   });
 });
 

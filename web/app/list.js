@@ -225,14 +225,14 @@
   // Scharf nach dem ersten Tippen (events.js, twice): übersteht das Neuzeichnen der Liste
   const armCls = k => H.armed === k ? " armed" : "";
   // Schlafender Agent: ausgegraut mit hohlem Punkt, Tippen weckt ihn auf und öffnet den Chat
-  function sleepCardHTML(a, inGroup) {
+  function sleepCardHTML(a, inGroup, g) {
     const cid = cardId(a.id), t = titleOf(a, inGroup), lines = rowLines(inGroup), low = lines.some(p => p.includes("title"));
     const title = '<span class="title" id="' + cid + 't"><b class="zz" data-i18n>Schläft</b>' + (t ? ' · ' + esc(t) : "") + '</span>';
     return '<div class="card arow sleeping' + rowCls(low) + (inGroup ? " noproj" : "") + '" data-card="' + esc(a.id) + '">' +
       '<button type="button" class="cardhit" data-wake="' + esc(a.sessionId) + '" title="Schläft, tippen zum Aufwecken" aria-labelledby="' + labelIds(cid, inGroup) + '"></button>' +
-      tileHTML(a) + '<span class="dot sleep"></span>' + projHTML(a, cid, inGroup) + (low ? "" : title) +
-      '<span class="time">' + originHTML(a) + '<button type="button" class="rowx hov forget' + armCls("forget:" + a.sessionId) + '" data-armkey data-forget="' + esc(a.sessionId) + '" title="Aus der Liste entfernen" aria-label="Aus der Liste entfernen">' + X_SVG + '</button>' +
-      '<span class="ago" id="' + cid + 's">' + esc(ago(a.lastActive || a.sleptAt)) + '</span></span>' + rowsHTML(a, lines, title) + '</div>';
+      tileHTML(a) + (g ? countHTML(g) : "") + '<span class="dot sleep"></span>' + projHTML(a, cid, inGroup) + (low ? "" : title) +
+      '<span class="time">' + originHTML(a) + (g ? "" : '<button type="button" class="rowx hov forget' + armCls("forget:" + a.sessionId) + '" data-armkey data-forget="' + esc(a.sessionId) + '" title="Aus der Liste entfernen" aria-label="Aus der Liste entfernen">' + X_SVG + '</button>') +
+      '<span class="ago" id="' + cid + 's">' + esc(ago(a.lastActive || a.sleptAt)) + '</span></span>' + (g ? groupRows(a, g, lines, title, cid) : rowsHTML(a, lines, title)) + '</div>';
   }
   // Ehemaliger Agent (beendet, Fenster zu, VM neu gestartet; über stop_agent archiviert): ausgegraut, Tippen setzt die
   // Sitzung nach Rückfrage fort
@@ -246,10 +246,33 @@
       '<button type="button" class="rowx hov forget' + armCls("forget:" + x.key) + '" data-armkey data-ended-forget="' + esc(x.key) + '" title="Aus der Liste entfernen" aria-label="Aus der Liste entfernen">' + X_SVG + '</button>' +
       '<span class="ago" id="' + cid + 's">' + esc(ago(x.endedAt)) + '</span></span>' + rowsHTML(x, lines, title) + '</div>';
   }
-  function cardHTML(a, inGroup) {
-    if (a.sleeping) return sleepCardHTML(a, inGroup);
+  // Projekt mit mehreren Agents: eine Karte für alle. Sie zeigt den wichtigsten (wartet, fertig, der offene, arbeitet, zuletzt
+  // benutzt) mit seinem Status, darunter, was die Agents zusammen tun. Die einzelnen stehen als Reiter im Chat.
+  const stateOf = a => a.sleeping ? "sleep" : shown(a);
+  function leadOf(g) {
+    const rank = a => ({ blocked: 0, done: 1, sleep: 5 })[stateOf(a)] ?? (a.id === state.agent ? 2 : stateOf(a) === "working" ? 3 : 4);
+    // Arbeitende nach Beginn der Arbeit, sonst wechselte die Karte mit jeder Ausgabe den Agent; Wartende: der älteste zuerst
+    const at = a => stateOf(a) === "working" ? a.since || 0 : recency(a);
+    return [...g].sort((x, y) => rank(x) - rank(y) || (rank(x) ? at(y) - at(x) : (x.since || 0) - (y.since || 0)) || String(x.id).localeCompare(String(y.id)))[0];
+  }
+  const leadWas = new Map();
+  const G_WORD = { blocked: "Wartet", done: "Fertig", working: "Arbeitet", idle: "Bereit", sleep: "Schläft" };
+  function groupText(g) {
+    const n = s => g.filter(a => stateOf(a) === s).length;
+    const part = (s, one, other) => n(s) ? [PL(n(s), one, other)] : [];
+    return PL(g.length, "{n} Agent", "{n} Agents") + ": " + [...part("blocked", "{n} wartet", "{n} warten"), ...part("working", "{n} arbeitet", "{n} arbeiten"),
+      ...part("done", "{n} fertig", "{n} fertig"), ...part("idle", "{n} bereit", "{n} bereit"), ...part("sleep", "{n} schläft", "{n} schlafen")].join(", ");
+  }
+  // Zeilen 2 und 3 der Projektkarte: gleich viele wie bei den anderen. Die Übersicht nimmt die erste Zeile ohne Titel
+  function groupRows(a, g, lines, title, cid) {
+    const i = lines.findIndex(p => !p.includes("title")), sum = '<span id="' + cid + 'g">' + esc(groupText(g)) + '</span>';
+    return lines.map((p, k) => k === i ? '<span class="rline" data-noi18n>' + sum + '</span>' : i < 0 && !k ? '<span class="rline" data-noi18n>' + title + ' · ' + sum + '</span>' : rowsHTML(a, [p], title)).join("");
+  }
+  const countHTML = g => '<span class="pcount" aria-hidden="true" data-noi18n>' + g.length + '</span>';
+  function cardHTML(a, inGroup, g) {
+    if (a.sleeping) return sleepCardHTML(a, inGroup, g);
     const st = shown(a), cid = cardId(a.id);
-    const cur = state.agent === a.id && isDesk();
+    const cur = isDesk() && (g || [a]).some(x => x.id === state.agent);
     let ask = "";
     if (a.status === "blocked" && a.dialog && a.dialog.kind === "question") {
       ask = '<div class="ask"><code>' + esc(a.dialog.question) + '</code><div class="btnrow"><button type="button" class="btn primary" data-agent="' + esc(a.id) + '">' + esc(I18N.t("Beantworten")) + '</button></div></div>';
@@ -274,21 +297,24 @@
     // Tooltip: Ordner und Branch
     const where = home(projDir(a)) + (a.branch ? " · " + a.branch : "");
     const lines = rowLines(inGroup), low = lines.some(p => p.includes("title"));
-    const title = '<span class="title" id="' + cid + 't">' + (a.tip ? '<span class="tipmark" title="' + esc(I18N.t("Offener Tipp")) + '">✦</span> ' : "") + esc(titleOf(a, inGroup)) + '</span>';
+    const title = '<span class="title" id="' + cid + 't">' + (a.tip ? '<span class="tipmark" title="' + esc(I18N.t("Offener Tipp")) + '">✦</span> ' : "") + (g ? '<b class="gword">' + esc(T(G_WORD[st])) + '</b>: ' + esc(a.title || a.project) : esc(titleOf(a, inGroup))) + '</span>';
+    // Was sonst an der Karte des einzelnen Agents stünde, zählt hier für alle im Projekt
+    const all = g || [a], draft = all.find(x => hasDraft(x.id)), web = all.some(usesBrowser), prNew = all.reduce((n, x) => n + (x.prNew > 0 ? Number(x.prNew) : 0), 0), ports = all.flatMap(previewsOf);
     return '<div class="card arow' + rowCls(low) + (st === "blocked" ? " is-blocked" : "") + (cur ? " cur" : "") + (old ? " old" : "") + (inGroup ? " noproj" : "") + '" data-card="' + esc(a.id) + '">' +
-      '<button type="button" class="cardhit" data-agent="' + esc(a.id) + '"' + (cur ? ' aria-current="true"' : "") + ' title="' + esc(where) + '" data-noi18n aria-labelledby="' + labelIds(cid, inGroup) + '"></button>' +
-      tileHTML(a) + '<span class="dot ' + esc(st) + '"></span>' + projHTML(a, cid, inGroup) + (low ? "" : title) +
-      '<span class="time' + (H.canNewChat(a) ? " hasnew" : "") + '">' + (a.muted || a.projectMuted ? '<span class="mutemark" role="img" title="' + (a.projectMuted ? "Projekt stummgeschaltet" : "Mitteilungen aus") + '" aria-label="' + (a.projectMuted ? "Projekt stummgeschaltet" : "Mitteilungen aus") + '">' + MUTE_SVG + '</span>' : "") +
-      draftHTML(a, cur) +
+      '<button type="button" class="cardhit" data-agent="' + esc(a.id) + '"' + (cur ? ' aria-current="true"' : "") + ' title="' + esc(where) + '" data-noi18n aria-labelledby="' + labelIds(cid, inGroup) + (g && lines.length ? " " + cid + "g" : "") + '"></button>' +
+      tileHTML(a) + (g ? countHTML(g) : "") + '<span class="dot ' + esc(st) + '"></span>' + projHTML(a, cid, inGroup) + (low ? "" : title) +
+      '<span class="time' + (!g && H.canNewChat(a) ? " hasnew" : "") + '">' + (a.muted || a.projectMuted ? '<span class="mutemark" role="img" title="' + (a.projectMuted ? "Projekt stummgeschaltet" : "Mitteilungen aus") + '" aria-label="' + (a.projectMuted ? "Projekt stummgeschaltet" : "Mitteilungen aus") + '">' + MUTE_SVG + '</span>' : "") +
+      (draft ? draftHTML(draft, isDesk() && draft.id === state.agent) : "") +
       // In der Ansicht eines Projekts unterscheidet der Branch die Agents (Worktrees), dort steht er in der Zeile
       (inGroup && a.branch && !lines.some(p => p.includes("branch")) ? '<code class="br" data-noi18n>' + esc(a.branch) + '</code>' : "") +
-      (usesBrowser(a) && H.S.browser ? '<button type="button" class="bmark" data-open-browser title="Browser live ansehen" aria-label="Browser live ansehen">' + GLOBE_SVG + '</button>' : "") +
-      (a.prNew > 0 ? '<span class="bmark prcmark" data-noi18n title="' + esc(PL(a.prNew, "{n} neuer PR-Kommentar", "{n} neue PR-Kommentare")) + '">PR ' + Number(a.prNew) + '</span>' : "") +
-      previewsOf(a).slice(0, 1).map(p => '<button type="button" class="bmark pmark" data-preview="' + Number(p.port) + '" title="Dev-Server ansehen">:' + Number(p.port) + '</button>').join("") +
+      (web && H.S.browser ? '<button type="button" class="bmark" data-open-browser title="Browser live ansehen" aria-label="Browser live ansehen">' + GLOBE_SVG + '</button>' : "") +
+      (prNew ? '<span class="bmark prcmark" data-noi18n title="' + esc(PL(prNew, "{n} neuer PR-Kommentar", "{n} neue PR-Kommentare")) + '">PR ' + prNew + '</span>' : "") +
+      ports.slice(0, 1).map(p => '<button type="button" class="bmark pmark" data-preview="' + Number(p.port) + '" title="Dev-Server ansehen">:' + Number(p.port) + '</button>').join("") +
       autoHTML(a) + leadHTML(a) + (a.parent ? "" : originHTML(a)) + '<span class="ago" id="' + cid + 's">' + esc(ago(st === "working" ? a.since : a.lastActive || a.since, st)) + '</span>' +
       // Neue Anfrage (Verlauf leeren): beim Überfahren anstelle der Zeit, im selben Platz. Nur wenn der Agent nichts tut.
-      (H.canNewChat(a) ? '<button type="button" class="rownew hov' + armCls("newchat:" + a.id) + '" data-armkey data-newchat="' + esc(a.id) + '" title="Verlauf leeren und neue Anfrage stellen">Neu</button>' : "") + '</span>' +
-      rowsHTML(a, lines, title) +
+      // Auf der Karte eines Projekts nicht: dort wäre unklar, welchen Verlauf es leert.
+      (!g && H.canNewChat(a) ? '<button type="button" class="rownew hov' + armCls("newchat:" + a.id) + '" data-armkey data-newchat="' + esc(a.id) + '" title="Verlauf leeren und neue Anfrage stellen">Neu</button>' : "") + '</span>' +
+      (g ? groupRows(a, g, lines, title, cid) : rowsHTML(a, lines, title)) +
       (H.watchCard ? H.watchCard(a) : "") + ask + '</div>';
   }
 
@@ -485,7 +511,13 @@
       // Oben, was dich braucht (wartet auf dich, so viele nennt auch die Zahl am Tab), dann die fertigen, noch nicht
       // angesehenen, darunter alles nach Zeit, Neuestes oben. Ein Statusfilter zeigt nur laufende Agents, sonst stehen
       // die schlafenden mit in der Liste.
-      const all = H.S.agents.filter(a => textMatch(a) && (!state.filter || shown(a) === state.filter)).concat(state.filter ? [] : sleepers().filter(textMatch));
+      const every = H.S.agents.filter(a => textMatch(a) && (!state.filter || shown(a) === state.filter)).concat(state.filter ? [] : sleepers().filter(textMatch));
+      // Je Projekt eine Karte. Mit Statusfilter oder Suche steht jeder Agent einzeln da, so findet man einen bestimmten
+      const groups = new Map(), byProj = !state.filter && !q.trim();
+      if (byProj) every.forEach(a => { const d = projDir(a) || a.id; groups.set(d, [...(groups.get(d) || []), a]); });
+      const lead = new Map([...groups.values()].map(g => [leadOf(g), g]));
+      if (byProj) lead.forEach((g, a) => { const d = projDir(a), k = a.dialog ? a.id + a.dialog.hash : ""; if (k && g.length > 1 && leadWas.get(d) !== k) H.dialogFresh(a.id); leadWas.set(d, k); });
+      const all = byProj ? [...lead.keys()] : every, card = a => { const g = lead.get(a); return cardHTML(a, false, g && g.length > 1 ? g : undefined); };
       const is = (a, s) => !a.sleeping && shown(a) === s;
       const byId2 = (x, y) => String(x.id).localeCompare(String(y.id));
       // Wer am längsten wartet, steht oben (neue kommen darunter, nichts springt)
@@ -493,13 +525,15 @@
       const fin = all.filter(a => is(a, "done")).sort((x, y) => recency(y) - recency(x) || byId2(x, y));
       // Arbeitende zählen ab dem Beginn der Arbeit (da hast du zuletzt geschrieben), nicht ab ihrer letzten Ausgabe:
       // sonst tauschen mehrere arbeitende Agents laufend die Plätze.
-      const stamp = a => shown(a) === "working" ? a.since || recency(a) : recency(a);
+      // Bei einem Projekt zählt sein jüngster Agent, so bleibt die Karte beim Wechsel zwischen den Reitern an ihrem Platz.
+      const stamp1 = a => shown(a) === "working" ? a.since || recency(a) : recency(a);
+      const stamp = a => Math.max(...(lead.get(a) || [a]).map(stamp1));
       const rest = all.filter(a => !is(a, "blocked") && !is(a, "done")).sort((x, y) => stamp(y) - stamp(x) || byId2(x, y));
       h += briefHTML();
-      if (need.length) h += '<div class="section-h" data-k="h-need"><span class="sec-t"><span>Braucht dich</span><b>' + need.length + '</b></span></div><div class="list rows" data-k="l-need">' + need.map(a => cardHTML(a)).join("") + '</div>';
+      if (need.length) h += '<div class="section-h" data-k="h-need"><span class="sec-t"><span>Braucht dich</span><b>' + need.length + '</b></span></div><div class="list rows" data-k="l-need">' + need.map(card).join("") + '</div>';
       if (fin.length) h += '<div class="section-h" data-k="h-done"><span class="sec-t"><span>Fertig</span><b>' + fin.length + '</b></span>' +
-        '<button type="button" data-clear>Als gesehen markieren</button></div><div class="list rows" data-k="l-done">' + fin.map(a => cardHTML(a)).join("") + '</div>';
-      if (rest.length) h += (need.length || fin.length ? '<div class="section-h" data-k="h-recent"><span>Zuletzt</span></div>' : "") + '<div class="list rows" data-k="l-recent">' + rest.map(a => cardHTML(a)).join("") + '</div>';
+        '<button type="button" data-clear>Als gesehen markieren</button></div><div class="list rows" data-k="l-done">' + fin.map(card).join("") + '</div>';
+      if (rest.length) h += (need.length || fin.length ? '<div class="section-h" data-k="h-recent"><span>Zuletzt</span></div>' : "") + '<div class="list rows" data-k="l-recent">' + rest.map(card).join("") + '</div>';
       if (!all.length) h += '<div class="empty">' + (q || state.filter ? 'Kein Agent passt.' : "Gerade läuft kein Agent. Starte einen mit dem Plus.") + '</div>';
       if (!state.filter) h += endedHTML(textMatch);
       h += tsearchHTML();

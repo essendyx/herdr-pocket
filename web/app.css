@@ -156,6 +156,38 @@ svg { display: block; }
 .dhead .t { flex: 1; min-width: 0; }
 .dhead .t b { display: block; font-size: 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .dhead .t small { display: block; color: var(--muted); font-family: var(--font-mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Kopf im Chat eines Agents: nur Projektname und Knöpfe, darunter die Reiter der Agents (app/agentreiter.js) */
+.dhead.slim { height: 44px; padding-block: 0; border-bottom: 0; background: var(--surface); }
+.dhead.slim .iconbtn { height: 36px; }
+.agproj { display: block; max-width: 100%; padding: 6px 0; text-align: left; }
+.agtip { position: fixed; z-index: 80; max-width: calc(100vw - 16px); padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: 0 6px 20px rgb(0 0 0 / 0.25); color: var(--fg); font: 12.5px/1.4 var(--font-mono); overflow-wrap: anywhere; pointer-events: none; }
+.agtabs { display: flex; align-items: center; gap: 4px; height: 42px; flex: none; min-width: 0; background: var(--surface); box-shadow: inset 0 -1px 0 var(--line); }
+.agscroll { display: flex; align-items: flex-end; gap: 4px; height: 100%; min-width: 0; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none; position: relative; }
+.agscroll::-webkit-scrollbar { display: none; }
+/* Weicher Rand, wo noch Reiter liegen */
+.agscroll.fr { mask-image: linear-gradient(to left, transparent, #000 24px); }
+.agscroll.fl { mask-image: linear-gradient(to right, transparent, #000 24px); }
+.agscroll.fl.fr { mask-image: linear-gradient(to right, transparent, #000 24px, #000 calc(100% - 24px), transparent); }
+.agtab { --tb: var(--surface); display: flex; align-items: center; gap: 9px; flex: 0 1 210px; min-width: 132px; height: 35px; margin-bottom: 1px; padding: 0 11px; border-radius: 9px 9px 0 0; color: var(--muted); font-size: 13px; text-align: left; background: var(--tb); }
+.agtab:only-child { flex: 0 1 auto; max-width: 460px; }
+.agtab:hover { --tb: var(--surface-2); color: var(--fg); }
+.agtab.blocked { --tb: var(--blocked-soft); color: var(--fg); }
+/* Aktiver Reiter: Fläche des Chats, geht unten ohne Linie in ihn über */
+.agtab[aria-selected="true"] { --tb: var(--bg); height: 36px; margin-bottom: 0; color: var(--fg); font-weight: 600; box-shadow: inset 1px 0 0 var(--line), inset -1px 0 0 var(--line), inset 0 1px 0 var(--line); }
+.agt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agk { --kc: #d98562; position: relative; flex: none; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 7px; font-size: 11px; font-weight: 700; line-height: 1; color: color-mix(in srgb, var(--kc) 60%, var(--fg)); background: color-mix(in srgb, var(--kc) 24%, var(--bg)); }
+.agk.kind-codex { --kc: #7fb4ff; } .agk.kind-agy { --kc: #5fc9b8; } .agk.kind-opencode { --kc: #e0b15c; }
+.agk .dot { position: absolute; right: -4px; bottom: -4px; width: 10px; height: 10px; margin: 0; box-shadow: 0 0 0 2px var(--tb); }
+.agk .dot.sleep { background: var(--tb); opacity: 1; }
+.agtab.sleeping .agt { opacity: 0.75; }
+.agplus { flex: none; width: 36px; height: 34px; }
+.agplus.busy { opacity: 0.45; pointer-events: none; }
+/* Handy: nur der offene Agent mit Titel, die anderen als Symbol mit Statuspunkt */
+@media (max-width: 959px) {
+  .agtab { flex: none; justify-content: center; width: 44px; min-width: 0; padding: 0; }
+  .agtab[aria-selected="true"] { flex: 0 1 auto; justify-content: flex-start; width: auto; min-width: 46vw; max-width: none; padding: 0 12px; }
+  .agtab:not([aria-selected="true"]) .agt { display: none; }
+}
 /* Stopp, solange der Agent arbeitet: rot und gefüllt, damit er im Kopf sofort auffällt */
 .dhead .btn.stopbtn { flex: none; background: #d14343; border-color: #d14343; color: #fff; font-weight: 700; padding: 7px 14px; font-size: 13.5px; }
 /* Scharf nach dem ersten Tippen: der Knopf ist schon rot, darum ein Ring außen (ändert keine Größe) */
@@ -685,7 +717,7 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 /* Handy: Kopf, Reiter, Einstellungen und Plan dicht beieinander, damit der Chat den Platz bekommt */
 .cfgone > span { max-width: 62vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 959px) {
-  .dhead { padding-block: 4px; }
+  .dhead:not(.slim) { padding-block: 4px; }
   #p-main > .segrow { padding-block: 5px 0 !important; }
   #p-main > .segrow .segw button { padding-block: 5px; }
   #p-main > .cfgrow { padding-block: 5px; }
@@ -750,7 +782,7 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 /* Tastatur offen, während man im Chat schreibt (app/main.js): App endet über der Tastatur. Am Handy weichen Reiter und
    Leisten, damit Verlauf und Eingabefeld den knappen Platz bekommen */
 .app.msgkbd { height: calc(100% - var(--msgkb, 0px)); }
-@media (max-width: 959px) { .app.msgkbd .tabbar, .app.msgkbd #p-main > .segrow, .app.msgkbd #p-main > .cfgrow { display: none; } }
+@media (max-width: 959px) { .app.msgkbd .tabbar, .app.msgkbd #p-main > .agtabs, .app.msgkbd #p-main > .segrow, .app.msgkbd #p-main > .cfgrow { display: none; } }
 .app[data-mview="list"] #p-main, .app[data-mview="list"] #p-side { display: none; }
 .app[data-mview="main"] #p-list, .app[data-mview="main"] #p-side { display: none; }
 
@@ -959,6 +991,10 @@ input, textarea, select { font-size: 16px !important; }
 .card.arow .dot { margin: 0; }
 .card.arow > .dot { justify-self: end; transform: translate(3px, 15px); box-shadow: 0 0 0 2px var(--cbg); }
 .card.arow > .dot.sleep, .card.arow > .dot.ended { background: var(--cbg); opacity: 1; }
+/* Mehrere Agents im Projekt: Anzahl an der oberen Ecke des Kastens */
+.card.arow > .pcount { grid-column: 1; grid-row: 1 / span 2; justify-self: end; align-self: center; transform: translate(6px, -15px); min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; font-size: 10.5px; font-weight: 700; line-height: 17px; text-align: center; font-variant-numeric: tabular-nums; color: var(--bg); background: var(--fg); box-shadow: 0 0 0 2px var(--cbg); }
+.card.arow:has(> .rline + .rline) > .pcount { grid-row: 1 / span 3; }
+.card.arow .gword { font-weight: 600; }
 /* Farbe des Projekts setzt app/list.js (PROJ_COLORS), ohne Nummer vom Server bleibt der Kasten grau */
 .ptile { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; font-size: 13px; font-weight: 700; line-height: 1; color: var(--fg); background: var(--surface-2); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 14%, transparent); }
 /* Weniger Sättigung statt Deckkraft: die Buchstaben bleiben lesbar */

@@ -299,6 +299,9 @@
     }
     return H.agentItems(byId(el.dataset.card), true);
   } });
+  // Reiter im Chat: wie an der Karte, schlafende lassen sich wecken oder entfernen
+  ctxAdd({ sel: ".agtab", touch: true, title: "Agent", items: el => el.dataset.agent ? H.agentItems(byId(el.dataset.agent), true) : [
+    { l: "Aufwecken", act: () => el.click() }, { l: "Aus der Liste entfernen", kind: "danger", act: () => H.forgetSleeper(el.dataset.wake) }] });
   ctxAdd({ sel: ".dhead", items: () => (state.agent && !state.shell ? H.agentItems(byId(state.agent)) : []) });
   // Shell
   ctxAdd({ sel: ".shell", touch: true, title: "Shell", items: el => {

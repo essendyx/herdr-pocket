@@ -49,6 +49,7 @@
     if (state.tab === "agents" || state.tab === "projects") {
       if (!a || keyOf(a) !== keyOf(pa) || (state.shell && !shellById(state.shell))) renderMain();
     }
+    H.agSync();
     if (a && pa && a.status !== pa.status) loadFeed(a.id);
     if (H.qmState) H.qmState();
     prAlive();
@@ -179,7 +180,7 @@
   })();
   // Wischgeste zurück wie in anderen iOS-Apps: nach rechts ziehen, die Ansicht folgt dem Finger
   (() => {
-    const NO = ".keys, .cfgrow, .tablewrap, .lightbox, .panelcard pre, .term, .diff pre, textarea, input, select, .sheet-wrap";
+    const NO = ".keys, .cfgrow, .agtabs, .tablewrap, .lightbox, .panelcard pre, .term, .diff pre, textarea, input, select, .sheet-wrap";
     let g = null;
     const target = () => {
       if (isDesk()) return null;
