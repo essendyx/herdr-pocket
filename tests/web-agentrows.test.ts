@@ -96,3 +96,23 @@ test("Einstellungen: Zeilen und Bausteine wählen, wirkt sofort und speichert; e
   expect(puts.at(-1).three).toEqual([["plan"], ["title", "kind", "model", "mode", "effort", "branch"]]);
   await t.end();
 });
+
+test("drei Zeilen: Karte mit Kachel je Agent-Art, auch schlafend; bei einer und zwei Zeilen keine", async () => {
+  const t = await list({ ...ROWS_DEFAULT, lines: 3 }, { sleeping: [SLEEPER] });
+  const tile = (id: string) => t.row(id).querySelector(".ktile");
+  expect(["w1:p1", "w1:p2", "w1:p3"].map(id => [tile(id).className, tile(id).textContent])).toEqual([["ktile kind-claude", "Cl"], ["ktile kind-codex", "Cx"], ["ktile kind-opencode", "oc"]]);
+  expect(t.row("w1:p1").classList.contains("tiled")).toBe(true);
+  expect(t.d.querySelector("#listBody .sleeping.tiled .ktile")).not.toBeNull();
+  await t.end();
+  for (const lines of [1, 2]) {
+    const u = await list({ ...ROWS_DEFAULT, lines });
+    expect(u.d.querySelector("#listBody .ktile, #listBody .tiled")).toBeNull();
+    await u.end();
+  }
+});
+
+test("kein farbiger Streifen in Akzentfarbe am linken Rand", async () => {
+  const css = await Bun.file(import.meta.dir + "/../web/app.css").text();
+  // --c ist die Farbe der Prompt-Variablen, die erste ist dasselbe Grün
+  expect(css).not.toMatch(/inset [1-9]\d*px 0 0 var\(--(accent|c)\)|border-left: [2-9]px solid var\(--(accent|c)\)/);
+});
