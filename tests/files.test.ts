@@ -3,6 +3,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, symlinkSync, chmod
 import { tmpdir } from "os";
 import { join } from "path";
 import { listDir, readFile, saveFile, searchFiles, scorePath, cleanRel, rootOf, rawFile, rawHeaders, parseRange, resolveIn, hashOf, dropFileCache, FileError } from "../server/files.ts";
+import { fileRoutes } from "../server/routes/files.ts";
 
 let base: string, root: string, outside: string;
 beforeEach(() => {
@@ -144,6 +145,44 @@ test("Rohe Datei: Kopfzeilen, SVG im Sandkasten, PDF ohne, Unbekanntes als Anhan
   const bin = rawHeaders({ name: 'x"y.bin', type: "application/octet-stream" }, false);
   expect(bin["content-disposition"]).toStartWith('attachment; filename="x_y.bin"');
   expect(bin["content-security-policy"]).toContain("sandbox");
+});
+
+test("HTML ansehen: im Browser, aber abgeschottet; Text nur auf Wunsch, Herunterladen bleibt Anhang", () => {
+  const r = rootOf(root);
+  writeFileSync(join(root, "plan.HTML"), "<script>1</script>"); writeFileSync(join(root, "x.bin"), "\x00\x01");
+  const f = rawFile(r, "plan.HTML"), h = rawHeaders(f, false), csp = h["content-security-policy"];
+  expect(h["content-type"]).toBe("text/html; charset=utf-8");
+  expect(h["content-disposition"]).toStartWith("inline");
+  expect(csp).toStartWith("sandbox allow-scripts");
+  // Fremde Herkunft und kein Nachladen: kein Zugriff auf Cookies, Speicher und Schnittstelle der App
+  expect(csp).not.toContain("allow-same-origin");
+  expect(csp).toContain("default-src 'none'");
+  expect(csp).not.toMatch(/(?:script|connect|img|style)-src[^;]*(?:'self'|https?:|\*)/);
+  const dl = rawHeaders(f, true);
+  expect(dl["content-disposition"]).toStartWith("attachment");
+  expect(dl["content-security-policy"]).not.toContain("allow-scripts");
+  expect(rawHeaders(rawFile(r, "README.md"), false)["content-disposition"]).toStartWith("attachment");
+  const t = rawHeaders(rawFile(r, "README.md", true), false);
+  expect(t["content-type"]).toBe("text/plain; charset=utf-8");
+  expect(t["content-disposition"]).toStartWith("inline");
+  expect(rawFile(r, "x.bin", true).type).toBe("application/octet-stream");
+});
+
+test("Datei aus dem Chat öffnen: relativ zum Projektordner, .git, .. und Links nach draußen gesperrt", async () => {
+  const api = fileRoutes({ agentOf: () => undefined, exec: (async () => ({ code: 0, out: "" })) as any, activity: {} as any, projectsRoot: () => base });
+  const get = async (path: string, method = "GET") => { const u = new URL("http://x/api/files/open?path=" + encodeURIComponent(path)); return (await api(new Request(u, { method }), u))!; };
+  writeFileSync(join(root, "plan.html"), "<b>Plan</b>");
+  symlinkSync("/etc", join(base, "raus"));
+  const ok = await get("proj/plan.html");
+  expect(ok.status).toBe(200); expect(await ok.text()).toBe("<b>Plan</b>");
+  expect((await get("proj\\README.md")).headers.get("content-type")).toBe("text/plain; charset=utf-8");
+  expect((await get("proj/.git/config")).status).toBe(403);
+  expect((await get("proj/../../x")).status).toBe(400);
+  expect((await get("raus/passwd")).status).toBe(403);
+  expect((await get("proj/src")).status).toBe(400);
+  expect((await get("proj/fehlt.html")).status).toBe(404);
+  const u = new URL("http://x/api/files/open?path=proj/plan.html");
+  expect(await api(new Request(u, { method: "POST" }), u)).toBeNull();
 });
 
 test("Range: Anfang, offenes Ende, letzte Bytes, unerfüllbar", () => {

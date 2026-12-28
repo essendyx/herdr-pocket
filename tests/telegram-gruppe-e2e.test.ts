@@ -72,10 +72,10 @@ test("Standardgruppe: rückt nur nach, wenn die neue genannt ist; Bot-Token lös
 
 test("Allgemeine Einstellungen: nur Genanntes ändert sich, ein zweites Gerät überschreibt nichts", async () => {
   const S = "/api/settings", put = (b: any) => t.api("PUT", S, b);
-  await put({ notify: { working: true }, quiet: true, quietFrom: 21, name: "Alfred", costCap: "5", optFavs: ["claude|opus"] });
+  await put({ notify: { working: true }, quiet: true, quietFrom: 21, name: "Alfred", costCap: "5", optFavs: ["claude|opus"], mount: "H:\\" });
   await put({ notify: { done: false } });
   const s = (await put({ theme: "dark" })).body;
-  expect(s).toMatchObject({ notify: { blocked: true, done: false, working: true }, quiet: true, quietFrom: 21, name: "Alfred", costCap: 5, optFavs: ["claude|opus"], theme: "dark" });
+  expect(s).toMatchObject({ notify: { blocked: true, done: false, working: true }, quiet: true, quietFrom: 21, name: "Alfred", costCap: 5, optFavs: ["claude|opus"], theme: "dark", mount: "H:" });
   expect((await t.api("GET", S)).body).toEqual(s);
   // Modellvorgaben je Bereich, null nimmt eine weg
   const pick = { engine: "openai", model: "probe" };

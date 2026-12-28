@@ -58,7 +58,27 @@
   const safeSvg = s => (typeof s === "string" && /^\s*<svg[\s>]/i.test(s) && !/<script|<foreignObject|<iframe|\son[a-z]+\s*=|javascript:/i.test(s) ? s : "");
   // Links (http/https) anklickbar; Satzzeichen am Ende gehören nicht zum Link
   const linkify = h => h.replace(/\bhttps?:\/\/(?:[^\s<>"`*&]|&amp;)+/g, u => { const m = u.match(/^(.*?)([.,;:!?)\]]*)$/); const url = m[1]; return '<a href="' + url + '" target="_blank" rel="noopener noreferrer">' + url + '</a>' + m[2]; });
-  const md = s => linkify(esc(s)).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>").replace(/`([^`]+)`/g, "<code>$1</code>");
+  // Dateipfade im Chat anklickbar: unter dem Projektordner des Servers (S.projectsRoot) oder dort, wo er auf dem Rechner des
+  // Nutzers liegt (Einstellung mount, z. B. H:). Öffnet die Datei im neuen Tab (server/routes/files.ts). Nur mit Endung,
+  // Ordner bleiben Text; eine Zeilennummer am Ende (:12) gehört nicht zum Pfad. x ist schon durch esc() gelaufen.
+  const unesc = x => x.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+  function fileHref(x) {
+    const p = unesc(x).replace(/(?::\d+){1,2}$/, "").replace(/\\/g, "/");
+    for (const r of [(H.settings || {}).mount, (H.S || {}).projectsRoot]) {
+      const root = String(r || "").replace(/\\/g, "/").replace(/\/+$/, ""); if (!root) continue;
+      const win = !root.startsWith("/") || root.startsWith("//"), a = win ? p.toLowerCase() : p, b = win ? root.toLowerCase() : root;
+      const rel = a.startsWith(b + "/") ? p.slice(root.length + 1).replace(/^\/+/, "") : "";
+      if (/[^/]\.\w{1,12}$/.test(rel) && !rel.split("/").includes("..")) return "/api/files/open?path=" + encodeURIComponent(rel);
+    }
+    return "";
+  }
+  const fileLink = (x, inner) => { const h = fileHref(x); return h ? '<a class="filelink" href="' + h + '" target="_blank" rel="noopener noreferrer">' + inner + "</a>" : inner; };
+  // In `Code` darf der Pfad Leerzeichen haben, im Fließtext endet er am Leerzeichen
+  const BARE = /(^|[\s(\[„“*])((?:[A-Za-z]:[\\/]|\\\\|\/)(?:[^\s<>"`*&|„“]|&amp;|&#39;)+)/g;
+  const pathLinks = h => h.split(/(`[^`]+`|<a [^>]*>.*?<\/a>)/).map((x, i) => i % 2
+    ? (x[0] === "`" ? "<code>" + fileLink(x.slice(1, -1), x.slice(1, -1)) + "</code>" : x)
+    : x.replace(BARE, (_, pre, p) => { const m = p.match(/^(.*?)([.,;:!?)\]]*)$/); return pre + fileLink(m[1], m[1]) + m[2]; })).join("");
+  const md = s => pathLinks(linkify(esc(s))).replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
   // Markdown-Tabellen (| a | b | mit Trennzeile |---|) als echte Tabelle, Rest wie gehabt
   const TROW = /^\s*\|.*\|\s*$/, TSEP = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?\s*$/;
   const cells = l => l.trim().replace(/^\|/, "").replace(/\|$/, "").replace(/\\\|/g, "\u0000").split("|").map(c => c.trim().replace(/\u0000/g, "|"));
