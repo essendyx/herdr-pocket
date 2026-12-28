@@ -262,6 +262,7 @@
     }
     if (state.tab === "jobs") { m.innerHTML = window.HerdrJobs ? window.HerdrJobs.html() : ""; return; }
     if (state.tab === "prwatch") { H.prwRender(m); return; }
+    if (state.tab === "points") { H.ptRender(m); return; }
     if (state.tab === "assistant") { H.asstRender(m); return; }
     if (state.tab === "backlog") { if (window.HerdrBacklog) window.HerdrBacklog.render(m); else m.innerHTML = ""; return; }
     if (state.shell) {

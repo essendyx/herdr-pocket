@@ -150,7 +150,8 @@ export function parseDoc(text: string, project: string): Point[] {
 }
 
 // ---------- Ablauf ----------
-export type HandoverDeps = { on: () => boolean; ready: () => boolean; connect: Connect; dir?: string; now?: () => number; pullMs?: number };
+// changed: Punkte haben sich geändert, offene Apps laden sie neu
+export type HandoverDeps = { on: () => boolean; ready: () => boolean; connect: Connect; dir?: string; now?: () => number; pullMs?: number; changed?: () => void };
 
 export class Handover {
   private s: Store;
@@ -168,11 +169,16 @@ export class Handover {
     this.s.points = ps;
     this.s.seen = Object.fromEntries(Object.entries(this.s.seen).slice(-300));
     writeJson(HANDOVER_FILE, this.s, this.d.dir);
+    try { this.d.changed?.(); } catch {}
   }
   private touch(project: string) { this.s.dirty[project] = (this.s.dirty[project] || 0) + 1; this.tries.delete(project); }
   private mark(p: Point, done: boolean) { p.changed = Math.max(this.now(), p.changed + 1); p.done = done ? p.changed : null; this.touch(p.project); }
 
   active(): boolean { return this.d.on() && this.d.ready(); }
+  // Kopien: eine Prüfung (punktecheck.ts) erkennt daran, ob sich ein Punkt inzwischen geändert hat
+  allOpen(): Point[] { return this.s.points.filter(p => !p.done).map(p => ({ ...p })); }
+  unchanged(id: string, changed: number): boolean { return this.s.points.some(p => p.id === id && !p.done && p.changed === changed); }
+  completeIf(id: string, changed: number): boolean { if (!this.unchanged(id, changed)) return false; this.setDone(id, true); return true; }
   open(project: string): Point[] { return this.s.points.filter(p => !p.done && p.project === project); }
   view() {
     return { on: this.d.on(), ready: this.d.ready(), points: [...this.s.points].sort((a, b) => b.created - a.created)

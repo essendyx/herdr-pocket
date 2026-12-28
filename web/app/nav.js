@@ -37,6 +37,7 @@
       if (t === "activity") { loadActivity(); if (state.actView === "costs") loadCosts(); if (state.actView === "prompts") H.loadPrompts(); }
       if (t === "jobs" && window.HerdrJobs) window.HerdrJobs.load();
       if (t === "prwatch") H.prwLoad();
+      if (t === "points") H.ptLoad();
       if (t === "backlog" && window.HerdrBacklog) window.HerdrBacklog.load();
     }
     markTabs(); renderAll(); syncHash();
@@ -46,7 +47,7 @@
   // Dort merkt sich die App die Ansicht nur für ein Neuladen (sessionStorage).
   function setHash(h) { if (IOS_APP) return; try { history.replaceState(null, "", h); } catch (_) {} }
   // Adresse der offenen Ansicht: #settings/agents, #activity/costs, #jobs, #agent-w1-p2 ... Die Agentliste hat keine.
-  const TABS = ["settings", "jobs", "activity", "prwatch", "backlog", "assistant", "browser", "projects"];
+  const TABS = ["settings", "jobs", "activity", "points", "prwatch", "backlog", "assistant", "browser", "projects"];
   const ACT_VIEWS = ["tl", "costs", "prompts"];
   function viewHash() {
     if (isListTab(state.tab) && state.agent) return "#agent-" + state.agent.replace(/:/g, "-");

@@ -1212,19 +1212,15 @@
       '<div class="field"><label for="everyPrompt">Text</label><textarea id="everyPrompt" rows="6" spellcheck="false" maxlength="' + v.max + '" data-noi18n>' + esc(v.text) + '</textarea></div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-every-save>Speichern</button></div></div></details>';
   }
-  // Übergabe (server/uebergabe.ts): Schalter und offene Punkte je Projekt; Erledigtes bleibt eine Woche zum Zurückholen stehen
+  // Übergabe (server/uebergabe.ts): nur Schalter und Anzahl, die Punkte selbst stehen auf ihrer Seite (punkte.js)
   function handoverSetHTML() {
-    const v = integ.handover;
-    const head = sw("handover", "Offene Punkte übergeben", "Ist ein Agent fertig, kommen seine offenen Punkte nach Recollect. Der nächste Agent im selben Projekt bekommt sie zum Start.", H.settings.handover !== false);
-    if (!v) return head;
-    const hint = v.ready ? "" : '<div class="row"><div class="lbl">Recollect fehlt<small>Unter Verbindungen einen entfernten MCP-Server mit dem Namen recollect eintragen, bis dahin passiert nichts.</small></div></div>';
-    const by = {};
-    for (const p of v.points || []) (by[p.project] = by[p.project] || []).push(p);
-    const row = p => '<div class="row"><div class="lbl"><span data-noi18n>' + (p.done ? "<s>" + esc(p.text) + "</s>" : esc(p.text)) + '</span><small><span data-noi18n>' + esc(p.project) + '</span> · <span>' + (p.done ? "Erledigt" : p.kind === "user" ? "Wartet auf dich" : "Zu tun") + '</span>' + (p.saved ? "" : " · <span>noch nicht in Recollect</span>") + '</small></div>' +
-      '<button type="button" class="btn small" data-ho-done="' + esc(p.id) + '" data-ho-to="' + (p.done ? "0" : "1") + '">' + (p.done ? "Wieder öffnen" : "Erledigt") + '</button></div>';
-    const rows = Object.keys(by).sort().map(k => by[k].sort((a, b) => !!a.done - !!b.done).map(row).join("")).join("");
-    return head + hint + (rows || (v.ready ? '<div class="row"><div class="lbl">Keine offenen Punkte</div></div>' : ""));
+    const v = integ.handover, n = v ? (v.points || []).filter(p => !p.done).length : 0;
+    return sw("handover", "Offene Punkte übergeben", "Ist ein Agent fertig, kommen seine offenen Punkte nach Recollect. Der nächste Agent im selben Projekt bekommt sie zum Start." +
+      (!v ? "" : v.ready ? '<br><button type="button" class="linkbtn" data-tab="points" data-noi18n>' + esc(n ? PL(n, "{n} offenen Punkt ansehen", "{n} offene Punkte ansehen") : T("Keine offenen Punkte")) + "</button>"
+        : '<br><span class="derr">Recollect fehlt</span>. <span>Unter Verbindungen einen entfernten MCP-Server mit dem Namen recollect eintragen, bis dahin passiert nichts.</span>'), H.settings.handover !== false);
   }
+  // Stand von punkte.js, damit die Anzahl hier mitläuft
+  H.setHandover = v => { integ.handover = v; paintInteg(); };
   // Prompts fürs Optimieren: Nachricht an einen Agent und Aufgabe eines Auftrags, vorausgefüllt mit dem Standard
   function optSetHTML() {
     const v = integ.opt;
@@ -1741,7 +1737,7 @@
     API.get("/api/settings/ai").then(v => { integ.ai = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/optimize-prompts").then(v => { integ.opt = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/every-prompt").then(v => { integ.every = v; paintInteg(); }).catch(e => toast(e.message));
-    API.get("/api/handover").then(v => { integ.handover = v; paintInteg(); }).catch(() => {});
+    if (H.ptLoad) H.ptLoad();
     API.get("/api/settings/mail").then(v => { integ.mail = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/auth/security").then(v => { integ.sec = v; paintSec(); }).catch(() => { integ.sec = null; paintSec(); });
   }
@@ -1830,10 +1826,6 @@
     if (t.dataset.pedit) { openPromptEditor(t.dataset.pedit); return true; }
     if (t.dataset.pvar) { insertVar(t.dataset.pvar); return true; }
     if (t.hasAttribute("data-pe-save") || t.hasAttribute("data-pe-reset")) { const sh = t.closest("[data-pe]"); if (sh) savePrompt(sh.dataset.pe, t.hasAttribute("data-pe-reset")); return true; }
-    if (t.dataset.hoDone) {
-      API.put("/api/handover/" + t.dataset.hoDone, { done: t.dataset.hoTo === "1" }).then(v => { integ.handover = v; paintInteg("handoverGroup"); }, e => toast(e.message));
-      return true;
-    }
     if (t.hasAttribute("data-every-save")) {
       API.put("/api/settings/every-prompt", { text: $("#everyPrompt").value }).then(v => { integ.every = v; paintInteg("everyGroup"); toast(!v.text ? "Text gelöscht" : v.on ? "Gespeichert, gilt ab der nächsten Nachricht" : "Gespeichert, der Schalter ist noch aus"); }, e => toast(e.message));
       return true;

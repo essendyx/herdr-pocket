@@ -60,6 +60,7 @@
     else if (m.type === "jobs") { if (window.HerdrJobs) window.HerdrJobs.load(); }
     else if (m.type === "backlog") { if (window.HerdrBacklog) window.HerdrBacklog.load(); }
     else if (m.type === "prwatch") H.prwLoad();
+    else if (m.type === "handover") H.ptLoad();
     else if (m.type === "feed") { if (m.pane === state.agent) { loadFeed(m.pane); if (state.view === "changes") loadChanges(m.pane); if (state.view === "files" && window.HerdrFiles) { HerdrFiles.onFeed(m.pane); loadGit(m.pane); } } else delete feeds[m.pane]; }
     else if (m.type === "activity") {
       H.activity.unshift(m.entry); renderSide(); if (state.tab === "activity" && state.actView !== "costs") renderMain();
@@ -78,7 +79,7 @@
     if (!online) return;
     loadUpd();
     API.post("/api/update/probe").catch(() => {});   // App geöffnet: gleich nach einem neuen Release sehen
-    if (wsSeen) { if (state.agent) loadFeed(state.agent); loadActivity(); H.promptsChanged(); H.prwLoad(); if (window.HerdrJobs && hasJobs()) window.HerdrJobs.load(); if (window.HerdrBacklog) window.HerdrBacklog.load(); }
+    if (wsSeen) { if (state.agent) loadFeed(state.agent); loadActivity(); H.promptsChanged(); H.prwLoad(); H.ptLoad(); if (window.HerdrJobs && hasJobs()) window.HerdrJobs.load(); if (window.HerdrBacklog) window.HerdrBacklog.load(); }
     wsSeen = true;
   });
   API.get("/api/settings").then(s => { H.settings = s; H.store.set("agentRows", s.agentRows || null); if (s.agentRows) renderList(); if (s.mount && H.state.agent) H.renderMain(); showName(s.name); syncAppIcon(); const g = $("#trustGroup"); if (g) g.innerHTML = trustSetHTML();

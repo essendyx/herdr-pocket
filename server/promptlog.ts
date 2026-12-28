@@ -12,7 +12,7 @@ import { shift, type Span } from "./spans.ts";
 
 // Woher ein Prompt kam. Namen für die Oberfläche: web/app/prompts.js (SRC)
 export const PROMPT_SRC = ["chat", "start", "answer", "optimize", "merge", "report", "status", "name", "brief", "review", "talk", "job", "mcp", "lead",
-  "autonom", "waechter", "push", "test", "direct", "script", "old"] as const;
+  "autonom", "waechter", "push", "test", "direct", "script", "old", "points"] as const;
 export type PromptSrc = typeof PROMPT_SRC[number];
 // system: Systemprompt, user: die Nachricht, every: Zusatz bei jeder Nachricht (everyprompt.ts), assistant: frühere Antwort im Gespräch
 export type PromptPart = { k: "system" | "user" | "every" | "assistant"; text: string; vars?: Span[] };
@@ -39,7 +39,7 @@ export const hasHoles = (s: string) => /\[Image #\d+\]|\[Pasted (?:text|content)
 
 export const PROMPT_GROUPS: Record<string, string> = {
   me: "auto = 0", all: "1", chat: "src in ('chat','start','answer','direct','old','autonom','waechter')", optimize: "src in ('optimize','merge','report')",
-  talk: "src = 'talk'", job: "src in ('job','script')", mcp: "src in ('mcp','lead')", ai: "src in ('status','name','brief','review','push','test')", auto: "auto = 1",
+  talk: "src = 'talk'", job: "src in ('job','script')", mcp: "src in ('mcp','lead')", ai: "src in ('status','name','brief','review','push','test','points')", auto: "auto = 1",
 };
 export const PAGE = 50, MAX_PAGE = 200;
 

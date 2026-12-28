@@ -15,8 +15,8 @@ test("Symbolleiste: jeder Bereich mit einem Klick, das Backlog gehört zu Auftr�
   FakeWS.last!.push({ type: "state", data: { ...STATE, browser: true, assistant: { token: "" } } }); await tick();
   d.querySelectorAll('[data-tab="prwatch"]').forEach((b: any) => { b.hidden = false; });
   const btns = () => [...d.querySelectorAll("#rail .rl")].filter((b: any) => !b.hidden) as any[];
-  expect(btns().map(b => b.dataset.tab)).toEqual(["agents", "projects", "browser", "prwatch", "jobs", "assistant", "activity", "settings"]);
-  expect(btns().map(b => b.querySelector(".rlname").textContent)).toEqual(["Agents", "Projekte", "Browser", "PRs", "Aufträge", "Assistent", "Aktivität", "Einst."]);
+  expect(btns().map(b => b.dataset.tab)).toEqual(["agents", "projects", "browser", "points", "prwatch", "jobs", "assistant", "activity", "settings"]);
+  expect(btns().map(b => b.querySelector(".rlname").textContent)).toEqual(["Agents", "Projekte", "Browser", "Punkte", "PRs", "Aufträge", "Assistent", "Aktivität", "Einst."]);
   for (const b of btns()) {
     b.click(); await tick(20);
     expect(H.state.tab).toBe(b.dataset.tab);
