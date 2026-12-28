@@ -1,6 +1,6 @@
 // Web-Oberfläche: Sprachnachricht und Live-Gespräch. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { blocks, boot, calls, ev2, fake, FakeWS, feedVad, FRAME, STATE, useWebServer, voice, openMore } from "./helpers/web.ts";
+import { blocks, boot, calls, ev2, fake, FakeWS, feedVad, FRAME, STATE, useWebServer, voice } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -311,7 +311,7 @@ test("Gespräch über alle Agents: Eintrag im Menü über der Liste, Vorschläge
     });
     const d = w.document;
     calls.length = 0;
-    openMore(d, "Gespräch über alle Agents");
+    (d.querySelector('.tabbar [data-tab="assistant"]') as any).click();
     for (let i = 0; i < 40 && d.querySelectorAll(".tline.confirm").length < 2; i++) await new Promise(r => setTimeout(r, 20));
     expect(d.querySelector(".talk #talkTitle")!.textContent).toBe("Alle Agents");
     expect(calls.find(c => c.p === "/api/talkall")!.body).toEqual({ event: "start" });

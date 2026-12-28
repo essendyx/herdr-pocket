@@ -334,12 +334,13 @@ test("Nächtliches Aufräumen: lesbar und einzeln änderbar", async () => {
   expect((await call(d, "set_settings", { settings: { "storage.worktree_cleanup_min_days": 0 } })).err).toBe(true);
 });
 
-test("Zeilen je Agent: Vorgaben lesbar, Baustein wandert zwischen den Zeilen statt doppelt zu stehen", async () => {
+test("Zeilen der Agent-Liste: keine Anzahl mehr, Vorgaben lesbar, Baustein wandert zwischen den Zeilen statt doppelt zu stehen", async () => {
   const { d, writes } = setup();
   const sec = (await call(d, "get_setting", { key: "display" })).json();
   const val = Object.fromEntries(sec.settings.map((s: any) => [s.key, s.value]));
-  expect(val).toMatchObject({ "display.agent_lines": 1, "display.agent_three_lines_2": ["title"] });
-  await call(d, "set_settings", { settings: { "display.agent_lines": 3, "display.agent_three_lines_3": ["title", "model"] } });
-  expect(writes[0].body.agentRows).toMatchObject({ lines: 3, three: [[], ["title", "model"]] });
-  expect((await call(d, "set_settings", { settings: { "display.agent_lines": 4 } })).err).toBe(true);
+  expect(val).toMatchObject({ "display.agent_three_lines_2": ["title"] });
+  expect(Object.keys(val).filter(k => /agent_(lines|two)/.test(k))).toEqual([]);
+  await call(d, "set_settings", { settings: { "display.agent_three_lines_3": ["title", "model"] } });
+  expect(writes[0].body.agentRows).toMatchObject({ three: [[], ["title", "model"]] });
+  expect((await call(d, "set_settings", { settings: { "display.agent_lines": 1 } })).err).toBe(true);
 });

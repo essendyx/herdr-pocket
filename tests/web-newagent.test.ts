@@ -145,7 +145,7 @@ test("Shell: Agent hier starten fragt nach der Art, Codex geht an /agent; nur ei
   const w = await boot();
   const d = w.document;
   // Shells stehen in der Ansicht Projekte, im Projekt selbst
-  (d.querySelector('#listSeg [data-tab="projects"]') as any).click();
+  (d.querySelector('#rail [data-tab="projects"]') as any).click();
   (d.querySelector('[data-project="/home/alex/src/ideen"]') as any).click();
   const b = d.querySelector('[data-agent-here="w1:p5"]') as any;
   expect(b.textContent).toBe("Agent hier starten");
@@ -262,15 +262,15 @@ test("Neuer Agent in eigenem Worktree: Schalter nur bei bestehendem Projekt, Bra
 test("Worktree-Agent steht im Projekt smarthome und zeigt agent/1 in seiner Zeile", async () => {
   await withWt(async () => {
     const w = await boot(); const d = w.document;
-    (d.querySelector('#listSeg [data-tab="projects"]') as any).click();
+    (d.querySelector('#rail [data-tab="projects"]') as any).click();
     await tick(30);
     const names = [...d.querySelectorAll("[data-project] .nm")].map((x: any) => x.textContent).sort();
     expect(names).toEqual(["ideen", "idlegame-x", "smarthome"]);
     (d.querySelector('[data-project="/home/alex/src/smarthome"]') as any).click();
     await tick(30);
     expect(d.querySelector('[data-agent="w1:p1"]')).not.toBeNull();
-    expect(d.querySelector('[data-card="w1:p3"] .br')!.textContent).toContain("agent/1");
-    expect(d.querySelector('[data-card="w1:p1"] .br')?.textContent || "").not.toContain("agent/");
+    expect(d.querySelector('[data-card="w1:p3"] .rline')!.textContent).toContain("agent/1");
+    expect(d.querySelector('[data-card="w1:p1"] .rline')!.textContent).not.toContain("agent/");
     expect(d.querySelector('[data-agent="w1:p4"]')).toBeNull();
     await w.happyDOM.abort(); w.close();
   });
@@ -436,7 +436,7 @@ test("Übrig gebliebener Worktree mit Hinweis: Agent darin starten, trotzdem lö
   await withWt(async () => {
     const w = await boot(); const d = w.document;
     // Projekt nur mit übrigem Worktree steht in der Übersicht
-    (d.querySelector('#listSeg [data-tab="projects"]') as any).click();
+    (d.querySelector('#rail [data-tab="projects"]') as any).click();
     await tick(30);
     expect(d.querySelector('[data-project="/home/alex/src/fremd"]')).not.toBeNull();
     (d.querySelector('[data-project="/home/alex/src/smarthome"]') as any).click();
@@ -486,7 +486,7 @@ test("Projekte statt Spaces: Übersicht je Ordner, Projekt beenden, Start ohne S
   await new Promise(r => setTimeout(r, 100));
   const noSpace = () => expect(d.body.textContent!.toLowerCase()).not.toMatch(/\bspaces?\b/);
   expect(d.querySelector('[data-tab="spaces"]')).toBeNull();
-  (d.querySelector('#listSeg [data-tab="projects"]') as any).click();
+  (d.querySelector('#rail [data-tab="projects"]') as any).click();
   await new Promise(r => setTimeout(r, 30));
   const names = [...d.querySelectorAll("[data-project] .nm")].map((x: any) => x.textContent).sort();
   expect(names).toEqual(["ideen", "idlegame", "smarthome"]);

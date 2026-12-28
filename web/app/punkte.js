@@ -14,7 +14,7 @@
     loading = true;
     API.get("/api/handover").then(got, () => {}).finally(() => { loading = false; if (again) { again = false; load(); } });
   }
-  function got(x) { if (!x || !Array.isArray(x.points)) return; v = x; H.navPoints(openOnes().length); H.setHandover(v); if (state.tab === "points") H.renderMain(); }
+  function got(x) { if (!x || !Array.isArray(x.points)) return; v = x; H.setHandover(v); if (state.tab === "points") H.renderMain(); }
   const openOnes = () => (v ? v.points.filter(p => !p.done) : []);
   const doneOnes = () => (v ? v.points.filter(p => p.done).sort((a, b) => b.done - a.done) : []);
   const check = () => (v && v.check) || { avail: [], preferred: null, job: null, results: {} };

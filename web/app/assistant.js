@@ -34,7 +34,7 @@
     page.setAttribute("data-noi18n", "");
     page.innerHTML = '<div class="topbar gutter"><div class="brand"><b data-el="title"></b></div><button type="button" class="btn small" data-el="admin"></button></div>' +
       '<div class="asst-body"><div class="asst-head"><div class="asst-device"><button type="button" class="asst-screen" data-el="screen"><canvas width="640" height="480" data-el="canvas"></canvas><span class="asst-boot" data-el="boot"></span></button></div>' +
-      '<div class="asst-controls"><button type="button" class="btn" data-el="power"></button></div>' +
+      '<div class="asst-controls"><button type="button" class="btn" data-el="power"></button><button type="button" class="btn" data-el="talk"></button></div>' +
       '<div class="asst-hint" role="status" data-el="hint"></div><div class="asst-notice" role="alert" data-el="notice"></div></div>' +
       '<div class="scroll asst-scroll" data-el="scroll"><form class="group asst-start" data-el="start" hidden></form><div class="asst-log" aria-live="polite" data-el="log"></div></div></div>';
     page.querySelectorAll("[data-el]").forEach(e => { els[e.dataset.el] = e; });
@@ -42,6 +42,8 @@
     els.screen.setAttribute("aria-label", T("Gesicht, Tippen startet oder unterbricht das Gespräch"));
     els.admin.addEventListener("click", () => { H.setTab("settings"); H.openSec("assistant"); });
     els.power.addEventListener("click", () => (device ? powerOff() : powerOn()));
+    els.talk.textContent = T("Über alle Agents sprechen");
+    els.talk.addEventListener("click", asstAgents);
     els.screen.addEventListener("click", () => (device ? send({ type: "tap" }) : read() ? powerOn() : els.start.querySelector("input")?.focus()));
     els.start.addEventListener("submit", e => {
       e.preventDefault();
@@ -66,21 +68,27 @@
     els.title.textContent = called();
     els.power.textContent = T(device ? "Ausschalten" : "Einschalten");
     els.power.className = "btn" + (device ? "" : " primary");
-    els.power.parentElement.hidden = !device && !read();
+    els.power.hidden = !device && !read();
+    els.talk.hidden = !(H.S && H.S.agents.length);
+    els.power.parentElement.hidden = els.power.hidden && els.talk.hidden;
     els.start.hidden = !!device || !!read();
     page.dataset.power = device ? "on" : "off";
     asstMini();
   }
   function asstNav() {
     const on = !!(H.S && H.S.assistant);
-    document.querySelectorAll("[data-assistant-only]").forEach(b => { b.hidden = !on; b.classList.toggle("asst-live", !!device); });
-    // Am Rechner steht der Assistent im Menü über der Liste: dort zeigt der Menüknopf, dass er zuhört
-    const more = document.querySelector("[data-more]"); if (more) more.classList.toggle("asst-live", !!device && H.isDesk());
-    document.querySelectorAll("[data-assistant-name]").forEach(b => { b.textContent = called(); });
+    // Ohne Assistent führt derselbe Knopf zum bisherigen Gespräch über alle Agents, wenn es eins geben kann
+    const label = on ? called() : T("Gespräch");
+    document.querySelectorAll("[data-assistant-only]").forEach(b => {
+      b.hidden = !on && !canTalk(); b.classList.toggle("asst-live", !!device);
+      if (b.classList.contains("rl")) b.title = on ? called() : H.T("Gespräch über alle Agents");
+    });
+    document.querySelectorAll("[data-assistant-name]").forEach(b => { b.textContent = label; });
     if (!on && device) powerOff();
   }
-  // Mit Assistent führt er das Gespräch über alle Agents (Eintrag im Menü „Weitere Bereiche“, mehr.js)
-  const asstTalkLabel = () => T("Mit {name} über deine Agents sprechen", { name: called() });
+  // Gespräch über alle Agents: mit Assistent führt er es (Knopf auf seiner Seite), sonst das bisherige mit einer KI für Gespräche
+  const canTalk = () => !!(H.S && H.S.agents.length && H.hasAi() && window.HerdrTalk);
+  const asstTalk = () => { if (canTalk()) window.HerdrTalk.openAll(H.S.agents); };
   function begin() { topic = false; send({ type: "start", topic: "agents" }); }
   function asstAgents() {
     if (!page) build();
@@ -351,5 +359,5 @@
     send({ type: "tap" });
   });
 
-  H.share({ asstRender, asstNav, asstMini, asstAgents, asstTalkLabel, get asstModules() { return modules; }, set asstModules(v) { modules = v; } });
+  H.share({ asstRender, asstNav, asstMini, asstTalk, get asstModules() { return modules; }, set asstModules(v) { modules = v; } });
 })();

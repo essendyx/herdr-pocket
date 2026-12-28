@@ -1,7 +1,7 @@
 // Web-Oberfläche: Übergabe zwischen Agents. Seite „Offene Punkte“ (punkte.js) und der Schalter in den Einstellungen.
 // Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, eventually, fake, FakeWS, openMore, openSettings, until, useWebServer } from "./helpers/web.ts";
+import { boot, calls, eventually, fake, FakeWS, openSettings, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 const A = "0123456789ab", B = "0123456789ac", C = "0123456789ad";
@@ -46,8 +46,10 @@ test("Einstellungen: ohne Recollect steht der Hinweis da", async () => {
 test("Seite: nach Projekt gruppiert, Wartendes zuerst, abhaken und zurückholen, Filter und Zuklappen", async () => {
   fake.HANDOVER = { on: true, ready: true, points: points(), check: { avail, preferred: "claude", job: null, results: {} } };
   const w = await boot(), d = w.document as any, H = (w as any).HerdrApp;
-  await until(() => H.moreItems().some((i: any) => i.l === "Offene Punkte" && i.n === "3"));
-  openMore(d, "Offene Punkte");
+  // Am Rechner in der Symbolleiste, am Handy neben dem Namen
+  expect(d.querySelectorAll('#rail [data-tab="points"], #p-list .topbar [data-tab="points"]').length).toBe(2);
+  d.querySelector('#rail [data-tab="points"]').click();
+  expect(H.state.tab).toBe("points");
   await until(() => d.querySelector(".ptrow"));
   const names = () => [...d.querySelectorAll(".ptgroup:not(.ptdone) .ptname")].map((e: any) => e.textContent);
   const texts = () => [...d.querySelectorAll(".ptgroup:not(.ptdone) .pttext")].map((e: any) => e.textContent);

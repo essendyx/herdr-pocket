@@ -1,6 +1,6 @@
 // Web-Oberfläche: PR-Wächter (prwaechter.js) in den Einstellungen und als Sheet
 import { test, expect } from "bun:test";
-import { boot, openMore, until, useWebServer } from "./helpers/web.ts";
+import { boot, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -71,7 +71,7 @@ test("Einstellungen: scheitert das Speichern, springen Schalter und Auswahl zur�
   await back('[data-hang-min="30"]', "aria-pressed");
   await back('[data-week-warn="20"]', "aria-pressed");
   await back('[data-sleep-hours="48"]', "aria-pressed");
-  await back('[data-row-lines="3"]', "aria-pressed");
+  await back('[data-row-part="2:plan"]', "aria-pressed");
   await back('[data-feat="search"]', "aria-checked");
   expect(H.settings.notify.done).toBe(true);
   const q = d.querySelector('[data-quiet-hour="quietFrom"]') as any;
@@ -82,8 +82,8 @@ test("Einstellungen: scheitert das Speichern, springen Schalter und Auswahl zur�
 
 test("Seite PR-Wächter: Knopf mit Zähler, Status, Fälle, Verlauf mit Link zum Chat, leerer Verlauf, Live-Update", async () => {
   const w = await boot(), d = w.document, H = (w as any).HerdrApp, P = "/api/settings/pr-watch", at = Date.now();
-  // Im Menü nur, wo er etwas tun kann, sein Zähler steht auch am Menüknopf
-  const has = () => H.moreItems().some((i: any) => i.l === "PR-Wächter"), badge = () => d.querySelector("[data-more] .badge") as any;
+  // Oben neben dem Namen (Handy) und in der Symbolleiste (Rechner), nur, wo er etwas tun kann
+  const knob = () => d.querySelector('#p-list .topbar [data-tab="prwatch"]') as any, has = () => !knob().hidden && !(d.querySelector('#rail [data-tab="prwatch"]') as any).hidden, badge = () => knob().querySelector(".badge") as any;
   expect(has()).toBe(false);
   let v: any = { on: true, repair: true, agent: true, main: true, channels: ["push"], email: "", skip: [], gh: true, ready: { push: true, telegram: false, email: false }, sender: "", running: false, next: at + 60_000, quiet: true, tgChat: "", tg: { on: false, def: "", groups: [] }, log: [], last: null };
   const get = H.API.get, runs: string[] = [];
@@ -92,7 +92,7 @@ test("Seite PR-Wächter: Knopf mit Zähler, Status, Fälle, Verlauf mit Link zum
   H.prwLoad(); await until(() => has() || null);
   expect(badge().hidden).toBe(true);
   expect(d.querySelector('.tabbar [data-tab="prwatch"]')).toBeNull();
-  openMore(d, "PR-Wächter");
+  knob().click();
   const page = () => d.querySelector(".prwpage") as any;
   await until(() => page());
   for (const s of ["Eingeschaltet", "Nächste Prüfung gegen", "Ruhezeit", "Noch nicht geprüft", "Noch keine Ereignisse"]) expect(page().textContent).toContain(s);
@@ -105,7 +105,7 @@ test("Seite PR-Wächter: Knopf mit Zähler, Status, Fälle, Verlauf mit Link zum
   // So meldet der Server eine Prüfung über den WebSocket
   H.prwLoad(); await until(() => page().querySelector(".prwlog"));
   expect(badge().textContent).toBe("1");
-  expect(badge().classList.contains("bad")).toBe(true);
+  expect(d.querySelector('#rail [data-prw-badge]')!.textContent).toBe("1");
   const rows = [...page().querySelectorAll(".prwlog .row")] as any[];
   expect(rows).toHaveLength(4); expect(rows[0].textContent).toContain("<b>Kasse</b>"); expect(rows[2].textContent).toContain("4-mal"); expect(rows[2].className).toContain("bad");
   expect(rows[3].querySelector("a")).toBeNull(); expect(rows[0].querySelector("a").getAttribute("href")).toBe("https://github.com/me/shop/pull/7");

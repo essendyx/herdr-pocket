@@ -1,7 +1,7 @@
-// Web-Oberfläche: aufgeräumte Ansichten. Menü „Weitere Bereiche“, ein Agent-Menü für alle Stellen, Aktivitätsspalte,
+// Web-Oberfläche: aufgeräumte Ansichten. Symbolleiste, ein Agent-Menü für alle Stellen, Aktivitätsspalte,
 // Kopf des Chats am Handy und „Neue Anfrage“ über dem Eingabefeld
 import { test, expect } from "bun:test";
-import { boot, calls, FakeWS, openMore, STATE, tick, until, useWebServer } from "./helpers/web.ts";
+import { boot, calls, FakeWS, STATE, tick, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 const desk = (w: any) => { w.matchMedia = (q: string) => ({ matches: /min-width: (960|1320)px/.test(q), media: q, addEventListener() {}, removeEventListener() {} }); };
@@ -9,27 +9,36 @@ const A = { ...STATE.agents[1], status: "idle", dialog: null };
 const push = async (agents: any[]) => { FakeWS.last!.push({ type: "state", data: { ...STATE, agents } }); await tick(); };
 const open = async (d: any, id: string) => { d.querySelector('[data-agent="' + id + '"]').click(); await until(() => d.querySelector("[data-agent-menu]")); };
 
-test("Weitere Bereiche: am Rechner mit Aufträgen, am Handy ohne das, was unten steht; Zähler zusammen am Knopf", async () => {
-  for (const on of [true, false]) {
-    const w = await boot(on ? desk : undefined), d = w.document as any, H = (w as any).HerdrApp;
-    H.navPrw(true); H.navCount("backlog", 3, "data-bl-badge");
-    const badge = d.querySelector("[data-more] .badge");
-    expect([badge.textContent, badge.hidden, badge.classList.contains("bad")]).toEqual(["3", false, false]);
-    H.navCount("prwatch", 2, "data-prw-badge");
-    expect([badge.textContent, badge.classList.contains("bad")]).toEqual(["5", true]);
-    expect(openMore(d)).toEqual([...(on ? ["Aufträge"] : []), "Offene Punkte", "Backlog3", "PR-Wächter2", "Gespräch über alle Agents"]);
-    expect(d.querySelector("[data-more]").getAttribute("aria-expanded")).toBe("true");
-    // Nochmal auf den Knopf: nur zu, nicht gleich wieder auf
-    d.querySelector("[data-more]").dispatchEvent(new w.Event("pointerdown", { bubbles: true }));
-    d.querySelector("[data-more]").click();
-    expect(d.querySelector("#ctxHost .ctxmenu")).toBeNull();
-    expect(d.querySelector("[data-more]").getAttribute("aria-expanded")).toBe("false");
-    openMore(d, "Backlog"); await tick();
-    expect(H.state.tab).toBe("backlog");
-    openMore(d);
-    expect(d.querySelector('#ctxHost [aria-current="page"]').textContent).toStartWith("Backlog");
-    await w.happyDOM.abort(); w.close();
+test("Symbolleiste: jeder Bereich mit einem Klick, das Backlog gehört zu Aufträge, eingeklappte Liste geht wieder auf", async () => {
+  const w = await boot(desk), d = w.document as any, H = (w as any).HerdrApp;
+  await push(STATE.agents);
+  FakeWS.last!.push({ type: "state", data: { ...STATE, browser: true, assistant: { token: "" } } }); await tick();
+  d.querySelectorAll('[data-tab="prwatch"]').forEach((b: any) => { b.hidden = false; });
+  const btns = () => [...d.querySelectorAll("#rail .rl")].filter((b: any) => !b.hidden) as any[];
+  expect(btns().map(b => b.dataset.tab)).toEqual(["agents", "projects", "browser", "points", "prwatch", "jobs", "assistant", "activity", "settings"]);
+  expect(btns().map(b => b.querySelector(".rlname").textContent)).toEqual(["Agents", "Projekte", "Browser", "Punkte", "PRs", "Aufträge", "Assistent", "Aktivität", "Einst."]);
+  for (const b of btns()) {
+    b.click(); await tick(20);
+    expect(H.state.tab).toBe(b.dataset.tab);
+    expect([...d.querySelectorAll('#rail [aria-current="page"]')]).toEqual([b]);
   }
+  H.navCount(120, "data-prw-badge");
+  expect(d.querySelector("#rail [data-prw-badge]").textContent).toBe("99+");
+  // Backlog als Reiter
+  d.querySelector('#rail [data-tab="jobs"]').click(); await tick(20);
+  d.querySelector('#p-main .segw [data-tab="backlog"]').click(); await tick(20);
+  expect(H.state.tab).toBe("backlog");
+  expect(d.querySelector('#rail [aria-current="page"]').dataset.tab).toBe("jobs");
+  expect(d.querySelector('#p-main .segw [aria-pressed="true"]').dataset.tab).toBe("backlog");
+  // Einklappen: Knopf sagt, was er tut; Agents klappt wieder auf, andere Bereiche nicht
+  const app = d.querySelector(".app"), tg = d.querySelector('#rail [data-pane-toggle="list"]');
+  tg.click();
+  expect([app.dataset.list, tg.getAttribute("aria-expanded"), tg.title]).toEqual(["closed", "false", "Seitenleiste ausklappen (Strg+B)"]);
+  d.querySelector('#rail [data-tab="settings"]').click(); await tick(20);
+  expect(app.dataset.list).toBe("closed");
+  d.querySelector('#rail [data-tab="agents"]').click(); await tick(20);
+  expect([app.dataset.list, H.state.tab]).toEqual(["open", "agents"]);
+  await w.happyDOM.abort(); w.close();
 });
 
 test("Agent-Menü: Rechtsklick und „…“ zeigen dieselben Einträge in derselben Reihenfolge, für jede Agent-Art", async () => {

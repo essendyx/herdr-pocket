@@ -174,6 +174,7 @@ import { prWatchRoutes } from "./routes/prwatch.ts";
 import { PrWatcher, cleanPrWatch, mainRuns, openPrs, repairPr, watchPush, watchText, watchTitle, type PrWatchState } from "./prwatch.ts";
 import { NightClean, runClean, cfgOf as nightCfgOf, stateOf as nightStateOf, cleanRefs, mergeRefs, seenWork, type AgentRef } from "./nightclean.ts";
 import { cleanRows } from "./agentrows.ts";
+import { projectColors } from "./projectcolors.ts";
 import { loadFeatures, saveFeatures, availability, answersState, setAnswers, usageState, setUsage, tipsState, setTips } from "./features.ts";
 
 const HOST = process.env.HOST || "127.0.0.1";
@@ -921,6 +922,8 @@ let mutes: string[] = readJson("mutes.json", []);
 // Stummgeschaltete Projekte (Projektname): von ihren Agents kommt gar kein Push, auch keine Freigabe
 let projectMutes: string[] = readJson("mute-projects.json", []);
 const projectMuted = (a: { project: string }) => projectMutes.includes(a.project);
+// Farbe je Projekt im Kasten der Agent-Liste, einmal vergeben und dann fest
+const projectColor = projectColors(readJson("project-colors.json", {}), all => writeJson("project-colors.json", all));
 // Gesendete "!"-Zeilen aus Codeblöcken: Sitzung|Zeile -> Zeitpunkt, damit jedes Gerät "Gesendet" anzeigt
 const RUNSENT_MAX = 500;
 let runSent: Record<string, number> = readJson("runsent.json", {});
@@ -1104,12 +1107,12 @@ async function stateJson() {
     const live = await liveCfg(a, i, welcome);
     const bg = a.kind === "claude" && a.status === "working" ? await bgOf(a.id) : 0;
     const usage = tp ? await sessionUsage(tp, tp.replace(/\.jsonl$/, "") + "/subagents").catch(() => null) : null;
-    return { ...a, title: plainTitle(a.title), origin: originOf(origins, a), autonomous: isAuto(autoAgents, a.id) || undefined, every: everyFor(a.kind || "claude") ? !everyOff.has(a.id) : undefined, welcome, usage, held: drop ? { title: drop.title } : undefined, muted: isListed(mutes, a), projectMuted: projectMuted(a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, ...(bg ? { bg } : {}), ...queueView(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()), ...marksOf(leadStore, { id: a.id, home: homeOf(a) || "" }) };
+    return { ...a, title: plainTitle(a.title), projectColor: projectColor(a.project), origin: originOf(origins, a), autonomous: isAuto(autoAgents, a.id) || undefined, every: everyFor(a.kind || "claude") ? !everyOff.has(a.id) : undefined, welcome, usage, held: drop ? { title: drop.title } : undefined, muted: isListed(mutes, a), projectMuted: projectMuted(a), seen: isSeen(seen, { ...a, lastActive }), dialog, tip, lastActive, browserAt: i?.browserAt ?? 0, ctx: i?.ctx ?? 0, ctxTok: i?.ctxTok ?? 0, ctxWin: i?.ctxWin ?? 0, model: cfgOf(a.sessionId, i, "model") ?? i?.model ?? welcome?.modelId ?? null, effort: live.effort, mode: live.mode, plan: i?.plan ?? [], subs: i?.subs ?? 0, ...(bg ? { bg } : {}), ...queueView(a.id), prNew: prc.count(a), stallAt: waechter.stallAt(a.id), budget: waechter.view(a), hasHistory: !!i, handoff: handoffCommand(a.kind, homeOf(a) || a.cwd, a.sessionId, actions.codexFullAccess()), ...marksOf(leadStore, { id: a.id, home: homeOf(a) || "" }) };
   }));
   claudeRunning = agents.filter(a => a.kind === "claude").map(a => a.model);
   updateClaudeNames();
   // Schläfer im Worktree wie laufende Agents dem Hauptprojekt zuordnen; blockierte Worktrees zeigt die App mit Grund
-  const sleepers = sleeping.map(x => { const e = groupOf(x.cwd, x.sessionId); return { ...x, origin: originOf(origins, { id: "", sessionId: x.sessionId }), ...(e ? { proj: e.main, project: basename(e.main), ...(e.branch ? { branch: e.branch } : {}) } : {}) }; });
+  const sleepers = sleeping.map(x => { const e = groupOf(x.cwd, x.sessionId), project = e ? basename(e.main) : x.project; return { ...x, project, projectColor: projectColor(project), origin: originOf(origins, { id: "", sessionId: x.sessionId }), ...(e ? { proj: e.main, ...(e.branch ? { branch: e.branch } : {}) } : {}) }; });
   const worktrees = wts.filter(e => e.blocked && !e.removedAt).map(e => ({ name: e.name, main: e.main, branch: e.branch, blocked: e.blocked! }));
   // Lieblingsprojekte als volle Pfade wie projDir in der App, nur vorhandene Ordner
   const favs = favorites.map(n => join(PROJECTS_ROOT, n)).filter(d => { try { return statSync(d).isDirectory(); } catch { return false; } });
@@ -2001,7 +2004,7 @@ async function route(req: Request, url: URL): Promise<Response> {
   }
   // Ehemalige Agents (server/history.ts): ohne die, die wieder laufen oder schlafen; Worktrees zählen zum Hauptprojekt
   if (req.method === "GET" && p === "/api/history") {
-    return json({ rev: endedRev, items: shownEnded().map(x => { const e = groupOf(x.home || x.cwd, x.sessionId); return { ...x, ...(e ? { proj: e.main, project: basename(e.main), ...(e.branch ? { branch: e.branch } : {}) } : {}) }; }) });
+    return json({ rev: endedRev, items: shownEnded().map(x => { const e = groupOf(x.home || x.cwd, x.sessionId), project = e ? basename(e.main) : x.project; return { ...x, project, projectColor: projectColor(project), ...(e ? { proj: e.main, ...(e.branch ? { branch: e.branch } : {}) } : {}) }; }) });
   }
   if (req.method === "DELETE" && (r = m(/^\/api\/history\/([^/]+)$/))) {
     let key = ""; try { key = decodeURIComponent(r[1]); } catch { return fail(400, "Eintrag ungültig"); }

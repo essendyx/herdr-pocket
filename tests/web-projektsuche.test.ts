@@ -89,7 +89,7 @@ test("Projekt zuordnen: Liste mit Suchfeld, Treffer wählen und zuordnen", async
   st.projectsRoot = "/home/alex/src"; st.agents = [...st.agents, temp];
   try {
     const w = await boot(); const d = w.document;
-    (d.querySelector('#listSeg [data-tab="projects"]') as any).click();
+    (d.querySelector('#rail [data-tab="projects"]') as any).click();
     await tick(120);
     (d.querySelector('[data-project="/home/alex/src/__TEMP__"]') as any).click();
     await tick(60);

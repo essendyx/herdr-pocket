@@ -37,6 +37,8 @@ test("Pull Requests aus dem Text der Punkte", () => {
 test("Antwort: nur bekannte IDs, erledigt braucht einen Beleg, Unbekanntes ist unklar", () => {
   const r = parseCheck("Hier:\n" + JSON.stringify({ results: [{ id: id(1), verdict: "done", evidence: "PR 5 gemergt" }, { id: id(2), verdict: "done", evidence: "" }, { id: id(3), verdict: "vielleicht", evidence: "x" }, { id: id(1), verdict: "open", evidence: "doppelt" }, { id: id(9), verdict: "done", evidence: "fremd" }] }), [id(1), id(2), id(3)]);
   expect([...r].map(([k, x]) => [k, x.verdict])).toEqual([[id(1), "done"], [id(2), "unclear"], [id(3), "unclear"]]);
+  // Mit angehängtem Block, geschweiften Klammern im Beleg und Text davor
+  expect(parseCheck('Geprüft {kurz}:\n' + res([1, "done", "in {a} steht }"]) + '\n```antworten\n[{"label":"Ja","text":"Ja"}]\n```', [id(1)]).get(id(1))).toEqual({ verdict: "done", evidence: "in {a} steht }" });
   expect(() => parseCheck("keine Ahnung", [id(1)])).toThrow("Antwort ist kein JSON");
 });
 

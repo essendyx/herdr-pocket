@@ -89,28 +89,19 @@
       toast("Projekt wieder laut");
     }).catch(err => toast(err.message));
   });
-  // Zeilen je Agent in der Seitenleiste und ihre Bausteine (list.js, agentRows). Zeile 1 ist fest.
+  // Agent-Liste: Bausteine der Zeilen 2 und 3 (list.js, agentRows). Zeile 1 ist fest.
   const ROW_NAMES = [["title", "Titel"], ["kind", "Art"], ["model", "Modell"], ["mode", "Modus"], ["effort", "Effort"], ["branch", "Branch"], ["plan", "Plan"], ["ctx", "Kontext"], ["cost", "Kosten"]];
   function rowsSetHTML() {
-    const r = H.agentRows(), sets = r.lines === 2 ? [r.two] : r.lines === 3 ? r.three : [];
-    return '<div class="row"><div class="lbl">Zeilen je Agent<small>Einzeilig zeigt nur der offene Agent Modell, Modus und Effort.</small></div><div class="chips">' +
-      [1, 2, 3].map(n => '<button type="button" data-row-lines="' + n + '" aria-pressed="' + (r.lines === n) + '">' + n + '</button>').join("") + '</div></div>' +
-      sets.map((p, i) => '<div class="row col"><div class="lbl">' + esc(T("Zeile {n} zeigt", { n: i + 2 })) + (i ? "" : '<small>Was ein Agent nicht hat, fällt weg. Die Art steht nur bei anderen als Claude, Kosten gibt es nur bei Claude.</small>') + '</div><div class="chips">' +
-        ROW_NAMES.map(([k, l]) => '<button type="button" data-row-part="' + (i + 2) + ':' + k + '" aria-pressed="' + p.includes(k) + '">' + l + '</button>').join("") + '</div></div>').join("");
+    return H.agentRows().map((p, i) => '<div class="row col"><div class="lbl">' + esc(T("Zeile {n} zeigt", { n: i + 2 })) + (i ? "" : '<small>Was ein Agent nicht hat, fällt weg. Kosten gibt es nur bei Claude.</small>') + '</div><div class="chips">' +
+      ROW_NAMES.map(([k, l]) => '<button type="button" data-row-part="' + (i + 2) + ':' + k + '" aria-pressed="' + p.includes(k) + '">' + l + '</button>').join("") + '</div></div>').join("");
   }
   document.addEventListener("click", e => {
-    const b = e.target && e.target.closest && e.target.closest("[data-row-lines],[data-row-part]");
+    const b = e.target && e.target.closest && e.target.closest("[data-row-part]");
     if (!b) return;
-    const r = H.agentRows(), next = { lines: r.lines, two: [...r.two], three: r.three.map(x => [...x]) };
-    if (b.dataset.rowLines) next.lines = Number(b.dataset.rowLines);
-    else {
-      const [n, k] = b.dataset.rowPart.split(":"), order = ROW_NAMES.map(x => x[0]);
-      const flip = l => order.filter(x => (x === k ? !l.includes(k) : l.includes(x)));
-      // Bei drei Zeilen steht ein Baustein nur in einer davon
-      if (next.lines === 2) next.two = flip(next.two);
-      else next.three = next.three.map((l, i) => (i === n - 2 ? flip(l) : l.filter(x => x !== k)));
-    }
-    H.saveSet({ agentRows: next }, () => {
+    const [n, k] = b.dataset.rowPart.split(":"), order = ROW_NAMES.map(x => x[0]);
+    // Ein Baustein steht nur in einer Zeile
+    const three = H.agentRows().map((l, i) => (i === n - 2 ? order.filter(x => (x === k ? !l.includes(k) : l.includes(x))) : l.filter(x => x !== k)));
+    H.saveSet({ agentRows: { three } }, () => {
       H.store.set("agentRows", H.settings.agentRows || null);
       const g = $("#rowsGroup"); if (g) keepFocus(g, () => { g.innerHTML = rowsSetHTML(); });
       H.renderList();

@@ -80,11 +80,21 @@ export function checkMarked(project: string, dir: string, points: Point[], evide
   ], "\n");
 }
 
+// Das Objekt mit results. Davor und dahinter darf Text stehen, auch weiteres JSON: der Zusatz bei jeder Nachricht
+// (everyprompt.ts) bringt manche Agents dazu, noch einen Block anzuhängen
+function resultObject(text: string): { results: any[] } | null {
+  for (let a = text.indexOf("{"); a >= 0; a = text.indexOf("{", a + 1)) {
+    if (!/^\{\s*"results"\s*:/.test(text.slice(a, a + 200))) continue;
+    for (let b = text.indexOf("}", a); b >= 0; b = text.indexOf("}", b + 1)) {
+      try { const j = JSON.parse(text.slice(a, b + 1)); if (Array.isArray(j.results)) return j; } catch {}
+    }
+  }
+  return null;
+}
 // Nur bekannte IDs, jede einmal. Erledigt ohne Beleg gilt als unklar; fehlende Punkte fehlen auch hier
 export function parseCheck(text: string, ids: string[]): Map<string, { verdict: Verdict; evidence: string }> {
-  const a = text.indexOf("{"), b = text.lastIndexOf("}");
-  let j: any; try { j = JSON.parse(text.slice(a, b + 1)); } catch { throw new CheckError(502, "Antwort ist kein JSON"); }
-  if (!Array.isArray(j?.results)) throw new CheckError(502, "Antwort ist kein JSON");
+  const j = resultObject(text);
+  if (!j) throw new CheckError(502, "Antwort ist kein JSON");
   const known = new Set(ids), out = new Map<string, { verdict: Verdict; evidence: string }>();
   for (const x of j.results) {
     if (!x || !known.has(x.id) || out.has(x.id)) continue;

@@ -17,7 +17,7 @@ async function withProj(extra: Record<string, any>, fn: () => Promise<void>) {
   fake.PROJ = PROJ; st.projectsRoot = "/home/alex/src"; Object.assign(st, extra);
   try { await fn(); } finally { fake.PROJ = undefined; Object.assign(st, was); }
 }
-const projTab = async (w: any) => { (w.document.querySelector('#listSeg [data-tab="projects"]') as any).click(); await tick(120); };
+const projTab = async (w: any) => { (w.document.querySelector('#rail [data-tab="projects"]') as any).click(); await tick(120); };
 
 test("Neuer Agent: Worktrees eingerückt unter dem Hauptprojekt, Archiv erst mit „Archiv anzeigen“", async () => {
   await withProj({}, async () => {
