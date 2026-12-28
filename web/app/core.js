@@ -232,7 +232,7 @@
   const SHORT = { blocked: "wartet", working: "arbeitet", done: "fertig", idle: "bereit" };
   const RANK = { blocked: 0, working: 1, done: 2, idle: 3 };
   const KEYMAP = { "Enter": "enter", "Esc": "esc", "Tab": "tab", "↑": "up", "↓": "down", "Strg+C": "ctrl+c", "Strg+D": "ctrl+d" };
-  const CAPPED = /^(Strg\+C|\/clear)$/;
+  const CAPPED = /^Strg\+C$/;
   const MUTE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.7 3.9A6 6 0 0 1 18 9c0 3.3.7 5.4 1.5 6.7M6.3 6.3C6.1 7.1 6 8 6 9c0 4.6-1.5 6.9-2.4 8H17"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/><path d="m3 3 18 18"/></svg>';
   const CHEV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>';
   const BACK = '<button type="button" class="iconbtn mobile-only" data-back title="Zurück"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m15 18-6-6 6-6"/></svg></button>';

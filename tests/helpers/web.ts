@@ -588,6 +588,13 @@ export async function withPr(upd: any, prt: any, fn: (w: any) => Promise<void>, 
 export const PRODUCTION = { state: "production", lock: null, pr: null, channel: "release" };
 
 // Tab Dateien
+// Menü „Weitere Bereiche“ im Kopf der Liste öffnen und einen Eintrag wählen (ohne label nur öffnen)
+export function openMore(d: any, label?: string) {
+  d.querySelector("#p-list [data-more]").click();
+  const items = [...d.querySelectorAll("#ctxHost [data-cm]")] as any[];
+  if (label) items.find(b => b.querySelector(".cml").textContent === label).click();
+  return items.map(b => b.textContent);
+}
 export async function openFiles() {
   fsReset();
   const w = await boot();

@@ -1,6 +1,6 @@
 // Web-Oberfläche: Sprachnachricht und Live-Gespräch. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { blocks, boot, calls, ev2, fake, FakeWS, feedVad, FRAME, STATE, useWebServer, voice } from "./helpers/web.ts";
+import { blocks, boot, calls, ev2, fake, FakeWS, feedVad, FRAME, STATE, useWebServer, voice, openMore } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -293,7 +293,7 @@ test("Gespräch: Auftrag nach fremdem Verlauf erscheint als Vorschlag, erst der 
   } finally { fake.talkConfirm = ""; }
 });
 
-test("Gespräch über alle Agents: Knopf oben in der Liste, Vorschläge mit Ziel, erst der Tipp schickt ab", async () => {
+test("Gespräch über alle Agents: Eintrag im Menü über der Liste, Vorschläge mit Ziel, erst der Tipp schickt ab", async () => {
   fake.talkAll = [
     { t: "propose", v: { kind: "task", agent: "w1:p2", label: "A2", name: "idlegame · Prio 1", text: "Tests laufen lassen" } },
     { t: "propose", v: { kind: "answer", agent: "w1:p1", label: "A1", name: "smarthome · Firmware-Update", hash: "abcdef0123456789", option: 1, optionText: "Yes" } },
@@ -310,10 +310,8 @@ test("Gespräch über alle Agents: Knopf oben in der Liste, Vorschläge mit Ziel
       win.URL.createObjectURL = () => "blob:x"; win.URL.revokeObjectURL = () => {};
     });
     const d = w.document;
-    const btn = d.querySelector("[data-talkall]") as any;
-    expect(btn.hidden).toBe(false);
     calls.length = 0;
-    btn.click();
+    openMore(d, "Gespräch über alle Agents");
     for (let i = 0; i < 40 && d.querySelectorAll(".tline.confirm").length < 2; i++) await new Promise(r => setTimeout(r, 20));
     expect(d.querySelector(".talk #talkTitle")!.textContent).toBe("Alle Agents");
     expect(calls.find(c => c.p === "/api/talkall")!.body).toEqual({ event: "start" });

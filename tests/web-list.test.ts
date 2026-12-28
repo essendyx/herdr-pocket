@@ -253,7 +253,7 @@ test("Agent-Menü: Schlafen legen schickt sleep; Einstellungen speichern die Stu
   (d.querySelector('[data-agent="w1:p2"]') as any).click();
   await new Promise(r => setTimeout(r, 100));
   (d.querySelector("[data-agent-menu]") as any).click();
-  const b = [...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Schlafen") as any;
+  const b = [...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Schlafen legen") as any;
   expect(b).not.toBeUndefined();
   calls.length = 0;
   b.click();

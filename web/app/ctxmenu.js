@@ -15,9 +15,10 @@
   const providers = [];
   // p: { sel, touch, title, items(el, target) }. sel: CSS-Selektor des Elements, touch: auch per langem Druck (true, oder
   // ein Selektor: nur wenn der Finger darin liegt, damit sich Text daneben weiter markieren lässt),
-  // title: Überschrift des Sheets am Handy, items: Liste aus { l, act, kind: "danger", sep }
+  // title: Überschrift des Sheets am Handy (Text oder Funktion des Elements), items: Liste aus { l, act, kind: "danger", sep },
+  // dazu wahlweise ic (Symbol), n (Zähler, mit bad rot), cur (gerade offen) und sub (Untermenü statt act)
   const ctxAdd = p => { providers.push(p); };
-  H.share({ ctxAdd, ctxClose: close, ctxItems: collect, ctxOpen: (items, x, y, label) => openAt(items, x, y, label) });
+  H.share({ ctxAdd, ctxClose: close, ctxItems: collect, ctxOpen: openAt, ctxMenu: menuAt });
 
   function selText(within) {
     const s = window.getSelection && window.getSelection();
@@ -37,7 +38,7 @@
         if (!it.length) continue;
         if (out.length) it[0] = { ...it[0], sep: true };
         out.push(...it);
-        if (p.title) title = p.title;
+        if (p.title) title = typeof p.title === "function" ? p.title(el) : p.title;
       }
     }
     out.title = title;
@@ -65,20 +66,26 @@
     if (!menu) return;
     const m = menu; menu = null;
     m.host.innerHTML = "";
+    if (m.anchor) m.anchor.setAttribute("aria-expanded", "false");
     if (refocus && m.prev && m.prev.isConnected) try { m.prev.focus({ preventScroll: true }); } catch (_) {}
   }
   // Art des Eintrags: danger (rot), primary (betont), check (Auswahl mit Haken, true = gewählt), head (Zwischenüberschrift)
-  const ctxCls = it => { const c = [it.kind === "danger" ? "danger" : it.kind === "primary" ? "primary" : "", it.check != null ? "chk" : "", it.check ? "on" : ""].filter(Boolean); return c.length ? ' class="' + c.join(" ") + '"' : ""; };
-  function openAt(items, x, y, label) {
+  const ctxCls = it => { const c = [it.kind === "danger" ? "danger" : it.kind === "primary" ? "primary" : "", it.check != null ? "chk" : "", it.check ? "on" : "", it.ic ? "wic" : "", it.cur ? "cur" : ""].filter(Boolean); return c.length ? ' class="' + c.join(" ") + '"' : ""; };
+  const ctxLabel = it => (it.ic ? '<span class="cmic" aria-hidden="true">' + it.ic + '</span><span class="cml">' + esc(it.l) + '</span>' + (it.n ? '<span class="cmn' + (it.bad ? " bad" : "") + '">' + esc(it.n) + '</span>' : "") : esc(it.l));
+  // anchor: Knopf, der das Menü öffnet; nochmal darauf tippen schließt es nur
+  let shut = null;
+  function openAt(items, x, y, label, anchor) {
+    const again = anchor && shut === anchor; shut = null;
     close();
-    if (!items.length) return false;
+    if (!items.length || again) return false;
     const h = host();
     h.innerHTML = '<div class="ctxmenu" role="menu" tabindex="-1" aria-label="' + esc(label || "Kontextmenü") + '">' + items.map((it, i) =>
       (it.sep && i ? '<div class="ctxsep" role="separator"></div>' : "") +
       (it.head ? '<div class="ctxhead" role="presentation">' + esc(it.l) + '</div>' :
-      '<button type="button" role="' + (it.check != null ? 'menuitemradio" aria-checked="' + !!it.check : "menuitem") + '" tabindex="-1"' + ctxCls(it) + ' data-cm="' + i + '">' + esc(it.l) + '</button>')).join("") + '</div>';
+      '<button type="button" role="' + (it.check != null ? 'menuitemradio" aria-checked="' + !!it.check : "menuitem") + '" tabindex="-1"' + (it.cur ? ' aria-current="page"' : "") + (it.sub ? ' aria-haspopup="menu"' : "") + ctxCls(it) + ' data-cm="' + i + '">' + ctxLabel(it) + '</button>')).join("") + '</div>';
     const el = h.firstElementChild;
-    menu = { host: h, el, acts: items.map(it => it.act), prev: document.activeElement };
+    menu = { host: h, el, anchor, acts: items.map(it => (it.sub ? () => openAt(it.sub, x, y, it.l) : it.act)), prev: document.activeElement };
+    if (anchor) anchor.setAttribute("aria-expanded", "true");
     const w = el.offsetWidth, hh = el.offsetHeight, vw = window.innerWidth, vh = window.innerHeight, pad = 6;
     el.style.left = Math.max(pad, Math.min(x, vw - w - pad)) + "px";
     el.style.top = Math.max(pad, y + hh + pad > vh ? (y - hh > pad ? y - hh : vh - hh - pad) : y) + "px";
@@ -86,10 +93,16 @@
     return true;
   }
   // Am Handy: dasselbe als Sheet (Tippen daneben oder Wischen schließt)
-  function openSheet(items) {
+  function openSheet(items, title, text) {
     if (!items.length) return false;
-    H.confirmSheet(items.title || "Aktionen", "", items.map(it => ({ l: it.l, kind: it.kind, act: it.act })));
+    H.confirmSheet(title || items.title || "Aktionen", text || "", items.map(it => ({ l: it.l, kind: it.kind, sep: it.sep, act: it.sub ? () => openSheet(it.sub, title || items.title, text) : it.act })), { menu: true });
     return true;
+  }
+  // Menü an einem Knopf: am Rechner darunter, am Handy als Sheet mit Überschrift
+  function menuAt(btn, items, title, text) {
+    if (!H.isDesk()) return openSheet(items, title, text);
+    const r = btn.getBoundingClientRect();
+    return openAt(items, r.left, r.bottom + 4, title, btn);
   }
   document.addEventListener("click", e => {
     if (!menu) return;
@@ -102,7 +115,7 @@
   }, true);
   // Schließen: Klick daneben, Scrollen von Hand, Fenstergröße, Fokus weg. Nicht beim scroll-Ereignis: der Chat rückt
   // von selbst nach, solange der Agent schreibt, und das Menü soll dabei stehen bleiben.
-  document.addEventListener("pointerdown", e => { if (menu && !menu.el.contains(e.target)) close(); }, true);
+  document.addEventListener("pointerdown", e => { shut = null; if (menu && !menu.el.contains(e.target)) { if (menu.anchor && menu.anchor.contains(e.target)) shut = menu.anchor; close(); } }, true);
   ["wheel", "touchmove"].forEach(n => window.addEventListener(n, e => { if (menu && !menu.el.contains(e.target)) close(); }, { capture: true, passive: true }));
   window.addEventListener("resize", () => close());
   window.addEventListener("blur", () => close());
@@ -264,44 +277,14 @@
   // Terminal und Bildschirmtext
   ctxAdd({ sel: ".term, .screenfeed", items: el => [{ l: "Alles kopieren", act: () => copy(el.textContent.replace(/\s+$/, ""), "Terminal kopiert") }] });
 
-  // Agent: dieselben Aktionen an der Karte in der Liste und am Kopf des Chats
-  // Chat aus __TEMP__: einem Projekt zuordnen, anders zuordnen oder die Zuordnung aufheben (nur in der App)
-  const tempItems = a => !a || !a.sessionId || !H.inTemp(a) ? [] : a.proj
-    ? [{ l: "Anderem Projekt zuordnen …", act: () => H.assignSheet(a) }, { l: "Zuordnung aufheben", act: () => H.assignChat(a, null) }]
-    : [{ l: "Projekt zuordnen …", act: () => H.assignSheet(a) }];
-  function agentItems(a, open) {
-    if (!a) return [];
-    const dir = H.projDir(a), put = (what, body, ok) => H.act(() => API.put("/api/agents/" + enc(a.id) + "/" + what, body), ok).then(H.refreshState).catch(() => {});
-    const busy = a.status === "working";
-    return [
-      open ? { l: "Öffnen", act: () => H.openAgent(a.id) } : null,
-      busy ? { l: "Stoppen", act: () => H.stopAgent(a.id) } : null,
-      busy && a.bg ? { l: "Alles stoppen (mit Hintergrund-Agents)", act: () => H.stopAgent(a.id, true) } : null,
-      H.canNewChat(a) ? { l: "Neue Anfrage (Verlauf leeren)", act: () => H.newChat(a) } : null,
-      dir ? { l: "Weiterer Agent im Projekt", act: () => H.openSheet(H.projName(dir)) } : null,
-      ...tempItems(a),
-      { l: a.muted ? "Mitteilungen an" : "Mitteilungen aus", act: () => put("mute", { muted: !a.muted }, a.muted ? "Mitteilungen wieder an" : "Keine Mitteilungen mehr von diesem Agent") },
-      { l: a.projectMuted ? "Projekt laut" : "Projekt stumm", act: () => H.act(() => API.put("/api/projects/mute", { project: a.project, muted: !a.projectMuted }), a.projectMuted ? "Projekt wieder laut" : "Keine Mitteilungen mehr aus diesem Projekt").then(H.refreshState).catch(() => {}) },
-      H.canRename(a) ? { l: "Umbenennen", act: () => H.renameAgent(a) } : null,
-      H.canRename(a) ? { l: "Namen mit KI neu setzen", act: () => H.renameAi(a) } : null,
-      H.canCfg(a) ? { l: H.isClaude(a) || a.kind === "codex" ? "Modus, Modell, Effort" : "Modell, Effort", act: () => H.openCfg(a.id) } : null,
-      dir ? { l: "Ordner kopieren", sep: true, act: () => copy(dir) } : null,
-      a.branch ? { l: "Branch kopieren", act: () => copy(a.branch) } : null,
-      a.sessionId ? { l: "Sitzungs-ID kopieren", act: () => copy(a.sessionId) } : null,
-      H.RESUMABLE(a) && a.sessionId && !busy && a.status !== "blocked" ? { l: "Schlafen legen", sep: true, act: () => H.sleepAgent(a.id) } : null,
-      { l: "Agent beenden", kind: "danger", act: () => H.confirmSheet("Agent beenden?", T("{agent} wird beendet. Die Sitzung lässt sich später fortsetzen.", { agent: H.kindName(a) }), [
-        { l: "Beenden, Shell offen lassen", kind: "primary", act: () => H.endAgent(a.id, true) },
-        { l: "Beenden und Fenster schließen", kind: "danger", act: () => H.endAgent(a.id, false) },
-        { l: "Abbrechen" }]) },
-    ];
-  }
-  ctxAdd({ sel: ".card[data-card]", touch: true, title: "Agent", items: el => {
+  // Agent: dieselben Aktionen an der Karte in der Liste, am Kopf des Chats und dort unter „…“ (agentmenu.js)
+  ctxAdd({ sel: ".card[data-card]", touch: true, title: el => (byId(el.dataset.card) || {}).project || "Agent", items: el => {
     if (el.classList.contains("sleeping")) {
       const z = H.sleepers().find(x => x.id === el.dataset.card), wake = el.querySelector("[data-wake]"), rm = el.querySelector("[data-forget]");
       return [
         wake ? { l: "Aufwecken", act: () => wake.click() } : null,
         z && z.sessionId ? { l: "Sitzungs-ID kopieren", act: () => copy(z.sessionId) } : null,
-        ...tempItems(z),
+        ...H.tempItems(z),
         rm ? { l: "Aus der Liste entfernen", kind: "danger", act: () => H.forgetSleeper(rm.dataset.forget) } : null,
       ];
     }
@@ -314,9 +297,9 @@
         rm ? { l: "Aus der Liste entfernen", kind: "danger", act: () => H.forgetEnded(rm.dataset.endedForget) } : null,
       ];
     }
-    return agentItems(byId(el.dataset.card), true);
+    return H.agentItems(byId(el.dataset.card), true);
   } });
-  ctxAdd({ sel: ".dhead", items: () => (state.agent && !state.shell ? agentItems(byId(state.agent), false) : []) });
+  ctxAdd({ sel: ".dhead", items: () => (state.agent && !state.shell ? H.agentItems(byId(state.agent)) : []) });
   // Shell
   ctxAdd({ sel: ".shell", touch: true, title: "Shell", items: el => {
     const o = el.querySelector("[data-shell]"), st = el.querySelector("[data-agent-here]"), cl = el.querySelector("[data-close-shell]");

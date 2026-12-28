@@ -385,8 +385,6 @@
       '<button type="button" class="count" data-filter="' + s + '" aria-pressed="' + (state.filter === s) + '"><span class="dot ' + s + '"></span><span class="n">' + c[s] + '</span>' + SHORT[s] + '</button>').join("");
     mixedKinds = new Set(H.S.agents.map(a => a.kind)).size > 1;
     keepFocus($("#counts"), () => { if ($("#counts").innerHTML !== countsHTML) $("#counts").innerHTML = countsHTML; });
-    // Gespräch über alle Agents: braucht die Hintergrund-KI und mindestens einen Agent
-    const tall = $("[data-talkall]"); if (tall) tall.hidden = !(H.hasAi() && H.S.agents.length);
     // Abo-Verbrauch wie im Entwurf: 5 Stunden und Woche, mit Zeitpunkt des Zurücksetzens
     // Ampel je Fenster (limitPace): Balken in Grün, Gelb oder Rot, der Strich darauf zeigt die vergangene Zeit
     // Tippen (am Handy gibt es keinen Tooltip) öffnet die Erklärung als Sheet, siehe data-quotatip unten

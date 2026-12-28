@@ -23,6 +23,19 @@
   const usd = (...a) => H.usd(...a);
   // Autonomer Modus im Kopf des Agents: zeigt an oder aus, Tippen schaltet um (nach Rückfrage, actions.js autonomAsk)
   const autonomChip = a => '<button type="button" class="cfg' + (a.autonomous ? " autonom-on" : "") + '" data-autonom aria-pressed="' + !!a.autonomous + '" title="Autonom: arbeitet ohne Rückfragen bis zum gemergten PR und beendet sich dann selbst"><span class="k">Autonom</span>' + (a.autonomous ? "An" : "Aus") + '</button>';
+  // Am Handy ein Knopf statt drei: Modus, Modell und Effort in einer Zeile, Antippen öffnet alle drei zum Einstellen.
+  // Am Rechner stehen sie einzeln da (desk-only), das Budget dort im Kopf.
+  function cfgOne(a) {
+    const claude = isClaude(a), known = (H.catOf(a.kind) || { models: [] }).models.find(x => x.id === a.model) || {};
+    const mode = claude ? a.mode || "default" : a.mode === "plan" ? "plan" : "default";
+    const parts = [
+      claude ? T((MODE[a.mode] || MODE.default).s) : a.kind === "codex" || a.kind === "opencode" ? T(H.engModeName(a.kind, a.mode)) : "",
+      claude ? modelName(a.model) : canCfg(a) ? engModelName(a.kind, a.model) : "",
+      a.effort && (claude || a.kind === "codex" || (known.efforts || []).length) ? T(EFF[a.effort] || a.effort) : "",
+    ].filter(Boolean);
+    return (canCfg(a) && parts.length ? '<button type="button" class="cfg cfgone mobile-only mode-' + esc(mode === "acceptEdits" ? "edits" : mode) + '" data-cfg title="' + esc(T(claude || a.kind === "codex" ? "Modus, Modell, Effort" : "Modell, Effort")) + '" data-noi18n><span>' + esc(parts.join(" · ")) + '</span>' + CHEV + '</button>' : "") +
+      (H.watchHead ? H.watchHead(a, "cfg bchip mobile-only") : "");
+  }
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ autoGrow, get costDays() { return costDays; }, set costDays(v) { costDays = v; },
     get costs() { return costs; }, set costs(v) { costs = v; },
@@ -272,15 +285,16 @@
     }
     feedHold = 0; feedHeld = false;
     const mode = MODE[a.mode] || MODE.default;
+    // Am Handy im Kopf nur Stopp und das Menü, Status, Gespräch und Vorlesen stehen darin (agentmenu.js)
     const headHTML = '<div class="dhead gutter">' + BACK +
           '<span class="dot ' + esc(shown(a)) + '" style="margin-top:0"></span>' +
           '<div class="t"><b data-noi18n>' + esc(a.title || a.project) + '</b><small data-noi18n>' + esc(home(a.cwd)) + '</small></div>' +
-          (H.watchHead ? H.watchHead(a) : "") +
+          (H.watchHead ? H.watchHead(a, "bchip desk-only") : "") +
           (a.status === "working" ? '<button type="button" class="btn danger stopbtn' + (H.armed === "stop:" + a.id ? " armed" : "") + '" data-armkey data-stop title="Agent unterbrechen">Stopp</button>' : "") +
-          (a.status === "working" && hasAi() ? '<button type="button" class="iconbtn" data-status title="Status abfragen, ohne den Agent zu unterbrechen" aria-label="Status abfragen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></button>' : "") +
-          (hasChat(a) && hasAi() ? '<button type="button" class="iconbtn" data-talk title="Live-Gespräch über diesen Agent" aria-label="Live-Gespräch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg></button>' : "") +
-          (SPEAK && hasChat(a) ? '<button type="button" class="iconbtn readtg" data-autoread aria-pressed="' + !!autoRead[readKey(a)] + '" title="Antworten automatisch vorlesen">' + SPEAK_SVG + '</button>' : "") +
-          '<button type="button" class="iconbtn" data-agent-menu title="Mehr"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>' +
+          (a.status === "working" && hasAi() ? '<button type="button" class="iconbtn desk-only" data-status title="Status abfragen, ohne den Agent zu unterbrechen" aria-label="Status abfragen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></button>' : "") +
+          (hasChat(a) && hasAi() ? '<button type="button" class="iconbtn desk-only" data-talk title="Live-Gespräch über diesen Agent" aria-label="Live-Gespräch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg></button>' : "") +
+          (SPEAK && hasChat(a) ? '<button type="button" class="iconbtn readtg desk-only" data-autoread aria-pressed="' + !!autoRead[readKey(a)] + '" title="Antworten automatisch vorlesen">' + SPEAK_SVG + '</button>' : "") +
+          '<button type="button" class="iconbtn" data-agent-menu aria-haspopup="menu" title="Mehr"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>' +
         '</div>';
     const segHTML = '<div class="gutter segrow" style="padding-block:8px 0;background:var(--bg)"><div class="segw segv"><button type="button" data-view="chat" aria-pressed="' + (state.view === "chat") + '">Chat</button><button type="button" data-view="changes" aria-pressed="' + (state.view === "changes") + '">Änderungen</button><button type="button" data-view="files" class="' + (window.HerdrFiles && HerdrFiles.dirty(a.id) ? "dirty" : "") + '" aria-pressed="' + (state.view === "files") + '">Dateien</button>' + (H.ciTab() ? '<button type="button" data-view="ci" aria-pressed="' + (state.view === "ci") + '">CI' + (H.ciBadge(a) ? '<span class="cibdg" aria-label="' + esc(T("{n} fehlgeschlagen", { n: H.ciBadge(a) })) + '">● ' + H.ciBadge(a) + '</span>' : "") + '</button>' : "") + '<button type="button" data-view="term" aria-pressed="' + (state.view === "term") + '">Terminal</button></div></div>';
     if (H.ciTab()) { H.ciPrefetch(a); if (state.view === "chat" || state.view === "changes") H.prcPrefetch(a); }
@@ -302,15 +316,15 @@
     const of = parts && m.querySelector("#feedScroll > .feed");
     const keepFeed = of && of._feedKey === a.id ? of : null;
     keepComposer(() => { const kept = patchMain(m, headHTML + segHTML +
-        (!isClaude(a) ? '<div class="cfgrow gutter"><span class="cfg kind-' + esc(a.kind) + '">' + esc(KIND_LONG[a.kind] || a.kind) + '</span>' + previewBtns(a) + H.ciChip(a) + H.ctxChip(a) + autonomChip(a) +
-          (a.kind === "codex" || a.kind === "opencode" ? '<button type="button" class="cfg mode-' + (a.mode === "plan" ? "plan" : "default") + '" data-cfg="mode"><span class="k">Modus</span>' + esc(H.engModeName(a.kind, a.mode)) + CHEV + '</button>' : "") +
-          (canCfg(a) ? (H.MC ? "" : (loadModels(), "")) + '<button type="button" class="cfg" data-cfg="model"><span class="k">Modell</span><span data-noi18n>' + esc(engModelName(a.kind, a.model)) + '</span>' + CHEV + '</button>' +
-            ((catOf(a.kind) && (catOf(a.kind).models.find(x => x.id === a.model) || {}).efforts || []).length || (a.effort && a.kind === "codex") ? '<button type="button" class="cfg" data-cfg="effort"><span class="k">Effort</span>' + esc(EFF[a.effort] || a.effort || "?") + CHEV + '</button>' : "") : "") + '</div>' : '<div class="cfgrow gutter">' + previewBtns(a) + H.ciChip(a) +
+        (!isClaude(a) ? '<div class="cfgrow gutter"><span class="cfg kind-' + esc(a.kind) + '">' + esc(KIND_LONG[a.kind] || a.kind) + '</span>' + cfgOne(a) + previewBtns(a) + H.ciChip(a) + H.ctxChip(a) + autonomChip(a) +
+          (a.kind === "codex" || a.kind === "opencode" ? '<button type="button" class="cfg desk-only mode-' + (a.mode === "plan" ? "plan" : "default") + '" data-cfg="mode"><span class="k">Modus</span>' + esc(H.engModeName(a.kind, a.mode)) + CHEV + '</button>' : "") +
+          (canCfg(a) ? (H.MC ? "" : (loadModels(), "")) + '<button type="button" class="cfg desk-only" data-cfg="model"><span class="k">Modell</span><span data-noi18n>' + esc(engModelName(a.kind, a.model)) + '</span>' + CHEV + '</button>' +
+            ((catOf(a.kind) && (catOf(a.kind).models.find(x => x.id === a.model) || {}).efforts || []).length || (a.effort && a.kind === "codex") ? '<button type="button" class="cfg desk-only" data-cfg="effort"><span class="k">Effort</span>' + esc(EFF[a.effort] || a.effort || "?") + CHEV + '</button>' : "") : "") + '</div>' : '<div class="cfgrow gutter">' + cfgOne(a) + previewBtns(a) + H.ciChip(a) +
           H.ctxChip(a) + autonomChip(a) +
           (a.usage && a.usage.msgs ? '<button type="button" class="cfg" data-usage title="Token-Verbrauch und Kosten zu API-Preisen"><span class="k">API</span>' + usd(a.usage.cost) + '</button>' : "") +
-          '<button type="button" class="cfg mode-' + esc(a.mode === "acceptEdits" ? "edits" : a.mode) + '" data-cfg="mode"><span class="k">Modus</span>' + esc(mode.s) + CHEV + '</button>' +
-          '<button type="button" class="cfg" data-cfg="model"><span class="k">Modell</span>' + esc(modelName(a.model)) + CHEV + '</button>' +
-          '<button type="button" class="cfg" data-cfg="effort"><span class="k">Effort</span>' + esc(EFF[a.effort] || a.effort || "?") + CHEV + '</button>' +
+          '<button type="button" class="cfg desk-only mode-' + esc(a.mode === "acceptEdits" ? "edits" : a.mode) + '" data-cfg="mode"><span class="k">Modus</span>' + esc(mode.s) + CHEV + '</button>' +
+          '<button type="button" class="cfg desk-only" data-cfg="model"><span class="k">Modell</span>' + esc(modelName(a.model)) + CHEV + '</button>' +
+          '<button type="button" class="cfg desk-only" data-cfg="effort"><span class="k">Effort</span>' + esc(EFF[a.effort] || a.effort || "?") + CHEV + '</button>' +
         '</div>') +
         planHTML(a) +
         (state.view === "chat"
@@ -328,7 +342,9 @@
             (H.optUndo && H.optUndo.key === a.id && H.optBusy !== a.id ? '<button type="button" data-optimize-undo>↶ Rückgängig</button>' : "") +
             // Zusatz bei jeder Nachricht (Einstellungen): fehlt, wenn er insgesamt aus ist oder dieser Agent ihn nicht bekommt
             (typeof a.every === "boolean" ? '<button type="button" class="everybtn" data-every aria-pressed="' + a.every + '" title="' + (a.every ? "Der Zusatz aus den Einstellungen geht mit jeder Nachricht mit. Tippen schaltet ihn in diesem Chat aus." : "In diesem Chat geht der Zusatz nicht mit. Tippen schaltet ihn wieder ein.") + '"><i aria-hidden="true"></i>Zusatz</button>' : "") +
-            '<span class="ksep" aria-hidden="true"></span><button type="button" data-key="Enter">⏎ Enter</button><button type="button" data-key="Esc">Esc</button><button type="button" data-key="/compact">/compact</button><button type="button" data-key="/clear">/clear</button>' +
+            '<span class="ksep" aria-hidden="true"></span><button type="button" data-key="Enter">⏎ Enter</button><button type="button" data-key="Esc">Esc</button><button type="button" data-key="/compact">/compact</button>' +
+            // Je Agent-Art der richtige Befehl (server/commands.ts, NEW_CHAT), zweites Tippen bestätigt wie in der Liste
+            '<button type="button" class="' + (H.armed === "newchat:" + a.id ? "armed" : "") + '" data-armkey data-newchat="' + esc(a.id) + '" title="' + (H.canNewChat(a) ? "Verlauf leeren und neue Anfrage stellen" : "Geht nur, wenn der Agent nicht arbeitet") + '"' + (H.canNewChat(a) ? "" : " disabled") + '>Neue Anfrage</button>' +
             // Pfeile wirken nur im Terminal sichtbar (Verlauf, Menüs), im Chat passiert scheinbar nichts
             (state.view === "term" ? '<button type="button" data-key="↑">↑</button><button type="button" data-key="↓">↓</button>' : "") +
             '<button type="button" class="warn" data-key="Strg+C">Strg+C</button>' +

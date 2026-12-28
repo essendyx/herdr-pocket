@@ -2,17 +2,16 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, act, agentHereAsk, answer, API, app, applySec, applyUpd, autoGrow, autoRead, bkClick, briefSummarize,
-    browserPower, byId, canCfg, canRename, CAPPED, cfgFields, chatMarkdown, chatTitle, closePreview, closeProject, closeSheet,
+  const { $, act, agentHereAsk, answer, API, app, applySec, applyUpd, autoGrow, bkClick, briefSummarize,
+    browserPower, byId, CAPPED, cfgFields, closePreview, closeProject, closeSheet,
     closeShell, commentOn, COMMIT_PROMPT, confirmSheet, copyText, delImgToken, dictate, draft, dShort, enablePush, enc,
-    endAgent, esc, feeds, gdiff, gitCommitSend, gitCommitSheet, gitPrompt, gits, goBack, handoffSheet, imgs, integ,
-    integClick, isClaude, isDesk, isListTab, kindHint, kindName, laterPick, loadBrief, loadChanges, loadCosts,
+    esc, feeds, gdiff, gitCommitSend, gitCommitSheet, gitPrompt, gits, goBack, imgs, integ,
+    integClick, isDesk, isListTab, kindHint, kindName, laterPick, loadBrief, loadChanges, loadCosts,
     loadDiff, loadFeed, loadGit, loadUpd, markRunSent, newReport, normPick, openAgent, openBrowser, openCfg, openCosts,
     openHit, openPreview, openSec, openSession, openSheet, openShell, paintReport, pickFields, PL,
-    pollScreen, postSeen, PR_PROMPT, rbDrop, rbRestore, relInstall, relMore, relOpen, previewLogin, previewSignin, prLeave, projName, prSwitch, quoteInto, readKey,
-    renderAll, renderBrowser, renderList, renderMain, renderSide, renameAgent, reportStep, restartAgent, RESUMABLE, reviewOf,
+    pollScreen, postSeen, PR_PROMPT, rbDrop, rbRestore, relInstall, relMore, relOpen, previewLogin, previewSignin, prLeave, projName, prSwitch, quoteInto, renderAll, renderBrowser, renderList, renderMain, renderSide, reportStep, reviewOf,
     reviewSave, reviewSend, runBtnHTML, runSearch, saveFeat, saveReviews, secClick, send, sendKey, setCfg, setSearch,
-    setTab, setUpd, showImage, shown, showName, sleepAgent, sleepers, sleepSetHTML, snipClick, speak, speakTexts,
+    setTab, setUpd, showImage, shown, showName, sleepers, sleepSetHTML, snipClick, speak, speakTexts,
     stale, startNew, state, stopSpeak, store, syncAppIcon, syncClear, T, tipOpen, toast, toggleBZoom,
     toggleKbd, unqueue, uploading, usageSheet, usd, wake, wtAlone, showUndo } = H;
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
@@ -70,7 +69,6 @@
     if (t.dataset.preview) { e.stopPropagation(); openPreview(Number(t.dataset.preview)); return; }
     if (t.hasAttribute("data-status")) { if (H.statusOpen) H.statusOpen(state.agent); return; }
     if (t.hasAttribute("data-talk")) { const a = byId(state.agent); if (a && window.HerdrTalk) window.HerdrTalk.open(a); return; }
-    if (t.hasAttribute("data-talkall")) { if (window.HerdrTalk) window.HerdrTalk.openAll(H.S.agents); return; }
     if (t.dataset.shareTo) { shareTo(t.dataset.shareTo); return; }
     if (t.hasAttribute("data-share-backlog")) { shareToBacklog(); return; }
     if (window.HerdrJobs && window.HerdrJobs.click(t)) return;
@@ -91,15 +89,7 @@
     if (t.dataset.quote) { quoteInto(t.dataset.quote); return; }
     if (t.dataset.copymsg) { const v = H.quoteTexts[t.dataset.copymsg]; if (v != null) copyText(v, "Antwort kopiert"); return; }
     if (t.dataset.speak) { if (H.speaking === t.dataset.speak) stopSpeak(); else speak(speakTexts[t.dataset.speak] || "", t.dataset.speak); return; }
-    if (t.hasAttribute("data-autoread")) {
-      const a = byId(state.agent); if (!a) return;
-      const k = readKey(a), on = !autoRead[k];
-      if (on) autoRead[k] = 1; else delete autoRead[k];
-      store.set("autoRead", autoRead); t.setAttribute("aria-pressed", String(on));
-      // iOS gibt die Sprachausgabe erst nach einem Tippen frei: gleich hier etwas sagen
-      if (on) speak(T("Vorlesen an. Ich lese die Antworten von {projekt} vor, sobald {agent} fertig ist.", { projekt: a.project, agent: kindName(a) }), "hint"); else { stopSpeak(); toast("Vorlesen aus"); }
-      return;
-    }
+    if (t.hasAttribute("data-autoread")) { const a = byId(state.agent); if (a) H.toggleAutoRead(a); return; }
     if (t.dataset.diffmode) { store.set("diffMode", t.dataset.diffmode); renderMain(); return; }
     if (t.hasAttribute("data-rv-save")) { reviewSave(); return; }
     if (t.hasAttribute("data-rv-send")) { reviewSend(); return; }
@@ -221,41 +211,7 @@
       stopTwice(t, id);
       return;
     }
-    if (t.hasAttribute("data-agent-menu")) {
-      const a = byId(state.agent); if (!a) return;
-      // Kompakt: oben Kacheln für schnelle Schalter, dann Einstellungen, unten die Sitzung in einer Zeile.
-      // Kein Abbrechen-Knopf: Tippen daneben, Wischen oder Escape schließt das Menü.
-      const ic = d => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + d + '</svg>';
-      confirmSheet(a.project, a.title, [
-        // Stumm: keine Push-Nachrichten für diesen Agent, er bleibt sonst wie er ist
-        { g: "tiles", l: a.muted ? "Laut" : "Stumm", t: a.muted ? "Mitteilungen an" : "Mitteilungen aus", ic: ic('<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10 21h4"/>' + (a.muted ? '<path d="M3 3l18 18"/>' : "")),
-          act: () => act(() => API.put("/api/agents/" + enc(a.id) + "/mute", { muted: !a.muted }), a.muted ? "Mitteilungen wieder an" : "Keine Mitteilungen mehr von diesem Agent").then(refreshState).catch(() => {}) },
-        // Projekt stumm: gar kein Push aus dem ganzen Projekt, auch keine Freigaben
-        { l: a.projectMuted ? "Projekt laut" : "Projekt stumm", act: () => act(() => API.put("/api/projects/mute", { project: a.project, muted: !a.projectMuted }), a.projectMuted ? "Projekt wieder laut" : "Keine Mitteilungen mehr aus diesem Projekt").then(refreshState).catch(() => {}) },
-        ...(canRename(a) ? [{ g: "tiles", l: "Name", t: "Umbenennen", ic: ic('<path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>'), act: () => renameAgent(a) }] : []),
-        { g: "tiles", l: "Kopieren", t: "Verlauf als Markdown kopieren", ic: ic('<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>'),
-          act: () => chatMarkdown(a).then(md => copyText(md, "Verlauf als Markdown kopiert")) },
-        ...(navigator.share ? [{ g: "tiles", l: "Teilen", t: "Verlauf als Markdown teilen", ic: ic('<path d="M4 12v8h16v-8M12 3v13M7 8l5-5 5 5"/>'),
-          act: () => chatMarkdown(a).then(md => navigator.share({ title: chatTitle(a), text: md })).catch(e => { if (e && e.name !== "AbortError") toast("Teilen ging nicht"); }) }] : []),
-        ...(isClaude(a) || a.kind === "codex" ? [{ l: "Modus, Modell, Effort", act: () => openCfg(a.id) }] : canCfg(a) ? [{ l: "Modell, Effort", act: () => openCfg(a.id) }] : []),
-        // Budget: Zeit für alle Agents, Kosten nur bei Claude (waechter.js)
-        ...(H.budgetSheet ? [{ l: a.budget ? "Budget ändern" : "Budget setzen", act: () => H.budgetSheet(a.id) }] : []),
-        ...(a.handoff ? [{ l: "Am Rechner weitermachen", act: () => handoffSheet(a) }] : []),
-        ...(H.zmOpen ? [{ l: "Zweitmeinung", act: () => H.zmOpen(a.id) }] : []),
-        ...(RESUMABLE(a) && a.sessionId ? [{ g: "sess", l: "Schlafen", t: "Schlafen legen", act: () => sleepAgent(a.id) }] : []),
-        ...(RESUMABLE(a) ? [{ g: "sess", l: "Neu starten", act: () => confirmSheet(T("{agent} neu starten?", { agent: kindName(a) }), T(isClaude(a) ? "Beendet {agent} in diesem Fenster, notfalls hart, auch wenn er gerade arbeitet oder hängt. Modell, Effort und Modus bleiben."
-          : "Beendet {agent} in diesem Fenster, notfalls hart, auch wenn er gerade arbeitet oder hängt. Modell und Effort bleiben.", { agent: kindName(a) }), [
-          ...(a.sessionId ? [{ l: "Neu starten und Sitzung fortsetzen", kind: "primary", act: () => restartAgent(a.id, false) }] : []),
-          { l: "Neu starten mit neuer Sitzung", kind: a.sessionId ? undefined : "primary", act: () => restartAgent(a.id, true) },
-          { l: "Abbrechen" }]) }] : []),
-        { g: "sess", l: "Beenden", t: "Agent beenden", kind: "danger", act: () => confirmSheet("Agent beenden?", T("{agent} wird beendet. Die Sitzung lässt sich später fortsetzen.", { agent: kindName(a) }), [
-          { l: "Beenden, Shell offen lassen", kind: "primary", act: () => endAgent(a.id, true) },
-          { l: "Beenden und Fenster schließen", kind: "danger", act: () => endAgent(a.id, false) },
-          { l: "Abbrechen" }]) },
-        { l: "Fehler in diesem Chat melden", kind: "link", act: () => H.chatReportOpen(a.id) },
-      ], { raw: true });
-      return;
-    }
+    if (t.hasAttribute("data-agent-menu")) { const a = byId(state.agent); if (a) H.ctxMenu(t, H.agentItems(a), a.project, a.title); return; }
     if (t.hasAttribute("data-cfg")) { openCfg(null, t.dataset.cfg || undefined); return; }
     if (t.dataset.pick === "new") {
       // Anderes Modell: bisheriger Effort bleibt, wenn das neue Modell ihn kennt, sonst dessen Vorgabe (switchModel)

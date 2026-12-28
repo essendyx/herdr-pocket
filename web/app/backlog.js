@@ -18,8 +18,7 @@
   }
   // Zähler an den Knöpfen: offene Ideen, die noch nicht gestartet sind
   function paintBadge() {
-    const n = (items || []).filter(x => !x.done && !x.started).length;
-    document.querySelectorAll("[data-bl-badge]").forEach(b => { b.textContent = n > 99 ? "99+" : String(n); b.hidden = !n; });
+    H.navCount("backlog", (items || []).filter(x => !x.done && !x.started).length, "data-bl-badge");
   }
   // Beim Ziehen nicht neu zeichnen, sonst reißt die Karte unter dem Finger weg
   function rerender() { if (state.tab === "backlog" && !drag) H.renderMain(); }

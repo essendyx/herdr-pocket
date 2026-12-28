@@ -4,15 +4,18 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { app, isDesk, store, T } = H;
+  const { app, isDesk, state, store, T } = H;
   const WIDE = matchMedia("(min-width: 1320px)");
   let overlay = false;   // Aktivität über dem Inhalt (schmaler Bildschirm), nur bis zum Schließen
   const listOpen = () => store.get("paneList", "open") !== "closed";
-  const actOpen = () => isDesk() && (WIDE.matches ? store.get("paneAct", "open") !== "closed" : overlay);
+  // Seite Aktivität (zeigt dasselbe) und Einstellungen (brauchen die Breite): dort keine Spalte und auch keine schmale
+  // Leiste. Die gemerkte Wahl bleibt und gilt beim Verlassen wieder.
+  const actNone = () => state.tab === "activity" || state.tab === "settings";
+  const actOpen = () => isDesk() && !actNone() && (WIDE.matches ? store.get("paneAct", "open") !== "closed" : overlay);
   function apply() {
     const l = listOpen(), a = actOpen();
     app.dataset.list = l ? "open" : "closed";
-    app.dataset.act = a ? "open" : "closed";
+    app.dataset.act = actNone() ? "none" : a ? "open" : "closed";
     document.querySelectorAll('[data-pane-toggle="list"]').forEach(b => b.setAttribute("aria-expanded", String(l)));
     document.querySelectorAll('[data-pane-toggle="act"]').forEach(b => {
       b.setAttribute("aria-expanded", String(a));
@@ -21,7 +24,13 @@
     });
     if (a) H.renderSide();
   }
+  // Nach einem Seitenwechsel (renderAll)
+  function sync() {
+    if (actNone()) overlay = false;
+    if ((app.dataset.act === "none") !== actNone()) apply();
+  }
   function toggle(which) {
+    if (which === "act" && actNone()) return;
     if (which === "list") store.set("paneList", listOpen() ? "closed" : "open");
     else if (WIDE.matches) store.set("paneAct", actOpen() ? "closed" : "open");
     else overlay = !overlay;
@@ -48,5 +57,5 @@
   WIDE.addEventListener("change", () => { overlay = false; apply(); });
   matchMedia("(min-width: 960px)").addEventListener("change", apply);
   apply();
-  Object.assign(H, { actOpen, listOpen, togglePane: toggle });
+  Object.assign(H, { actOpen, listOpen, panesSync: sync, togglePane: toggle });
 })();

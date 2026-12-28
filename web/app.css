@@ -234,6 +234,7 @@ svg { display: block; }
 .keys::-webkit-scrollbar { display: none; }
 .keys button { flex: none; font-family: var(--font-mono); font-size: 12.5px; padding: 6px 11px; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); }
 .keys button.warn { color: #d14343; }
+.keys button[disabled] { color: var(--muted); opacity: .55; }
 .keys button.opt { color: var(--tip); }
 /* Zusatz an oder aus: gleiche Breite in beiden Zuständen */
 .keys button.everybtn { display: inline-flex; align-items: center; gap: 7px; }
@@ -534,7 +535,9 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .fab:active { transform: scale(0.94); }
 .fab svg { width: 28px; height: 28px; }
 .app[data-mview="main"] .fab { display: none; }
-#listScroll { padding-bottom: 90px; }
+/* Handy: unten so viel Platz, dass die letzte Zeile über den schwebenden Knopf hinaus scrollt */
+#listScroll { padding-bottom: 104px; }
+@media (min-width: 960px) { #listScroll { padding-bottom: 24px; } }
 
 /* Spaces */
 .spaces { display: flex; flex-direction: column; gap: 10px; padding-block: 12px 20px; }
@@ -610,12 +613,11 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .btn.danger { color: #d14343; }
 .stack { display: grid; gap: 8px; }
 .stack .btn { padding: 12px 14px; font-size: 15px; }
-.stack .brow { display: flex; gap: 8px; }
-.stack .brow .btn { flex: 1 1 0; min-width: 0; padding: 12px 6px; text-align: center; }
-.stack .brow.tiles .btn { display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 10px 4px 8px; font-size: 12px; font-weight: 600; }
-.stack .tic svg { width: 20px; height: 20px; display: block; }
-.stack .tlb { line-height: 1.2; }
-.stack .btn.link { background: none; border: 0; padding: 6px; font-size: 13px; font-weight: 500; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+/* Menü als Sheet (Handy): schlichte Zeilen, Gruppen durch Linien getrennt */
+.stack.smenu { gap: 0; }
+.stack.smenu .btn { background: none; border: 0; border-radius: 8px; padding: 10px 6px; font-size: 15px; font-weight: 500; text-align: left; line-height: 1.3; }
+.stack.smenu .btn:active { background: var(--surface-2); }
+.stack.smenu .ctxsep { margin: 4px 0; }
 .undo { position: absolute; z-index: 50; left: 50%; transform: translateX(-50%); bottom: calc(84px + env(safe-area-inset-bottom, 0px)); background: var(--fg); color: var(--bg); padding: 6px 6px 6px 14px; border-radius: 10px; display: flex; gap: 10px; align-items: center; font-size: 14px; white-space: nowrap; box-shadow: var(--shadow); }
 .undo button { color: var(--bg); font-weight: 700; padding: 6px 10px; border-radius: 8px; background: color-mix(in srgb, var(--bg) 18%, transparent); }
 /* Ideen aus Ovis: Kontext, Plan, Arbeitsblöcke, Warteschlange, Änderungen, Kontingent */
@@ -639,6 +641,15 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .planbar li.run { font-weight: 600; }
 .planbar li.run .m { color: var(--working); }
 .planbar .subs { flex: none; }
+/* Handy: Kopf, Reiter, Einstellungen und Plan dicht beieinander, damit der Chat den Platz bekommt */
+.cfgone > span { max-width: 62vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 959px) {
+  .dhead { padding-block: 4px; }
+  #p-main > .segrow { padding-block: 5px 0 !important; }
+  #p-main > .segrow .segw button { padding-block: 5px; }
+  #p-main > .cfgrow { padding-block: 5px; }
+  .planbar { gap: 4px; padding-block: 5px; }
+}
 .work { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
 .work > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; padding: 9px 12px; font-size: 13.5px; color: var(--muted); }
 .work > summary::-webkit-details-marker { display: none; }
@@ -714,9 +725,8 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
   .mobile-only { display: none !important; }
   .toast { bottom: 24px; }
   .undo { bottom: 24px; }
-  .fab { bottom: 24px; right: auto; left: 300px; width: 52px; height: 52px; }
-  .fab svg { width: 24px; height: 24px; }
-  .app[data-mview="main"] .fab { display: grid; }
+  /* Am Rechner steht „+ Neu“ fest im Kopf der Liste, schwebend verdeckte es Zeilenenden */
+  .fab, .app[data-mview] .fab { display: none; }
   .banner { left: auto; right: 20px; top: 16px; margin: 0; width: 380px; }
 }
 @media (min-width: 1320px) {
@@ -730,7 +740,6 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
   .app[data-list="closed"] .panes { grid-template-columns: 56px 1fr; }
   .app[data-list="closed"] #p-list > :not(.rail) { display: none; }
   .app[data-list="closed"] #p-list .rail { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0 14px; min-height: 0; overflow-y: auto; }
-  .app[data-list="closed"] .fab { display: none; }
   .rail .rail-gap { flex: 1; }
   .rail .iconbtn { position: relative; }
   .rail .rail-new { background: var(--accent); color: var(--accent-fg); border-radius: 10px; margin: 4px 0 8px; }
@@ -743,6 +752,10 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
   /* Zugeklappte Aktivität: schmale Leiste rechts wie die eingeklappte Liste links, oben der Knopf zum Ausklappen */
   .app[data-act="closed"] .panes { grid-template-columns: 380px 1fr 56px; }
   .app[data-list="closed"][data-act="closed"] .panes { grid-template-columns: 56px 1fr 56px; }
+  /* Seite Aktivität und Einstellungen: rechts nichts, auch keine Leiste */
+  .app[data-act="none"][data-mview] #p-side { display: none; }
+  .app[data-act="none"] .panes { grid-template-columns: 380px 1fr; }
+  .app[data-list="closed"][data-act="none"] .panes { grid-template-columns: 56px 1fr; }
   .app[data-act="closed"] .rail-act { display: flex; flex-direction: column; align-items: center; padding: 10px 0 14px; border-left: 1px solid var(--line); }
 }
 @media (min-width: 1320px) {
@@ -751,6 +764,8 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
   .app[data-act="closed"] .panes { grid-template-columns: 380px 1fr 56px; }
   .app[data-list="closed"] .panes { grid-template-columns: 56px 1fr 320px; }
   .app[data-list="closed"][data-act="closed"] .panes { grid-template-columns: 56px 1fr 56px; }
+  .app[data-act="none"] .panes { grid-template-columns: 380px 1fr; }
+  .app[data-list="closed"][data-act="none"] .panes { grid-template-columns: 56px 1fr; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -1411,12 +1426,16 @@ input, textarea, select { font-size: 16px !important; }
 .jedit .jopt { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 
 /* Backlog (app/backlog.js) */
-.blnav { position: relative; }
-/* Sieben Symbole neben dem App-Namen: am Rechner enger, sonst liegen sie über ihm */
-@media (min-width: 960px) { #p-list > .topbar { gap: 2px; } #p-list > .topbar .iconbtn { width: 34px; } #p-list > .topbar .brand { margin-left: 6px; } #p-list > .topbar .brand b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
-.blnav .badge { top: 0; left: auto; right: -2px; }
-.blnav .badge, .rail [data-tab="backlog"] .badge { background: var(--accent); }
+.rail [data-tab="backlog"] .badge { background: var(--accent); }
 .badge[data-prw-badge] { background: var(--blocked) !important; }
+/* Kopf der Liste: „+ Neu“ und das Menü mit den weiteren Bereichen (app/mehr.js) */
+.iconbtn.desk-only { justify-content: center; align-items: center; }
+.newbtn { gap: 5px; align-items: center; padding: 6px 11px; font-size: 13.5px; margin-right: 6px; white-space: nowrap; }
+.morebtn { position: relative; }
+.morebtn .badge { top: 0; left: auto; right: -2px; background: var(--accent); color: var(--accent-fg); }
+.morebtn .badge.bad { background: var(--blocked); color: #fff; }
+.morebtn[aria-expanded="true"] { background: var(--surface-2); color: var(--fg); }
+@media (min-width: 960px) { #p-list > .topbar { gap: 2px; } #p-list > .topbar .iconbtn { width: 34px; } #p-list > .topbar .brand { margin-left: 6px; } #p-list > .topbar .brand b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
 .bllist { display: grid; gap: 12px; }
 .blcard { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; display: grid; gap: 8px; }
 .blcard.started { border-color: var(--accent); }
@@ -1876,6 +1895,13 @@ body.loginpage { overflow: auto; min-height: 100dvh; display: grid; place-items:
 .ctxmenu button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; text-align: left; padding: 6px 10px; border-radius: 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ctxmenu button:hover, .ctxmenu button:focus { background: var(--surface-2); outline: 0; }
 .ctxmenu button.danger { color: #d14343; }
+.ctxmenu button.wic { display: flex; align-items: center; gap: 10px; padding-block: 8px; }
+.ctxmenu .cmic { flex: none; display: grid; color: var(--muted); } .ctxmenu .cmic svg { width: 18px; height: 18px; }
+.ctxmenu .cml { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ctxmenu .cmn { flex: none; min-width: 18px; padding: 1px 5px; border-radius: 5px; background: var(--accent); color: var(--accent-fg); font-size: 11px; font-weight: 700; text-align: center; }
+.ctxmenu .cmn.bad { background: var(--blocked); color: #fff; }
+.ctxmenu button.cur { font-weight: 600; } .ctxmenu button.cur .cmic { color: var(--accent); }
+@media (pointer: coarse) { .ctxmenu button.wic { padding: 12px 14px; font-size: 15px; } }
 .ctxsep { height: 1px; margin: 4px 6px; background: var(--line); }
 /* Langer Druck öffnet das Menü: dort weder die Lupe von iOS noch eine Markierung */
 @media (pointer: coarse) {

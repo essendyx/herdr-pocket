@@ -203,26 +203,14 @@
       '<div class="hint">Mit dem Abo zahlst du das nicht. So viel würde dieselbe Arbeit über die API kosten. Gelesener Cache ist sehr günstig, deshalb kosten die vielen Input-Tokens vergleichsweise wenig.</div>' +
       '<div class="stack"><button type="button" class="btn" data-open-costs>Kosten über die Zeit</button><button type="button" class="btn" data-act="0">Schließen</button></div></div></div>';
   }
-  // Knöpfe eines Sheets. Aufeinanderfolgende Knöpfe mit demselben g stehen nebeneinander: g "tiles" als kleine Kacheln mit
-  // Symbol (ic), g "sess" (oder jeder andere Wert) als gleich breite Zeile. kind "link" ist ein schlichter Textlink, t ein Tooltip/aria-label.
-  function sheetBtns(btns) {
-    const one = (b, i) => '<button type="button" class="btn ' + (b.kind || "") + (b.ic ? " tile" : "") + '" data-act="' + i + '"' +
-      (b.match != null ? ' data-match="' + esc(String(b.match)) + '"' : "") + (b.t ? ' title="' + esc(b.t) + '" aria-label="' + esc(b.t) + '"' : "") + '>' +
-      (b.ic ? '<span class="tic" aria-hidden="true">' + b.ic + '</span><span class="tlb">' + esc(b.l) + '</span>' : esc(b.l)) + '</button>';
-    let h = "";
-    for (let i = 0; i < btns.length;) {
-      const g = btns[i].g;
-      if (!g) { h += one(btns[i], i); i++; continue; }
-      let r = "";
-      for (; i < btns.length && btns[i].g === g; i++) r += one(btns[i], i);
-      h += '<div class="brow ' + g + '">' + r + '</div>';
-    }
-    return h;
-  }
+  // Knöpfe eines Sheets; sep: Trennlinie davor (nur im Menü)
+  const sheetBtns = btns => btns.map((b, i) => (b.sep && i ? '<div class="ctxsep" role="separator"></div>' : "") + '<button type="button" class="btn ' + (b.kind || "") + '" data-act="' + i + '"' +
+    (b.match != null ? ' data-match="' + esc(String(b.match)) + '"' : "") + '>' + esc(b.l) + '</button>').join("");
   // Bestätigung mit Knöpfen. Mit o.input zusätzlich ein Eingabefeld (z. B. Passwort oder PR-Nummer zum Abtippen): act bekommt
   // den eingegebenen Wert; ein Knopf mit match greift nur, wenn genau dieser Wert eingetippt ist, sonst steht o.mismatch da.
   // Titel und Text kommen fertig: fester Text (wird hier übersetzt) oder aus T() mit Platzhaltern. Danach geschützt
   // (data-noi18n), sonst tauschte i18n.js auch bekannte Wörter in eingesetzten Namen. o.raw: Inhalt des Nutzers.
+  // Mit o.menu stehen die Knöpfe als schlichte, dichte Liste da (Menüs am Handy, ctxmenu.js).
   function confirmSheet(title, text, btns, o) {
     const tx = s => o && o.raw ? s : T(s);
     H.pending = btns.map(b => b.act || null);
@@ -231,7 +219,7 @@
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-labelledby="sheetTitle"><div class="grab"></div><h2 id="sheetTitle" data-noi18n>' + esc(tx(title)) + '</h2>' + (text ? '<div class="hint" data-noi18n>' + esc(tx(text)) + '</div>' : "") +
       (inp ? '<div class="field"><label for="sheetIn">' + esc(inp.label) + '</label><input id="sheetIn" type="' + (inp.type || "text") + '"' + (inp.mode ? ' inputmode="' + inp.mode + '"' : "") +
         ' autocomplete="' + (inp.autocomplete || "off") + '" autocapitalize="off" spellcheck="false"><div class="hint" id="sheetInErr" role="alert"></div></div>' : "") +
-      '<div class="stack">' + sheetBtns(btns) + '</div></div></div>';
+      '<div class="stack' + (o && o.menu ? " smenu" : "") + '">' + sheetBtns(btns) + '</div></div></div>';
     if (inp) setTimeout(() => { const i = $("#sheetIn"); if (i) i.focus(); }, 0);
   }
   const closeSheet = () => { $("#sheetHost").innerHTML = ""; sheetChanged(); };

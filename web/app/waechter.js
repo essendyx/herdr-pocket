@@ -28,8 +28,8 @@
   }
   const budgetChip = (a, cls) => a.budget ? '<button type="button" class="' + cls + (a.budget.hit ? " hit" : "") + '" data-budget="' + esc(a.id) + '" title="' + esc(T("Budget")) + '" data-noi18n>' + esc(budgetText(a.budget)) + '</button>' : "";
 
-  // Kopf des Chats: Budget neben dem Stopp-Knopf
-  const head = a => budgetChip(a, "bchip");
+  // Kopf des Chats: Budget neben dem Stopp-Knopf, am Handy in der Zeile darunter (main.js)
+  const head = (a, cls) => budgetChip(a, cls || "bchip");
   // Karte in der Liste: Hänger-Hinweis mit Stopp, Budget
   function card(a) {
     const h = stalled(a) ? '<span class="stallmark" data-noi18n>' + stallSpan(a, "keine Ausgabe seit {n} Min") +
