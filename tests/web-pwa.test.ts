@@ -326,6 +326,8 @@ test("App-Icons: die Seite zeichnet sie, wenn keine passenden gespeichert sind, 
   await w.happyDOM.abort(); w.close();
   // Keine passenden Icons: zeichnen (Canvas hier nachgebildet) und schicken
   fake.ICON = { letter: "M", v: "" };
+  // Alle Fenster teilen sich die Klasse: danach zurücksetzen, sonst zeichnen spätere Tests auf der Nachbildung
+  const canvas = (w as any).HTMLCanvasElement.prototype, real = { getContext: canvas.getContext, toDataURL: canvas.toDataURL };
   try {
     calls.length = 0;
     w = await boot();
@@ -344,7 +346,7 @@ test("App-Icons: die Seite zeichnet sie, wenn keine passenden gespeichert sind, 
     expect(post?.body).toEqual({ letter: "M", png192: "UE5H192", png512: "UE5H512" });
     expect(drawn).toEqual([{ t: "M", size: 192 }, { t: "M", size: 512 }]);
     await w.happyDOM.abort(); w.close();
-  } finally { fake.ICON = { letter: "W", v: "vorhanden" }; }
+  } finally { fake.ICON = { letter: "W", v: "vorhanden" }; Object.assign(canvas, real); }
 });
 
 // Am Handy zoomt die App nicht: Viewport fest, Safari-Gesten (Pinch) gesperrt; App und Anmeldeseite

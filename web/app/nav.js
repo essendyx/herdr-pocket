@@ -23,7 +23,7 @@
       app.dataset.mview = isDesk() ? "main" : "list";
       $("#listScroll").scrollTop = 0;
     } else {
-      if ((t === "browser" && !H.S.browser) || (t === "jobs" && !hasJobs())) return;
+      if ((t === "browser" && !H.S.browser) || (t === "assistant" && !H.S.assistant) || (t === "jobs" && !hasJobs())) return;
       state.tab = t;
       app.dataset.mview = "main";
       if (t === "activity") { loadActivity(); if (state.actView === "costs") loadCosts(); if (state.actView === "projects") H.loadOverview(); if (state.actView === "prompts") H.loadPrompts(); }

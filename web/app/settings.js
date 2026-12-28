@@ -14,7 +14,7 @@
   const refreshState = (...a) => H.refreshState(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ acctSubmit, applySec, mcpsReload, bkClick, browserPower, cfgFields, enablePush, integClick, kindChips, kindHint, loadInteg, loadPr,
-    loadUpd, openCfg, openSec, prAlive, rbDrop, rbRestore, relInstall, relMore, relOpen, prLeave, prSwitch, refreshPushStatus, saveFeat, saveTtsSet, secClick,
+    loadUpd, openCfg, openSec, prAlive, rbDrop, rbRestore, relInstall, relMore, relOpen, prLeave, prSwitch, refreshPushStatus, saveFeat, asstSecs, saveTtsSet, secClick,
     setSearch, rowsSetHTML, settingsPane, setUpd, sleepSetHTML, get upd() { return upd; }, set upd(v) { upd = v; } });
   // Einstellungen und Push
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
@@ -39,11 +39,14 @@
     { id: "notify", t: "Benachrichtigungen", d: "Push, Ruhezeit, Telegram und E-Mail", ic: SI('<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>') },
     { id: "agents", t: "Agents und KI", d: "Modelle, Hintergrund-KI, Speicher", ic: SI('<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 7V4M9 12h.01M15 12h.01M9.5 15.5h5"/>') },
     { id: "voice", t: "Spracheingabe und Stimme", d: "Diktieren, Gespräch und Vorlesen", ic: SI('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>') },
+    { id: "assistant", t: "Assistent", d: "Name, Geräte, Sprache, Gedächtnis und Werkzeuge", ic: SI('<rect x="3" y="4.5" width="18" height="15" rx="4"/><path d="M8.5 9.5v2M15.5 9.5v2M8.5 15c1 .8 2.2 1.2 3.5 1.2s2.5-.4 3.5-1.2"/>') },
     { id: "features", t: "Funktionen", d: "Agent-Arten, Werkzeuge und Browser", ic: SI('<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>') },
     { id: "data", t: "Daten und Sicherheit", d: "Anmeldung, Sicherung, Anhänge und Speicherplatz", ic: SI('<path d="M12 3 5 6v5c0 4.5 3 8.3 7 9.5 4-1.2 7-5 7-9.5V6z"/><path d="m9 12 2 2 4-4"/>') },
     { id: "system", t: "System", d: "Zustand, Updates und PR-Tests", ic: SI('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>') },
     { id: "help", t: "Hilfe und Feedback", d: "Fehler melden, Ideen vorschlagen", ic: SI('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/>') },
   ];
+  // Der Bereich "Assistent" erscheint erst, wenn er eingeschaltet ist
+  const setSecs = () => SET_SECS.filter(x => x.id !== "assistant" || H.S.assistant);
   const SCHEV = SI('<path d="m9 6 6 6-6 6"/>');
   let setSec = (() => { try { return sessionStorage.getItem("herdr-setsec") || null; } catch (_) { return null; } })();
   const sblock = (title, inner, attrs) => '<div class="sblock"' + (attrs || "") + '>' + (title ? '<div class="gh">' + title + '</div>' : "") + inner + '</div>';
@@ -158,6 +161,7 @@
       voice:
         sblock("Spracheingabe", sgroup("voiceGroup", voiceSetHTML())) +
         sblock("Gespräch und Stimme", sgroup("ttsGroup", ttsSetHTML())),
+      assistant: sblock("", '<div id="asstAdmin" class="asst" data-noi18n></div>'),
       features:
         sblock("Ein- und ausschalten", sgroup("featGroup", featSetHTML())) +
         (H.prwSetHTML ? sblock("PR-Wächter", sgroup("prwGroup", H.prwSetHTML())) : "") +
@@ -178,14 +182,14 @@
         sblock("Rückmeldung", '<div class="group"><div class="row"><div class="lbl">Etwas geht nicht?<small>Landet privat beim Projekt, über den Einreichungsdienst. Vor dem Senden siehst du genau, was rausgeht, Schlüssel, Adressen und Namen werden geschwärzt.</small></div><button type="button" class="btn" data-report="bug">Melden</button></div>' +
           '<div class="row"><div class="lbl">Idee oder Wunsch?<small>Schlag eine neue Funktion oder Verbesserung vor. Landet ebenfalls privat beim Projekt.</small></div><button type="button" class="btn" data-report="idea">Vorschlagen</button></div></div>'),
     };
-    const nav = SET_SECS.map(x => '<button type="button" class="snav" data-sset="' + x.id + '"><span class="sic">' + x.ic + '</span><span class="stx"><b>' + x.t + '</b><small>' + x.d + '</small></span><span class="sbadge" data-sbadge="' + x.id + '" hidden></span><span class="schev">' + SCHEV + '</span></button>').join("");
+    const nav = setSecs().map(x => '<button type="button" class="snav" data-sset="' + x.id + '"><span class="sic">' + x.ic + '</span><span class="stx"><b>' + x.t + '</b><small>' + x.d + '</small></span><span class="sbadge" data-sbadge="' + x.id + '" hidden></span><span class="schev">' + SCHEV + '</span></button>').join("");
     return '<div class="setwrap">' +
       '<div class="topbar gutter stop"><button type="button" class="iconbtn sback" data-sset="" aria-label="Zurück zur Übersicht">' + SI('<path d="m15 18-6-6 6-6"/>') + '</button>' +
         '<div class="brand"><b class="stitle" data-noi18n>' + esc(T("Einstellungen")) + '</b></div></div>' +
       '<div class="scroll set">' +
         '<aside class="snavs"><label class="search ssearch">' + SI('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>') + '<input type="search" id="sSearch" placeholder="Suchen" aria-label="Einstellungen durchsuchen" autocomplete="off" enterkeyhint="search"></label>' +
           '<nav class="snavlist" aria-label="Bereiche">' + nav + '</nav></aside>' +
-        '<div class="sbody">' + SET_SECS.map(x => '<section class="ssec" data-sec="' + x.id + '"><header class="shead"><h2>' + x.t + '</h2><p>' + x.d + '</p></header>' + secs[x.id] + '</section>').join("") +
+        '<div class="sbody">' + setSecs().map(x => '<section class="ssec" data-sec="' + x.id + '"><header class="shead"><h2>' + x.t + '</h2><p>' + x.d + '</p></header>' + secs[x.id] + '</section>').join("") +
           '<div class="snone" hidden>Keine Einstellung passt zur Suche.</div></div>' +
       '</div></div>';
   }
@@ -195,6 +199,7 @@
     const w = $(".setwrap"); if (!w) return;
     const wide = setWide();
     w.classList.toggle("wide", wide);
+    if (setSec && !setSecs().some(x => x.id === setSec)) setSec = null;
     const sec = setSec || (wide ? SET_SECS[0].id : null);
     w.classList.toggle("insec", !!setSec);
     w.querySelectorAll(".ssec").forEach(x => x.classList.toggle("on", x.dataset.sec === sec));
@@ -203,6 +208,14 @@
     const ti = w.querySelector(".stitle"); if (ti) ti.textContent = T(cur && !wide ? cur.t : "Einstellungen");
     if (scrollTop) { const sc = w.querySelector(".set"); if (sc) sc.scrollTop = 0; }
     setBadges();
+    if (sec === "assistant") H.asstRefresh();
+  }
+  // Assistent ein- oder ausgeschaltet: die Einstellungen neu aufbauen, damit sein Bereich kommt oder geht
+  function asstSecs(prev, next) {
+    if (!!prev.assistant === !!next.assistant || state.tab !== "settings") return;
+    const sc = $(".set"), y = sc ? sc.scrollTop : 0;
+    $("#p-main").dataset.pane = ""; H.renderMain();
+    if ($(".set")) $(".set").scrollTop = y;
   }
   function openSec(id) {
     setSec = id || null;
@@ -447,6 +460,7 @@
       (v.docker ? browserRow(v, row) : row("browser", "Browser-Tab", a.browser ? "Chrome der Agents ansehen und bedienen" : "nicht eingerichtet, einrichten mit install.sh", f.browser && a.browser, a.browser)) +
       row("telegram", "Telegram", "Für Aufträge, PR-Wächter und Tagesrückblick. Einrichten unter Benachrichtigungen", f.telegram, true) +
       row("mail", "E-Mail für Aufträge", a.smtp ? "Versand aus der App über deinen Mailserver (unter Benachrichtigungen, E-Mail)" : a.mailMcp ? "kein Mailserver eingerichtet, der Agent schickt über sein Mail-Werkzeug" : "unter Benachrichtigungen bei E-Mail einen Mailserver eintragen", f.mail, true) +
+      row("assistant", "Persönlicher Assistent", a.assistant ? (f.assistant ? "Sprechen über den eigenen Knopf in der Leiste, verwalten im Bereich Assistent" : "Gespräch mit Gesicht und Stimme, Spracherkennung und Stimme laufen auf deinem eigenen Rechner") : "noch nicht eingerichtet, siehe docs/configuration.md", f.assistant && a.assistant, a.assistant) +
       row("search", "Suche in allen Verläufen", a.rg ? "über ripgrep" : "ripgrep fehlt", f.search, a.rg || f.search) +
       row("gh", "Pull Requests und CI", a.gh ? "über die GitHub CLI" : "GitHub CLI fehlt", f.gh, a.gh || f.gh) +
       row("answers", "Antwortknöpfe", answersSub(v.answers), v.answers.state !== "aus", Object.values(v.answers.agents).some(x => x !== "eigen")) +

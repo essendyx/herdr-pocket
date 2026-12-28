@@ -167,6 +167,7 @@ import { WeekShare, weekWarnOf, WEEK_WARN_OPTS } from "./weekshare.ts";
 import { budgetRoutes } from "./routes/waechter.ts";
 import { nightRoutes } from "./routes/nightclean.ts";
 import { fixable, fixBranch, fixPrompt, mustWait, projectFor } from "./prfix.ts";
+import { assistantConfig, assistantPath, assistantSocket, proxyAssistant } from "./assistant.ts";
 import { prWatchRoutes } from "./routes/prwatch.ts";
 import { PrWatcher, cleanPrWatch, mainRuns, openPrs, repairPr, watchPush, watchText, watchTitle, type PrWatchState } from "./prwatch.ts";
 import { NightClean, runClean, cfgOf as nightCfgOf, stateOf as nightStateOf, cleanRefs, mergeRefs, seenWork, type AgentRef } from "./nightclean.ts";
@@ -230,6 +231,7 @@ const PV_GATE = new PreviewGate();
 const checkCsrf = (req: Request) => csrfOk(req, ORIGIN, ALLOWED_HOSTS);
 const IMG_DIR = CFG.imageDir;
 const BROWSER = CFG.browser;
+const ASSISTANT = assistantConfig(process.env);
 const MAX_IMG = 25 * 1024 * 1024;
 // Ordner, in dem die Projekte liegen (ein Unterordner je Projekt). ~ am Anfang wird aufgelöst.
 const PROJECTS_ROOT = (process.env.HERDR_APP_PROJECTS || "~/src").replace(/^~(?=$|\/)/, homedir());
@@ -519,7 +521,7 @@ async function browserView() {
   const on = available && FEATURES.browser;
   return { docker: !!DOCKER, available, reason, on, running: on ? await cdpReady() : false, job: power?.job() ?? null, ctl: !!DOCKER && ctlAvailable(STATE_DIR) };
 }
-const featureView = () => ({ docker: DOCKER, codexContainer: CODEX_CONTAINER, browserJob: power?.job() ?? null, browserX64: process.arch === "x64", features: FEATURES, telegramJobs: jobs.telegramJobs(), avail: availability(homedir(), whichTool, !!BROWSER, STATE_DIR), answers: answersState(homedir(), FEATURES.kinds), usage: usageState(homedir()), tips: tipsState(homedir()) });
+const featureView = () => ({ docker: DOCKER, codexContainer: CODEX_CONTAINER, browserJob: power?.job() ?? null, browserX64: process.arch === "x64", features: FEATURES, telegramJobs: jobs.telegramJobs(), avail: availability(homedir(), whichTool, !!BROWSER, STATE_DIR, !!ASSISTANT), answers: answersState(homedir(), FEATURES.kinds), usage: usageState(homedir()), tips: tipsState(homedir()) });
 const run: Run = async (cmd, timeoutMs = 30_000) => {
   const r = await runCmd(cmd, { env: TOOL_ENV, timeoutMs });
   return { code: r.code, out: r.out + r.err };
@@ -1092,7 +1094,7 @@ async function stateJson() {
   // Lieblingsprojekte als volle Pfade wie projDir in der App, nur vorhandene Ordner
   const favs = favorites.map(n => join(PROJECTS_ROOT, n)).filter(d => { try { return statSync(d).isDirectory(); } catch { return false; } });
   const archivedDirs = archived.map(n => join(PROJECTS_ROOT, n)).filter(d => { try { return statSync(d).isDirectory(); } catch { return false; } });
-  return { ...s, agents, claudeNames: claudeNamesKey, sleeping: sleepers, ended: { n: shownEnded().length, rev: endedRev }, worktrees, missions: openMissions(), favorites: favs, archived: archivedDirs, mutedProjects: projectMutes, projectsRoot: PROJECTS_ROOT, browser: !!BROWSER && FEATURES.browser, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: claudeUsage(), usageCodex: codexUsageNow(),
+  return { ...s, agents, claudeNames: claudeNamesKey, sleeping: sleepers, ended: { n: shownEnded().length, rev: endedRev }, worktrees, missions: openMissions(), favorites: favs, archived: archivedDirs, mutedProjects: projectMutes, projectsRoot: PROJECTS_ROOT, browser: !!BROWSER && FEATURES.browser, assistant: ASSISTANT && FEATURES.assistant ? { url: ASSISTANT.url } : null, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: claudeUsage(), usageCodex: codexUsageNow(),
     staleAccounts: staleNow().map(a => ({ id: a.id, kind: a.kind, project: a.project, title: plainTitle(a.title) || a.project, status: a.status, pending: accountRestarts.has(a.id) || accountRunning.has(a.id) })) };
 }
 
@@ -3066,6 +3068,19 @@ export const server = Bun.serve({
       }
       return proxyHttp(req, url, BROWSER);
     }
+    // Persönlicher Assistent: Verwaltung und Gespräch, mit denselben Prüfungen wie die eigene API
+    const asst = assistantPath(url.pathname);
+    if (asst) {
+      if (!ASSISTANT || !FEATURES.assistant) return fail(404, "Der Assistent ist nicht eingeschaltet");
+      if (asst !== "ws") {
+        if (!checkCsrf(req)) return fail(403, "Anfrage abgelehnt");
+        srv.timeout(req, 70);
+        return proxyAssistant(ASSISTANT, req, asst, url.search);
+      }
+      if (!sameOrigin(req)) return fail(403, "Anfrage abgelehnt");
+      const s = assistantSocket(ASSISTANT);
+      return srv.upgrade(req, { data: { browser: s.target, origin: "", Ws: s.Ws } }) ? undefined as any : fail(400, "WebSocket erwartet");
+    }
     // Vorschau eines Dev-Servers: /preview/<port>/..., absolute Pfade des Dev-Servers über das Cookie
     // Mit eigenem Vorschau-Host gibt es unter der App keine Vorschau
     const pv = PREVIEW_ORIGIN ? null : previewPath(url.pathname);
@@ -3125,7 +3140,7 @@ export const server = Bun.serve({
   },
   websocket: {
     async open(ws: any) {
-      if (ws.data?.browser) { ws.data.bridge = openBridge(ws.data.browser, ws.data.origin ?? ORIGIN, ws.data.protocols || [], ws); return; }
+      if (ws.data?.browser) { ws.data.bridge = openBridge(ws.data.browser, ws.data.origin ?? ORIGIN, ws.data.protocols || [], ws, ws.data.Ws); return; }
       clients.add(ws);
       try { ws.send(JSON.stringify({ type: "state", data: await stateJson() })); } catch (e) { console.error("WebSocket:", e); }
     },

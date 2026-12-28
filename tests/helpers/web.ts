@@ -43,6 +43,12 @@ function startServer() {
       const u = new URL(req.url);
       // Eigener Vorschau-Host im Test: localhost statt 127.0.0.1 (anderer Origin)
       if (u.pathname === "/__herdr/ping") return fake.pvPing ? new Response(null, { status: 204, headers: { "access-control-allow-origin": req.headers.get("origin") || "", "access-control-allow-credentials": "true" } }) : new Response("Access", { status: 401 });
+      // Persönlicher Assistent: fake.ASST(Methode, Pfad, Inhalt) antwortet
+      if (u.pathname.startsWith("/assistant/api/")) {
+        const body = req.method === "GET" ? null : await req.json().catch(() => null), p = decodeURIComponent(u.pathname.slice("/assistant/api".length));
+        calls.push({ m: req.method, p: "/assistant/api" + p, body });
+        try { return Response.json(fake.ASST(req.method, p, body)); } catch (e: any) { return Response.json({ error: e.message }, { status: 400 }); }
+      }
       if (!u.pathname.startsWith("/api/")) {
         const f = Bun.file(join(WEB, u.pathname === "/" ? "index.html" : u.pathname));
         return (await f.exists()) ? new Response(f) : new Response("x", { status: 404 });
