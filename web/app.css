@@ -1977,6 +1977,8 @@ button.vhrow { cursor: pointer; }
 /* Gesicht und Ausschalter bleiben oben stehen, nur der Verlauf darunter scrollt */
 .asst-head { flex: none; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 12px max(16px, env(safe-area-inset-right, 0px)) 10px max(16px, env(safe-area-inset-left, 0px)); border-bottom: 1px solid var(--line); background: var(--bg); }
 .asst-scroll { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 14px max(16px, env(safe-area-inset-right, 0px)) 24px max(16px, env(safe-area-inset-left, 0px)); }
+/* Kinder schrumpfen nicht: sonst drückt die Flexbox das Startformular (overflow: hidden) zusammen, und der Knopf ist nicht erreichbar */
+.asst-scroll > * { flex: none; }
 .asst-device { flex: none; width: min(100%, 460px, 40dvh); padding: 12px; border-radius: 18px; background: #262c38; box-shadow: var(--shadow); }
 .asst-screen { position: relative; display: block; width: 100%; aspect-ratio: 4 / 3; padding: 0; border-radius: 8px; overflow: hidden; background: #060a14; }
 .asst-screen canvas { display: block; width: 100%; height: 100%; }
