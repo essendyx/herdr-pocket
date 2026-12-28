@@ -95,7 +95,7 @@
   // Am Handy: dasselbe als Sheet (Tippen daneben oder Wischen schließt)
   function openSheet(items, title, text) {
     if (!items.length) return false;
-    H.confirmSheet(title || items.title || "Aktionen", text || "", items.map(it => ({ l: it.l, kind: it.kind, sep: it.sep, act: it.sub ? () => openSheet(it.sub, title || items.title, text) : it.act })), { menu: true });
+    H.confirmSheet(title || items.title || "Aktionen", text || "", items.map(it => ({ l: it.l, kind: it.kind, sep: it.sep, act: it.sub ? () => openSheet(it.sub, title || items.title, text) : it.act })), { menu: true, raw: !!text });
     return true;
   }
   // Menü an einem Knopf: am Rechner darunter, am Handy als Sheet mit Überschrift
