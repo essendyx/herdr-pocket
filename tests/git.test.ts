@@ -418,3 +418,28 @@ test("CI: Läufe gepushter Branches kommen bei scope branch dazu, ohne doppelte"
   expect((await ciRuns(exec as any, "/also2", "branch", "all")).also).toBeUndefined();
   expect((await ciRuns(exec as any, "/also3", "all", "all", Date.now(), ["fix-a"])).also).toBeUndefined();
 });
+
+test("CI: rote Läufe gelöschter oder abgeschalteter Workflows sind markiert, sie werden nie wieder grün", async () => {
+  const { ciRuns } = await import("../server/git.ts");
+  const run = (id: number, wf: number, conclusion: string) => ({ id, workflow_id: wf, name: "W" + wf, status: "completed", conclusion, event: "push", head_branch: "main", head_sha: "a".repeat(40), run_number: id });
+  let asked = 0, broken = false, list = [run(1, 10, "success"), run(2, 20, "failure"), run(3, 30, "failure"), run(4, 40, "failure")];
+  const exec = async (cmd: string[]) => {
+    if (cmd.includes("--abbrev-ref")) return { code: 0, out: "main\n", err: "" };
+    if (cmd[1] === "api" && cmd[2] === "user") return { code: 0, out: "alex\n", err: "" };
+    if (cmd[1] === "api" && cmd[2].includes("/actions/workflows")) {
+      asked++;
+      return broken ? { code: 1, out: "", err: "HTTP 500" } : { code: 0, out: JSON.stringify({ workflows: [{ id: 10, state: "active" }, { id: 20, state: "active" }, { id: 30, state: "disabled_manually" }] }), err: "" };
+    }
+    if (cmd[1] === "api") return { code: 0, out: JSON.stringify({ workflow_runs: list }), err: "" };
+    return { code: 0, out: "", err: "" };
+  };
+  const gone = async (dir: string) => (await ciRuns(exec as any, dir, "branch")).runs.filter(r => r.gone).map(r => r.id);
+  expect(await gone("/gone1")).toEqual([3, 4]);
+  // Liste der Workflows nicht zu bekommen: rot bleibt rot
+  broken = true;
+  expect(await gone("/gone2")).toEqual([]);
+  // Nichts rot: keine Nachfrage
+  asked = 0; list = [run(1, 10, "success")];
+  expect(await gone("/gone3")).toEqual([]);
+  expect(asked).toBe(0);
+});

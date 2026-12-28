@@ -32,6 +32,20 @@ test("CI rot: Chip im Chat, Agent reparieren lassen legt Lauf, Job, Schritt, Feh
   await w.happyDOM.abort(); w.close();
 }, 15_000);
 
+test("CI: roter Lauf eines gelöschten Workflows zeigt keinen Chip, ein echter daneben schon", async () => {
+  const run = (id: number, name: string, gone?: boolean) => ({ id, name, title: name, number: id, state: "fail", conclusion: "failure", event: "push", branch: "feat/login", pr: null, actor: "alex", fork: false, foreign: false, at: Date.now(), dur: 1000, url: "", sha: "a", ...(gone ? { gone } : {}) });
+  const before = fake.CI_RUNS;
+  fake.CI_RUNS = [run(1, "Alt", true), run(2, "CI")];
+  try {
+    const w = await boot();
+    const d = w.document;
+    (d.querySelector('[data-agent="w1:p2"]') as any).click();
+    const chip = await until(() => d.querySelector(".cfg.cifail"));
+    expect((chip as any).textContent).toContain("1 fehlgeschlagen");
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.CI_RUNS = before; }
+}, 15_000);
+
 test("fixText kürzt lange Logs und behält das Ende", async () => {
   const w = await boot();
   const t = (w as any).HerdrApp.fixText([{ run: { name: "CI", number: 1, url: "https://github.com/a/b/actions/runs/1", branch: "x", sha: "abcdef12", foreign: true },
