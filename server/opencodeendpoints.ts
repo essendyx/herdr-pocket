@@ -5,19 +5,20 @@
 //               dort nur als {file:~/.config/opencode/herdr-keys/<id>}. Diese Dateien liegen bewusst neben opencode.json und nicht
 //               im Zustandsordner: fehlt eine, verwirft opencode seine ganze Konfiguration, und der Zustandsordner kann
 //               zurückgesetzt werden (PR testen, Deinstallation).
-// Die App ändert nur Einträge, die sie selbst angelegt hat (written). Felder, die der Nutzer darin ergänzt (z. B. limit), bleiben.
+// Die App ändert nur Einträge, die sie selbst angelegt oder auf Wunsch übernommen hat (written). Übernommene (adopted) behalten
+// ihre ID und ihren Schlüssel in opencode.json, bis in der App ein neuer eingetragen wird. Felder, die der Nutzer darin ergänzt (z. B. limit), bleiben.
 import { readFileSync, existsSync, mkdirSync, chmodSync, unlinkSync } from "fs";
 import { join } from "path";
 import { writeAtomic } from "./atomic.ts";
 import { SAFE_MODEL, OWN_PREFIX } from "./models.ts";
 
 export type EndpointModel = { id: string; name?: string };
-export type Endpoint = { id: string; name: string; baseUrl: string; models: EndpointModel[]; written?: boolean };
-export type EndpointView = Omit<Endpoint, "written"> & { hasKey: boolean; state: "eingetragen" | "fehlt" | "belegt" | "fehler" | "gesperrt" };
+export type Endpoint = { id: string; name: string; baseUrl: string; models: EndpointModel[]; written?: boolean; adopted?: boolean };
+export type EndpointView = Omit<Endpoint, "written" | "adopted"> & { hasKey: boolean; state: "eingetragen" | "fehlt" | "belegt" | "fehler" | "gesperrt" };
 export class EndpointError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 
 const LIST = "opencode-endpoints.json", KEYS = "opencode-keys.json", NPM = "@ai-sdk/openai-compatible";
-export const ID_RE = /^custom-[a-z0-9][a-z0-9-]{0,39}$/;
+export const ID_RE = /^[a-z0-9][a-z0-9_-]{0,59}$/;
 const KEY_RE = /^[!-~]{1,1000}$/;   // sichtbare ASCII-Zeichen
 const CTRL = /[\x00-\x1f\x7f]/g;
 const MAX_MODELS = 200;
@@ -100,10 +101,11 @@ function writeConfig(home: string, j: Record<string, any>) {
   mkdirSync(ocDir(home), { recursive: true });
   writeAtomic(ocFile(home), JSON.stringify(j, null, 2) + "\n", 0o600);
 }
+const foreignKey = (e: Endpoint, old: any) => !!e.adopted && typeof old?.options?.apiKey === "string" && !!old.options.apiKey;
 function entryOf(e: Endpoint, old: any, home: string, hasKey: boolean) {
   const o = isObj(old) ? old : {}, om = isObj(o.models) ? o.models : {};
   const options: Record<string, any> = { ...(isObj(o.options) ? o.options : {}), baseURL: e.baseUrl };
-  if (hasKey) options.apiKey = "{file:" + keyFile(home, e.id) + "}"; else delete options.apiKey;
+  if (hasKey) options.apiKey = "{file:" + keyFile(home, e.id) + "}"; else if (!e.adopted) delete options.apiKey;
   return { ...o, npm: NPM, name: e.name, options, models: Object.fromEntries(e.models.map(m => [m.id, { ...(isObj(om[m.id]) ? om[m.id] : {}), name: m.name || m.id }])) };
 }
 function writeKeyFile(home: string, id: string, key: string) {
@@ -133,7 +135,7 @@ function keepDefaults(home: string, id: string, left: EndpointModel[]) {
   for (const k of ["model", "small_model"]) {
     const v = j[k];
     if (typeof v === "string" && v.startsWith(id + "/") && !left.some(m => id + "/" + m.id === v))
-      throw new EndpointError(409, "Ein Modell davon ist in opencode.json als Standard eingetragen (model oder small_model), bitte erst dort ändern");
+      throw new EndpointError(409, "Ein Modell davon ist der Standard von OpenCode, bitte erst einen anderen Standard wählen");
   }
 }
 
@@ -141,13 +143,14 @@ function keepDefaults(home: string, id: string, left: EndpointModel[]) {
 type Ctx = { stateDir: string; home: string };
 function writable(c: Ctx) { if (!endpointsReadable(c.stateDir)) throw new EndpointError(409, "opencode-endpoints.json oder opencode-keys.json ist beschädigt, bitte prüfen"); }
 export function view(c: Ctx, e: Endpoint): EndpointView {
-  let state: EndpointView["state"] = "fehler";
+  let state: EndpointView["state"] = "fehler", own = false;
   try {
-    const j = readConfig(c.home), there = j.provider?.[e.id] !== undefined;
+    const j = readConfig(c.home); own = foreignKey(e, j.provider?.[e.id]);
+    const there = j.provider?.[e.id] !== undefined;
     const off = (Array.isArray(j.enabled_providers) && !j.enabled_providers.includes(e.id)) || (Array.isArray(j.disabled_providers) && j.disabled_providers.includes(e.id));
     state = !there ? "fehlt" : !e.written ? "belegt" : off ? "gesperrt" : "eingetragen";
   } catch {}
-  return { id: e.id, name: e.name, baseUrl: e.baseUrl, models: e.models, hasKey: !!keyOf(loadKeys(c.stateDir), e.id), state };
+  return { id: e.id, name: e.name, baseUrl: e.baseUrl, models: e.models, hasKey: own || !!keyOf(loadKeys(c.stateDir), e.id), state };
 }
 
 // Anlegen (ohne id) oder ändern. Geht das Schreiben bei opencode schief, bleibt auch die Liste beim alten Stand.
@@ -158,7 +161,7 @@ export function putEndpoint(c: Ctx, input: unknown, id?: string): EndpointView {
   const conf = readConfig(c.home);
   const name = cleanName(b.name, list, id);
   const eid = id || newId(name, x => list.some(e => e.id === x) || conf.provider?.[x] !== undefined);
-  const e: Endpoint = { id: eid, name, baseUrl: cleanUrl(b.baseUrl), models: cleanModels(b.models, eid), ...(old?.written ? { written: true } : {}) };
+  const e: Endpoint = { id: eid, name, baseUrl: cleanUrl(b.baseUrl), models: cleanModels(b.models, eid), ...(old?.written ? { written: true } : {}), ...(old?.adopted && b.key !== null ? { adopted: true } : {}) };
   const key = cleanKey(b.key), keys = loadKeys(c.stateDir), before = keyOf(keys, eid);
   if (old) keepDefaults(c.home, eid, e.models);
   const now = key === undefined ? before : key || "";
@@ -197,4 +200,83 @@ export function syncEndpoints(c: Ctx) {
   const keys = loadKeys(c.stateDir), was = JSON.stringify(list);
   for (const e of list) apply(c.home, e, keyOf(keys, e.id));
   if (JSON.stringify(list) !== was) saveList(c.stateDir, list);
+}
+
+// ---------- Vorhandene Anbieter übernehmen ----------
+export type ForeignView = { id: string; name: string; baseUrl: string; models: number };
+const urlOf = (p: any): string => { try { return cleanUrl(p?.options?.baseURL); } catch { return ""; } };
+// Einträge in opencode.json, die nicht von der App sind, aber dieselbe Form haben (OpenAI-kompatibel mit Adresse)
+export function foreign(c: Ctx): ForeignView[] {
+  let j: Record<string, any>;
+  try { j = readConfig(c.home); } catch { return []; }
+  const mine = new Set(loadEndpoints(c.stateDir).map(e => e.id));
+  return Object.entries<any>(j.provider || {}).filter(([id, p]) => !mine.has(id) && ID_RE.test(id) && isObj(p) && (p.npm === undefined || p.npm === NPM) && urlOf(p) && isObj(p.models) && Object.keys(p.models).length)
+    .map(([id, p]) => ({ id, name: String(p.name || id).slice(0, 40), baseUrl: urlOf(p), models: Object.keys(p.models).length }));
+}
+export function adopt(c: Ctx, id: string): EndpointView {
+  writable(c);
+  if (!foreign(c).some(f => f.id === id)) throw new EndpointError(404, "Diesen Endpunkt gibt es nicht");
+  const p = readConfig(c.home).provider[id], list = loadEndpoints(c.stateDir);
+  let name = String(p.name || id).replace(CTRL, " ").trim().slice(0, 40) || id;
+  if (list.some(e => e.name.toLowerCase() === name.toLowerCase())) name = (name.slice(0, 40 - id.length - 3) + " (" + id + ")").slice(0, 40);
+  const models = cleanModels(Object.entries<any>(p.models).map(([mid, m]) => ({ id: mid, name: m?.name })), id);
+  // opencode.json bleibt dabei unverändert, erst Speichern in der App schreibt den Eintrag
+  const e: Endpoint = { id, name, baseUrl: urlOf(p), models, written: true, adopted: true };
+  saveList(c.stateDir, [...list, e]);
+  return view(c, e);
+}
+
+// ---------- Standardmodelle von opencode (model und small_model) ----------
+export type OcDefaults = { model: string; small: string };
+export function defaultsOf(c: Ctx): OcDefaults {
+  try { const j = readConfig(c.home), s = (v: unknown) => (typeof v === "string" ? v : ""); return { model: s(j.model), small: s(j.small_model) }; } catch { return { model: "", small: "" }; }
+}
+// Nur Genanntes ändert sich, "" nimmt den Eintrag weg (dann wählt opencode selbst)
+export function setDefaults(c: Ctx, b: any): OcDefaults {
+  const j = readConfig(c.home);
+  for (const [k, f] of [["model", "model"], ["small", "small_model"]] as const) {
+    if (typeof b?.[k] !== "string") continue;
+    const v = b[k].trim();
+    if (v && (!SAFE_MODEL.test(v) || !v.includes("/"))) throw new EndpointError(400, "Unbekanntes Modell");
+    if (v) j[f] = v; else delete j[f];
+  }
+  writeConfig(c.home, j);
+  return defaultsOf(c);
+}
+
+// ---------- Modelle abrufen und testen ----------
+// Gespeicherter Schlüssel nur für die gespeicherte Adresse: sonst ginge er an einen fremden Rechner
+function keyFor(c: Ctx, id: unknown, baseUrl: string): string {
+  const e = loadEndpoints(c.stateDir).find(x => x.id === id);
+  if (!e || e.baseUrl !== baseUrl) return "";
+  const own = keyOf(loadKeys(c.stateDir), e.id);
+  if (own || !e.adopted) return own;
+  let k = ""; try { k = String(readConfig(c.home).provider?.[e.id]?.options?.apiKey || ""); } catch {}
+  const ref = k.match(/^\{(env|file):(.+)\}$/);
+  if (!ref) return KEY_RE.test(k) ? k : "";
+  if (ref[1] === "env") return process.env[ref[2]] || "";
+  try { return readFileSync(ref[2].replace(/^~(?=\/)/, c.home), "utf8").trim(); } catch { return ""; }
+}
+async function ask(c: Ctx, b: any, path: string, init: RequestInit, timeoutMs: number): Promise<any> {
+  const baseUrl = cleanUrl(b?.baseUrl), key = cleanKey(b?.key) || keyFor(c, b?.id, baseUrl);
+  let r: Response;
+  // Keine Weiterleitung: der Schlüssel bleibt bei der eingetragenen Adresse
+  try { r = await fetch(baseUrl + path, { ...init, redirect: "manual", headers: { "content-type": "application/json", ...(key ? { authorization: "Bearer " + key } : {}) }, signal: AbortSignal.timeout(timeoutMs) }); }
+  catch (e: any) { throw new EndpointError(502, e?.name === "TimeoutError" ? "Der Anbieter antwortet nicht" : "Adresse nicht erreichbar"); }
+  if (r.status === 401 || r.status === 403) throw new EndpointError(502, "Der Anbieter lehnt den API-Key ab");
+  const j: any = await r.json().catch(() => null);
+  if (!r.ok || !j) throw new EndpointError(502, "Der Anbieter meldet einen Fehler (" + r.status + ")");
+  return j;
+}
+export async function listModels(c: Ctx, b: any): Promise<string[]> {
+  const j = await ask(c, b, "/models", { method: "GET" }, 15_000);
+  const ids = (Array.isArray(j.data) ? j.data : Array.isArray(j.models) ? j.models : []).map((m: any) => String(m?.id ?? m?.name ?? "")).filter((x: string) => SAFE_MODEL.test(x));
+  if (!ids.length) throw new EndpointError(502, "Der Anbieter nennt keine Modelle, bitte von Hand eintragen");
+  return [...new Set<string>(ids)].sort((a, z) => a.localeCompare(z)).slice(0, 1000);
+}
+export async function testModel(c: Ctx, b: any): Promise<{ ok: true; text: string }> {
+  const model = String(b?.model || "");
+  if (!SAFE_MODEL.test(model)) throw new EndpointError(400, "Unbekanntes Modell");
+  const j = await ask(c, b, "/chat/completions", { method: "POST", body: JSON.stringify({ model, max_tokens: 50, messages: [{ role: "user", content: "Antworte mit genau einem Wort: bereit" }] }) }, 60_000);
+  return { ok: true, text: String(j?.choices?.[0]?.message?.content || "").trim().slice(0, 80) };
 }

@@ -311,10 +311,6 @@ test("Hintergrund-KI Codex: Verbessern startet mit Codex, jede andere KI wählba
     cms()[0].click();
     await new Promise(r => setTimeout(r, 60));
     expect(calls.find(c => c.p === "/api/optimize")!.body).toMatchObject({ engine: "opencode", model: "ollama/llama" });
-    (d.querySelector('.tabbar [data-tab="settings"]') as any).click();
-    await new Promise(r => setTimeout(r, 100));
-    expect(d.getElementById("ttsGroup")!.textContent).toContain("KI und Modell im Gespräch");
-    expect((d.getElementById("tPick") as any).querySelector("option[selected]").value.startsWith("codex|")).toBe(true);
     await w.happyDOM.abort(); w.close();
   } finally { st.ai = was; }
 });

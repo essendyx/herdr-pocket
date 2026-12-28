@@ -388,8 +388,7 @@ test("Einstellungen, Konten: Antigravity erscheint mit Google-Konto und lässt s
     const row = await until(() => g().querySelector('[data-acct="agy"]'));
     expect(row.textContent).toContain("Antigravity");
     expect(row.textContent).toContain("alex@gmail.com");
-    // kein Wechseln: agy zeigt bei bestehender Anmeldung keine Anmeldeseite
-    expect(g().querySelector('[data-acct-login="agy"]')).toBeNull();
+    expect(g().querySelector('[data-acct-login="agy"]')!.textContent).toBe("Wechseln");
     (g().querySelector('[data-acct-logout="agy"]') as any).click();
     await tick();
     expect(d.getElementById("sheetHost")!.textContent).toContain("Von Antigravity abmelden?");

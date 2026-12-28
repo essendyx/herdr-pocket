@@ -136,3 +136,49 @@ test("Sicherung: Schlüssel nie unverschlüsselt im Export", async () => {
   expect(e.files["opencode-endpoints.json"]).toContain("Mein Büro");
   expect(JSON.stringify(e)).not.toContain(KEY);
 });
+
+test("vorhandenen Anbieter übernehmen: ID, Schlüssel und opencode.json bleiben, danach hier bearbeitbar", async () => {
+  expect((await call("GET")).j).toMatchObject({ endpoints: [], foreign: [{ id: "litellm", name: "LiteLLM", baseUrl: "http://192.0.2.1/v1", models: 1 }], defaults: { model: "litellm/q", small: "" } });
+  const r = await call("POST", "/_adopt", { id: "litellm" });
+  expect(r.j).toMatchObject({ id: "litellm", name: "LiteLLM", hasKey: true, state: "eingetragen" });
+  expect(oc()).toEqual(FOREIGN);
+  expect((await call("GET")).j.foreign).toEqual([]);
+  // Speichern ohne Schlüssel behält den aus opencode.json, die Zusätze am Modell bleiben
+  await call("PUT", "/litellm", { name: "LiteLLM", baseUrl: "http://192.0.2.1/v1", models: [{ id: "q", name: "Q" }, { id: "neu" }] });
+  expect(oc().provider.litellm.options.apiKey).toBe("fremd");
+  expect(oc().provider.litellm.models).toEqual({ q: { name: "Q", limit: { context: 1 } }, neu: { name: "neu" } });
+  // Schlüssel ausdrücklich entfernen
+  const n = await call("PUT", "/litellm", { name: "LiteLLM", baseUrl: "http://192.0.2.1/v1", key: null, models: [{ id: "q", name: "Q" }] });
+  expect(n.j.hasKey).toBe(false);
+  expect(oc().provider.litellm.options.apiKey).toBeUndefined();
+  expect((await call("POST", "/_adopt", { id: "fehlt" })).status).toBe(404);
+});
+
+test("Standardmodelle von opencode: nur Genanntes, leer entfernt, Ungültiges abgelehnt", async () => {
+  expect((await call("PUT", "/_defaults", { small: "litellm/klein" })).j).toEqual({ model: "litellm/q", small: "litellm/klein" });
+  expect((await call("PUT", "/_defaults", { small: "" })).j).toEqual({ model: "litellm/q", small: "" });
+  expect(oc()).toEqual(FOREIGN);
+  expect((await call("PUT", "/_defaults", { model: "ohneanbieter" })).status).toBe(400);
+});
+
+test("Modelle abrufen und testen: gespeicherter Schlüssel nur an die gespeicherte Adresse, keine Weiterleitung", async () => {
+  const seen: any[] = [];
+  const srv = Bun.serve({ port: 0, async fetch(req) {
+    const u = new URL(req.url); seen.push([u.pathname, req.headers.get("authorization")]);
+    if (u.pathname === "/um/models") return Response.redirect("http://127.0.0.1:" + srv.port + "/v1/models", 302);
+    if (u.pathname.endsWith("/models")) return Response.json({ data: [{ id: "b" }, { id: "a" }, { id: "schlecht\n" }] });
+    return Response.json({ choices: [{ message: { content: "bereit" } }] });
+  } });
+  try {
+    const base = "http://127.0.0.1:" + srv.port;
+    await call("POST", "", { name: "Lokal", baseUrl: base + "/v1", key: KEY, models: ["a"] });
+    expect((await call("POST", "/_models", { id: "custom-lokal", baseUrl: base + "/v1" })).j).toEqual({ models: ["a", "b"] });
+    expect((await call("POST", "/_test", { id: "custom-lokal", baseUrl: base + "/v1", model: "a" })).j).toEqual({ ok: true, text: "bereit" });
+    expect(seen).toEqual([["/v1/models", "Bearer " + KEY], ["/v1/chat/completions", "Bearer " + KEY]]);
+    seen.length = 0;
+    await call("POST", "/_models", { id: "custom-lokal", baseUrl: base + "/v2" });
+    expect(seen).toEqual([["/v2/models", null]]);
+    expect((await call("POST", "/_models", { baseUrl: base + "/um", key: KEY })).status).toBe(424);
+    expect(seen.length).toBe(2);
+  } finally { srv.stop(true); }
+});

@@ -75,7 +75,7 @@ import { PromptImport } from "./promptimport.ts";
 import { cleanSpans, mark, Marked, type Span } from "./spans.ts";
 import { permRuleRoutes } from "./routes/permrules.ts";
 import { alwaysOption } from "./permrules.ts";
-import { IntegError, telegramOf, telegramView, saveTelegram, telegramToken, telegramGroups, saveTelegramGroup, removeTelegramGroup, telegramChatTitle, TG_CHAT_RE, ttsOf, ttsView, saveTts, talkModel, talkEngine, speech } from "./integ.ts";
+import { IntegError, telegramOf, telegramView, saveTelegram, telegramToken, telegramGroups, saveTelegramGroup, removeTelegramGroup, telegramChatTitle, TG_CHAT_RE, ttsOf, ttsView, saveTts, talkModel, talkEngine, TALK_ENGINES, speech } from "./integ.ts";
 import { Talk, startClaude, systemPromptMarked, feedSince, routeTasks, newsNoteMarked, untrusted } from "./talk.ts";
 import { loadSmtp, saveSmtp, smtpPass, sendMail, MailError } from "./mail.ts";
 import { loadAi, saveAi, aiKey, pickProvider, PROVIDERS, type Provider, canRunJobs, JOB_ENGINES, complete as aiComplete, talkStarter, runCodexJob, runOpencodeJob, runAgyJob, AiError, type Ctx as AiCtx, type Ask } from "./ai.ts";
@@ -835,6 +835,14 @@ function aiModel(want: unknown, strict: boolean, engine?: string | null, area: M
   if (!cat) return {};
   return pick(withGlobalModel(cat, areaDefault(area, { engine: cat.engine })), { model: want ? String(want) : undefined }, strict);
 }
+// Zusammenfassungen (Liste, Push „fertig“, agent_summary, Tagesrückblick, Übergabe): das gewählte Modell, sonst die KI für kurze
+// Aufgaben mit ihrer Vorgabe, bei Claude Haiku
+const sumPick = (): { engine: Provider | null; model?: string } => {
+  const d = settings.modelDefaults?.summary;
+  return d && catalogOf(baseCatalogs(), d.engine)?.models.some(m => m.id === d.model) ? { engine: d.engine as Provider, model: d.model } : { engine: aiProvider() };
+};
+const sumAsk = () => { const s = sumPick(), ask = s.engine ? aiAsk(s.engine) : undefined; return ask && ((a: Ask) => ask({ ...a, model: s.model ?? a.model })); };
+const sumClaude = () => { const s = sumPick(); return (s.engine === "claude" && s.model) || "haiku"; };
 const aiView = () => { const p = aiProvider(); return { ...aiSettings, hasKey: !!aiKey(STATE_DIR), effective: p, jobs: canRunJobs(FEATURES.kinds || []) }; };
 function broadcastJobs() { const msg = JSON.stringify({ type: "jobs" }); for (const c of clients) { try { c.send(msg); } catch {} } }
 
@@ -849,6 +857,17 @@ async function talkForward(id: string, task: string): Promise<boolean> {
 }
 const talkEng = new Map<string, string>();   // welche KI das Gespräch führt (für den Namen in der Oberfläche)
 setInterval(() => { for (const [k, t] of talks) if (Date.now() - t.last > 10 * 60_000) { t.close(); talks.delete(k); } }, 60_000);
+
+// Früher stand die KI fürs Gespräch zusätzlich bei der Stimme (tts.json) und ging der Vorgabe vor. Einmal übernehmen, danach gibt
+// es nur noch die eine Wahl unter Modelle
+{
+  const te = talkEngine(STATE_DIR) || (talkModel(STATE_DIR, aiProvider() || "claude") ? aiProvider() || "" : "");
+  if (te) {
+    const model = talkModel(STATE_DIR, te) || catalogOf(baseCatalogs(), te)?.model;
+    if (model) { settings = { ...settings, modelDefaults: { ...settings.modelDefaults, talk: { engine: te as Provider, model } } }; writeJson("settings.json", settings); }
+    saveTts(STATE_DIR, { talkEngine: "", talkModel: "", talkModels: Object.fromEntries(TALK_ENGINES.map(e => [e, ""])) });
+  }
+}
 
 // Geteilte Inhalte (Teilen-Menü des Handys): bis zur Wahl des Agents eine Stunde aufgehoben
 const shares = new Map<string, { at: number; title: string; text: string; url: string; files: { path: string; name: string; img: boolean }[] }>();
@@ -1610,8 +1629,8 @@ const talkAllApi = talkAllRoutes({
   agents: talkAllAgents,
   brief: briefItems,
   start: system => {
-    const te = aiEngine(talkEngine(STATE_DIR) || undefined, "talk"), tEng = PROVIDERS.includes(te as Provider) ? te as Provider : aiProvider()!;
-    const mo = aiModel(talkModel(STATE_DIR, tEng), false, tEng, "talk");
+    const te = aiEngine(undefined, "talk"), tEng = PROVIDERS.includes(te as Provider) ? te as Provider : aiProvider()!;
+    const mo = aiModel(undefined, false, tEng, "talk");
     return { talk: new Talk(talkStarter(aiCtx(tEng)!, startClaude("/tmp", TOOL_ENV), { src: "talk" }), typeof mo === "string" ? "" : mo.model || "", system, 0), engine: tEng };
   },
   // Arbeitet der Agent oder wartet er auf eine Antwort, in die Warteschlange (nie in einen offenen Dialog tippen)
@@ -2053,7 +2072,7 @@ async function route(req: Request, url: URL): Promise<Response> {
   // ---------- Gespräch ----------
   // Diese Funktionen brauchen einen KI-Anbieter (Aufträge: einen Agent mit Werkzeugen); ohne klar ablehnen statt mit einem Prozessfehler
   if (req.method === "POST" && (/^\/api\/talk(all)?\//.test(p) || p === "/api/talkall" || /^\/api\/agents\/[^/]+\/status$/.test(p) || ["/api/optimize", "/api/jobs/optimize", "/api/brief/summarize"].includes(p)) && !aiProvider())
-    return fail(409, "Kein KI-Anbieter eingerichtet: unter Einstellungen, Hintergrund-KI Claude, Codex, Antigravity, opencode oder eine eigene API wählen");
+    return fail(409, "Keine KI eingerichtet: unter Einstellungen, Funktionen Claude, Codex, Antigravity oder OpenCode einschalten");
   if (req.method === "POST" && (p === "/api/jobs" || /^\/api\/jobs\/[^/]+\/run$/.test(p)) && !canRunJobs(FEATURES.kinds || []))
     return fail(409, "Aufträge brauchen Claude Code, Codex, Antigravity oder opencode");
   if (req.method === "POST" && (r = m(/^\/api\/talk\/([^/]+)$/))) {
@@ -2070,8 +2089,8 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (!t || t.closed || b.reset) {
       t?.close();
       // KI fürs Gespräch: eingestellt (falls noch eingerichtet), sonst die Hintergrund-KI
-      const te = aiEngine(talkEngine(STATE_DIR) || undefined, "talk"), tEng = PROVIDERS.includes(te as Provider) ? te as Provider : aiProvider()!;
-      t = new Talk(talkStarter(aiCtx(tEng)!, startClaude("/tmp", TOOL_ENV), { ...aboutPane(a.id), src: "talk" }), (() => { const mo = aiModel(talkModel(STATE_DIR, tEng), false, tEng, "talk"); return typeof mo === "string" ? "" : mo.model || ""; })(), systemPromptMarked({ project: a.project, cwd: a.cwd, title: a.title, status: a.status }, info), info?.feed.length || 0);
+      const te = aiEngine(undefined, "talk"), tEng = PROVIDERS.includes(te as Provider) ? te as Provider : aiProvider()!;
+      t = new Talk(talkStarter(aiCtx(tEng)!, startClaude("/tmp", TOOL_ENV), { ...aboutPane(a.id), src: "talk" }), (() => { const mo = aiModel(undefined, false, tEng, "talk"); return typeof mo === "string" ? "" : mo.model || ""; })(), systemPromptMarked({ project: a.project, cwd: a.cwd, title: a.title, status: a.status }, info), info?.feed.length || 0);
       t.tainted = untrusted(info?.feed || []);
       talks.set(a.id, t); talkEng.set(a.id, tEng);
     } else {
@@ -2579,7 +2598,8 @@ async function route(req: Request, url: URL): Promise<Response> {
     catch (e) { if (e instanceof AiError) return fail(e.status, e.message); throw e; }
   }
   if (req.method === "POST" && p === "/api/settings/ai/test") {
-    const c = aiCtx(); if (!c) return fail(409, "Kein KI-Anbieter eingerichtet");
+    // engine: "openai" prüft die eigene API, auch wenn sie gerade nicht in Gebrauch ist
+    const c = (await body()).engine === "openai" && aiSettings.baseUrl ? aiCtx("openai") : aiCtx(); if (!c) return fail(409, "Kein KI-Anbieter eingerichtet");
     try { const t = await aiComplete(c, { system: "Antworte mit genau einem Wort.", user: "Sag: bereit", log: { src: "test" }, claudeModel: "haiku", timeoutMs: 120_000 }); return json({ ok: true, provider: c.provider, text: t.slice(0, 200) }); }
     catch (e: any) { return fail(502, String(e?.message || e).slice(0, 300)); }
   }
@@ -2797,7 +2817,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     const b = await briefItems();
     const errors: string[] = [];
     await mapLimit(b.items.filter(x => !x.summary), 3, async it => {
-      try { it.summary = await summarize(exec, it, b.since, aiAsk()); } catch (e: any) { errors.push(it.project + ": " + (e?.message || e)); }
+      try { it.summary = await summarize(exec, it, b.since, sumAsk(), sumClaude()); } catch (e: any) { errors.push(it.project + ": " + (e?.message || e)); }
     });
     return json({ ...b, errors });
   }
@@ -2923,7 +2943,7 @@ async function route(req: Request, url: URL): Promise<Response> {
       // Sie bleibt stehen und wird beim Auflösen übersprungen (defaultForArea).
       // Nur Genanntes ändert sich, null nimmt eine Vorgabe weg
       const prev: any = settings.modelDefaults || {}, next: any = { ...prev };
-      const allowed: Record<string, string[] | null> = { global: null, optimize: null, talk: null, agent: FEATURES.kinds || [], job: jobEngines() };
+      const allowed: Record<string, string[] | null> = { global: null, optimize: null, talk: null, summary: null, agent: FEATURES.kinds || [], job: jobEngines() };
       for (const [area, value] of Object.entries(b.modelDefaults)) {
         if (!(area in allowed)) return fail(400, "Unbekannter Modellbereich");
         if (value === null) { delete next[area]; continue; }
@@ -2935,6 +2955,8 @@ async function route(req: Request, url: URL): Promise<Response> {
         next[area] = { engine: cat.engine, model: v.model };
       }
       modelDefaults = next;
+      // Laufende Gespräche behielten sonst das alte Modell
+      if (JSON.stringify([prev.talk, prev.global]) !== JSON.stringify([next.talk, next.global])) { for (const t of talks.values()) t.close(); talks.clear(); talkAllApi.close(); }
     }
     let effortDefaults = settings.effortDefaults;
     if (b.effortDefaults !== undefined) { const r = cleanEfforts(b.effortDefaults, effortDefaults, baseCatalogs()); if (typeof r === "string") return fail(400, r); effortDefaults = r; }
@@ -3218,15 +3240,15 @@ const mcpSearch = makeSearcher({
   claudeDir: PROJECTS_DIR, codexDir: codexHome(), agyDir: agyDir(), opencodeDb: opencodeDb(),
   maxFileMb: mcpSearchFileMb,
 });
-// agent_summary: Haiku über den eingerichteten Anbieter oder "claude -p"; ohne Hintergrund-KI nur ein Auszug (mcpsummary.ts)
+// agent_summary: Modell für Zusammenfassungen (sumPick) über den Anbieter oder "claude -p"; ohne KI nur ein Auszug (mcpsummary.ts)
 const mcpSummaries = new SummaryCache();
 const mcpSummaryAsk = (id: string): SumAsk | null => summaryAsk({ ...aboutPane(id), src: "brief" });
 const summaryAsk = (log: PromptMeta): SumAsk | null => {
-  const ask = aiAsk();
-  if (ask) return (system, user, vars) => ask({ system, user, vars: { user: vars }, log, claudeModel: "haiku", timeoutMs: 45_000 });
-  if (!aiProvider()) return null;
-  return (_system, user, vars) => recorded({ ...log, kind: "claude", model: "haiku", parts: [{ k: "user", text: user, vars }] }, async () => {
-    const r = await exec(["claude", "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--", user], { cwd: "/tmp", timeoutMs: 45_000 });
+  const ask = sumAsk(), model = sumClaude();
+  if (ask) return (system, user, vars) => ask({ system, user, vars: { user: vars }, log, timeoutMs: 45_000 });
+  if (!sumPick().engine) return null;
+  return (_system, user, vars) => recorded({ ...log, kind: "claude", model, parts: [{ k: "user", text: user, vars }] }, async () => {
+    const r = await exec(["claude", "-p", "--model", model, "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--", user], { cwd: "/tmp", timeoutMs: 45_000 });
     if (r.code !== 0) throw new Error("claude -p: " + (r.err || r.out).trim().slice(0, 200));
     return r.out;
   });
@@ -3937,11 +3959,11 @@ if (!DOCKER) {
 }
 // KI für den Einzeiler in der Mitteilung: eingerichteter Anbieter, sonst Haiku über "claude -p" mit dem Abo
 const pushAsk = async (prompt: string, vars: Span[], id: string): Promise<string> => {
-  const ask = aiAsk(), log: PromptMeta = { ...aboutPane(id), src: "push", auto: true };
-  if (ask) return ask({ system: "Du schreibst sehr kurze Mitteilungstexte.", user: prompt, vars: { user: vars }, log, claudeModel: "haiku", timeoutMs: 25_000 });
-  if (!aiProvider()) return "";
-  const done = recordPrompt({ ...log, kind: "claude", model: "haiku", parts: [{ k: "user", text: prompt, vars }] });
-  const r = await exec(["claude", "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--", prompt], { cwd: "/tmp", timeoutMs: 25_000 }).catch(e => { done(e); throw e; });
+  const ask = sumAsk(), model = sumClaude(), log: PromptMeta = { ...aboutPane(id), src: "push", auto: true };
+  if (ask) return ask({ system: "Du schreibst sehr kurze Mitteilungstexte.", user: prompt, vars: { user: vars }, log, timeoutMs: 25_000 });
+  if (!sumPick().engine) return "";
+  const done = recordPrompt({ ...log, kind: "claude", model, parts: [{ k: "user", text: prompt, vars }] });
+  const r = await exec(["claude", "-p", "--model", model, "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--", prompt], { cwd: "/tmp", timeoutMs: 25_000 }).catch(e => { done(e); throw e; });
   done(r.code === 0 ? undefined : (r.err || r.out).trim().slice(0, 300) || "Beendet mit Code " + r.code);
   return r.code === 0 ? r.out : "";
 };

@@ -43,9 +43,42 @@ test("Endpunkte: Liste, anlegen, ändern ohne Schlüssel, Schlüssel entfernen, 
   await w.happyDOM.abort(); w.close();
 });
 
-test("Ohne opencode gibt es den Abschnitt nicht", async () => {
-  st.features = feats(["claude"]);
+test("Vorhandenen Eintrag übernehmen, Modelle abrufen und anhaken, testen, Standard von OpenCode setzen", async () => {
+  st.features = feats(["claude", "opencode"]);
+  fake.OCEP = { endpoints: [], foreign: [{ id: "litellm", name: "LiteLLM", baseUrl: "http://192.0.2.1/v1", models: 2 }], defaults: { model: "litellm/qwen", small: "" } };
   const w = await openSettings(); await tick();
-  expect(w.document.getElementById("ocepGroup")).toBeNull();
+  const d = w.document, g = () => d.getElementById("ocepGroup")!, click = (s: string) => (g().querySelector(s) as any).click();
+  expect(g().textContent).toContain("LiteLLM");
+  calls.length = 0;
+  click('[data-ocep-adopt="litellm"]'); await tick();
+  expect(calls.find(c => c.m === "POST")).toMatchObject({ p: BASE + "/_adopt", body: { id: "litellm" } });
+  click("[data-ocep-new]");
+  (d.getElementById("ocepUrl") as any).value = "http://192.0.2.9/v1";
+  (d.getElementById("ocepModels") as any).value = "a = Alpha";
+  fake.OCEPMODELS = ["a", "b"];
+  click("[data-ocep-fetch]"); await tick();
+  const box = (id: string) => g().querySelector('[data-ocep-pick="' + id + '"]') as any;
+  expect([box("a").checked, box("b").checked]).toEqual([true, false]);
+  box("b").click();
+  expect((d.getElementById("ocepModels") as any).value).toBe("a = Alpha\nb");
+  box("a").click();
+  expect((d.getElementById("ocepModels") as any).value).toBe("b");
+  calls.length = 0;
+  click("[data-ocep-test]"); await tick();
+  expect(calls.find(c => c.m === "POST")).toMatchObject({ p: BASE + "/_test", body: { baseUrl: "http://192.0.2.9/v1", model: "b" } });
+  const s = d.getElementById("oc-small") as any;
+  s.value = "litellm/qwen"; s.dispatchEvent(new w.Event("change", { bubbles: true })); await tick();
+  expect(calls.find(c => c.m === "PUT")).toMatchObject({ p: BASE + "/_defaults", body: { small: "litellm/qwen" } });
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Ohne opencode nur die eine eigene API, keine Anbieterliste für opencode", async () => {
+  st.features = feats(["claude"]); calls.length = 0;
+  const w = await openSettings(); await tick();
+  const g = w.document.getElementById("ocepGroup")!;
+  expect(g.querySelector("[data-ocep-new]")).toBeNull();
+  (g.querySelector("[data-ai-edit]") as any).click();
+  expect(w.document.getElementById("aiBase")).not.toBeNull();
+  expect(calls.some(c => c.p === BASE)).toBe(false);
   await w.happyDOM.abort(); w.close();
 });

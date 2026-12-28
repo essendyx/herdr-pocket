@@ -1,7 +1,7 @@
 // Antigravity CLI (agy) als weiterer Agent: Verlauf, Suche, Modelle mit Effort, Konto, Anmeldung, Dialoge, Hintergrund-KI, Start.
 // Die Fixtures stammen von agy 1.5.26 (Verlauf aus einer echten Sitzung, Dialoge aus einer herdr-Pane), anonymisiert.
 import { test, expect, beforeEach, afterEach } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, symlinkSync, existsSync } from "fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, chmodSync, symlinkSync, existsSync, renameSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { Database } from "bun:sqlite";
@@ -208,6 +208,38 @@ test("Anmeldung: falscher Code scheitert mit Hinweis", async () => {
     expect(acc.view("agy")!.error).toBe("Der Code wurde nicht angenommen, bitte die Anmeldung neu starten");
   } finally { acc.cancelAll(); }
 });
+
+test("Konto wechseln: alte Anmeldung liegt beiseite, kommt bei Abbruch, falschem Code und Neustart zurück, sonst gilt die neue", async () => {
+  const H = join(T, "h"), d = join(H, ".gemini/antigravity-cli"), f = join(d, "antigravity-oauth-token");
+  mkdirSync(d, { recursive: true });
+  const old = JSON.stringify({ token: { access_token: "alt" }, id_token_email: "alt@example.com" });
+  writeFileSync(f, old);
+  const acc = fakeBins(T, H), waiting = () => wait(() => acc.view("agy")?.state === "waiting");
+  try {
+    expect((await acc.start("agy")).swap).toBe(true);
+    expect(await waiting()).toBe(true);
+    expect(existsSync(f)).toBe(false);
+    acc.cancel("agy");
+    expect(readFileSync(f, "utf8")).toBe(old);
+    // Ein laufender Agent schreibt seine alte Anmeldung neu, bevor der Code da ist: das ist keine neue Anmeldung
+    await acc.start("agy"); await waiting();
+    writeFileSync(f, old);
+    await Bun.sleep(700);
+    expect(acc.view("agy")!.state).toBe("waiting");
+    await acc.submitCode("agy", "4/falsch");
+    expect(await wait(() => acc.view("agy")?.state === "failed")).toBe(true);
+    expect(await acc.status("agy")).toMatchObject({ loggedIn: true, account: "alt@example.com" });
+    await acc.start("agy"); await waiting();
+    await acc.submitCode("agy", "4/good-code");
+    expect(await wait(() => acc.view("agy")?.state === "done")).toBe(true);
+    expect(await acc.status("agy")).toMatchObject({ account: "alex@example.com" });
+    expect(existsSync(f + ".herdr-alt")).toBe(false);
+    // Server mitten im Wechsel beendet
+    renameSync(f, f + ".herdr-alt");
+    new Accounts({ env: {}, home: H });
+    expect(existsSync(f)).toBe(true);
+  } finally { acc.cancelAll(); }
+}, 20_000);
 
 test("Einrichtungsassistent bietet Antigravity an, wenn es als Agent gewählt ist", () => {
   expect(setupSteps({ kinds: ["agy"] } as any)).toContain("agy");

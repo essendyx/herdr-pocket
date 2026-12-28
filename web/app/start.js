@@ -92,7 +92,7 @@
   // Für jobs.js und talk.js: was sie von der App brauchen
   // Name und Abo der Hintergrund-KI (Aufträge, Live-Gespräch): Claude, Codex, Antigravity, lokale KI oder eigene API
   const aiName = () => ({ claude: "Claude", codex: "Codex", agy: "Antigravity" })[aiProv()] || "die KI";
-  const aiPlan = () => ({ claude: "dein Claude-Abo", codex: "dein ChatGPT-Abo", agy: "dein Google-Konto", opencode: "OpenCode", openai: "deine eigene API" })[aiProv()] || "deine Hintergrund-KI";
+  const aiPlan = () => ({ claude: "dein Claude-Abo", codex: "dein ChatGPT-Abo", agy: "dein Google-Konto", opencode: "OpenCode", openai: "deine eigene API" })[aiProv()] || "deine KI";
   window.HerdrUI = { API, esc, modal: openModal, focusSel, voice: () => ("speechSynthesis" in window ? appVoice() : null), features: feat, toast, mdText, usd, aiName, aiPlan, aiProv, loadModels, catOf, areaPick, normPick, switchModel: H.switchModel, pickOf, pickFields, engModelName, optSelect, optPick, KIND_CHIP, rerender: () => { if (state.tab === "jobs") renderMain(); }, agent: id => byId(id), feedOf: id => feeds[id], ago, closeSheet, comment: commentOn, confirm: confirmSheet, copy: copyText, git: id => gits[id], loadGit };
   setInterval(() => { if (document.visibilityState === "visible") loadBrief(); }, 5 * 60_000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { loadBrief(); API.post("/api/update/probe").catch(() => {}); if (state.tab === "settings" && H.upd && !H.upd.docker) loadPr(); } });
@@ -125,14 +125,13 @@
   document.addEventListener("change", e => {
     if (e.target?.dataset?.modelDefault) {
       const key = e.target.dataset.modelDefault, pick = e.target.value ? splitPick(e.target.value) : null;
-      API.put("/api/settings", { modelDefaults: { [key]: pick } }).then(s => { H.settings = s; toast("Gespeichert"); }, err => { toast(err.message); const el = $("#modelDefaultsGroup"); if (el) el.innerHTML = modelDefaultsHTML(); }); return;
+      API.put("/api/settings", { modelDefaults: { [key]: pick } }).then(s => { H.settings = s; toast("Gespeichert"); H.repaintModels(); }, err => { toast(err.message); H.repaintModels(); }); return;
     }
+    if (e.target?.dataset?.ocepPick) { H.ocepPick(e.target.dataset.ocepPick, e.target.checked); return; }
+    if (e.target?.dataset?.ocDef) { API.put("/api/opencode-endpoints/_defaults", { [e.target.dataset.ocDef]: e.target.value }).then(d => { integ.ocep.defaults = d; toast("Gespeichert"); loadModels(true).then(H.repaintModels); }, err => { toast(err.message); H.loadInteg(); }); return; }
     if (e.target?.dataset?.effortDefault) { H.saveEffort(e.target.dataset.effortDefault, e.target.value); return; }
     if (e.target && e.target.matches && e.target.matches("[data-optmodel]")) { H.optSave(e.target.value ? splitPick(e.target.value) : null); return; }
-    if (e.target && e.target.matches && e.target.matches("[data-talkpick]")) {
-      if (!e.target.value) { const clear = Object.fromEntries(Object.keys(integ.tts.talkModels || {}).map(k => [k, ""])); saveTtsSet({ talkEngine: "", talkModel: "", talkModels: clear }).catch(err => toast(err.message)); return; }
-      const p = splitPick(e.target.value); integ.tts.talkEngine = p.engine; integ.tts.talkModels = Object.assign({}, integ.tts.talkModels, { [p.engine]: p.model }); saveTtsSet({ talkEngine: p.engine, talkModels: { [p.engine]: p.model } }).catch(err => toast(err.message)); return;
-    }
+    if (e.target.id === "tVoice") { integ.tts.voice = e.target.value; saveTtsSet().catch(err => toast(err.message)); return; }
     if (e.target.id === "np") { wtSync(); H.favSync(); }
     if (e.target.id === "wtAgent") { wtWithSync(); return; }
     if (e.target.id === "np") { $("#newProjectBox").classList.toggle("on", e.target.value === "__new__"); if (e.target.value === "__new__") $("#newProjectName").focus(); }

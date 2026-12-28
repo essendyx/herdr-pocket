@@ -6,46 +6,46 @@ import { eventually, boot, calls, fake, FakeWS, FEAT, key, openSettings, SEC, ST
 
 useWebServer();
 
-test("Hintergrund-KI: Felder der eigenen API nur bei Eigene API, sonst ein Hinweis; Überschrift auf Englisch", async () => {
-  fake.AI_SET = { provider: "claude", effective: "claude", jobs: true, baseUrl: "http://192.168.30.55:11434/v1", model: "qwen3.5:9b", hasKey: true };
+test("Eigene API steht in der Anbieterliste: verwendet oder nicht, bearbeiten, entfernen mit Rückfrage", async () => {
+  fake.AI_SET = { provider: "claude", effective: "claude", jobs: true, baseUrl: "http://192.0.2.55:11434/v1", model: "qwen4", hasKey: true };
   try {
-    const w = await openSettings();
-    const d = w.document;
-    const g = () => d.getElementById("aiGroup")!;
-    // Claude gewählt: keine Felder, kein Speichern, kein Schlüssel löschen, aber der Hinweis auf die gespeicherte API
-    expect(g().querySelector("#aiBase")).toBeNull();
-    expect(g().querySelector("[data-ai-save]")).toBeNull();
-    expect(g().querySelector("[data-ai-clear]")).toBeNull();
-    expect(g().querySelector(".hint")!.textContent).toBe("Eigene API gespeichert, gerade nicht in Gebrauch: qwen3.5:9b auf 192.168.30.55:11434");
-    expect([...g().querySelectorAll("[data-ai-prov]")].map((b: any) => b.textContent)).toContain("OpenCode");
-    // Eigene API wählen: Felder mit den gespeicherten Werten, Adresse bleibt beim Speichern erhalten
-    (g().querySelector('[data-ai-prov="openai"]') as any).click();
-    await new Promise(r => setTimeout(r, 50));
-    expect((g().querySelector("#aiBase") as any).value).toBe("http://192.168.30.55:11434/v1");
-    expect(g().querySelector("[data-ai-clear]")).not.toBeNull();
-    expect(g().querySelector(".hint")).toBeNull();
-    // Zurück zu Claude: Adresse und Modell bleiben gespeichert, Felder verschwinden wieder
-    (g().querySelector('[data-ai-prov="claude"]') as any).click();
-    await new Promise(r => setTimeout(r, 50));
-    expect(fake.AI_SET).toMatchObject({ provider: "claude", baseUrl: "http://192.168.30.55:11434/v1", model: "qwen3.5:9b" });
-    expect(g().querySelector("#aiBase")).toBeNull();
+    const w = await openSettings(), d = w.document, g = () => d.getElementById("aiGroup")!, l = () => d.getElementById("ocepGroup")!;
+    await until(() => !!g());
+    expect(g().textContent).toContain("Wird nicht verwendet");
+    expect(d.querySelector("#aiBase")).toBeNull();
+    (g().querySelector("[data-ai-edit]") as any).click(); await tick();
+    expect((d.getElementById("aiBase") as any).value).toBe("http://192.0.2.55:11434/v1");
+    (d.getElementById("aiModel") as any).value = "qwen5";
+    (l().querySelector("[data-ai-save]") as any).click();
+    await until(() => fake.AI_SET.model === "qwen5" && !d.getElementById("aiBase"));
+    expect(fake.AI_SET.provider).toBe("claude");
+    calls.length = 0;
+    (g().querySelector("[data-ai-del]") as any).click(); await tick();
+    expect(calls.some(c => c.m === "PUT")).toBe(false);
+    ([...d.querySelectorAll("#sheetHost button")].find((b: any) => b.textContent === "Entfernen") as any).click();
+    await until(() => calls.some(c => c.m === "PUT" && c.p === "/api/settings/ai"));
+    expect(calls.find(c => c.m === "PUT")!.body).toMatchObject({ provider: "claude", baseUrl: "", model: "", key: "" });
+    await until(() => !g());
     await w.happyDOM.abort(); w.close();
   } finally { fake.AI_SET = null; }
 });
 
-test("Hintergrund-KI auf Englisch: Überschrift und Hinweis übersetzt", async () => {
-  fake.AI_SET = { provider: "auto", effective: "openai", jobs: false, baseUrl: "http://192.168.30.55:11434/v1", model: "qwen3.5:9b", hasKey: false };
-  fake.LANG = "en";
+test("Modelle je Zweck: sechs Zeilen, Effort nur bei Agents und Aufträgen, Totes als nicht mehr verfügbar", async () => {
+  fake.MD = { optimize: { engine: "openai", model: "weg:9b" }, agent: { engine: "claude", model: "opus" } };
   try {
-    const w = await openSettings();
-    const d = w.document;
-    await new Promise(r => setTimeout(r, 50));
-    const blk = d.getElementById("aiGroup")!.closest(".sblock")!;
-    expect(blk.querySelector(".gh")!.textContent).toBe("Background AI");
-    // Automatisch mit eigener API in Gebrauch: kein "nicht in Gebrauch"
-    expect(blk.querySelector(".hint")!.textContent).toBe("Custom API: qwen3.5:9b at 192.168.30.55:11434");
+    const w = await openSettings(), d = w.document;
+    await until(() => !!d.getElementById("md-global"));
+    expect([...d.querySelectorAll("[data-model-default]")].map((s: any) => s.dataset.modelDefault)).toEqual(["global", "agent", "job", "optimize", "summary", "talk"]);
+    expect([...d.querySelectorAll("#modelDefaultsGroup select.effsel")].map((s: any) => s.id)).toEqual(["me-agent", "me-job"]);
+    const row = d.getElementById("md-optimize")!.closest(".row")!;
+    expect(row.textContent).toContain("Nicht mehr verfügbar");
+    expect((d.getElementById("md-optimize") as any).value).toBe("openai|weg:9b");
+    calls.length = 0;
+    const s = d.getElementById("md-summary") as any; s.value = "claude|sonnet"; s.dispatchEvent(new w.Event("change", { bubbles: true }));
+    await until(() => calls.some(c => c.m === "PUT" && c.p === "/api/settings"));
+    expect(calls.find(c => c.m === "PUT")!.body).toEqual({ modelDefaults: { summary: { engine: "claude", model: "sonnet" } } });
     await w.happyDOM.abort(); w.close();
-  } finally { fake.AI_SET = null; fake.LANG = "de"; }
+  } finally { delete fake.MD; }
 });
 
 test("Einstellungen in Bereichen: Übersicht am Handy, Bereich öffnen und zurück, Suche über alle Bereiche", async () => {
@@ -60,9 +60,9 @@ test("Einstellungen in Bereichen: Übersicht am Handy, Bereich öffnen und zurü
   expect(on()).toEqual([]);
   expect(wrap.classList.contains("insec")).toBe(false);
   // Jede Gruppe steckt in genau einem Bereich
-  for (const id of ["pushGroup", "tgGroup", "mailGroup", "aiGroup", "modelDefaultsGroup", "trustGroup", "sleepGroup", "voiceGroup", "ttsGroup", "featGroup", "bkGroup", "storeGroup", "doctorGroup", "updGroup"])
+  for (const id of ["pushGroup", "tgGroup", "mailGroup", "ocepGroup", "modelDefaultsGroup", "trustGroup", "sleepGroup", "voiceGroup", "ttsGroup", "featGroup", "bkGroup", "storeGroup", "doctorGroup", "updGroup"])
     expect(d.getElementById(id)?.closest(".ssec")).not.toBeNull();
-  expect(d.getElementById("aiGroup")!.closest(".ssec")!.getAttribute("data-sec")).toBe("models");
+  expect(d.getElementById("ocepGroup")!.closest(".ssec")!.getAttribute("data-sec")).toBe("models");
   expect(d.querySelector('[data-clock="24"]')!.closest(".ssec")!.getAttribute("data-sec")).toBe("general");
   // Bereich öffnen: Titel wechselt, Zurück führt zur Übersicht
   (d.querySelector('[data-sset="notify"]') as any).click();
@@ -154,14 +154,9 @@ test("Einstellungen: Stimme, Telegram und Anhänge", async () => {
   const d = w.document;
   (d.querySelector('.tabbar [data-tab="settings"]') as any).click();
   await new Promise(r => setTimeout(r, 80));
-  expect(d.getElementById("ttsGroup")!.textContent).toContain("Browser-Stimme");
+  expect(d.getElementById("ttsGroup")!.textContent).toContain("Ohne Schlüssel spricht die Stimme des Browsers");
   expect(d.getElementById("storeGroup")!.textContent).toContain("3 Dateien (4,5 MB), 12 Bilder (21,0 MB)");
   calls.length = 0;
-  // KI und Modell fürs Gespräch: alle KIs wählbar, gespeichert mit KI und Modell
-  const tp = d.getElementById("tPick") as any;
-  tp.value = "codex|gpt-6-luna"; tp.dispatchEvent(new w.Event("change", { bubbles: true }));
-  await new Promise(r => setTimeout(r, 30));
-  expect(calls.find(c => c.m === "PUT" && c.p === "/api/settings/tts")!.body).toMatchObject({ talkEngine: "codex", talkModels: { codex: "gpt-6-luna" }, voice: "marin" });
   (d.getElementById("gToken") as any).value = "123:abc";
   (d.querySelector("[data-gsave]") as any).click();
   await new Promise(r => setTimeout(r, 30));
