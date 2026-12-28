@@ -91,7 +91,7 @@ test("Eine Liste statt Gruppen: oben, was dich braucht, darunter alles nach Zeit
   await w.happyDOM.abort(); w.close();
 });
 
-test("Jeder Agent ist eine Zeile: Projekt und Titel nebeneinander, Ordner und Branch im Tooltip, Details nur beim offenen", async () => {
+test("Jeder Agent ist eine Karte: Projekt oben, Titel darunter, Ordner und Branch im Tooltip", async () => {
   const w = await boot();
   const d = w.document;
   FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map((a: any) => a.id === "w1:p2" ? { ...a, branch: "feature/x", title: "idlegame" } : a) } });
@@ -103,9 +103,7 @@ test("Jeder Agent ist eine Zeile: Projekt und Titel nebeneinander, Ordner und Br
   expect(row.querySelector(".title")!.textContent).toBe("");
   expect(d.querySelector('#listBody [data-card="w1:p1"] .title')!.textContent).toBe("Firmware-Update");
   expect(row.querySelector(".cardhit")!.getAttribute("title")).toBe("~/src/idlegame · feature/x");
-  // Keine zweite Zeile, solange der Agent nicht offen ist
-  expect(row.querySelector(".meta")).toBeNull();
-  expect(row.querySelector(".cfgmini")).toBeNull();
+  expect(row.querySelectorAll(".rline").length).toBe(2);
   await w.happyDOM.abort(); w.close();
 });
 
