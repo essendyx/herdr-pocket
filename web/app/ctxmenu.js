@@ -316,7 +316,7 @@
   } });
   // Projekt in der Liste und Worktree auf der Projektseite (projekte.js)
   ctxAdd({ sel: ".space[data-project]", touch: true, title: "Projekt", items: el => H.projItems(el.dataset.project) });
-  ctxAdd({ sel: ".wtr", touch: true, title: "Worktree", items: el => H.wtItems(el.dataset.wtr) });
+  ctxAdd({ sel: ".wtr[data-wtr]", touch: true, title: "Worktree", items: el => H.wtItems(el.dataset.wtr) });
   // Dateien: Zeile im Datei-Browser und geänderte Datei in der Git-Ansicht
   const relToChat = p => { if (!$("#msg")) return null; return { l: "Im Chat erwähnen", act: () => intoComposer(p + " ") }; };
   ctxAdd({ sel: ".frow[data-fopen], .frow[data-fdir]", touch: true, title: "Datei", items: el => {

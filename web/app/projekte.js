@@ -1,5 +1,5 @@
 // herdr App, Teil projekte.js. Bereich Projekte: links die Liste (Favoriten, Aktiv, ohne Fenster, Archiv), im Hauptbereich die
-// Seite eines Projekts mit Agents, Pull Requests, Shells und Worktrees (#projects/<name>). Am Handy ist sie die zweite Ebene.
+// Seite eines Projekts mit Agents, Shells und einer Zeile je Branch (Worktree, Agent, PR und CI) (#projects/<name>). Am Handy ist sie die zweite Ebene.
 // Offen ist sie, solange im Bereich Projekte weder Agent noch Shell gewählt sind. Den Git-Stand liefert overview.js.
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
@@ -130,26 +130,54 @@
     if (m[2]) return PL(+m[1], "{n} ignorierte Datei nicht gesichert", "{n} ignorierte Dateien nicht gesichert");
     return m[3].startsWith("Datei") ? PL(+m[1], "{n} Datei geändert", "{n} Dateien geändert") : PL(+m[1], "{n} Commit nicht gepusht", "{n} Commits nicht gepusht");
   };
-  // Alle Worktrees eines Projekts in einer Form: übrig gebliebene der App (mit Grund), die mit Git-Stand (overview.js) und,
-  // solange der lädt, die übrigen nur mit Ordner und Branch
+  // Hauptordner und alle Worktrees eines Projekts in einer Form: übrig gebliebene der App (mit Grund), die mit Git-Stand
+  // (overview.js) und, solange der lädt, die übrigen nur mit Ordner und Branch
   function worktrees(dir) {
     const own = canFav(dir), left = leftOf(dir), seen = new Set(left.map(x => x.name));
-    const ov = (own ? H.ovWorktrees(projName(dir)) : []).filter(w => !seen.has(w.name));
+    const ov = (own ? H.ovWorktrees(projName(dir)) : []).filter(w => w.main || !seen.has(w.name));
     ov.forEach(w => seen.add(w.name));
     const list = own && H.projList ? H.projList.worktrees.filter(w => w.main === projName(dir)) : [], start = new Set(list.map(w => w.name));
-    return left.map(x => ({ name: x.name, branch: x.branch, left: true, start: true, tags: '<span class="ovtag warn wtwhy">' + esc(wtReason(x.blocked)) + '</span>' }))
-      .concat(ov.map(w => ({ ...w, start: !w.missing && start.has(w.name) })))
+    return ov.filter(w => w.main).concat(left.map(x => ({ name: x.name, branch: x.branch, left: true, start: true, tags: '<span class="ovtag warn wtwhy">' + esc(wtReason(x.blocked)) + '</span>' })))
+      .concat(ov.filter(w => !w.main).map(w => ({ ...w, start: !w.missing && start.has(w.name) })))
       .concat(list.filter(w => !seen.has(w.name)).map(w => ({ name: w.name, branch: w.branch, start: true, tags: w.archived ? '<span class="ovtag">' + esc(T("Archiv")) + '</span>' : "" })));
   }
+  // Je Branch eine Zeile: Worktree (oder Hauptordner), seine Agents und seine offenen PRs. PRs ohne Ordner hier stehen für
+  // sich. Agents zählen zum innersten Ordner, in dem sie arbeiten, sofort und nicht erst mit dem nächsten Git-Stand.
+  function branches(dir, prs) {
+    const l = worktrees(dir).map(w => ({ ...w, ag: [], prs: [] })), names = new Set(l.map(w => w.branch).filter(Boolean));
+    const within = (p, d) => p === d || p.startsWith(d + "/");
+    for (const a of agentsOf(dir)) {
+      const p = a.home || a.cwd || "";
+      const w = l.filter(x => within(p, wtPath(x))).sort((x, y) => wtPath(y).length - wtPath(x).length)[0] || l.find(x => (x.agents || []).includes(a.id));
+      if (w) w.ag.push(a);
+    }
+    const alone = [];
+    for (const x of prs) {
+      // Ein lokaler Branch kann anders heißen als der auf GitHub, dann zählt sein Upstream
+      const w = x.fork ? null : l.find(y => y.branch && y.branch === x.branch) || (names.has(x.branch) ? null : l.find(y => y.upstream && y.upstream.replace(/^[^/]+\//, "") === x.branch));
+      if (w) w.prs.push(x);
+      else { const k = alone.find(y => y.branch === x.branch && !x.fork && !y.fork); if (k) k.prs.push(x); else alone.push({ branch: x.branch, fork: !!x.fork, remote: true, ag: [], prs: [x], tags: "" }); }
+    }
+    // Oben der Hauptordner, dann wo gearbeitet wird, dann offene PRs; was weg kann, steht unten
+    const rank = w => w.main ? 0 : w.ag.length ? 1 : w.prs.length ? 2 : w.orphan ? 4 : 3;
+    return l.concat(alone).sort((x, y) => rank(x) - rank(y));
+  }
   const wtPath = w => w.dir || rootDir() + "/" + w.name;
-  function wtHTML(w) {
-    return '<div class="wtr' + (w.left ? " wtleft" : "") + '" data-wtr="' + esc(w.name) + '" data-noi18n><div class="wtn" title="' + esc(home(wtPath(w))) + '"><span class="ovbr">' + esc(w.branch || (w.dir ? T("(losgelöst)") : w.name)) + '</span>' +
-      (w.branch || w.dir ? '<span class="ovdir">' + esc(w.name) + '</span>' : "") + '</div><div class="ovtags">' + w.tags + '</div><div class="wtb">' +
+  function brAgents(l) {
+    const s = [...l].sort((x, y) => RANK[shown(x)] - RANK[shown(y)]), more = s.slice(2);
+    return s.slice(0, 2).map(a => { const n = a.title || a.project, t = n + " (" + T(SHORT[shown(a)]) + ")"; return '<button type="button" class="ovagent" data-agent="' + esc(a.id) + '" title="' + esc(t) + '" aria-label="' + esc(t) + '"><span class="dot ' + shown(a) + '"></span><span>' + esc(n) + '</span></button>'; }).join("") +
+      (more.length ? '<span class="brnone" title="' + esc(more.map(a => a.title || a.project).join(", ")) + '">+' + more.length + '</span>' : "");
+  }
+  function brHTML(w) {
+    const sub = w.remote ? T(w.fork ? "aus einem Fork" : "ohne lokalen Ordner") : w.main ? T("Hauptordner") : w.branch || w.dir ? w.name : "";
+    return '<div class="wtr' + (w.left ? " wtleft" : "") + '"' + (w.remote || w.main ? "" : ' data-wtr="' + esc(w.name) + '"') + ' data-k="b-' + esc(w.remote ? "pr" + w.prs[0].number : w.name) + '" data-noi18n>' +
+      '<div class="wtn"' + (w.remote ? "" : ' title="' + esc(home(wtPath(w))) + '"') + '><span class="ovbr">' + esc(w.branch || (w.dir ? T("(losgelöst)") : w.name)) + '</span><span class="ovdir">' + esc(sub) + '</span></div>' +
+      '<div class="brmeta"><div class="brag">' + (w.ag.length ? brAgents(w.ag) : '<span class="brnone wide">' + esc(T("kein Agent")) + '</span>') + '</div><div class="ovtags">' + w.tags + '</div><div class="brpr">' + w.prs.map(H.ovPrHTML).join("") + '</div></div><div class="wtb">' +
       (w.orphan ? H.ovCleanBtn(w) : "") + (w.start ? '<button type="button" class="btn small" ' + (w.left ? "data-wt-start" : "data-start-in") + '="' + esc(w.name) + '" title="' + esc(T("Agent darin starten")) + '">' + esc(T("Agent starten")) + '</button>' : "") +
-      '<button type="button" class="iconbtn" data-wt-menu="' + esc(w.name) + '" aria-haspopup="menu" title="' + esc(T("Mehr")) + '" aria-label="' + esc(T("Mehr")) + '">' + DOTS + '</button></div>' + (w.more || "") + '</div>';
+      (w.remote || w.main ? "" : '<button type="button" class="iconbtn" data-wt-menu="' + esc(w.name) + '" aria-haspopup="menu" title="' + esc(T("Mehr")) + '" aria-label="' + esc(T("Mehr")) + '">' + DOTS + '</button>') + '</div>' + (w.more || "") + '</div>';
   }
   function wtItems(name) {
-    const w = worktrees(state.project).find(x => x.name === name); if (!w) return [];
+    const w = worktrees(state.project).find(x => !x.main && x.name === name); if (!w) return [];
     return [
       w.start ? { l: "Agent darin starten", act: () => H.openSheet(name) } : null,
       { l: "Ordner kopieren", act: () => H.copyText(wtPath(w)) },
@@ -166,7 +194,7 @@
     const own = canFav(dir), name = projName(dir), temp = dir === tempDir();
     loadProjList(); if (own) H.ovEnsure();
     const g = agentsOf(dir).sort((x, y) => RANK[shown(x)] - RANK[shown(y)]).concat(sleepers().filter(x => projDir(x) === dir).sort((x, y) => recency(y) - recency(x)));
-    const sh = shellsOf(dir), wt = worktrees(dir), git = own && !temp ? H.ovHead(name) : null, orph = own ? H.ovOrphans(name).length : 0;
+    const sh = shellsOf(dir), pr = own && !temp ? H.ovPrs(name) : null, br = branches(dir, pr ? pr.list : []), git = own && !temp ? H.ovHead(name) : null, orph = own ? H.ovOrphans(name).length : 0;
     const sub = (git ? [git.branch ? '<span class="ovbr">' + esc(git.branch) + '</span>' : "", ...git.meta.map(esc)] : ['<span class="ovbr">' + esc(home(dir)) + '</span>']).concat(isArch(dir) ? esc(T("archiviert")) : "").filter(Boolean).join(" · ");
     const bar = '<div class="topbar gutter projhead"><button type="button" class="iconbtn mobile-only" data-projects-back title="' + esc(T("Alle Projekte")) + '" aria-label="' + esc(T("Alle Projekte")) + '">' + svg('<path d="m15 18-6-6 6-6"/>') + '</button>' + tile(dir) +
       '<div class="t"><div class="space-hrow"><h2 class="space-h">' + esc(name) + '</h2>' + (own ? favBtn('data-fav="' + esc(dir) + '"', isFav(dir)) : "") + '</div><div class="space-sub" title="' + esc(home(dir)) + '" data-noi18n>' + sub + '</div></div>' +
@@ -175,12 +203,11 @@
       '<button type="button" class="btn primary" data-new aria-label="' + esc(T("Agent starten")) + '">' + svg('<path d="M12 5v14M5 12h14"/>') + '<span>' + esc(T("Agent starten")) + '</span></button></div>';
     const agents = sec("agents", T("Agents"), g.length, (g.length ? '<div class="list rows">' + g.map(a => cardHTML(a, true)).join("") + '</div>'
       : '<div class="psec-empty">' + (sh.length ? esc(T("keine Agents")) : '<b>' + esc(T("Hier läuft nichts mehr")) + '</b><span>' + esc(T("In diesem Projekt ist kein Fenster offen.")) + '</span>') + '</div>') + endedHTML(() => true, dir));
-    const pr = own && !temp ? H.ovPrsHTML(name) : null;
-    const side = (pr ? sec("prs", "Pull Requests", pr.n, pr.html) : "") + (sh.length ? sec("shells", T("Shells"), sh.length, '<div class="list">' + sh.map(shellHTML).join("") + '</div>') : "");
+    const side = sh.length ? sec("shells", T("Shells"), sh.length, '<div class="list">' + sh.map(shellHTML).join("") + '</div>') : "";
     const clean = orph > 1 ? '<span class="ovgap"></span>' + H.ovCleanBtn({ project: name, n: orph }) : "";
     return bar + '<div class="scroll gutter projscroll"><div class="projbody' + (side ? " two" : "") + '">' + (temp ? tempNote() : "") + (git && git.error ? '<div class="ovline warn" data-noi18n>' + esc(git.error) + '</div>' : "") + (own ? H.ovErrHTML() : "") +
       '<div class="pcols">' + agents + (side ? '<div class="pside">' + side + '</div>' : "") + '</div>' +
-      (wt.length ? sec("wt", T("Worktrees"), wt.length, '<div class="wtl">' + wt.map(wtHTML).join("") + '</div>', clean) : "") + '</div></div>';
+      (br.length ? sec("br", T("Branches"), br.length, '<div class="wtl"><div class="wtr wthead" aria-hidden="true" data-noi18n>' + ["Branch", T("Agent"), T("Stand"), T("PR und CI"), ""].map(x => '<span>' + esc(x) + '</span>').join("") + '</div>' + br.map(brHTML).join("") + '</div>' + (pr ? pr.note : ""), clean) : "") + '</div></div>';
   }
   function projRender(m) {
     let p = m.querySelector(".projpage");

@@ -1,7 +1,7 @@
 // Web-Oberfläche: Projektliste links und Seite eines Projekts im Hauptbereich (web/app/projekte.js), am Rechner und am Handy,
 // mit Adresse und Zurück. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, FakeWS, STATE, tick, until, useWebServer } from "./helpers/web.ts";
+import { boot, fake, FakeWS, STATE, tick, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 const desk = (w: any) => { w.matchMedia = (q: string) => ({ matches: /min-width: (960|1320)px/.test(q), media: q, addEventListener() {}, removeEventListener() {} }); };
@@ -84,4 +84,31 @@ test("Liste: Gruppen Favoriten, Aktiv und Ohne Fenster, die Suche zeigt auch zug
     expect(heads()).toEqual(["Ohne Fenster1"]);
     await w.happyDOM.abort(); w.close();
   } finally { st.favorites = was; }
+}));
+
+test("Branches: Agent im innersten Ordner, PRs nach Branch oder Upstream, Fork und PR ohne Ordner in eigener Zeile", () => root(async () => {
+  const st = STATE as any, was = st.agents, R = "/home/alex/src/smarthome";
+  const wt = (o: any) => ({ main: false, app: false, inRoot: true, missing: false, locked: false, dirty: 0, upstream: null, ahead: 0, behind: 0, pushed: true, merged: false, agents: [], orphan: false, why: null, ...o });
+  const pr = (number: number, branch: string, o: any = {}) => ({ number, title: "PR " + number, url: "https://github.com/a/b/pull/" + number, draft: false, branch, ci: "ok", ...o });
+  st.agents = [...was, { ...was[0], id: "w1:p8", title: "Im Worktree", cwd: R + "/.claude/worktrees/x/web", proj: R, status: "working", dialog: null }];
+  fake.OVERVIEW = { root: "/home/alex/src", projects: [{ name: "smarthome", dir: R, branch: "main", dirty: 0, upstream: "origin/main", ahead: 0, behind: 2, last: null, base: "origin/main", agents: [], worktrees: [
+    wt({ main: true, dir: R, branch: "main", upstream: "origin/main", behind: 2 }), wt({ dir: R + "-lokal", branch: "lokal", upstream: "origin/anders" }), wt({ dir: R + "/.claude/worktrees/x", branch: "x" })] }] };
+  fake.OV_PRS = { gh: true, projects: { smarthome: { prs: [pr(1, "x", { ci: "run" }), pr(2, "anders"), pr(3, "main", { fork: true }), pr(4, "weg", { draft: true }), pr(5, "weg")] } } };
+  try {
+    const w = await boot(desk), { d, H, go } = kit(w);
+    await go('#rail [data-tab="projects"]'); await go('[data-project="' + SH + '"]');
+    await until(() => d.querySelector(".ovpr"));
+    const rows = [...d.querySelectorAll(".wtr:not(.wthead)")].map((r: any) => [r.querySelector(".ovbr").textContent, r.querySelector(".ovdir").textContent, [...r.querySelectorAll("[data-agent]")].map((b: any) => b.dataset.agent).join(), [...r.querySelectorAll(".ovpr b")].map((b: any) => b.textContent).join()]);
+    expect(rows).toEqual([
+      ["main", "Hauptordner", "w1:p1", ""],
+      ["x", "x", "w1:p8", "#1"],
+      ["lokal", "smarthome-lokal", "", "#2"],
+      ["main", "aus einem Fork", "", "#3"],
+      ["weg", "ohne lokalen Ordner", "", "#4,#5"],
+    ]);
+    expect(d.querySelector(".wtr:not(.wthead) .ovtags").textContent).toContain("↓2");
+    // Agent in der Zeile öffnet seinen Chat
+    await go('.brag [data-agent="w1:p8"]'); expect(H.state.agent).toBe("w1:p8");
+    await w.happyDOM.abort(); w.close();
+  } finally { st.agents = was; fake.OVERVIEW = undefined; fake.OV_PRS = undefined; }
 }));
