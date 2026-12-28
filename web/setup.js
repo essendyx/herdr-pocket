@@ -347,6 +347,7 @@
         setTimeout(() => { const g = document.getElementById(id); if (!g || g.closest("[hidden]")) return;
           // Erst den Bereich öffnen, in dem die Gruppe liegt: nur der gewählte ist zu sehen
           const sec = g.closest(".ssec"); if (sec && window.HerdrApp) window.HerdrApp.openSec(sec.dataset.sec);
+          const f = g.closest("details"); if (f) f.open = true;
           g.scrollIntoView({ behavior: "smooth", block: "start" }); }, 300);
       });
     }

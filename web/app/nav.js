@@ -212,7 +212,7 @@
   }
   // Geöffneter Chat zählt als gesehen, wie das Fokussieren in herdr: "fertig" wird "bereit"
   function markSeen() {
-    const a = state.agent && document.visibilityState !== "hidden" && byId(state.agent);
+    const a = state.agent && isListTab(state.tab) && document.visibilityState !== "hidden" && byId(state.agent);
     if (a && a.status === "done" && !a.seen && H.seenDone[a.id] !== a.since) { H.seenDone[a.id] = a.since; store.set("seenDone", H.seenDone); postSeen([a.id]); }
   }
   function postSeen(ids) { if (ids.length) API.post("/api/seen", { ids }).catch(() => {}); }
