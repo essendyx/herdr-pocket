@@ -81,7 +81,7 @@ const cache = new Map<string, string>();
 export const summaryKey = (sessionId: string, since: number, lastAt: number) => sessionId + ":" + since + ":" + lastAt;
 export const cachedSummary = (k: string) => cache.get(k) ?? null;
 
-export async function summarize(exec: Exec, it: BriefItem, since: number, ask?: (a: { system: string; user: string; claudeModel?: string; timeoutMs?: number; vars?: { user?: Span[] }; log?: PromptMeta }) => Promise<string>): Promise<string> {
+export async function summarize(exec: Exec, it: BriefItem, since: number, ask?: (a: { system: string; user: string; claudeModel?: string; timeoutMs?: number; vars?: { user?: Span[] }; log?: PromptMeta }) => Promise<string>, model = "haiku"): Promise<string> {
   const k = summaryKey(it.sessionId, since, it.lastAt);
   const c = cache.get(k);
   if (c) return c;
@@ -93,8 +93,8 @@ export async function summarize(exec: Exec, it: BriefItem, since: number, ask?: 
     return s;
   }
   // "--": der Text ist immer Prompt, nie eine Option, auch wenn er mit einem Strich beginnt
-  const s = await recorded({ ...log, kind: "claude", model: "haiku", parts: [{ k: "user", text: p.text, vars: p.vars }] }, async () => {
-    const r = await exec(["claude", "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--", p.text],
+  const s = await recorded({ ...log, kind: "claude", model, parts: [{ k: "user", text: p.text, vars: p.vars }] }, async () => {
+    const r = await exec(["claude", "-p", "--model", model, "--no-session-persistence", "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--", p.text],
       { cwd: "/tmp", timeoutMs: 60_000 });
     const s = r.out.trim().replace(/\s*[\u2013\u2014]\s*/g, ", ");
     if (r.code !== 0 || !s) throw new Error((r.err || r.out).trim().slice(0, 200) || "Zusammenfassung ging nicht");

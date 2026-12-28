@@ -189,7 +189,6 @@ test("set_settings: Prüfung vor dem Speichern, nichts wird geschrieben, wenn ei
     [{ "models.agent": { engine: "claude", model: "gpt" } }, "unknown model gpt"],
     [{ "models.agent": { engine: "codex", model: "x" } }, "unknown engine codex"],
     [{ "telegram.default_group": "-100999" }, "allowed values: -100123, -100456"],
-    [{ "voice_output.talk_models": { gemini: "x" } }, "unknown AI gemini"],
     [{ "notifications.done": false, "storage.cleanup_days": 3 }, "allowed values"],
     [{}, "settings is empty"],
     [[], "must be an object"],
@@ -250,10 +249,10 @@ test("set_settings: Dateigröße der Suche ändern, auf die Vorgabe setzen, fals
 
 test("set_settings: Teile wie Aufräumen und Browser-Tabs behalten die übrigen Felder", async () => {
   const { d, writes } = setup();
-  await call(d, "set_settings", { settings: { "remote_control.auto_close_hours": 12, "browser.idle_tab_minutes": 60, "voice_output.talk_models": { codex: "gpt-x" } } });
+  await call(d, "set_settings", { settings: { "remote_control.auto_close_hours": 12, "browser.idle_tab_minutes": 60, "voice_output.voice": "nova" } });
   expect(writes.find(w => w.path === "/api/settings/mcp")!.body).toEqual({ autoClose: { hours: 12, scope: "all" } });
   expect(writes.find(w => w.path === "/api/settings/browser/tabs")!.body).toEqual({ on: true, minutes: 60, keep: ["mail.google.com"] });
-  expect(writes.find(w => w.path === "/api/settings/tts")!.body).toMatchObject({ talkModels: { codex: "gpt-x" }, voice: "marin" });
+  expect(writes.find(w => w.path === "/api/settings/tts")!.body).toMatchObject({ voice: "nova", instructions: "Sprich ruhig." });
 });
 
 test("set_settings: neue Adresse des Mailservers löscht das Passwort, aus der Umgebung wird sie abgelehnt", async () => {

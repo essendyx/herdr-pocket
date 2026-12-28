@@ -14,7 +14,7 @@ import { SEARCH_FILE_MB, SEARCH_FILE_MB_DEFAULT } from "./mcpsearch.ts";
 import { KINDS } from "./features.ts";
 import { PROVIDERS } from "./ai.ts";
 import { VOICE_DEFAULT } from "./voice.ts";
-import { TTS_DEFAULT, TALK_ENGINES } from "./integ.ts";
+import { TTS_DEFAULT } from "./integ.ts";
 import { DEFAULT_TABS, MIN_MINUTES, MAX_MINUTES, MAX_KEEP } from "./browsertabs.ts";
 import { MAX_OPT_PROMPT } from "./optprompts.ts";
 import { CHANNELS, DEFAULT_DAY_REPORT } from "./dayreport.ts";
@@ -52,7 +52,7 @@ export const SOURCES: Partial<Record<Src, { get: string; put?: string; base?: (v
   ai: { get: "/api/settings/ai", put: "/api/settings/ai", base: v => ({ provider: v.provider, baseUrl: v.baseUrl, model: v.model }) },
   mail: { get: "/api/settings/mail", put: "/api/settings/mail", base: v => v.smtp ? { ...v.smtp } : { host: "", port: 465, user: "", from: "" } },
   voice: { get: "/api/settings/voice", put: "/api/settings/voice", base: v => ({ baseUrl: v.baseUrl, model: v.model, language: v.language }) },
-  tts: { get: "/api/settings/tts", put: "/api/settings/tts", base: v => ({ baseUrl: v.baseUrl, model: v.model, voice: v.voice, instructions: v.instructions, talkEngine: v.talkEngine || "" }) },
+  tts: { get: "/api/settings/tts", put: "/api/settings/tts", base: v => ({ baseUrl: v.baseUrl, model: v.model, voice: v.voice, instructions: v.instructions }) },
   telegram: { get: "/api/settings/telegram", put: "/api/settings/telegram", base: () => ({}) },
   remote: { get: "/api/settings/mcp", put: "/api/settings/mcp", base: () => ({}) },
   storage: { get: "/api/settings/storage", put: "/api/settings/storage", base: v => ({ days: v.days }) },
@@ -184,6 +184,7 @@ function defs(): Def[] {
     model("job", "Default for schedules (only engines that can run schedules)"),
     model("optimize", "Default for improving texts"),
     model("talk", "Default for spoken conversations"),
+    model("summary", "Default for short summaries (list, done notifications, agent_summary, daily review, handover); null uses the smallest usual model of the background AI, with Claude Haiku. models.global does not apply here"),
     { key: "models.effort", src: "app", type: "map", default: {}, needs: ["models"],
       description: 'Default effort per model for new agents and schedules when none is given, keys engine|model, e.g. {"claude|opus": "medium"}; agent_options lists the effort levels per model. Only the models given are changed, an empty string resets one to the built-in default',
       values: v => [...new Set([...engines(v).flatMap(c => (c.models || []).filter(m => m.efforts?.length).map(m => pubK(c.engine) + "|" + m.id)), ...Object.keys(effortMap(v.app))])],
@@ -266,12 +267,6 @@ function defs(): Def[] {
       get: v => v.voice, put: (b, x) => { b.voice = x; } },
     { key: "voice_output.instructions", src: "tts", type: "text", maxLength: 1000, default: TTS_DEFAULT.instructions, description: "How the voice speaks",
       get: v => v.instructions, put: (b, x) => { b.instructions = x; } },
-    { key: "voice_output.talk_engine", src: "tts", type: "enum", values: ["", ...TALK_ENGINES.map(pubK)], default: "", description: "AI for spoken conversations; empty uses the background AI",
-      get: v => pubK(v.talkEngine || ""), put: (b, x) => { b.talkEngine = inK(x); } },
-    { key: "voice_output.talk_models", src: "tts", type: "map", default: {}, description: 'Model for spoken conversations per AI, e.g. {"claude": "sonnet"}; only the AIs given are changed, an empty string resets one',
-      values: () => TALK_ENGINES.map(pubK),
-      get: v => Object.fromEntries(Object.entries(v.talkModels || {}).map(([e, m]) => [pubK(e), m])),
-      put: (b, x) => { b.talkModels = Object.fromEntries(Object.entries(x).map(([e, m]) => [inK(e), m])); } },
     secret("voice_output.api_key", "tts", "Key of the speech API", v => !!v.keyHint),
     // ---------- Telegram ----------
     { key: "telegram.default_group", src: "telegram", type: "enum", default: "", description: "Default chat for Telegram messages, one of the groups set up in the app (telegram.groups); new groups are added in the app",
@@ -378,7 +373,7 @@ function describe(d: Def, v: Views, full: boolean) {
     out.value = value;
   }
   const allowed = allowedOf(d, v);
-  if (d.type === "model") out.allowed = engines(v).map(c => ({ engine: pubK(c.engine), models: (c.models || []).slice(0, 40).map(m => m.id) }));
+  if (d.type === "model") out.allowed = engines(v).filter(c => (d.key !== "models.agent" && d.key !== "models.job") || KINDS.includes(c.engine as any)).map(c => ({ engine: pubK(c.engine), models: (c.models || []).slice(0, 40).map(m => m.id) }));
   else if (allowed) out.allowed = allowed;
   if (d.min !== undefined) out.min = d.min;
   if (d.max !== undefined) out.max = d.max;

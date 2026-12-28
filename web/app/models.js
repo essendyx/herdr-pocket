@@ -2,10 +2,10 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, aiProv, API, EFF, esc, feat, modelName, store, T } = H;
+  const { $, aiProv, API, EFF, esc, feat, modelName, PL, store, T } = H;
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ areaPick, claudeEffort, newCfg, engPick, engSelect, loadModels, get MC() { return MC; }, set MC(v) { MC = v; },
-    effortDefaultsHTML, freshEffort, modelDefaultsHTML, normPick, optPick, ownEffort, pickFields, pickOf, saveEffort, switchModel });
+    effortDefaultsHTML, effortSum, repaintModels, freshEffort, modelDefaultsHTML, normPick, optPick, ownEffort, pickFields, pickOf, saveEffort, switchModel });
   // ---------- Modellkatalog (eine Quelle für jede Modellwahl: neuer Agent, laufender Agent, Shell, Auftrag, Verbessern, Gespräch) ----------
   // Vom Server (/api/models, models.ts): je KI Modelle mit Effort-Stufen und Vorgabe. null = noch nicht geladen.
   let MC = null, mcLoading = null;
@@ -34,37 +34,53 @@
   // Was beim Start bzw. Speichern mitgeht: mit Modell die geprüfte Wahl, mit "Standardmodell" nur ein ausdrücklicher Effort
   // (das Modell bestimmt der Server beim Start bzw. bei jedem Lauf aus den Vorgaben)
   function pickOf(e, sel) { return sel && sel.model ? normPick(e, sel) : { effort: sel && sel.effort || undefined }; }
+  // Einstellungen → Modelle: eine Zeile je Zweck. Neue Agents und Aufträge zeigen daneben den Effort ihres Modells (er gilt je
+  // Modell, darum steht dieselbe Stufe auch unter „Effort je Modell“); kurze Aufgaben laufen ohne einstellbaren Effort.
+  const PURPOSES = [["global", "Standard", "Gilt überall, wo unten nichts eigenes gewählt ist"], ["agent", "Neue Agents", ""], ["job", "Aufträge", ""],
+    ["optimize", "Nachricht verbessern ✨", ""], ["summary", "Zusammenfassungen", "Liste, Push bei „fertig“, Tagesrückblick und Übergabe"], ["talk", "Gespräche", "Kleinere Modelle antworten schneller"]];
+  const effSelect = (id, key, m, v) => '<select id="' + id + '" class="effsel" data-effort-default="' + esc(key) + '" aria-label="' + esc(T("Effort für {m}", { m: m.name })) + '"><option value="">Vorgabe</option>' +
+    m.efforts.filter(x => x !== "default").map(x => '<option value="' + esc(x) + '"' + (x === v ? " selected" : "") + '>' + esc(EFF[x] || x) + '</option>').join("") + '</select>';
+  const effCur = (e, m) => { const v = ((H.settings.effortDefaults || {})[e] || {})[m.id]; return v !== "default" && m.efforts.includes(v) ? v : ""; };
+  function repaintModels() { const a = $("#modelDefaultsGroup"), b = $("#effortDefaultsGroup"), s = document.querySelector('[data-foldsum="effortDefaultsGroup"]'); if (a) a.innerHTML = modelDefaultsHTML(); if (s) s.innerHTML = effortSum(); if (b) b.innerHTML = effortDefaultsHTML(); }
   function modelDefaultsHTML() {
-    if (!MC) { loadModels().then(() => { const el = $("#modelDefaultsGroup"); if (el) el.innerHTML = modelDefaultsHTML(); }); return '<div class="row">Lade Modelle …</div>'; }
-    const ds = H.settings.modelDefaults || {};
-    return [["global", "Allgemein"], ["agent", "Agenten"], ["optimize", "Optimieren"], ["job", "Aufträge"], ["talk", "Gespräche"]].map(([key, label]) => {
-      const current = ds[key], value = current ? current.engine + "|" + current.model : "";
-      const available = MC.engines.filter(c => key !== "agent" && key !== "job" || feat().kinds.includes(c.engine));
-      return '<div class="row"><div class="field"><label for="md-' + key + '">' + label + '</label><select id="md-' + key + '" data-model-default="' + key + '"><option value="">' + (key === "global" ? "Vorgabe des Anbieters" : "Allgemeiner Standard") + '</option>' + available.map(c => '<optgroup label="' + esc(c.name) + '">' + c.models.map(m => '<option value="' + esc(c.engine + "|" + m.id) + '"' + (value === c.engine + "|" + m.id ? " selected" : "") + ' data-noi18n>' + esc(m.name) + '</option>').join("") + '</optgroup>').join("") + '</select></div></div>';
+    if (!MC) { loadModels().then(repaintModels); return '<div class="row">Lade Modelle …</div>'; }
+    const ds = H.settings.modelDefaults || {}, auto = MC.ai && catOf(MC.ai);
+    return PURPOSES.map(([key, label, sub]) => {
+      const cur = ds[key], value = cur ? cur.engine + "|" + cur.model : "", own = key === "agent" || key === "job";
+      const list = MC.engines.filter(c => c.models.length && (!own || feat().kinds.includes(c.engine)));
+      const known = !cur || list.some(c => c.engine === cur.engine && c.models.some(m => m.id === cur.model));
+      const none = key === "global" ? (auto ? T("Automatisch ({ki})", { ki: engName(MC.ai) }) : T("Automatisch")) : key === "summary" ? T("Automatisch (klein und schnell)") : T("Wie Standard");
+      const p = own && (known && cur ? cur : areaPick(key, { engines: feat().kinds }) || (feat().kinds.includes("claude") ? { engine: "claude", model: key === "job" ? "sonnet" : "opus" } : null)), m = p && (catOf(p.engine)?.models || []).find(x => x.id === p.model);
+      return '<div class="row mrow"><label class="lbl" for="md-' + key + '">' + label + (known ? (sub ? '<small>' + sub + '</small>' : "") : '<small class="derr">Nicht mehr verfügbar, es gilt der Standard</small>') + '</label>' +
+        '<select id="md-' + key + '" data-model-default="' + key + '"><option value="">' + esc(none) + '</option>' + (known ? "" : '<option value="' + esc(value) + '" selected data-noi18n>' + esc(cur.model) + '</option>') +
+        list.map(c => '<optgroup label="' + esc(engName(c.engine)) + '">' + c.models.map(x => '<option value="' + esc(c.engine + "|" + x.id) + '"' + (value === c.engine + "|" + x.id ? " selected" : "") + ' data-noi18n>' + esc(x.name) + '</option>').join("") + '</optgroup>').join("") + '</select>' +
+        (own && m && m.efforts.length ? effSelect("me-" + key, p.engine + "|" + m.id, m, effCur(p.engine, m)) : '<span class="effsel" aria-hidden="true"></span>') + '</div>';
     }).join("") + optFavRowHTML();
   }
-  // Einstellungen → Standard-Effort je Modell (settings.effortDefaults), gilt für neue Agents und Aufträge ohne eigenen Effort.
-  // Je KI ein Abschnitt zum Aufklappen, bei vielen Modellen (opencode) anfangs zu; Festgelegtes steht oben.
+  // Einstellungen → Modelle → Effort je Modell (settings.effortDefaults), gilt für neue Agents und Aufträge ohne eigenen Effort.
+  // Zugeklappt, daneben steht nur, wie viele Modelle abweichen; je KI ein Abschnitt, Festgelegtes steht oben.
+  function effortSum() {
+    if (!MC) return "";
+    const n = MC.engines.filter(c => feat().kinds.includes(c.engine)).reduce((k, c) => k + c.models.filter(m => effCur(c.engine, m)).length, 0);
+    return esc(n ? PL(n, "{n} Modell angepasst", "{n} Modelle angepasst") : T("Überall Vorgabe"));
+  }
   function effortDefaultsHTML() {
-    if (!MC) { loadModels().then(() => { const el = $("#effortDefaultsGroup"); if (el) el.innerHTML = effortDefaultsHTML(); }); return '<div class="row">Lade Modelle …</div>'; }
-    const ds = H.settings.effortDefaults || {};
+    if (!MC) { loadModels().then(repaintModels); return '<div class="row">Lade Modelle …</div>'; }
     const cats = MC.engines.filter(c => feat().kinds.includes(c.engine)).map(c => ({ c, list: c.models.filter(m => m.efforts.length) })).filter(x => x.list.length);
     if (!cats.length) return '<div class="row">Kein Modell mit Effort-Stufen gefunden.</div>';
     return cats.map(({ c, list }) => {
-      const cur = m => { const v = (ds[c.engine] || {})[m.id]; return m.efforts.includes(v) ? v : ""; };
-      const sorted = [...list.filter(cur), ...list.filter(m => !cur(m))];
-      return '<details class="effdef"' + (list.length <= 8 ? " open" : "") + '><summary data-noi18n>' + esc(c.name) + '</summary>' + sorted.map(m => {
-        const id = "ed-" + esc(c.engine + "-" + m.id), v = cur(m);
-        return '<div class="row"><label class="lbl" for="' + id + '" data-noi18n>' + esc(m.name) + '</label><select id="' + id + '" data-effort-default="' + esc(c.engine + "|" + m.id) + '"><option value="">Vorgabe</option>' +
-          m.efforts.map(x => '<option value="' + esc(x) + '"' + (x === v ? " selected" : "") + '>' + esc(EFF[x] || x) + '</option>').join("") + '</select></div>';
+      const sorted = [...list.filter(m => effCur(c.engine, m)), ...list.filter(m => !effCur(c.engine, m))];
+      return '<details class="effdef"' + (list.length <= 8 ? " open" : "") + '><summary data-noi18n>' + esc(engName(c.engine)) + '</summary>' + sorted.map(m => {
+        const id = "ed-" + esc(c.engine + "-" + m.id);
+        return '<div class="row"><label class="lbl" for="' + id + '" data-noi18n>' + esc(m.name) + '</label>' + effSelect(id, c.engine + "|" + m.id, m, effCur(c.engine, m)) + '</div>';
       }).join("") + '</details>';
     }).join("") + '<div class="row"><small class="muted">Gilt für neue Agents und Aufträge, wenn kein Effort gewählt ist, auch über die Fernsteuerung (MCP).</small></div>';
   }
   function saveEffort(key, val) {
     const { engine, model } = splitPick(key);
     // Katalog neu laden: darin steht der neue Standard für die Startdialoge
-    return API.put("/api/settings", { effortDefaults: { [engine]: { [model]: val || "" } } }).then(s => { H.settings = s; H.toast("Gespeichert"); return loadModels(true); },
-      e => { H.toast(e.message); const el = $("#effortDefaultsGroup"); if (el) el.innerHTML = effortDefaultsHTML(); });
+    return API.put("/api/settings", { effortDefaults: { [engine]: { [model]: val || "" } } }).then(s => { H.settings = s; H.toast("Gespeichert"); return loadModels(true).then(repaintModels); },
+      e => { H.toast(e.message); repaintModels(); });
   }
   // Hinterlegter Standard-Effort des Modells, mit dem ein neuer Agent startet (ohne Modell: das Standardmodell), sonst undefined
   function ownEffort(e, model) {
@@ -86,8 +102,9 @@
   }
   // Einstellungen → Modelle: Favoriten fürs Optimieren (Menü am Knopf), öffnet die ganze Liste mit Sternen
   function optFavRowHTML() {
-    const n = optFavs().length;
-    return '<div class="row"><div class="field"><label>Favoriten fürs Optimieren</label><button type="button" class="btn" data-optsheet>' + esc(n === 1 ? T("1 Modell") : T("{n} Modelle", { n: String(n) })) + ' ›</button><div class="hint">Stehen im Menü am Knopf ✨ im Chat.</div></div></div>';
+    const n = optFavs().length, all = optList(), gone = optFavKeys().filter(k => !all.some(x => pkey(x) === k));
+    return '<div class="row"><div class="lbl">Favoriten für ✨<small>Stehen im Menü am Knopf ✨ im Chat</small></div><button type="button" class="btn" data-optsheet>' + esc(n === 1 ? T("1 Modell") : T("{n} Modelle", { n: String(n) })) + ' ›</button></div>' +
+      gone.map(k => '<div class="row rsub"><div class="lbl"><span data-noi18n>' + esc(splitPick(k).model) + '</span><small>Favorit, nicht mehr verfügbar</small></div><button type="button" class="btn small" data-optfav="' + esc(k) + '">Entfernen</button></div>').join("");
   }
   // Gültige Wahl für die Engine: Unbekanntes durch die Vorgabe ersetzt, Effort passend zum Modell (wie pick() im Server)
   function normPick(e, sel) {

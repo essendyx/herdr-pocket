@@ -68,7 +68,7 @@ function startServer() {
       if (u.pathname === "/api/settings/browser/restart" && fake.brestartFail) return Response.json({ error: fake.brestartFail }, { status: 502 });
       if (u.pathname === "/api/settings/browser/restart" && fake.bhealthAfter) { fake.bhealth = fake.bhealthAfter; fake.bhealthAfter = null; return J({ ok: true }); }
       // Eigene Endpunkte für opencode: fake.OCEP als Liste, Änderungen bestätigt
-      if (u.pathname.startsWith("/api/opencode-endpoints")) return J(req.method === "GET" ? fake.OCEP || { endpoints: [] } : { ok: true });
+      if (u.pathname.startsWith("/api/opencode-endpoints")) return J(req.method === "GET" ? fake.OCEP || { endpoints: [] } : u.pathname.endsWith("/_models") ? { models: fake.OCEPMODELS || [] } : u.pathname.endsWith("/_defaults") ? { model: "", small: "", ...body } : { ok: true });
       // MCP-Server für die Agents: fake.MCPS als Liste, alles andere bestätigt
       if (u.pathname.startsWith("/api/mcp-servers")) {
         if (u.pathname === "/api/mcp-servers/agents") { calls[calls.length - 1].p += u.search; return J(fake.MCPAGENTS || { kinds: ["claude"], entries: [], projects: [], projectNames: [] }); }
@@ -238,7 +238,7 @@ function startServer() {
       if (u.pathname === "/api/settings/browser") return J(BSTAT);
       if (u.pathname === "/api/settings/browser/restart") return J({ ok: true });
       if (u.pathname === "/api/settings") {
-        const cur: any = { notify: { blocked: true, done: true, working: false }, quiet: true, name: "Werkbank", ...(fake.BRIEF === undefined ? {} : { brief: fake.BRIEF }), ...(fake.ROWS ? { agentRows: fake.ROWS } : {}), ...(fake.PREFS_UNSYNCED ? {} : { clock: "" }), ...(fake.EFFORTS ? { effortDefaults: fake.EFFORTS } : {}) };
+        const cur: any = { notify: { blocked: true, done: true, working: false }, quiet: true, name: "Werkbank", ...(fake.BRIEF === undefined ? {} : { brief: fake.BRIEF }), ...(fake.MD ? { modelDefaults: fake.MD } : {}), ...(fake.ROWS ? { agentRows: fake.ROWS } : {}), ...(fake.PREFS_UNSYNCED ? {} : { clock: "" }), ...(fake.EFFORTS ? { effortDefaults: fake.EFFORTS } : {}) };
         // Wie der echte Server: nur Genanntes ändert sich
         return J(req.method === "PUT" ? { ...cur, ...body, notify: { ...cur.notify, ...body.notify }, name: String(body.name ?? cur.name).trim() || "herdr" } : cur);
       }

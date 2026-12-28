@@ -21,7 +21,9 @@ export type ModelOpt = { id: string; name: string; desc: string; efforts: string
 export type Catalog = { engine: Engine; name: string; models: ModelOpt[]; model: string | null; hint: string; modes?: OcMode[] };
 export type Pick = { model?: string; effort?: string };
 export type GlobalModel = { engine: Engine; model: string; effort?: string };
-export type ModelArea = "agent" | "optimize" | "job" | "talk";
+// summary: kurze Zusammenfassungen (Liste, Push „fertig“, agent_summary, Tagesrückblick, Übergabe). Ohne eigene Wahl zählt hier
+// „Allgemein“ nicht, sondern das kleinste Modell (main.ts, sumPick): sonst liefe jeder Einzeiler auf dem großen Modell.
+export type ModelArea = "agent" | "optimize" | "job" | "talk" | "summary";
 export type ModelDefaults = Partial<Record<"global" | ModelArea, GlobalModel>>;
 // Standard-Effort je KI und Modell (Einstellungen), z. B. { claude: { opus: "medium" } }
 export type EffortDefaults = Record<string, Record<string, string>>;
@@ -163,8 +165,8 @@ export function opencodeCatalog(home: string, label = "", stateDir = ""): Catalo
 
 export function openaiCatalog(model: string): Catalog {
   const m = String(model || "").trim();
-  const models = m ? [{ id: m, name: m, desc: "Eingestellt unter Hintergrund-KI", efforts: [], effort: null }] : [];
-  return { engine: "openai", name: ENGINE_NAME.openai, models, model: m || null, hint: m ? "" : "Unter Hintergrund-KI ist noch kein Modell eingestellt." };
+  const models = m ? [{ id: m, name: m, desc: "Eigene API", efforts: [], effort: null }] : [];
+  return { engine: "openai", name: ENGINE_NAME.openai, models, model: m || null, hint: m ? "" : "Bei der eigenen API ist noch kein Modell eingestellt." };
 }
 
 export type CatalogCtx = { kinds: string[]; home: string; localModel?: string; apiModel?: string; codexDir?: string; stateDir?: string };

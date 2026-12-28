@@ -14,7 +14,7 @@
   const refreshState = (...a) => H.refreshState(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ acctSubmit, applySec, mcpsReload, bkClick, browserPower, cfgFields, enablePush, integClick, kindChips, kindHint, loadInteg, loadPr,
-    loadUpd, openCfg, openSec, prAlive, rbDrop, rbRestore, relInstall, relMore, relOpen, prLeave, prSwitch, refreshPushStatus, saveFeat, asstSecs, saveTtsSet, secClick,
+    loadUpd, ocepPick, openCfg, openSec, prAlive, rbDrop, rbRestore, relInstall, relMore, relOpen, prLeave, prSwitch, refreshPushStatus, saveFeat, asstSecs, saveTtsSet, secClick,
     setSearch, rowsSetHTML, settingsPane, setUpd, sleepSetHTML, get upd() { return upd; }, set upd(v) { upd = v; } });
   // Einstellungen und Push
   const standalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
@@ -156,10 +156,8 @@
         (H.weekSetHTML ? sblock("Wochenlimit je Agent", sgroup("weekGroup", H.weekSetHTML())) : "") +
         (H.daySetHTML ? sblock("Tagesrückblick", sgroup("dayGroup", H.daySetHTML())) : ""),
       models:
-        sblock("KI-Standardmodelle", sgroup("modelDefaultsGroup", modelDefaultsHTML())) +
-        sblock("Standard-Effort je Modell", sgroup("effortDefaultsGroup", H.effortDefaultsHTML())) +
-        sblock("Hintergrund-KI", sgroup("aiGroup", aiSetHTML())) +
-        (feat().kinds.includes("opencode") ? sblock("Eigene API-Endpunkte (opencode)", sgroup("ocepGroup", ocepSetHTML())) : ""),
+        sblock("Modelle je Zweck", sgroup("modelDefaultsGroup", modelDefaultsHTML()) + '<div class="sfolds mfold">' + H.fold("effortDefaultsGroup", "Effort je Modell", H.effortSum(), H.effortDefaultsHTML()) + '</div>') +
+        sblock("Anbieter", sgroup("ocepGroup", ocepSetHTML())),
       agents:
         sblock("Anweisungen", smerge(sgroup("everyGroup", everySetHTML()) + sgroup("optGroup", optSetHTML()) + sgroup("statusGroup", statusSetHTML()) + sgroup("handoverGroup", handoverSetHTML()))) +
         sblock("Freigaben und Vertrauen", smerge(sgroup("trustGroup", trustSetHTML()) +
@@ -938,29 +936,17 @@
   }
   // PR-Wächter und Tagesrückblick zeigen Telegram-Gruppen und fehlende Kanäle: nach Änderungen daran neu laden
   const chReload = () => { if (H.dayLoad) H.dayLoad(); if (H.prwLoad) H.prwLoad(); };
-  // Modell fürs Gespräch: aus dem Katalog der Hintergrund-KI, je KI gemerkt; nur bei mehr als einem Modell
-  // KI und Modell fürs Gespräch: jede eingerichtete KI wählbar, ohne Wahl die Hintergrund-KI; Modell je KI gemerkt
-  function talkPick(v) {
-    if (!v.talkEngine && !v.talkModel && !Object.keys(v.talkModels || {}).length) return {};
-    const e = v.talkEngine && catOf(v.talkEngine) ? v.talkEngine : aiProv();
-    return engPick({ engine: e, model: (v.talkModels || {})[e] || (e === "claude" ? v.talkModel : "") });
-  }
-  function talkModelHTML(v) {
-    if (!H.MC) { loadModels().then(paintInteg); return ""; }
-    const sel = engSelect("data-talkpick", "tPick", talkPick(v), false, "KI und Modell im Gespräch");
-    return sel ? '<div class="field"><label for="tPick">KI und Modell im Gespräch</label>' + sel + '<div class="hint">Kleinere Modelle antworten schneller.</div></div>' : "";
-  }
   const TTS_VOICES = ["marin", "cedar", "coral", "nova", "sage", "shimmer", "alloy", "ash", "ballad", "echo", "fable", "onyx", "verse"];
   function ttsSetHTML() {
     const v = integ.tts;
     if (!v || !v.model) return '<div class="row"><div class="lbl">Lade …</div></div>';
     return '<div class="row col">' +
-      '<div class="lbl">Live-Gespräch mit einem Agent<small data-noi18n>' + esc(T(v.keyHint ? "Kopfhörer-Knopf im Chat. Es denkt {ki} (über {abo}), die Stimme kommt von einem OpenAI-kompatiblen Dienst, Schlüssel {schluessel}." : "Kopfhörer-Knopf im Chat. Es denkt {ki} (über {abo}), die Stimme kommt von der Browser-Stimme, solange kein Schlüssel hinterlegt ist.", { ki: T(aiName()), abo: T(aiPlan()), schluessel: v.keyHint || "" })) + '</small></div>' +
-      talkModelHTML(v) +
-      '<div class="field"><label>Stimme</label><div class="chips">' + TTS_VOICES.map(k => '<button type="button" data-tts-voice="' + k + '" aria-pressed="' + (v.voice === k) + '">' + k + '</button>').join("") + '</div></div>' +
+      '<div class="lbl">Live-Gespräch mit einem Agent<small>' + (v.keyHint ? esc(T("Kopfhörer-Knopf im Chat. Die Stimme kommt von einem OpenAI-kompatiblen Dienst, Schlüssel {hint}. Das Modell wählst du unter Modelle, Gespräche.", { hint: v.keyHint }))
+        : "Kopfhörer-Knopf im Chat. Ohne Schlüssel spricht die Stimme des Browsers. Das Modell wählst du unter Modelle, Gespräche.") + '</small></div>' +
+      // Stimme, Sprachmodell und Sprechweise wirken nur mit eigenem Dienst
+      (v.keyHint ? '<div class="field"><label for="tVoice">Stimme</label><select id="tVoice" data-noi18n>' + [...new Set([...TTS_VOICES, v.voice])].filter(Boolean).map(k => '<option value="' + esc(k) + '"' + (v.voice === k ? " selected" : "") + '>' + esc(k) + '</option>').join("") + '</select></div>' : "") +
       field("tBase", "Adresse (OpenAI-kompatibel)", v.baseUrl, ' inputmode="url"') +
-      field("tModel", "Sprachmodell", v.model) +
-      field("tInstr", "Sprechweise", v.instructions) +
+      (v.keyHint ? field("tModel", "Sprachmodell", v.model) + field("tInstr", "Sprechweise", v.instructions) : "") +
       field("tKey", "API-Schlüssel", "", ' type="password" placeholder="' + esc(v.keyHint ? T("gespeichert: {hint}, leer lassen zum Behalten", { hint: v.keyHint }) : "OpenAI-API-Schlüssel (sk-…)") + '"') +
       '<div class="btnrow"><button type="button" class="btn primary" data-tsave>Speichern</button><button type="button" class="btn" data-ttest>Probehören</button>' +
       (v.keyHint ? '<button type="button" class="btn" data-tclear>Schlüssel löschen</button>' : "") + '</div>' +
@@ -1276,14 +1262,49 @@
     fehler: "opencode.json ist nicht lesbar", gesperrt: "In opencode.json ausgeschlossen (enabled_providers oder disabled_providers)",
   };
   const ocepFind = id => integ.ocep && integ.ocep.endpoints.find(e => e.id === id);
+  // Eine Liste für alle Anbieter: eigene Endpunkte, vorhandene Einträge aus opencode.json (Übernehmen) und die eigene API ohne
+  // OpenCode (ai.json). aiEd: deren Felder sind offen, ocepIds: abgerufene Modellliste des offenen Editors
+  let aiEd = false, ocepIds = null, ocepBusy = "";
+  const hasOc = () => feat().kinds.includes("opencode");
+  const aiUsed = a => a.provider === "openai" || a.effective === "openai" || Object.values(H.settings.modelDefaults || {}).some(x => x && x.engine === "openai");
   function ocepSetHTML() {
-    const v = integ.ocep;
-    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
-    const rows = v.endpoints.map(e => ocepRowHTML(e) + (ocepEd && ocepEd.id === e.id ? ocepFormHTML() : "")).join("");
-    return '<div class="row"><small class="muted">OpenAI-kompatible Adressen, z. B. LiteLLM, vLLM oder OpenRouter. Ihre Modelle stehen danach bei opencode zur Wahl. Andere Einträge in opencode.json bleiben unverändert.</small></div>' +
+    const v = integ.ocep || { endpoints: [] }, a = integ.ai || {}, oc = hasOc();
+    if (oc && !integ.ocep) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    const rows = (oc ? v.endpoints.map(e => ocepRowHTML(e) + (ocepEd && ocepEd.id === e.id ? ocepFormHTML() : "")).join("") + (v.foreign || []).map(foreignRowHTML).join("") : "") + (a.baseUrl || aiEd ? aiRowHTML(a) : "");
+    const add = oc ? (ocepEd && ocepEd.id === null ? ocepFormHTML() : '<div class="mcpl-add"><button type="button" class="btn small" data-ocep-new>+ Anbieter hinzufügen</button></div>')
+      : a.baseUrl || aiEd ? "" : '<div class="mcpl-add"><button type="button" class="btn small" data-ai-edit>+ Anbieter hinzufügen</button></div>';
+    return '<div class="row"><small class="muted">' + (oc ? "OpenAI-kompatible Dienste wie LiteLLM, Ollama, vLLM oder OpenRouter. Ihre Modelle stehen danach bei OpenCode und oben in jeder Auswahl. Claude, Codex und Antigravity laufen über ihre Konten." : "Ein OpenAI-kompatibler Dienst wie LiteLLM, Ollama oder OpenAI für kurze Aufgaben. Mehrere Anbieter gehen mit OpenCode (unter Funktionen).") + '</small></div>' +
       (v.broken ? '<div class="row"><small class="muted">opencode-endpoints.json oder opencode-keys.json ist beschädigt, bitte prüfen</small></div>' : "") +
-      '<div class="mcpl-list">' + (rows || '<div class="mcpl-empty"><small class="muted">Noch keine eigenen Endpunkte</small></div>') + '</div>' +
-      (ocepEd && ocepEd.id === null ? ocepFormHTML() : '<div class="mcpl-add"><button type="button" class="btn small" data-ocep-new>+ Endpunkt hinzufügen</button></div>');
+      '<div class="mcpl-list">' + (rows || '<div class="mcpl-empty"><small class="muted">Noch kein Anbieter</small></div>') + '</div>' + add + (oc ? ocDefHTML(v.defaults || {}) : "");
+  }
+  // Womit OpenCode startet, wenn kein Modell gewählt ist (model und small_model in opencode.json)
+  function ocDefHTML(d) {
+    const c = catOf("opencode"); if (!c || !c.models.length) return "";
+    const row = (k, label, sub, cur) => '<div class="row mrow"><label class="lbl" for="oc-' + k + '">' + label + '<small>' + sub + '</small></label><select id="oc-' + k + '" data-oc-def="' + k + '"><option value="">OpenCode entscheidet</option>' +
+      (cur && !c.models.some(m => m.id === cur) ? '<option value="' + esc(cur) + '" selected data-noi18n>' + esc(cur) + '</option>' : "") + c.models.map(m => '<option value="' + esc(m.id) + '"' + (m.id === cur ? " selected" : "") + ' data-noi18n>' + esc(m.name) + '</option>').join("") + '</select><span class="effsel" aria-hidden="true"></span></div>';
+    return row("model", "Standard in OpenCode", "Auch im Terminal, wenn kein Modell gewählt ist", d.model || "") + row("small", "Kleines Modell in OpenCode", "Für Titel und andere Kleinigkeiten", d.small || "");
+  }
+  function foreignRowHTML(f) {
+    return '<div class="mcpl"><div class="mcpl-line"><b class="mcpl-name" data-noi18n>' + esc(f.name) + '</b><span class="mcpl-tgt" data-noi18n title="' + esc(f.baseUrl) + '">' + esc(f.baseUrl) + '</span><small class="mcpl-res">' + esc(PL(f.models, "{n} Modell", "{n} Modelle")) + '</small>' +
+      '<span class="mcpl-btns"><button type="button" class="btn small" data-ocep-adopt="' + esc(f.id) + '" title="Danach hier bearbeiten statt in opencode.json">Übernehmen</button></span></div><small class="mcpl-note">Steht in opencode.json und ist nutzbar. Übernehmen macht ihn hier bearbeitbar.</small></div>';
+  }
+  function aiRowHTML(a) {
+    const used = aiUsed(a);
+    return '<div class="mcpl' + (aiEd ? " open" : "") + '" id="aiGroup"><div class="mcpl-line"><b class="mcpl-name">Eigene API</b><span class="mcpl-tgt" data-noi18n>' + esc(a.baseUrl || "") + '</span><small class="mcpl-res" data-noi18n>' + esc(a.model || "") + '</small>' +
+      '<span class="mcpl-btns"><button type="button" class="btn small" data-ai-edit aria-expanded="' + aiEd + '">Bearbeiten</button>' + (a.baseUrl ? '<button type="button" class="btn small" data-ai-del>Entfernen</button>' : "") + '</span></div>' +
+      (a.baseUrl ? '<small class="mcpl-note">' + (used ? "Wird für kurze Aufgaben verwendet, ohne OpenCode." : "Wird nicht verwendet. Frühere Einstellung für kurze Aufgaben, kann weg.") + '</small>' : "") + '</div>' +
+      (aiEd ? '<div class="mcpl-ed">' + field("aiBase", "Adresse (OpenAI-kompatibel)", a.baseUrl, ' inputmode="url" placeholder="http://127.0.0.1:11434/v1"') + field("aiModel", "Modell", a.model) +
+        field("aiKey", "API-Schlüssel (leer bei lokalen Diensten)", "", ' type="password" placeholder="' + (a.hasKey ? "gespeichert, leer lassen zum Behalten" : "kein Schlüssel") + '"') +
+        '<div class="mcpl-edbtns"><button type="button" class="btn primary small" data-ai-save>Speichern</button><button type="button" class="btn small" data-ai-test>Testen</button><button type="button" class="btn small" data-ai-edit>Abbrechen</button>' +
+        (a.hasKey ? '<button type="button" class="btn small" data-ai-clear>Schlüssel löschen</button>' : "") + '</div></div>' : "");
+  }
+  // Häkchenliste der abgerufenen Modelle; die Zeilen im Feld „Modelle“ bleiben maßgeblich (dort auch Anzeigenamen)
+  const ocepLines = () => { const t = $("#ocepModels"); return (t ? t.value : "").split("\n").map(l => l.trim()).filter(Boolean); };
+  const lineId = l => { const i = l.indexOf("="); return (i < 0 ? l : l.slice(0, i)).trim(); };
+  function ocepPick(id, on) { const ls = ocepLines(), ta = $("#ocepModels"); if (ta) ta.value = (on ? [...ls, id] : ls.filter(l => lineId(l) !== id)).join("\n"); }
+  function ocepPickHTML(have) {
+    if (!ocepIds) return "";
+    return '<div class="ocpick" id="ocepPick" role="group" aria-label="Modelle des Anbieters">' + ocepIds.map(id => '<label><input type="checkbox" data-ocep-pick="' + esc(id) + '"' + (have.includes(id) ? " checked" : "") + '><span data-noi18n>' + esc(id) + '</span></label>').join("") + '</div>';
   }
   function ocepRowHTML(e) {
     const n = e.models.length, open = !!ocepEd && ocepEd.id === e.id;
@@ -1298,21 +1319,34 @@
       field("ocepUrl", "Base-URL", e.baseUrl, ' inputmode="url" placeholder="https://api.example.com/v1"') +
       field("ocepKey", "API-Key", "", ' type="password" placeholder="' + (e.hasKey ? "leer lassen: bleibt" : "optional") + '"') +
       (e.hasKey ? '<button type="button" class="linkbtn" data-ocep-keydel>API-Key entfernen</button>' : "") +
+      '<div class="btnrow"><button type="button" class="btn small" data-ocep-fetch' + (ocepBusy ? " disabled" : "") + '>' + (ocepBusy === "models" ? "Rufe ab …" : "Modelle abrufen") + '</button><button type="button" class="btn small" data-ocep-test' + (ocepBusy ? " disabled" : "") + '>' + (ocepBusy === "test" ? "Teste …" : "Testen") + '</button></div>' +
+      ocepPickHTML($("#ocepModels") ? ocepLines().map(lineId) : e.models.map(m => m.id)) +
       area("ocepModels", "Modelle, eines je Zeile", e.models.map(m => m.id + (m.name ? " = " + m.name : "")).join("\n"), "modell-id = Anzeigename") +
       '<div class="mcpl-edbtns"><button type="button" class="btn primary small" data-ocep-save>Speichern</button><button type="button" class="btn small" data-ocep-cancel>Abbrechen</button>' +
       (id ? '<button type="button" class="btn small mcpl-del' + (ocepDel === id ? " warn" : "") + '" data-ocep-del="' + esc(id) + '">' + (ocepDel === id ? "Wirklich löschen?" : "Löschen") + '</button>' : "") + '</div></div>';
   }
   // Liste und Modellkatalog neu laden, damit die Modelle sofort in jeder Auswahl stehen
   function ocepReload(msg) {
-    loadModels(true).then(() => { const g = $("#modelDefaultsGroup"); if (g) g.innerHTML = modelDefaultsHTML(); });
+    loadModels(true).then(() => { H.repaintModels(); paintInteg(); });
     return API.get("/api/opencode-endpoints").then(v => { integ.ocep = v; paintInteg("ocepGroup"); toast(msg); }, e => toast(e.message));
   }
   function ocepClick(t) {
-    const d = t.dataset, open = id => { ocepEd = id === undefined ? null : { id }; ocepDel = ""; paintInteg("ocepGroup"); return true; };
+    const d = t.dataset, open = id => { ocepEd = id === undefined ? null : { id }; ocepDel = ""; ocepIds = null; ocepBusy = ""; paintInteg("ocepGroup"); return true; };
     const url = id => "/api/opencode-endpoints" + (id ? "/" + encodeURIComponent(id) : "");
     if (t.hasAttribute("data-ocep-new")) return open(null);
     if (t.hasAttribute("data-ocep-cancel")) return open(undefined);
     if (d.ocepEdit) return open(ocepEd && ocepEd.id === d.ocepEdit ? undefined : d.ocepEdit);
+    if (d.ocepAdopt) { API.post(url("_adopt"), { id: d.ocepAdopt }).then(() => { ocepEd = { id: d.ocepAdopt }; return ocepReload("Übernommen"); }, e => toast(e.message)); return true; }
+    // Abrufen und Testen mit dem, was gerade in den Feldern steht; den gespeicherten Schlüssel nimmt der Server nur für die gespeicherte Adresse
+    if (t.hasAttribute("data-ocep-fetch") || t.hasAttribute("data-ocep-test")) {
+      const test = t.hasAttribute("data-ocep-test"), ed = ocepEd, b = { id: ed.id || undefined, baseUrl: val("ocepUrl"), key: val("ocepKey") || undefined };
+      if (!b.baseUrl) { toast("Erst die Adresse eintragen"); return true; }
+      if (test) { b.model = lineId(ocepLines()[0] || ""); if (!b.model) { toast("Erst ein Modell eintragen oder abrufen"); return true; } }
+      ocepBusy = test ? "test" : "models"; paintInteg();
+      API.post(url(test ? "_test" : "_models"), b).then(r => { if (ocepEd !== ed) return; if (test) toast(T("{m} antwortet", { m: b.model })); else ocepIds = r.models; }, e => toast(e.message))
+        .then(() => { if (ocepEd === ed) { ocepBusy = ""; paintInteg(); } });
+      return true;
+    }
     if (t.hasAttribute("data-ocep-save")) {
       if (!ocepEd) return true;
       const b = { name: val("ocepName"), baseUrl: val("ocepUrl"), models: val("ocepModels").split("\n").map(l => {
@@ -1523,31 +1557,11 @@
   }
   // Hintergrund-KI: wer Optimierer, Zusammenfassung, Gespräch und Aufträge übernimmt
   const AI_NAME = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "OpenCode", openai: "Eigene API" };
-  function aiSetHTML() {
-    const a = integ.ai;
-    if (!a) return '<div class="row"><div class="lbl">Lade …</div></div>';
-    const eff = a.effective ? AI_NAME[a.effective] : "keiner";
-    // Adresse, Modell und Schlüssel gehören nur zur eigenen API; sonst höchstens ein Hinweis, dass eine gespeichert ist
-    const own = a.provider === "openai";
-    const hostOf = u => { try { return new URL(u).host; } catch (_) { return u; } };
-    const chip = (k, l) => '<button type="button" data-ai-prov="' + k + '" aria-pressed="' + (a.provider === k) + '">' + l + '</button>';
-    return '<div class="row col">' +
-      '<div class="lbl">Anbieter<small>Für Nachricht verbessern, Zusammenfassen, Live-Gespräch und Aufträge. Gerade aktiv: ' + esc(eff) +
-        (a.effective && !a.jobs ? '. Aufträge brauchen Claude Code, Codex, Antigravity oder opencode.' : ". Aufträge wählen ihren Agent selbst.") + '</small></div>' +
-      '<div class="chips">' + chip("auto", "Automatisch") + ["claude", "codex", "agy", "opencode"].filter(k => feat().kinds.includes(k)).map(k => chip(k, AI_NAME[k])).join("") + chip("openai", "Eigene API") + '</div>' +
-      (own ? field("aiBase", "Adresse (OpenAI-kompatibel, z. B. LiteLLM, Ollama, OpenAI)", a.baseUrl, ' inputmode="url" placeholder="http://127.0.0.1:11434/v1"') +
-        field("aiModel", "Modell", a.model) +
-        field("aiKey", "API-Schlüssel (leer bei lokalen Diensten)", "", ' type="password" placeholder="' + (a.hasKey ? "gespeichert, leer lassen zum Behalten" : "kein Schlüssel") + '"')
-        : a.baseUrl ? '<div class="hint">' + esc(T(a.effective === "openai" ? "Eigene API: {modell} auf {adresse}" : "Eigene API gespeichert, gerade nicht in Gebrauch: {modell} auf {adresse}", { modell: a.model || "?", adresse: hostOf(a.baseUrl) })) + '</div>' : "") +
-      '<div class="btnrow">' + (own ? '<button type="button" class="btn primary" data-ai-save>Speichern</button>' : "") +
-        '<button type="button" class="btn" data-ai-test>Testen</button>' + (own && a.hasKey ? '<button type="button" class="btn" data-ai-clear>Schlüssel löschen</button>' : "") + '</div>' +
-    '</div>';
-  }
   function saveAiSet(extra) {
     const a = integ.ai;
     const body = Object.assign({ provider: a.provider, baseUrl: $("#aiBase") ? val("aiBase") : a.baseUrl, model: $("#aiModel") ? val("aiModel") : a.model }, extra || {});
     const key = $("#aiKey") ? val("aiKey") : ""; if (key) body.key = key;
-    return API.put("/api/settings/ai", body).then(v => { integ.ai = v; paintInteg("aiGroup"); refreshState(); loadModels(true); toast("Gespeichert"); });
+    return API.put("/api/settings/ai", body).then(v => { integ.ai = v; paintInteg("ocepGroup"); refreshState(); loadModels(true).then(H.repaintModels); toast("Gespeichert"); });
   }
   // Eigene Anmeldung (nur ohne Cloudflare): Passwort, Authenticator-App, Passkeys, Abmelden
   const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
@@ -1696,7 +1710,6 @@
   function paintInteg(fresh) {
     const f = id => fresh === id;
     paintGroup("mailGroup", mailSetHTML, f("mailGroup"));
-    paintGroup("aiGroup", aiSetHTML, f("aiGroup"));
     paintGroup("optGroup", optSetHTML, f("optGroup"));
     paintGroup("everyGroup", everySetHTML, f("everyGroup"));
     paintGroup("handoverGroup", handoverSetHTML, f("handoverGroup"));
@@ -1728,7 +1741,7 @@
     API.get(NIGHT).then(nightGot).catch(() => {});
     API.get("/api/settings/mcp").then(v => { integ.mcp = v; paintInteg(); }).catch(() => {});
     API.get("/api/mcp-servers").then(v => { integ.mcps = v; paintInteg(); }).catch(() => {});
-    if (feat().kinds.includes("opencode")) API.get("/api/opencode-endpoints").then(v => { integ.ocep = v; paintInteg(); }).catch(e => toast(e.message));
+    if (hasOc()) API.get("/api/opencode-endpoints").then(v => { integ.ocep = v; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/missions").then(v => { integ.lead = { limit: Number(v.limit), limits: (Array.isArray(v.limits) ? v.limits : []).map(Number).filter(n => n > 0) }; paintInteg(); }).catch(() => {});
     loadDisk();
     API.get("/api/settings/status-prompt").then(v => { integ.status = v; paintInteg(); }).catch(e => toast(e.message));
@@ -1741,7 +1754,9 @@
     API.get("/api/auth/security").then(v => { integ.sec = v; paintSec(); }).catch(() => { integ.sec = null; paintSec(); });
   }
   function saveTtsSet(extra) {
-    const body = Object.assign({ baseUrl: val("tBase"), model: val("tModel"), instructions: val("tInstr"), voice: integ.tts.voice }, extra || {});
+    // Sprachmodell und Sprechweise stehen erst mit Schlüssel da: fehlt das Feld, bleibt der gespeicherte Wert
+    const at = (id, was) => ($("#" + id) ? val(id) : was);
+    const body = Object.assign({ baseUrl: at("tBase", integ.tts.baseUrl), model: at("tModel", integ.tts.model), instructions: at("tInstr", integ.tts.instructions), voice: integ.tts.voice }, extra || {});
     const key = val("tKey"); if (key) body.key = key;
     return API.put("/api/settings/tts", body).then(v => { integ.tts = v; paintInteg("ttsGroup"); toast("Gespeichert"); });
   }
@@ -1768,24 +1783,19 @@
     if (t.hasAttribute("data-mail-save")) { saveMailSet().catch(e => toast(e.message)); return true; }
     if (t.hasAttribute("data-mail-off")) { saveMailSet({ host: "" }).catch(e => toast(e.message)); return true; }
     if (t.hasAttribute("data-mail-test")) { toast("Sende Testmail …"); saveMailSet().then(() => API.post("/api/settings/mail/test", {})).then(r => toast(T("Testmail an {an} verschickt", { an: r.to }))).catch(e => toast(e.message)); return true; }
-    if (t.dataset.aiProv) {
-      integ.ai.provider = t.dataset.aiProv;
-      // Eigene API ohne Adresse: erst die Felder zeigen, gespeichert wird mit "Speichern"
-      if (t.dataset.aiProv === "openai" && !integ.ai.baseUrl) { paintInteg(); return true; }
-      saveAiSet().catch(e => { toast(e.message); API.get("/api/settings/ai").then(v => { integ.ai = v; paintInteg(); }); });
+    if (t.hasAttribute("data-ai-edit")) { aiEd = !aiEd; paintInteg(); return true; }
+    if (t.hasAttribute("data-ai-del")) {
+      confirmSheet("Eigene API entfernen?", "Adresse, Modell und Schlüssel werden gelöscht. Wo sie gewählt war, gilt wieder der Standard.", [
+        { l: "Entfernen", kind: "danger", act: () => { aiEd = false; saveAiSet({ provider: integ.ai.provider === "openai" ? "auto" : integ.ai.provider, baseUrl: "", model: "", key: "" }).catch(e => toast(e.message)); } }, { l: "Abbrechen" }]);
       return true;
     }
-    if (t.hasAttribute("data-ai-save")) { saveAiSet().catch(e => toast(e.message)); return true; }
+    if (t.hasAttribute("data-ai-save")) { saveAiSet().then(() => { aiEd = false; paintInteg(); }).catch(e => toast(e.message)); return true; }
     if (t.hasAttribute("data-ai-clear")) { saveAiSet({ key: "" }).catch(e => toast(e.message)); return true; }
     if (t.hasAttribute("data-ai-test")) {
-      // Eigene API: ungespeicherte Änderungen zuerst speichern, sonst testet man den alten Stand
-      (integ.ai.provider === "openai" ? saveAiSet() : Promise.resolve()).then(() => {
-        toast("Frage an " + (integ.ai.effective ? AI_NAME[integ.ai.effective] : "…") + " …");
-        return API.post("/api/settings/ai/test", {});
-      }).then(r => toast(T("{ki} antwortet: {text}", { ki: AI_NAME[r.provider] || r.provider, text: r.text }))).catch(e => toast(e.message));
+      // Ungespeicherte Änderungen zuerst speichern, sonst testet man den alten Stand
+      saveAiSet().then(() => API.post("/api/settings/ai/test", { engine: "openai" })).then(r => toast(T("{ki} antwortet: {text}", { ki: AI_NAME[r.provider] || r.provider, text: r.text }))).catch(e => toast(e.message));
       return true;
     }
-    if (t.dataset.ttsVoice) { integ.tts.voice = t.dataset.ttsVoice; saveTtsSet().catch(e => toast(e.message)); return true; }
     if (t.hasAttribute("data-tsave")) { saveTtsSet().catch(e => toast(e.message)); return true; }
     if (t.hasAttribute("data-tclear")) { saveTtsSet({ clearKey: true }).catch(e => toast(e.message)); return true; }
     if (t.hasAttribute("data-ttest")) { saveTtsSet().then(() => window.HerdrTalk && window.HerdrTalk.sample(T("Hallo, so klinge ich im Gespräch. Frag mich einfach, was dein Agent gerade macht."))).catch(e => toast(e.message)); return true; }
