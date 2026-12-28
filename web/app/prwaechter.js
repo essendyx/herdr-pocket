@@ -50,9 +50,8 @@
   // ---------- Seite ----------
   // Knopf nur, wo der Wächter etwas tun kann; Zähler: aktuelle Fälle
   function badge() {
-    document.querySelectorAll('.iconbtn[data-tab="prwatch"]').forEach(b => { b.hidden = !v.gh && !v.on; });
-    H.navPrw(v.gh || v.on);
-    H.navCount("prwatch", v.last ? v.last.hanging.length : 0, "data-prw-badge");
+    document.querySelectorAll('[data-tab="prwatch"]').forEach(b => { b.hidden = !v.gh && !v.on; });
+    H.navCount(v.last ? v.last.hanging.length : 0, "data-prw-badge");
   }
   const rerender = () => { if (state.tab === "prwatch") H.renderMain(); };
   const where = p => p.repo + (p.main ? " (" + p.main + ")" : " #" + p.number);

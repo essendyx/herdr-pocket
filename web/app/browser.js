@@ -12,7 +12,7 @@
     app.dataset.tab = state.tab;
     document.querySelectorAll("[data-browser-only]").forEach(b => { b.hidden = !H.S.browser; });
     H.asstNav();
-    document.querySelectorAll("[data-claude-only]").forEach(b => { b.hidden = !hasJobs(); });
+    document.querySelectorAll("[data-jobs-name]").forEach(b => { b.textContent = T(hasJobs() ? "Aufträge" : "Backlog"); const r = b.closest(".rl"); if (r) r.title = b.textContent; });
 
     const fr = $("#browserFrame");
     if (!on) { if (fr.firstChild) fr.innerHTML = ""; bhealth = null; paintWarn(); return; }

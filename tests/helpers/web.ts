@@ -566,7 +566,7 @@ export async function withWt(fn: () => Promise<void>, extra: any = {}) {
 export const change = (w: any, el: any, v: string) => { el.value = v; el.dispatchEvent(new w.Event("change", { bubbles: true })); };
 export async function openProject(w: any, dir: string) {
   const d = w.document;
-  (d.querySelector('#listSeg [data-tab="projects"]') as any).click();
+  (d.querySelector('#rail [data-tab="projects"]') as any).click();
   await tick(30);
   (d.querySelector('[data-project="' + dir + '"]') as any).click();
   await tick(30);
@@ -588,13 +588,6 @@ export async function withPr(upd: any, prt: any, fn: (w: any) => Promise<void>, 
 export const PRODUCTION = { state: "production", lock: null, pr: null, channel: "release" };
 
 // Tab Dateien
-// Menü „Weitere Bereiche“ im Kopf der Liste öffnen und einen Eintrag wählen (ohne label nur öffnen)
-export function openMore(d: any, label?: string) {
-  d.querySelector("#p-list [data-more]").click();
-  const items = [...d.querySelectorAll("#ctxHost [data-cm]")] as any[];
-  if (label) items.find(b => b.querySelector(".cml").textContent === label).click();
-  return items.map(b => b.textContent);
-}
 export async function openFiles() {
   fsReset();
   const w = await boot();

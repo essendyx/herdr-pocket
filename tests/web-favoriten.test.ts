@@ -68,7 +68,7 @@ test("Neuer Agent ohne Favoriten: Liste wie bisher, ohne Gruppen", async () => {
 test("Projektliste: Favoriten oben mit Stern, auch ohne offenes Fenster; Stern in der Projektansicht schaltet", async () => {
   await withFavs(["/home/alex/src/zeitplan"], async () => {
     const w = await boot(); const d = w.document;
-    (d.querySelector('#listSeg [data-tab="projects"]') as any).click();
+    (d.querySelector('#rail [data-tab="projects"]') as any).click();
     await tick(40);
     const cards = [...d.querySelectorAll("[data-project]")].map((b: any) => b.dataset.project);
     expect(cards[0]).toBe("/home/alex/src/zeitplan");

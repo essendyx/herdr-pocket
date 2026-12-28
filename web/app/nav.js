@@ -7,13 +7,18 @@
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const renderAll = (...a) => H.renderAll(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
-  H.share({ goBack, loadActivity, loadChanges, loadFeed, loadOlder, markSeen, markTabs, openAgent, openShell, pollScreen,
+  H.share({ navCount, goBack, loadActivity, loadChanges, loadFeed, loadOlder, markSeen, markTabs, openAgent, openShell, pollScreen,
     postSeen, renderSide, setHash, setTab, openRoute, restoreView, syncHash });
   // Navigation
   const isListTab = t => t === "agents" || t === "projects";
   function markTabs() {
-    document.querySelectorAll(".tabbar [data-tab]").forEach(b => { b.removeAttribute("aria-current"); if (b.dataset.tab === state.tab) b.setAttribute("aria-current", "page"); });
-    document.querySelectorAll("#listSeg [data-tab]").forEach(b => b.setAttribute("aria-pressed", b.dataset.tab === (state.tab === "browser" ? "browser" : state.list)));
+    // Untere Leiste (Handy) und Symbolleiste (Rechner). Das Backlog ist ein Reiter der Seite Aufträge
+    const cur = state.tab === "backlog" ? "jobs" : state.tab;
+    document.querySelectorAll(".tabbar [data-tab], #rail [data-tab]").forEach(b => { b.removeAttribute("aria-current"); if (b.dataset.tab === cur) b.setAttribute("aria-current", "page"); });
+  }
+  // Zähler einer Seite an allen ihren Knöpfen (attr)
+  function navCount(n, attr) {
+    document.querySelectorAll("[" + attr + "]").forEach(b => { b.textContent = n > 99 ? "99+" : String(n); b.hidden = !n; });
   }
   function setTab(t) {
     if (isListTab(t)) {
@@ -23,7 +28,10 @@
       app.dataset.mview = isDesk() ? "main" : "list";
       $("#listScroll").scrollTop = 0;
     } else {
-      if ((t === "browser" && !H.S.browser) || (t === "assistant" && !H.S.assistant) || (t === "jobs" && !hasJobs())) return;
+      // Ohne Assistent öffnet sein Knopf das bisherige Gespräch über alle Agents, ohne geplante Läufe bleibt das Backlog
+      if (t === "assistant" && !H.S.assistant) { if (!routing) H.asstTalk(); return; }
+      if (t === "jobs" && !hasJobs()) t = "backlog";
+      if (t === "browser" && !H.S.browser) return;
       state.tab = t;
       app.dataset.mview = "main";
       if (t === "activity") { loadActivity(); if (state.actView === "costs") loadCosts(); if (state.actView === "prompts") H.loadPrompts(); }

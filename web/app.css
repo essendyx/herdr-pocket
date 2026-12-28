@@ -293,8 +293,8 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .round.send { background: var(--accent); color: var(--accent-fg); }
 
 /* Tab-Leiste unten (Handy) */
-.tabbar { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; border-top: 1px solid var(--line); background: var(--surface); padding-bottom: env(safe-area-inset-bottom, 0px); padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
-.tabbar button { display: grid; justify-items: center; gap: 2px; padding-block: 8px 6px; font-size: 11px; color: var(--muted); position: relative; }
+.tabbar { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); border-top: 1px solid var(--line); background: var(--surface); padding-bottom: env(safe-area-inset-bottom, 0px); padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
+.tabbar button { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 2px; padding: 8px 0 6px; font-size: clamp(9px, 2.6vw, 11px); white-space: nowrap; color: var(--muted); position: relative; }
 .tabbar button svg { width: 23px; height: 23px; }
 .tabbar button[aria-current="page"] { color: var(--accent); }
 .badge { position: absolute; top: 4px; left: calc(50% + 6px); min-width: 17px; height: 17px; border-radius: 5px; background: var(--blocked); color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; padding: 0 4px; }
@@ -589,8 +589,6 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .radios button b { font-weight: 600; }
 .radios button small { display: block; color: var(--muted); font-size: 12.5px; }
 
-.listseg-wrap { padding-block: 10px 0; }
-.listseg-wrap .segw { width: 100%; }
 .scroll { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 /* Shells und leere Spaces */
 .shell { display: grid; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; }
@@ -717,8 +715,9 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
   .app { grid-template-rows: 1fr; }
   .tabbar { display: none; }
   .desk-only { display: flex; }
-  .panes { grid-template-columns: 380px 1fr; }
-  .listseg-wrap { display: block; }
+  /* Symbolleiste, Liste, Inhalt. Auf schmaleren Rechnern gibt die Liste den Platz der Symbolleiste her */
+  .app { --lw: clamp(320px, 30vw, 380px); }
+  .panes { grid-template-columns: 56px var(--lw) 1fr; }
   .app[data-mview] #p-list, .app[data-mview] #p-main { display: flex; }
   .app[data-mview] #p-side { display: none; }
   #p-list { border-right: 1px solid var(--line); }
@@ -730,41 +729,46 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
   .banner { left: auto; right: 20px; top: 16px; margin: 0; width: 380px; }
 }
 @media (min-width: 1320px) {
-  .panes { grid-template-columns: 380px 1fr 320px; }
+  .panes { grid-template-columns: 56px var(--lw) 1fr 320px; }
   .app[data-mview] #p-side { display: flex; border-left: 1px solid var(--line); }
 }
-/* Seitenleisten einklappbar (app/panes.js): links die Liste, rechts die Aktivität */
+/* Symbolleiste links (fest, nur am Rechner), daneben einklappbar (app/panes.js): links die Liste, rechts die Aktivität */
 .rail { display: none; }
 @media (min-width: 960px) {
-  /* Liste eingeklappt: schmale Leiste mit Symbolen */
+  .rail-nav { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0 14px; min-height: 0; overflow-y: auto; scrollbar-width: none; background: var(--bg); border-right: 1px solid var(--line); }
+  .rl { position: relative; flex: none; width: 52px; padding: 0; min-height: 48px; border-radius: 10px; display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; align-content: center; gap: 2px; font-size: 10px; font-weight: 600; color: var(--muted); }
+  .rl svg { width: 21px; height: 21px; }
+  .rl:hover { background: var(--surface-2); color: var(--fg); }
+  .rl[aria-current="page"], .rl[aria-current="page"]:hover { background: var(--accent-soft); color: var(--accent); }
+  .rlname { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* „+ Neu“ steht im Kopf der Liste, der Zähler der wartenden Agents über ihr: beides nur hier, wenn sie zu ist */
+  .app[data-list="open"] .rail-new, .app[data-list="open"] #railBadge { display: none; }
   .app[data-list="closed"] .panes { grid-template-columns: 56px 1fr; }
-  .app[data-list="closed"] #p-list > :not(.rail) { display: none; }
-  .app[data-list="closed"] #p-list .rail { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 10px 0 14px; min-height: 0; overflow-y: auto; }
+  .app[data-list="closed"][data-mview] #p-list { display: none; }
   .rail .rail-gap { flex: 1; }
   .rail .iconbtn { position: relative; }
   .rail .rail-new { background: var(--accent); color: var(--accent-fg); border-radius: 10px; margin: 4px 0 8px; }
   .rail .rail-new:hover { background: var(--accent); color: var(--accent-fg); filter: brightness(1.08); }
-  .rail .badge { top: 2px; left: auto; right: 0; }
-  .rail [data-claude-only][hidden] { display: none; }
+  .rail .badge { top: 2px; left: auto; right: 5px; }
   /* Aktivität: unter 1320 px nur auf Wunsch, als Fläche über dem Inhalt */
   .app[data-act="open"] #p-side { display: flex; position: fixed; top: 0; right: 0; bottom: 0; width: min(340px, 90vw); z-index: 40; background: var(--bg); border-left: 1px solid var(--line); box-shadow: var(--shadow); }
   .app[data-act="closed"] #p-side { display: none; }
   /* Zugeklappte Aktivität: schmale Leiste rechts wie die eingeklappte Liste links, oben der Knopf zum Ausklappen */
-  .app[data-act="closed"] .panes { grid-template-columns: 380px 1fr 56px; }
+  .app[data-act="closed"] .panes { grid-template-columns: 56px var(--lw) 1fr 56px; }
   .app[data-list="closed"][data-act="closed"] .panes { grid-template-columns: 56px 1fr 56px; }
   /* Seite Aktivität und Einstellungen: rechts nichts, auch keine Leiste */
   .app[data-act="none"][data-mview] #p-side { display: none; }
-  .app[data-act="none"] .panes { grid-template-columns: 380px 1fr; }
+  .app[data-act="none"] .panes { grid-template-columns: 56px var(--lw) 1fr; }
   .app[data-list="closed"][data-act="none"] .panes { grid-template-columns: 56px 1fr; }
   .app[data-act="closed"] .rail-act { display: flex; flex-direction: column; align-items: center; padding: 10px 0 14px; border-left: 1px solid var(--line); }
 }
 @media (min-width: 1320px) {
   /* Breit genug: Aktivität als eigene Spalte */
   .app[data-act="open"] #p-side { position: static; width: auto; box-shadow: none; z-index: auto; }
-  .app[data-act="closed"] .panes { grid-template-columns: 380px 1fr 56px; }
+  .app[data-act="closed"] .panes { grid-template-columns: 56px var(--lw) 1fr 56px; }
   .app[data-list="closed"] .panes { grid-template-columns: 56px 1fr 320px; }
   .app[data-list="closed"][data-act="closed"] .panes { grid-template-columns: 56px 1fr 56px; }
-  .app[data-act="none"] .panes { grid-template-columns: 380px 1fr; }
+  .app[data-act="none"] .panes { grid-template-columns: 56px var(--lw) 1fr; }
   .app[data-list="closed"][data-act="none"] .panes { grid-template-columns: 56px 1fr; }
 }
 @media (prefers-reduced-motion: reduce) {
@@ -1088,7 +1092,8 @@ input, textarea, select { font-size: 16px !important; }
 .thinking .blivebtn { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; padding: 5px 12px; color: var(--working); }
 @media (min-width: 960px) {
   .app[data-tab="browser"] #p-list { display: flex; }
-  #p-browser { grid-column: 2 / -1; }
+  #p-browser { grid-column: 3 / -1; }
+  .app[data-list="closed"] #p-browser { grid-column: 2 / -1; }
 }
 /* Countdown bis zur automatischen Ablehnung */
 .autoblock { font-size: 13px; color: var(--blocked); margin: 8px 0 2px; }
@@ -1447,16 +1452,14 @@ input, textarea, select { font-size: 16px !important; }
 .jedit .jopt { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 
 /* Backlog (app/backlog.js) */
-.rail [data-tab="backlog"] .badge { background: var(--accent); }
+.jobseg .badge { position: static; display: inline-grid; margin-left: 6px; background: var(--accent); color: var(--accent-fg); vertical-align: 1px; }
 .badge[data-prw-badge] { background: var(--blocked) !important; }
-/* Kopf der Liste: „+ Neu“ und das Menü mit den weiteren Bereichen (app/mehr.js) */
+/* Kopf der Liste: Name und „+ Neu“, am Handy der PR-Wächter */
 .iconbtn.desk-only { justify-content: center; align-items: center; }
 .newbtn { gap: 5px; align-items: center; padding: 6px 11px; font-size: 13.5px; margin-right: 6px; white-space: nowrap; }
-.morebtn { position: relative; }
-.morebtn .badge { top: 0; left: auto; right: -2px; background: var(--accent); color: var(--accent-fg); }
-.morebtn .badge.bad { background: var(--blocked); color: #fff; }
-.morebtn[aria-expanded="true"] { background: var(--surface-2); color: var(--fg); }
-@media (min-width: 960px) { #p-list > .topbar { gap: 2px; } #p-list > .topbar .iconbtn { width: 34px; } #p-list > .topbar .brand { margin-left: 6px; } #p-list > .topbar .brand b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } }
+.prwbtn { position: relative; }
+.prwbtn .badge { top: 0; left: auto; right: -2px; }
+#p-list > .topbar .brand b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bllist { display: grid; gap: 12px; }
 .blcard { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; display: grid; gap: 8px; }
 .blcard.started { border-color: var(--accent); }
@@ -2057,7 +2060,7 @@ button.vhrow { cursor: pointer; }
 /* Persönlicher Assistent: Gespräch */
 [data-assistant-only][hidden] { display: none !important; }
 .tabbar [data-assistant-name] { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tabbar .asst-live, .iconbtn.asst-live { color: var(--accent); }
+.tabbar .asst-live, .rl.asst-live { color: var(--accent); }
 .asst-page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .asst-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 /* Gesicht und Ausschalter bleiben oben stehen, nur der Verlauf darunter scrollt */

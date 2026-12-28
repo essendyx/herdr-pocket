@@ -132,7 +132,7 @@ test("Karte in der Liste: Rechtsklick bietet die Aktionen des Agents, Stummschal
   await sleep(20);
   await eventually(() => expect(box.v).toBe("/home/alex/src/idlegame"));
   // Projekt und Shell (Shells stehen im Projekt)
-  (d.querySelector('#listSeg [data-tab="projects"]') as any).click();
+  (d.querySelector('#rail [data-tab="projects"]') as any).click();
   const space = await until(() => d.querySelector('.space[data-project="/home/alex/src/ideen"]')) as any;
   rightClick(w, space);
   expect(labels(d)).toContain("Ordner kopieren");
@@ -224,7 +224,7 @@ test("Eingabefeld leeren mit Rückgängig, Knopf „Zum Neuesten“ zunächst ve
 
 test("Shell schließen fragt erst nach", async () => {
   const w = await boot(); const d = w.document;
-  (d.querySelector('#listSeg [data-tab="projects"]') as any).click();
+  (d.querySelector('#rail [data-tab="projects"]') as any).click();
   ((await until(() => d.querySelector('.space[data-project="/home/alex/src/ideen"]'))) as any).click();
   const btn = (await until(() => d.querySelector("[data-close-shell]"))) as any;
   calls.length = 0;
