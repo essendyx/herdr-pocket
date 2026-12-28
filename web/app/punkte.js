@@ -6,7 +6,7 @@
   const H = window.HerdrApp;
   const { API, esc, state, T, PL, toast, store } = H;
   const FEW = 10;   // bis hier stehen alle Projekte offen, darüber zugeklappt
-  let v = null, loading = false, again = false, filter = "all", doneOpen = false, busy = new Set();
+  let v = null, loading = false, again = false, filter = "all", doneOpen = false, busy = new Set(), starting = new Set();
   const folds = {};   // Projekt: vom Nutzer auf- (true) oder zugeklappt (false)
 
   function load() {
@@ -43,12 +43,15 @@
     if (!r || r.verdict === "done") return "";
     return '<div class="ptverdict ' + r.verdict + '"><b>' + esc(r.verdict === "open" ? T("Geprüft: noch offen") : T("Geprüft: unklar")) + "</b>" + (r.evidence ? " " + esc(r.evidence) : "") + "</div>";
   }
+  // Punkt mit einem Agent bearbeiten: neuer Chat im Projekt, der Text wartet im Eingabefeld. Der Punkt bleibt offen
+  const chatBtn = p => '<button type="button" class="btn small ptchat" data-pt-chat="' + esc(p.id) + '" aria-label="' + esc(T("In neuen Chat übernehmen") + ": " + p.text) + '"' + (starting.has(p.id) ? ' disabled aria-busy="true"' : "") + ">" +
+    svg('<path d="M21 12a8 8 0 0 1-8 8H4l2.3-3A8 8 0 1 1 21 12z"/><path d="M13 9v6M10 12h6"/>') + "<span>" + esc(T("In neuen Chat übernehmen")) + "</span></button>";
   function row(p) {
     const r = check().results[p.id], byAi = p.done && r && r.verdict === "done", l = p.done ? T("Wieder öffnen") : T("Als erledigt abhaken");
     const meta = p.done ? [p.project, byAi ? T("von {agent} abgehakt", { agent: nameOf(r.by) }) : "", when(p.done)] : [p.kind === "user" ? "" : T("Zu tun"), day(p.created), p.saved ? "" : T("noch nicht in Recollect")];
     return '<li class="ptrow' + (p.done ? " done" : "") + '"><button type="button" class="ptcheck" role="checkbox" aria-checked="' + !!p.done + '" data-pt-done="' + esc(p.id) + '" title="' + esc(l) + '" aria-label="' + esc(l + ": " + p.text) + '"' + (busy.has(p.id) ? " disabled" : "") + "><span>" + svg('<path d="m5 12.5 4.5 4.5L19 7.5"/>') + '</span></button><div class="ptbody"><div class="pttext">' + esc(p.text) + "</div>" +
       '<div class="ptmeta">' + (!p.done && p.kind === "user" ? '<span class="pill blocked">' + esc(T("Wartet auf dich")) + "</span>" : "") + "<span>" + meta.filter(Boolean).map(esc).join(" · ") + "</span></div>" +
-      (byAi ? '<div class="ptverdict done">' + esc(r.evidence) + "</div>" : p.done ? "" : verdict(p)) + "</div></li>";
+      (byAi ? '<div class="ptverdict done">' + esc(r.evidence) + "</div>" : p.done ? "" : verdict(p)) + "</div>" + (p.done ? "" : chatBtn(p)) + "</li>";
   }
   function group(g, i, f) {
     const op = isOpen(g, f), wait = g.ps.filter(p => p.kind === "user").length, can = !running() && !!reviewer(), job = check().job;
@@ -89,7 +92,7 @@
       '<p class="hint">' + esc(T("Agents hinterlassen diese Punkte am Ende ihrer Arbeit. Der nächste Agent im selben Projekt bekommt sie als Hintergrund. Erledigtes bleibt eine Woche zum Zurückholen stehen.")) + "</p></div></div></div>";
   }
   // Neu zeichnen, ohne dass die Liste springt oder der Fokus verloren geht. Eine offene Auswahl nicht zuschlagen
-  const KEYS = ["data-pt-done", "data-pt-fold", "data-pt-run", "data-pt-filter", "data-pt-all", "data-pt-doneopen"];
+  const KEYS = ["data-pt-done", "data-pt-chat", "data-pt-fold", "data-pt-run", "data-pt-filter", "data-pt-all", "data-pt-doneopen"];
   function render(m) {
     const h = html(), old = m.querySelector(".ptwrap"), a = document.activeElement;
     if (old && (m.dataset.pt === h || (a && a.id === "ptBy" && m.contains(a)))) return;
@@ -106,9 +109,15 @@
     const on = !p.done; busy.add(id); rerender();
     API.put("/api/handover/" + id, { done: on }).then(x => { busy.delete(id); got(x); toast(on ? T("Erledigt, unten zurückholbar") : T("Wieder offen")); }, e => { busy.delete(id); rerender(); toast(e.message); });
   }
+  function toChat(id) {
+    const p = v.points.find(x => x.id === id); if (!p || starting.has(id)) return;
+    starting.add(id); rerender();
+    H.startWithDraft(p.project, p.text).catch(e => toast(e.message)).finally(() => { starting.delete(id); rerender(); });
+  }
   // Klicks aus events.js: true, wenn erledigt
   function click(t) {
     if (t.dataset.ptDone) { setDone(t.dataset.ptDone); return true; }
+    if (t.dataset.ptChat) { toChat(t.dataset.ptChat); return true; }
     if (t.dataset.ptFold !== undefined) { folds[t.dataset.ptFold] = t.getAttribute("aria-expanded") !== "true"; rerender(); return true; }
     if (t.hasAttribute("data-pt-doneopen")) { doneOpen = !doneOpen; rerender(); return true; }
     if (t.dataset.ptAll) { for (const g of groups()) folds[g.name] = t.dataset.ptAll === "1"; rerender(); return true; }

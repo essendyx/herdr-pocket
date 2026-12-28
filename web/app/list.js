@@ -165,9 +165,11 @@
     const p = byId(a.parent);
     return '<span class="originmark childmark" data-noi18n title="' + esc(I18N.t("Teilagent eines Leitagents, gestartet nach dem Plan")) + '">' + esc(p ? T("von {projekt}", { projekt: p.project }) : T("Teilagent")) + '</span>';
   }
-  // Text im Eingabefeld, der noch nicht abgeschickt ist: Marke mit Stift, pulsiert ruhig (nur die Deckkraft, die Zeile bleibt
-  // gleich groß). Beim offenen Agent steht sie still, dort sieht man den Text ja.
+  // Text im Eingabefeld, der noch nicht abgeschickt ist: Marke mit Stift, und der ganze Eintrag blinkt (app.css .hasdraft, eine
+  // Ebene darüber, die Zeile bleibt gleich groß). Nur beim Agent, dessen Chat gerade zu sehen ist, blinkt nichts, dort sieht man
+  // den Text ja.
   const hasDraft = id => !!String((H.drafts || {})[id] || "").trim();
+  const chatSeen = id => isDesk() && id === state.agent && (state.tab === "agents" || state.tab === "projects");
   const DRAFT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/></svg>';
   const draftHTML = (a, cur) => hasDraft(a.id) ? '<span class="draftmark' + (cur ? " still" : "") + '" title="Im Eingabefeld steht Text, der noch nicht gesendet ist">' + DRAFT_SVG + '<span>Entwurf</span></span>' : "";
   // Nur neu zeichnen, wenn bei einem Agent ein Entwurf dazukommt oder wegfällt, nicht bei jedem Buchstaben
@@ -176,7 +178,7 @@
     const sig = Object.keys(H.drafts || {}).filter(hasDraft).sort().join("|");
     if (sig === draftSig) return;
     draftSig = sig;
-    if (H.loaded) renderList();
+    if (H.loaded) { renderList(); H.agSync(); }
   };
   // Zeile 1 ist fest, die Zeilen 2 und 3 bestehen aus Bausteinen (Einstellungen > Allgemein > Liste, agentRows.three), bei jedem
   // Eintrag gleich viele, auch wenn Angaben fehlen: so springt beim Öffnen und Überfahren nichts. Reihenfolge und Vorgabe wie
@@ -299,12 +301,12 @@
     const lines = rowLines(inGroup), low = lines.some(p => p.includes("title"));
     const title = '<span class="title" id="' + cid + 't">' + (a.tip ? '<span class="tipmark" title="' + esc(I18N.t("Offener Tipp")) + '">✦</span> ' : "") + (g ? '<b class="gword">' + esc(T(G_WORD[st])) + '</b>: ' + esc(a.title || a.project) : esc(titleOf(a, inGroup))) + '</span>';
     // Was sonst an der Karte des einzelnen Agents stünde, zählt hier für alle im Projekt
-    const all = g || [a], draft = all.find(x => hasDraft(x.id)), web = all.some(usesBrowser), prNew = all.reduce((n, x) => n + (x.prNew > 0 ? Number(x.prNew) : 0), 0), ports = all.flatMap(previewsOf);
-    return '<div class="card arow' + rowCls(low) + (st === "blocked" ? " is-blocked" : "") + (cur ? " cur" : "") + (old ? " old" : "") + (inGroup ? " noproj" : "") + '" data-card="' + esc(a.id) + '">' +
+    const all = g || [a], draft = all.find(x => hasDraft(x.id) && !chatSeen(x.id)) || all.find(x => hasDraft(x.id)), still = !!draft && chatSeen(draft.id), web = all.some(usesBrowser), prNew = all.reduce((n, x) => n + (x.prNew > 0 ? Number(x.prNew) : 0), 0), ports = all.flatMap(previewsOf);
+    return '<div class="card arow' + rowCls(low) + (st === "blocked" ? " is-blocked" : "") + (cur ? " cur" : "") + (old ? " old" : "") + (inGroup ? " noproj" : "") + (draft && !still ? " hasdraft" : "") + '" data-card="' + esc(a.id) + '">' +
       '<button type="button" class="cardhit" data-agent="' + esc(a.id) + '"' + (cur ? ' aria-current="true"' : "") + ' title="' + esc(where) + '" data-noi18n aria-labelledby="' + labelIds(cid, inGroup) + (g && lines.length ? " " + cid + "g" : "") + '"></button>' +
       tileHTML(a) + (g ? countHTML(g) : "") + '<span class="dot ' + esc(st) + '"></span>' + projHTML(a, cid, inGroup) + (low ? "" : title) +
       '<span class="time' + (!g && H.canNewChat(a) ? " hasnew" : "") + '">' + (a.muted || a.projectMuted ? '<span class="mutemark" role="img" title="' + (a.projectMuted ? "Projekt stummgeschaltet" : "Mitteilungen aus") + '" aria-label="' + (a.projectMuted ? "Projekt stummgeschaltet" : "Mitteilungen aus") + '">' + MUTE_SVG + '</span>' : "") +
-      (draft ? draftHTML(draft, isDesk() && draft.id === state.agent) : "") +
+      (draft ? draftHTML(draft, still) : "") +
       // In der Ansicht eines Projekts unterscheidet der Branch die Agents (Worktrees), dort steht er in der Zeile
       (inGroup && a.branch && !lines.some(p => p.includes("branch")) ? '<code class="br" data-noi18n>' + esc(a.branch) + '</code>' : "") +
       (web && H.S.browser ? '<button type="button" class="bmark" data-open-browser title="Browser live ansehen" aria-label="Browser live ansehen">' + GLOBE_SVG + '</button>' : "") +
@@ -466,5 +468,5 @@
     H.projSync();
   }
   // Für die anderen Teile: Konstanten
-  Object.assign(H, { archDirs, assignChat, assignSheet, byId, canFav, cardHTML, endedHTML, favDirs, recency, rootDir, shellHTML, STAR_SVG, TEMP, tempDir, tempNote, textMatch, tileHTML, doneShown, endedByKey, favBtn, forgetEnded, inTemp, isArch, isFav, loadProjList, openEnded, projDir, projName, shellById, shown, sleepers, toggleArch, toggleEnded, toggleFav, waitMs });
+  Object.assign(H, { archDirs, assignChat, assignSheet, byId, canFav, cardHTML, endedHTML, favDirs, hasDraft, recency, rootDir, shellHTML, STAR_SVG, TEMP, tempDir, tempNote, textMatch, tileHTML, doneShown, endedByKey, favBtn, forgetEnded, inTemp, isArch, isFav, loadProjList, openEnded, projDir, projName, shellById, shown, sleepers, toggleArch, toggleEnded, toggleFav, waitMs });
 })();

@@ -6,7 +6,7 @@
     loadModels, mcHooks, pickFields, projDir, projName, renderMain, state, T, toast } = H;
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ archNp, banner, confirmSheet, favNp, favSync, knownProject, get newKind() { return newKind; }, set newKind(v) { newKind = v; }, openModal,
-    openSheet, openSheetWith, get projects() { return projects; }, set projects(v) { projects = v; }, get projList() { return projList; }, setProjects,
+    openSheet, openSheetWith, firstKind, get projects() { return projects; }, set projects(v) { projects = v; }, get projList() { return projList; }, setProjects,
     get report() { return report; }, set report(v) { report = v; }, reportStep, showUndo, usageSheet, wtSync,
     wtWithSync, autoSync });
   // repos: Projekte mit Git (nur dort gibt es Worktrees), projRootAbs: Projektordner als voller Pfad für die Belegt-Prüfung
@@ -68,6 +68,11 @@
   // Eine Zeile in der Karte "Arbeitsweise": Text links (fett, darunter klein erklärt), Schalter rechts
   const naRow = (id, label, sub, attr) => '<div class="na-row"><div class="na-l"><span id="' + id + '">' + label + '</span><small>' + sub + '</small></div>' +
     '<button type="button" class="switch" role="switch" ' + attr + ' aria-checked="false" aria-labelledby="' + id + '"></button></div>';
+  // Agent-Art für einen neuen Chat, solange nichts gewählt ist: die aus den Vorgaben, sonst die erste eingerichtete
+  function firstKind() {
+    const k = areaPick("agent", { engines: feat().kinds })?.engine;
+    return feat().kinds.includes(k) ? k : feat().kinds[0];
+  }
   // folder: Ordner vorwählen, auch wenn /api/projects ihn nicht zeigt (übrig gebliebener Worktree), dann ohne eigenen Worktree
   // Aufbau: das Wichtige oben (Projekt, Agent, Auftrag), darunter die Arbeitsweise als Karte mit Schaltern,
   // Modell, Modus, Effort und Name eingeklappt mit einer Zusammenfassung. Starten steht unten fest.
@@ -89,7 +94,7 @@
     // Inzwischen geschlossen oder durch ein anderes Fenster ersetzt
     if (!wait.isConnected) return;
     H.freshEffort();
-    const preferred = areaPick("agent", { engines: feat().kinds })?.engine, initialKind = feat().kinds.includes(preferred) ? preferred : feat().kinds[0];
+    const initialKind = firstKind();
     // Projekt vorbelegen: das gerade geöffnete Projekt oder das des offenen Agents
     const here = H.projOpen() ? projName(state.project) : (byId(state.agent) ? projName(projDir(byId(state.agent))) : "");
     const pp = folder || (here && knownProject(here) ? here : favNames()[0] || projects[0]);

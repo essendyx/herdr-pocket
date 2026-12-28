@@ -13,9 +13,9 @@
   let starting = false;
 
   function tabHTML(x, cur) {
-    const st = x.sleeping ? "sleep" : shown(x), kind = x.kind || "claude", name = x.title || x.project;
-    const label = name + " (" + T(KIND_NAME[kind] || kind) + ", " + T(x.sleeping ? "schläft" : SHORT[st] || st) + ")";
-    return '<button type="button" role="tab" class="agtab' + (st === "blocked" ? " blocked" : "") + (x.sleeping ? " sleeping" : "") + '" ' +
+    const st = x.sleeping ? "sleep" : shown(x), kind = x.kind || "claude", name = x.title || x.project, draft = !cur && H.hasDraft(x.id);
+    const label = name + " (" + T(KIND_NAME[kind] || kind) + ", " + T(x.sleeping ? "schläft" : SHORT[st] || st) + (draft ? ", " + T("Entwurf") : "") + ")";
+    return '<button type="button" role="tab" class="agtab' + (st === "blocked" ? " blocked" : "") + (x.sleeping ? " sleeping" : "") + (draft ? " hasdraft" : "") + '" ' +
       (x.sleeping ? 'data-wake="' + esc(x.sessionId) + '"' : 'data-agent="' + esc(x.id) + '"') + ' data-key="' + esc(x.id) + '" aria-selected="' + cur + '" title="' + esc(label) + '" aria-label="' + esc(label) + '" data-noi18n>' +
       '<span class="agk kind-' + esc(kind) + '" aria-hidden="true">' + esc(KIND_SHORT[kind] || kind.slice(0, 2)) + '<i class="dot ' + esc(st) + '"></i></span><span class="agt">' + esc(name) + '</span></button>';
   }
