@@ -1,7 +1,7 @@
 // Web-Oberfläche: persönlicher Assistent (web/app/assistant.js, assistadmin.js). Server-Attrappe und Hilfen in helpers/web.ts
 import { afterEach, test, expect, beforeEach } from "bun:test";
 import { join } from "path";
-import { boot, calls, eventually, fake, FakeWS, openMore, STATE, until, useWebServer, WEB } from "./helpers/web.ts";
+import { boot, calls, eventually, fake, FakeWS, STATE, until, useWebServer, WEB } from "./helpers/web.ts";
 // @ts-ignore reines JavaScript
 import { createGate } from "../web/assistant/gate.js";
 
@@ -45,9 +45,11 @@ afterEach(() => { delete (STATE as any).assistant; });
 const close = async (w: any) => { await w.happyDOM.abort(); w.close(); };
 const btn = (el: any, text: string) => [...el.querySelectorAll("button")].find((b: any) => b.textContent === text) as any;
 
-test("Ohne Schalter ist vom Assistenten nichts zu sehen, mit Schalter kommen Knopf und Einstellungsbereich", async () => {
+test("Ohne Schalter führt der Knopf zum bisherigen Gespräch, mit Schalter kommen Knopf und Einstellungsbereich", async () => {
   const w: any = await boot(), d = w.document;
   const tab = () => d.querySelector('.tabbar [data-tab="assistant"]');
+  expect([tab().hidden, tab().textContent]).toEqual([false, "Gespräch"]);
+  FakeWS.last!.push({ type: "state", data: { ...STATE, agents: [] } }); await tick();
   expect(tab().hidden).toBe(true);
   d.querySelector('.tabbar [data-tab="settings"]').click(); await tick();
   await eventually(() => expect(!!d.querySelector('[data-sset="assistant"]')).toBe(false));
@@ -55,7 +57,7 @@ test("Ohne Schalter ist vom Assistenten nichts zu sehen, mit Schalter kommen Kno
   (STATE as any).assistant = on().assistant;
   FakeWS.last!.push({ type: "state", data: on() }); await tick();
   await eventually(() => {
-    expect(tab().hidden).toBe(false);
+    expect([tab().hidden, tab().textContent]).toEqual([false, "Assistent"]);
     expect(!!d.querySelector('[data-sset="assistant"]')).toBe(true);
   });
   tab().click(); await tick();
@@ -63,7 +65,7 @@ test("Ohne Schalter ist vom Assistenten nichts zu sehen, mit Schalter kommen Kno
   delete (STATE as any).assistant;
   FakeWS.last!.push({ type: "state", data: STATE }); await tick();
   await eventually(() => {
-    expect(tab().hidden).toBe(true);
+    expect(tab().textContent).toBe("Gespräch");
     expect(!!d.querySelector("#p-main .asst-page")).toBe(false);
   });
   await close(w);
@@ -200,12 +202,12 @@ test("Hier sprechen: ohne Nummer angemeldet, Einstellungen übernommen, Gespräc
   await close(w);
 }, 20_000);
 
-test("Menü „Weitere Bereiche“: mit Assistent öffnet er sich und beginnt das Gespräch über die Agents, sonst das bisherige", async () => {
+test("Knopf „Über alle Agents sprechen“ beim Assistenten beginnt das Gespräch darüber, ohne Assistent kommt das bisherige", async () => {
   const w = await open(false, (x: any) => x.localStorage.setItem("herdr-assistant", '{"device":"b9","token":"t"}')), d = w.document, log = device(w);
   const old: any[] = []; w.HerdrTalk.openAll = (a: any) => old.push(a);
   await until(() => w.HerdrApp.S && w.HerdrApp.S.assistant);
-  openMore(d, "Mit Assistent über deine Agents sprechen"); await tick(60);
-  await until(() => log.sockets[0]?.o);
+  const go = async () => { d.querySelector('.tabbar [data-tab="assistant"]').click(); await tick(); btn(d.querySelector(".asst-page"), "Über alle Agents sprechen").click(); await tick(); };
+  await go(); await until(() => log.sockets[0]?.o);
   const starts = () => log.sent.filter((m: any) => m.type === "start");
   expect(starts()).toEqual([]);
   log.sockets[0].o.onMessage(welcome);
@@ -213,13 +215,13 @@ test("Menü „Weitere Bereiche“: mit Assistent öffnet er sich und beginnt da
   expect(d.querySelector(".asst-page").isConnected).toBe(true);
   // Läuft er schon, geht es sofort los
   d.querySelector('.tabbar [data-tab="agents"]').click(); await tick();
-  openMore(d, "Mit Jarvis über deine Agents sprechen"); await tick();
+  await go();
   expect(starts().length).toBe(2);
   expect([old.length, log.sockets.length]).toEqual([0, 1]);
   // Schalter aus: das bisherige Gespräch
   FakeWS.last!.push({ type: "state", data: on({ assistant: null }) }); await tick();
   d.querySelector('.tabbar [data-tab="agents"]').click(); await tick();
-  openMore(d, "Gespräch über alle Agents"); await tick();
+  d.querySelector('.tabbar [data-tab="assistant"]').click(); await tick();
   expect(old.length).toBe(1);
   await close(w);
 }, 20_000);
@@ -227,8 +229,9 @@ test("Menü „Weitere Bereiche“: mit Assistent öffnet er sich und beginnt da
 test("Gespräch über die Agents auf einem neuen Gerät: erst verbinden, dann beginnt das Gespräch über die Agents", async () => {
   const w = await open(false), d = w.document, log = device(w);
   await until(() => w.HerdrApp.S && w.HerdrApp.S.assistant);
-  openMore(d, "Mit Assistent über deine Agents sprechen"); await tick(50);
+  d.querySelector('.tabbar [data-tab="assistant"]').click(); await tick(50);
   const page = await until(() => d.querySelector(".asst-page"));
+  btn(page, "Über alle Agents sprechen").click(); await tick();
   await until(() => page.querySelector("#asstFrom"));
   expect(page.textContent).toContain("Verbinde zuerst dieses Gerät");
   page.querySelector("form").dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true })); await tick(60);

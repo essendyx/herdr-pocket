@@ -1,4 +1,4 @@
-// herdr App, Teil panes.js. Seitenleisten am Rechner einklappen: links die Liste (dann eine schmale Leiste mit Symbolen),
+// herdr App, Teil panes.js. Seitenleisten am Rechner einklappen: links die Liste (die Symbolleiste daneben bleibt),
 // rechts die Aktivität. Ab 1320 px ist die Aktivität eine eigene Spalte, offen bis man sie zuklappt (pro Gerät gemerkt).
 // Darunter ist sie zu und legt sich auf Wunsch über den Inhalt; ein Klick daneben oder Esc schließt sie wieder.
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
@@ -16,7 +16,7 @@
     const l = listOpen(), a = actOpen();
     app.dataset.list = l ? "open" : "closed";
     app.dataset.act = actNone() ? "none" : a ? "open" : "closed";
-    document.querySelectorAll('[data-pane-toggle="list"]').forEach(b => b.setAttribute("aria-expanded", String(l)));
+    document.querySelectorAll('[data-pane-toggle="list"]').forEach(b => { b.setAttribute("aria-expanded", String(l)); b.title = T(l ? "Seitenleiste einklappen (Strg+B)" : "Seitenleiste ausklappen (Strg+B)"); });
     document.querySelectorAll('[data-pane-toggle="act"]').forEach(b => {
       b.setAttribute("aria-expanded", String(a));
       b.setAttribute("aria-pressed", String(a));
@@ -36,12 +36,13 @@
     else overlay = !overlay;
     apply();
     // Nach dem Einklappen den Fokus nicht im Nichts lassen
-    if (which === "list") { const b = document.querySelector(listOpen() ? '#p-list .topbar [data-pane-toggle="list"]' : '#p-list .rail [data-pane-toggle="list"]'); if (b) b.focus({ preventScroll: true }); }
-    else if (WIDE.matches) { const b = document.querySelector(actOpen() ? '#p-side .topbar [data-pane-toggle="act"]' : '.rail-act [data-pane-toggle="act"]'); if (b) b.focus({ preventScroll: true }); }
+    if (which === "act" && WIDE.matches) { const b = document.querySelector(actOpen() ? '#p-side .topbar [data-pane-toggle="act"]' : '.rail-act [data-pane-toggle="act"]'); if (b) b.focus({ preventScroll: true }); }
   }
   document.addEventListener("click", e => {
     const t = e.target.closest && e.target.closest("[data-pane-toggle]");
     if (t) { e.preventDefault(); e.stopPropagation(); toggle(t.dataset.paneToggle); return; }
+    // Eingeklappte Liste: Agents und Projekte in der Symbolleiste klappen sie wieder auf, sonst zeigte der Klick nichts
+    if (!listOpen() && e.target.closest && e.target.closest('#rail [data-tab="agents"], #rail [data-tab="projects"]')) toggle("list");
     // Über dem Inhalt: Klick daneben schließt (nicht in Dialogen, die darüber liegen)
     if (overlay && !WIDE.matches && !e.target.closest("#p-side, #sheetHost")) { overlay = false; apply(); }
   }, true);

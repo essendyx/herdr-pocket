@@ -151,14 +151,18 @@ test("Telegram in den Funktionen aus: die Karte nennt Telegram nicht mehr als Zi
   } finally { st.features = was; }
 });
 
-test("Ohne Claude: Aufträge-Tab und Optimieren ausgeblendet", async () => {
+test("Ohne Claude: statt Aufträge nur das Backlog, Optimieren ausgeblendet", async () => {
   const st = STATE as any, was = st.features;
   st.features = { kinds: ["codex", "opencode"], localModel: "", telegram: true, mail: false, search: true, gh: true };
   try {
     const w = await boot();
     const d = w.document;
     await new Promise(r => setTimeout(r, 50));
-    expect([...d.querySelectorAll('[data-tab="jobs"]')].every((b: any) => b.hidden)).toBe(true);
+    expect(d.querySelector(".tabbar [data-jobs-name]")!.textContent).toBe("Backlog");
+    (d.querySelector('.tabbar [data-tab="jobs"]') as any).click(); await new Promise(r => setTimeout(r, 30));
+    expect((w as any).HerdrApp.state.tab).toBe("backlog");
+    expect(d.querySelector("#p-main .jobseg")).toBeNull();
+    (d.querySelector('.tabbar [data-tab="agents"]') as any).click();
     (d.querySelector('[data-agent="w1:p2"]') as any).click();
     await new Promise(r => setTimeout(r, 100));
     expect(d.querySelector("[data-optimize]")).toBeNull();
@@ -244,7 +248,7 @@ test("Ohne Claude, aber mit Codex als Hintergrund-KI: Aufträge und Optimieren w
     const w = await boot();
     const d = w.document;
     await new Promise(r => setTimeout(r, 50));
-    expect([...d.querySelectorAll('[data-tab="jobs"]')].some((b: any) => !b.hidden)).toBe(true);
+    expect(d.querySelector(".tabbar [data-jobs-name]")!.textContent).toBe("Aufträge");
     (d.querySelector('[data-agent="w1:p2"]') as any).click();
     await new Promise(r => setTimeout(r, 100));
     expect(d.querySelector("[data-optimize]")).not.toBeNull();

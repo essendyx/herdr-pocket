@@ -51,7 +51,7 @@
   function html() {
     const esc = U().esc;
     if (!data) { load(); }
-    const head = '<div class="topbar gutter"><div class="brand"><b style="font-size:20px">Aufträge</b><span>geplant</span></div><button type="button" class="btn primary" data-job-new>+ Neu</button></div>';
+    const head = '<div class="topbar gutter"><div class="brand"><b style="font-size:20px">Aufträge</b><span>geplant</span></div><button type="button" class="btn primary" data-job-new>+ Neu</button></div>' + (window.HerdrBacklog ? window.HerdrBacklog.tabs() : "");
     if (!data) return head + '<div class="scroll gutter"><div class="empty">Lade …</div></div>';
     const list = data.jobs.length ? data.jobs.map(card).join("") :
       '<div class="jempty"><b>Noch keine Aufträge</b><p>Ein Auftrag lässt einen Agent zu festen Zeiten etwas erledigen, zum Beispiel jeden Morgen die Mails sichten und dir per Telegram eine Zusammenfassung schicken, oder jeden Sonntag ein Projekt aufräumen.</p><button type="button" class="btn primary" data-job-new>Ersten Auftrag anlegen</button></div>';

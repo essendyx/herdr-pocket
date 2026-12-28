@@ -16,9 +16,15 @@
     API.get("/api/backlog").then(r => { items = Array.isArray(r && r.items) ? r.items : []; paintBadge(); rerender(); }, () => {})
       .finally(() => { loading = false; if (again) { again = false; load(); } });
   }
-  // Zähler an den Knöpfen: offene Ideen, die noch nicht gestartet sind
-  function paintBadge() {
-    H.navCount("backlog", (items || []).filter(x => !x.done && !x.started).length, "data-bl-badge");
+  // Zähler am Reiter: offene Ideen, die noch nicht gestartet sind
+  const waiting = () => (items || []).filter(x => !x.done && !x.started).length;
+  const paintBadge = () => H.navCount(waiting(), "data-bl-badge");
+  // Reiter der Seite Aufträge: geplante Läufe und Backlog. Kann hier kein Agent geplant laufen, gibt es nur das Backlog
+  function tabs() {
+    if (!H.hasJobs()) return "";
+    const b = (tab, inner) => '<button type="button" data-tab="' + tab + '" aria-pressed="' + (state.tab === tab) + '">' + inner + '</button>', n = waiting();
+    return '<div class="gutter actseg jobseg"><div class="segw">' + b("jobs", "Aufträge") +
+      b("backlog", '<span>Backlog</span><span class="badge" data-bl-badge' + (n ? "" : " hidden") + ' data-noi18n>' + (n > 99 ? "99+" : n) + '</span>') + '</div></div>';
   }
   // Beim Ziehen nicht neu zeichnen, sonst reißt die Karte unter dem Finger weg
   function rerender() { if (state.tab === "backlog" && !drag) H.renderMain(); }
@@ -61,8 +67,8 @@
 
   function html() {
     if (!items) load();
-    const head = '<div class="topbar gutter"><button type="button" class="iconbtn mobile-only" data-bl-back title="Zurück"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m15 18-6-6 6-6"/></svg></button>' +
-      '<div class="brand"><b style="font-size:20px">Backlog</b><span>Ideen für später</span></div><button type="button" class="btn primary" data-bl-new>+ Neu</button></div>';
+    const head = '<div class="topbar gutter">' +
+      '<div class="brand"><b style="font-size:20px">' + (H.hasJobs() ? "Aufträge" : "Backlog") + '</b><span>Ideen für später</span></div><button type="button" class="btn primary" data-bl-new>+ Neu</button></div>' + tabs();
     if (!items) return head + '<div class="scroll gutter"><div class="empty">Lade …</div></div>';
     const op = openOnes(), dn = doneOnes();
     const list = op.length ? '<div class="bllist" id="blList">' + op.map((x, i) => card(x, i, op.length)).join("") + '</div>'
@@ -190,11 +196,10 @@
 
   document.addEventListener("input", e => { if (e.target && e.target.id === "blText" && ed && !ed.id) H.store.set("blDraft", e.target.value); });
   document.addEventListener("click", e => {
-    const t = e.target.closest && e.target.closest("[data-bl-new], [data-bl-back], [data-bl-edit], [data-bl-start], [data-bl-up], [data-bl-down], [data-bl-del], [data-bl-done], [data-bl-goto], [data-bl-save], [data-blkind]");
+    const t = e.target.closest && e.target.closest("[data-bl-new], [data-bl-edit], [data-bl-start], [data-bl-up], [data-bl-down], [data-bl-del], [data-bl-done], [data-bl-goto], [data-bl-save], [data-blkind]");
     if (!t || (e.target.closest("a") && !t.matches("button"))) return;
     const d = t.dataset;
     if (t.hasAttribute("data-bl-new")) { openNew(); return; }
-    if (t.hasAttribute("data-bl-back")) { H.setTab(state.list); return; }
     if (d.blEdit) { openEditor(d.blEdit); return; }
     if (d.blStart) { start(d.blStart); return; }
     if (d.blUp) { move(d.blUp, -1); return; }
@@ -209,6 +214,6 @@
     }
   });
 
-  window.HerdrBacklog = { html, render, load, openNew, started };
+  window.HerdrBacklog = { tabs, html, render, load, openNew, started };
   load();
 })();
