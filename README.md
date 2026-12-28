@@ -102,7 +102,7 @@ HERDR_APP_DEV=1 HOST=127.0.0.1 PORT=7699 bun server/main.ts
 
 Server code lives in `server/`, the UI in `web/app/` and `web/app.css`, served as is. The screenshots are generated with made-up data: `PLAYWRIGHT_CORE=/path/to/node_modules/playwright-core node scripts/screenshots.cjs`. Pull requests are welcome; see [docs/releases.md](docs/releases.md#contributing) for how they get merged and released.
 
-The interface is in English by default and in German under *Settings > Language*; the screenshots show the German version.
+The interface is in English by default and in German under *Settings > General*; the screenshots show the German version.
 
 ## License
 

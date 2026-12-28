@@ -118,15 +118,8 @@
   }
   shortcutHash();
   window.addEventListener("hashchange", shortcutHash);
-  // Direkt-Link auf den Browser: #browser
-  if (location.hash === "#browser") { const wb = setInterval(() => { if (H.loaded) { clearInterval(wb); openBrowser(); } }, 200); setTimeout(() => clearInterval(wb), 10000); }
-  // Direkt-Link aus der Push-Nachricht: #agent-w8-p3
-  const hm = location.hash.match(/^#agent-(.+)$/);
-  if (hm) {
-    const pane = hm[1].replace(/^([^-]+)-/, "$1:");
-    const wait = setInterval(() => { if (H.loaded) { clearInterval(wait); if (byId(pane)) openAgent(pane); } }, 200);
-    setTimeout(() => clearInterval(wait), 10000);
-  }
+  // Ansicht aus der Adresse: nach dem Neuladen, aus Lesezeichen und aus der Push-Nachricht (#agent-w8-p3)
+  { const h0 = location.hash, wv = setInterval(() => { if (H.loaded) { clearInterval(wv); if (location.hash === h0) H.restoreView(); } }, 100); setTimeout(() => clearInterval(wv), 10000); }
   // Aufgeklappte Erklärung beim Neuzeichnen offen lassen
   document.addEventListener("toggle", e => { const d = e.target; if (d && d.dataset && d.dataset.tipx) tipOpen[d.dataset.tipx] = d.open; }, true);
   document.addEventListener("change", e => {

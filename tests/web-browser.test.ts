@@ -134,7 +134,7 @@ test("Browser-Tab: Knopf Tastatur fokussiert das Eingabefeld von Selkies, zweite
   await w.happyDOM.abort(); w.close();
 });
 
-test("Einstellungen Browser: Status, keine MCP-Felder mehr, Neustart erst nach zweitem Tippen", async () => {
+test("Einstellungen Browser: Status, keine MCP-Felder und kein zweiter Neustart-Knopf", async () => {
   (STATE as any).browser = true;
   const w = await openSettings();
   (STATE as any).browser = false;
@@ -148,14 +148,8 @@ test("Einstellungen Browser: Status, keine MCP-Felder mehr, Neustart erst nach z
   expect(d.querySelector("[data-bsave]")).toBeNull();
   expect(g.closest(".sblock")!.textContent).toContain("Browser");
   expect(g.closest(".sblock")!.textContent).not.toContain("Browser (MCP)");
-  calls.length = 0;
-  (d.querySelector("[data-brestart]") as any).click();
-  await new Promise(r => setTimeout(r, 50));
-  expect(calls.some(c => c.p === "/api/settings/browser/restart")).toBe(false);
-  expect(d.querySelector("[data-brestart]")!.textContent).toContain("Wirklich");
-  (d.querySelector("[data-brestart]") as any).click();
-  await new Promise(r => setTimeout(r, 80));
-  expect(calls.some(c => c.p === "/api/settings/browser/restart")).toBe(true);
+  // Neu starten geht im Browser-Tab und beim Systemzustand, hier nicht noch einmal
+  expect(g.querySelector("[data-brestart]")).toBeNull();
   await w.happyDOM.abort(); w.close();
 });
 

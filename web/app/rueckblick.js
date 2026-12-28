@@ -24,8 +24,8 @@
     const need = CH.filter(c => c[0] !== "push" && !v.ready[c[0]]).map(c => c[1]);
     let h = row(T("Tagesrückblick"), T("Am Tagesende eine Zusammenfassung, was jeder Agent gemacht hat: Projekt, Aufgabe, Ergebnis, Offenes, Kosten."),
       '<button type="button" class="switch" role="switch" data-day-on aria-checked="' + v.on + '" aria-label="' + esc(T("Tagesrückblick")) + '"></button>');
-    h += row(T("Uhrzeit"), T("Umfasst den Tag bis zu dieser Uhrzeit. Von 00:00 bis 04:59 den ganzen Vortag."), '<input type="time" id="dayTime" value="' + esc(v.time) + '" aria-label="' + esc(T("Uhrzeit")) + '">');
-    h += row(T("Schicken per"), H.chHint(need, v.tg, "Erst weiter unten einrichten: {namen}"),
+    h += row(T("Uhrzeit"), T("Umfasst den Tag bis zu dieser Uhrzeit. Von 00:00 bis 04:59 den ganzen Vortag."), H.timeField("dayTime", v.time, T("Uhrzeit")));
+    h += row(T("Schicken per"), H.chHint(need, v.tg, "Erst unter Verbindungen einrichten: {namen}"),
       '<div class="chips">' + CH.map(([k, l]) => { const on = v.channels.includes(k); return '<button type="button" data-day-ch="' + k + '" aria-pressed="' + on + '"' + (!on && k !== "push" && !v.ready[k] ? " disabled" : "") + ">" + esc(l) + "</button>"; }).join("") + "</div>", true);
     if (v.channels.includes("telegram")) h += H.tgRow("dayTg", v.tg, v.tgChat);
     if (v.channels.includes("email")) h += '<div class="row"><div class="field" style="flex:1;margin:0"><label for="dayMail">' + esc(T("E-Mail-Empfänger")) + '</label><input id="dayMail" type="text" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" value="' + esc(v.email) + '" placeholder="' + esc(v.sender || "ich@example.com") + '"></div><button type="button" class="btn" data-day-mail>' + esc(T("Speichern")) + "</button></div>";
@@ -36,7 +36,7 @@
   // Beim Tippen in der Uhrzeit bleibt das Feld stehen, sonst ginge der Fokus verloren
   function paint() {
     const g = $("#dayGroup"); if (!g) return;
-    if (v && document.activeElement && document.activeElement.id === "dayTime") { const l = $("#dayLast"); if (l) l.textContent = lastText(); return; }
+    if (v && document.activeElement && document.activeElement.closest && document.activeElement.closest("#dayGroup .timef")) { const l = $("#dayLast"); if (l) l.textContent = lastText(); return; }
     g.innerHTML = setHTML();
   }
   // Solange einer erstellt wird, den Stand nachfragen

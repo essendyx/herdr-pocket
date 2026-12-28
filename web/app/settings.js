@@ -21,6 +21,8 @@
   function sw(key, label, sub, on) {
     return '<div class="row"><div class="lbl">' + label + (sub ? '<small>' + sub + '</small>' : "") + '</div><button type="button" class="switch" role="switch" data-sw="' + key + '" aria-checked="' + !!on + '" aria-label="' + label + '"></button></div>';
   }
+  // Unteroption: gehört zum Schalter darüber
+  const sub = html => html.replace('class="row"', 'class="row rsub"');
   // Nur Agents anbieten, die auf dem Rechner eingerichtet sind; die Shell geht immer
   const KIND_CHIP = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "OpenCode" };
   function kindChips(selected) {
@@ -34,21 +36,26 @@
   // Ladevorgänge und paintGroup unverändert weiterlaufen; die Suche zeigt passende Gruppen aus allen Bereichen.
   const SI = p => '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' + p + '</svg>';
   const SET_SECS = [
-    { id: "general", t: "Allgemein", d: "Sprache, Zeitformat, Name und Darstellung", ic: SI('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>') },
-    { id: "notify", t: "Benachrichtigungen", d: "Push, Ruhezeit, Telegram und E-Mail", ic: SI('<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>') },
-    { id: "agents", t: "Agents und KI", d: "Modelle, Hintergrund-KI, Speicher", ic: SI('<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 7V4M9 12h.01M15 12h.01M9.5 15.5h5"/>') },
+    { id: "general", t: "Allgemein", d: "Sprache, Name und Darstellung, gilt auf allen Geräten", ic: SI('<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>') },
+    { id: "notify", t: "Benachrichtigungen", d: "Push, Ton, Ruhezeit und Tagesrückblick", ic: SI('<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>') },
+    { id: "models", t: "Modelle", d: "KI und Effort je Zweck, Anbieter", ic: SI('<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3.5"/>') },
+    { id: "agents", t: "Agents", d: "Anweisungen, Freigaben und Limits", ic: SI('<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 7V4M9 12h.01M15 12h.01M9.5 15.5h5"/>') },
+    { id: "conn", t: "Verbindungen", d: "Konten, Telegram, E-Mail und MCP", ic: SI('<path d="M9 15 15 9"/><path d="M11 6.5 13 4.6a4 4 0 0 1 5.7 5.7l-2 1.9M13 17.5l-2 1.9a4 4 0 0 1-5.7-5.7l2-1.9"/>') },
     { id: "voice", t: "Spracheingabe und Stimme", d: "Diktieren, Gespräch und Vorlesen", ic: SI('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>') },
     { id: "assistant", t: "Assistent", d: "Name, Geräte, Sprache, Gedächtnis und Werkzeuge", ic: SI('<rect x="3" y="4.5" width="18" height="15" rx="4"/><path d="M8.5 9.5v2M15.5 9.5v2M8.5 15c1 .8 2.2 1.2 3.5 1.2s2.5-.4 3.5-1.2"/>') },
     { id: "features", t: "Funktionen", d: "Agent-Arten, Werkzeuge und Browser", ic: SI('<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>') },
     { id: "data", t: "Daten und Sicherheit", d: "Anmeldung, Sicherung, Anhänge und Speicherplatz", ic: SI('<path d="M12 3 5 6v5c0 4.5 3 8.3 7 9.5 4-1.2 7-5 7-9.5V6z"/><path d="m9 12 2 2 4-4"/>') },
-    { id: "system", t: "System", d: "Zustand, Updates und PR-Tests", ic: SI('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>') },
-    { id: "help", t: "Hilfe und Feedback", d: "Fehler melden, Ideen vorschlagen", ic: SI('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/>') },
+    { id: "system", t: "System und Hilfe", d: "Zustand, Updates, PR-Tests und Rückmeldung", ic: SI('<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>') },
   ];
   // Der Bereich "Assistent" erscheint erst, wenn er eingeschaltet ist
   const setSecs = () => SET_SECS.filter(x => x.id !== "assistant" || H.S.assistant);
   const SCHEV = SI('<path d="m9 6 6 6-6 6"/>');
-  let setSec = (() => { try { return sessionStorage.getItem("herdr-setsec") || null; } catch (_) { return null; } })();
+  // Früherer Bereich "Hilfe" steckt jetzt in "System"
+  const SEC_OLD = { help: "system" };
+  let setSec = (() => { try { const s = sessionStorage.getItem("herdr-setsec") || null; return SEC_OLD[s] || s; } catch (_) { return null; } })();
   const sblock = (title, inner, attrs) => '<div class="sblock"' + (attrs || "") + '>' + (title ? '<div class="gh">' + title + '</div>' : "") + inner + '</div>';
+  // Mehrere Gruppen zu einer Karte zusammengefasst
+  const smerge = inner => '<div class="smerge">' + inner + '</div>';
   const sgroup = (id, html) => '<div class="group" id="' + id + '">' + html + '</div>';
   // Ruhezeit in vollen Stunden (Uhrzeit des Servers), Standard 22 bis 7
   const hourOf = (v, d) => (Number.isInteger(v) && v >= 0 && v <= 23 ? v : d);
@@ -86,7 +93,7 @@
   const ROW_NAMES = [["title", "Titel"], ["kind", "Art"], ["model", "Modell"], ["mode", "Modus"], ["effort", "Effort"], ["branch", "Branch"], ["plan", "Plan"], ["ctx", "Kontext"], ["cost", "Kosten"]];
   function rowsSetHTML() {
     const r = H.agentRows(), sets = r.lines === 2 ? [r.two] : r.lines === 3 ? r.three : [];
-    return '<div class="row"><div class="lbl">Zeilen je Agent<small>Einzeilig zeigt nur der offene Agent Modell, Modus und Effort. Gilt auf allen Geräten.</small></div><div class="chips">' +
+    return '<div class="row"><div class="lbl">Zeilen je Agent<small>Einzeilig zeigt nur der offene Agent Modell, Modus und Effort.</small></div><div class="chips">' +
       [1, 2, 3].map(n => '<button type="button" data-row-lines="' + n + '" aria-pressed="' + (r.lines === n) + '">' + n + '</button>').join("") + '</div></div>' +
       sets.map((p, i) => '<div class="row col"><div class="lbl">' + esc(T("Zeile {n} zeigt", { n: i + 2 })) + (i ? "" : '<small>Was ein Agent nicht hat, fällt weg. Die Art steht nur bei anderen als Claude, Kosten gibt es nur bei Claude.</small>') + '</div><div class="chips">' +
         ROW_NAMES.map(([k, l]) => '<button type="button" data-row-part="' + (i + 2) + ':' + k + '" aria-pressed="' + p.includes(k) + '">' + l + '</button>').join("") + '</div></div>').join("");
@@ -109,20 +116,27 @@
       H.renderList();
     });
   });
+  // Stand neben dem Titel einer zugeklappten Gruppe
+  const FOLD_SUM = {
+    tgGroup: () => { const v = integ.tg; if (!v) return ""; const g = v.groups || [], d = g.find(x => x.id === v.chat); return !v.keyHint ? "Nicht eingerichtet" : esc(PL(g.length, "{n} Gruppe", "{n} Gruppen") + (d ? ", " + T("Standard: {name}", { name: d.title || d.id }) : "")); },
+    mailGroup: () => { const m = integ.mail; return !m ? "" : m.smtp ? '<span data-noi18n>' + esc(m.smtp.from) + '</span>' : "Nicht eingerichtet"; },
+    mcpGroup: () => { const v = integ.mcp; return !v ? "" : !v.configured ? "Nicht eingerichtet" : (MCP_OPTS.find(o => o[0] === v.mode) || MCP_OPTS[0])[1]; },
+    mcpsGroup: () => { const v = integ.mcps; return v && v.servers ? esc(PL(v.servers.length, "{n} Server", "{n} Server")) : ""; },
+  };
+  const sfold = (id, title, inner) => H.fold(id, title, FOLD_SUM[id] ? FOLD_SUM[id]() : "", inner);
   function settingsPane() {
-    const ex = H.S.agents[0] ? H.S.agents[0].project : "Projekt";
     const secs = {
       general:
-        sblock("Sprache, Zeit und Name", '<div class="group"><div class="row"><div class="lbl">Sprache der App<small>Gilt für alle Geräte</small></div><div class="chips">' +
+        sblock("Sprache, Zeit und Name", '<div class="group"><div class="row"><div class="lbl">Sprache der App</div><div class="chips">' +
           '<button type="button" data-lang="en" aria-pressed="' + (I18N.lang === "en") + '">English</button><button type="button" data-lang="de" aria-pressed="' + (I18N.lang === "de") + '">Deutsch</button></div></div>' +
-          '<div class="row"><div class="lbl">Zeitformat<small>Gilt für alle Geräte</small></div><div class="chips">' +
+          '<div class="row"><div class="lbl">Zeitformat</div><div class="chips">' +
           [["", "Automatisch"], ["24", "24h"], ["12", "12h"]].map(([v, l]) => '<button type="button" data-clock="' + v + '" aria-pressed="' + (I18N.clock === v) + '">' + l + '</button>').join("") + '</div></div>' +
-          '<div class="row col"><div class="lbl">Datumsformat<small>Gilt für alle Geräte</small></div><div class="chips">' +
+          '<div class="row col"><div class="lbl">Datumsformat</div><div class="chips">' +
           [["", "Automatisch"], ["dmy.", "31.12.2026"], ["dmy/", "31/12/2026"], ["mdy/", "12/31/2026"], ["ymd-", "2026-12-31"]].map(([v, l]) => '<button type="button" data-datefmt="' + v + '" aria-pressed="' + (I18N.datefmt === v) + '">' + l + '</button>').join("") + '</div></div>' +
-          '<div class="row"><div class="field" style="flex:1;margin:0"><label for="sName">Name der App</label><input id="sName" maxlength="30" autocomplete="off" value="' + esc(H.settings.name || "herdr") + '"><small>Oben links, im Titel des Tabs und in Push-Nachrichten, auf allen Geräten</small></div><button type="button" class="btn" data-name-save>Speichern</button></div></div>') +
+          '<div class="row"><div class="field" style="flex:1;margin:0"><label for="sName">Name der App</label><input id="sName" maxlength="30" autocomplete="off" value="' + esc(H.settings.name || "herdr") + '"><small>Oben links, im Titel des Tabs und in Push-Nachrichten</small></div><button type="button" class="btn" data-name-save>Speichern</button></div></div>') +
         sblock("Liste", '<div class="group" id="briefGroup">' + briefSetHTML() + '</div><div class="group" id="rowsGroup">' + rowsSetHTML() + '</div>') +
         sblock("Darstellung", '<div class="group">' +
-          '<div class="row"><div class="lbl">Hell oder dunkel<small>Gilt für alle Geräte</small></div><div class="chips">' +
+          '<div class="row"><div class="lbl">Hell oder dunkel</div><div class="chips">' +
           [["auto", "Automatisch"], ["light", "Hell"], ["dark", "Dunkel"]].map(([v, l]) => '<button type="button" data-theme-set="' + v + '" aria-pressed="' + (THEME.value === v) + '">' + l + '</button>').join("") + '</div></div></div>'),
       notify:
         sblock("Push auf diesem Gerät", '<div class="group" id="pushGroup"><div class="row"><div class="lbl">Push-Nachrichten<small id="pushInfo">Prüfe …</small></div><span id="pushAction"></span></div></div>') +
@@ -130,43 +144,39 @@
           '<button type="button" class="btn small" data-pling-test>Probehören</button>' +
           '<button type="button" class="switch" role="switch" data-pling-sw aria-checked="' + !!(window.HerdrPling && HerdrPling.on()) + '" aria-label="Ton, wenn ein Agent fertig ist"></button></div></div>') +
         sblock("Benachrichtigen, wenn ein Agent", '<div class="group">' + sw("blocked", "auf eine Freigabe wartet", "Kommt auch in der Ruhezeit, außer „Auch keine Freigaben“ ist an", H.settings.notify.blocked) +
-          sw("ask", "Agent-Titel und Frage zeigen", "Bei Freigaben: wer fragt und was. Aus: nur „Freigabe nötig“.", H.settings.notify.ask !== false) +
-          sw("buttons", "Antwort-Knöpfe in der Mitteilung", "Nur wenn Befehl und Frage ganz zu sehen sind. Sonst und auf dem iPhone öffnet Antippen den Agent.", H.settings.notify.buttons !== false) + sw("done", "fertig ist", "", H.settings.notify.done) + sw("working", "anfängt zu arbeiten", "Meist zu viel, darum aus", H.settings.notify.working) +
-          sw("detail", "KI-Zusammenfassung bei „fertig“", "Eine Zeile in der Mitteilung: was gemacht wurde oder welche Frage offen ist. Aus: nur Projekt und Status.", H.settings.notify.detail === true) + '</div>') +
-        (H.hangSetHTML ? sblock("Hänger-Wächter", sgroup("hangGroup", H.hangSetHTML())) : "") +
-        (H.weekSetHTML ? sblock("Wochenlimit je Agent", sgroup("weekGroup", H.weekSetHTML())) : "") +
-        (H.daySetHTML ? sblock("Tagesrückblick", sgroup("dayGroup", H.daySetHTML())) : "") +
+          sub(sw("ask", "Agent-Titel und Frage zeigen", "Wer fragt und was. Aus: nur „Freigabe nötig“.", H.settings.notify.ask !== false)) +
+          sub(sw("buttons", "Antwort-Knöpfe in der Mitteilung", "Nur wenn Befehl und Frage ganz zu sehen sind. Sonst und auf dem iPhone öffnet Antippen den Agent.", H.settings.notify.buttons !== false)) +
+          sw("done", "fertig ist", "", H.settings.notify.done) +
+          sub(sw("detail", "Mit KI-Zusammenfassung", "Eine Zeile: was gemacht wurde oder welche Frage offen ist. Aus: nur Projekt und Status.", H.settings.notify.detail === true)) +
+          sw("working", "anfängt zu arbeiten", "Meist zu viel, darum aus", H.settings.notify.working) + '</div>') +
         sblock("Ruhe", '<div class="group">' + sw("quiet", "Ruhezeit", "Dann kommen kein „Fertig“, kein „Arbeitet“ und kein Ton. Der PR-Wächter meldet sich erst danach.", H.settings.quiet) + quietHoursHTML() +
           sw("quietAll", "Auch keine Freigaben", "Dann kommen in der Ruhezeit auch keine Freigaben. Tagesrückblick, Aufträge, Warnungen der App und Nachrichten, die ein Agent selbst verschickt, kommen trotzdem.", H.settings.quietAll === true) + '</div>') +
         sblock("Stumme Projekte", sgroup("muteProjGroup", mutedProjectsHTML())) +
-        sblock("So sieht eine Push-Nachricht aus", '<div class="lock"><div class="clock">' + new Date().toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) + '</div><div class="date">' + I18N.date(new Date(), { weekday: "long", day: "numeric", month: "long" }) + '</div>' +
-          '<div class="notif"><div class="ic">' + esc((H.settings.name || "h").charAt(0).toLowerCase()) + '</div><div class="a">' + esc(ex) + ' wartet auf dich</div><div class="w">jetzt</div><div class="b">Titel der Sitzung</div></div></div>') +
-        (feat().telegram ? sblock("Telegram", sgroup("tgGroup", tgSetHTML())) : "") +
-        sblock("E-Mail", sgroup("mailGroup", mailSetHTML())),
-      agents:
-        sblock("Konten", sgroup("acctGroup", acctSetHTML())) +
+        (H.hangSetHTML ? sblock("Hänger-Wächter", sgroup("hangGroup", H.hangSetHTML())) : "") +
+        (H.weekSetHTML ? sblock("Wochenlimit je Agent", sgroup("weekGroup", H.weekSetHTML())) : "") +
+        (H.daySetHTML ? sblock("Tagesrückblick", sgroup("dayGroup", H.daySetHTML())) : ""),
+      models:
         sblock("KI-Standardmodelle", sgroup("modelDefaultsGroup", modelDefaultsHTML())) +
         sblock("Standard-Effort je Modell", sgroup("effortDefaultsGroup", H.effortDefaultsHTML())) +
         sblock("Hintergrund-KI", sgroup("aiGroup", aiSetHTML())) +
-        (feat().kinds.includes("opencode") ? sblock("Eigene API-Endpunkte (opencode)", sgroup("ocepGroup", ocepSetHTML())) : "") +
-        sblock("Bei jeder Nachricht mitschicken", sgroup("everyGroup", everySetHTML())) +
-        sblock("Übergabe zwischen Agents", sgroup("handoverGroup", handoverSetHTML())) +
-        sblock("Prompts", sgroup("optGroup", optSetHTML()) + sgroup("statusGroup", statusSetHTML())) +
-        sblock("Vertrauen", sgroup("trustGroup", trustSetHTML())) +
-        (feat().kinds.some(k => k === "claude" || k === "codex" || k === "opencode") ? sblock("Freigabe-Regeln", '<div class="group"><div class="row"><div class="lbl">Immer erlaubt<small>Regeln, mit denen die Agents Routinebefehle ohne Nachfrage ausführen. Ansehen, löschen, von Hand ergänzen.</small></div><button type="button" class="btn" data-permrules>Verwalten</button></div></div>') : "") +
-        sblock("Leitagent", sgroup("leadGroup", leadSetHTML())) +
-        (H.capSetHTML && feat().kinds.includes("claude") ? sblock("Kostendeckel", sgroup("capGroup", H.capSetHTML())) : "") +
-        sblock("Arbeitsspeicher", sgroup("sleepGroup", sleepSetHTML())),
+        (feat().kinds.includes("opencode") ? sblock("Eigene API-Endpunkte (opencode)", sgroup("ocepGroup", ocepSetHTML())) : ""),
+      agents:
+        sblock("Anweisungen", smerge(sgroup("everyGroup", everySetHTML()) + sgroup("optGroup", optSetHTML()) + sgroup("statusGroup", statusSetHTML()) + sgroup("handoverGroup", handoverSetHTML()))) +
+        sblock("Freigaben und Vertrauen", smerge(sgroup("trustGroup", trustSetHTML()) +
+          (feat().kinds.some(k => k === "claude" || k === "codex" || k === "opencode") ? '<div class="group"><div class="row"><div class="lbl">Immer erlaubt<small>Regeln, mit denen die Agents Routinebefehle ohne Nachfrage ausführen. Ansehen, löschen, von Hand ergänzen.</small></div><button type="button" class="btn" data-permrules>Verwalten</button></div></div>' : ""))) +
+        sblock("Limits", smerge(sgroup("leadGroup", leadSetHTML()) + (H.capSetHTML && feat().kinds.includes("claude") ? sgroup("capGroup", H.capSetHTML()) : ""))) +
+        sblock("Ruhige Agents", smerge(sgroup("sleepGroup", sleepSetHTML()) + sgroup("autoCloseGroup", autoCloseHTML()))),
+      conn:
+        sblock("Konten", sgroup("acctGroup", acctSetHTML())) +
+        sblock("Nachrichten und Dienste", '<div class="sfolds">' + (feat().telegram ? sfold("tgGroup", "Telegram", tgSetHTML()) : "") + sfold("mailGroup", "E-Mail", mailSetHTML()) + '</div>') +
+        sblock("MCP", '<div class="sfolds">' + sfold("mcpGroup", "Fernsteuerung von außen", mcpSetHTML()) + sfold("mcpsGroup", "MCP-Server für die Agents", mcpsSetHTML()) + '</div>'),
       voice:
         sblock("Spracheingabe", sgroup("voiceGroup", voiceSetHTML())) +
         sblock("Gespräch und Stimme", sgroup("ttsGroup", ttsSetHTML())),
       assistant: sblock("", '<div id="asstAdmin" class="asst" data-noi18n></div>'),
       features:
         sblock("Ein- und ausschalten", sgroup("featGroup", featSetHTML())) +
-        (H.prwSetHTML ? sblock("PR-Wächter", sgroup("prwGroup", H.prwSetHTML())) : "") +
-        sblock("Fernsteuerung (MCP)", sgroup("mcpGroup", mcpSetHTML())) +
-        (H.S.browser ? sblock("Browser", sgroup("browserSetGroup", browserSetHTML())) : "") +
-        sblock("MCP-Server für die Agents", sgroup("mcpsGroup", mcpsSetHTML())),
+        (H.S.browser ? sblock("Browser", sgroup("browserSetGroup", browserSetHTML())) : ""),
       data:
         sblock("Anmeldung", sgroup("secGroup", secSetHTML()), ' id="secWrap"' + (integ.sec ? "" : " hidden")) +
         sblock("Sichern und umziehen", sgroup("bkGroup", bkSetHTML())) +
@@ -176,8 +186,7 @@
       system:
         sblock("Systemzustand", sgroup("doctorGroup", doctorSetHTML())) +
         sblock("Update", sgroup("updGroup", updSetHTML())) +
-        '<div class="sblock" id="prWrap">' + prSetHTML() + '</div>',
-      help:
+        '<div class="sblock" id="prWrap">' + prSetHTML() + '</div>' +
         sblock("Rückmeldung", '<div class="group"><div class="row"><div class="lbl">Etwas geht nicht?<small>Landet privat beim Projekt, über den Einreichungsdienst. Vor dem Senden siehst du genau, was rausgeht, Schlüssel, Adressen und Namen werden geschwärzt.</small></div><button type="button" class="btn" data-report="bug">Melden</button></div>' +
           '<div class="row"><div class="lbl">Idee oder Wunsch?<small>Schlag eine neue Funktion oder Verbesserung vor. Landet ebenfalls privat beim Projekt.</small></div><button type="button" class="btn" data-report="idea">Vorschlagen</button></div></div>'),
     };
@@ -193,12 +202,15 @@
       '</div></div>';
   }
   // Bereich wählen; am Handy ohne Bereich die Übersicht, am Rechner (breit genug für die Leiste) immer ein Bereich
-  const setWide = () => { const m = $("#p-main"); return !!m && m.clientWidth >= 760; };
+  // Dazwischen (kleiner Laptop, Tablet) steht die Leiste als Zeile über dem Inhalt
+  const setWide = () => { const m = $("#p-main"); return !!m && m.clientWidth >= 560; };
   function applySec(scrollTop) {
     const w = $(".setwrap"); if (!w) return;
     const wide = setWide();
     w.classList.toggle("wide", wide);
+    w.classList.toggle("mid", wide && $("#p-main").clientWidth < 760);
     if (setSec && !setSecs().some(x => x.id === setSec)) setSec = null;
+    H.setSecId = setSec;
     const sec = setSec || (wide ? SET_SECS[0].id : null);
     w.classList.toggle("insec", !!setSec);
     w.querySelectorAll(".ssec").forEach(x => x.classList.toggle("on", x.dataset.sec === sec));
@@ -217,10 +229,10 @@
     if ($(".set")) $(".set").scrollTop = y;
   }
   function openSec(id) {
-    setSec = id || null;
+    setSec = SEC_OLD[id] || id || null;
     try { if (setSec) sessionStorage.setItem("herdr-setsec", setSec); else sessionStorage.removeItem("herdr-setsec"); } catch (_) {}
     const q = $("#sSearch"); if (q && q.value) { q.value = ""; setSearch(""); }
-    applySec(true);
+    applySec(true); H.syncHash();
   }
   // Suche: passende Gruppen aus allen Bereichen, in einer Gruppe mit passendem Titel alle Zeilen, sonst nur die passenden
   function setSearch(q) {
@@ -235,7 +247,19 @@
         const title = (b.querySelector(".gh") || {}).textContent || "";
         const all = !n || title.toLowerCase().includes(n) || (sec.querySelector(".shead h2") || {}).textContent.toLowerCase().includes(n);
         let show = all;
-        b.querySelectorAll(".row").forEach(r => { const m = all || r.textContent.toLowerCase().includes(n); r.classList.toggle("snomatch", !m); if (m) show = true; });
+        // Klappgruppen zählen einzeln: passt ihr Titel, zeigen sie alle Zeilen; Treffer klappen auf, danach steht alles wie vorher
+        const folds = [...b.querySelectorAll("details.sfold")], hits = new Map(folds.map(d => [d, all || d.querySelector(".ft1").textContent.toLowerCase().includes(n)]));
+        b.querySelectorAll(".row").forEach(r => {
+          const d = r.closest("details.sfold"), m = (d ? hits.get(d) === true : all) || r.textContent.toLowerCase().includes(n);
+          r.classList.toggle("snomatch", !m);
+          if (m) { show = true; if (d && !hits.get(d)) hits.set(d, "row"); }
+        });
+        for (const d of folds) {
+          const hit = !!hits.get(d);
+          d.classList.toggle("snomatch", !hit); if (hit) show = true;
+          if (n) { if (d.dataset.was === undefined) d.dataset.was = d.open ? "1" : ""; d.open = hit; }
+          else if (d.dataset.was !== undefined) { d.open = d.dataset.was === "1"; delete d.dataset.was; }
+        }
         if (!b.querySelector(".row") && !all) show = b.textContent.toLowerCase().includes(n);
         b.classList.toggle("snomatch", !show);
         if (show) hit = true;
@@ -456,11 +480,12 @@
       kind("agy", "Antigravity", "Agent mit Google-Konto (Antigravity CLI, Gemini 4)") +
       kind("opencode", "OpenCode", "Agent mit eigenen Modellen, lokal oder in der Cloud") +
       (v.docker ? browserRow(v, row) : row("browser", "Browser-Tab", a.browser ? "Chrome der Agents ansehen und bedienen" : "nicht eingerichtet, einrichten mit install.sh", f.browser && a.browser, a.browser)) +
-      row("telegram", "Telegram", "Für Aufträge, PR-Wächter und Tagesrückblick. Einrichten unter Benachrichtigungen", f.telegram, true) +
-      row("mail", "E-Mail für Aufträge", a.smtp ? "Versand aus der App über deinen Mailserver (unter Benachrichtigungen, E-Mail)" : a.mailMcp ? "kein Mailserver eingerichtet, der Agent schickt über sein Mail-Werkzeug" : "unter Benachrichtigungen bei E-Mail einen Mailserver eintragen", f.mail, true) +
+      row("telegram", "Telegram", "Für Aufträge, PR-Wächter und Tagesrückblick. Einrichten unter Verbindungen", f.telegram, true) +
+      row("mail", "E-Mail für Aufträge", a.smtp ? "Versand aus der App über deinen Mailserver (unter Verbindungen, E-Mail)" : a.mailMcp ? "kein Mailserver eingerichtet, der Agent schickt über sein Mail-Werkzeug" : "unter Verbindungen bei E-Mail einen Mailserver eintragen", f.mail, true) +
       row("assistant", "Persönlicher Assistent", a.assistant ? (f.assistant ? "Sprechen über den eigenen Knopf in der Leiste, verwalten im Bereich Assistent" : "Gespräch mit Gesicht und Stimme, Spracherkennung und Stimme laufen auf deinem eigenen Rechner") : "noch nicht eingerichtet, siehe docs/configuration.md", f.assistant && a.assistant, a.assistant) +
       row("search", "Suche in allen Verläufen", a.rg ? "über ripgrep" : "ripgrep fehlt", f.search, a.rg || f.search) +
       row("gh", "Pull Requests und CI", a.gh ? "über die GitHub CLI" : "GitHub CLI fehlt", f.gh, a.gh || f.gh) +
+      '<div class="row"><div class="lbl">PR-Wächter<small>Meldet Pull Requests, die nicht von selbst weiterkommen. Einschalten und einstellen auf seiner Seite</small></div><button type="button" class="btn" data-tab="prwatch">Öffnen</button></div>' +
       row("answers", "Antwortknöpfe", answersSub(v.answers), v.answers.state !== "aus", Object.values(v.answers.agents).some(x => x !== "eigen")) +
       (a.claude && f.kinds.includes("claude") ? row("tips", "Tipps in Claude Code", "Plugin „You should know“ mit „Wusste ich schon“", v.tips, true) : "") +
       (f.kinds.some(k => k === "codex" || k === "agy" || k === "opencode") ? row("agentTips", "Tipps für Codex, Antigravity und opencode", "Karte über dem Eingabefeld, gemerkt auf dem Server", f.agentTips !== false, true) : "") +
@@ -953,10 +978,10 @@
     groups.map(g => {
       const def = g.id === v.chat;
       return '<div class="row tgrow"><div class="lbl">' + esc(g.title || "Ohne Namen") + (def ? ' <span class="tgdef">Standard</span>' : "") + '<small>' + esc(g.id) + (def ? " · allgemeine Meldungen und alles, wofür keine andere Gruppe gewählt ist" : "") + '</small></div>' +
-        '<div class="btnrow">' + (def ? "" : '<button type="button" class="btn" data-gdef="' + esc(g.id) + '">Als Standard</button>') +
+        '<details class="rmore"><summary class="btn small" aria-label="Aktionen" title="Aktionen">…</summary><div class="btnrow">' + (def ? "" : '<button type="button" class="btn" data-gdef="' + esc(g.id) + '">Als Standard</button>') +
         '<button type="button" class="btn" data-gtest="' + esc(g.id) + '">Test</button>' +
         (g.title ? "" : '<button type="button" class="btn" data-gname="' + esc(g.id) + '">Namen holen</button>') +
-        '<button type="button" class="btn danger" data-gdel="' + esc(g.id) + '">Entfernen</button></div></div>';
+        '<button type="button" class="btn danger" data-gdel="' + esc(g.id) + '">Entfernen</button></div></details></div>';
     }).join("") +
     '<div class="row col">' +
       '<div class="lbl">Gruppe hinzufügen<small>Bot in die Gruppe aufnehmen, dann die Chat-ID eintragen. Die steht z. B. in web.telegram.org in der Adresse der Gruppe (Zahl mit Minus).</small></div>' +
@@ -981,6 +1006,17 @@
   const MCP_AUTO = [[0, "Aus"], [1, "1 Std"], [3, "3 Std"], [6, "6 Std"], [12, "12 Std"], [24, "1 Tag"]];
   let mcpCheck = null, mcpChecking = false;
   let mcpEdit = false;
+  const mcpOpen = {};
+  document.addEventListener("toggle", e => { const k = e.target && e.target.dataset && e.target.dataset.mcpmore; if (k) mcpOpen[k] = e.target.open; }, true);
+  // Erledigte Agents beenden (server/mcp.ts autoClose), steht neben dem Schlafenlegen, weil beides ruhige Agents betrifft
+  function autoCloseHTML() {
+    const v = integ.mcp; if (!v) return "";
+    const ac = v.autoClose || { hours: 0, scope: "mcp" };
+    const auto = '<div class="row col"><div class="lbl">' + esc(T("Erledigte Agents automatisch beenden")) + '<small>' + esc(T("Fertige Agents, die so lange ruhig sind, beendet die App und legt sie archiviert in die Liste der beendeten Agents; dort lassen sie sich fortsetzen. Was arbeitet, fragt oder Nachrichten in der Warteschlange hat, bleibt.")) + '</small></div>' +
+      '<div class="chips">' + MCP_AUTO.map(([h, l]) => '<button type="button" data-mcp-auto="' + h + '" aria-pressed="' + (ac.hours === h) + '">' + esc(T(l)) + '</button>').join("") + '</div>' +
+      (ac.hours ? '<div class="chips">' + [["mcp", "Nur per Fernsteuerung gestartete"], ["all", "Alle"]].map(([sc, l]) => '<button type="button" data-mcp-auto-scope="' + sc + '" aria-pressed="' + (ac.scope === sc) + '">' + esc(T(l)) + '</button>').join("") + '</div>' : "") + '</div>';
+    return auto;
+  }
   function mcpSetHTML() {
     const v = integ.mcp;
     if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
@@ -1027,16 +1063,13 @@
     const on = lvl => v.mode === "full" || (v.mode === "read" && lvl === "read");
     const tools = '<ul class="mcptools">' + MCP_TOOLS.map(([n, lvl, d]) => '<li class="' + (on(lvl) ? "on" : "off") + '"><span>' + (on(lvl) ? "✓" : "·") + '</span><code>' + n + '</code> ' + esc(T(d)) + ' <small>' + esc(lvl === "full" ? T("Lesen und steuern") : T("ab Nur lesen")) + '</small></li>').join("") + '</ul>';
     const mode = '<div class="row col"><div class="lbl">Zugriff von außen<small>Ein eigener Connector, etwa in Claude im Web oder per Sprache, sieht deine Agents, Projekte, Verläufe und offene Fragen und durchsucht Projekte, Verläufe und Dateien. „Lesen und steuern“ erlaubt zusätzlich Nachrichten senden, Fragen beantworten und neue Agents starten. Vorher fragt der Assistent dich, jede Aktion steht in der Aktivität.</small></div>' +
-      '<div class="chips">' + MCP_OPTS.map(([m, l]) => '<button type="button" data-mcp-mode="' + m + '" aria-pressed="' + (v.mode === m) + '">' + l + '</button>').join("") + '</div>' + tools + '</div>';
+      '<div class="chips">' + MCP_OPTS.map(([m, l]) => '<button type="button" data-mcp-mode="' + m + '" aria-pressed="' + (v.mode === m) + '">' + l + '</button>').join("") + '</div>' + (v.url ? '<div class="btnrow"><button type="button" class="btn" data-copy="' + esc(v.url) + '">Adresse kopieren</button>' + checkBtn + '</div>' : "") + '</div>';
     const max = v.mode === "full" ? '<div class="row col"><div class="lbl">Höchstens laufende Agents beim Start von außen<small>' + esc(T("start_agent startet keinen weiteren Agent, wenn schon so viele laufen. In der App selbst gilt die Grenze nicht.")) + '</small></div>' +
       '<div class="chips">' + MCP_MAX.map(n => '<button type="button" data-mcp-max="' + n + '" aria-pressed="' + ((v.maxAgents || 20) === n) + '">' + n + '</button>').join("") + '</div></div>' : "";
-    const ac = v.autoClose || { hours: 0, scope: "mcp" };
-    const auto = '<div class="row col"><div class="lbl">' + esc(T("Erledigte Agents automatisch beenden")) + '<small>' + esc(T("Fertige Agents, die so lange ruhig sind, beendet die App und legt sie archiviert in die Liste der beendeten Agents; dort lassen sie sich fortsetzen. Was arbeitet, fragt oder Nachrichten in der Warteschlange hat, bleibt.")) + '</small></div>' +
-      '<div class="chips">' + MCP_AUTO.map(([h, l]) => '<button type="button" data-mcp-auto="' + h + '" aria-pressed="' + (ac.hours === h) + '">' + esc(T(l)) + '</button>').join("") + '</div>' +
-      (ac.hours ? '<div class="chips">' + [["mcp", "Nur per Fernsteuerung gestartete"], ["all", "Alle"]].map(([sc, l]) => '<button type="button" data-mcp-auto-scope="' + sc + '" aria-pressed="' + (ac.scope === sc) + '">' + esc(T(l)) + '</button>').join("") + '</div>' : "") + '</div>';
     const fileMb = '<div class="row col"><div class="lbl">' + esc(T("Dateien durchsuchen bis")) + '<small>' + esc(T("Größere Dateien überspringt die Suche von außen (search). Höhere Werte finden mehr, die Suche dauert dann länger.")) + '</small></div>' +
       '<div class="chips">' + MCP_FILE_MB.map(n => '<button type="button" data-mcp-file="' + n + '" aria-pressed="' + ((v.searchMaxFileMb || 10) === n) + '">' + n + ' MB</button>').join("") + '</div></div>';
-    return mode + max + auto + fileMb + status + result + (mcpEdit ? steps + form : "");
+    const more = (id, title, inner) => '<details class="mcpmore" data-mcpmore="' + id + '"' + (mcpOpen[id] ? " open" : "") + '><summary>' + esc(title) + '</summary>' + inner + '</details>';
+    return mode + result + more("tools", T("Werkzeuge ({n})", { n: MCP_TOOLS.length }), tools) + more("setup", T("Verbindung und Einrichtung"), status + (mcpEdit ? steps + form : "")) + more("adv", T("Erweitert"), max + fileMb);
   }
   function mcpCheckHTML(c) {
     const it = (ok, l) => '<li>' + (ok ? "✓ " : "✗ ") + esc(T(l)) + '</li>';
@@ -1060,11 +1093,12 @@
   function nightSetHTML() {
     const v = integ.night;
     if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
-    const s = (k, label, sub) => '<div class="row"><div class="lbl">' + label + '<small>' + sub + '</small></div><button type="button" class="switch" role="switch" data-nc-sw="' + k + '" aria-checked="' + !!v[k] + '" aria-label="' + label + '"></button></div>';
     const days = [...new Set([1, 3, 7, 14, 30, 90, v.minDays])].sort((a, b) => a - b);
-    return s("on", "Nachts aufräumen", "Löscht Worktrees und lokale Branches beendeter Agents, deren Pull Request gemergt oder geschlossen ist. Nie bei ungespeicherten oder nicht gepushten Änderungen, nie den Standard-Branch. Branches auf GitHub bleiben.") +
-      s("dry", "Nur Probelauf", "Zeigt nur, was gelöscht würde. Erst ausgeschaltet wird wirklich gelöscht.") +
-      '<div class="row"><label class="lbl" for="ncTime">Uhrzeit<small>Uhrzeit des Servers</small></label><input id="ncTime" class="nctime" type="time" required value="' + esc(v.time) + '"></div>' +
+    const m = !v.on ? "off" : v.dry ? "dry" : "del";
+    return '<div class="row col"><div class="lbl">Nachts aufräumen<small>Betrifft Worktrees und lokale Branches beendeter Agents, deren Pull Request gemergt oder geschlossen ist. Nie bei ungespeicherten oder nicht gepushten Änderungen, nie den Standard-Branch. Branches auf GitHub bleiben.</small></div>' +
+      '<div class="chips">' + [["off", "Aus"], ["dry", "Nur anzeigen"], ["del", "Aufräumen"]].map(([k, l]) => '<button type="button" data-nc-mode="' + k + '" aria-pressed="' + (m === k) + '">' + l + '</button>').join("") + '</div>' +
+      '<small class="muted">' + (m === "off" ? "Es passiert nichts." : m === "dry" ? "Zeigt nach jedem Lauf, was gelöscht würde, löscht aber nichts." : "Löscht jede Nacht wirklich.") + '</small></div>' + (m === "off" ? "" :
+      '<div class="row"><div class="lbl">Uhrzeit<small>Uhrzeit des Servers</small></div>' + H.timeField("ncTime", v.time, T("Uhrzeit")) + '</div>') +
       '<div class="row col"><div class="lbl">Mindestalter in Tagen<small>So lange darf sich nichts getan haben: kein Commit, kein Agent, Pull Request schon so lange zu</small></div><div class="chips">' +
       days.map(n => '<button type="button" data-nc-days="' + n + '" aria-pressed="' + (v.minDays === n) + '">' + n + '</button>').join("") + '</div></div>' +
       '<div class="row col">' + nightLastHTML(v) + '<div class="btnrow"><button type="button" class="btn" data-nc-run' + (v.running || !v.gh ? " disabled" : "") + '>' + (v.running ? "Prüfe …" : "Probelauf jetzt starten") + '</button></div></div>';
@@ -1191,20 +1225,20 @@
     const on = v.on !== false && !!v.text;
     const st = on ? ks.map(k => '<span data-noi18n>' + esc(EVERY_NAMES[k] || k) + '</span> ' + (v.agents[k] ? "<span>eingetragen</span>" : "<span>fehlt, Speichern trägt es ein</span>")).join(" · ") : "";
     // Schalter an/aus behält den Text; nur Speichern ändert ihn
-    return '<div class="row"><div class="lbl">Prompt bei jeder Nachricht<small><span>' + (!v.text ? "Erst unten einen Text eintragen und speichern." : on ? "An: die Agents bekommen den Text mit jeder Nachricht." : "Aus: der Text bleibt gespeichert, die Agents bekommen ihn nicht.") + '</span>' +
+    return '<div class="row"><div class="lbl">Prompt bei jeder Nachricht<small><span>' + (!v.text ? "Noch kein Text eingetragen." : on ? "An: die Agents bekommen den Text mit jeder Nachricht." : "Aus: der Text bleibt gespeichert, die Agents bekommen ihn nicht.") + '</span>' +
       (st ? "<br>" + st : "") + ((v.errors || []).length ? '<br><span data-noi18n>' + esc(v.errors.join("; ")) + "</span>" : "") + '</small></div>' +
       '<button type="button" class="switch" role="switch" data-every-on aria-checked="' + on + '" aria-label="Prompt bei jeder Nachricht"' + (v.text ? "" : " disabled") + '></button></div>' +
-      '<div class="row col"><div class="lbl">Text<small><span>Gilt aus der App wie im Terminal, nicht nur einmal beim Start wie CLAUDE.md, und sofort für alle laufenden Agents.</span>' +
+      '<details class="mcpmore" data-mcpmore="every"' + (mcpOpen.every ? " open" : "") + '><summary>' + (v.text ? "Text ändern" : "Text eintragen") + '</summary><div class="row col"><div class="lbl"><small><span>Gilt aus der App wie im Terminal, nicht nur einmal beim Start wie CLAUDE.md, und sofort für alle laufenden Agents.</span>' +
       (v.agents && "codex" in v.agents ? " <span>Codex fragt beim nächsten Start einmal, ob es dem neuen Hook vertrauen soll.</span>" : "") + '</small></div>' +
-      '<div class="field"><label for="everyPrompt">Text</label><textarea id="everyPrompt" rows="8" spellcheck="false" maxlength="' + v.max + '" data-noi18n>' + esc(v.text) + '</textarea></div>' +
-      '<div class="btnrow"><button type="button" class="btn primary" data-every-save>Speichern</button></div></div>';
+      '<div class="field"><label for="everyPrompt">Text</label><textarea id="everyPrompt" rows="6" spellcheck="false" maxlength="' + v.max + '" data-noi18n>' + esc(v.text) + '</textarea></div>' +
+      '<div class="btnrow"><button type="button" class="btn primary" data-every-save>Speichern</button></div></div></details>';
   }
   // Übergabe (server/uebergabe.ts): Schalter und offene Punkte je Projekt; Erledigtes bleibt eine Woche zum Zurückholen stehen
   function handoverSetHTML() {
     const v = integ.handover;
     const head = sw("handover", "Offene Punkte übergeben", "Ist ein Agent fertig, kommen seine offenen Punkte nach Recollect. Der nächste Agent im selben Projekt bekommt sie zum Start.", H.settings.handover !== false);
     if (!v) return head;
-    const hint = v.ready ? "" : '<div class="row"><div class="lbl">Recollect fehlt<small>Unter Funktionen einen entfernten MCP-Server mit dem Namen recollect eintragen, bis dahin passiert nichts.</small></div></div>';
+    const hint = v.ready ? "" : '<div class="row"><div class="lbl">Recollect fehlt<small>Unter Verbindungen einen entfernten MCP-Server mit dem Namen recollect eintragen, bis dahin passiert nichts.</small></div></div>';
     const by = {};
     for (const p of v.points || []) (by[p.project] = by[p.project] || []).push(p);
     const row = p => '<div class="row"><div class="lbl"><span data-noi18n>' + (p.done ? "<s>" + esc(p.text) + "</s>" : esc(p.text)) + '</span><small><span data-noi18n>' + esc(p.project) + '</span> · <span>' + (p.done ? "Erledigt" : p.kind === "user" ? "Wartet auf dich" : "Zu tun") + '</span>' + (p.saved ? "" : " · <span>noch nicht in Recollect</span>") + '</small></div>' +
@@ -1223,11 +1257,11 @@
     if (!b) return '<div class="row"><div class="lbl">Lade …</div></div>';
     const c = b.container;
     const since = c.since ? I18N.dt(new Date(c.since), { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "";
-    return '<div class="row"><div class="lbl">Chrome-Container<small>' + (c.state === "running" ? "läuft seit " + esc(since) : esc(c.state)) + '</small></div>' + (b.canRestart === false ? "" : '<button type="button" class="btn" data-brestart>Neu starten</button>') + '</div>' +
+    return '<div class="row"><div class="lbl">Chrome-Container<small>' + (c.state === "running" ? "läuft seit " + esc(since) : esc(c.state)) + '</small></div>' + '</div>' +
       '<div class="row"><div class="lbl">DevTools-Port<small>' + (b.cdp.ok ? esc(b.cdp.browser || "erreichbar") : "nicht erreichbar") + '</small></div></div>' +
       // Ältere Server kennen das Schließen ungenutzter Tabs noch nicht
       (b.tabs ? '<div class="row col"><div class="lbl">Ungenutzte Tabs schließen<small>Tabs, die so lange weder sichtbar waren noch Adresse oder Titel geändert haben. Der letzte Tab bleibt immer offen.</small></div>' +
-        '<div class="chips"><button type="button" data-btabs-on="1" aria-pressed="' + b.tabs.on + '">An</button><button type="button" data-btabs-on="0" aria-pressed="' + !b.tabs.on + '">Aus</button></div>' +
+        '<button type="button" class="switch" role="switch" data-btabs-on="' + (b.tabs.on ? "0" : "1") + '" aria-checked="' + !!b.tabs.on + '" aria-label="Ungenutzte Tabs schließen"></button>' +
         field("bTabsMin", "Nach Minuten (5 bis 1440)", String(b.tabs.minutes), ' inputmode="numeric"') +
         (b.tabs.keep ? '<div class="field"><label for="bTabsKeep">Immer offen lassen</label><textarea id="bTabsKeep" rows="3" autocapitalize="off" spellcheck="false" placeholder="z. B. herdr-app.example.com">' + esc(b.tabs.keep.join("\n")) + '</textarea></div>' +
           '<small class="muted">Eine Adresse pro Zeile. Ohne Pfad gilt sie für die ganze Domain samt Subdomains, mit Pfad für alle Adressen, die so beginnen.</small>' : "") +
@@ -1639,6 +1673,8 @@
   const painted = {};
   function paintGroup(id, fn, fresh) {
     const g = $("#" + id); if (!g) return;
+    const su = FOLD_SUM[id] && document.querySelector('[data-foldsum="' + id + '"]');
+    if (su) { const x = FOLD_SUM[id](); if (su.innerHTML !== x) su.innerHTML = x; }
     const html = fn();
     if (painted[id] === html && g.dataset.painted === "1" && !fresh) return;
     const keep = {};
@@ -1670,6 +1706,7 @@
     paintGroup("storeGroup", storeSetHTML, f("storeGroup"));
     paintGroup("nightGroup", nightSetHTML, f("nightGroup"));
     paintGroup("mcpGroup", mcpSetHTML, f("mcpGroup"));
+    paintGroup("autoCloseGroup", autoCloseHTML, f("mcpGroup"));
     paintGroup("diskGroup", diskSetHTML, f("diskGroup"));
     paintGroup("statusGroup", statusSetHTML, f("statusGroup"));
     paintGroup("featGroup", featSetHTML, f("featGroup"));
@@ -1830,7 +1867,7 @@
       API.post("/api/settings/mcp/check", {}).then(c => { mcpCheck = c; }, e => toast(e.message)).finally(() => { mcpChecking = false; paintInteg("mcpGroup"); });
       return true;
     }
-    if (t.dataset.ncSw !== undefined) { nightSave({ [t.dataset.ncSw]: t.getAttribute("aria-checked") !== "true" }); return true; }
+    if (t.dataset.ncMode) { const m = t.dataset.ncMode; nightSave(m === "off" ? { on: false } : { on: true, dry: m === "dry" }); return true; }
     if (t.dataset.ncDays !== undefined) { nightSave({ minDays: Number(t.dataset.ncDays) }); return true; }
     if (t.hasAttribute("data-nc-run")) { t.disabled = true; API.post(NIGHT + "/run").then(nightGot, e => { toast(e.message); paintInteg("nightGroup"); }); return true; }
     if (t.dataset.storeDays !== undefined) { API.put("/api/settings/storage", { days: Number(t.dataset.storeDays) }).then(v => { integ.store = v; paintInteg(); toast("Gespeichert"); }, e => toast(e.message)); return true; }

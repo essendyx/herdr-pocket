@@ -117,7 +117,7 @@
     const chip = (attr, val, label, on) => '<button type="button" ' + attr + '="' + val + '" aria-pressed="' + !!on + '">' + label + '</button>';
     const sched = e.kind === "hourly" ? '<div class="field"><label for="jMin">Zur Minute</label><input id="jMin" type="number" min="0" max="59" value="' + e.minute + '"></div>'
       : e.kind === "custom" ? '<div class="field"><label for="jCron">Cron-Ausdruck</label><input id="jCron" value="' + esc(e.cron) + '" autocapitalize="off" spellcheck="false" placeholder="Minute Stunde Tag Monat Wochentag, z. B. 30 6 * * 1-5"></div>'
-      : '<div class="field"><label for="jTime">Uhrzeit</label><input id="jTime" type="time" value="' + esc(e.time) + '"></div>' +
+      : '<div class="field"><label for="jTime">Uhrzeit</label>' + window.HerdrApp.timeField("jTime", e.time, I18N.t("Uhrzeit")) + '</div>' +
         (e.kind === "weekly" ? '<div class="chips">' + DAYS().map(([d, l]) => chip("data-jday", d, l, e.days.includes(d))).join("") + '</div>' : "");
     const html = '<div class="sheet-wrap" data-close><div class="sheet gutter jedit" role="dialog" aria-label="Auftrag"><div class="grab"></div><h2>' + (e.id ? "Auftrag bearbeiten" : e.copy ? "Auftrag kopieren" : "Neuer Auftrag") + '</h2>' +
       '<div class="field"><label for="jName">Name</label><input id="jName" value="' + esc(e.name) + '" placeholder="z. B. Morgen-Briefing"></div>' +

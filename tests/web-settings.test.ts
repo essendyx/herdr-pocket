@@ -55,14 +55,14 @@ test("Einstellungen in Bereichen: Übersicht am Handy, Bereich öffnen und zurü
   await new Promise(r => setTimeout(r, 150));
   const wrap = d.querySelector(".setwrap")!;
   const on = () => [...d.querySelectorAll(".ssec.on")].map((x: any) => x.dataset.sec);
-  // Übersicht: acht Bereiche, keiner offen, Titel "Einstellungen"
-  expect([...d.querySelectorAll(".snav")].map((b: any) => b.dataset.sset)).toEqual(["general", "notify", "agents", "voice", "features", "data", "system", "help"]);
+  // Übersicht: neun Bereiche, keiner offen, Titel "Einstellungen"
+  expect([...d.querySelectorAll(".snav")].map((b: any) => b.dataset.sset)).toEqual(["general", "notify", "models", "agents", "conn", "voice", "features", "data", "system"]);
   expect(on()).toEqual([]);
   expect(wrap.classList.contains("insec")).toBe(false);
   // Jede Gruppe steckt in genau einem Bereich
   for (const id of ["pushGroup", "tgGroup", "mailGroup", "aiGroup", "modelDefaultsGroup", "trustGroup", "sleepGroup", "voiceGroup", "ttsGroup", "featGroup", "bkGroup", "storeGroup", "doctorGroup", "updGroup"])
     expect(d.getElementById(id)?.closest(".ssec")).not.toBeNull();
-  expect(d.getElementById("aiGroup")!.closest(".ssec")!.getAttribute("data-sec")).toBe("agents");
+  expect(d.getElementById("aiGroup")!.closest(".ssec")!.getAttribute("data-sec")).toBe("models");
   expect(d.querySelector('[data-clock="24"]')!.closest(".ssec")!.getAttribute("data-sec")).toBe("general");
   // Bereich öffnen: Titel wechselt, Zurück führt zur Übersicht
   (d.querySelector('[data-sset="notify"]') as any).click();
@@ -79,10 +79,11 @@ test("Einstellungen in Bereichen: Übersicht am Handy, Bereich öffnen und zurü
   const q = d.getElementById("sSearch") as any;
   q.value = "telegram"; q.dispatchEvent(new w.Event("input", { bubbles: true }));
   expect(wrap.classList.contains("searching")).toBe(true);
-  expect([...d.querySelectorAll(".ssec.shit")].map((x: any) => x.dataset.sec)).toEqual(["notify", "features"]);
-  const tgBlock = d.getElementById("tgGroup")!.closest(".sblock")!;
+  expect([...d.querySelectorAll(".ssec.shit")].map((x: any) => x.dataset.sec)).toEqual(["conn", "features"]);
+  const tgBlock = d.getElementById("tgGroup")!.closest("details")! as any;
+  expect(tgBlock.open).toBe(true);
   expect(tgBlock.classList.contains("snomatch")).toBe(false);
-  expect(d.getElementById("mailGroup")!.closest(".sblock")!.classList.contains("snomatch")).toBe(true);
+  expect(d.getElementById("mailGroup")!.closest("details")!.classList.contains("snomatch")).toBe(true);
   const featRows = [...d.querySelectorAll("#featGroup .row")].filter((r: any) => !r.classList.contains("snomatch"));
   expect(featRows.length).toBe(1);
   expect(featRows[0].textContent).toContain("Telegram");
@@ -91,6 +92,7 @@ test("Einstellungen in Bereichen: Übersicht am Handy, Bereich öffnen und zurü
   q.value = ""; q.dispatchEvent(new w.Event("input", { bubbles: true }));
   expect(wrap.classList.contains("searching")).toBe(false);
   expect(d.querySelectorAll(".snomatch").length).toBe(0);
+  expect(tgBlock.open).toBe(false);
   // Breit genug: Leiste links und immer ein Bereich offen (ohne Wahl der erste)
   Object.defineProperty(d.getElementById("p-main"), "clientWidth", { configurable: true, value: 1100 });
   w.dispatchEvent(new w.Event("resize"));
@@ -550,10 +552,9 @@ test("Systemzustand: Browser neu starten direkt an der Browser-Zeile, Lade-Zusta
     await tick(60);
     const g = d.getElementById("doctorGroup")!;
     const btn = () => g.querySelector("[data-doctor-brestart]") as any;
-    // Nur die Browser-Zeile hat den Knopf; der Knopf unter Funktionen bleibt
+    // Nur die Browser-Zeile hat den Knopf
     expect(g.querySelectorAll("[data-doctor-brestart]").length).toBe(1);
     expect(btn().closest(".dcheck").textContent).toContain("antwortet aber nicht");
-    expect(d.querySelector("[data-brestart]")).not.toBeNull();
     // Fehler: ein Tipp startet sofort, Knopf gesperrt, solange der Neustart läuft
     up = true;
     btn().click();
@@ -668,14 +669,15 @@ test("Fernsteuerung (MCP): Anleitung mit Rückruf-Adressen, Speichern, Prüfen, 
     await tick(40);
     await eventually(() => expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ maxAgents: 30 }));
     expect(g().querySelector('[data-mcp-max="30"]')!.getAttribute("aria-pressed")).toBe("true");
-    // Automatisch aufräumen: Leerlauf wählen, dann den Umfang
-    expect(g().querySelector('[data-mcp-auto="0"]')!.getAttribute("aria-pressed")).toBe("true");
-    expect(g().querySelector("[data-mcp-auto-scope]")).toBeNull();
-    (g().querySelector('[data-mcp-auto="3"]') as any).click();
+    // Automatisch beenden (steht unter Agents): Leerlauf wählen, dann den Umfang
+    const ac = () => d.getElementById("autoCloseGroup")!;
+    expect(ac().querySelector('[data-mcp-auto="0"]')!.getAttribute("aria-pressed")).toBe("true");
+    expect(ac().querySelector("[data-mcp-auto-scope]")).toBeNull();
+    (ac().querySelector('[data-mcp-auto="3"]') as any).click();
     await tick(40);
     await eventually(() => expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ autoClose: { hours: 3, scope: "mcp" } }));
-    expect(g().querySelector('[data-mcp-auto="3"]')!.getAttribute("aria-pressed")).toBe("true");
-    (g().querySelector('[data-mcp-auto-scope="all"]') as any).click();
+    expect(ac().querySelector('[data-mcp-auto="3"]')!.getAttribute("aria-pressed")).toBe("true");
+    (ac().querySelector('[data-mcp-auto-scope="all"]') as any).click();
     await tick(40);
     await eventually(() => expect(calls.filter(c => c.m === "PUT" && c.p === "/api/settings/mcp").at(-1)!.body).toEqual({ autoClose: { hours: 3, scope: "all" } }));
     // Größte Datei der Suche: Vorgabe 10 MB, auch wenn ein älterer Server nichts meldet
@@ -793,7 +795,7 @@ test("Einstellungen auf Englisch: Teilagents je Vorhaben übersetzt", async () =
     const d = w.document;
     await tick(60);
     const g = d.getElementById("leadGroup")!;
-    expect(g.closest(".sblock")!.querySelector(".gh")!.textContent).toBe("Lead agent");
+    expect(g.closest(".sblock")!.querySelector(".gh")!.textContent).toBe("Limits");
     expect(g.querySelector(".lbl")!.childNodes[0].textContent).toBe("Sub-agents per mission");
     expect(g.querySelector('[data-lead-limit="3"]')!.getAttribute("aria-pressed")).toBe("true");
     await w.happyDOM.abort(); w.close();

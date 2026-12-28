@@ -8,7 +8,7 @@
   const renderAll = (...a) => H.renderAll(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ goBack, loadActivity, loadChanges, loadFeed, loadOlder, markSeen, markTabs, openAgent, openShell, pollScreen,
-    postSeen, renderSide, setHash, setTab });
+    postSeen, renderSide, setHash, setTab, openRoute, restoreView, syncHash });
   // Navigation
   const isListTab = t => t === "agents" || t === "projects";
   function markTabs() {
@@ -31,31 +31,74 @@
       if (t === "prwatch") H.prwLoad();
       if (t === "backlog" && window.HerdrBacklog) window.HerdrBacklog.load();
     }
-    if (t === "browser") setHash("#browser"); else if (location.hash === "#browser") setHash("#");
-    markTabs(); renderAll();
+    markTabs(); renderAll(); syncHash();
   }
   // Offene Ansicht in der Adresse, damit Neuladen und Links passen. Nicht in der iPhone-App vom Home-Bildschirm:
   // dort nimmt iOS bei jeder Änderung der Adresse die Mikrofon-Erlaubnis zurück (WebKit-Bug 215884).
+  // Dort merkt sich die App die Ansicht nur für ein Neuladen (sessionStorage).
   function setHash(h) { if (IOS_APP) return; try { history.replaceState(null, "", h); } catch (_) {} }
+  // Adresse der offenen Ansicht: #settings/agents, #activity/costs, #jobs, #agent-w1-p2 ... Die Agentliste hat keine.
+  const TABS = ["settings", "jobs", "activity", "prwatch", "backlog", "assistant", "browser", "projects"];
+  const ACT_VIEWS = ["tl", "costs", "projects", "prompts"];
+  function viewHash() {
+    if (isListTab(state.tab) && state.agent) return "#agent-" + state.agent.replace(/:/g, "-");
+    if (state.tab === "settings") return "#settings" + (H.setSecId ? "/" + H.setSecId : "");
+    if (state.tab === "activity") return "#activity" + (state.actView && state.actView !== "tl" ? "/" + state.actView : "");
+    return TABS.includes(state.tab) ? "#" + state.tab : "";
+  }
+  // Nach jedem Wechsel der Ansicht: neuer Eintrag im Verlauf, damit Zurück im Browser zur vorigen Ansicht führt. Zwei
+  // Wechsel in einem Zug (Einstellungen öffnen und dort gleich ein Bereich) sind ein Eintrag
+  let routing = false, pushedAt = 0;
+  function syncHash() {
+    if (routing) return;
+    const h = viewHash();
+    if (IOS_APP) { try { sessionStorage.setItem("herdr-view", h); } catch (_) {} return; }
+    if (h === location.hash) return;
+    try { history[Date.now() - pushedAt < 100 ? "replaceState" : "pushState"](null, "", h || location.pathname + location.search); } catch (_) {}
+    pushedAt = Date.now();
+  }
+  // Ansicht zu einer Adresse öffnen; false, wenn sie zu keiner Ansicht gehört (z. B. #new)
+  function openRoute(hash) {
+    const [name, sub] = String(hash || "").replace(/^#/, "").split("/");
+    if (name && !name.startsWith("agent-") && !TABS.includes(name)) return false;
+    routing = true;
+    try {
+      if (name.startsWith("agent-")) {
+        const id = name.slice(6).replace(/^([^-]+)-/, "$1:");
+        if (byId(id)) { if (state.agent !== id || !isListTab(state.tab)) openAgent(id); return true; }
+      }
+      if (name === "settings") { if (state.tab !== "settings") setTab("settings"); H.openSec(sub || null); }
+      else if (name === "activity") { state.actView = ACT_VIEWS.includes(sub) ? sub : "tl"; setTab("activity"); }
+      else if (TABS.includes(name)) { if (state.tab !== name) setTab(name); }
+      else if (!isListTab(state.tab)) setTab("agents");
+      else if (state.agent || state.shell) goBack();
+    } finally { routing = false; }
+    return true;
+  }
+  // Beim Start: Ansicht aus der Adresse, in der iPhone-App die gemerkte
+  function restoreView() {
+    let h = location.hash;
+    if (!h && IOS_APP) { try { h = sessionStorage.getItem("herdr-view") || ""; } catch (_) {} }
+    if (h && h !== "#") openRoute(h);
+  }
+  window.addEventListener("popstate", () => { if (H.loaded) openRoute(location.hash); });
   function openAgent(id) {
     if (!byId(id)) { toast("Agent läuft nicht mehr"); return; }
     state.shell = null; state.agent = id; state.view = hasChat(byId(id)) ? "chat" : "term"; state.planOpen = false; H.feedStick = true; dropOlder(id);
     if (!isListTab(state.tab)) state.tab = state.list;
     markTabs(); app.dataset.mview = "main";
-    setHash("#agent-" + id.replace(/:/g, "-"));
-    renderAll(); loadFeed(id);
+    renderAll(); syncHash(); loadFeed(id);
     // Am Rechner gleich lostippen können; am Handy nicht, dort schöbe die Tastatur den Chat weg
     if (isDesk()) setTimeout(() => { const ta = $("#msg"); if (ta && state.agent === id && !ta.closest("[inert]")) try { ta.focus({ preventScroll: true }); } catch (_) {} }, 0);
   }
   function openShell(id) {
     state.shell = id; state.agent = null;
     if (!isListTab(state.tab)) state.tab = state.list;
-    markTabs(); app.dataset.mview = "main"; renderAll(); pollScreen();
+    markTabs(); app.dataset.mview = "main"; renderAll(); syncHash(); pollScreen();
   }
   function goBack() {
     state.agent = null; state.shell = null; app.dataset.mview = "list";
-    setHash("#");
-    renderAll();
+    renderAll(); syncHash();
   }
 
   // Daten laden

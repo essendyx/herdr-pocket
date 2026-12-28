@@ -145,7 +145,7 @@ function defs(): Def[] {
     app("notifications.quiet_hours", { type: "boolean", default: true, description: "Quiet hours: no status pushes between quiet_from and quiet_to", get: v => !!v.quiet, put: (b, x) => { b.quiet = x; } }),
     app("notifications.quiet_from", { type: "integer", min: 0, max: 23, default: 22, description: "Start of the quiet hours, full hour 0 to 23", get: v => v.quietFrom ?? 22, put: (b, x) => { b.quietFrom = x; } }),
     app("notifications.quiet_to", { type: "integer", min: 0, max: 23, default: 7, description: "End of the quiet hours, full hour 0 to 23", get: v => v.quietTo ?? 7, put: (b, x) => { b.quietTo = x; } }),
-    app("notifications.quiet_all", { type: "boolean", default: false, description: "During quiet hours also no approval pushes, nothing at all", get: v => v.quietAll === true, put: (b, x) => { b.quietAll = x; } }),
+    app("notifications.quiet_all", { type: "boolean", default: false, description: "During quiet hours also no approval pushes. The daily review, schedule results, app warnings and messages an agent sends itself still arrive", get: v => v.quietAll === true, put: (b, x) => { b.quietAll = x; } }),
     { key: "notifications.day_report", src: "dayreport", type: "boolean", default: false, description: "Daily review: at day_report_time a summary of what every agent did that day (project, task, result, open points, cost)",
       get: v => v.on === true, put: (b, x) => { b.on = x; } },
     { key: "notifications.day_report_time", src: "dayreport", type: "string", maxLength: 5, default: DEFAULT_DAY_REPORT.time, description: "Time of the daily review as HH:MM (server time); 00:00 to 04:59 covers the whole previous day",

@@ -87,7 +87,7 @@ services:
     shm_size: "1gb"
 ```
 
-Chrome only listens on 127.0.0.1 inside the container, so a tiny forwarder (any TCP proxy, e.g. a few lines of Python as a linuxserver custom service) has to pass port 9223 on to it. Then add the MCP server under the name `browser`, either in the app under *Settings > Features > MCP servers for the agents* (command `npx`, arguments `-y`, `@playwright/mcp@<version>`, `--cdp-endpoint`, `http://127.0.0.1:9222`, one per line, then tick the agents) or by hand in Claude Code:
+Chrome only listens on 127.0.0.1 inside the container, so a tiny forwarder (any TCP proxy, e.g. a few lines of Python as a linuxserver custom service) has to pass port 9223 on to it. Then add the MCP server under the name `browser`, either in the app under *Settings > Connections > MCP servers for the agents* (command `npx`, arguments `-y`, `@playwright/mcp@<version>`, `--cdp-endpoint`, `http://127.0.0.1:9222`, one per line, then tick the agents) or by hand in Claude Code:
 
 ```sh
 claude mcp add --scope user browser -- npx -y @playwright/mcp@<version> --cdp-endpoint http://127.0.0.1:9222

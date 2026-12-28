@@ -18,11 +18,11 @@ test("Schalter, Uhrzeit, Mindestalter und Probelauf speichern sofort", async () 
   expect(g().querySelector("#ncTime").value).toBe("03:30");
   expect(g().querySelector('[data-nc-days="7"]').getAttribute("aria-pressed")).toBe("true");
   g().querySelector('[data-nc-days="14"]').click(); await tick();
-  g().querySelector('[data-nc-sw="dry"]').click(); await tick();
+  g().querySelector('[data-nc-mode="del"]').click(); await tick();
   change(w, g().querySelector("#ncTime"), "04:15"); await tick();
-  g().querySelector('[data-nc-sw="on"]').click(); await tick();
-  expect(puts()).toEqual([{ minDays: 14 }, { dry: false }, { time: "04:15" }, { on: false }]);
-  expect(g().querySelector('[data-nc-sw="on"]').getAttribute("aria-checked")).toBe("false");
+  g().querySelector('[data-nc-mode="off"]').click(); await tick();
+  expect(puts()).toEqual([{ minDays: 14 }, { on: true, dry: false }, { time: "04:15" }, { on: false }]);
+  expect(g().querySelector('[data-nc-mode="off"]').getAttribute("aria-pressed")).toBe("true");
   await w.happyDOM.abort(); w.close();
 });
 

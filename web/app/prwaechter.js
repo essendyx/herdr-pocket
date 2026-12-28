@@ -1,5 +1,5 @@
 // herdr App, Teil prwaechter.js. PR-Wächter (server/prwatch.ts): eigene Seite mit Status, aktuellen Fällen und Verlauf (Tab prwatch,
-// auch Ziel der Push-Nachricht, #prwatch) und die Einstellungen unter Funktionen (an/aus, Kanäle, ausgelassene Repos).
+// auch Ziel der Push-Nachricht, #prwatch) samt Einstellungen (an/aus, Kanäle, ausgelassene Repos).
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
@@ -21,7 +21,7 @@
     return T("Letzte Prüfung {wann}", { wann: when(l.at) }) + ", " + (l.hanging.length ? PL(l.hanging.length, "{n} Fall offen", "{n} Fälle offen") : T("nichts hängt"));
   }
   function setHTML() {
-    if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
+    if (!v) return '<div class="row"><div class="lbl">' + esc(T("Lade …")) + '</div></div>';
     const need = CH.filter(c => c[0] !== "push" && !v.ready[c[0]]).map(c => c[1]);
     let h = row(T("PR-Wächter"), v.gh ? T("Prüft alle 10 Minuten alle deine offenen Pull Requests auf GitHub. Du bekommst eine Nachricht, wenn einer nicht von selbst weiterkommt, zum Beispiel weil Tests rot sind, es einen Konflikt gibt oder das automatische Mergen nicht eingeschaltet ist.") : T("Braucht die GitHub-Verbindung"),
       '<button type="button" class="switch" role="switch" data-prw-on aria-checked="' + v.on + '" aria-label="' + esc(T("PR-Wächter")) + '"' + (!v.gh && !v.on ? " disabled" : "") + "></button>");
@@ -31,18 +31,18 @@
       '<button type="button" class="switch" role="switch" data-prw-repair aria-checked="' + v.repair + '" aria-label="' + esc(T("Selbst reparieren")) + '"></button>');
     h += row(T("Agent starten"), T("Startet bei Konflikten und bei Tests, die auch nach dem Neustart rot sind, einen Agent, der das behebt und auf den Branch pusht. Für den Hauptbranch legt er einen eigenen PR an. Höchstens einen je Commit und drei je PR oder Workflow, auch in der Ruhezeit. Verbraucht dein Kontingent."),
       '<button type="button" class="switch" role="switch" data-prw-agent aria-checked="' + v.agent + '" aria-label="' + esc(T("Agent starten")) + '"></button>');
-    h += row(T("Schicken per"), H.chHint(need, v.tg, "Erst unter Benachrichtigungen einrichten: {namen}"),
+    h += row(T("Schicken per"), H.chHint(need, v.tg, "Erst unter Verbindungen einrichten: {namen}"),
       '<div class="chips">' + CH.map(([k, l]) => { const on = v.channels.includes(k); return '<button type="button" data-prw-ch="' + k + '" aria-pressed="' + on + '"' + (!on && k !== "push" && !v.ready[k] ? " disabled" : "") + ">" + esc(l) + "</button>"; }).join("") + "</div>", true);
     if (v.channels.includes("telegram")) h += H.tgRow("prwTg", v.tg, v.tgChat);
     if (v.channels.includes("email")) h += field("prwMail", T("E-Mail-Empfänger"), v.email, v.sender || "ich@example.com", 'data-prw-mail');
     h += field("prwSkip", T("Repos auslassen"), v.skip.join(", "), T("besitzer/name, mehrere mit Komma"), "data-prw-skip");
-    return h + '<div class="row"><div class="lbl">' + esc(T("Status und Verlauf")) + '<small id="prwLast" role="status" data-noi18n>' + esc(shortText()) + '</small></div><button type="button" class="btn" data-tab="prwatch">' + esc(T("Ansehen")) + "</button></div>";
+    return h;
   }
   // Wer gerade in einem Feld tippt, verliert es nicht: dann nur die Zeile mit dem Stand auffrischen
   function paint(force) {
     const g = $("#prwGroup"); if (!g) return;
     const f = document.activeElement;
-    if (!force && v && f && (f.id === "prwSkip" || f.id === "prwMail")) { const l = $("#prwLast"); if (l) l.textContent = shortText(); return; }
+    if (!force && v && f && (f.id === "prwSkip" || f.id === "prwMail")) return;
     g.innerHTML = setHTML();
   }
   // Solange geprüft wird, den Stand nachfragen
@@ -94,16 +94,20 @@
   function pageHTML() {
     const head = '<div class="topbar gutter"><button type="button" class="iconbtn mobile-only" data-prw-back title="' + esc(T("Zurück")) + '" aria-label="' + esc(T("Zurück")) + '"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m15 18-6-6 6-6"/></svg></button>' +
       '<div class="brand"><b style="font-size:20px">' + esc(T("PR-Wächter")) + '</b></div><button type="button" class="btn primary" data-prw-run' + (!v || v.running || !v.gh ? " disabled" : "") + ">" + esc(T("Jetzt prüfen")) + "</button></div>";
-    if (!v) return head + '<div class="scroll gutter"><div class="empty">' + esc(T("Lade …")) + "</div></div>";
-    return head + '<div class="scroll gutter"><div class="prwpage">' + statusHTML() + sect(T("Aktuelle Fälle"), casesHTML()) + sect(T("Verlauf"), logHTML()) +
-      (v.log && v.log.length ? '<p class="hint">' + esc(T("Die letzten 100 Ereignisse, neueste zuerst.")) + "</p>" : "") + "</div></div>";
+    if (!v) return { head, top: "", rest: "" };
+    return { head, top: statusHTML(), rest: sect(T("Aktuelle Fälle"), casesHTML()) + sect(T("Verlauf"), logHTML()) +
+      (v.log && v.log.length ? '<p class="hint">' + esc(T("Die letzten 100 Ereignisse, neueste zuerst.")) + "</p>" : "") };
   }
-  let drawn = "";
+  // Beim Auffrischen nur Kopf, Stand und Verlauf tauschen: die Einstellungen dazwischen behalten Fokus und Getipptes
   function render(m) {
-    const h = pageHTML(), old = m.querySelector(".prwpage"), sc = m.querySelector(".scroll"), top = old && sc ? sc.scrollTop : 0;
-    if (old && h === drawn) return;
-    drawn = h; m.innerHTML = '<div class="prwwrap" data-noi18n>' + h + "</div>";
-    const n = m.querySelector(".scroll"); if (n && top) n.scrollTop = top;
+    const h = pageHTML(), old = m.querySelector(".prwpage");
+    if (!v) { m.innerHTML = '<div class="prwwrap" data-noi18n>' + h.head + '<div class="scroll gutter"><div class="empty">' + esc(T("Lade …")) + "</div></div></div>"; return; }
+    if (!old) {
+      m.innerHTML = '<div class="prwwrap" data-noi18n><div class="prwhead">' + h.head + '</div><div class="scroll gutter"><div class="prwpage"><div class="prwtop">' + h.top + "</div>" +
+        H.fold("prwGroup", esc(T("Einstellungen")), esc(T("Umfang, Reparatur und Kanäle")), setHTML()) + '<div class="prwrest">' + h.rest + "</div></div></div></div>";
+      return;
+    }
+    for (const [sel, x] of [[".prwhead", h.head], [".prwtop", h.top], [".prwrest", h.rest]]) { const n = m.querySelector(sel); if (n && n.dataset.h !== x) { n.innerHTML = x; n.dataset.h = x; } }
   }
   // Chat zum gestarteten Agent. Fensternummern werden wieder vergeben, darum zählt sein Ordner; ist er beendet, die Sitzung
   async function openAgentOf(e) {
@@ -126,21 +130,11 @@
     if (t.hasAttribute("data-prw-skip")) { save({ skip: $("#prwSkip").value }); return true; }
     if (t.hasAttribute("data-prw-run")) { API.post(URL_SET + "/run", {}).then(x => got(x)).catch(e => toast(e.message)); return true; }
     if (t.hasAttribute("data-prw-back")) { H.setTab(state.list); return true; }
-    if (t.hasAttribute("data-prw-set")) { H.setTab("settings"); H.openSec("features"); const g = $("#prwGroup"); if (g && g.scrollIntoView) g.scrollIntoView({ block: "start" }); return true; }
+    if (t.hasAttribute("data-prw-set")) { H.openFold("prwGroup"); const g = $("#prwGroup"); if (g && g.scrollIntoView) g.scrollIntoView({ block: "nearest" }); return true; }
     if (t.dataset.prwAgentof) { const e = v.log[t.dataset.prwAgentof]; if (e) openAgentOf(e); return true; }
     return false;
   }
   document.addEventListener("change", e => { if (e.target && e.target.id === "prwTg") save({ tgChat: e.target.value }); });
-  // Direkt-Link aus der Push-Nachricht, beim Start und in der offenen App
-  function hash() {
-    if (location.hash !== "#prwatch") return;
-    history.replaceState(history.state, "", location.pathname);
-    const w = setInterval(() => { if (H.loaded) { clearInterval(w); show(); } }, 100);
-    setTimeout(() => clearInterval(w), 10000);
-  }
-  hash();
-  window.addEventListener("hashchange", hash);
-
-  Object.assign(H, { prwSetHTML: setHTML, prwLoad: load, prwShow: show, prwRender: render, prwClick: click });
+  Object.assign(H, { prwShort: () => (v ? shortText() : ""), prwLoad: load, prwShow: show, prwRender: render, prwClick: click });
   load();
 })();

@@ -11,7 +11,7 @@ test("PR-Wächter: einschalten, Kanal, Repos auslassen, hängende PRs ansehen", 
   const puts: any[] = [], get = H.API.get, put = H.API.put;
   H.API.get = (p: string) => (p === P ? Promise.resolve(v) : get(p));
   H.API.put = (p: string, b: any) => { if (p !== P) return put(p, b); puts.push(b); v = { ...v, ...b, ...(b.skip !== undefined ? { skip: b.skip.split(", ") } : {}) }; return Promise.resolve(v); };
-  (d.querySelector('[data-tab="settings"]') as any).click();
+  H.setTab("prwatch");
   const q = (s: string) => d.querySelector("#prwGroup " + s) as any;
   await until(() => q("[data-prw-on]"));
   expect(q("[data-prw-on]").getAttribute("aria-checked")).toBe("false");
@@ -23,12 +23,10 @@ test("PR-Wächter: einschalten, Kanal, Repos auslassen, hängende PRs ansehen", 
   q("[data-prw-main]").click(); await until(() => q('[data-prw-main][aria-checked="false"]'));
   q("#prwSkip").value = "me/app, me/alt"; q("[data-prw-skip]").click(); await until(() => puts.length === 6 || null);
   expect(puts).toEqual([{ on: true }, { channels: ["push", "telegram"] }, { repair: false }, { agent: true }, { main: false }, { skip: "me/app, me/alt" }]);
-  expect(q("#prwLast").textContent).toContain("2 Fälle offen");
-  // Von den Einstellungen zur Seite und zurück
-  q('[data-tab="prwatch"]').click();
   const page = await until(() => d.querySelector(".prwpage"));
   expect([...page.querySelectorAll(".prwnum b")].map((b: any) => b.textContent)).toEqual(["2", "1", "aus"]);
-  (d.querySelector("[data-prw-set]") as any).click(); await until(() => d.querySelector("#prwGroup [data-prw-on]"));
+  // Der Knopf klappt die Einstellungen auf
+  (d.querySelector("[data-prw-set]") as any).click(); expect((d.querySelector('[data-fold="prwGroup"]') as any).open).toBe(true);
   await w.happyDOM.abort(); w.close();
 });
 
@@ -42,6 +40,7 @@ test("Telegram-Gruppe wählen, bei Fehler zurück auf den alten Stand, Hinweis b
   (d.querySelector('[data-tab="settings"]') as any).click();
   const pick = (id: string, v: string) => { const s = d.getElementById(id) as any; s.value = v; s.dispatchEvent(new w.Event("change", { bubbles: true })); };
   for (const [id, p] of [["prwTg", "/api/settings/pr-watch"], ["dayTg", "/api/settings/day-report"]]) {
+    H.setTab(id === "prwTg" ? "prwatch" : "settings");
     const s = await until(() => d.getElementById(id) as any);
     expect([...s.options].map((o: any) => [o.value, o.textContent])).toEqual([["", "Standard (Allgemein)"], ["-2", "Mails"]]);
     pick(id, "-2"); await until(() => puts.length || null);
@@ -50,7 +49,7 @@ test("Telegram-Gruppe wählen, bei Fehler zurück auf den alten Stand, Hinweis b
     broken = true; pick(id, ""); await until(() => (d.getElementById(id) as any)?.value === "-2"); broken = false;
   }
   st["/api/settings/pr-watch"] = { ...st["/api/settings/pr-watch"], channels: ["push"], ready: { push: true, telegram: false, email: true }, tg: { on: false, def: "", groups: [] } };
-  H.prwLoad(); await until(() => !d.getElementById("prwTg") || null);
+  H.setTab("prwatch"); H.prwLoad(); await until(() => (d.getElementById("prwGroup") && !d.getElementById("prwTg")) || null);
   expect(d.getElementById("prwGroup")!.textContent).toContain("Telegram ist unter Funktionen ausgeschaltet");
   await w.happyDOM.abort(); w.close();
 });
