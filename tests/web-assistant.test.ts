@@ -1,7 +1,7 @@
 // Web-Oberfläche: persönlicher Assistent (web/app/assistant.js, assistadmin.js). Server-Attrappe und Hilfen in helpers/web.ts
 import { afterEach, test, expect, beforeEach } from "bun:test";
 import { join } from "path";
-import { boot, calls, eventually, fake, FakeWS, STATE, until, useWebServer, WEB } from "./helpers/web.ts";
+import { boot, calls, eventually, fake, FakeWS, openMore, STATE, until, useWebServer, WEB } from "./helpers/web.ts";
 // @ts-ignore reines JavaScript
 import { createGate } from "../web/assistant/gate.js";
 
@@ -200,12 +200,11 @@ test("Hier sprechen: ohne Nummer angemeldet, Einstellungen übernommen, Gespräc
   await close(w);
 }, 20_000);
 
-test("Kopfhörer-Knopf: öffnet mit Assistent ihn und das Gespräch über die Agents, sonst das bisherige", async () => {
+test("Menü „Weitere Bereiche“: mit Assistent öffnet er sich und beginnt das Gespräch über die Agents, sonst das bisherige", async () => {
   const w = await open(false, (x: any) => x.localStorage.setItem("herdr-assistant", '{"device":"b9","token":"t"}')), d = w.document, log = device(w);
   const old: any[] = []; w.HerdrTalk.openAll = (a: any) => old.push(a);
-  const b = await until(() => { const x = d.querySelector("[data-talkall]") as any; return x && !x.hidden && x; });
-  expect(b.title).toContain("Assistent");
-  b.click(); await tick(60);
+  await until(() => w.HerdrApp.S && w.HerdrApp.S.assistant);
+  openMore(d, "Mit Assistent über deine Agents sprechen"); await tick(60);
   await until(() => log.sockets[0]?.o);
   const starts = () => log.sent.filter((m: any) => m.type === "start");
   expect(starts()).toEqual([]);
@@ -214,20 +213,21 @@ test("Kopfhörer-Knopf: öffnet mit Assistent ihn und das Gespräch über die Ag
   expect(d.querySelector(".asst-page").isConnected).toBe(true);
   // Läuft er schon, geht es sofort los
   d.querySelector('.tabbar [data-tab="agents"]').click(); await tick();
-  d.querySelector("[data-talkall]").click(); await tick();
+  openMore(d, "Mit Jarvis über deine Agents sprechen"); await tick();
   expect(starts().length).toBe(2);
   expect([old.length, log.sockets.length]).toEqual([0, 1]);
   // Schalter aus: das bisherige Gespräch
   FakeWS.last!.push({ type: "state", data: on({ assistant: null }) }); await tick();
   d.querySelector('.tabbar [data-tab="agents"]').click(); await tick();
-  d.querySelector("[data-talkall]").click(); await tick();
+  openMore(d, "Gespräch über alle Agents"); await tick();
   expect(old.length).toBe(1);
   await close(w);
 }, 20_000);
 
-test("Kopfhörer-Knopf auf einem neuen Gerät: erst verbinden, dann beginnt das Gespräch über die Agents", async () => {
+test("Gespräch über die Agents auf einem neuen Gerät: erst verbinden, dann beginnt das Gespräch über die Agents", async () => {
   const w = await open(false), d = w.document, log = device(w);
-  (await until(() => { const x = d.querySelector("[data-talkall]") as any; return x && !x.hidden && x; })).click(); await tick(50);
+  await until(() => w.HerdrApp.S && w.HerdrApp.S.assistant);
+  openMore(d, "Mit Assistent über deine Agents sprechen"); await tick(50);
   const page = await until(() => d.querySelector(".asst-page"));
   await until(() => page.querySelector("#asstFrom"));
   expect(page.textContent).toContain("Verbinde zuerst dieses Gerät");
