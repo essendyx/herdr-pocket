@@ -35,6 +35,10 @@
   document.addEventListener("click", e => { const q = e.target.closest && e.target.closest("[data-quotatip]"); if (q) quotaTip(q); });
   document.addEventListener("keydown", e => { if ((e.key === "Enter" || e.key === " ") && e.target.closest && e.target.closest("[data-quotatip]")) { e.preventDefault(); quotaTip(e.target.closest("[data-quotatip]")); } });
   const openSession = (...a) => H.openSession(...a);
+  // Suche über der Liste: Titel, Projekt und Ordner
+  const textMatch = a => { const q = state.q.toLowerCase(); return !q || (a.title + " " + a.project + " " + projDir(a)).toLowerCase().includes(q); };
+  // Fertige Agents, die gerade in der Liste stehen (Suche und Statusfilter), für "Als gesehen markieren"
+  const doneShown = () => H.S.agents.filter(a => shown(a) === "done" && textMatch(a) && (!state.filter || state.filter === "done"));
   // Statuszahlen: am Handy seitlich wischen, am PC schiebt das Mausrad die Reihe seitlich (nur wenn sie überläuft)
   { const c = $("#counts");
     if (c) c.addEventListener("wheel", e => {
@@ -409,7 +413,6 @@
     $("#q").placeholder = state.list === "projects" ? "Projekt suchen" : "Projekt oder Thema suchen";
 
     const q = state.q.toLowerCase();
-    const textMatch = a => !q || (a.title + " " + a.project + " " + projDir(a)).toLowerCase().includes(q);
     let h = "";
     if (!H.loaded) h = '<div class="loading">Lade …</div>';
     else if (state.list === "projects" && state.project) {
@@ -451,7 +454,7 @@
         const c2 = { blocked: 0, working: 0, done: 0 };
         g.forEach(a => { const s = shown(a); if (s in c2) c2[s]++; });
         const pills = ["blocked", "working", "done"].filter(s => c2[s]).map(s => '<span class="pill ' + s + '">' + c2[s] + " " + SHORT[s] + '</span>').join("");
-        const rest = g.length ? '<span class="pill">alle bereit</span>' : (sh.length ? '<span class="pill">nur Shell</span>' : (zz ? '<span class="pill">schläft</span>' : '<span class="pill">leer</span>'));
+        const rest = g.length ? '<span class="pill">alle bereit</span>' : (sh.length ? '<span class="pill">nur Shell</span>' : (zz ? '<span class="pill">schläft</span>' : '<span class="pill" data-noi18n>' + esc(T("leer")) + '</span>'));
         return '<button type="button" class="space' + (c2.blocked ? " has-blocked" : "") + (g.length ? "" : " dim") + '" data-project="' + esc(d) + '"><span class="nm" data-noi18n title="' + esc(projName(d)) + '">' + (isFav(d) ? '<span class="favmark" aria-hidden="true">' + STAR_SVG + '</span>' : "") + esc(projName(d)) + '</span><span class="n">' + esc(countText(g.length, sh.length)) + '</span>' +
           '<span class="pr" data-noi18n>' + esc(home(d)) + '</span>' +
           '<span class="st">' + (pills || rest) + (isArch(d) ? '<span class="pill">' + esc(T("Archiv")) + '</span>' : "") + '</span></button>';
@@ -473,23 +476,24 @@
         (nOther && !q ? '<button type="button" class="linkbtn" data-show-all aria-pressed="' + !!H.showAll + '">' + esc(H.showAll ? T("Nur aktive Projekte") : T("Alle Projekte zeigen ({n})", { n: nOther })) + '</button>' : "") +
         (nArch ? '<button type="button" class="linkbtn" data-show-arch aria-pressed="' + !!H.showArch + '">' + esc(H.showArch ? T("Archiv ausblenden") : T("Archiv anzeigen ({n})", { n: nArch })) + '</button>' : "") + '</div>';
     } else {
-      // Eine Liste statt Gruppen: oben, was dich braucht (wartet auf Freigabe, fertig und noch nicht angesehen), darunter
-      // alles nach Zeit, Neuestes oben. Ein Statusfilter zeigt nur laufende Agents, sonst stehen die schlafenden mit
-      // in der Liste.
+      // Oben, was dich braucht (wartet auf dich, so viele nennt auch die Zahl am Tab), dann die fertigen, noch nicht
+      // angesehenen, darunter alles nach Zeit, Neuestes oben. Ein Statusfilter zeigt nur laufende Agents, sonst stehen
+      // die schlafenden mit in der Liste.
       const all = H.S.agents.filter(a => textMatch(a) && (!state.filter || shown(a) === state.filter)).concat(state.filter ? [] : sleepers().filter(textMatch));
-      const needs = a => !a.sleeping && (shown(a) === "blocked" || shown(a) === "done");
+      const is = (a, s) => !a.sleeping && shown(a) === s;
       const byId2 = (x, y) => String(x.id).localeCompare(String(y.id));
-      // Wartende zuerst, wer am längsten wartet oben (neue kommen darunter, nichts springt), dann die fertigen
-      const need = all.filter(needs).sort((x, y) => RANK[shown(x)] - RANK[shown(y)] ||
-        (shown(x) === "blocked" ? (x.since || 0) - (y.since || 0) : recency(y) - recency(x)) || byId2(x, y));
+      // Wer am längsten wartet, steht oben (neue kommen darunter, nichts springt)
+      const need = all.filter(a => is(a, "blocked")).sort((x, y) => (x.since || 0) - (y.since || 0) || byId2(x, y));
+      const fin = all.filter(a => is(a, "done")).sort((x, y) => recency(y) - recency(x) || byId2(x, y));
       // Arbeitende zählen ab dem Beginn der Arbeit (da hast du zuletzt geschrieben), nicht ab ihrer letzten Ausgabe:
       // sonst tauschen mehrere arbeitende Agents laufend die Plätze.
       const stamp = a => shown(a) === "working" ? a.since || recency(a) : recency(a);
-      const rest = all.filter(a => !needs(a)).sort((x, y) => stamp(y) - stamp(x) || byId2(x, y));
+      const rest = all.filter(a => !is(a, "blocked") && !is(a, "done")).sort((x, y) => stamp(y) - stamp(x) || byId2(x, y));
       h += briefHTML();
-      if (need.length) h += '<div class="section-h" data-k="h-need"><span class="sec-t"><span>Braucht dich</span><b>' + need.length + '</b></span>' +
-        (need.some(a => shown(a) === "done") ? '<button type="button" data-clear>Als gesehen markieren</button>' : "") + '</div><div class="list rows" data-k="l-need">' + need.map(a => cardHTML(a)).join("") + '</div>';
-      if (rest.length) h += (need.length ? '<div class="section-h" data-k="h-recent"><span>Zuletzt</span></div>' : "") + '<div class="list rows" data-k="l-recent">' + rest.map(a => cardHTML(a)).join("") + '</div>';
+      if (need.length) h += '<div class="section-h" data-k="h-need"><span class="sec-t"><span>Braucht dich</span><b>' + need.length + '</b></span></div><div class="list rows" data-k="l-need">' + need.map(a => cardHTML(a)).join("") + '</div>';
+      if (fin.length) h += '<div class="section-h" data-k="h-done"><span class="sec-t"><span>Fertig</span><b>' + fin.length + '</b></span>' +
+        '<button type="button" data-clear>Als gesehen markieren</button></div><div class="list rows" data-k="l-done">' + fin.map(a => cardHTML(a)).join("") + '</div>';
+      if (rest.length) h += (need.length || fin.length ? '<div class="section-h" data-k="h-recent"><span>Zuletzt</span></div>' : "") + '<div class="list rows" data-k="l-recent">' + rest.map(a => cardHTML(a)).join("") + '</div>';
       if (!all.length) h += '<div class="empty">' + (q || state.filter ? 'Kein Agent passt.' : "Gerade läuft kein Agent. Starte einen mit dem Plus.") + '</div>';
       if (!state.filter) h += endedHTML(textMatch);
       h += tsearchHTML();
@@ -498,5 +502,5 @@
     keepFocus($("#listBody"), () => morph($("#listBody"), h));
   }
   // Für die anderen Teile: Konstanten
-  Object.assign(H, { assignChat, assignSheet, byId, canFav, endedByKey, favBtn, forgetEnded, inTemp, isArch, isFav, loadProjList, openEnded, projDir, projName, shellById, shown, sleepers, toggleArch, toggleEnded, toggleFav, waitMs });
+  Object.assign(H, { assignChat, assignSheet, byId, canFav, doneShown, endedByKey, favBtn, forgetEnded, inTemp, isArch, isFav, loadProjList, openEnded, projDir, projName, shellById, shown, sleepers, toggleArch, toggleEnded, toggleFav, waitMs });
 })();

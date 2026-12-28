@@ -2,7 +2,7 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, app, esc, hasJobs, markSeen, renderConn, renderList, renderMain, renderSide, setTab, state, store, toast,
+  const { $, app, esc, hasJobs, markSeen, renderConn, renderList, renderMain, renderSide, setTab, state, store, T, toast,
     usesBrowser } = H;
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ openBrowser, renderAll, renderBrowser, repairBrowser, toggleBZoom, toggleKbd });
@@ -28,8 +28,8 @@
     { const fi = fr.querySelector("iframe.fixed"); if (fi) bClampApply(fr, fi); }
     const users = H.S.agents.filter(usesBrowser);
     const who = users.length === 0 ? '<span class="bwho idle">Gerade nutzt kein Agent den Browser</span>'
-      : users.length === 1 ? '<button type="button" class="bwho" data-agent="' + esc(users[0].id) + '"><span class="dot working"></span><b>' + esc(users[0].project) + '</b><span>' + esc(users[0].title || "") + '</span></button>'
-      : '<span class="bwho warn">' + users.length + ' Agents nutzen den Browser gleichzeitig:</span>' + users.map(a => '<button type="button" class="bwho" data-agent="' + esc(a.id) + '"><span class="dot working"></span><b>' + esc(a.project) + '</b></button>').join("");
+      : users.length === 1 ? '<button type="button" class="bwho" data-agent="' + esc(users[0].id) + '"><span class="dot working"></span><b data-noi18n>' + esc(users[0].project) + '</b><span data-noi18n>' + esc(users[0].title || "") + '</span></button>'
+      : '<span class="bwho warn" data-noi18n>' + esc(T("{n} Agents nutzen den Browser gleichzeitig:", { n: users.length })) + '</span>' + users.map(a => '<button type="button" class="bwho" data-agent="' + esc(a.id) + '"><span class="dot working"></span><b data-noi18n>' + esc(a.project) + '</b></button>').join("");
     $("#browserHead").innerHTML = '<div class="brand"><b>Browser</b></div><div class="bwhos">' + who + '</div>' +
       (TOUCH() ? '<button type="button" class="iconbtn" data-browser-zoom title="Ganze Seite oder 1:1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></button>' : "") +
       '<button type="button" class="btn kbdbtn" data-browser-kbd aria-pressed="' + kbdOpen() + '" title="Handytastatur auf- und zumachen">' + KBD_SVG + '<span>Tastatur</span></button>' +

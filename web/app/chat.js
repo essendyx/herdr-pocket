@@ -455,11 +455,13 @@
     const dm = diffMode();
     let h = '<div class="changes' + (dm === "split" ? " wide" : "") + '"><div class="segw dmode"><button type="button" data-diffmode="split" aria-pressed="' + (dm === "split") + '">Nebeneinander</button><button type="button" data-diffmode="unified" aria-pressed="' + (dm === "unified") + '">Untereinander</button></div>' + (H.zmHTML ? H.zmHTML(a) : "") + reviewBarHTML(a) + (H.prcCardHTML ? H.prcCardHTML(a) : "") + gitHTML(a) + '<div class="gsec">In dieser Sitzung</div>';
     if (!d) return h + '<div class="loading">Lade …</div></div>';
+    if (d.error) h += '<div class="hint" role="alert" data-noi18n>' + esc(T("Änderungen nicht geladen: {fehler}", { fehler: I18N.tr(d.error) })) + '</div><div class="btnrow"><button type="button" class="btn" data-changes-reload>Neu laden</button></div>';
+    if (d.error && !d.length) return h + '</div>';
     if (!d.length) return h + '<div class="empty">Seit Beginn der Sitzung hat dieser Agent keine Dateien geändert.</div></div>';
     const add = d.reduce((n, x) => n + x.add, 0), del = d.reduce((n, x) => n + x.del, 0);
-    return h + '<div class="sum"><b>' + esc(PL(d.length, "{n} Datei", "{n} Dateien")) + '</b><span style="color:var(--done);font-weight:600">+' + add + '</span><span style="color:#d14343;font-weight:600">−' + del + '</span><span class="hint">Bearbeitungen von Claude, nur lesen</span></div>' +
+    return h + '<div class="sum"><b>' + esc(PL(d.length, "{n} Datei", "{n} Dateien")) + '</b><span style="color:var(--done);font-weight:600">+' + add + '</span><span style="color:#d14343;font-weight:600">−' + del + '</span><span class="hint">Bearbeitungen dieses Agents, nur lesen</span></div>' +
       d.map(x => diffHTML(x, true, relPath(a, x.f))).join("") + '</div>';
   }
   // Für die anderen Teile: Konstanten
-  Object.assign(H, { diffMode, imgs, mmss, qrefKeys: {}, pathsMarked, refMarked, tipOpen, uploading, withRef });
+  Object.assign(H, { diffMode, imgs, mmss, qrefKeys: {}, pathsMarked, refMarked, sysEvent, tipOpen, uploading, withRef });
 })();

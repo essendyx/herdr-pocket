@@ -204,8 +204,11 @@
     const k = run.id + ":" + j.id, lg = st[id].logs[k];
     let h = '<div class="cijob">' + ICON[j.state] + '<span class="cit"><b data-noi18n>' + esc(j.name) + '</b>' + (j.failedStep ? '<small data-noi18n>' + esc(T("Schritt: {s}", { s: j.failedStep })) + '</small>' : "") + '</span><span class="cim">' + esc(dur(j.dur)) + '</span></div>';
     if (j.state !== "fail") return h;
-    if (!lg || lg.loading) return h + '<div class="loading">' + esc(T("Lade Fehlerzeilen …")) + '</div>';
-    if (lg.err) return h + '<div class="hint" data-noi18n>' + esc(T(lg.err)) + '</div>';
+    // Von selbst lädt loadRun nur die ersten drei, die übrigen auf Wunsch
+    const load = l => '<div class="btnrow cibtns"><button type="button" class="btn" data-ci-log="' + Number(j.id) + '">' + esc(T(l)) + '</button></div>';
+    if (!lg) return h + load("Fehlerzeilen laden");
+    if (lg.loading) return h + '<div class="loading">' + esc(T("Lade Fehlerzeilen …")) + '</div>';
+    if (lg.err) return h + '<div class="hint" data-noi18n>' + esc(T(lg.err)) + '</div>' + load("Neu laden");
     return h + (lg.lines.length ? '<pre class="cilog2" data-noi18n>' + lg.lines.map(l => '<span' + (l.hit ? ' class="e"' : "") + '>' + esc(l.text) + '</span>').join("\n") + '</pre>' : '<div class="hint">' + esc(T("Kein Log zu diesem Job.")) + '</div>') +
       '<div class="btnrow cibtns">' + (lg.lines.length ? '<button type="button" class="btn primary" data-ci-agent="' + Number(j.id) + '">' + esc(T("An den Agent")) + '</button>' : "") + link(j.url, "Auf GitHub") + '</div>';
   }
@@ -360,6 +363,7 @@
       return true;
     }
     if (t.hasAttribute("data-ci-fix-run")) { const run = s.detail && s.detail.run; if (run) fixAgent(id, [run]); return true; }
+    if (t.dataset.ciLog) { if (s.run) { loadLog(id, s.run, Number(t.dataset.ciLog)); paint(id); } return true; }
     if (t.dataset.ciAgent) {
       const run = s.detail && s.detail.run, job = run && s.detail.jobs.find(j => j.id === Number(t.dataset.ciAgent));
       if (!job) return true;

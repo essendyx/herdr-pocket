@@ -194,7 +194,7 @@
     const sid = s.sessionId;
     if (s.pane && byId(s.pane)) { openAgent(s.pane); return; }
     if (s.sleeping) { wake(sid, null); return; }
-    const how = s.kind === "codex" ? "codex resume" : s.kind === "agy" ? "agy --conversation" : s.kind === "opencode" ? "opencode --session" : "claude --resume";
+    const how = H.resumeCmd(s.kind);
     confirmSheet("Sitzung fortsetzen?", T(s.kind && s.kind !== "claude" ? "{projekt}: startet {befehl} in {ordner}." : "{projekt}: startet {befehl} in {ordner}, mit dem Modell und Modus von damals.", { projekt: s.project, befehl: how, ordner: home(s.cwd) }), [
       { l: "Fortsetzen", kind: "primary", act: async () => {
         try {

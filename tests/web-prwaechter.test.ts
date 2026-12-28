@@ -94,7 +94,9 @@ test("Seite PR-Wächter: Knopf mit Zähler, Status, Fälle, Verlauf mit Link zum
   nav().click();
   const page = () => d.querySelector(".prwpage") as any;
   await until(() => page());
-  for (const s of ["Eingeschaltet", "Nächste Prüfung gegen", "Ruhezeit", "Noch nicht geprüft", "Gerade hängt nichts", "Noch keine Ereignisse"]) expect(page().textContent).toContain(s);
+  for (const s of ["Eingeschaltet", "Nächste Prüfung gegen", "Ruhezeit", "Noch nicht geprüft", "Noch keine Ereignisse"]) expect(page().textContent).toContain(s);
+  // Vor der ersten Prüfung weiß die App nicht, ob etwas hängt
+  expect(page().textContent).not.toContain("Gerade hängt nichts");
   const live = H.S.agents[0], c = { repo: "me/shop", number: 7, title: "<b>Kasse</b>", url: "https://github.com/me/shop/pull/7", reason: "conflict" };
   v = { ...v, quiet: false, last: { at, checked: 3, sent: [], error: "GitHub weg", mainError: "", hanging: [{ ...c, text: "Merge-Konflikt, ein Agent wurde dafür gestartet" }] }, log: [
     { ...c, at, kind: "agent", text: "Agent gestartet", pane: live.id, dir: live.home || live.cwd }, { ...c, at, kind: "agent", text: "Agent gestartet", pane: live.id, dir: "/x/app-autofix" },

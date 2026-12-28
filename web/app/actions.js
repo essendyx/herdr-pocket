@@ -233,7 +233,7 @@
     try {
       const r = await API.post("/api/agents/" + enc(id) + "/end", { keepShell });
       if (state.agent === id) goBack();
-      showUndo(a.project + " beendet", async () => {
+      showUndo(T("{name} beendet", { name: a.project }), async () => {
         try { const u = await API.post("/api/undo/" + r.undo); toast("Sitzung fortgesetzt"); setTimeout(() => openAgent(u.pane), 1500); }
         catch (e) { toast(e.message); }
       });
@@ -284,7 +284,7 @@
   // Agent in der Shell starten: bei einem eingerichteten Agent direkt, sonst erst fragen welcher.
   // Modell und Effort wie zuletzt im Dialog "Neuer Agent" gewählt.
   const hereKinds = () => feat().kinds.filter(k => KIND_NAME[k]);
-  const hereLabel = long => { const k = hereKinds(); const n = k.length === 1 ? KIND_NAME[k[0]] : "Agent"; return n + (long ? " hier starten" : " starten"); };
+  const hereLabel = long => { const k = hereKinds(); const n = k.length === 1 ? KIND_NAME[k[0]] : "Agent"; return T(long ? "{agent} hier starten" : "{agent} starten", { agent: n }); };
   function agentHereAsk(id) {
     const k = hereKinds();
     if (k.length === 1) { agentHere(id, k[0]); return; }
@@ -292,7 +292,7 @@
       ...k.map((x, i) => ({ l: KIND_CHIP[x] || KIND_NAME[x], kind: i === 0 ? "primary" : undefined, act: () => agentHere(id, x) })), { l: "Abbrechen" }]);
   }
   async function agentHere(id, kind) {
-    toast("Starte " + (KIND_NAME[kind] || "Agent") + " …");
+    toast(T("Starte {agent} …", { agent: KIND_NAME[kind] || "Agent" }));
     const body = { agent: kind };
     await loadModels(); H.freshEffort();
     if (kind === "claude") Object.assign(body, { mode: draft.mode, model: draft.model, effort: draft.effort });

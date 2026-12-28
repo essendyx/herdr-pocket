@@ -3,7 +3,7 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, API, esc, T, toast } = H;
+  const { $, API, esc, feat, T, toast } = H;
   const NAME = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
   const HINT = { claude: "Bash(bun test:*)", codex: "git status" };
   let files = null, err = "", armed = null;
@@ -40,6 +40,7 @@
   function sheetHTML() {
     return '<div class="sheet-wrap" data-close><div class="sheet gutter prsheet" role="dialog" aria-label="' + esc(T("Freigabe-Regeln")) + '"><div class="grab"></div><h2>' + esc(T("Freigabe-Regeln")) + '</h2>' +
       '<div class="hint">' + esc(T("Was die Agents ohne Nachfrage tun dürfen. Neue Regeln entstehen mit „Immer erlauben“ in einer Freigabe oder hier von Hand.")) + '</div>' +
+      (feat().kinds.includes("agy") ? '<div class="hint">' + esc(T("Regeln von Antigravity zeigt die App hier nicht an, die verwaltest du in der Antigravity CLI.")) + '</div>' : "") +
       '<div id="prBody">' + bodyHTML() + '</div></div></div>';
   }
   function paint() {

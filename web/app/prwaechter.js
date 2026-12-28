@@ -83,6 +83,7 @@
   const casesHTML = () => {
     const l = v.last ? v.last.hanging : [];
     return l.length ? '<div class="group prwlist">' + l.map(p => '<div class="row"><div class="lbl">' + link(p) + small(p.title) + small(p.text) + "</div></div>").join("") + "</div>"
+      : !v.last || !v.last.at ? empty(T("Noch nicht geprüft"), T("Nach der ersten Prüfung steht hier, was nicht von selbst weiterkommt, und was der Wächter schon versucht hat."))
       : empty(T("Gerade hängt nichts"), T("Hier steht, was nicht von selbst weiterkommt, und was der Wächter schon versucht hat."));
   };
   const BAD = /^(repair-failed|agent-failed|agent-none|agent-limit|send-failed|error|main-error)$/, GOOD = /^(green|solved|closed)$/;

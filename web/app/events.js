@@ -40,7 +40,7 @@
     const x = sleepers().find(y => y.sessionId === sid); if (!x) return;
     const go = () => act(() => API.del("/api/sleeping/" + enc(x.sessionId))).then(refreshState).catch(() => {});
     if (sure) { go(); return; }
-    confirmSheet("Aus der Liste entfernen?", "„" + (x.title || x.project) + "“ verschwindet aus der Liste. Die Sitzung selbst bleibt erhalten, fortsetzen geht dann nur noch im Terminal mit claude --resume.", [
+    confirmSheet("Aus der Liste entfernen?", T("„{titel}“ verschwindet aus der Liste. Die Sitzung selbst bleibt erhalten, fortsetzen geht dann nur noch im Terminal mit {befehl}.", { titel: x.title || x.project, befehl: H.resumeCmd(x.kind) }), [
       { l: "Entfernen", kind: "danger", act: go }, { l: "Abbrechen" }]);
   }
   // Zweimal tippen statt Rückfrage: das erste Tippen macht den Knopf scharf (rot, Hinweis), das zweite innerhalb von
@@ -110,6 +110,7 @@
       return;
     }
     if (t.hasAttribute("data-git-reload")) { loadGit(state.agent, true); return; }
+    if (t.hasAttribute("data-changes-reload")) { t.disabled = true; loadChanges(state.agent); return; }
     if (H.ciClick(t)) return;
     if (t.dataset.gfile != null) {
       const k = state.agent + "\0" + t.dataset.gfile;
@@ -124,12 +125,13 @@
     }
     if (t.hasAttribute("data-git-selfcommit")) { gitCommitSheet(state.agent); return; }
     if (t.hasAttribute("data-gc-send")) { gitCommitSend(t); return; }
-    if (t.hasAttribute("data-git-commit")) { gitPrompt(COMMIT_PROMPT, "Auftrag zum Commit gesendet"); return; }
-    if (t.hasAttribute("data-git-pr")) { gitPrompt(PR_PROMPT, "Auftrag für den PR gesendet"); return; }
+    if (t.hasAttribute("data-git-commit")) { gitPrompt(T(COMMIT_PROMPT), "Auftrag zum Commit gesendet"); return; }
+    if (t.hasAttribute("data-git-pr")) { gitPrompt(T(PR_PROMPT), "Auftrag für den PR gesendet"); return; }
     if (t.hasAttribute("data-git-push")) {
       const id = state.agent, g = gits[id]; if (!g || !g.repo) return;
       const s = g.status;
-      confirmSheet("Pushen?", (s.upstream ? s.ahead + (s.ahead === 1 ? " Commit" : " Commits") + " nach " + s.upstream : "Branch " + s.branch + " neu nach origin") + ". Das geht direkt raus, ohne den Agent.", [
+      confirmSheet("Pushen?", s.upstream ? PL(s.ahead, "{n} Commit nach {ziel}. Das geht direkt raus, ohne den Agent.", "{n} Commits nach {ziel}. Das geht direkt raus, ohne den Agent.", { ziel: s.upstream })
+        : T("Branch {branch} neu nach origin. Das geht direkt raus, ohne den Agent.", { branch: s.branch }), [
         { l: "Push", kind: "primary", act: () => act(() => API.post("/api/agents/" + enc(id) + "/git/push"), "Gepusht").then(() => loadGit(id, true)).catch(() => loadGit(id, true)) }, { l: "Abbrechen" }]);
       return;
     }
@@ -241,16 +243,17 @@
         ...(a.handoff ? [{ l: "Am Rechner weitermachen", act: () => handoffSheet(a) }] : []),
         ...(H.zmOpen ? [{ l: "Zweitmeinung", act: () => H.zmOpen(a.id) }] : []),
         ...(RESUMABLE(a) && a.sessionId ? [{ g: "sess", l: "Schlafen", t: "Schlafen legen", act: () => sleepAgent(a.id) }] : []),
-        ...(RESUMABLE(a) ? [{ g: "sess", l: "Neu starten", act: () => confirmSheet(kindName(a) + " neu starten?", "Beendet " + kindName(a) + " in diesem Fenster, notfalls hart, auch wenn er gerade arbeitet oder hängt." + (isClaude(a) ? " Modell, Effort und Modus bleiben." : " Modell und Effort bleiben."), [
+        ...(RESUMABLE(a) ? [{ g: "sess", l: "Neu starten", act: () => confirmSheet(T("{agent} neu starten?", { agent: kindName(a) }), T(isClaude(a) ? "Beendet {agent} in diesem Fenster, notfalls hart, auch wenn er gerade arbeitet oder hängt. Modell, Effort und Modus bleiben."
+          : "Beendet {agent} in diesem Fenster, notfalls hart, auch wenn er gerade arbeitet oder hängt. Modell und Effort bleiben.", { agent: kindName(a) }), [
           ...(a.sessionId ? [{ l: "Neu starten und Sitzung fortsetzen", kind: "primary", act: () => restartAgent(a.id, false) }] : []),
           { l: "Neu starten mit neuer Sitzung", kind: a.sessionId ? undefined : "primary", act: () => restartAgent(a.id, true) },
           { l: "Abbrechen" }]) }] : []),
-        { g: "sess", l: "Beenden", t: "Agent beenden", kind: "danger", act: () => confirmSheet("Agent beenden?", kindName(a) + " wird beendet. Die Sitzung lässt sich später fortsetzen.", [
+        { g: "sess", l: "Beenden", t: "Agent beenden", kind: "danger", act: () => confirmSheet("Agent beenden?", T("{agent} wird beendet. Die Sitzung lässt sich später fortsetzen.", { agent: kindName(a) }), [
           { l: "Beenden, Shell offen lassen", kind: "primary", act: () => endAgent(a.id, true) },
           { l: "Beenden und Fenster schließen", kind: "danger", act: () => endAgent(a.id, false) },
           { l: "Abbrechen" }]) },
         { l: "Fehler in diesem Chat melden", kind: "link", act: () => H.chatReportOpen(a.id) },
-      ]);
+      ], { raw: true });
       return;
     }
     if (t.hasAttribute("data-cfg")) { openCfg(null, t.dataset.cfg || undefined); return; }
@@ -283,7 +286,7 @@
     if (t.dataset.startIn) { openSheet(t.dataset.startIn); return; }
     if (t.dataset.project) { state.project = t.dataset.project; state.q = ""; $("#q").value = ""; $("#listScroll").scrollTop = 0; renderList(); return; }
     if (t.hasAttribute("data-projects-back")) { state.project = null; renderList(); return; }
-    if (t.hasAttribute("data-clear")) { const ids = H.S.agents.filter(a => a.status === "done").map(a => a.id); H.S.agents.forEach(a => { if (a.status === "done") H.seenDone[a.id] = a.since; }); store.set("seenDone", H.seenDone); postSeen(ids); toast("Als gesehen markiert"); renderAll(); return; }
+    if (t.hasAttribute("data-clear")) { const list = H.doneShown(); list.forEach(a => { H.seenDone[a.id] = a.since; }); store.set("seenDone", H.seenDone); postSeen(list.map(a => a.id)); toast("Als gesehen markiert"); renderAll(); return; }
     if (t.dataset.tab) { setTab(t.dataset.tab); return; }
     if (t.hasAttribute("data-new")) { openSheet(); return; }
     // Karte "Menü im Terminal" bei einer unbekannten Ansicht: Meldung fertig ausgefüllt, gleich in der Vorschau
@@ -314,13 +317,18 @@
     if (t.hasAttribute("data-usage")) { const a = byId(state.agent); if (a && a.usage) usageSheet(a.usage); return; }
     if (H.ctxClick(t)) return;
     if (t.dataset.comment) { commentOn(t.dataset.comment); return; }
-    if (t.dataset.qnow != null) { act(() => API.post("/api/agents/" + enc(state.agent) + "/queue/" + enc(t.dataset.qnow) + "/send"), "Sofort gesendet"); return; }
+    if (t.dataset.qnow != null) {
+      // Derselbe Knopf versucht einen gescheiterten Wechsel von Modell oder Effort noch einmal, dabei wird nichts gesendet
+      const q = ((byId(state.agent) || {}).queue || []).find(x => x.id === t.dataset.qnow);
+      act(() => API.post("/api/agents/" + enc(state.agent) + "/queue/" + enc(t.dataset.qnow) + "/send"), q && q.cfg ? "Wechsel wird erneut versucht" : "Sofort gesendet").catch(() => {});
+      return;
+    }
     if (t.dataset.qmove != null) { H.moveQueued(state.agent, t.dataset.qmove); return; }
     if (t.dataset.qdel != null) { unqueue(state.agent, t.dataset.qdel); return; }
     if (t.dataset.key && CAPPED.test(t.dataset.key) && H.armed !== t.dataset.key) {
       // Gefährliche Tasten brauchen ein zweites Tippen
       document.querySelectorAll(".keys .armed, [data-armkey].armed").forEach(b => b.classList.remove("armed"));
-      H.armed = t.dataset.key; t.classList.add("armed"); toast("Nochmal tippen: " + t.dataset.key);
+      H.armed = t.dataset.key; t.classList.add("armed"); toast(T("Nochmal tippen: {taste}", { taste: t.dataset.key }));
       clearTimeout(H.armT); H.armT = setTimeout(() => { H.armed = null; t.classList.remove("armed"); }, 2500);
       return;
     }
@@ -618,8 +626,10 @@
   });
   let hist = { key: "", i: -1, val: "" };
 
-  // Autovervollständigung für Slash-Befehle (eingebaut, eigene, Projekt, Plugins), Liste pro Agent einmal vom Server
-  const cmds = {};
+  // Autovervollständigung für Slash-Befehle (eingebaut, eigene, Projekt, Plugins). Die Liste vom Server gilt 60 s und nur
+  // für dieselbe Art im selben Ordner: herdr vergibt Fensternummern neu, darin kann ein anderer Agent laufen.
+  const CMDS_TTL = 60_000;
+  const cmds = {};        // pane -> { key, at, list }
   let slash = null;   // { items, i }
   function closeSlash() {
     slash = null; const el = $(".slash"); if (el) el.remove();
@@ -628,12 +638,16 @@
   function updateSlash(ta) {
     const id = state.agent, m = !state.shell && id && ta.value.match(/^\/(\S*)$/);
     if (!m) { closeSlash(); return; }
-    if (!cmds[id]) {
-      cmds[id] = [];
-      API.get("/api/agents/" + enc(id) + "/commands").then(r => { cmds[id] = r.commands || []; const t = $("#msg"); if (t && state.agent === id) updateSlash(t); }, () => { delete cmds[id]; });
-      return;
+    const a = byId(id), key = a ? (a.kind || "claude") + "\0" + (a.home || a.cwd || "") : "";
+    let c = cmds[id] && cmds[id].key === key ? cmds[id] : null;
+    if (!c || Date.now() - c.at > CMDS_TTL) {
+      // Abgelaufen: die alte Liste bleibt stehen, bis die neue da ist
+      const next = cmds[id] = { key, at: Date.now(), list: c ? c.list : [] };
+      API.get("/api/agents/" + enc(id) + "/commands").then(r => { if (cmds[id] !== next) return; next.list = r.commands || []; const t = $("#msg"); if (t && state.agent === id) updateSlash(t); }, () => { if (cmds[id] === next) delete cmds[id]; });
+      if (!c) { closeSlash(); return; }
+      c = next;
     }
-    const q = m[1].toLowerCase(), list = cmds[id];
+    const q = m[1].toLowerCase(), list = c.list;
     const starts = c => c.name.toLowerCase().startsWith(q) || c.name.toLowerCase().split(":").pop().startsWith(q);
     const items = list.filter(starts).concat(list.filter(c => !starts(c) && c.name.toLowerCase().includes(q)));
     if (!items.length) { closeSlash(); return; }
@@ -669,7 +683,7 @@
     const what = txt && n ? PL(n, "Text und {n} Anhang", "Text und {n} Anhänge") : txt ? T("Text") : n ? PL(n, "{n} Anhang", "{n} Anhänge") : T("Inhalt");
     const list = H.S.agents;
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Teilen"><div class="grab"></div><h2>An welchen Agent?</h2><div class="hint" data-noi18n>' + esc(T("{was} landet im Eingabefeld, du kannst vor dem Senden noch etwas dazuschreiben.", { was: what })) + '</div>' +
-      '<div class="sharelist">' + (list.length ? list.map(a => '<button type="button" class="sharepick" data-share-to="' + esc(a.id) + '"><span class="dot ' + esc(shown(a)) + '"></span><b data-noi18n>' + esc(a.project) + '</b><small data-noi18n>' + esc(a.title || "") + '</small></button>').join("") : '<div class="hint">Gerade läuft kein Claude-Agent. Starte erst einen, dann noch einmal teilen.</div>') + '</div>' +
+      '<div class="sharelist">' + (list.length ? list.map(a => '<button type="button" class="sharepick" data-share-to="' + esc(a.id) + '"><span class="dot ' + esc(shown(a)) + '"></span><b data-noi18n>' + esc(a.project) + '</b><small data-noi18n>' + esc(a.title || "") + '</small></button>').join("") : '<div class="hint">Gerade läuft kein Agent. Starte erst einen, dann noch einmal teilen.</div>') + '</div>' +
       '<div class="btnrow">' + (window.HerdrBacklog ? '<button type="button" class="btn" data-share-backlog style="flex:1">Im Backlog ablegen</button>' : "") + '<button type="button" class="btn" data-close-btn>Abbrechen</button></div></div></div>';
   }
   // Titel, Text und Adresse ohne Doppelungen (Android schickt die Adresse oft auch im Text)
@@ -741,7 +755,7 @@
     const form = new FormData();
     if (img) form.append("image", f, f.name || "bild." + (f.type.split("/")[1] || "png"));
     else form.append("file", f, f.name || "datei");
-    toast(img ? "Lade Bild hoch …" : "Lade " + (f.name || "Datei") + " hoch …");
+    toast(img ? "Lade Bild hoch …" : T("Lade {datei} hoch …", { datei: f.name || T("Datei") }));
     const job = API.upload("/api/agents/" + enc(key) + (img ? "/image" : "/file"), form).then(r => {
       m[n] = r.path; store.set("imgs", imgs);
       toast(img ? "Bild angehängt" : "Datei angehängt");

@@ -18,7 +18,8 @@
   H.share({ canRewind, rewindOpen: open, rewindTarget });
 
   // Welche Nachricht: von hinten gezählt (1 = letzte eigene), dazu ihr Text. Nachrichten vor der letzten Kompaktierung
-  // kennt Claude im Menü nicht mehr, dort gibt es den Eintrag nicht.
+  // kennt Claude im Menü nicht mehr, dort gibt es den Eintrag nicht. Systemmeldungen (chat.js, sysEvent) stehen im Verlauf
+  // auch als "user": gezeichnet sind sie keine eigene Nachricht, der Server zählt sie bei back aber mit.
   function rewindTarget(el, feed) {
     const box = el && el.closest && el.closest("#feedScroll");
     if (!box || !el.classList.contains("msg-user") || el.classList.contains("pending")) return null;
@@ -26,9 +27,10 @@
     const users = [];
     let afterCompact = 0;
     (feed || []).forEach(x => { if (x.t === "user") { users.push(x); afterCompact++; } else if (x.t === "compact") afterCompact = 0; });
-    const back = els.length - els.indexOf(el);
-    if (els.length !== users.length || back < 1 || back > afterCompact) return null;
-    return { back, text: String(users[users.length - back].v || "") };
+    const own = users.filter(x => !H.sysEvent(x.v)), me = own[els.indexOf(el)];
+    if (els.length !== own.length || !me) return null;
+    const back = users.length - users.indexOf(me);
+    return back > afterCompact ? null : { back, text: String(me.v || "") };
   }
 
   function ask(a, tg) {
