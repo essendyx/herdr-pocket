@@ -20,10 +20,16 @@
   function navCount(n, attr) {
     document.querySelectorAll("[" + attr + "]").forEach(b => { b.textContent = n > 99 ? "99+" : String(n); b.hidden = !n; });
   }
+  // Welche Liste links steht, folgt allein aus dem Bereich: Projekte zeigt die Projekte, alles andere die Agents.
+  // Wechselt sie, beginnt sie oben.
+  function syncList() {
+    const l = state.tab === "projects" ? "projects" : "agents";
+    if (state.list !== l) { state.list = l; $("#listScroll").scrollTop = 0; }
+  }
   function setTab(t) {
     if (isListTab(t)) {
-      if (state.tab === t && state.list === "projects") state.project = null;
-      state.list = t; state.tab = t;
+      if (state.tab === t && t === "projects") state.project = null;
+      state.tab = t; syncList();
       if (!isDesk()) { state.agent = null; state.shell = null; }
       app.dataset.mview = isDesk() ? "main" : "list";
       $("#listScroll").scrollTop = 0;
@@ -32,7 +38,7 @@
       if (t === "assistant" && !H.S.assistant) { if (!routing) H.asstTalk(); return; }
       if (t === "jobs" && !hasJobs()) t = "backlog";
       if (t === "browser" && !H.S.browser) return;
-      state.tab = t;
+      state.tab = t; syncList();
       app.dataset.mview = "main";
       if (t === "activity") { loadActivity(); if (state.actView === "costs") loadCosts(); if (state.actView === "prompts") H.loadPrompts(); }
       if (t === "jobs" && window.HerdrJobs) window.HerdrJobs.load();

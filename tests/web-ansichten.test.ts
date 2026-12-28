@@ -41,6 +41,24 @@ test("Symbolleiste: jeder Bereich mit einem Klick, das Backlog gehört zu Auftr�
   await w.happyDOM.abort(); w.close();
 });
 
+test("Symbolleiste: Projekte zeigt die Projektliste, jeder andere Bereich die Agentliste, egal was vorher offen war", async () => {
+  const w = await boot(desk), d = w.document as any, H = (w as any).HerdrApp;
+  FakeWS.last!.push({ type: "state", data: { ...STATE, browser: true, assistant: { token: "" } } }); await tick();
+  d.querySelectorAll('[data-tab="prwatch"]').forEach((b: any) => { b.hidden = false; });
+  const go = async (t: string) => { d.querySelector('#rail [data-tab="' + t + '"]').click(); await tick(20); };
+  // Was die Leiste wirklich zeigt, nicht nur der Zustand
+  const shows = () => [H.state.list, d.querySelector("#q").placeholder, d.querySelector("#counts").hidden, !!d.querySelector("#listBody [data-project]"), !!d.querySelector("#listBody [data-card]")];
+  const AGENTS = ["agents", "Projekt oder Thema suchen", false, false, true], PROJECTS = ["projects", "Projekt suchen", true, true, false];
+  const others = ([...d.querySelectorAll("#rail .rl")] as any[]).filter(b => !b.hidden).map(b => b.dataset.tab).filter(t => t !== "projects");
+  expect(others.length).toBe(8);
+  for (const from of ["projects", "agents"]) for (const t of others) {
+    await go(from); expect(shows()).toEqual(from === "projects" ? PROJECTS : AGENTS);
+    await go(t); expect([t, ...shows()]).toEqual([t, ...AGENTS]);
+    await go("projects"); expect([t, ...shows()]).toEqual([t, ...PROJECTS]);
+  }
+  await w.happyDOM.abort(); w.close();
+});
+
 test("Agent-Menü: Rechtsklick und „…“ zeigen dieselben Einträge in derselben Reihenfolge, für jede Agent-Art", async () => {
   const w = await boot(desk), d = w.document as any;
   const items = () => [...d.querySelectorAll("#ctxHost [data-cm]")].map((b: any) => b.textContent);
