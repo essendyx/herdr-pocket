@@ -1,12 +1,12 @@
-// Web-Oberfläche: Projekt-Übersicht unter Aktivität. Server-Attrappe und Hilfen in helpers/web.ts
+// Web-Oberfläche: Git-Stand und Worktrees in der Projektliste. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, fake, until, useWebServer } from "./helpers/web.ts";
+import { boot, calls, fake, STATE, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 
 const wt = (o: any) => ({ dir: "/home/alex/src/idlegame-x", branch: "x", main: false, app: false, inRoot: true, missing: false, locked: false, dirty: 0, upstream: "origin/x", ahead: 0, behind: 0, pushed: true, merged: false, agents: [], orphan: true, why: null, ...o });
 
-test("Projekt-Übersicht: Grunddaten, Agents antippbar, PRs mit CI und Fehler je Projekt, Neuer Agent hier, Aufräumen mit Bestätigung", async () => {
+test("Projekte: Git-Stand, PRs mit CI und Worktrees im Projekt, Aufräumen mit zweitem Tipp, alte Adresse", async () => {
   fake.OVERVIEW = { root: "/home/alex/src", projects: [
     { name: "idlegame", dir: "/home/alex/src/idlegame", branch: "main", dirty: 3, upstream: "origin/main", ahead: 2, behind: 1, last: Date.now() - 5 * 60_000, base: "origin/main", agents: ["w1:p2"], worktrees: [
       wt({ main: true, dir: "/home/alex/src/idlegame", branch: "main", orphan: false, agents: ["w1:p2"] }),
@@ -17,32 +17,27 @@ test("Projekt-Übersicht: Grunddaten, Agents antippbar, PRs mit CI und Fehler je
     { name: "smarthome", dir: "/home/alex/src/smarthome", branch: "dev", dirty: 0, upstream: null, ahead: 0, behind: 0, last: null, base: null, agents: [], worktrees: [wt({ main: true, orphan: false })] },
   ] };
   fake.OV_PRS = { gh: true, projects: { idlegame: { prs: [{ number: 12, title: "Neue Stufe", url: "https://github.com/a/b/pull/12", draft: false, branch: "wip", ci: "fail" }] }, smarthome: { error: "HTTP 401 nicht angemeldet" } } };
+  (STATE as any).projectsRoot = "/home/alex/src";
   try {
     const w = await boot();
     const d = w.document;
-    (d.querySelector('.tabbar [data-tab="activity"]') as any).click();
-    await new Promise(r => setTimeout(r, 30));
-    (d.querySelector('[data-actview="projects"]') as any).click();
-    await until(() => d.querySelector(".ovproj"));
-    const projs = [...d.querySelectorAll(".ovproj")];
-    expect(projs.length).toBe(2);
-    expect(projs[0].textContent).toContain("3 Dateien geändert");
-    expect(projs[0].textContent).toContain("↑2");
-    expect(projs[0].textContent).toContain("↓1");
-    expect(projs[1].textContent).toContain("ohne Upstream");
+    // Frühere Adresse der Übersicht unter Aktivität führt zur Projektliste
+    (w as any).location.hash = "#activity/projects"; (w as any).HerdrApp.restoreView();
+    await until(() => d.querySelector("[data-ov-clean-all]"));
+    expect(w.location.hash).toBe("#projects");
+    expect(d.querySelector(".ovtop")!.textContent).toContain("2 verwaiste Worktrees");
+    // Projekt öffnen: Git-Stand, PRs und Worktrees an einer Stelle
+    (d.querySelector('[data-project="/home/alex/src/idlegame"]') as any).click();
     await until(() => d.querySelector(".ovpr"));
+    const head = d.querySelector(".ovproj")!.textContent;
+    for (const s of ["main", "3 Dateien geändert", "↑2", "↓1"]) expect(head).toContain(s);
     expect(d.querySelector(".ovpr .cic.bad")).not.toBeNull();
     expect(d.querySelector(".ovpr a")!.getAttribute("href")).toBe("https://github.com/a/b/pull/12");
-    expect(d.querySelectorAll(".ovproj")[1].textContent).toContain("HTTP 401 nicht angemeldet");
     // Worktrees: zwei verwaist mit Knopf, einer nicht gepusht ohne
     expect(d.querySelectorAll("[data-ov-clean]").length).toBe(2);
-    expect(d.querySelector("[data-ov-clean-all]")!.textContent).toContain("(2)");
-    expect(d.body.textContent).toContain("1 ungepusht");
-    // Neuer Agent hier: Projekt vorgewählt
-    (d.querySelectorAll("[data-ov-new]")[1] as any).click();
-    await until(() => d.querySelector("#np"));
-    expect((d.querySelector("#np") as any).value).toBe("smarthome");
-    (d.querySelector("#sheetHost [data-close-btn]") as any).click();
+    expect(d.getElementById("listBody")!.textContent).toContain("1 ungepusht");
+    (d.querySelector("[data-projects-back]") as any).click();
+    await until(() => d.querySelector("[data-ov-clean-all]"));
     // Alle verwaisten: zweimal tippen (das erste macht nur scharf), Ergebnis mit Grund
     calls.length = 0;
     (d.querySelector("[data-ov-clean-all]") as any).click();
@@ -55,9 +50,6 @@ test("Projekt-Übersicht: Grunddaten, Agents antippbar, PRs mit CI und Fehler je
     expect(c.body.items).toEqual([{ project: "idlegame", dir: "/home/alex/src/idlegame-fertig" }, { project: "idlegame", dir: "/home/alex/src/idlegame-nein" }]);
     await until(() => d.getElementById("toast")!.textContent!.includes("1 aufgeräumt"));
     expect(d.getElementById("toast")!.textContent).toContain("idlegame-nein (1 Datei geändert)");
-    // Agent antippen öffnet ihn
-    (d.querySelector('[data-ov-agent="w1:p2"]') as any).click();
-    await until(() => d.querySelector(".feed"));
     await w.happyDOM.abort(); w.close();
-  } finally { fake.OVERVIEW = undefined; fake.OV_PRS = undefined; }
+  } finally { delete (STATE as any).projectsRoot; fake.OVERVIEW = undefined; fake.OV_PRS = undefined; }
 });

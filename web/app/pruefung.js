@@ -58,5 +58,19 @@
     if (r.captcha) return f || T("Captcha neu lösen, dann erneut senden.");
     return vorweg + (f ? " " + f : "");
   }
-  Object.assign(H, { inboxOrigin, pruefung, pruefungHTML, sendeFehler });
+  // Gemeinsamer Rahmen der beiden Meldungen (sheets.js allgemein, p "report", und chatreport.js zu einem Chat, p "cr")
+  const meldeSheet = (head, inner, cls) => '<div class="sheet-wrap" data-close><div class="sheet gutter report' + (cls ? " " + cls : "") + '" role="dialog" aria-label="' + esc(head) + '"><div class="grab"></div><h2>' + esc(head) + '</h2>' + inner + '</div></div>';
+  const meldeFertig = text => '<div class="hint">' + esc(text) + '</div><div class="stack"><button type="button" class="btn" data-close-btn>' + esc(T("Schließen")) + '</button></div>';
+  // Fuß der Vorschau: Statuszeile, Senden (nur mit label) und Zurück. s: { label, off, busy, status }
+  const meldeFuss = (p, s) => '<div class="hint cr-status" role="status">' + esc(s.status) + '</div>' +
+    '<div class="stack">' + (s.label ? '<button type="button" class="btn primary" data-' + p + '-send' + (s.off ? " disabled" : "") + '>' + esc(s.label) + '</button>' : "") +
+    '<button type="button" class="btn" data-' + p + '-edit' + (s.busy ? " disabled" : "") + '>' + esc(T("Zurück und ändern")) + '</button></div>';
+  // Denselben Fuß nachführen, ohne das iframe anzufassen (neu einhängen hieße neu laden)
+  function meldeStand(p, s) {
+    const q = x => document.querySelector("#sheetHost " + x), b = q("[data-" + p + "-send]"), e = q("[data-" + p + "-edit]"), st = q(".report .cr-status");
+    if (b) { b.disabled = s.off; b.textContent = s.label; }
+    if (e) e.disabled = s.busy;
+    if (st) st.textContent = s.status;
+  }
+  Object.assign(H, { inboxOrigin, meldeFertig, meldeFuss, meldeSheet, meldeStand, pruefung, pruefungHTML, sendeFehler });
 })();

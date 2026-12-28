@@ -385,8 +385,6 @@
       '<button type="button" class="count" data-filter="' + s + '" aria-pressed="' + (state.filter === s) + '"><span class="dot ' + s + '"></span><span class="n">' + c[s] + '</span>' + SHORT[s] + '</button>').join("");
     mixedKinds = new Set(H.S.agents.map(a => a.kind)).size > 1;
     keepFocus($("#counts"), () => { if ($("#counts").innerHTML !== countsHTML) $("#counts").innerHTML = countsHTML; });
-    // Gespräch über alle Agents: braucht die Hintergrund-KI und mindestens einen Agent
-    const tall = $("[data-talkall]"); if (tall) tall.hidden = !(H.hasAi() && H.S.agents.length);
     // Abo-Verbrauch wie im Entwurf: 5 Stunden und Woche, mit Zeitpunkt des Zurücksetzens
     // Ampel je Fenster (limitPace): Balken in Grün, Gelb oder Rot, der Strich darauf zeigt die vergangene Zeit
     // Tippen (am Handy gibt es keinen Tooltip) öffnet die Erklärung als Sheet, siehe data-quotatip unten
@@ -420,19 +418,21 @@
       const all = H.S.agents.filter(a => projDir(a) === dir);
       const g = all.filter(textMatch).sort((x, y) => RANK[shown(x)] - RANK[shown(y)]).concat(sleepers().filter(x => projDir(x) === dir && textMatch(x)).sort((x, y) => recency(y) - recency(x)));
       const sh = H.S.shells.filter(x => projDir(x) === dir);
-      loadProjList();
+      loadProjList(); if (canFav(dir)) H.ovEnsure();
       h += '<div class="crumb"><button type="button" data-projects-back><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m15 18-6-6 6-6"/></svg>Alle Projekte</button></div>' +
         '<div class="space-hrow"><h2 class="space-h" data-noi18n>' + esc(projName(dir)) + '</h2>' + (canFav(dir) ? favBtn('data-fav="' + esc(dir) + '"', isFav(dir)) : "") + '</div><div class="space-sub"><span data-noi18n>' + esc(home(dir)) + '</span> · ' + esc(countText(all.length, sh.length)) + (isArch(dir) ? ' · ' + esc(T("archiviert")) : "") + '</div>';
       if (dir === tempDir()) h += tempNote();
+      else if (canFav(dir)) h += H.ovStatusHTML(projName(dir));
       if (g.length) h += '<div class="section-h"><span>Agents</span></div><div class="list rows">' + g.map(a => cardHTML(a, true)).join("") + '</div>';
       if (all.length && !g.length) h += '<div class="empty" data-noi18n>' + esc(T("Kein Agent passt zu „{q}“.", { q: state.q })) + '</div>';
       if (sh.length) h += '<div class="section-h"><span>Shells</span></div><div class="list">' + sh.map(shellHTML).join("") + '</div>';
       h += endedHTML(textMatch, dir);
-      const wl = (H.S.worktrees || []).filter(x => x.main === dir);
-      if (wl.length) h += '<div class="section-h"><span>Übrige Worktrees</span></div><div class="list">' + wl.map(wtLeftHTML).join("") + '</div>';
-      // Andere Worktrees des Projekts im Projektordner (Git-Worktrees, Sammelordner, <projekt>-wt): dort lässt sich ein Agent starten
-      const ow = canFav(dir) && H.projList ? H.projList.worktrees.filter(w => w.main === projName(dir)) : [];
-      if (ow.length) h += '<div class="section-h"><span>Worktrees</span></div><div class="list">' + ow.map(wtRowHTML).join("") + '</div>';
+      // Alle Worktrees des Projekts in einem Abschnitt: zuerst übrig gebliebene der App mit dem Grund, dann die übrigen mit
+      // ihrem Git-Stand (overview.js). Was dort fehlt, solange er lädt: nur Ordner und Startknopf
+      const wl = (H.S.worktrees || []).filter(x => x.main === dir), names = wl.map(x => x.name);
+      const ov = H.ovWorktrees(canFav(dir) ? projName(dir) : "", names);
+      const ow = canFav(dir) && H.projList ? H.projList.worktrees.filter(w => w.main === projName(dir) && !names.includes(w.name) && !ov.names.includes(w.name)) : [];
+      if (wl.length || ow.length || ov.html) h += '<div class="section-h"><span>Worktrees</span></div>' + (wl.length ? '<div class="list">' + wl.map(wtLeftHTML).join("") + '</div>' : "") + (ow.length ? '<div class="list">' + ow.map(wtRowHTML).join("") + '</div>' : "") + ov.html;
       if (!all.length && !sh.length) h += '<div class="emptyspace">' + TERM_SVG + '<b>Hier läuft nichts mehr</b><span>In diesem Projekt ist kein Fenster offen.</span><div class="btnrow"><button type="button" class="btn primary" data-new>Agent starten</button></div></div>';
       else h += '<div class="space-actions"><button type="button" class="btn ghost danger" data-close-project="' + esc(dir) + '">Projekt beenden</button></div>';
       if (canFav(dir) && projName(dir) !== TEMP) h += '<div class="projtools"><button type="button" class="linkbtn" data-arch="' + esc(dir) + '">' + esc(T(isArch(dir) ? "Aus dem Archiv holen" : "Archivieren")) + '</button></div>';
@@ -440,7 +440,7 @@
       // Projekte mit übrig gebliebenem Worktree stehen auch ohne Fenster da, sonst käme man nicht an den Hinweis
       // Lieblingsprojekte stehen immer da, auch ohne Fenster, und oben
       // Archivierte nur mit "Archiv anzeigen", außer es läuft dort ein Agent
-      loadProjList();
+      loadProjList(); H.ovEnsure();
       const live = d => H.S.agents.some(a => projDir(a) === d);
       const dirs0 = [...new Set([...H.S.agents, ...H.S.shells, ...sleepers()].map(projDir).concat((H.S.worktrees || []).map(x => x.main), favDirs()).filter(Boolean))];
       const dirs = dirs0.filter(d => H.showArch || !isArch(d) || live(d));
@@ -470,7 +470,7 @@
           '<span class="pr" data-noi18n>' + esc(home(d)) + '</span>' + (isArch(d) ? '<span class="st"><span class="pill">' + esc(T("Archiv")) + '</span></span>' : "") + '</button>';
       }).join("") + '</div>';
       if (!ids.length && !oShown.length) h = '<div class="empty" data-noi18n>' + esc(q ? T("Kein Projekt passt zu „{q}“.", { q: state.q }) : T("Keine Projekte.")) + '</div>';
-      h = tempNote() + h;
+      h = tempNote() + H.ovCleanHTML() + h;
       const nOther = pl ? pl.projects.filter(n => !dirs0.includes(rd + "/" + n)).length : 0, nArch = pl ? pl.archived.length : archDirs().length;
       if ((nOther && !q) || nArch) h += '<div class="projtools">' +
         (nOther && !q ? '<button type="button" class="linkbtn" data-show-all aria-pressed="' + !!H.showAll + '">' + esc(H.showAll ? T("Nur aktive Projekte") : T("Alle Projekte zeigen ({n})", { n: nOther })) + '</button>' : "") +

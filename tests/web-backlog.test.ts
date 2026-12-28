@@ -1,6 +1,6 @@
 // Web-Oberfläche: Aufgaben-Backlog. Server-Attrappe und Hilfen in helpers/web.ts, die Backlog-API spielt dieser Test selbst.
 import { test, expect, beforeEach, afterAll } from "bun:test";
-import { eventually, boot, calls, fake, FakeWS, STATE, tick, until, useWebServer } from "./helpers/web.ts";
+import { eventually, boot, calls, fake, FakeWS, STATE, tick, until, useWebServer, openMore } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -28,7 +28,7 @@ beforeEach(() => {
 afterAll(() => { fake.backlog = null; });
 
 const openBacklog = async (d: any) => {
-  (d.querySelector('.blnav[data-tab="backlog"]') as any).click();
+  openMore(d, "Backlog");
   return until(() => d.querySelector(".blcard"));
 };
 
@@ -36,8 +36,8 @@ test("Backlog: Knopf im Listenkopf mit Zähler, Karten mit Markdown, erledigte e
   const w = await boot();
   const d = w.document;
   // Zwei offene, nicht gestartete Ideen
-  await until(() => d.querySelector(".blnav .badge:not([hidden])"));
-  expect(d.querySelector(".blnav .badge")!.textContent).toBe("2");
+  await until(() => d.querySelector("[data-more] .badge:not([hidden])"));
+  expect(d.querySelector("[data-more] .badge")!.textContent).toBe("2");
   // Am Handy steht der Backlog nicht in der unteren Leiste
   expect(d.querySelector('.tabbar [data-tab="backlog"]')).toBeNull();
   await openBacklog(d);
@@ -120,7 +120,7 @@ test("Backlog: Starten öffnet Neuer Agent vorausgefüllt und verknüpft den Ein
   expect(calls.find(c => c.m === "POST" && c.p === "/api/agents")!.body.prompt).toBe("Login mit **Passkeys** bauen\nzweite Zeile");
   expect(put.body).toEqual({ started: { pane: "w1:p9" } });
   // Gestartet: Zähler sinkt, Karte zeigt den Weg zum Agent
-  await until(() => d.querySelector(".blnav .badge")!.textContent === "1");
+  await until(() => d.querySelector("[data-more] .badge")!.textContent === "1");
   // Ein normaler neuer Agent danach verknüpft nichts
   (d.querySelector("[data-new]") as any).click();
   await until(() => d.getElementById("nt"));

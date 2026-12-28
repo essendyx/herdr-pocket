@@ -114,7 +114,7 @@ test("Karte in der Liste: Rechtsklick bietet die Aktionen des Agents, Stummschal
   rightClick(w, card.querySelector(".title"));
   const l = labels(d);
   expect(l[0]).toBe("Öffnen");
-  for (const x of ["Stoppen", "Mitteilungen aus", "Ordner kopieren", "Sitzungs-ID kopieren", "Agent beenden"]) expect(l).toContain(x);
+  for (const x of ["Stoppen", "Mitteilungen aus", "Kopieren …", "Agent beenden"]) expect(l).toContain(x);
   // Arbeitet gerade: schlafen legen und neue Anfrage gibt es nicht
   expect(l).not.toContain("Schlafen legen");
   expect(l).not.toContain("Neue Anfrage (Verlauf leeren)");
@@ -126,6 +126,8 @@ test("Karte in der Liste: Rechtsklick bietet die Aktionen des Agents, Stummschal
   await until(() => calls.find(c => c.p === "/api/agents/w1:p2/mute"));
   expect(calls.find(c => c.p === "/api/agents/w1:p2/mute")!.body).toEqual({ muted: true });
   rightClick(w, card);
+  pick(d, "Kopieren …").click();
+  expect(labels(d)).toEqual(["Verlauf als Markdown kopieren", "Ordner kopieren", "Sitzungs-ID kopieren"]);
   pick(d, "Ordner kopieren").click();
   await sleep(20);
   await eventually(() => expect(box.v).toBe("/home/alex/src/idlegame"));
@@ -184,7 +186,7 @@ test("Handy: langer Druck auf eine Karte öffnet das Menü als Sheet und löst k
   hit.dispatchEvent(pe("pointerdown"));
   await sleep(620);
   const sheet = d.querySelector("#sheetHost .sheet") as any;
-  expect(sheet.querySelector("h2").textContent).toBe("Agent");
+  expect(sheet.querySelector("h2").textContent).toBe("idlegame");
   expect(sheet.textContent).toContain("Mitteilungen aus");
   expect(d.querySelector("#ctxHost .ctxmenu")).toBeNull();
   hit.dispatchEvent(pe("pointerup"));

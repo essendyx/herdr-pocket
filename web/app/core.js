@@ -184,6 +184,27 @@
     return [off ? H.T("Telegram ist unter Funktionen ausgeschaltet") : "", rest.length ? H.T(where, { namen: rest.join(", ") }) : ""].filter(Boolean).join(". ") || H.T("Auch mehrere");
   };
 
+  // „Schicken per“ mit Push, Telegram und E-Mail, für PR-Wächter (p "prw") und Tagesrückblick (p "day"): Auswahl, dazu
+  // Telegram-Gruppe und Empfänger, sobald der Kanal an ist. v kommt vom Server ({ channels, ready, tg, tgChat, email, sender })
+  H.CHANNELS = [["push", "Push"], ["telegram", "Telegram"], ["email", "E-Mail"]];
+  H.setRow = (label, sub, inner, col) => '<div class="row' + (col ? " col" : "") + '"><div class="lbl">' + H.esc(label) + (sub ? "<small>" + H.esc(sub) + "</small>" : "") + "</div>" + inner + "</div>";
+  H.setField = (id, label, val, ph, attr) => '<div class="row"><div class="field" style="flex:1;margin:0"><label for="' + id + '">' + H.esc(label) + '</label><input id="' + id + '" type="text"' + (/Mail$/.test(id) ? ' inputmode="email"' : "") + ' autocomplete="off" autocapitalize="off" spellcheck="false" value="' + H.esc(val) + '" placeholder="' + H.esc(ph) + '"></div><button type="button" class="btn" ' + attr + ">" + H.esc(H.T("Speichern")) + "</button></div>";
+  H.chanHTML = (p, v, where) => {
+    const on = k => v.channels.includes(k), locked = k => k !== "push" && !v.ready[k];
+    return H.setRow(H.T("Schicken per"), H.chHint(H.CHANNELS.filter(c => locked(c[0])).map(c => c[1]), v.tg, where),
+        '<div class="chips">' + H.CHANNELS.map(([k, l]) => '<button type="button" data-' + p + '-ch="' + k + '" aria-pressed="' + on(k) + '"' + (!on(k) && locked(k) ? " disabled" : "") + ">" + H.esc(l) + "</button>").join("") + "</div>", true) +
+      (on("telegram") ? H.tgRow(p + "Tg", v.tg, v.tgChat) : "") +
+      (on("email") ? H.setField(p + "Mail", H.T("E-Mail-Empfänger"), v.email, v.sender || "ich@example.com", "data-" + p + "-mail") : "");
+  };
+  // Klick darauf: speichert über save, true, wenn erledigt
+  H.chanClick = (p, t, v, save) => {
+    const k = t.getAttribute("data-" + p + "-ch");
+    if (k) save({ channels: v.channels.includes(k) ? v.channels.filter(x => x !== k) : [...v.channels, k] });
+    else if (t.hasAttribute("data-" + p + "-mail")) save({ email: document.getElementById(p + "Mail").value.trim() });
+    else return false;
+    return true;
+  };
+
   // Anzeige-Texte
   const MODES = [
     { v: "default", s: "Fragt", l: "Fragt nach", d: "Fragt vor jeder Änderung und jedem Befehl" },
@@ -211,7 +232,7 @@
   const SHORT = { blocked: "wartet", working: "arbeitet", done: "fertig", idle: "bereit" };
   const RANK = { blocked: 0, working: 1, done: 2, idle: 3 };
   const KEYMAP = { "Enter": "enter", "Esc": "esc", "Tab": "tab", "↑": "up", "↓": "down", "Strg+C": "ctrl+c", "Strg+D": "ctrl+d" };
-  const CAPPED = /^(Strg\+C|\/clear)$/;
+  const CAPPED = /^Strg\+C$/;
   const MUTE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.7 3.9A6 6 0 0 1 18 9c0 3.3.7 5.4 1.5 6.7M6.3 6.3C6.1 7.1 6 8 6 9c0 4.6-1.5 6.9-2.4 8H17"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/><path d="m3 3 18 18"/></svg>';
   const CHEV = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>';
   const BACK = '<button type="button" class="iconbtn mobile-only" data-back title="Zurück"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m15 18-6-6 6-6"/></svg></button>';

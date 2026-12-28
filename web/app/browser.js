@@ -194,5 +194,5 @@
     kbdSync();
   }
   function openBrowser() { if (H.S.browser) setTab("browser"); }
-  function renderAll() { markSeen(); renderConn(); renderList(); renderMain(); renderSide(); renderBrowser(); if (window.HerdrApp.asstMini) window.HerdrApp.asstMini(); }
+  function renderAll() { H.panesSync(); markSeen(); renderConn(); renderList(); renderMain(); renderSide(); renderBrowser(); if (window.HerdrApp.asstMini) window.HerdrApp.asstMini(); }
 })();

@@ -203,26 +203,14 @@
       '<div class="hint">Mit dem Abo zahlst du das nicht. So viel würde dieselbe Arbeit über die API kosten. Gelesener Cache ist sehr günstig, deshalb kosten die vielen Input-Tokens vergleichsweise wenig.</div>' +
       '<div class="stack"><button type="button" class="btn" data-open-costs>Kosten über die Zeit</button><button type="button" class="btn" data-act="0">Schließen</button></div></div></div>';
   }
-  // Knöpfe eines Sheets. Aufeinanderfolgende Knöpfe mit demselben g stehen nebeneinander: g "tiles" als kleine Kacheln mit
-  // Symbol (ic), g "sess" (oder jeder andere Wert) als gleich breite Zeile. kind "link" ist ein schlichter Textlink, t ein Tooltip/aria-label.
-  function sheetBtns(btns) {
-    const one = (b, i) => '<button type="button" class="btn ' + (b.kind || "") + (b.ic ? " tile" : "") + '" data-act="' + i + '"' +
-      (b.match != null ? ' data-match="' + esc(String(b.match)) + '"' : "") + (b.t ? ' title="' + esc(b.t) + '" aria-label="' + esc(b.t) + '"' : "") + '>' +
-      (b.ic ? '<span class="tic" aria-hidden="true">' + b.ic + '</span><span class="tlb">' + esc(b.l) + '</span>' : esc(b.l)) + '</button>';
-    let h = "";
-    for (let i = 0; i < btns.length;) {
-      const g = btns[i].g;
-      if (!g) { h += one(btns[i], i); i++; continue; }
-      let r = "";
-      for (; i < btns.length && btns[i].g === g; i++) r += one(btns[i], i);
-      h += '<div class="brow ' + g + '">' + r + '</div>';
-    }
-    return h;
-  }
+  // Knöpfe eines Sheets; sep: Trennlinie davor (nur im Menü)
+  const sheetBtns = btns => btns.map((b, i) => (b.sep && i ? '<div class="ctxsep" role="separator"></div>' : "") + '<button type="button" class="btn ' + (b.kind || "") + '" data-act="' + i + '"' +
+    (b.match != null ? ' data-match="' + esc(String(b.match)) + '"' : "") + '>' + esc(b.l) + '</button>').join("");
   // Bestätigung mit Knöpfen. Mit o.input zusätzlich ein Eingabefeld (z. B. Passwort oder PR-Nummer zum Abtippen): act bekommt
   // den eingegebenen Wert; ein Knopf mit match greift nur, wenn genau dieser Wert eingetippt ist, sonst steht o.mismatch da.
   // Titel und Text kommen fertig: fester Text (wird hier übersetzt) oder aus T() mit Platzhaltern. Danach geschützt
   // (data-noi18n), sonst tauschte i18n.js auch bekannte Wörter in eingesetzten Namen. o.raw: Inhalt des Nutzers.
+  // Mit o.menu stehen die Knöpfe als schlichte, dichte Liste da (Menüs am Handy, ctxmenu.js).
   function confirmSheet(title, text, btns, o) {
     const tx = s => o && o.raw ? s : T(s);
     H.pending = btns.map(b => b.act || null);
@@ -231,7 +219,7 @@
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-labelledby="sheetTitle"><div class="grab"></div><h2 id="sheetTitle" data-noi18n>' + esc(tx(title)) + '</h2>' + (text ? '<div class="hint" data-noi18n>' + esc(tx(text)) + '</div>' : "") +
       (inp ? '<div class="field"><label for="sheetIn">' + esc(inp.label) + '</label><input id="sheetIn" type="' + (inp.type || "text") + '"' + (inp.mode ? ' inputmode="' + inp.mode + '"' : "") +
         ' autocomplete="' + (inp.autocomplete || "off") + '" autocapitalize="off" spellcheck="false"><div class="hint" id="sheetInErr" role="alert"></div></div>' : "") +
-      '<div class="stack">' + sheetBtns(btns) + '</div></div></div>';
+      '<div class="stack' + (o && o.menu ? " smenu" : "") + '">' + sheetBtns(btns) + '</div></div></div>';
     if (inp) setTimeout(() => { const i = $("#sheetIn"); if (i) i.focus(); }, 0);
   }
   const closeSheet = () => { $("#sheetHost").innerHTML = ""; sheetChanged(); };
@@ -298,13 +286,11 @@
   const rpChk = H.pruefung(() => !!(report.prev && !report.done && reportOpen()), () => paintRpSend());
   const rpOn = () => !!(report.prev && report.prev.via === "inbox" && H.inboxOrigin());
   const rpOff = () => report.busy || !rpChk.token;
-  const rpLabel = () => report.busy ? "Sende …" : report.tries ? "Erneut senden" : report.kind === "idea" ? "Jetzt vorschlagen" : "Jetzt melden";
+  const rpFuss = () => ({ label: rpOn() ? T(report.busy ? "Sende …" : report.tries ? "Erneut senden" : report.kind === "idea" ? "Jetzt vorschlagen" : "Jetzt melden") : "", off: rpOff(), busy: report.busy, status: report.status });
   function reportHTML() {
     const r = report, p = r.prev, idea = r.kind === "idea";
-    const head = idea ? "Idee vorschlagen" : "Fehler melden";
-    const wrap = inner => '<div class="sheet-wrap" data-close><div class="sheet gutter report" role="dialog" aria-label="' + head + '"><div class="grab"></div><h2>' + head + '</h2>' + inner + '</div></div>';
-    if (r.done) return wrap('<div class="hint">' + esc(T(idea ? "Danke! Deine Idee ist unter der Nummer {nummer} eingegangen." : "Danke! Deine Meldung ist unter der Nummer {nummer} eingegangen.", { nummer: r.done })) + '</div>' +
-      '<div class="stack"><button type="button" class="btn" data-close-btn>Schließen</button></div>');
+    const wrap = inner => H.meldeSheet(T(idea ? "Idee vorschlagen" : "Fehler melden"), inner);
+    if (r.done) return wrap(H.meldeFertig(T(idea ? "Danke! Deine Idee ist unter der Nummer {nummer} eingegangen." : "Danke! Deine Meldung ist unter der Nummer {nummer} eingegangen.", { nummer: r.done })));
     if (p) {
       const on = rpOn();
       return wrap('<div class="hint">' + (on ? "Geht über den Einreichungsdienst an ein privates Repo, zurück kommt nur eine Nummer." : "Einreichen ist abgeschaltet. Den Text kannst du von hier kopieren.") + ' Schlüssel, Adressen und Namen sind geschwärzt.</div>' +
@@ -313,9 +299,7 @@
         (p.diag ? '<div class="field"><label>Diagnose</label><pre class="rp-body rp-diagbody" data-noi18n>' + esc(p.diag) + '</pre></div>' : "") +
         (p.kontakt ? '<div class="field"><label>Kontakt für Rückfragen</label><div class="rp-title" data-noi18n>' + esc(p.kontakt) + '</div></div>' : "") +
         (on ? H.pruefungHTML("rpCheck") : "") +
-        '<div class="hint cr-status" role="status">' + esc(r.status) + '</div>' +
-        '<div class="stack">' + (on ? '<button type="button" class="btn primary" data-report-send' + (rpOff() ? " disabled" : "") + '>' + rpLabel() + '</button>' : "") +
-        '<button type="button" class="btn" data-report-edit' + (r.busy ? " disabled" : "") + '>Zurück und ändern</button></div>');
+        H.meldeFuss("report", rpFuss()));
     }
     return wrap('<div class="field"><label for="rpTitle">Titel</label><input id="rpTitle" maxlength="200" placeholder="' + (idea ? "Kurz: was soll die App können?" : "Kurz: was geht nicht?") + '" value="' + esc(r.title) + '"></div>' +
       '<div class="field"><label for="rpText">' + (idea ? "Was wünschst du dir?" : "Was ist passiert?") + '</label><textarea id="rpText" rows="6" placeholder="' + (idea ? "Was möchtest du tun können, und wofür brauchst du es?" : "Was hast du gemacht, was hast du erwartet, was kam stattdessen?") + '">' + esc(r.text) + '</textarea>' + H.dictBtn("rpText") + '</div>' +
@@ -325,13 +309,7 @@
       '<div class="stack"><button type="button" class="btn primary" data-report-preview' + (r.busy ? " disabled" : "") + '>' + (r.busy ? "Bereite vor …" : "Vorschau") + '</button></div>');
   }
   const paintReport = () => { $("#sheetHost").innerHTML = reportHTML(); rpChk.neu($("#rpCheck")); };
-  // Knopf und Statuszeile der Vorschau, ohne das iframe anzufassen (neu einhängen hieße neu laden)
-  function paintRpSend() {
-    const b = $("#sheetHost [data-report-send]"), e = $("#sheetHost [data-report-edit]"), st = $("#sheetHost .report .cr-status");
-    if (b) { b.disabled = rpOff(); b.textContent = T(rpLabel()); }
-    if (e) e.disabled = report.busy;
-    if (st) st.textContent = report.status;
-  }
+  const paintRpSend = () => H.meldeStand("report", rpFuss());
   function readReport() {
     const t = $("#rpTitle"), x = $("#rpText"), k = $("#rpKontakt"), d = $("#rpDiag");
     if (t) report.title = t.value; if (x) report.text = x.value; if (k) report.kontakt = k.value; if (d) report.diag = d.checked;

@@ -500,42 +500,56 @@
       draw();
     }, 80);
   }
+  // Mikrofon aufnehmen, für die Sprachnachricht im Chat und das Diktieren in Felder. Liefert die laufende Aufnahme
+  // ({ start, stop, levels, silent }) oder null, wenn es nicht ging (dann steht der Grund schon als Meldung da).
+  // draw: bei jedem Messwert des Pegels, end: einmal am Schluss mit der Aufnahme oder null (zu kurz)
+  async function micRecord(draw, end) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { toast("Aufnehmen geht in diesem Browser nicht"); return null; }
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
+    catch (e) { toast(e && e.name === "NotAllowedError" ? "Mikrofon nicht erlaubt (Einstellungen > Safari > Mikrofon)" : "Kein Mikrofon (" + ((e && e.message) || e) + ")"); return null; }
+    const type = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
+    const chunks = [], off = () => stream.getTracks().forEach(t => t.stop());
+    let mr;
+    const v = { start: Date.now(), stop: () => { try { mr.stop(); } catch (_) {} } };
+    try {
+      mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+      mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
+      mr.onstop = () => {
+        if (v.vuStop) v.vuStop(); off();
+        const blob = new Blob(chunks, { type: mr.mimeType || type || "audio/webm" }), short = Date.now() - v.start < 700 || !blob.size;
+        if (short) toast("Zu kurz, nichts aufgenommen");
+        end(short ? null : blob);
+      };
+      mr.start(1000);
+    } catch (_) { off(); toast("Aufnehmen ging nicht"); return null; }
+    meter(stream, v, () => draw(v));
+    return v;
+  }
+  // Aufnahme auf dem Server abschreiben lassen, liefert den Text (leer: nichts verstanden, Meldung steht schon da)
+  function transcribe(blob) {
+    const ext = (/(webm|mp4|ogg|wav|mpeg|aac)/.exec(blob.type || "") || [, "mp4"])[1];
+    const form = new FormData(); form.append("audio", blob, "aufnahme." + ext);
+    return API.upload("/api/transcribe", form).then(r => { const text = String((r && r.text) || "").trim(); if (!text) toast("Nichts verstanden"); return text; });
+  }
   async function voiceToggle() {
     if (voice) { voice.stop(); return; }
     if (voiceBusy) { toast("Die letzte Aufnahme wird noch umgewandelt"); return; }
     const key = state.agent; if (!key) return;
     if (voiceFailed && voiceFailed.key === key) { const f = voiceFailed; voiceFailed = null; sendVoice(f.blob, key); return; }
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { toast("Aufnehmen geht in diesem Browser nicht"); return; }
-    let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
-    catch (e) { toast(e && e.name === "NotAllowedError" ? "Mikrofon nicht erlaubt (Einstellungen > Safari > Mikrofon)" : "Kein Mikrofon (" + ((e && e.message) || e) + ")"); return; }
-    const type = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
-    let mr;
-    try { mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined); }
-    catch (e) { stream.getTracks().forEach(t => t.stop()); toast("Aufnehmen ging nicht"); return; }
-    const chunks = [];
     let done;
-    const v = voice = { start: Date.now(), key, done: new Promise(r => { done = r; }), stop: () => { try { mr.stop(); } catch (_) {} } };
-    mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
-    mr.onstop = () => {
-      clearInterval(v.tick); if (v.vuStop) v.vuStop(); stream.getTracks().forEach(t => t.stop());
-      if (voice === v) voice = null;
-      const blob = new Blob(chunks, { type: mr.mimeType || type || "audio/webm" });
-      if (Date.now() - v.start < 700 || !blob.size) { markVoice(); toast("Zu kurz, nichts aufgenommen"); done(true); return; }
-      done(sendVoice(blob, key));
-    };
-    v.tick = setInterval(markVoice, 500);
-    meter(stream, v, () => { if (voice !== v) return; drawVu(); markVoice(); });
-    try { mr.start(1000); } catch (e) { clearInterval(v.tick); if (v.vuStop) v.vuStop(); voice = null; stream.getTracks().forEach(t => t.stop()); toast("Aufnehmen ging nicht"); done(true); }
-    markVoice();
+    const v = await micRecord(x => { if (voice !== x) return; drawVu(); markVoice(); }, blob => {
+      clearInterval(v.tick); if (voice === v) voice = null;
+      if (blob) done(sendVoice(blob, key)); else { markVoice(); done(true); }
+    });
+    if (!v) return;
+    v.key = key; v.done = new Promise(r => { done = r; }); v.tick = setInterval(markVoice, 500);
+    voice = v; markVoice();
   }
   function sendVoice(blob, key) {
     voiceBusy = true; markVoice();
-    const ext = (/(webm|mp4|ogg|wav|mpeg|aac)/.exec(blob.type || "") || [, "mp4"])[1];
-    const form = new FormData(); form.append("audio", blob, "aufnahme." + ext);
-    return voiceJob = API.upload("/api/transcribe", form).then(r => {
-      const text = (r.text || "").trim();
-      if (!text) { toast("Nichts verstanden"); return true; }
+    return voiceJob = transcribe(blob).then(text => {
+      if (!text) return true;
       const add = v => (v ? v.replace(/\s*$/, " ") : "") + text;
       const ta = $("#msg");
       if (ta && state.agent === key) { ta.value = add(ta.value); autoGrow(ta); H.drafts[key] = ta.value; }
@@ -550,6 +564,25 @@
   // Stille-Warnung, sonst die Spracherkennung des Browsers. Der Text kommt hinter das schon Getippte.
   const SR_ERR = { "not-allowed": "Mikrofon nicht erlaubt (Einstellungen > Safari > Mikrofon)", "service-not-allowed": "Diktieren ist in dieser Ansicht gesperrt, nimm das Mikrofon der Tastatur", "no-speech": "Nichts gehört", "audio-capture": "Kein Mikrofon gefunden", "network": "Diktieren braucht Internet" };
   const srClass = () => window.SpeechRecognition || window.webkitSpeechRecognition;
+  // Spracherkennung des Browsers für ta, für den Chat und die Felder. text bekommt bei jedem Zwischenstand den ganzen
+  // Inhalt (Getipptes und Gesprochenes), end kommt, wenn sie aufhört. Gestartet wird mit srStart.
+  function srListen(ta, text, end) {
+    const base = ta.value ? ta.value.replace(/\s*$/, " ") : "", r = new (srClass())();
+    let fin = "";
+    r.lang = I18N.locale(); r.continuous = true; r.interimResults = true;
+    r.onresult = ev => {
+      let interim = "";
+      for (let i = ev.resultIndex; i < ev.results.length; i++) { const x = ev.results[i]; if (x.isFinal) fin += x[0].transcript; else interim += x[0].transcript; }
+      text(base + (fin + interim).replace(/^\s+/, ""));
+    };
+    r.onerror = ev => { if (ev.error !== "aborted") toast(SR_ERR[ev.error] || "Diktieren ging nicht (" + ev.error + ")"); };
+    r.onend = end;
+    return r;
+  }
+  function srStart(r) {
+    try { r.start(); toast("Sprich jetzt, nochmal tippen zum Beenden"); return true; }
+    catch (_) { toast("Diktieren ging nicht"); return false; }
+  }
   const iosStandalone = () => /iPhone|iPad|iPod/.test(navigator.userAgent) && !!(navigator.standalone || (window.matchMedia && matchMedia("(display-mode: standalone)").matches));
   function canDictate() { return !!(H.S && H.S.voice) || (!!srClass() && !iosStandalone()); }
   let dict = null;
@@ -570,10 +603,11 @@
       else if (hint) hint.remove();
     });
   }
-  function dictInsert(id, text, base) {
+  // whole: text ist schon der ganze Inhalt, sonst kommt er hinter das Getippte
+  function dictInsert(id, text, whole) {
     const ta = document.getElementById(id);
     if (!ta) { toast("Das Feld ist schon zu, nichts eingefügt"); return; }
-    ta.value = base !== undefined ? base + text : (ta.value ? ta.value.replace(/\s*$/, " ") : "") + text;
+    ta.value = whole ? text : (ta.value ? ta.value.replace(/\s*$/, " ") : "") + text;
     ta.dispatchEvent(new Event("input", { bubbles: true }));
   }
   function dictToggle(id) {
@@ -584,50 +618,23 @@
     if (H.S.voice) dictRecord(id); else dictBrowser(id);
   }
   async function dictRecord(id) {
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) { toast("Aufnehmen geht in diesem Browser nicht"); return; }
-    let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
-    catch (e) { toast(e && e.name === "NotAllowedError" ? "Mikrofon nicht erlaubt (Einstellungen > Safari > Mikrofon)" : "Kein Mikrofon (" + ((e && e.message) || e) + ")"); return; }
-    const type = ["audio/webm;codecs=opus", "audio/mp4", "audio/webm"].find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t));
-    let mr;
-    try { mr = new MediaRecorder(stream, type ? { mimeType: type } : undefined); }
-    catch (_) { stream.getTracks().forEach(t => t.stop()); toast("Aufnehmen ging nicht"); return; }
-    const chunks = [], v = { start: Date.now() };
-    const me = dict = { id, v, stop: () => { try { mr.stop(); } catch (_) {} } };
-    mr.ondataavailable = e => { if (e.data && e.data.size) chunks.push(e.data); };
-    mr.onstop = () => {
-      if (v.vuStop) v.vuStop(); stream.getTracks().forEach(t => t.stop());
-      const blob = new Blob(chunks, { type: mr.mimeType || type || "audio/webm" });
-      if (Date.now() - v.start < 700 || !blob.size) { if (dict === me) dict = null; dictDraw(); toast("Zu kurz, nichts aufgenommen"); return; }
+    const v = await micRecord(dictDraw, blob => {
+      const off = () => { if (dict === me) dict = null; dictDraw(); };
+      if (!blob) { off(); return; }
       me.busy = true; dictDraw();
-      const ext = (/(webm|mp4|ogg|wav|mpeg|aac)/.exec(blob.type || "") || [, "mp4"])[1];
-      const form = new FormData(); form.append("audio", blob, "aufnahme." + ext);
-      API.upload("/api/transcribe", form).then(r => {
-        const text = String((r && r.text) || "").trim();
-        if (!text) toast("Nichts verstanden"); else dictInsert(id, text);
-      }, err => toast(err.message)).finally(() => { if (dict === me) dict = null; dictDraw(); });
-    };
-    try { mr.start(1000); } catch (_) { dict = null; stream.getTracks().forEach(t => t.stop()); toast("Aufnehmen ging nicht"); return; }
-    meter(stream, v, dictDraw);
+      transcribe(blob).then(text => { if (text) dictInsert(id, text); }, err => toast(err.message)).finally(off);
+    });
+    if (!v) return;
+    const me = dict = { id, v, stop: v.stop };
     dictDraw();
   }
   function dictBrowser(id) {
-    const SR = srClass(), ta = document.getElementById(id);
-    if (!SR || !ta) return;
-    const base = ta.value ? ta.value.replace(/\s*$/, " ") : "";
-    let fin = "";
-    const r = new SR();
-    r.lang = I18N.locale(); r.continuous = true; r.interimResults = true;
-    const me = dict = { id, v: {}, stop: () => { try { r.stop(); } catch (_) {} if (dict === me) dict = null; dictDraw(); } };
-    r.onresult = ev => {
-      let interim = "";
-      for (let i = ev.resultIndex; i < ev.results.length; i++) { const x = ev.results[i]; if (x.isFinal) fin += x[0].transcript; else interim += x[0].transcript; }
-      dictInsert(id, (fin + interim).replace(/^\s+/, ""), base);
-    };
-    r.onerror = ev => { if (ev.error !== "aborted") toast(SR_ERR[ev.error] || "Diktieren ging nicht (" + ev.error + ")"); };
-    r.onend = () => { if (dict === me) dict = null; dictDraw(); };
-    try { r.start(); dictDraw(); toast("Sprich jetzt, nochmal tippen zum Beenden"); }
-    catch (_) { dict = null; dictDraw(); toast("Diktieren ging nicht"); }
+    const ta = document.getElementById(id);
+    if (!srClass() || !ta) return;
+    const off = () => { if (dict === me) dict = null; dictDraw(); };
+    const r = srListen(ta, v => dictInsert(id, v, true), off);
+    const me = dict = { id, v: {}, stop: () => { try { r.stop(); } catch (_) {} off(); } };
+    if (srStart(r)) dictDraw(); else off();
   }
   document.addEventListener("click", e => {
     const b = e.target.closest && e.target.closest("[data-dictate]");
@@ -639,44 +646,25 @@
   let rec = null, recWatch = 0;
   function dictate(btn) {
     if (H.S.voice) { voiceToggle(); return; }
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
     const ta = $("#msg");
     if (!ta) return;
     // iPhone-App vom Home-Bildschirm: Erkennung startet, liefert aber nie Text. Gleich auf die Tastatur verweisen.
-    const iosApp = /iPhone|iPad|iPod/.test(navigator.userAgent) && (navigator.standalone || matchMedia("(display-mode: standalone)").matches);
-    if (!SR || iosApp) { ta.focus(); toast("Zum Diktieren das Mikrofon der Tastatur nehmen"); return; }
-    // Zweites Tippen beendet sofort, auch wenn der Browser kein "end" mehr meldet (iPhone-App vom Home-Bildschirm)
-    if (rec) { const r = rec; rec = null; clearTimeout(recWatch); try { r.abort(); } catch (_) {} const b = document.querySelector("[data-mic]"); if (b) b.classList.remove("rec"); return; }
-    const base = ta.value ? ta.value.replace(/\s*$/, " ") : "";
-    let finalText = "";
-    rec = new SR();
-    rec.lang = I18N.locale(); rec.continuous = true; rec.interimResults = true;
+    if (!srClass() || iosStandalone()) { ta.focus(); toast("Zum Diktieren das Mikrofon der Tastatur nehmen"); return; }
     const mark = on => { const b = document.querySelector("[data-mic]"); if (b) b.classList.toggle("rec", on); };
-    rec.onresult = ev => {
+    const off = () => { clearTimeout(recWatch); rec = null; mark(false); };
+    // Zweites Tippen beendet sofort, auch wenn der Browser kein "end" mehr meldet (iPhone-App vom Home-Bildschirm)
+    if (rec) { const r = rec; off(); try { r.abort(); } catch (_) {} return; }
+    const key = () => (state.shell ? "s:" + state.shell : state.agent);
+    const mine = rec = srListen(ta, v => {
       clearTimeout(recWatch);
-      let interim = "";
-      for (let i = ev.resultIndex; i < ev.results.length; i++) {
-        const r = ev.results[i];
-        if (r.isFinal) finalText += r[0].transcript; else interim += r[0].transcript;
-      }
-      const v = base + (finalText + interim).replace(/^\s+/, "");
       // Entwurf mitführen, damit ein Neuzeichnen während des Diktierens nichts verliert
-      const k = state.shell ? "s:" + state.shell : state.agent; if (k) H.drafts[k] = v;
+      const k = key(); if (k) H.drafts[k] = v;
       const el = $("#msg"); if (!el) return;
       el.value = v; autoGrow(el);
-    };
-    rec.onerror = ev => {
-      if (ev.error === "aborted") return;
-      const msg = SR_ERR[ev.error];
-      toast(msg || "Diktieren ging nicht (" + ev.error + ")");
-    };
-    const self = rec;
-    rec.onend = () => { if (rec !== self) return; clearTimeout(recWatch); rec = null; mark(false); const el = $("#msg"); if (el) { const k = state.shell ? "s:" + state.shell : state.agent; H.drafts[k] = el.value; store.set("drafts", H.drafts); } };
+    }, () => { if (rec !== mine) return; off(); const el = $("#msg"); if (el) { H.drafts[key()] = el.value; store.set("drafts", H.drafts); } });
     // Kommt nach 8 s gar nichts an, hängt die Erkennung: abbrechen statt ewig rot zu pulsieren
-    const mine = rec;
-    recWatch = setTimeout(() => { if (rec !== mine) return; rec = null; try { mine.abort(); } catch (_) {} mark(false); toast("Diktieren liefert hier nichts, nimm das Mikrofon der Tastatur"); }, 8000);
-    try { rec.start(); mark(true); toast("Sprich jetzt, nochmal tippen zum Beenden"); }
-    catch (e) { clearTimeout(recWatch); rec = null; mark(false); toast("Diktieren ging nicht"); }
+    recWatch = setTimeout(() => { if (rec !== mine) return; off(); try { mine.abort(); } catch (_) {} toast("Diktieren liefert hier nichts, nimm das Mikrofon der Tastatur"); }, 8000);
+    if (srStart(mine)) mark(true); else off();
   }
 
   // Am Rechner weitermachen: Befehl, der dieselbe Sitzung im Terminal fortsetzt (claude --resume, codex resume,

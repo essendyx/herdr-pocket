@@ -73,6 +73,8 @@
   function asstNav() {
     const on = !!(H.S && H.S.assistant);
     document.querySelectorAll("[data-assistant-only]").forEach(b => { b.hidden = !on; b.classList.toggle("asst-live", !!device); });
+    // Am Rechner steht der Assistent im Menü über der Liste: dort zeigt der Menüknopf, dass er zuhört
+    const more = document.querySelector("[data-more]"); if (more) more.classList.toggle("asst-live", !!device && H.isDesk());
     document.querySelectorAll("[data-assistant-name]").forEach(b => { b.textContent = called(); });
     if (!on && device) powerOff();
   }

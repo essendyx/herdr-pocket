@@ -3,12 +3,9 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, API, byId, esc, state, T, PL, toast } = H;
+  const { $, API, byId, esc, setField: field, setRow: row, state, T, PL, toast } = H;
   const URL_SET = "/api/settings/pr-watch";
   let v = null, timer = 0;
-  const CH = [["push", "Push"], ["telegram", "Telegram"], ["email", "E-Mail"]];
-  const row = (label, sub, inner, col) => '<div class="row' + (col ? " col" : "") + '"><div class="lbl">' + esc(label) + (sub ? "<small>" + esc(sub) + "</small>" : "") + "</div>" + inner + "</div>";
-  const field = (id, label, val, ph, attr) => '<div class="row"><div class="field" style="flex:1;margin:0"><label for="' + id + '">' + esc(label) + '</label><input id="' + id + '" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" value="' + esc(val) + '" placeholder="' + esc(ph) + '"></div><button type="button" class="btn" ' + attr + ">" + esc(T("Speichern")) + "</button></div>";
 
   const clock = d => d.toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" });
   const when = ts => { const d = new Date(ts); return d.toDateString() === new Date().toDateString() ? clock(d) : I18N.date(d, { day: "numeric", month: "short" }) + ", " + clock(d); };
@@ -22,7 +19,6 @@
   }
   function setHTML() {
     if (!v) return '<div class="row"><div class="lbl">' + esc(T("Lade …")) + '</div></div>';
-    const need = CH.filter(c => c[0] !== "push" && !v.ready[c[0]]).map(c => c[1]);
     let h = row(T("PR-Wächter"), v.gh ? T("Prüft alle 10 Minuten alle deine offenen Pull Requests auf GitHub. Du bekommst eine Nachricht, wenn einer nicht von selbst weiterkommt, zum Beispiel weil Tests rot sind, es einen Konflikt gibt oder das automatische Mergen nicht eingeschaltet ist.") : T("Braucht die GitHub-Verbindung"),
       '<button type="button" class="switch" role="switch" data-prw-on aria-checked="' + v.on + '" aria-label="' + esc(T("PR-Wächter")) + '"' + (!v.gh && !v.on ? " disabled" : "") + "></button>");
     h += row(T("Hauptbranch prüfen"), T("Prüft auch die CI auf dem Hauptbranch deiner Repos (main oder master), Läufe der letzten 7 Tage. Gelöschte und abgeschaltete Workflows zählen nicht."),
@@ -31,10 +27,7 @@
       '<button type="button" class="switch" role="switch" data-prw-repair aria-checked="' + v.repair + '" aria-label="' + esc(T("Selbst reparieren")) + '"></button>');
     h += row(T("Agent starten"), T("Startet bei Konflikten und bei Tests, die auch nach dem Neustart rot sind, einen Agent, der das behebt und auf den Branch pusht. Für den Hauptbranch legt er einen eigenen PR an. Höchstens einen je Commit und drei je PR oder Workflow, auch in der Ruhezeit. Verbraucht dein Kontingent."),
       '<button type="button" class="switch" role="switch" data-prw-agent aria-checked="' + v.agent + '" aria-label="' + esc(T("Agent starten")) + '"></button>');
-    h += row(T("Schicken per"), H.chHint(need, v.tg, "Erst unter Verbindungen einrichten: {namen}"),
-      '<div class="chips">' + CH.map(([k, l]) => { const on = v.channels.includes(k); return '<button type="button" data-prw-ch="' + k + '" aria-pressed="' + on + '"' + (!on && k !== "push" && !v.ready[k] ? " disabled" : "") + ">" + esc(l) + "</button>"; }).join("") + "</div>", true);
-    if (v.channels.includes("telegram")) h += H.tgRow("prwTg", v.tg, v.tgChat);
-    if (v.channels.includes("email")) h += field("prwMail", T("E-Mail-Empfänger"), v.email, v.sender || "ich@example.com", 'data-prw-mail');
+    h += H.chanHTML("prw", v, "Erst unter Verbindungen einrichten: {namen}");
     h += field("prwSkip", T("Repos auslassen"), v.skip.join(", "), T("besitzer/name, mehrere mit Komma"), "data-prw-skip");
     return h;
   }
@@ -58,8 +51,8 @@
   // Knopf nur, wo der Wächter etwas tun kann; Zähler: aktuelle Fälle
   function badge() {
     document.querySelectorAll('.iconbtn[data-tab="prwatch"]').forEach(b => { b.hidden = !v.gh && !v.on; });
-    const n = v.last ? v.last.hanging.length : 0;
-    document.querySelectorAll("[data-prw-badge]").forEach(b => { b.textContent = n > 99 ? "99+" : String(n); b.hidden = !n; });
+    H.navPrw(v.gh || v.on);
+    H.navCount("prwatch", v.last ? v.last.hanging.length : 0, "data-prw-badge");
   }
   const rerender = () => { if (state.tab === "prwatch") H.renderMain(); };
   const where = p => p.repo + (p.main ? " (" + p.main + ")" : " #" + p.number);
@@ -126,8 +119,7 @@
     if (t.hasAttribute("data-prw-repair")) { save({ repair: !v.repair }); return true; }
     if (t.hasAttribute("data-prw-main")) { save({ main: !v.main }); return true; }
     if (t.hasAttribute("data-prw-agent")) { save({ agent: !v.agent }); return true; }
-    if (t.dataset.prwCh) { const k = t.dataset.prwCh; save({ channels: v.channels.includes(k) ? v.channels.filter(x => x !== k) : [...v.channels, k] }); return true; }
-    if (t.hasAttribute("data-prw-mail")) { save({ email: $("#prwMail").value.trim() }); return true; }
+    if (H.chanClick("prw", t, v, save)) return true;
     if (t.hasAttribute("data-prw-skip")) { save({ skip: $("#prwSkip").value }); return true; }
     if (t.hasAttribute("data-prw-run")) { API.post(URL_SET + "/run", {}).then(x => got(x)).catch(e => toast(e.message)); return true; }
     if (t.hasAttribute("data-prw-back")) { H.setTab(state.list); return true; }
