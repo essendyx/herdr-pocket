@@ -169,7 +169,7 @@ test("main.ts: Vorschau schwärzt mit Hosts und Projektnamen, Absenden nimmt den
 
 test("PRIVACY.md: Einreichungsdienst, privates Repo, Turnstile, Schlüssel je Installation, 90 Tage, Kontaktadresse", async () => {
   const t = await Bun.file(new URL("../PRIVACY.md", import.meta.url)).text();
-  for (const s of ["inbox.dennis-buerger.de", "private GitHub repository", "Cloudflare Turnstile", "IP address", "90 days", "dennis@db-itsolutions.de", "report number", "derived"]) expect(t).toContain(s);
+  for (const s of ["inbox.dennis-buerger.de", "private GitHub repository", "Cloudflare Turnstile", "IP address", "90 days", "mail@db-itsolutions.de", "report number", "derived"]) expect(t).toContain(s);
   expect(t).toMatch(/[Bb]ug reports? and ideas/);
   expect(t).not.toContain("| GitHub issue |");
   expect(t).not.toMatch(/[\u2013\u2014]/);
