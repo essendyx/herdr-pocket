@@ -136,6 +136,48 @@ test("Entwurf: der ganze Eintrag blinkt nach dem Wechsel, auch auf der Projektka
   await t.end();
 });
 
+for (const kind of ["claude", "codex", "opencode"]) test("Entwurf übersteht Schlafenlegen und Aufwecken (" + kind + "): Karte und Reiter blinken, danach steht er im neuen Fenster", async () => {
+  const one = { ...FOUR[4], kind }, nap = { ...SLEEPER, sessionId: "a6", kind, cwd: one.cwd, project: "garten", title: "Allein" };
+  const t = await start([FOUR[3], one], {}, desk);
+  const blink = () => [...t.d.querySelectorAll("#listBody .hasdraft")].map((c: any) => c.dataset.card);
+  t.H.openAgent("w1:p6"); await tick();
+  const ta = t.d.getElementById("msg"); ta.value = "Beet [Bild 1]"; ta.dispatchEvent(new t.w.Event("input", { bubbles: true }));
+  t.H.imgs["w1:p6"] = { 1: "/x/beet.png" };
+  // Das Fenster ist weg, bevor der Server den Schlafenden nennt
+  await t.push([FOUR[3]]); await t.push([FOUR[3]], { sleeping: [nap] });
+  expect(blink()).toEqual(["zz:a6"]);
+  expect(t.d.querySelector('[data-card="zz:a6"] .draftmark').textContent).toBe("Entwurf");
+  expect(t.H.drafts).toEqual({ "zz:a6": "Beet [Bild 1]" });
+  // Aufgeweckt, hier oder an einem anderen Gerät: neues Fenster, erst ohne bekannte Sitzung
+  await t.push([FOUR[3], { ...one, id: "w1:p8", sessionId: null }]);
+  await t.push([FOUR[3], { ...one, id: "w1:p8" }]);
+  expect(t.H.drafts).toEqual({ "w1:p8": "Beet [Bild 1]" });
+  expect(t.H.imgs).toEqual({ "w1:p8": { 1: "/x/beet.png" } });
+  expect(blink()).toEqual(["w1:p8"]);
+  t.H.openAgent("w1:p8"); await tick();
+  expect(t.d.getElementById("msg").value).toBe("Beet [Bild 1]");
+  await t.end();
+});
+
+test("Entwurf: App war beim Schlafenlegen zu, das alte Fenster gehört jetzt einem anderen; Tippen weckt mit Text", async () => {
+  const pre = (w: any) => { desk(w); w.localStorage.setItem("herdr:drafts", JSON.stringify({ "w1:p5": "Von gestern" })); w.localStorage.setItem("herdr:draftSids", JSON.stringify({ "w1:p5": "a6" })); };
+  const nap = { ...SLEEPER, sessionId: "a6", cwd: DIR, project: "spiel" }, other = { ...FOUR[0], id: "w1:p5", sessionId: "neu" };
+  const t = await start([other], { sleeping: [nap] }, pre);
+  expect(t.H.drafts).toEqual({ "zz:a6": "Von gestern" });
+  // Karte des Projekts und der Reiter des Schlafenden
+  expect(t.cards()[0].classList.contains("hasdraft")).toBe(true);
+  t.H.openAgent("w1:p5"); await tick();
+  expect(t.d.getElementById("msg").value).toBe("");
+  const tab = t.tabs().find(x => x.dataset.wake);
+  expect(tab.classList.contains("hasdraft")).toBe(true);
+  await t.push([other, { ...FOUR[1], sessionId: null, status: "idle", dialog: null }], { sleeping: [nap] });
+  t.tabs().find(x => x.dataset.wake).click();
+  await eventually(() => expect(t.H.state.agent).toBe("w1:p2"));
+  expect(t.d.getElementById("msg").value).toBe("Von gestern");
+  expect(t.H.drafts).toEqual({ "w1:p2": "Von gestern" });
+  await t.end();
+});
+
 test("Projektname: der volle Pfad erscheint beim Antippen und verschwindet wieder", async () => {
   const t = await start();
   t.H.openAgent("w1:p4"); await tick();

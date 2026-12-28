@@ -15,7 +15,7 @@
     get handoffCmd() { return handoffCmd; }, set handoffCmd(v) { handoffCmd = v; }, handoffSheet,
     get laterFired() { return laterFired; }, set laterFired(v) { laterFired = v; }, laterPick, markVoice, newChat, newChatNow, noteDialogs,
     optimizeMsg, get rec() { return rec; }, set rec(v) { rec = v; }, renameAgent, restartAgent, oldAcctHTML, oldAcctAsk, send, sendKey, setCfg, sleepAgent,
-    startNew, startWithDraft, openWhenListed, stopAgent, unqueue, moveQueued, autonomAsk, setAutonom, setEvery, canDictate, dictBtn, vuBars, vuMeter: meter, get voice() { return voice; }, set voice(v) { voice = v; },
+    startNew, startWithDraft, openWhenListed, stopAgent, unqueue, moveQueued, moveDraft, followDrafts, autonomAsk, setAutonom, setEvery, canDictate, dictBtn, vuBars, vuMeter: meter, get voice() { return voice; }, set voice(v) { voice = v; },
     get voiceBusy() { return voiceBusy; }, set voiceBusy(v) { voiceBusy = v; }, whenShort });
   // Aktionen
   const enc = encodeURIComponent;
@@ -59,6 +59,28 @@
     if (ta && keyNow() === key) { ta.value = v; autoGrow(ta); }
     if (v) H.drafts[key] = v; else delete H.drafts[key];
     store.set("drafts", H.drafts);
+  }
+  // Entwurf samt Anhängen an ein anderes Fenster geben. Steht dort schon Text, bleibt er liegen, bis das Feld frei ist
+  function moveDraft(from, to) {
+    if (from === to || !H.hasDraft(from) || H.hasDraft(to)) return;
+    const text = H.drafts[from];
+    delete imgs[to]; if (imgs[from]) { imgs[to] = imgs[from]; delete imgs[from]; }
+    store.set("imgs", imgs);
+    writeDraft(to, text); writeDraft(from, "");
+  }
+  // Entwürfe hängen am Fenster. Legt sich ein Agent schlafen, schließt es, und nach dem Aufwecken hat er ein neues: der Entwurf
+  // folgt darum der Sitzung, schlafend unter "zz:<Sitzung>" (wie die Karte in list.js). draftSids merkt sich je Fenster die
+  // Sitzung, auch über ein Schließen der App hinweg. Bei jedem neuen Stand vor dem Zeichnen (start.js).
+  function followDrafts() {
+    const was = store.get("draftSids", {}), asleep = new Set((H.S.sleeping || []).map(x => x.sessionId)), sids = {};
+    for (const k of Object.keys(H.drafts)) {
+      const sid = was[k], a = byId(k);
+      // Fenster zu oder inzwischen von einem anderen Agent belegt
+      if (sid && asleep.has(sid) && (!a || (a.sessionId && a.sessionId !== sid))) moveDraft(k, "zz:" + sid);
+      if (sid && H.hasDraft(k) && !(a && a.sessionId)) sids[k] = sid;
+    }
+    for (const a of H.S.agents) if (a.sessionId) { sids[a.id] = a.sessionId; if (!asleep.has(a.sessionId)) moveDraft("zz:" + a.sessionId, a.id); }
+    if (JSON.stringify(sids) !== JSON.stringify(was)) store.set("draftSids", sids);
   }
   // Zeitpunkt kurz: heute nur die Uhrzeit, sonst mit Wochentag
   function whenShort(ms) {

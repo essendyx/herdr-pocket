@@ -24,6 +24,8 @@
   function onState(next) {
     const prev = H.S;
     H.S = next; H.loaded = true;
+    // Ohne Verbindung zu herdr fehlen alle Agents, das heißt nichts
+    if (next.ok) H.followDrafts();
     pruneReviews(next);
     appBadge();
     if (prev.agents.length) autoSpeak(prev);
