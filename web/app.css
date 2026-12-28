@@ -351,7 +351,7 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .pltxt { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 12px; font-size: 14px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pv { color: inherit; background: color-mix(in srgb, var(--c) 13%, transparent); border-radius: 4px; padding: 1px 4px; box-decoration-break: clone; -webkit-box-decoration-break: clone; scroll-margin-top: 16px; }
 .pv::before { content: attr(data-l); font-size: 11px; font-weight: 700; color: var(--c); margin-right: 5px; white-space: nowrap; }
-.pv.pvb { display: block; margin-block: 4px; padding: 8px 10px; border-left: 3px solid var(--c); border-radius: 0 6px 6px 0; }
+.pv.pvb { display: block; margin-block: 4px; padding: 8px 10px; border-radius: 6px; }
 .pv.pvb::before { display: block; margin: 0 0 3px; }
 .plcut { display: block; margin-top: 8px; padding: 6px 0; font-size: 13px; font-weight: 600; color: var(--c, var(--accent)); text-align: left; }
 .plcut.plall { margin-top: 0; padding: 0; justify-self: start; }
@@ -945,7 +945,7 @@ input, textarea, select { font-size: 16px !important; }
 .card.arow .ask code { padding: 0 8px; border: solid var(--surface); border-width: 4px 0; box-shadow: 0 0 0 1px var(--line); -webkit-line-clamp: 2; }
 .card.arow .ask .btn { padding: 5px 10px; font-size: 13px; }
 .card.arow.is-blocked { background: var(--blocked-soft); }
-.card.arow.cur, .card.arow[aria-current="true"] { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+.card.arow.cur, .card.arow[aria-current="true"] { background: var(--accent-soft); box-shadow: none; }
 .card.arow.sleeping .proj, .card.arow.sleeping .title, .card.arow.old .proj, .card.arow.old .title { opacity: 0.62; }
 .card.arow.old .proj { font-weight: 500; }
 /* Zwei oder drei Zeilen je Agent (Einstellung): feste Zeilen unter der ersten, auch leer gleich hoch */
@@ -957,6 +957,26 @@ input, textarea, select { font-size: 16px !important; }
 .card.arow.sleeping .rline, .card.arow.old .rline { opacity: 0.62; }
 .card.arow.sleeping .rline .title, .card.arow.old .rline .title { opacity: 1; }
 @media (pointer: coarse) { .card.arow { min-height: 44px; } }
+/* Drei Zeilen: jeder Agent als Karte mit Rand, links die Kachel für die Art des Agents, der Statuspunkt an ihrer Ecke.
+   --cbg ist die Fläche der Karte, der Ring um den Punkt nimmt sie auf. Überfahren ändert nur --cbg. */
+.list.rows:has(> .card.tiled) { gap: 8px; }
+.card.arow.tiled { --cbg: var(--surface); --cline: var(--line); grid-template-columns: 34px minmax(0, max-content) minmax(0, 1fr) auto; column-gap: 10px; padding: 8px 10px; border-radius: 8px; background: var(--cbg); box-shadow: inset 0 0 0 1px var(--cline); }
+.card.arow.tiled:hover { --cbg: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); }
+.card.arow.tiled.sleeping { --cbg: var(--bg); }
+.card.arow.tiled.sleeping:hover { --cbg: var(--surface); }
+.card.arow.tiled.is-blocked { --cbg: var(--blocked-soft); --cline: color-mix(in srgb, var(--blocked) 45%, var(--line)); }
+.card.arow.tiled.cur { --cbg: var(--accent-soft); --cline: var(--accent); }
+.card.arow.tiled > .proj, .card.arow.tiled > .title, .card.arow.tiled > .time { grid-row: 1; }
+.card.arow.tiled > .ktile, .card.arow.tiled > .dot { grid-column: 1; grid-row: 1 / span 2; }
+.card.arow.tiled:has(> .rline + .rline) > .ktile, .card.arow.tiled:has(> .rline + .rline) > .dot { grid-row: 1 / span 3; }
+.card.arow.tiled > .dot { justify-self: end; transform: translate(3px, 15px); box-shadow: 0 0 0 2px var(--cbg); }
+.card.arow.tiled > .dot.sleep { background: var(--cbg); }
+.ktile { --k: var(--muted); display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; font-size: 13px; font-weight: 600; line-height: 1; color: color-mix(in srgb, var(--k) 62%, var(--fg)); background: color-mix(in srgb, var(--k) 20%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k) 50%, var(--line)); }
+.ktile.kind-claude { --k: #d98562; }
+.ktile.kind-codex { --k: #7fb4ff; }
+.ktile.kind-opencode { --k: #e0b15c; }
+.ktile.kind-agy { --k: #5fc9b8; }
+.card.arow.sleeping .ktile { opacity: 0.55; }
 
 /* Tabellen im Chat: eigener Kasten, breite Tabellen seitlich wischbar, die Seite bleibt stehen */
 .msg-text .tablewrap { overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; margin: 6px 0; border: 1px solid var(--line); border-radius: 10px; white-space: normal; max-width: 100%; }
@@ -1074,7 +1094,7 @@ input, textarea, select { font-size: 16px !important; }
 .autoblock .cd { font-weight: 600; font-variant-numeric: tabular-nums; }
 
 /* Von einem Plugin verworfene Nachricht (cache-tax) */
-.dropcard .dropq { margin: 6px 0 8px; padding: 8px 10px; border-left: 3px solid var(--accent); background: var(--accent-soft, rgba(127,127,127,.08)); border-radius: 6px; white-space: pre-wrap; word-break: break-word; }
+.dropcard .dropq { margin: 6px 0 8px; padding: 8px 10px; background: var(--accent-soft, rgba(127,127,127,.08)); border-radius: 6px; white-space: pre-wrap; word-break: break-word; }
 
 /* Handytastatur im Browser-Tab */
 .bhead .kbdbtn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; flex-shrink: 0; }

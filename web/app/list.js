@@ -207,7 +207,12 @@
   };
   const rowsHTML = (a, lines, title) => lines.map(p => '<span class="rline" data-noi18n>' +
     p.map(x => x === "title" ? title : esc(ROW_TEXT[x](a))).filter(Boolean).join(" · ") + '</span>').join("");
-  const rowCls = (lines, low) => lines.length ? " multi" + (low ? " tlow" : "") : "";
+  // Bei drei Zeilen ist jeder Eintrag eine Karte mit Kachel für die Art des Agents (auch in der Ansicht eines Projekts, wo die
+  // Titelzeile entfällt). Die Kachel ist nur Schmuck: die Art steht als Baustein in den Zeilen.
+  const tiled = lines => lines.length > 0 && agentRows().lines === 3;
+  const rowCls = (lines, low) => lines.length ? " multi" + (low ? " tlow" : "") + (tiled(lines) ? " tiled" : "") : "";
+  const KIND_TILE = { claude: "Cl", codex: "Cx", agy: "Ag", opencode: "oc" };
+  const tileHTML = (a, lines) => { const k = a.kind || "claude"; return tiled(lines) ? '<span class="ktile kind-' + esc(k) + '" aria-hidden="true" data-noi18n>' + esc(KIND_TILE[k] || k.slice(0, 2)) + '</span>' : ""; };
   // Laufen Agents verschiedener Art, trägt jede Zeile ohne Claude ihre Art (gesetzt in renderList)
   let mixedKinds = false;
   // Scharf nach dem ersten Tippen (events.js, twice): übersteht das Neuzeichnen der Liste
@@ -218,7 +223,7 @@
     const title = '<span class="title" id="' + cid + 't"><b class="zz" data-i18n>Schläft</b>' + (t ? ' · ' + esc(t) : "") + '</span>';
     return '<div class="card arow sleeping' + rowCls(lines, low) + (inGroup ? " noproj" : "") + '" data-card="' + esc(a.id) + '">' +
       '<button type="button" class="cardhit" data-wake="' + esc(a.sessionId) + '" title="Schläft, tippen zum Aufwecken" aria-labelledby="' + labelIds(cid, inGroup) + '"></button>' +
-      '<span class="dot sleep"></span>' + projHTML(a, cid, inGroup) + (low ? "" : title) +
+      tileHTML(a, lines) + '<span class="dot sleep"></span>' + projHTML(a, cid, inGroup) + (low ? "" : title) +
       '<span class="time">' + originHTML(a) + '<button type="button" class="rowx hov forget' + armCls("forget:" + a.sessionId) + '" data-armkey data-forget="' + esc(a.sessionId) + '" title="Aus der Liste entfernen" aria-label="Aus der Liste entfernen">' + X_SVG + '</button>' +
       '<span class="ago" id="' + cid + 's">' + esc(ago(a.lastActive || a.sleptAt)) + '</span></span>' + rowsHTML(a, lines, title) + '</div>';
   }
@@ -265,7 +270,7 @@
     const title = '<span class="title" id="' + cid + 't">' + (a.tip ? '<span class="tipmark" title="' + esc(I18N.t("Offener Tipp")) + '">✦</span> ' : "") + esc(titleOf(a, inGroup)) + '</span>';
     return '<div class="card arow' + rowCls(lines, low) + (st === "blocked" ? " is-blocked" : "") + (cur ? " cur" : "") + (old ? " old" : "") + (inGroup ? " noproj" : "") + '" data-card="' + esc(a.id) + '">' +
       '<button type="button" class="cardhit" data-agent="' + esc(a.id) + '"' + (cur ? ' aria-current="true"' : "") + ' title="' + esc(where) + '" data-noi18n aria-labelledby="' + labelIds(cid, inGroup) + '"></button>' +
-      '<span class="dot ' + esc(st) + '"></span>' + projHTML(a, cid, inGroup) + (low ? "" : title) +
+      tileHTML(a, lines) + '<span class="dot ' + esc(st) + '"></span>' + projHTML(a, cid, inGroup) + (low ? "" : title) +
       '<span class="time' + (H.canNewChat(a) ? " hasnew" : "") + '">' + (a.muted || a.projectMuted ? '<span class="mutemark" role="img" title="' + (a.projectMuted ? "Projekt stummgeschaltet" : "Mitteilungen aus") + '" aria-label="' + (a.projectMuted ? "Projekt stummgeschaltet" : "Mitteilungen aus") + '">' + MUTE_SVG + '</span>' : "") +
       draftHTML(a, cur) +
       // In der Ansicht eines Projekts unterscheidet der Branch die Agents (Worktrees), dort steht er in der Zeile
