@@ -11,6 +11,7 @@
     const on = state.tab === "browser" && !!H.S.browser;
     app.dataset.tab = state.tab;
     document.querySelectorAll("[data-browser-only]").forEach(b => { b.hidden = !H.S.browser; });
+    H.asstNav();
     document.querySelectorAll("[data-claude-only]").forEach(b => { b.hidden = !hasJobs(); });
 
     const fr = $("#browserFrame");

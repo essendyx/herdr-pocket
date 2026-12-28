@@ -3266,5 +3266,19 @@ window.I18N_EN = {
 "Art": "Type",
 "Kontext": "Context",
 "Plan {n}/{m}": "Plan {n}/{m}",
-"Kontext {n} %": "Context {n}%"
+"Kontext {n} %": "Context {n}%",
+"Assistent": "Assistant",
+"Persönlicher Assistent": "Personal assistant",
+"Name, Geräte, Sprache, Gedächtnis und Werkzeuge": "Name, devices, speech, memory and tools",
+"Sprechen über den eigenen Knopf in der Leiste, verwalten im Bereich Assistent": "Talk using its own button in the bar, manage it in the Assistant section",
+"Gespräch mit Gesicht und Stimme, Spracherkennung und Stimme laufen auf deinem eigenen Rechner": "Conversation with face and voice, speech recognition and voice run on your own computer",
+"noch nicht eingerichtet, siehe docs/configuration.md": "not set up yet, see docs/configuration.md",
+"Der Assistent ist nicht eingeschaltet": "The assistant is not switched on",
+"Der Assistent antwortet nicht": "The assistant is not responding",
+"Der Assistent nimmt das Geheimnis der App nicht an": "The assistant does not accept the app's secret",
+"HERDR_APP_ASSISTANT_URL ungültig, z. B. https://192.168.1.10:7698": "HERDR_APP_ASSISTANT_URL is invalid, e.g. https://192.168.1.10:7698",
+"HERDR_APP_ASSISTANT_SECRET_FILE fehlt": "HERDR_APP_ASSISTANT_SECRET_FILE is missing",
+"HERDR_APP_ASSISTANT_SECRET_FILE lässt sich nicht lesen": "HERDR_APP_ASSISTANT_SECRET_FILE cannot be read",
+"Das Geheimnis in HERDR_APP_ASSISTANT_SECRET_FILE ist zu kurz": "The secret in HERDR_APP_ASSISTANT_SECRET_FILE is too short",
+"HERDR_APP_ASSISTANT_CA_FILE lässt sich nicht lesen": "HERDR_APP_ASSISTANT_CA_FILE cannot be read"
 };

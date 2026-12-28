@@ -38,6 +38,7 @@ async function req(method, path, body, isForm) {
 const get = path => req("GET", path);
 const post = (path, body = {}) => req("POST", path, body);
 const put = (path, body = {}) => req("PUT", path, body);
+const patch = (path, body = {}) => req("PATCH", path, body);
 const del = (path, body) => req("DELETE", path, body);
 const upload = (path, form) => req("POST", path, form, true);
 
@@ -66,5 +67,5 @@ function connect(onMessage, onState) {
   });
   return { close() { stopped = true; clearTimeout(timer); ws && ws.close(); } };
 }
-  window.HerdrApi = { errors, ApiError, get, post, put, del, upload, connect, authLost: () => location.reload() };
+  window.HerdrApi = { errors, ApiError, get, post, put, patch, del, upload, connect, authLost: () => location.reload() };
 })();
