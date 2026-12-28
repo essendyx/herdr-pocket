@@ -214,7 +214,7 @@
   const modelName = id => { if (!id) return "unbekannt"; const n = idName(id); if (n) return n; const m = MODELS.find(x => id.includes(x.v)); return m ? aliasName(m.v) : id; };
   const modelKey = id => { const m = MODELS.find(x => (id || "").includes(x.v)); return m ? m.v : "opus"; };
   // Agent-Arten: Claude, Codex (ChatGPT-Abo), Antigravity (Google-Konto), opencode mit lokalem Modell
-  const KIND_NAME = { claude: "Claude", codex: "Codex", agy: "Antigravity", opencode: "Lokale KI" };
+  const KIND_NAME = { claude: "Claude", codex: "Codex", agy: "Antigravity", opencode: "OpenCode" };
   // Eingerichtete Bausteine vom Server (features.json oder Erkennung); ohne Angabe gilt alles als da (ältere Server)
   const feat = () => S.features || { kinds: ["claude", "codex", "agy", "opencode"], localModel: "", telegram: true, mail: true, search: true, gh: true };
   // Aufträge, Optimierer, Zusammenfassung und Gespräch laufen über "claude -p": ohne Claude ausgeblendet
@@ -223,8 +223,7 @@
   const aiProv = () => (S.ai ? S.ai.provider : hasClaude() ? "claude" : null);
   const hasAi = () => !!aiProv();
   const hasJobs = () => (S.ai ? !!S.ai.jobs : hasClaude());
-  const localName = () => "Lokale KI" + (feat().localModel ? " · " + feat().localModel : "");
-  const KIND_LONG = { codex: "Codex · ChatGPT-Abo", agy: "Antigravity · Google-Konto", get opencode() { return localName(); } };
+  const KIND_LONG = { codex: "Codex · ChatGPT-Abo", agy: "Antigravity · Google-Konto", opencode: "OpenCode" };
   const isClaude = a => !a.kind || a.kind === "claude";
   // Chatverlauf gibt es für Claude und, sobald die Sitzung bekannt ist, für Codex, Antigravity und opencode
   // Agents, die eine Sitzung fortsetzen können (claude --resume, codex resume, agy --conversation, opencode --session)

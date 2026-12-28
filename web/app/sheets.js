@@ -71,13 +71,25 @@
   // folder: Ordner vorwählen, auch wenn /api/projects ihn nicht zeigt (übrig gebliebener Worktree), dann ohne eigenen Worktree
   // Aufbau: das Wichtige oben (Projekt, Agent, Auftrag), darunter die Arbeitsweise als Karte mit Schaltern,
   // Modell, Modus, Effort und Name eingeklappt mit einer Zusammenfassung. Starten steht unten fest.
-  async function openSheet(folder) {
-    // Frisch laden: der Standard-Effort kann auf einem anderen Gerät geändert worden sein
-    await loadModels(true);
+  // Das Fenster steht sofort da und füllt sich, sobald Modelle und Projekte geladen sind. Ein zweiter Tipp dabei öffnet es
+  // nicht noch einmal, sonst wäre das schon Getippte weg.
+  let opening = null;
+  function openSheet(folder) {
+    if (opening && $("#sheetHost .na-wait")) return opening;
+    const run = opening = openSheetNow(folder).finally(() => { if (opening === run) opening = null; });
+    return run;
+  }
+  async function openSheetNow(folder) {
+    $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter na-wait" role="dialog" aria-busy="true" aria-label="Neuer Agent"><div class="grab"></div>' +
+      '<div class="na-head"><h2>Neuer Agent</h2><button type="button" class="iconbtn na-x" data-close-btn aria-label="Schließen" title="Schließen">' + X_SVG + '</button></div><div class="loading">Lade …</div></div></div>';
+    const wait = $("#sheetHost .na-wait");
+    // Frisch laden: der Standard-Effort kann auf einem anderen Gerät geändert worden sein, Ordner können dazugekommen sein.
+    // Klappt der Abruf der Projekte nicht, bleibt die alte Liste
+    await Promise.all([loadModels(true), API.get("/api/projects").then(setProjects, () => {})]);
+    // Inzwischen geschlossen oder durch ein anderes Fenster ersetzt
+    if (!wait.isConnected) return;
     H.freshEffort();
     const preferred = areaPick("agent", { engines: feat().kinds })?.engine, initialKind = feat().kinds.includes(preferred) ? preferred : feat().kinds[0];
-    // Bei jedem Öffnen neu laden: neue Ordner im Projektordner sollen ohne Neuladen der Seite auftauchen. Klappt der Abruf nicht, bleibt die alte Liste
-    try { setProjects(await API.get("/api/projects")); } catch (_) {}
     // Projekt vorbelegen: das gerade geöffnete Projekt oder das des offenen Agents
     const here = state.list === "projects" && state.project ? projName(state.project) : (byId(state.agent) ? projName(projDir(byId(state.agent))) : "");
     const pp = folder || (here && knownProject(here) ? here : favNames()[0] || projects[0]);

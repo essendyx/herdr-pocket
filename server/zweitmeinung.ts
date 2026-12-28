@@ -29,7 +29,7 @@ export type ZmJob = {
 // Prozess mit Abbruch (proc.ts runCmd mit signal)
 export type ZmRun = (cmd: string[], o: { cwd: string; timeoutMs: number; signal: AbortSignal; env?: Record<string, string> }) => Promise<{ code: number; out: string; err: string; timedOut?: boolean }>;
 
-const NAME: Record<string, string> = { claude: "Claude", codex: "Codex", agy: "Antigravity", opencode: "opencode" };
+const NAME: Record<string, string> = { claude: "Claude", codex: "Codex", agy: "Antigravity", opencode: "OpenCode" };
 export const reviewerName = (k: string) => NAME[k] || k;
 const MAX_DIFF = 90_000;           // passt sicher in ein einzelnes Argument (Linux: 128 KiB je Argument)
 const MAX_ITEMS = 60;

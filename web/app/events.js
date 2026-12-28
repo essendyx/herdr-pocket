@@ -590,7 +590,9 @@
     // Offenes Menü im Terminal: Pfeile, Enter, Esc, Tab gehen dorthin, solange im Feld nichts steht
     const F = state.agent && !state.shell && state.view === "chat" && feeds[state.agent];
     const PK = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "enter", Escape: "esc", Tab: "tab" };
-    if (F && F.panel && PK[e.key] && !e.shiftKey && !e.ctrlKey && !e.metaKey && !typing && (!ta || !ta.value.trim())) {
+    // Nicht bei offenem Dialog der App und nicht auf einem Knopf: dort gehören Enter und Tab dem Knopf
+    const own = !!$("#sheetHost").firstElementChild || (!inMsg && (e.key === "Enter" || e.key === "Tab") && e.target.closest && !!e.target.closest("button, a, summary"));
+    if (F && F.panel && !own && PK[e.key] && !e.shiftKey && !e.ctrlKey && !e.metaKey && !typing && (!ta || !ta.value.trim())) {
       e.preventDefault();
       const id = state.agent;
       API.post("/api/panes/" + enc(id) + "/keys", { keys: [PK[e.key]] }).then(() => { setTimeout(() => loadFeed(id), 400); setTimeout(() => loadFeed(id), 1200); }, err => toast(err.message));

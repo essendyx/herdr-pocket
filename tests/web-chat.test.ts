@@ -48,7 +48,7 @@ test("Eingabefeld optimieren: Opus vorausgewählt, Modell gemerkt, Text ersetzt,
   const byText = (s: string) => items().find(b => b.textContent.includes(s));
   expect(items()[0].textContent).toContain("Jetzt optimieren mit");
   byText("Alle Modelle")!.click();
-  expect([...d.querySelectorAll("#optList .optgrp")].map((g: any) => g.textContent)).toEqual(["Claude Code", "Codex", "opencode"]);
+  expect([...d.querySelectorAll("#optList .optgrp")].map((g: any) => g.textContent)).toEqual(["Claude Code", "Codex", "OpenCode"]);
   calls.length = 0;
   (d.querySelector('[data-optset="claude|haiku"]') as any).click();
   expect(d.querySelector("#sheetHost .optsheet")).toBeNull();

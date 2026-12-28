@@ -4,7 +4,7 @@
 (function () {
   const H = window.HerdrApp;
   const { $, API, esc, T, toast } = H;
-  const NAME = { claude: "Claude Code", codex: "Codex", opencode: "opencode", agy: "Antigravity" };
+  const NAME = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode", agy: "Antigravity" };
   const SOURCE = { app: "App", user: "eigener Eintrag", local: "nur dieses Projekt", file: "Projektdatei", plugin: "Plugin", connector: "claude.ai-Connector", herdr: "Teil der App" };
   const OFF = { global: "global aus", project: "im Projekt aus", shared: "gesperrt in .claude/settings.json", menu: "in Claude Code über /mcp aus", untrusted: "Codex vertraut dem Projekt nicht", approval: "noch nicht in Claude Code freigegeben", connectors: "alle Connectors aus" };
   const STATUS = { connected: "erreichbar", needs_auth: "Anmeldung nötig", failed: "nicht erreichbar", disabled: "aus", pending_approval: "nicht freigegeben", not_checked: "nicht geprüft" };

@@ -249,6 +249,18 @@ export async function askText(spawn: Spawn, sys: string | Marked, usr: string | 
 }
 export type Deliver = (job: Job, run: Run) => Promise<string[]>;
 
+// Zustellung über mehrere Wege, jeder für sich und gleichzeitig: hängt oder scheitert einer, kommen die anderen trotzdem an.
+// Gescheiterte stehen im Fehler, geklappte in done
+export class DeliverError extends Error { constructor(msg: string, public done: string[]) { super(msg); } }
+export async function deliverAll(ways: [string, (() => Promise<unknown>) | null][]): Promise<string[]> {
+  const use = ways.filter(w => w[1]), res = await Promise.allSettled(use.map(w => w[1]!()));
+  const done = use.filter((_, i) => res[i].status === "fulfilled").map(w => w[0]);
+  const bad = use.flatMap((w, i) => { const r = res[i]; return r.status === "rejected" ? [w[0] + ": " + (r.reason?.message || r.reason)] : []; });
+  // Push allein (z. B. noch kein Gerät angemeldet) ist kein Fehler des Auftrags, solange ein anderer Weg gewählt ist und klappt
+  if (bad.some(b => !b.startsWith("push: "))) throw new DeliverError(bad.join("; "), done);
+  return done;
+}
+
 export class JobStore {
   jobs: Job[] = [];
   running = new Map<string, number>();
@@ -256,6 +268,8 @@ export class JobStore {
   appMail: () => boolean = () => false;
   // Telegram in den Funktionen ausgeschaltet? Dann gilt der Schalter am Auftrag für den Lauf als aus: keine Zustellung, kein Formathinweis
   appTelegram: () => boolean = () => true;
+  // E-Mail in den Funktionen ausgeschaltet? Dann mailt auch der Agent nicht, die Adresse bleibt am Auftrag gespeichert
+  mailOn: () => boolean = () => true;
   // Läufe mit Codex, Antigravity oder opencode (je nach engine des Auftrags); null = claude -p
   runner: ((j: Job, prompt: string, timeoutMs: number) => Promise<{ code: number; text: string; cost: number; ok: boolean; err: string } | null>) | null = null;
   // Prüfung gegen den Modellkatalog und Agent für neue Aufträge ohne Angabe (setzt main.ts)
@@ -329,14 +343,14 @@ export class JobStore {
     return this.jobs.map(j => {
       const last = this.runs(j.id)[0] || null;
       let next: number | null = null; try { next = j.enabled ? nextRun(j.cron, now) : null; } catch {}
-      return { ...j, when: describeCron(j.cron), next, running: this.running.get(j.id) || null, last: last && { at: last.at, ok: last.ok, ms: last.ms, cost: last.cost, text: last.text.slice(0, 300), silent: !!last.silent } };
+      return { ...j, when: describeCron(j.cron), next, running: this.running.get(j.id) || null, last: last && { at: last.at, ok: last.ok, ms: last.ms, cost: last.cost, text: last.text.slice(0, 300), silent: !!last.silent, ...(last.ok && last.error ? { error: last.error.slice(0, 300) } : {}) } };
     });
   }
   async run(id: string, manual = false): Promise<Run> {
     const saved = this.get(id);
     if (!saved) throw new JobError(404, "Auftrag nicht gefunden");
     // Gespeichert bleibt der Schalter des Auftrags, damit Wiedereinschalten in den Funktionen genügt
-    const j = saved.telegram && !this.appTelegram() ? { ...saved, telegram: false } : saved;
+    const j = { ...saved, telegram: saved.telegram && this.appTelegram(), email: this.mailOn() ? saved.email : "" };
     if (this.running.has(id)) throw new JobError(409, "Läuft schon");
     if (this.hold()) throw new JobError(409, "Die App startet gleich neu, danach noch einmal versuchen");
     if (!existsSync(j.cwd)) throw new JobError(400, "Ordner gibt es nicht mehr");
@@ -365,7 +379,7 @@ export class JobStore {
         let t: ReturnType<typeof setTimeout> | undefined;
         const limit = new Promise<never>((_, rej) => { t = setTimeout(() => rej(new Error("keine Antwort nach " + Math.round(this.deliverTimeoutMs / 1000) + " s")), this.deliverTimeoutMs); });
         try { run.delivered = await Promise.race([this.deliver(j, run), limit]); } finally { clearTimeout(t); }
-      } catch (e: any) { run.error = (run.error ? run.error + "; " : "") + "Zustellung: " + (e?.message || e); }
+      } catch (e: any) { if (e instanceof DeliverError) run.delivered = e.done; run.error = (run.error ? run.error + "; " : "") + "Zustellung: " + (e?.message || e); }
     } finally {
       this.running.delete(id);
     }

@@ -4,7 +4,7 @@
 (function () {
   const H = window.HerdrApp;
   const { $, API, esc, T, toast } = H;
-  const NAME = { claude: "Claude Code", codex: "Codex", opencode: "opencode" };
+  const NAME = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode" };
   const HINT = { claude: "Bash(bun test:*)", codex: "git status" };
   let files = null, err = "", armed = null;
   const base = p => String(p || "").replace(/\/+$/, "").split("/").pop();

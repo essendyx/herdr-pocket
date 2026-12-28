@@ -16,7 +16,7 @@
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
   H.share({ appVoice, autoSpeak, get brief() { return brief; }, set brief(v) { brief = v; }, briefHTML, briefSummarize,
     get briefT() { return briefT; }, set briefT(v) { briefT = v; }, chatMarkdown, closePreview, gitPrompt, loadBrief,
-    openHit, openPreview, openSession, previewBtns, previewLogin, previewSignin, quoteInto, runSearch, speak,
+    openHit, openPreview, openSession, previewBtns, previewLogin, previewSignin, promptAgent, quoteInto, runSearch, speak,
     get speaking() { return speaking; }, set speaking(v) { speaking = v; }, stopSpeak, tsearchHTML });
   // Verlauf als Markdown (kopieren, teilen): Kopf mit Projekt, Agent und Datum, dann die Nachrichten im Wechsel,
   // Werkzeuge, Befehle und Dateiänderungen knapp als Zeile
@@ -64,9 +64,13 @@
     }
     return redactSecrets(stripCtl(out.join("\n"))).replace(/\n{3,}/g, "\n\n") + "\n";
   }
+  // Nachricht an einen Agent mit ehrlicher Meldung: arbeitet er, liegt sie erst in der Warteschlange
+  function promptAgent(id, body, label) {
+    return act(() => API.post("/api/agents/" + H.enc(id) + "/prompt", body)).then(r => { H.toast(r && r.queued ? "In der Warteschlange" : label); return r; });
+  }
   function gitPrompt(text, label) {
     const id = state.agent; if (!id) return;
-    act(() => API.post("/api/agents/" + H.enc(id) + "/prompt", { text }), label).then(() => { state.view = "chat"; renderMain(); loadFeed(id); }).catch(() => {});
+    promptAgent(id, { text }, label).then(() => { state.view = "chat"; renderMain(); loadFeed(id); }).catch(() => {});
   }
 
   // Vorschau der Dev-Server: Ports, die ein Prozess im Projektordner des Agents öffnet, hinter derselben Anmeldung

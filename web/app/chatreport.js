@@ -69,9 +69,11 @@
     for (const f of [...files].filter(f => /^image\//.test(f.type))) {
       if (cr.shots.length >= MAX_SHOTS) { toast(T("Höchstens {n} Bilder", { n: String(MAX_SHOTS) })); break; }
       const d = await readImage(f);
+      if (!cr) return;
       if (d) cr.shots.push(d); else toast(T("Bild ließ sich nicht lesen"));
     }
-    cr.prev = null; paint();
+    // Während des Verkleinerns weitergetippt: erst lesen, dann neu zeichnen
+    read(); cr.prev = null; paint();
   }
 
   // fill: fertig ausgefüllter Bericht ({ title, text, severity }), dann gleich die Vorschau, es bleibt nur "Jetzt melden"
@@ -150,7 +152,7 @@
       read();
       if (cr.text !== before.text) { toast(T("Text wurde inzwischen geändert, Vorschlag verworfen")); return; }
       cr.title = r.title || cr.title; cr.text = r.text || cr.text; cr.undo = before; cr.prev = null;
-    } catch (e) { toast(e.message); }
+    } catch (e) { if (cr === me) read(); toast(e.message); }
     finally { if (cr === me) { cr.opt = false; if (isOpen()) paint(); } }
   }
   async function preview() {
@@ -163,7 +165,7 @@
         client: clientInfo(), errors: (window.HerdrApi.errors || []).slice(-50), shots: shots.map(data => ({ data })), view: cr.withView ? cr.view : undefined });
       if (cr === me) { cr.prev = r; cr.tries = 0; cr.status = ""; cr.lokal = ""; }
     } catch (e) { toast(e.message); }
-    if (cr === me) { cr.busy = false; if (isOpen()) paint(); }
+    if (cr === me) { read(); cr.busy = false; if (isOpen()) paint(); }
   }
   // Erster Versuch mit dem Paket der Vorschau. "Erneut senden" über /retry nur, wenn der Server gemeldet hat, dass genau
   // dieses Paket lokal liegt; sonst (Fehler vor dem Speichern) wieder der erste Weg.

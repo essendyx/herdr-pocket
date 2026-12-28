@@ -151,7 +151,7 @@ test("Shell: Agent hier starten fragt nach der Art, Codex geht an /agent; nur ei
   expect(b.textContent).toBe("Agent hier starten");
   b.click();
   const opts = [...d.querySelectorAll("#sheetHost [data-act]")].map(x => x.textContent);
-  expect(opts).toEqual(["Claude Code", "Codex", "Antigravity", "Lokale KI", "Abbrechen"]);
+  expect(opts).toEqual(["Claude Code", "Codex", "Antigravity", "OpenCode", "Abbrechen"]);
   calls.length = 0;
   ([...d.querySelectorAll("#sheetHost [data-act]")].find(x => x.textContent === "Codex") as any).click();
   await new Promise(r => setTimeout(r, 50));
@@ -708,6 +708,13 @@ test("Standard-Effort: Startdialog zeigt ihn je Modell, ein gemerkter Effort zä
     expect(eff(P + '[data-k="effort"]')).toBe("low");
     click(P + '[data-k="model"][data-val="gpt-6-luna"]');
     expect(eff(P + '[data-k="effort"]')).toBe("medium");
+    // Hinterlegter Standard-Effort erscheint so, wie gestartet wird, nicht immer als "medium"
+    click("[data-close-btn]");
+    fake.EFFORTS = { claude: { opus: "max", sonnet: "low" } };
+    await open();
+    expect(eff(C)).toBe("max");
+    click('#draftCfg [data-set="new-model"][data-val="sonnet"]');
+    expect(eff(C)).toBe("low");
     await w.happyDOM.abort(); w.close();
   } finally { delete fake.EFFORTS; }
 });

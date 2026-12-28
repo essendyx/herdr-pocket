@@ -420,7 +420,7 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .setwrap.searching .shead h2 { font-size: 18px; }
 /* Breit: feste Leiste links, Inhalt rechts */
 .setwrap.wide .set { display: grid; grid-template-columns: 250px minmax(0, 720px); gap: 40px; padding: 24px 32px 48px; }
-.setwrap.wide .snavs { position: sticky; top: 0; }
+.setwrap.wide .snavs { position: sticky; top: 0; align-self: start; }
 .setwrap.wide .snavlist { background: none; border: 0; border-radius: 0; gap: 2px; }
 .setwrap.wide .snav { border: 0; border-radius: 9px; padding: 8px 10px; gap: 10px; }
 .setwrap.wide .snav[aria-current="page"] { background: var(--accent-soft); }

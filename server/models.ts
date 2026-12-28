@@ -96,7 +96,7 @@ export function startPick(list: Catalog[], defaults: ModelDefaults | undefined, 
   return { model, effort: effort || (m?.own && m.effort) || d?.effort || (engine === "claude" ? claudeStartEffort(model!) : undefined) };
 }
 
-export const ENGINE_NAME: Record<Engine, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "opencode", openai: "Eigene API" };
+export const ENGINE_NAME: Record<Engine, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "OpenCode", openai: "Eigene API" };
 export const CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 // Effort beim Start eines Claude-Agents ohne ausdrückliche Wahl: Opus mittel (Empfehlung von Anthropic), die anderen hoch.
 // Gegenstück in der Oberfläche: claudeEffort() in web/app/models.js

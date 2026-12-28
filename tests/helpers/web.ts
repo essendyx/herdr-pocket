@@ -57,6 +57,10 @@ function startServer() {
       const body = req.method === "GET" ? null : await req.json().catch(() => null);
       calls.push({ m: req.method, p: decodeURIComponent(u.pathname), body });
       const J = (d: any) => Response.json(d);
+      // Beliebigen Aufruf scheitern lassen oder verzögern: fake.FAIL["GET /api/x"] = Meldung, fake.DELAY["POST /api/x"] = ms
+      const route = req.method + " " + decodeURIComponent(u.pathname);
+      if (fake.DELAY?.[route]) await new Promise(r => setTimeout(r, fake.DELAY[route]));
+      if (fake.FAIL?.[route]) return Response.json({ error: fake.FAIL[route] }, { status: 500 });
       if (u.pathname.startsWith("/api/setup")) { const r = setupApi(req.method, u.pathname, body); if (r) return J(r); }
       if (u.pathname.startsWith("/api/settings/accounts")) { const r = accountsApi(req.method, u.pathname); if (r) return r; }
       // Zustand der Browser-Ansicht: ohne Vorgabe in Ordnung; nach einem Neustart gilt fake.bhealthAfter

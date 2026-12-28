@@ -28,7 +28,7 @@
   }
   // Claude ohne ausdrücklichen Effort: der hinterlegte Standard-Effort des Modells, sonst Opus mittel, die anderen hoch (wie
   // startPick() im Server). Ohne Modell zählt das Standardmodell.
-  function claudeEffort(model) { return ownEffort("claude", model) || (model || areaPick("agent", { engine: "claude" })?.model || "opus") === "opus" ? "medium" : "high"; }
+  function claudeEffort(model) { return ownEffort("claude", model) || ((model || areaPick("agent", { engine: "claude" })?.model || "opus") === "opus" ? "medium" : "high"); }
   // Claude-Felder im Dialog "Neuer Agent": der Entwurf, ohne gewählten Effort mit dem Standard des Modells
   function newCfg() { return Object.assign({}, H.draft, { effort: H.draft.effort || claudeEffort(H.draft.model) }); }
   // Was beim Start bzw. Speichern mitgeht: mit Modell die geprüfte Wahl, mit "Standardmodell" nur ein ausdrücklicher Effort
