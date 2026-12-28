@@ -1,7 +1,7 @@
 // Web-Oberfläche: Übergabe zwischen Agents. Seite „Offene Punkte“ (punkte.js) und der Schalter in den Einstellungen.
 // Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, eventually, fake, FakeWS, openSettings, until, useWebServer } from "./helpers/web.ts";
+import { boot, calls, eventually, fake, FakeWS, FEAT, openSettings, STATE, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 const A = "0123456789ab", B = "0123456789ac", C = "0123456789ad";
@@ -73,6 +73,49 @@ test("Seite: nach Projekt gruppiert, Wartendes zuerst, abhaken und zurückholen,
   d.querySelector("[data-pt-doneopen]").click();
   d.querySelector('.ptdone [data-pt-done="' + C + '"]').click();
   await eventually(() => expect(names()).toEqual(["app", "shop"]));
+  await close(w);
+});
+
+for (const kind of ["claude", "codex", "opencode"]) test("Punkt in neuen Chat übernehmen (" + kind + "): Agent im Projekt, Text wartet im Eingabefeld, der Punkt bleibt offen", async () => {
+  const st = STATE as any, was = st.features;
+  fake.HANDOVER = { on: true, ready: true, points: points(), check: null };
+  st.features = { ...FEAT.features, kinds: [kind] };
+  const w = await boot(), d = w.document as any, H = (w as any).HerdrApp;
+  try {
+    H.setTab("points");
+    const btn = (id: string) => d.querySelector('[data-pt-chat="' + id + '"]');
+    await until(() => btn(A));
+    expect(btn(A).textContent).toBe("In neuen Chat übernehmen");
+    calls.length = 0;
+    btn(A).click();
+    expect(btn(A).disabled).toBe(true);
+    btn(A).click();
+    const post = () => calls.filter(c => c.m === "POST" && c.p === "/api/agents");
+    await until(() => post().length || null);
+    expect(post()[0].body).toMatchObject({ agent: kind, project: "app", prompt: "" });
+    // Schon vor dem Öffnen gemerkt, dann steht der Text im Feld des neuen Chats
+    await eventually(() => expect(H.drafts["w1:p9"]).toBe("PR <b>ansehen</b>"));
+    FakeWS.last!.push({ type: "state", data: { ...st, agents: [...st.agents, { ...st.agents[1], id: "w1:p9", tab: "w1:t9", kind, project: "app", cwd: "/home/alex/src/app", title: "", status: "idle", sessionId: "s99", dialog: null }] } });
+    await eventually(() => expect(H.state.agent).toBe("w1:p9"));
+    expect(d.getElementById("msg").value).toBe("PR <b>ansehen</b>");
+    expect(post().length).toBe(1);
+    expect(calls.some(c => c.p.endsWith("/prompt") || c.p.startsWith("/api/handover/"))).toBe(false);
+    expect((fake.HANDOVER as any).points.find((p: any) => p.id === A).done).toBeNull();
+  } finally { st.features = was; await close(w); }
+});
+
+test("Punkt in neuen Chat übernehmen: scheitert der Start, bleibt alles, wie es war", async () => {
+  fake.HANDOVER = { on: true, ready: true, points: points(), check: null };
+  const w = await boot(), d = w.document as any, H = (w as any).HerdrApp;
+  H.setTab("points");
+  await until(() => d.querySelector("[data-pt-chat]"));
+  const post = H.API.post;
+  H.API.post = async (p: string, b: any) => { if (p === "/api/agents") throw new Error("Projektordner fehlt"); return post(p, b); };
+  d.querySelector('[data-pt-chat="' + C + '"]').click();
+  await eventually(() => expect(d.getElementById("toast").textContent).toContain("Projektordner fehlt"));
+  expect(d.querySelector('[data-pt-chat="' + C + '"]').disabled).toBe(false);
+  expect(H.state.tab).toBe("points");
+  expect(H.drafts).toEqual({});
   await close(w);
 });
 

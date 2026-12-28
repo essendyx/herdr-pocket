@@ -86,6 +86,8 @@ test("Liste: Entwurf ist markiert, sofort beim Tippen und weg nach dem Leeren", 
   try {
     expect((await until(() => mark("w1:p1"))).textContent).toBe("Entwurf");
     expect(mark("w1:p2")).toBeNull();
+    // Handy: keine Liste neben dem Chat, der Eintrag blinkt
+    expect([...d.querySelectorAll(".card.hasdraft")].map((c: any) => c.dataset.card)).toEqual(["w1:p1"]);
     (d.querySelector('[data-agent="w1:p2"]') as any).click();
     const ta: any = await until(() => d.getElementById("msg"));
     const type = (v: string) => { ta.value = v; ta.dispatchEvent(new w.Event("input", { bubbles: true })); };

@@ -3154,6 +3154,7 @@ window.I18N_EN = {
 "Ein Agent liest im Projekt nach und hakt ab, was nachweislich erledigt ist. Unklares bleibt offen. Verbraucht dein Kontingent.": "An agent looks into the project and ticks off what is provably done. Unclear points stay open. Uses your quota.",
 "Prüfer": "Reviewer",
 "Alle prüfen": "Check all",
+"In neuen Chat übernehmen": "Move to new chat",
 "Für dich": "For you",
 "Alle zuklappen": "Collapse all",
 "Alle aufklappen": "Expand all",

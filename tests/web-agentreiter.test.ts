@@ -101,6 +101,41 @@ test("Reiter: alle Agents des Projekts in fester Reihenfolge, Kopf nur mit Proje
   await t.end();
 });
 
+test("Entwurf: der ganze Eintrag blinkt nach dem Wechsel, auch auf der Projektkarte und am Reiter, bis er gesendet oder geleert ist", async () => {
+  const t = await start(FOUR, {}, desk);
+  const card = (id: string) => t.d.querySelector('#listBody .card:has([data-agent="' + id + '"])'), blink = (el: any) => el.classList.contains("hasdraft");
+  const type = (v: string) => { const ta = t.d.getElementById("msg"); ta.value = v; ta.dispatchEvent(new t.w.Event("input", { bubbles: true })); };
+  const openIt = async (id: string) => { t.H.openAgent(id); await tick(); };
+  // Einzelner Agent: solange sein Chat zu sehen ist, blinkt nichts, die Marke steht aber da
+  await openIt("w1:p6"); type("Noch nicht weg");
+  expect(blink(card("w1:p6"))).toBe(false);
+  expect(card("w1:p6").querySelector(".draftmark.still")).not.toBeNull();
+  await openIt("w1:p4");
+  expect(blink(card("w1:p6"))).toBe(true);
+  // Zurück: der Text ist noch da, Senden beendet den Hinweis
+  await openIt("w1:p6");
+  expect(t.d.getElementById("msg").value).toBe("Noch nicht weg");
+  t.d.querySelector("[data-send]").click();
+  await eventually(() => expect(t.H.drafts["w1:p6"]).toBeUndefined());
+  await openIt("w1:p3"); type("Karte größer");
+  expect(blink(card("w1:p6"))).toBe(false);
+  // Mehrere Agents im Projekt: die Karte blinkt für alle, der Reiter zeigt, bei wem
+  expect(t.tabs().some(blink)).toBe(false);
+  await openIt("w1:p4");
+  expect(blink(t.cards()[0])).toBe(true);
+  expect(t.tabs().filter(blink).map(x => x.dataset.agent)).toEqual(["w1:p3"]);
+  // Andere Seite offen: auch der zuletzt offene Agent blinkt
+  await openIt("w1:p6"); type("Rest");
+  t.H.setTab("settings"); await tick();
+  expect(blink(card("w1:p6"))).toBe(true);
+  t.H.setTab("agents"); await tick();
+  await openIt("w1:p6"); type("");
+  await openIt("w1:p3"); type("");
+  await openIt("w1:p4");
+  expect(t.d.querySelectorAll(".hasdraft, .draftmark").length).toBe(0);
+  await t.end();
+});
+
 test("Projektname: der volle Pfad erscheint beim Antippen und verschwindet wieder", async () => {
   const t = await start();
   t.H.openAgent("w1:p4"); await tick();

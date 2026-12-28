@@ -15,7 +15,7 @@
     get handoffCmd() { return handoffCmd; }, set handoffCmd(v) { handoffCmd = v; }, handoffSheet,
     get laterFired() { return laterFired; }, set laterFired(v) { laterFired = v; }, laterPick, markVoice, newChat, newChatNow, noteDialogs,
     optimizeMsg, get rec() { return rec; }, set rec(v) { rec = v; }, renameAgent, restartAgent, oldAcctHTML, oldAcctAsk, send, sendKey, setCfg, sleepAgent,
-    startNew, openWhenListed, stopAgent, unqueue, moveQueued, autonomAsk, setAutonom, setEvery, canDictate, dictBtn, vuBars, vuMeter: meter, get voice() { return voice; }, set voice(v) { voice = v; },
+    startNew, startWithDraft, openWhenListed, stopAgent, unqueue, moveQueued, autonomAsk, setAutonom, setEvery, canDictate, dictBtn, vuBars, vuMeter: meter, get voice() { return voice; }, set voice(v) { voice = v; },
     get voiceBusy() { return voiceBusy; }, set voiceBusy(v) { voiceBusy = v; }, whenShort });
   // Aktionen
   const enc = encodeURIComponent;
@@ -293,12 +293,26 @@
     confirmSheet("Welcher Agent?", "Startet ihn in dieser Shell, mit Modell und Effort wie zuletzt beim neuen Agent.", [
       ...k.map((x, i) => ({ l: KIND_CHIP[x] || KIND_NAME[x], kind: i === 0 ? "primary" : undefined, act: () => agentHere(id, x) })), { l: "Abbrechen" }]);
   }
+  // Start ohne Dialog: Modell, Effort und Modus wie zuletzt im Dialog "Neuer Agent"
+  async function lastPick(kind) {
+    await loadModels(); H.freshEffort();
+    if (kind === "claude") return { agent: kind, mode: draft.mode, model: draft.model, effort: draft.effort };
+    const p = pickOf(kind, draft.eng[kind]);
+    return { agent: kind, model: p.model, effort: p.effort, mode: kind === "opencode" ? (draft.eng[kind] || {}).mode : undefined };
+  }
+  // Neuer Chat im Projekt, der Text steht nur im Eingabefeld (Offene Punkte). Der Entwurf liegt schon bereit, bevor der Agent
+  // in der Liste auftaucht: geht man inzwischen woanders hin, ist er trotzdem da und die Liste zeigt ihn an.
+  async function startWithDraft(project, text) {
+    await loadModels();
+    const kind = H.firstKind();
+    toast(T("Starte {agent} …", { agent: KIND_NAME[kind] || "Agent" }));
+    const r = await API.post("/api/agents", { ...(await lastPick(kind)), project, prompt: "" });
+    writeDraft(r.pane, text);
+    await openWhenListed(r.pane);
+  }
   async function agentHere(id, kind) {
     toast(T("Starte {agent} …", { agent: KIND_NAME[kind] || "Agent" }));
-    const body = { agent: kind };
-    await loadModels(); H.freshEffort();
-    if (kind === "claude") Object.assign(body, { mode: draft.mode, model: draft.model, effort: draft.effort });
-    if (kind !== "claude") { const p = pickOf(kind, draft.eng[kind]); Object.assign(body, { model: p.model, effort: p.effort, mode: kind === "opencode" ? (draft.eng[kind] || {}).mode : undefined }); }
+    const body = await lastPick(kind);
     try {
       await API.post("/api/shells/" + enc(id) + "/agent", body);
       state.shell = null;
