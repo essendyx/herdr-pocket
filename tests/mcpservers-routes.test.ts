@@ -5,7 +5,7 @@ import { join } from "path";
 import { mcpServerRoutes } from "../server/routes/mcpservers.ts";
 import { loadServers, readSecretHeaders } from "../server/mcpservers.ts";
 import { startTestServer, type TestServer } from "./helpers/mcptestserver.ts";
-import { adoptBrowser } from "../server/mcpbrowser.ts";
+import { adoptBrowser, dropBrowser } from "../server/mcpbrowser.ts";
 import type { Run } from "../server/browserctl.ts";
 
 let state = "", home = "", srv: TestServer | null = null;
@@ -199,6 +199,28 @@ test("browser: Variablen werden geheim, Claude bevorzugt; fremder browser ohne P
   writeFileSync(join(state2, "mcp-servers.json"), "{kaputt");
   expect(await adoptBrowser(noRun, home, state2, ["claude"])).toBe(false);
   expect(readFileSync(join(state2, "mcp-servers.json"), "utf8")).toBe("{kaputt");
+});
+
+test("browser abgewählt: aus Liste und Agents entfernt, der nächste Abgleich trägt ihn nicht wieder ein; eigener bleibt", async () => {
+  const args = ["-y", "@playwright/mcp@0.0.84", "--cdp-endpoint", "http://127.0.0.1:9222", "--output-dir", join(home, ".cache", "playwright-mcp")];
+  mkdirSync(join(home, ".config/opencode"), { recursive: true });
+  writeFileSync(join(home, ".config/opencode/opencode.json"), JSON.stringify({ mcp: { browser: { type: "local", command: ["npx", ...args], enabled: true, environment: { DEBUG: "pw" } }, anderer: { type: "local", command: ["x"] } } }));
+  const api = mk(["opencode", "agy"]);
+  await api.syncAll();
+  await call(api, "PUT", "/api/mcp-servers/browser", { name: "browser", type: "local", command: "npx", args, agents: { opencode: true, agy: true } });
+  const agy = () => JSON.parse(readFileSync(join(home, ".gemini/config/mcp_config.json"), "utf8")).mcpServers;
+  expect(agy().browser).toBeDefined();
+  expect(await dropBrowser(noRun, home, state)).toBe(true);
+  await api.syncAll();
+  expect(loadServers(state)).toEqual([]);
+  expect(Object.keys(oc().mcp)).toEqual(["anderer"]);
+  expect(agy()).toEqual({});
+  expect(existsSync(join(state, "mcp-secrets", "browser.env"))).toBe(false);
+  expect(await dropBrowser(noRun, home, state)).toBe(false);
+  // selbst angelegter Server namens browser: nicht anfassen
+  await call(api, "POST", "/api/mcp-servers", { name: "browser", type: "local", command: "mein-browser", args: [], agents: { opencode: true } });
+  expect(await dropBrowser(noRun, home, state)).toBe(false);
+  expect(oc().mcp.browser.command).toEqual(["mein-browser"]);
 });
 
 test("browser lässt sich auch von Hand anlegen, herdr bleibt vergeben", async () => {

@@ -238,6 +238,9 @@ check "Statuszeile entfernt" jq -e '.statusLine == null' "$HOME/.claude/settings
 check "Zustand: ohne Codex und Telegram" sh -c "curl -fsS -H 'X-Herdr-App: 1' $BASE/api/state | jq -e '(.features.kinds | index(\"codex\")) == null and .features.telegram == false'"
 
 section "Abwählen im Assistenten (Browser, Firewall)"
+# Die App übernimmt den Browser 10 s nach dem Start in ihre MCP-Liste; erst dann zeigt sich, ob er nach dem Abwählen wegbleibt
+in_liste() { jq -e '.servers | any(.name == "browser")' "$STATE/mcp-servers.json" >/dev/null 2>&1; }
+on BROWSER && check "MCP-Server browser in der Liste der App" wait_for 60 in_liste
 sed -i 's/^BROWSER=.*/BROWSER=n/; s/^FIREWALL=.*/FIREWALL=n/' "$STATE/install.conf"
 bash "$SRC/install-legacy.sh" --yes
 # Zeitpunkte von Stopp und Start der App (Neustart dauerte in der CI über eine Minute)
@@ -252,6 +255,10 @@ check "Browser-MCP aus opencode entfernt" jq -e '.mcp.browser == null' "$HOME/.c
 check "Browser-Tab aus" sh -c "curl -fsS -H 'X-Herdr-App: 1' $BASE/api/state | jq -e '.browser == false'"
 check "Firewall entfernt" sh -c "! sudo nft list table inet herdr_pocket"
 check "App läuft" wait_for 30 health
+sleep 20   # Abgleich der MCP-Server nach dem Start abwarten
+check "MCP-Server browser bleibt nach dem Neustart weg" sh -c "! claude mcp get browser >/dev/null 2>&1"
+check "Browser-MCP bleibt aus opencode weg" jq -e '.mcp.browser == null' "$HOME/.config/opencode/opencode.json"
+check "MCP-Server browser nicht mehr in der Liste der App" sh -c "! jq -e '.servers | any(.name == \"browser\")' '$STATE/mcp-servers.json' >/dev/null 2>&1"
 
 section "Ergebnis"
 if [ $FAILS = 0 ]; then echo "Alles bestanden"; else echo "$FAILS Prüfungen fehlgeschlagen"; exit 1; fi

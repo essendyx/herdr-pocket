@@ -3,9 +3,14 @@
 // Agents ein. Fehlt "browser" in der Liste, wird er wie jeder andere lokale Server übernommen: Befehl und Argumente wie gefunden,
 // Variablen als geheim (wie die Übernahme aus Claude Code), Haken und Eigentum bei jeder Agent-Art, die den Eintrag hatte.
 // Danach ist er ein normaler Eintrag; pocket-setup.sh lässt ihn in Ruhe, solange er in der Liste steht.
+// Wählt man den Browser in install-legacy.sh ab, muss er auch aus der Liste (dropBrowser), sonst trägt ihn der nächste
+// Abgleich wieder ein. Aufruf dort, bei gestoppter App: HERDR_APP_STATE=... bun server/mcpbrowser.ts off
+import { homedir } from "os";
+import { join } from "path";
 import type { Run } from "./browserctl.ts";
-import { type Kind, type McpServer, loadServers, saveServers, writeSecretEnv, serversReadable } from "./mcpservers.ts";
-import { current } from "./mcpwriters.ts";
+import { type Kind, type McpServer, KINDS_MCP, loadServers, saveServers, writeSecretEnv, serversReadable } from "./mcpservers.ts";
+import { current, removeServer } from "./mcpwriters.ts";
+import { runCmd } from "./proc.ts";
 
 export const BROWSER_NAME = "browser";
 const PKG = "@playwright/mcp";
@@ -34,4 +39,24 @@ export async function adoptBrowser(run: Run, home: string, stateDir: string, kin
   list.push(s);
   saveServers(stateDir, list);
   return true;
+}
+
+// Den vom Installer eingerichteten Browser aus der Liste und bei allen Agents entfernen, die ihn von der App haben. Kennzeichen
+// ist der Ausgabeordner des Installers; ein selbst angelegter Server namens browser bleibt. true, wenn einer entfernt wurde
+export async function dropBrowser(run: Run, home: string, stateDir: string): Promise<boolean> {
+  if (!serversReadable(stateDir)) throw new Error("mcp-servers.json ist beschädigt, bitte prüfen");
+  const list = loadServers(stateDir), s = list.find(x => x.name === BROWSER_NAME);
+  if (!s || !(s.args || []).includes(join(home, ".cache", "playwright-mcp"))) return false;
+  for (const k of KINDS_MCP) await removeServer(run, home, k, s);
+  saveServers(stateDir, list.filter(x => x !== s));
+  writeSecretEnv(stateDir, BROWSER_NAME, null);
+  return true;
+}
+
+if (import.meta.main) {
+  if (process.argv[2] !== "off") { console.error("Aufruf: bun server/mcpbrowser.ts off"); process.exit(2); }
+  const run: Run = async (cmd, timeoutMs) => { const r = await runCmd(cmd, { timeoutMs }); return { code: r.code, out: r.out + r.err }; };
+  try {
+    if (await dropBrowser(run, homedir(), process.env.HERDR_APP_STATE || join(homedir(), ".config", "herdr-app"))) console.log("entfernt");
+  } catch (e: any) { console.error(e?.message || e); process.exit(1); }
 }
