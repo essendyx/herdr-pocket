@@ -11,11 +11,11 @@
   const onState = (...a) => H.onState(...a);
   const refreshState = (...a) => H.refreshState(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
-  H.share({ renameAi, agentHereAsk, answer, canNewChat, canRename, closeProject, closeShell, commentOn, copyText, dictate, endAgent,
+  H.share({ renameAi, agentHereAsk, answer, canNewChat, canRename, closeProject, dialogFresh, closeShell, commentOn, copyText, dictate, endAgent,
     get handoffCmd() { return handoffCmd; }, set handoffCmd(v) { handoffCmd = v; }, handoffSheet,
     get laterFired() { return laterFired; }, set laterFired(v) { laterFired = v; }, laterPick, markVoice, newChat, newChatNow, noteDialogs,
     optimizeMsg, get rec() { return rec; }, set rec(v) { rec = v; }, renameAgent, restartAgent, oldAcctHTML, oldAcctAsk, send, sendKey, setCfg, sleepAgent,
-    startNew, stopAgent, unqueue, moveQueued, autonomAsk, setAutonom, setEvery, canDictate, dictBtn, vuBars, vuMeter: meter, get voice() { return voice; }, set voice(v) { voice = v; },
+    startNew, openWhenListed, stopAgent, unqueue, moveQueued, autonomAsk, setAutonom, setEvery, canDictate, dictBtn, vuBars, vuMeter: meter, get voice() { return voice; }, set voice(v) { voice = v; },
     get voiceBusy() { return voiceBusy; }, set voiceBusy(v) { voiceBusy = v; }, whenShort });
   // Aktionen
   const enc = encodeURIComponent;
@@ -28,6 +28,8 @@
       if (!a.dialog) delete dialogSeen[a.id];
     });
   }
+  // Karte eines Projekts (list.js): nach einer Antwort rückt der nächste wartende Agent an dieselbe Stelle, auch dann kurz sperren
+  function dialogFresh(id) { if (dialogSeen[id]) dialogSeen[id].at = Date.now(); }
   async function answer(id, option, hash) {
     const a = byId(id);
     if (!a || !a.dialog) { toast("Kein Dialog offen"); return; }

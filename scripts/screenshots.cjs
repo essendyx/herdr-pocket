@@ -199,20 +199,20 @@ const HANDOVER = { on: true, ready: true, points: [
   await p.context().close();
 
   p = await fresh();
-  await p.click('.cardhit[data-agent="w1:p2"]', { position: { x: 20, y: 10 } }); await p.waitForTimeout(600);
+  await p.evaluate(() => HerdrApp.openAgent("w1:p2")); await p.waitForTimeout(600);
   await shootPhone(p, b, "mobile-question", "dark");
   await p.context().close();
 
   // Slash-Befehle mit Vorschlägen
   p = await fresh();
-  await p.click('.cardhit[data-agent="w1:p4"]', { position: { x: 20, y: 10 } }); await p.waitForTimeout(500);
+  await p.evaluate(() => HerdrApp.openAgent("w1:p4")); await p.waitForTimeout(500);
   await p.fill("#msg", "/co"); await p.dispatchEvent("#msg", "input"); await p.waitForTimeout(400);
   await shootPhone(p, b, "mobile-slash", "dark");
   await p.context().close();
 
   // Menü im Terminal (/usage) als Karte im Chat
   p = await fresh();
-  await p.click('.cardhit[data-agent="w2:p1"]', { position: { x: 20, y: 10 } }); await p.waitForTimeout(600);
+  await p.evaluate(() => HerdrApp.openAgent("w2:p1")); await p.waitForTimeout(600);
   await p.evaluate(() => { const f = document.querySelector(".feed"); const c = document.querySelector(".panelcard"); if (c) c.scrollIntoView({ block: "end" }); else if (f) f.scrollTop = f.scrollHeight; });
   await p.waitForTimeout(200);
   await shootPhone(p, b, "mobile-menu", "dark");
@@ -220,13 +220,13 @@ const HANDOVER = { on: true, ready: true, points: [
 
   for (const scheme of ["dark", "light"]) {
     p = await page(b, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: scheme });
-    await p.click('.cardhit[data-agent="w1:p3"]', { position: { x: 20, y: 10 } }); await p.waitForTimeout(600);
+    await p.evaluate(() => HerdrApp.openAgent("w1:p3")); await p.waitForTimeout(600);
     await p.screenshot({ path: path.join(OUT, "desktop-" + scheme + ".png") });
     await p.context().close();
   }
   // Verbrauch einer Sitzung: Tipp auf den Kosten-Chip
   p = await fresh();
-  await p.click('.cardhit[data-agent="w1:p3"]', { position: { x: 20, y: 10 } }); await p.waitForTimeout(600);
+  await p.evaluate(() => HerdrApp.openAgent("w1:p3")); await p.waitForTimeout(600);
   await p.click("[data-usage]"); await p.waitForTimeout(300);
   await shootPhone(p, b, "mobile-usage", "dark");
   await p.context().close();
@@ -242,19 +242,19 @@ const HANDOVER = { on: true, ready: true, points: [
     await p.context().close();
 
     p = await fresh(scheme);
-    await p.click('.cardhit[data-agent="w1:p5"]', { position: { x: 20, y: 10 } }); await p.waitForTimeout(600);
+    await p.evaluate(() => HerdrApp.openAgent("w1:p5")); await p.waitForTimeout(600);
     await shootPhone(p, b, "mobile-lead-plan-" + scheme, scheme);
     await p.context().close();
 
     p = await fresh(scheme);
-    await p.click('.cardhit[data-agent="w2:p4"]', { position: { x: 20, y: 10 } }); await p.waitForTimeout(600);
+    await p.evaluate(() => HerdrApp.openAgent("w2:p4")); await p.waitForTimeout(600);
     await toCard(p);
     await shootPhone(p, b, "mobile-lead-status-" + scheme, scheme);
     await p.context().close();
 
     for (const [id, name] of [["w1:p5", "plan"], ["w2:p4", "status"]]) {
       p = await page(b, { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: scheme });
-      await p.click('.cardhit[data-agent="' + id + '"]', { position: { x: 20, y: 10 } }); await p.waitForTimeout(600);
+      await p.evaluate(i => HerdrApp.openAgent(i), id); await p.waitForTimeout(600);
       if (name === "status") await toCard(p);
       await p.screenshot({ path: path.join(OUT, "desktop-lead-" + name + "-" + scheme + ".png") });
       await p.context().close();

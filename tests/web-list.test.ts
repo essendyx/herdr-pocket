@@ -198,7 +198,7 @@ test("Freigabe mit Countdown: Uhr läuft lokal herunter, in Karte und Liste", as
 test("Schlafende Agents stehen ausgegraut in der normalen Liste, nach letzter Nachricht sortiert; Tippen weckt und öffnet", async () => {
   const w = await boot();
   const d = w.document;
-  FakeWS.last!.push({ type: "state", data: { ...STATE, sleeping: [SLEEPER, { ...SLEEPER, sessionId: "s8", title: "Ganz neu", lastActive: Date.now() + 1000 }] } });
+  FakeWS.last!.push({ type: "state", data: { ...STATE, sleeping: [SLEEPER, { ...SLEEPER, sessionId: "s8", cwd: "/home/alex/src/neu", title: "Ganz neu", lastActive: Date.now() + 1000 }] } });
   await new Promise(r => setTimeout(r, 20));
   expect([...d.querySelectorAll("#listBody .section-h")].some(x => x.textContent!.includes("Schlafend"))).toBe(false);
   const cards = [...d.querySelectorAll("#listBody .card")];
@@ -411,7 +411,7 @@ test("Neue Anfrage: Knopf nur bei untätigen Agents, erst das zweite Tippen schi
   await eventually(() => {
     expect(d.querySelector("#sheetHost h2")).toBeNull();
     expect(calls.filter(c => c.p === "/api/agents/w1:p2/newchat").map(c => c.m)).toEqual(["POST"]);
-    expect(d.querySelector("#p-main .dhead")!.textContent).toContain("Prio 1");
+    expect(d.querySelector('#agTabs [aria-selected="true"]')!.textContent).toContain("Prio 1");
   });
   await w.happyDOM.abort(); w.close();
 });

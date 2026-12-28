@@ -242,7 +242,8 @@
     let after = false;
     [...tpl.childNodes].forEach(n => { if (n === nw) { after = true; return; } if (after) m.appendChild(n); else m.insertBefore(n, old); });
   }
-  function renderMain() {
+  function renderMain() { drawMain(); H.agSync(); }
+  function drawMain() {
     const m = $("#p-main");
     const was = m.dataset.pane; m.dataset.pane = state.tab;
     if (state.tab === "browser") return;
@@ -287,16 +288,14 @@
     feedHold = 0; feedHeld = false;
     const mode = MODE[a.mode] || MODE.default;
     // Am Handy im Kopf nur Stopp und das Menü, Status, Gespräch und Vorlesen stehen darin (agentmenu.js)
-    const headHTML = '<div class="dhead gutter">' + BACK +
-          '<span class="dot ' + esc(shown(a)) + '" style="margin-top:0"></span>' +
-          '<div class="t"><b data-noi18n>' + esc(a.title || a.project) + '</b><small data-noi18n>' + esc(home(a.cwd)) + '</small></div>' +
+    const headHTML = '<div class="dhead slim gutter">' + BACK + H.agProj(a) +
           (H.watchHead ? H.watchHead(a, "bchip desk-only") : "") +
           (a.status === "working" ? '<button type="button" class="btn danger stopbtn' + (H.armed === "stop:" + a.id ? " armed" : "") + '" data-armkey data-stop title="Agent unterbrechen">Stopp</button>' : "") +
           (a.status === "working" && hasAi() ? '<button type="button" class="iconbtn desk-only" data-status title="Status abfragen, ohne den Agent zu unterbrechen" aria-label="Status abfragen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></button>' : "") +
           (hasChat(a) && hasAi() ? '<button type="button" class="iconbtn desk-only" data-talk title="Live-Gespräch über diesen Agent" aria-label="Live-Gespräch"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14v-2a8 8 0 0 1 16 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg></button>' : "") +
           (SPEAK && hasChat(a) ? '<button type="button" class="iconbtn readtg desk-only" data-autoread aria-pressed="' + !!autoRead[readKey(a)] + '" title="Antworten automatisch vorlesen">' + SPEAK_SVG + '</button>' : "") +
           '<button type="button" class="iconbtn" data-agent-menu aria-haspopup="menu" title="Mehr"><svg viewBox="0 0 24 24" fill="currentColor"><circle cx="5" cy="12" r="1.8"/><circle cx="12" cy="12" r="1.8"/><circle cx="19" cy="12" r="1.8"/></svg></button>' +
-        '</div>';
+        '</div>' + H.agTabs(a);
     const segHTML = '<div class="gutter segrow" style="padding-block:8px 0;background:var(--bg)"><div class="segw segv"><button type="button" data-view="chat" aria-pressed="' + (state.view === "chat") + '">Chat</button><button type="button" data-view="changes" aria-pressed="' + (state.view === "changes") + '">Änderungen</button><button type="button" data-view="files" class="' + (window.HerdrFiles && HerdrFiles.dirty(a.id) ? "dirty" : "") + '" aria-pressed="' + (state.view === "files") + '">Dateien</button>' + (H.ciTab() ? '<button type="button" data-view="ci" aria-pressed="' + (state.view === "ci") + '">CI' + (H.ciBadge(a) ? '<span class="cibdg" aria-label="' + esc(T("{n} fehlgeschlagen", { n: H.ciBadge(a) })) + '">● ' + H.ciBadge(a) + '</span>' : "") + '</button>' : "") + '<button type="button" data-view="term" aria-pressed="' + (state.view === "term") + '">Terminal</button></div></div>';
     if (H.ciTab()) { H.ciPrefetch(a); if (state.view === "chat" || state.view === "changes") H.prcPrefetch(a); }
     // CI: eigener Bereich ohne Eingabefeld, bleibt beim Neuzeichnen stehen (Scrollen); ci.js füllt ihn

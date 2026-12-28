@@ -13,6 +13,8 @@ const AGENTS = [
   { ...A, id: "w1:p3", kind: "opencode", model: null, effort: null, mode: null, branch: undefined, plan: [], usage: null, ctx: 0 },
   { ...A, id: "w1:p4", kind: "agy", model: null, effort: null, mode: null, branch: "main", plan: [], usage: null, ctx: 0 },
 ];
+// Jeder in eigenem Ordner: mehrere Agents im selben Projekt teilten sich sonst eine Karte (web-agentreiter.test.ts)
+AGENTS.forEach((a: any, i) => { a.cwd = "/home/alex/src/spiel" + i; });
 async function list(rows: any, extra: any = {}, desk = false) {
   fake.ROWS = rows;
   const w = await boot(w => { if (desk) w.matchMedia = (q: string) => ({ matches: q.includes("min-width: 960px"), media: q, addEventListener() {}, removeEventListener() {} }); }), d = w.document;
@@ -86,14 +88,14 @@ test("Einstellungen: keine Auswahl der Zeilenzahl; Bausteine wirken sofort und s
 
 test("Kasten: die ersten beiden Buchstaben des Projekts, unabhängig vom Agent", async () => {
   const names = { "herdr_mobileview": "HE", "__Infrastruktur": "IN", "3d-druck": "3D", "a": "A", "übung": "ÜB", "ßx": "SS", "x-y": "XY", "...": "?" };
-  const t = await list(null, { agents: [...AGENTS, ...Object.keys(names).map((project, i) => ({ ...A, id: "w9:p" + i, project, kind: ["claude", "codex", "agy", "opencode"][i % 4] }))] });
+  const t = await list(null, { agents: [...AGENTS, ...Object.keys(names).map((project, i) => ({ ...A, id: "w9:p" + i, project, cwd: "/home/alex/src/" + project, kind: ["claude", "codex", "agy", "opencode"][i % 4] }))] });
   expect(Object.values(names)).toEqual(Object.keys(names).map((_, i) => t.row("w9:p" + i).querySelector(".ptile").textContent));
   await t.end();
 });
 
 test("Kasten: jede Farbnummer des Servers hat eine eigene, gut lesbare Farbe; ohne Nummer bleibt er grau", async () => {
   const lum = (h: string) => { const c = [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255).map(x => x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4); return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
-  const t = await list(null, { agents: [...AGENTS, ...Array.from({ length: PROJECT_COLORS }, (_, i) => ({ ...A, id: "w9:p" + i, project: "projekt" + i, projectColor: i }))] });
+  const t = await list(null, { agents: [...AGENTS, ...Array.from({ length: PROJECT_COLORS }, (_, i) => ({ ...A, id: "w9:p" + i, project: "projekt" + i, cwd: "/home/alex/src/projekt" + i, projectColor: i }))] });
   const style = (id: string) => t.row(id).querySelector(".ptile").getAttribute("style");
   const all = Array.from({ length: PROJECT_COLORS }, (_, i) => style("w9:p" + i));
   expect(new Set(all).size).toBe(PROJECT_COLORS);
