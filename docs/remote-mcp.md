@@ -95,7 +95,7 @@ Times come back in local time with the offset (`2026-12-15T07:00:00+01:00`) and 
 
 ### MCP servers of the agents
 
-These tools are about the MCP servers that Claude Code, Codex, Antigravity and opencode use on your server, not about the tools of this connector. In the app: *Settings > Features > MCP servers for the agents > All MCP servers of the agents*.
+These tools are about the MCP servers that Claude Code, Codex, Antigravity and opencode use on your server, not about the tools of this connector. In the app: *Settings > Connections > MCP servers for the agents > All MCP servers of the agents*.
 
 - **Reading** (`list_agent_mcp_servers`, optionally `agent_kind`, `project`, `name`, `check`): without `project` the global servers and, under `projects`, what differs per project; with `project` everything an agent sees in that folder. `source` is `app` (managed in the app), `user` (the agent's own entry), `local` (Claude Code, this project only), `file` (config file in the project), `plugin`, `connector` (claude.ai connector) or `herdr` (the app's own server). To find out whether a server is set up, ask with `name`, for example `{"agent_kind": "claude", "name": "higgsfield", "check": true}`.
 - **Status** (`check: true`, up to a minute): servers managed in the app are tested with `initialize` and `tools/list`; for all others of Claude Code the app reads `claude mcp list`, for Codex only a missing sign-in. Own entries of opencode and Antigravity stay `not_checked`. Servers from project files are only contacted if Claude Code already approved them.
@@ -128,17 +128,17 @@ Both changing tools count towards the limit of write actions and appear in the a
 - **Filters:** `project`, `agent` (a running agent: only its chat), `kind`, `since` and `until` (a date like `2026-12-01`, a time like `2026-12-01T14:00`, or `24h`, `7d`, `2w`, `today`, `yesterday`; for chats the time of the message, for files the last change), `file_type` (extensions, e.g. `ts,md`). `agent` and `kind` narrow `all` to chats, `file_type` to files.
 - **Ranking:** best first: all words as whole words or as the phrase, more matches, file name or project name matching, recent activity, a running agent. Each result has up to three snippets with the matches marked as `**match**`; for files with line number and the line before and after.
 - **Pages:** `limit` (1 to 50, default 10) and `offset`; the result has `total` and `next_offset`. Results are kept for a minute, so further pages are quick.
-- **Limits and safety:** read only. Only the projects folder (`HERDR_APP_PROJECTS`, default `~/src`); chats only if their working folder lies in it; symbolic links are not followed. Never searched: `node_modules`, `.git`, hidden files and folders (such as `.env`), files ignored by `.gitignore`, binary files, files over the size limit (10 MB by default; 1, 5, 10, 20 or 50 MB under *Settings > Features > Remote control* or with `set_settings` and `remote_control.search_max_file_mb`), lock and minified files, and files that look like keys or secrets (`*.pem`, `*.key`, `id_rsa*`, `*secret*`, `*credential*`, ...). Searches run with ripgrep with a time and size limit; if one is hit, `notes` says so. Output is read as a stream; matching lines over 4 MB (such as a data dump in one line) are skipped, and `notes` names the files.
+- **Limits and safety:** read only. Only the projects folder (`HERDR_APP_PROJECTS`, default `~/src`); chats only if their working folder lies in it; symbolic links are not followed. Never searched: `node_modules`, `.git`, hidden files and folders (such as `.env`), files ignored by `.gitignore`, binary files, files over the size limit (10 MB by default; 1, 5, 10, 20 or 50 MB under *Settings > Connections > Remote control* or with `set_settings` and `remote_control.search_max_file_mb`), lock and minified files, and files that look like keys or secrets (`*.pem`, `*.key`, `id_rsa*`, `*secret*`, `*credential*`, ...). Searches run with ripgrep with a time and size limit; if one is hit, `notes` says so. Output is read as a stream; matching lines over 4 MB (such as a data dump in one line) are skipped, and `notes` names the files.
 
 ### No browser tools
 
 The remote endpoint has no `browser_*` tools and no browser setting. Remote clients reach the browser on the server only through a separate MCP gateway, not through `/mcp`. An old `browser` entry in `mcp.json` is ignored. The browser for the coding agents (their own MCP server `browser`, the app's **Browser** tab) is not affected, see [Agent browser](install.md#agent-browser-optional).
 
-Under *Settings > Features > Remote control (MCP)* you choose *Off*, *Read only* (the default) or *Read and control*. Every message, answer and start this way shows up in the activity. Write actions are limited to 30 in 10 minutes.
+Under *Settings > Connections > Remote control (MCP)* you choose *Off*, *Read only* (the default) or *Read and control*. Every message, answer and start this way shows up in the activity. Write actions are limited to 30 in 10 minutes.
 
 ## Setup with Cloudflare Access
 
-Everything is in the app under *Settings > Features > Remote control (MCP)*: the steps below with the redirect addresses to copy, the fields for address and AUD tag, a check button and the level. The installer asks for the same when you choose Cloudflare Access (it can also be left for later).
+Everything is in the app under *Settings > Connections > Remote control (MCP)*: the steps below with the redirect addresses to copy, the fields for address and AUD tag, a check button and the level. The installer asks for the same when you choose Cloudflare Access (it can also be left for later).
 
 1. **Second host name** on your tunnel, e.g. `herdr-mcp.example.com`, pointing to the same app address as the app itself (e.g. `http://127.0.0.1:7683`).
 2. **Access application** for that host name (self-hosted), with the same identity provider and the same allowed e-mail address as the app. In *Advanced settings* turn on **Managed OAuth** and allow dynamic client registration for the redirect addresses of your client, for Claude `https://claude.ai/api/mcp/auth_callback` and `https://claude.com/api/mcp/auth_callback`. Over the API this is `oauth_configuration` with `enabled`, `dynamic_client_registration.enabled` and `allowed_uris`.
@@ -221,7 +221,7 @@ HERDR_APP_MCP_OIDC_CLIENT_ID=<CLIENT_ID>
 HERDR_APP_MCP_OIDC_USERS=<USERNAME>
 ```
 
-Restart the app. The journal shows `Fernsteuerung (MCP): Anmeldung über <issuer>, Adresse <url>`; a mistake in the variables is reported there and leaves the OIDC endpoint off (never open). Under *Settings > Features > Remote control (MCP)* the app shows the setup, the level, the agent limit and a *Check* button; address and issuer cannot be changed there.
+Restart the app. The journal shows `Fernsteuerung (MCP): Anmeldung über <issuer>, Adresse <url>`; a mistake in the variables is reported there and leaves the OIDC endpoint off (never open). Under *Settings > Connections > Remote control (MCP)* the app shows the setup, the level, the agent limit and a *Check* button; address and issuer cannot be changed there.
 
 What the app checks on every request: signature against the keys from the realm's `jwks_uri` (found through OIDC discovery, cached, only asymmetric algorithms), `iss`, `exp` (30 s clock skew), `aud` contains the audience, `typ` is `Bearer` (no ID or refresh tokens), `azp` is one of `HERDR_APP_MCP_OIDC_CLIENT_ID` (if set), the user is in `HERDR_APP_MCP_OIDC_USERS` (if set), then the scopes per tool. Tokens are only taken from the `Authorization: Bearer` header, never from the URL.
 

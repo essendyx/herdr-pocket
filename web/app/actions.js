@@ -77,7 +77,7 @@
     $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="Später senden"><div class="grab"></div><h2>Später senden</h2>' +
       '<div class="hint">Die Nachricht wartet in der Warteschlange und geht raus, sobald der Zeitpunkt da und der Agent frei ist.</div>' +
       (btn.length ? '<div class="stack">' + btn.join("") + '</div>' : "") +
-      '<div class="field"><label for="laterTime">Um Uhrzeit …</label><div class="laterrow"><input type="time" id="laterTime" value="' + z(d.getHours()) + ':' + z(d.getMinutes()) + '"><button type="button" class="btn primary" data-later="at">Um diese Uhrzeit senden</button></div></div>' +
+      '<div class="field"><label for="laterTime">Um Uhrzeit …</label><div class="laterrow">' + H.timeField("laterTime", z(d.getHours()) + ":" + z(d.getMinutes()), T("Uhrzeit")) + '<button type="button" class="btn primary" data-later="at">Um diese Uhrzeit senden</button></div></div>' +
       '<div class="stack"><button type="button" class="btn" data-close-btn>Abbrechen</button></div></div></div>';
   }
   function laterPick(kind) {

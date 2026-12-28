@@ -158,6 +158,25 @@
       (!cur || groups.some(g => g.id === cur) ? "" : opt(cur, T("{name} (nicht mehr in den Einstellungen)", { name: cur })));
   };
   // Zeile dazu in den Einstellungen; tg kommt vom Server ({ on, groups, def })
+  // Uhrzeit wählen, im Zeitformat der App (das eingebaute Feld des Browsers richtet sich nach dem Gerät). Der Wert steht als
+  // HH:MM im versteckten Feld mit der id; Änderungen kommen dort als change an, wie bei einem normalen Feld
+  H.timeField = (id, value, label) => {
+    const [h, m] = /^\d\d:\d\d$/.test(value || "") ? value.split(":").map(Number) : [7, 0], z = n => String(n).padStart(2, "0");
+    const mins = [...new Set([...Array.from({ length: 12 }, (_, i) => i * 5), m])].sort((a, b) => a - b);
+    const hl = x => new Date(2026, 0, 1, x, 0).toLocaleTimeString(I18N.dtlocale(), I18N.clock === "12" || (!I18N.clock && I18N.lang === "en") ? { hour: "numeric", hour12: true } : { hour: "2-digit", hour12: false }).replace(/^24/, "00").replace(/\s*Uhr$/, "");
+    const opts = (list, cur, f) => list.map(x => '<option value="' + z(x) + '"' + (x === cur ? " selected" : "") + ">" + H.esc(f(x)) + "</option>").join("");
+    return '<span class="timef" data-noi18n><input type="hidden" id="' + id + '" value="' + z(h) + ":" + z(m) + '"><select data-th aria-label="' + H.esc((label ? label + ", " : "") + H.T("Stunde")) + '">' + opts(Array.from({ length: 24 }, (_, i) => i), h, hl) + '</select><span aria-hidden="true">:</span><select data-tm aria-label="' + H.esc((label ? label + ", " : "") + H.T("Minute")) + '">' + opts(mins, m, z) + "</select></span>";
+  };
+  document.addEventListener("change", e => {
+    const b = e.target && e.target.closest && e.target.closest(".timef"); if (!b || e.target.type === "hidden") return;
+    const i = b.querySelector("input"); i.value = b.querySelector("[data-th]").value + ":" + b.querySelector("[data-tm]").value;
+    i.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  // Zugeklappte Gruppe der Einstellungen: Titel und Stand in einer Zeile, Inhalt beim Antippen. Offen oder zu bleibt je Gerät gemerkt
+  const folds = {};
+  H.fold = (id, title, sum, inner) => '<details class="sfold" data-fold="' + id + '"' + (folds[id] ? " open" : "") + '><summary><span class="ft1">' + title + '</span><small data-foldsum="' + id + '">' + sum + '</small></summary><div class="group" id="' + id + '">' + inner + "</div></details>";
+  H.openFold = id => { folds[id] = true; const d = document.querySelector('[data-fold="' + id + '"]'); if (d) d.open = true; };
+  document.addEventListener("toggle", e => { const d = e.target; if (d && d.dataset && d.dataset.fold && !d.closest(".searching")) folds[d.dataset.fold] = d.open; }, true);
   H.tgRow = (id, tg, cur) => (tg && tg.groups.length ? '<div class="row"><div class="field" style="flex:1;margin:0"><label for="' + id + '">' + H.esc(H.T("Telegram-Gruppe")) + '</label><select id="' + id + '">' + H.tgOptions(tg.groups, tg.def, cur) + '</select></div></div>' : "");
   // Hinweis unter „Schicken per“: was fehlt und wo man es einrichtet. where: Text für Fehlendes unter Benachrichtigungen
   H.chHint = (need, tg, where) => {
