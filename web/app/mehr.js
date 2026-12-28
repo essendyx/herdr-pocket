@@ -36,7 +36,8 @@
       desk && H.hasJobs() ? page("jobs", T("Aufträge")) : null,
       page("backlog", T("Backlog"), count.backlog),
       prw ? page("prwatch", T("PR-Wächter"), count.prwatch) : null,
-      // Braucht die Hintergrund-KI und mindestens einen Agent
+      // Mit Assistent spricht er über die Agents, sonst braucht es eine KI für Gespräche. Beides nur mit mindestens einem Agent
+      H.S.assistant && H.S.agents.length ? { l: H.asstTalkLabel(), ic: IC.talk, act: H.asstAgents } :
       H.hasAi() && H.S.agents.length && window.HerdrTalk ? { l: T("Gespräch über alle Agents"), ic: IC.talk, act: () => window.HerdrTalk.openAll(H.S.agents) } : null,
     ].filter(Boolean);
   }

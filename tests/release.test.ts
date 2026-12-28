@@ -42,11 +42,13 @@ test("checkReleaseImage: Release neuer wird angeboten, ohne CI-Prüfung", async 
 test("checkReleaseImage: gleicher Stand zeigt die Version, neuerer Stand wird nie zurückgesetzt", async () => {
   const same = await checkReleaseImage(B, "o/r", gh().f);
   expect(same).toMatchObject({ behind: 0, version: "v1.1.0", newer: false });
-  for (const status of ["behind", "diverged"]) {
-    const u = await checkReleaseImage(A, "o/r", gh({ status, ahead: 3 }).f);
-    expect(u).toMatchObject({ behind: 0, newer: true });
-    expect(blocker(u)).toContain("neuer als der letzte Release (v1.1.0)");
-  }
+  const u = await checkReleaseImage(A, "o/r", gh({ status: "behind", ahead: 0 }).f);
+  expect(u).toMatchObject({ behind: 0, newer: true });
+  expect(blocker(u)).toContain("neuer als der letzte Release (v1.1.0)");
+  // Abgezweigt ist nicht neuer: Release zeigen, aber nicht installieren
+  const own = await checkReleaseImage(A, "o/r", gh({ status: "diverged", ahead: 3 }).f);
+  expect(own).toMatchObject({ behind: 3, newer: false });
+  expect(blocker(own)).toContain("eigene Commits, die nicht im Release sind");
 });
 
 test("checkReleaseImage: noch kein Release", async () => {
@@ -101,6 +103,18 @@ test("checkReleaseGit: Stand neuer als der Release wird nicht angeboten", async 
   const u = await checkReleaseGit(exec, app, rel, 9, "o/r");
   expect(u).toMatchObject({ behind: 0, newer: true });
   expect(blocker(u)).toContain("neuer als der letzte Release (v1.0.0)");
+});
+
+test("checkReleaseGit: eigene Commits auf älterem Stand heißen abgezweigt, nicht neuer", async () => {
+  const { app, c1, c2, rel } = await setup();
+  writeFileSync(join(app, "eigen.txt"), "x\n"); await sh(app, "git", "add", "."); await sh(app, "git", "commit", "-qm", "eigen");
+  const own = await sh(app, "git", "rev-parse", "HEAD");
+  const u = await checkReleaseGit(exec, app, rel, 9, "o/r");
+  expect(u).toMatchObject({ behind: 1, ahead: 1, newer: false, latest: c2 });
+  expect(blocker(u)).toContain("eigene Commits, die nicht im Release sind");
+  await expect(applyUpdate(exec, app, "true", u, async () => null)).rejects.toThrow();
+  expect(await sh(app, "git", "rev-parse", "HEAD")).toBe(own);
+  expect(c1).not.toBe(own);
 });
 
 test("channelFor: immer Releases, nur ein eigener Spiegel folgt dem Zweig", async () => {

@@ -570,6 +570,7 @@ window.I18N_EN = {
 "Startversuche": "start attempts",
 "Der App-Ordner hat kein GitHub-Repo als origin": "The app folder has no GitHub repository as origin",
 "Noch kein Release veröffentlicht": "No release published yet",
+"Dieser Stand hat eigene Commits, die nicht im Release sind, erst per Pull Request nach main bringen oder verwerfen": "This version has its own commits that are not in the release, first bring them to main with a pull request or discard them",
 "Dieser Stand ist neuer als der letzte Release (": "This version is newer than the latest release (",
 "Commit zu ": "Commit for ",
 "Alle Agents und Shells in diesem Ordner werden beendet.": "All agents and shells in this folder will be stopped.",

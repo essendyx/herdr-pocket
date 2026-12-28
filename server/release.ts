@@ -110,7 +110,9 @@ export async function checkReleaseImage(commit: string, repo: string, f: typeof 
     u.version = tags.find(t => t?.commit?.sha === commit && /^v\d+\.\d+\.\d+$/.test(String(t.name)))?.name ?? null;
   } catch {}
   const cmp = await ghJson(f, "/repos/" + repo + "/compare/" + commit + "..." + rel.sha);
-  if (cmp.status !== "ahead") return { ...u, newer: true };   // behind oder diverged: laufender Stand ist neuer oder abgezweigt
+  if (cmp.status === "behind") return { ...u, newer: true };
+  // Abgezweigt (diverged): eigene Commits und zugleich Commits des Releases, die fehlen. Nur anzeigen, blocker() nennt den Grund
+  if (cmp.status !== "ahead") return { ...u, behind: Number(cmp.ahead_by) || 1, ahead: Number(cmp.behind_by) || 1, ciUrl: rel.url };
   // Ein von Hand auf GitHub angelegter Release kann auf einen Stand ohne Image zeigen: anzeigen, aber nicht übernehmen
   const ready = await imageExists(f, repo.toLowerCase(), imageTag(rel.sha));
   return { ...u, behind: Number(cmp.ahead_by) || 1, ciUrl: rel.url, ci: ready ? "ok" : "pending" };
@@ -142,8 +144,10 @@ export async function checkReleaseGit(exec: Exec, root: string, f: typeof fetch 
   rel.sha = await must(exec, root, ["rev-parse", rel.tag + "^{commit}"]);
   u.latest = rel.sha;
   if (rel.sha === current) return u;
-  if (!(await git(exec, root, ["merge-base", "--is-ancestor", "HEAD", rel.sha])).ok) return { ...u, newer: true };
+  // Nur wer den Release ganz enthält, ist neuer. Eigene Commits neben fehlenden heißen abgezweigt (blocker() nennt den Grund)
+  if ((await git(exec, root, ["merge-base", "--is-ancestor", rel.sha, "HEAD"])).ok) return { ...u, newer: true };
   u.behind = Number(await must(exec, root, ["rev-list", "--count", "HEAD.." + rel.sha])) || 1;
+  u.ahead = Number(await must(exec, root, ["rev-list", "--count", rel.sha + "..HEAD"]));
   u.ciUrl = rel.url;
   return u;
 }

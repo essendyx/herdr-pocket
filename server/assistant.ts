@@ -3,7 +3,7 @@
 // Das Geheimnis bleibt im Server, die Seite sieht es nie.
 import { readFileSync } from "fs";
 
-export type Assistant = { url: string; secret: string; ca?: string };
+export type Assistant = { url: string; secret: string; ca?: string; socket?: string };
 type Env = Record<string, string | undefined>;
 
 // Adresse z. B. https://192.168.1.10:7698, ohne Adresse gibt es den Assistenten nicht
@@ -18,7 +18,9 @@ export function assistantConfig(env: Env, read = (p: string) => readFileSync(p, 
   if (secret.length < 32) throw new Error("Das Geheimnis in HERDR_APP_ASSISTANT_SECRET_FILE ist zu kurz");
   // Selbst erstelltes Zertifikat des Dienstes: genau diesem vertrauen, nicht die Prüfung abschalten
   if (env.HERDR_APP_ASSISTANT_CA_FILE) try { ca = read(env.HERDR_APP_ASSISTANT_CA_FILE); } catch { throw new Error("HERDR_APP_ASSISTANT_CA_FILE lässt sich nicht lesen"); }
-  return { url, secret, ca };
+  // Hierüber sieht der Dienst die Agents (assistagents.ts), ohne Angabe nicht
+  const socket = env.HERDR_APP_ASSISTANT_AGENTS_SOCKET;
+  return { url, secret, ca, ...(socket && { socket }) };
 }
 
 // "ws", ein Pfad der Verwaltung oder null. Alles andere unter /assistant/ sind Dateien der App

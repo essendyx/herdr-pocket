@@ -11,6 +11,8 @@
     "Fehler": "Error",
     "Zurück zu {name}": "Back to {name}",
     "Verwaltung": "Manage",
+    "Mit {name} über deine Agents sprechen": "Talk to {name} about your agents",
+    "Verbinde zuerst dieses Gerät, dann geht es los.": "Connect this device first, then we can start.",
     "Gesicht, Tippen startet oder unterbricht das Gespräch": "Face, tap to start or interrupt the conversation",
     "Mit {name} hier sprechen": "Talk to {name} here",
     "Der Browser gibt das Mikrofon nur über https frei. Öffne die App über ihre https-Adresse, zum Beispiel über Cloudflare oder Tailscale.": "The browser only allows the microphone over https. Open the app through its https address, for example via Cloudflare or Tailscale.",

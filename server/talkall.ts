@@ -52,7 +52,7 @@ function dialogLine(d: OvDialog): string {
 }
 
 // Stand aller Agents und Zusammenfassung seit dem letzten "Gelesen", in Klartext für die KI (noch nicht abgegrenzt)
-export function overview(agents: OvAgent[], brief: OvBrief | null, labels: Labels, now = Date.now(), max = MAX_OVERVIEW): string {
+export function overview(agents: OvAgent[], brief: OvBrief | null, labels: Pick<Labels, "of">, now = Date.now(), max = MAX_OVERVIEW): string {
   const out: string[] = [];
   const sorted = sortAgents(agents);
   const counts = ["blocked", "working", "done", "idle", "sleep"].map(s => [s, sorted.filter(a => a.status === s).length] as const).filter(([, n]) => n);

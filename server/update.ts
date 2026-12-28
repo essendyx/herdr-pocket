@@ -91,6 +91,7 @@ export function blocker(u: UpdateInfo): string | null {
     if (!u.release) return "Noch kein Release veröffentlicht";
     if (u.newer) return "Dieser Stand ist neuer als der letzte Release (" + u.release.tag + ")";
     if (!u.behind) return "Schon auf dem neuesten Stand";
+    if (u.ahead) return "Dieser Stand hat eigene Commits, die nicht im Release sind, erst per Pull Request nach main bringen oder verwerfen";
     if (u.ci === "pending") return "Das Image für diesen Release fehlt noch, das Update geht erst, wenn es gebaut ist";
     if (u.dirty) return "Im App-Ordner gibt es lokale Änderungen, erst committen oder verwerfen";
     return null;
