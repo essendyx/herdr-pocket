@@ -157,7 +157,7 @@
         (H.daySetHTML ? sblock("Tagesrückblick", sgroup("dayGroup", H.daySetHTML())) : ""),
       models:
         sblock("Modelle je Zweck", sgroup("modelDefaultsGroup", modelDefaultsHTML()) + '<div class="sfolds mfold">' + H.fold("effortDefaultsGroup", "Effort je Modell", H.effortSum(), H.effortDefaultsHTML()) + '</div>') +
-        sblock("Anbieter", sgroup("ocepGroup", ocepSetHTML())),
+        sblock("Modell-Anbieter", sgroup("ocepGroup", ocepSetHTML())),
       agents:
         sblock("Anweisungen", smerge(sgroup("everyGroup", everySetHTML()) + sgroup("optGroup", optSetHTML()) + sgroup("statusGroup", statusSetHTML()) + sgroup("handoverGroup", handoverSetHTML()))) +
         sblock("Freigaben und Vertrauen", smerge(sgroup("trustGroup", trustSetHTML()) +
@@ -335,8 +335,7 @@
   }
   function acctRowHTML(a) {
     const p = a.provider, l = accLogin(p), live = accLive(p), busy = integ.acct.busy === p;
-    // Antigravity zeigt bei bestehender Anmeldung keine Anmeldeseite: wechseln heißt dort abmelden und neu anmelden
-    const swap = p !== "agy" ? '<button type="button" class="btn" data-acct-login="' + p + '"' + (busy ? " disabled" : "") + '>Wechseln</button>' : "";
+    const swap = '<button type="button" class="btn" data-acct-login="' + p + '"' + (busy ? " disabled" : "") + '>Wechseln</button>';
     const who = a.loggedIn ? '<small><span>Angemeldet als</span> <b data-noi18n>' + esc(a.account || "?") + '</b></small>' : '<small>Nicht angemeldet</small>';
     const btns = live ? '<button type="button" class="btn" data-acct-cancel="' + p + '">Abbrechen</button>'
       : '<div class="btnrow">' + (a.loggedIn
@@ -351,7 +350,8 @@
   function acctFlowHTML(p, l, a) {
     // GitHub hält danach zwei Konten; das bisherige entfernt der Server nur hier, sein Token bei GitHub bleibt gültig
     const ghNote = p === "gh" && a.loggedIn && a.account ? '<small data-acct-ghnote>' + esc(T("Meldest du dich mit einem anderen Konto an, wird {who} danach nur von diesem Server entfernt. Sein Schlüssel bleibt bei GitHub gültig.", { who: a.account })) + '</small>' : "";
-    return acctStepHTML(p, l) + ghNote;
+    const agyNote = p === "agy" && a.loggedIn === false && l.swap ? '<small>Brichst du ab, bleibt das bisherige Konto angemeldet.</small>' : "";
+    return acctStepHTML(p, l) + ghNote + agyNote;
   }
   function acctStepHTML(p, l) {
     if (l.state === "starting") return '<small>Anmeldung wird vorbereitet …</small>';
@@ -1286,7 +1286,7 @@
   }
   function foreignRowHTML(f) {
     return '<div class="mcpl"><div class="mcpl-line"><b class="mcpl-name" data-noi18n>' + esc(f.name) + '</b><span class="mcpl-tgt" data-noi18n title="' + esc(f.baseUrl) + '">' + esc(f.baseUrl) + '</span><small class="mcpl-res">' + esc(PL(f.models, "{n} Modell", "{n} Modelle")) + '</small>' +
-      '<span class="mcpl-btns"><button type="button" class="btn small" data-ocep-adopt="' + esc(f.id) + '" title="Danach hier bearbeiten statt in opencode.json">Übernehmen</button></span></div><small class="mcpl-note">Steht in opencode.json und ist nutzbar. Übernehmen macht ihn hier bearbeitbar.</small></div>';
+      '<span class="mcpl-btns"><button type="button" class="btn small" data-ocep-adopt="' + esc(f.id) + '" >Hier bearbeiten</button></span></div><small class="mcpl-note">Steht in opencode.json und ist schon nutzbar</small></div>';
   }
   function aiRowHTML(a) {
     const used = aiUsed(a);

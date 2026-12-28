@@ -1,5 +1,12 @@
 // Englische Fassung der Oberflächentexte (Schlüssel: deutscher Text im Code), siehe i18n.js
 window.I18N_EN = {
+"Effort für {m}": "Effort for {m}",
+"Brichst du ab, bleibt das bisherige Konto angemeldet.": "If you cancel, the previous account stays signed in.",
+"Die bisherige Anmeldung lässt sich nicht beiseitelegen": "The previous sign-in could not be set aside",
+"Modell-Anbieter": "Model providers",
+"Hier bearbeiten": "Edit here",
+"Steht in opencode.json und ist schon nutzbar": "Listed in opencode.json and already usable",
+"Effort: Vorgabe": "Effort: Default",
 "Modelle je Zweck": "Models by purpose",
 "Effort je Modell": "Effort per model",
 "Gilt überall, wo unten nichts eigenes gewählt ist": "Applies wherever nothing else is chosen below",
@@ -30,9 +37,7 @@ window.I18N_EN = {
 "Auch im Terminal, wenn kein Modell gewählt ist": "Also in the terminal when no model is chosen",
 "Kleines Modell in OpenCode": "Small model in OpenCode",
 "Für Titel und andere Kleinigkeiten": "For titles and other small things",
-"Danach hier bearbeiten statt in opencode.json": "Then edit it here instead of in opencode.json",
 "Übernommen": "Taken over",
-"Steht in opencode.json und ist nutzbar. Übernehmen macht ihn hier bearbeitbar.": "Listed in opencode.json and usable. Take over makes it editable here.",
 "Wird für kurze Aufgaben verwendet, ohne OpenCode.": "Used for short tasks, without OpenCode.",
 "Wird nicht verwendet. Frühere Einstellung für kurze Aufgaben, kann weg.": "Not used. Earlier setting for short tasks, can be removed.",
 "Modelle des Anbieters": "Models of the provider",

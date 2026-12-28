@@ -5,12 +5,14 @@
 // ein Pseudo-Terminal, wählt "Google OAuth", reicht Adresse und Code durch und klickt
 // danach die erste Einrichtung durch (Farbschema, Nutzungsbedingungen ohne Freigabe der Daten zur Verbesserung).
 // Bei der Frage nach dem Ordner-Vertrauen ist alles erledigt; der Prozess wird beendet, ohne einem Ordner zu vertrauen.
+// Ist schon ein Konto angemeldet, zeigt agy keine Anmeldeseite: beim Wechseln legt die App die Anmeldedatei beiseite und holt
+// sie zurück, wenn die neue Anmeldung abgebrochen wird oder scheitert.
 // Die App reicht Adresse und Code an die Oberfläche weiter und gibt nur geprüfte Codes an die CLI.
 import { readFileSync, statSync } from "fs";
 import { join } from "path";
 import { runCmd, spawnGroup, killGroup } from "./proc.ts";
 import { agyAccount, agyDir } from "./agy.ts";
-import { mkdtempSync, rmSync } from "fs";
+import { existsSync, mkdtempSync, renameSync, rmSync } from "fs";
 import { tmpdir } from "os";
 
 export const ACCOUNT_PROVIDERS = ["claude", "codex", "agy", "gh"] as const;
@@ -22,6 +24,7 @@ export type LoginState = "starting" | "waiting" | "verifying" | "done" | "failed
 export interface LoginView {
   provider: AccountProvider; state: LoginState; url: string | null; code: string | null; needsCode: boolean;
   error: string | null; account: string | null; startedAt: number;
+  swap?: boolean;   // Antigravity: das bisherige Konto liegt beiseite und kommt bei Abbruch zurück
 }
 
 const BIN: Record<AccountProvider, string> = { claude: "claude", codex: "codex", agy: "agy", gh: "gh" };
@@ -103,7 +106,14 @@ export class Accounts {
     this.env = { ...Object.fromEntries(Object.entries(o.env).filter(([, v]) => v !== undefined)) as Record<string, string>, BROWSER: "true", NO_COLOR: "1", GH_PROMPT_DISABLED: "1" };
     this.home = o.home;
     this.timeoutMs = o.timeoutMs ?? 15 * 60_000;
+    // Server mitten im Wechsel beendet: ohne neue Anmeldung gilt wieder die alte
+    if (existsSync(this.agyFile)) this.agyDrop(); else this.agyRestore();
   }
+
+  private get agyFile(): string { return join(agyDir(this.home), "antigravity-oauth-token"); }
+  private get agyOld(): string { return this.agyFile + ".herdr-alt"; }
+  private agyRestore(): void { try { if (existsSync(this.agyOld)) renameSync(this.agyOld, this.agyFile); } catch (e) { console.error("Antigravity, alte Anmeldung zurückholen:", e); } }
+  private agyDrop(): void { try { rmSync(this.agyOld, { force: true }); } catch {} }
 
   installed(p: AccountProvider): boolean { return !!Bun.which(BIN[p], { PATH: this.env.PATH }); }
 
@@ -141,17 +151,21 @@ export class Accounts {
   async start(p: AccountProvider): Promise<LoginView> {
     if (!this.installed(p)) throw new AccountError(404, BIN[p] + " ist nicht installiert");
     this.cancel(p, false);
+    const swap = p === "agy" && (await this.status(p)).loggedIn;
+    if (swap) { try { renameSync(this.agyFile, this.agyOld); } catch { throw new AccountError(503, "Die bisherige Anmeldung lässt sich nicht beiseitelegen"); } }
     const before = p === "agy" ? this.agyAt() : 0;
+    // Beim Wechseln kann ein laufender Agent seine alte Anmeldung neu schreiben: vor dem Code zählt keine Datei als Anmeldung
+    const fresh = () => this.agyAt() > before && (!swap || s.view.state === "verifying");
     const pty = p === "agy";
     // agy in einem leeren Ordner: die Vertrauensfrage am Ende gilt dann keinem echten Ordner
     let tmp = "";
     if (p === "agy") { try { tmp = mkdtempSync(join(tmpdir(), "agy-login-")); } catch {} }
-    const s: Session = { view: { provider: p, state: "starting", url: null, code: null, needsCode: p === "claude" || pty, error: null, account: null, startedAt: Date.now() }, proc: null, out: "", timer: null };
+    const s: Session = { view: { provider: p, state: "starting", url: null, code: null, needsCode: p === "claude" || pty, error: null, account: null, startedAt: Date.now(), ...(swap ? { swap } : {}) }, proc: null, out: "", timer: null };
     this.sessions.set(p, s);
     let proc: ReturnType<typeof spawnGroup>;
     const env = pty ? { ...this.env, NO_BROWSER: "true", TERM: "xterm-256color" } : this.env;
     try { proc = spawnGroup(LOGIN[p], { env, cwd: tmp || this.home, stdin: "pipe" }); }
-    catch { this.sessions.delete(p); throw new AccountError(503, BIN[p] + " lässt sich nicht starten"); }
+    catch { this.sessions.delete(p); if (swap) this.agyRestore(); throw new AccountError(503, BIN[p] + " lässt sich nicht starten"); }
     s.proc = proc;
     // GitHub legt bei einer Anmeldung mit einem anderen Konto ein zweites an und macht es aktiv; das alte wird danach von
     // diesem Server entfernt, sein Token bleibt bei GitHub gültig
@@ -168,7 +182,7 @@ export class Accounts {
       let cur = "", at = -1;
       for (const [k, re] of MARKS) for (const m of t.matchAll(re)) if (m.index! > at) { at = m.index!; cur = k; }
       if (cur === "method") return key("method", "\r");
-      if (this.agyAt() <= before) return;
+      if (!fresh()) return;
       if (cur === "theme") return key("theme", "\r");
       // Nutzungsbedingungen: Haken bei "help improve" (Interaktionsdaten) entfernen, dann [Done]
       if (cur === "terms") {
@@ -183,6 +197,7 @@ export class Accounts {
       const g = agyAccount(agyDir(this.home));
       if (this.sessions.get(p) !== s || !g.loggedIn || s.view.state === "done") return;
       s.view.state = "done"; s.view.account = g.account; s.view.error = null;
+      this.agyDrop();
       try { this.onDone?.(p); } catch {}
       if (s.timer) clearTimeout(s.timer);
       killGroup(proc);
@@ -200,7 +215,7 @@ export class Accounts {
           agyStep(stripAnsi(s.out));
           if (s.view.state === "verifying" && /invalid_grant|failed to (exchange|authenticate)|authentication failed/i.test(stripAnsi(s.out).slice(-2000))) {
             s.view.state = "failed"; s.view.error = "Der Code wurde nicht angenommen, bitte die Anmeldung neu starten";
-            killGroup(proc);
+            killGroup(proc); if (swap) this.agyRestore();
           }
         }
       }
@@ -210,7 +225,7 @@ export class Accounts {
       let since = 0;
       const watch = setInterval(() => {
         if (this.sessions.get(p) !== s || !["starting", "waiting", "verifying"].includes(s.view.state)) { clearInterval(watch); return; }
-        if (this.agyAt() <= before) return;
+        if (!fresh()) return;
         agyStep(stripAnsi(s.out));
         if (!since) since = Date.now();
         else if (Date.now() - since > 30_000) { clearInterval(watch); finish(); }
@@ -220,7 +235,7 @@ export class Accounts {
     s.timer = setTimeout(() => {
       if (this.sessions.get(p) !== s || !["starting", "waiting", "verifying"].includes(s.view.state)) return;
       s.view.state = "failed"; s.view.error = "Anmeldung abgelaufen, bitte neu starten";
-      killGroup(proc);
+      killGroup(proc); if (swap) this.agyRestore();
     }, this.timeoutMs);
     void proc.exited.then(async code => {
       if (s.timer) clearTimeout(s.timer);
@@ -228,13 +243,14 @@ export class Accounts {
       await Bun.sleep(30);   // letzte Ausgabe einsammeln
       if (code === 0) {
         const st = await this.status(p);
-        if (st.loggedIn) {
+        if (st.loggedIn && (p !== "agy" || fresh())) {
+          if (p === "agy") this.agyDrop();
           const prev = await ghBefore;
           if (prev && st.account && prev !== st.account) await this.run(LOGOUT.gh!(prev, false), 30_000).catch(() => null);
           s.view.state = "done"; s.view.account = st.account; try { this.onDone?.(p); } catch {} return;
         }
       }
-      s.view.state = "failed";
+      s.view.state = "failed"; if (swap) this.agyRestore();
       s.view.error = lastLine(s.out) || "Anmeldung ist nicht gelungen";
     });
     return s.view;
@@ -259,9 +275,11 @@ export class Accounts {
     const s = this.sessions.get(p);
     if (!s) return;
     if (s.timer) clearTimeout(s.timer);
-    if (mark && ["starting", "waiting", "verifying"].includes(s.view.state)) s.view.state = "cancelled";
+    const open = ["starting", "waiting", "verifying"].includes(s.view.state);
+    if (mark && open) s.view.state = "cancelled";
     if (!mark) this.sessions.delete(p);
     if (s.proc) killGroup(s.proc);
+    if (p === "agy" && open) this.agyRestore();
   }
 
   // Abmelden; eine laufende Anmeldung desselben Kontos endet dabei. revoke: GitHub-Token auch bei GitHub ungültig machen.

@@ -38,7 +38,7 @@
   // Modell, darum steht dieselbe Stufe auch unter „Effort je Modell“); kurze Aufgaben laufen ohne einstellbaren Effort.
   const PURPOSES = [["global", "Standard", "Gilt überall, wo unten nichts eigenes gewählt ist"], ["agent", "Neue Agents", ""], ["job", "Aufträge", ""],
     ["optimize", "Nachricht verbessern ✨", ""], ["summary", "Zusammenfassungen", "Liste, Push bei „fertig“, Tagesrückblick und Übergabe"], ["talk", "Gespräche", "Kleinere Modelle antworten schneller"]];
-  const effSelect = (id, key, m, v) => '<select id="' + id + '" class="effsel" data-effort-default="' + esc(key) + '" aria-label="' + esc(T("Effort für {m}", { m: m.name })) + '"><option value="">Vorgabe</option>' +
+  const effSelect = (id, key, m, v, lone) => '<select id="' + id + '" class="effsel" data-effort-default="' + esc(key) + '" aria-label="' + esc(T("Effort für {m}", { m: m.name })) + '"><option value="">' + (lone ? "Vorgabe" : "Effort: Vorgabe") + '</option>' +
     m.efforts.filter(x => x !== "default").map(x => '<option value="' + esc(x) + '"' + (x === v ? " selected" : "") + '>' + esc(EFF[x] || x) + '</option>').join("") + '</select>';
   const effCur = (e, m) => { const v = ((H.settings.effortDefaults || {})[e] || {})[m.id]; return v !== "default" && m.efforts.includes(v) ? v : ""; };
   function repaintModels() { const a = $("#modelDefaultsGroup"), b = $("#effortDefaultsGroup"), s = document.querySelector('[data-foldsum="effortDefaultsGroup"]'); if (a) a.innerHTML = modelDefaultsHTML(); if (s) s.innerHTML = effortSum(); if (b) b.innerHTML = effortDefaultsHTML(); }
@@ -72,7 +72,7 @@
       const sorted = [...list.filter(m => effCur(c.engine, m)), ...list.filter(m => !effCur(c.engine, m))];
       return '<details class="effdef"' + (list.length <= 8 ? " open" : "") + '><summary data-noi18n>' + esc(engName(c.engine)) + '</summary>' + sorted.map(m => {
         const id = "ed-" + esc(c.engine + "-" + m.id);
-        return '<div class="row"><label class="lbl" for="' + id + '" data-noi18n>' + esc(m.name) + '</label>' + effSelect(id, c.engine + "|" + m.id, m, effCur(c.engine, m)) + '</div>';
+        return '<div class="row"><label class="lbl" for="' + id + '" data-noi18n>' + esc(m.name) + '</label>' + effSelect(id, c.engine + "|" + m.id, m, effCur(c.engine, m), true) + '</div>';
       }).join("") + '</details>';
     }).join("") + '<div class="row"><small class="muted">Gilt für neue Agents und Aufträge, wenn kein Effort gewählt ist, auch über die Fernsteuerung (MCP).</small></div>';
   }
