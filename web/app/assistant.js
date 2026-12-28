@@ -192,6 +192,22 @@
     return p;
   }
 
+  // Neue Sitzung (Einschalten nach dem Ausschalten): der Assistent kennt nur, was ab jetzt gesagt wird. Was in der
+  // Textansicht noch darüber steht, wird gedimmt und mit Trennlinie und Zeitpunkt abgesetzt.
+  function newSession() {
+    const old = [...els.log.children].filter(c => c.tagName === "P");
+    answer = null;
+    if (!old.length) return;
+    old.forEach(p => p.classList.add("old"));
+    const sep = document.createElement("div");
+    sep.className = "asst-sep";
+    sep.setAttribute("role", "separator");
+    const span = document.createElement("span");
+    span.textContent = T("Neue Sitzung, {zeit}: Der Assistent kennt die Nachrichten darüber nicht.", { zeit: new Date().toLocaleString(I18N.dtlocale(), { dateStyle: "medium", timeStyle: "short" }) });
+    sep.append(span);
+    followBottom(() => els.log.append(sep));
+  }
+
   // ---------- Verbindung ----------
   const send = m => device && device.socket && device.socket.send(m);
   function onMessage(d, m) {
@@ -319,6 +335,7 @@
     if (device !== d) return;
     if (els.ctx) { face = face || new d.m.Face(els.ctx); requestAnimationFrame(frame); }
     void lockScreen(d);
+    newSession();
     paint();
     await connect(d);
   }

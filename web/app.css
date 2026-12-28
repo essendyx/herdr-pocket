@@ -2180,6 +2180,10 @@ button.vhrow { cursor: pointer; }
 .asst-log p { margin: 6px 0; padding: 9px 13px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); overflow-wrap: anywhere; }
 .asst-log p.user { margin-left: 15%; background: var(--user-bubble); color: var(--user-fg); border-color: transparent; }
 .asst-log p.claude { margin-right: 15%; }
+/* Nachrichten einer früheren Sitzung (assistant.js newSession): gedimmt, darunter die Trennlinie mit Zeitpunkt */
+.asst-log p.old { opacity: .55; }
+.asst-sep { display: flex; align-items: center; gap: 10px; margin: 14px 0 8px; color: var(--muted); font-size: 13px; text-align: center; }
+.asst-sep::before, .asst-sep::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 /* Pop-up, solange das Gespräch läuft und ein Agent offen ist: ein Klick führt zurück zum Assistenten */
 .asst-mini { position: fixed; z-index: 45; top: calc(env(safe-area-inset-top, 0px) + 8px); right: max(12px, env(safe-area-inset-right, 0px)); display: flex; align-items: center; gap: 8px; max-width: min(70vw, 260px); padding: 6px 12px 6px 10px; border-radius: 999px; border: 1px solid var(--line); background: color-mix(in srgb, var(--surface) 92%, transparent); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: var(--shadow); color: var(--fg); font-size: 13px; font-weight: 600; }
 .asst-mini[hidden] { display: none; }

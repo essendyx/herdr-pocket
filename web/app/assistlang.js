@@ -10,6 +10,7 @@
     "Spricht": "Speaking",
     "Fehler": "Error",
     "Zurück zu {name}": "Back to {name}",
+    "Neue Sitzung, {zeit}: Der Assistent kennt die Nachrichten darüber nicht.": "New session, {zeit}: the assistant does not know the messages above.",
     "Verwaltung": "Manage",
     "Über alle Agents sprechen": "Talk about all agents",
     "Gespräch": "Talk",

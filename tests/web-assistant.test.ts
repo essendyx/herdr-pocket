@@ -202,6 +202,29 @@ test("Hier sprechen: ohne Nummer angemeldet, Einstellungen übernommen, Gespräc
   await close(w);
 }, 20_000);
 
+test("Neue Sitzung: Nachrichten der vorigen Sitzung sind gedimmt und stehen über einer Trennlinie mit Zeitpunkt", async () => {
+  const w = await open(false, (x: any) => x.localStorage.setItem("herdr-assistant", '{"device":"b9","token":"geheim"}')), d = w.document, log = device(w);
+  await until(() => w.HerdrApp.S && w.HerdrApp.S.assistant);
+  d.querySelector('.tabbar [data-tab="assistant"]').click(); await tick();
+  const page = await until(() => d.querySelector(".asst-page"));
+  btn(page, "Einschalten").click(); await tick(60);
+  await eventually(() => expect(log.sockets.length).toBe(1));
+  log.sockets[0].o.onMessage(welcome);
+  log.sockets[0].o.onMessage({ type: "heard", text: "Wie spät ist es?" });
+  log.sockets[0].o.onMessage({ type: "sentence", index: 0, text: "Halb drei." });
+  expect(page.querySelector(".asst-sep")).toBeNull();
+  btn(page, "Ausschalten").click(); await tick();
+  btn(page, "Einschalten").click(); await tick(60);
+  await eventually(() => expect(log.sockets.length).toBe(2));
+  log.sockets[1].o.onMessage(welcome);
+  log.sockets[1].o.onMessage({ type: "heard", text: "Hallo, wer bist du?" });
+  const kids = [...page.querySelector(".asst-log").children];
+  expect(kids.map((k: any) => k.className)).toEqual(["user old", "claude old", "asst-sep", "user"]);
+  expect(kids[2].textContent).toContain("Neue Sitzung, ");
+  expect(kids[2].textContent).toContain("Der Assistent kennt die Nachrichten darüber nicht.");
+  await close(w);
+}, 20_000);
+
 test("Knopf „Über alle Agents sprechen“ beim Assistenten beginnt das Gespräch darüber, ohne Assistent kommt das bisherige", async () => {
   const w = await open(false, (x: any) => x.localStorage.setItem("herdr-assistant", '{"device":"b9","token":"t"}')), d = w.document, log = device(w);
   const old: any[] = []; w.HerdrTalk.openAll = (a: any) => old.push(a);
