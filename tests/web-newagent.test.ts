@@ -448,14 +448,18 @@ test("Übrig gebliebener Worktree mit Hinweis: Agent darin starten, trotzdem lö
     expect(rows[1].textContent).toContain("2 Commits nicht gepusht");
     // Trotzdem löschen: erst Rückfrage, dann DELETE mit force
     calls.length = 0;
-    (rows[0].querySelector("[data-wt-del]") as any).click();
+    const del = (i: number) => {
+      (d.querySelectorAll(".wtleft")[i].querySelector("[data-wt-menu]") as any).click();
+      ([...d.querySelectorAll("#sheetHost [data-act]")].find((x: any) => x.textContent === "Trotzdem löschen") as any).click();
+    };
+    del(0);
     expect(calls.some(c => c.m === "DELETE")).toBe(false);
     expect(d.querySelector("#sheetHost h2")!.textContent).toContain("agent/alt");
     ([...d.querySelectorAll("#sheetHost [data-act]")].find((x: any) => x.textContent === "Trotzdem löschen") as any).click();
     await tick(80);
     await eventually(() => expect(calls.find(c => c.m === "DELETE")).toMatchObject({ p: "/api/worktrees/smarthome-alt", body: { force: true } }));
     // Fehler des Servers als Toast
-    (d.querySelectorAll(".wtleft")[1].querySelector("[data-wt-del]") as any).click();
+    del(1);
     ([...d.querySelectorAll("#sheetHost [data-act]")].find((x: any) => x.textContent === "Trotzdem löschen") as any).click();
     await tick(80);
     await eventually(() => expect(d.querySelector("#toast")!.textContent).toBe("Der Worktree ist noch belegt"));
@@ -499,7 +503,8 @@ test("Projekte statt Spaces: Übersicht je Ordner, Projekt beenden, Start ohne S
   noSpace();
   // Projekt beenden: mit Rückfrage, dann an den Server
   calls.length = 0;
-  (d.querySelector("[data-close-project]") as any).click();
+  (d.querySelector("[data-proj-menu]") as any).click();
+  ([...d.querySelectorAll("#sheetHost [data-act]")].find((x: any) => x.textContent === "Projekt beenden") as any).click();
   expect(d.querySelector("#sheetHost h2")!.textContent).toContain("smarthome");
   ([...d.querySelectorAll("#sheetHost [data-act]")].find((x: any) => x.textContent === "Projekt beenden") as any).click();
   await new Promise(r => setTimeout(r, 50));

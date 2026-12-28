@@ -95,9 +95,12 @@ test("Beendete Agents: Entfernen nach zweitem Tippen schickt DELETE; Projektansi
     await wait();
     await openProject(w, "/home/alex/src/smarthome");
     await wait();
-    const keys = [...d.querySelectorAll("#listBody [data-ended-open]")].map(x => x.getAttribute("data-ended-open"));
-    expect(keys).toEqual(["s:s7"]);
-    expect(d.querySelector("[data-ended-toggle]")).toBeNull();
+    const keys = () => [...d.querySelectorAll("#p-main [data-ended-open]")].map(x => x.getAttribute("data-ended-open"));
+    // Zugeklappt mit der Zahl des Projekts, Tippen klappt auf
+    const tg = () => d.querySelector("#p-main [data-ended-toggle]") as any;
+    expect([keys().length, tg().textContent]).toEqual([0, "Beendet1"]);
+    tg().click();
+    expect(keys()).toEqual(["s:s7"]);
     await w.happyDOM.abort(); w.close();
   } finally { delete fake.HISTORY; }
 });

@@ -69,13 +69,14 @@ test("Projektliste: Archiv ausgeblendet, „Alle Projekte zeigen“ mit Worktree
     const starts = [...d.querySelectorAll("[data-start-in]")].map((b: any) => b.dataset.startIn);
     expect(starts).toEqual(["idlegame-live", "BB-wt"]);
     calls.length = 0;
-    (d.querySelector('[data-arch="/home/alex/src/idlegame"]') as any).click();
+    const menu = () => { (d.querySelector("[data-proj-menu]") as any).click(); return [...d.querySelectorAll("#sheetHost [data-act]")] as any[]; };
+    menu().find(b => b.textContent === "Archivieren").click();
     await tick(60);
     await eventually(() => {
       expect(calls.find(c => c.p === "/api/projects/archive")!.body).toEqual({ project: "idlegame", on: true });
       expect(d.querySelector(".space-sub")!.textContent).toContain("archiviert");
     });
-    expect(d.querySelector('[data-arch="/home/alex/src/idlegame"]')!.textContent).toContain("Aus dem Archiv holen");
+    expect(menu().map(b => b.textContent)).toContain("Aus dem Archiv holen");
     await w.happyDOM.abort(); w.close();
   });
 });

@@ -314,16 +314,9 @@
       cl ? { l: "Shell schließen", kind: "danger", act: () => cl.click() } : null,
     ];
   } });
-  // Projekt: Kachel in der Übersicht
-  ctxAdd({ sel: ".space[data-project]", touch: true, title: "Projekt", items: el => {
-    const dir = el.dataset.project;
-    return [
-      { l: "Öffnen", act: () => el.click() },
-      H.canFav && H.canFav(dir) ? { l: H.isFav(dir) ? "Favorit entfernen" : "Als Favorit merken", act: () => H.toggleFav(dir, !H.isFav(dir)) } : null,
-      H.canFav && H.canFav(dir) && !dir.endsWith("/__TEMP__") ? { l: H.isArch(dir) ? "Aus dem Archiv holen" : "Archivieren", act: () => H.toggleArch(dir, !H.isArch(dir)) } : null,
-      { l: "Ordner kopieren", act: () => copy(dir) },
-    ];
-  } });
+  // Projekt in der Liste und Worktree auf der Projektseite (projekte.js)
+  ctxAdd({ sel: ".space[data-project]", touch: true, title: "Projekt", items: el => H.projItems(el.dataset.project) });
+  ctxAdd({ sel: ".wtr", touch: true, title: "Worktree", items: el => H.wtItems(el.dataset.wtr) });
   // Dateien: Zeile im Datei-Browser und geänderte Datei in der Git-Ansicht
   const relToChat = p => { if (!$("#msg")) return null; return { l: "Im Chat erwähnen", act: () => intoComposer(p + " ") }; };
   ctxAdd({ sel: ".frow[data-fopen], .frow[data-fdir]", touch: true, title: "Datei", items: el => {

@@ -23,22 +23,26 @@ test("Projekte: Git-Stand, PRs mit CI und Worktrees im Projekt, Aufräumen mit z
     const d = w.document;
     // Frühere Adresse der Übersicht unter Aktivität führt zur Projektliste
     (w as any).location.hash = "#activity/projects"; (w as any).HerdrApp.restoreView();
-    await until(() => d.querySelector("[data-ov-clean-all]"));
+    await until(() => d.querySelector("#projOpts.note"));
     expect(w.location.hash).toBe("#projects");
-    expect(d.querySelector(".ovtop")!.textContent).toContain("2 verwaiste Worktrees");
+    expect((d.querySelector("#projOpts") as any).title).toContain("2 verwaiste Worktrees");
+    // Zeile: Kurzstand statt Pfad
+    const row = d.querySelector('[data-project="/home/alex/src/idlegame"]') as any;
+    await until(() => row.querySelector(".st").textContent.includes("1 PR"));
+    expect(row.querySelector(".st").textContent).toBe("3 geändert · ↑2 ↓1 · 1 PR");
+    expect(row.title).toContain("~/src/idlegame");
+    expect(d.querySelector('[data-project="/home/alex/src/smarthome"] .st')!.textContent).toBe("ohne Upstream");
     // Projekt öffnen: Git-Stand, PRs und Worktrees an einer Stelle
     (d.querySelector('[data-project="/home/alex/src/idlegame"]') as any).click();
     await until(() => d.querySelector(".ovpr"));
-    const head = d.querySelector(".ovproj")!.textContent;
+    const head = d.querySelector("#p-main .projhead")!.textContent;
     for (const s of ["main", "3 Dateien geändert", "↑2", "↓1"]) expect(head).toContain(s);
     expect(d.querySelector(".ovpr .cic.bad")).not.toBeNull();
     expect(d.querySelector(".ovpr a")!.getAttribute("href")).toBe("https://github.com/a/b/pull/12");
     // Worktrees: zwei verwaist mit Knopf, einer nicht gepusht ohne
     expect(d.querySelectorAll("[data-ov-clean]").length).toBe(2);
-    expect(d.getElementById("listBody")!.textContent).toContain("1 ungepusht");
-    (d.querySelector("[data-projects-back]") as any).click();
-    await until(() => d.querySelector("[data-ov-clean-all]"));
-    // Alle verwaisten: zweimal tippen (das erste macht nur scharf), Ergebnis mit Grund
+    expect(d.getElementById("p-main")!.textContent).toContain("1 ungepusht");
+    // Alle verwaisten des Projekts: zweimal tippen (das erste macht nur scharf), Ergebnis mit Grund
     calls.length = 0;
     (d.querySelector("[data-ov-clean-all]") as any).click();
     expect(d.querySelector("#sheetHost h2")).toBeNull();
@@ -50,6 +54,15 @@ test("Projekte: Git-Stand, PRs mit CI und Worktrees im Projekt, Aufräumen mit z
     expect(c.body.items).toEqual([{ project: "idlegame", dir: "/home/alex/src/idlegame-fertig" }, { project: "idlegame", dir: "/home/alex/src/idlegame-nein" }]);
     await until(() => d.getElementById("toast")!.textContent!.includes("1 aufgeräumt"));
     expect(d.getElementById("toast")!.textContent).toContain("idlegame-nein (1 Datei geändert)");
+    // Alle Projekte zusammen: im Menü neben der Suche, mit Rückfrage
+    (d.querySelector("[data-projects-back]") as any).click();
+    calls.length = 0;
+    (d.querySelector("#projOpts") as any).click();
+    ([...d.querySelectorAll("#sheetHost [data-act]")].find((b: any) => b.textContent === "2 verwaiste Worktrees aufräumen") as any).click();
+    expect(calls.some(c => c.p === "/api/overview/cleanup")).toBe(false);
+    ([...d.querySelectorAll("#sheetHost [data-act]")].find((b: any) => b.textContent === "Aufräumen") as any).click();
+    await until(() => calls.some(c => c.p === "/api/overview/cleanup"));
+    expect(calls.find(c => c.p === "/api/overview/cleanup")!.body.items.length).toBe(2);
     await w.happyDOM.abort(); w.close();
   } finally { delete (STATE as any).projectsRoot; fake.OVERVIEW = undefined; fake.OV_PRS = undefined; }
 });

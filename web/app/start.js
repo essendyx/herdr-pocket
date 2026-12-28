@@ -34,7 +34,7 @@
     if (state.agent && byId(state.agent) && !prev.agents.some(a => a.id === state.agent)) H.losgelassen(state.agent);
     // Modell oder Effort wird gerade umgestellt (auch aus der Warteschlange): der Agent fehlt gleich kurz, sein Chat bleibt offen
     if (state.agent && ((byId(state.agent) || {}).queue || []).some(q => q.applying)) H.halte(state.agent);
-    if (state.agent && !byId(state.agent) && prev.agents.some(a => a.id === state.agent) && !H.haelt(state.agent)) { if (!isDesk()) app.dataset.mview = "list"; state.agent = null; }
+    if (state.agent && !byId(state.agent) && prev.agents.some(a => a.id === state.agent) && !H.haelt(state.agent)) { state.agent = null; if (!isDesk() && !H.projOpen()) app.dataset.mview = "list"; }
     // Tipp im offenen Agent neu aufgetaucht oder verschwunden: Karte nachladen
     if (state.agent) { const o = prev.agents.find(a => a.id === state.agent), n = byId(state.agent); if (n && (o ? o.tip && o.tip.line : null) !== (n.tip ? n.tip.line : null)) loadFeed(state.agent); }
     H.asstSecs(prev, next);
@@ -46,7 +46,8 @@
     if (H.vorhabenSync && H.vorhabenSync() && (state.tab === "agents" || state.tab === "projects")) renderMain();
     const pa = prev.agents.find(x => x.id === state.agent);
     const keyOf = x => x ? JSON.stringify([x.status, x.ctx, x.mode, x.model, x.effort, x.plan, x.subs, x.bg, x.queue, x.qmerge, x.qlock, x.title, x.dialog && x.dialog.hash, x.dialog && x.dialog.checked, x.dialog && x.dialog.options]) : "";
-    if (state.tab === "agents" || state.tab === "projects") {
+    // Die Projektseite führt renderList mit (projekte.js, projSync)
+    if ((state.tab === "agents" || state.tab === "projects") && !(H.projOpen() && $("#p-main .projpage"))) {
       if (!a || keyOf(a) !== keyOf(pa) || (state.shell && !shellById(state.shell))) renderMain();
     }
     H.agSync();
@@ -187,7 +188,7 @@
       // Einstellungen am Handy: aus einem Bereich zurück zur Übersicht, nicht aus den ganzen Einstellungen
       if (state.tab === "settings" && $(".setwrap.insec:not(.wide)")) return { el: $("#p-main"), back: () => H.openSec(null) };
       if (app.dataset.mview === "main" && (state.agent || state.shell)) return { el: $("#p-main"), back: goBack };
-      if (app.dataset.mview === "list" && state.list === "projects" && state.project) return { el: $("#p-list"), back: () => { state.project = null; renderList(); } };
+      if (app.dataset.mview === "main" && H.projOpen()) return { el: $("#p-main"), back: H.projClose };
       return null;
     };
     const reset = el => { el.style.transition = ""; el.style.transform = ""; el.style.boxShadow = ""; };
