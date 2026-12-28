@@ -4,6 +4,12 @@
 (function () {
   const EN = window.I18N_EN_ASSIST = {
     "Assistent": "Assistant",
+    "Bereit": "Ready",
+    "Hört zu": "Listening",
+    "Denkt nach": "Thinking",
+    "Spricht": "Speaking",
+    "Fehler": "Error",
+    "Zurück zu {name}": "Back to {name}",
     "Verwaltung": "Manage",
     "Gesicht, Tippen startet oder unterbricht das Gespräch": "Face, tap to start or interrupt the conversation",
     "Mit {name} hier sprechen": "Talk to {name} here",

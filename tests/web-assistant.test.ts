@@ -240,3 +240,61 @@ test("Schleuse in Bereitschaft: Stille bleibt hier, Sprache geht samt Vorlauf un
   expect(out.length - 35).toBeGreaterThan(100);
   expect(out.length).toBeLessThan(200);
 });
+
+test("Gesicht und Ausschalter bleiben oben, der Verlauf scrollt darunter; beim Öffnen ganz unten", async () => {
+  const w = await open(false, (x: any) => x.localStorage.setItem("herdr-assistant", '{"device":"b9","token":"t"}'));
+  const d = w.document;
+  const tabBtn = () => d.querySelector('.tabbar [data-tab="assistant"]') as any;
+  (await until(() => { const b = tabBtn(); return !b.hidden && b; })).click(); await tick();
+  const page = await until(() => d.querySelector(".asst-page")) as any;
+  const head = page.querySelector(".asst-head"), scroll = page.querySelector(".asst-scroll");
+  expect(head.querySelector('[data-el="power"]')).not.toBeNull();
+  expect(head.querySelector(".asst-screen")).not.toBeNull();
+  expect(scroll.contains(page.querySelector('[data-el="power"]'))).toBe(false);
+  expect(scroll.contains(page.querySelector(".asst-screen"))).toBe(false);
+  expect(scroll.querySelector(".asst-log")).not.toBeNull();
+  // Verlauf, der länger ist als der Bereich
+  for (let i = 0; i < 30; i++) { const p = d.createElement("p"); p.textContent = "Zeile " + i; page.querySelector(".asst-log").append(p); }
+  Object.defineProperty(scroll, "scrollHeight", { configurable: true, value: 1000 });
+  Object.defineProperty(scroll, "clientHeight", { configurable: true, value: 300 });
+  // Wegnavigieren und wieder öffnen: wieder ganz unten
+  d.querySelector('.tabbar [data-tab="agents"]').click(); await tick();
+  scroll.scrollTop = 0;
+  tabBtn().click(); await tick();
+  await eventually(() => expect(scroll.scrollTop).toBe(700));
+  await close(w);
+});
+
+test("Gespräch läuft, Agent offen: kleines Pop-up mit Stand, ein Klick führt zurück zum Assistenten", async () => {
+  const w = await open(false, (x: any) => x.localStorage.setItem("herdr-assistant", '{"device":"b9","token":"t"}')), d = w.document, log = device(w);
+  const tabBtn = () => d.querySelector('.tabbar [data-tab="assistant"]') as any;
+  const mini = () => d.querySelector(".asst-mini") as any;
+  (await until(() => { const b = tabBtn(); return !b.hidden && b; })).click(); await tick();
+  const page = await until(() => d.querySelector(".asst-page")) as any;
+  expect(mini() === null || mini().hidden).toBe(true);
+  btn(page, "Einschalten").click(); await tick(60);
+  await until(() => log.sockets[0]?.o && log.node);
+  log.sockets[0].o.onMessage(welcome);
+  // Anderer Tab, aber noch kein Agent offen: kein Pop-up
+  d.querySelector('.tabbar [data-tab="agents"]').click(); await tick();
+  expect(mini() === null || mini().hidden).toBe(true);
+  // Agent öffnen
+  const st = w.HerdrApp.state;
+  st.agent = (STATE as any).agents[0].id; w.HerdrApp.renderAll(); await tick();
+  await eventually(() => {
+    expect(mini().hidden).toBe(false);
+    expect(mini().textContent).toContain("Jarvis");
+    expect(mini().textContent).toContain("Bereit");
+  });
+  // Der Stand folgt dem Gespräch
+  log.sockets[0].o.onMessage({ type: "state", state: "listening" }); await tick();
+  expect(mini().textContent).toContain("Hört zu");
+  // Klick führt zurück zum Assistenten, das Pop-up verschwindet
+  mini().click(); await tick();
+  expect(st.tab).toBe("assistant");
+  expect(mini().hidden).toBe(true);
+  expect(!!d.querySelector("#p-main .asst-page")).toBe(true);
+  btn(page, "Ausschalten").click();
+  expect(log.sockets[0].closed).toBe(true);
+  await close(w);
+}, 20_000);

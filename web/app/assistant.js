@@ -32,10 +32,10 @@
     page.className = "asst-page";
     page.setAttribute("data-noi18n", "");
     page.innerHTML = '<div class="topbar gutter"><div class="brand"><b data-el="title"></b></div><button type="button" class="btn small" data-el="admin"></button></div>' +
-      '<div class="scroll asst-scroll"><div class="asst-device"><button type="button" class="asst-screen" data-el="screen"><canvas width="640" height="480" data-el="canvas"></canvas><span class="asst-boot" data-el="boot"></span></button></div>' +
-      '<form class="group asst-start" data-el="start" hidden></form>' +
+      '<div class="asst-body"><div class="asst-head"><div class="asst-device"><button type="button" class="asst-screen" data-el="screen"><canvas width="640" height="480" data-el="canvas"></canvas><span class="asst-boot" data-el="boot"></span></button></div>' +
       '<div class="asst-controls"><button type="button" class="btn" data-el="power"></button></div>' +
-      '<div class="asst-hint" role="status" data-el="hint"></div><div class="asst-notice" role="alert" data-el="notice"></div><div class="asst-log" aria-live="polite" data-el="log"></div></div>';
+      '<div class="asst-hint" role="status" data-el="hint"></div><div class="asst-notice" role="alert" data-el="notice"></div></div>' +
+      '<div class="scroll asst-scroll" data-el="scroll"><form class="group asst-start" data-el="start" hidden></form><div class="asst-log" aria-live="polite" data-el="log"></div></div></div>';
     page.querySelectorAll("[data-el]").forEach(e => { els[e.dataset.el] = e; });
     els.admin.textContent = T("Verwaltung");
     els.screen.setAttribute("aria-label", T("Gesicht, Tippen startet oder unterbricht das Gespräch"));
@@ -54,7 +54,8 @@
   }
   function asstRender(m) {
     if (!page) build();
-    if (m.firstChild !== page || m.childNodes.length > 1) m.replaceChildren(page);
+    // Beim Öffnen ganz nach unten, zur letzten Nachricht (nur beim Einhängen, nicht bei jedem Neuzeichnen)
+    if (m.firstChild !== page || m.childNodes.length > 1) { m.replaceChildren(page); toLast(); }
     if (!device && !read() && !els.start.childNodes.length) void offer();
     paint();
   }
@@ -67,6 +68,7 @@
     els.power.parentElement.hidden = !device && !read();
     els.start.hidden = !!device || !!read();
     page.dataset.power = device ? "on" : "off";
+    asstMini();
   }
   function asstNav() {
     const on = !!(H.S && H.S.assistant);
@@ -126,13 +128,45 @@
     page.dataset.state = next;
     if (face) face.setState(next);
     hint(next === "idle" && wake ? T("Ich höre auf meinen Namen. Sag „{name}“ oder tippe auf das Gesicht.", { name: called() }) : T(HINTS[next]));
+    asstMini();
+  }
+  // Ganz nach unten, zur letzten Zeile (der Browser begrenzt den Wert selbst; so stimmt er auch ohne Layout)
+  const toLast = () => { const s = els.scroll; s.scrollTop = Math.max(0, s.scrollHeight - s.clientHeight); };
+  // Neue Zeilen nachführen, solange man unten ist; wer hochgescrollt hat, liest in Ruhe weiter
+  function followBottom(change) {
+    const s = els.scroll;
+    const stick = s.scrollHeight - s.scrollTop - s.clientHeight < 80;
+    change();
+    if (stick) toLast();
+  }
+  // Kleines Pop-up, solange das Gespräch läuft und ein Agent (oder Terminal) offen ist: zeigt den Stand, ein Klick führt zurück
+  const MINI = { idle: "Bereit", listening: "Hört zu", thinking: "Denkt nach", speaking: "Spricht", error: "Fehler" };
+  let mini = null;
+  function miniEl() {
+    if (!mini) {
+      mini = document.createElement("button");
+      mini.type = "button"; mini.className = "asst-mini"; mini.hidden = true;
+      mini.innerHTML = '<span class="asst-mini-dot" aria-hidden="true"></span><span class="asst-mini-text"></span>';
+      mini.addEventListener("click", () => H.setTab("assistant"));
+      document.getElementById("app").appendChild(mini);
+    }
+    return mini;
+  }
+  function asstMini() {
+    if (!device && !mini) return;
+    const m = miniEl(), show = !!device && state.tab !== "assistant" && !!(state.agent || state.shell);
+    m.hidden = !show;
+    if (!show) return;
+    const status = T(MINI[mood] || "Bereit");
+    m.dataset.state = mood;
+    m.querySelector(".asst-mini-text").textContent = called() + " · " + status;
+    m.setAttribute("aria-label", T("Zurück zu {name}", { name: called() }) + " (" + status + ")");
   }
   function addLine(who, text) {
     const p = document.createElement("p");
     p.className = who;
     p.textContent = text;
-    els.log.append(p);
-    p.scrollIntoView && p.scrollIntoView({ block: "nearest" });
+    followBottom(() => els.log.append(p));
     return p;
   }
 
@@ -163,7 +197,7 @@
       case "heard": answer = null; return void addLine("user", m.text);
       case "sentence":
         if (m.index === 0 || !answer) answer = addLine("claude", m.text);
-        else answer.textContent += " " + m.text;
+        else followBottom(() => { answer.textContent += " " + m.text; });
         return;
       case "audio": return d.player.begin(m);
       case "audioEnd": return d.player.end();
@@ -299,5 +333,5 @@
     send({ type: "tap" });
   });
 
-  H.share({ asstRender, asstNav, get asstModules() { return modules; }, set asstModules(v) { modules = v; } });
+  H.share({ asstRender, asstNav, asstMini, get asstModules() { return modules; }, set asstModules(v) { modules = v; } });
 })();
