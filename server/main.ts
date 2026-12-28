@@ -167,6 +167,7 @@ import { WeekShare, weekWarnOf, WEEK_WARN_OPTS } from "./weekshare.ts";
 import { budgetRoutes } from "./routes/waechter.ts";
 import { nightRoutes } from "./routes/nightclean.ts";
 import { fixable, fixBranch, fixPrompt, mustWait, projectFor } from "./prfix.ts";
+import { serveAssistantAgents } from "./assistagents.ts";
 import { assistantConfig, assistantPath, assistantSocket, proxyAssistant } from "./assistant.ts";
 import { prWatchRoutes } from "./routes/prwatch.ts";
 import { PrWatcher, cleanPrWatch, mainRuns, openPrs, repairPr, watchPush, watchText, watchTitle, type PrWatchState } from "./prwatch.ts";
@@ -1625,6 +1626,24 @@ async function talkAllAgents(): Promise<OvAgent[]> {
   }));
   return [...live, ...sleeping.map(x => ({ id: "sleep:" + x.sessionId, kind: x.kind || "claude", project: x.project, title: x.title, status: "sleep", since: x.sleptAt, lastActive: x.lastActive || 0, queued: 0, dialog: null, feed: [] }))];
 }
+// Arbeitet der Agent oder wartet er auf eine Antwort, in die Warteschlange (nie in einen offenen Dialog tippen)
+async function forwardAll(id: string, task: string): Promise<boolean> {
+  const cur = agentOf(id); if (!cur) throw new Error("Agent nicht gefunden");
+  if (holdsBack(cur) || cur.status === "blocked" || maybeBlocked.has(id)) { queue.push(id, task, undefined, homeOf(cur), { src: "talk" }); scheduleState(); return true; }
+  await actions.sendPrompt(id, task, { src: "talk" });
+  return false;
+}
+// Antwort des Assistenten auf eine offene Frage, wie aus der Oberfläche: mit Hash-Prüfung und Eintrag in der Aktivität
+async function talkAnswer(id: string, option: number | undefined, text: string | undefined, run: () => Promise<Dialog | void>) {
+  const who = agentOf(id), d = await run();
+  if (who) activity.add({ s: "answer", pane: who.id, project: who.project, w: LABEL.answer, d: answerLabel(option as any, text, d ? alwaysOption(d) : null) });
+  setTimeout(scheduleState, 500); setTimeout(scheduleState, 1500);
+}
+if (ASSISTANT?.socket) try {
+  serveAssistantAgents(ASSISTANT.socket, { on: () => FEATURES.assistant, agents: talkAllAgents, brief: briefItems, forward: forwardAll, dialog: id => actions.dialog(id),
+    answer: (id, hash, option) => talkAnswer(id, option, undefined, () => actions.answer(id, hash, option)),
+    answerText: (id, hash, text) => talkAnswer(id, undefined, text, () => actions.answerText(id, hash, text)) });
+} catch (e: any) { console.error("Socket für den Assistenten:", e?.message || e); }
 const talkAllApi = talkAllRoutes({
   agents: talkAllAgents,
   brief: briefItems,
@@ -1633,13 +1652,7 @@ const talkAllApi = talkAllRoutes({
     const mo = aiModel(undefined, false, tEng, "talk");
     return { talk: new Talk(talkStarter(aiCtx(tEng)!, startClaude("/tmp", TOOL_ENV), { src: "talk" }), typeof mo === "string" ? "" : mo.model || "", system, 0), engine: tEng };
   },
-  // Arbeitet der Agent oder wartet er auf eine Antwort, in die Warteschlange (nie in einen offenen Dialog tippen)
-  forward: async (id, task) => {
-    const cur = agentOf(id); if (!cur) throw new Error("Agent nicht gefunden");
-    if (holdsBack(cur) || cur.status === "blocked" || maybeBlocked.has(id)) { queue.push(id, task, undefined, homeOf(cur), { src: "talk" }); scheduleState(); return true; }
-    await actions.sendPrompt(id, task, { src: "talk" });
-    return false;
-  },
+  forward: forwardAll,
 });
 // Freigabe-Regeln: Projekte der laufenden Agents und Projekte im Projektordner, die schon eigene Regeln haben
 function ruleProjects(): string[] {

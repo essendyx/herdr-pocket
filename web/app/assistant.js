@@ -24,6 +24,7 @@
   const called = () => name || T("Assistent");
 
   let device = null; // solange eingeschaltet: { stream, audio, player, socket, ... }
+  let topic = false; // sobald verbunden, mit dem Gespräch über die Agents beginnen
   let mood = "idle", wake = false, answer = null, face = null, page = null, els = {};
 
   // ---------- Seite ----------
@@ -77,6 +78,17 @@
     const more = document.querySelector("[data-more]"); if (more) more.classList.toggle("asst-live", !!device && H.isDesk());
     document.querySelectorAll("[data-assistant-name]").forEach(b => { b.textContent = called(); });
     if (!on && device) powerOff();
+  }
+  // Mit Assistent führt er das Gespräch über alle Agents (Eintrag im Menü „Weitere Bereiche“, mehr.js)
+  const asstTalkLabel = () => T("Mit {name} über deine Agents sprechen", { name: called() });
+  function begin() { topic = false; send({ type: "start", topic: "agents" }); }
+  function asstAgents() {
+    if (!page) build();
+    topic = true;
+    H.setTab("assistant");
+    if (device) { if (device.ready) begin(); }
+    else if (read()) void powerOn();
+    else notice(T("Verbinde zuerst dieses Gerät, dann geht es los."));
   }
   const secure = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
 
@@ -187,10 +199,13 @@
       case "welcome":
         d.tries = 0;
         d.id = m.device;
+        d.ready = true;
         boot("");
         wake = m.wake;
         setName(m.assistant);
-        return setMood(m.state);
+        setMood(m.state);
+        if (topic) begin();
+        return;
       case "denied": return denied(d, m.reason);
       case "state":
         setMood(m.state);
@@ -229,11 +244,12 @@
     clearTimeout(d.timer);
     if (d.socket) d.socket.close();
     d.socket = null;
-    d.refused = d.renew = false;
+    d.refused = d.renew = d.ready = false;
     const run = ++d.run, current = () => device === d && d.run === run;
     const lost = () => {
       if (!current() || d.refused) return;
       d.socket = null;
+      d.ready = false;
       d.player.flush();
       setMood("error");
       boot(T("Keine Verbindung. Ich versuche es weiter …"));
@@ -300,7 +316,7 @@
   }
   function powerOff() {
     const d = device; if (!d) return;
-    device = null;
+    device = null; topic = false;
     clearTimeout(d.timer);
     if (d.socket) d.socket.close();
     if (d.stream) d.stream.getTracks().forEach(t => t.stop());
@@ -335,5 +351,5 @@
     send({ type: "tap" });
   });
 
-  H.share({ asstRender, asstNav, asstMini, get asstModules() { return modules; }, set asstModules(v) { modules = v; } });
+  H.share({ asstRender, asstNav, asstMini, asstAgents, asstTalkLabel, get asstModules() { return modules; }, set asstModules(v) { modules = v; } });
 })();
