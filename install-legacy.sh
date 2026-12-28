@@ -709,9 +709,17 @@ EOF
 else
   # Abgewählt: alles entfernen, was davon im System steht (auch wenn die Antwortdatei es nicht mehr weiß)
   have docker && [ -f "$BROWSER_DIR/compose.yaml" ] && { need_sudo; sudo docker compose -f "$BROWSER_DIR/compose.yaml" down >/dev/null 2>&1 && ok "Chrome-Container gestoppt (Profil bleibt in $BROWSER_DIR)"; }
-  mcp_browser off
-  rules browser "" n
+  rules browser "" n   # die MCP-Einträge folgen in browser_mcp_off, kurz vor dem Neustart der App
 fi
+# Browser-MCP überall entfernen. Die App muss dabei stehen: Sie führt den Server in ihrer eigenen Liste und trüge ihn sonst
+# gleich wieder ein, solange sie läuft oder die Liste ihn noch nennt. Danach startet der Aufrufer die App.
+browser_mcp_off() {
+  local out
+  systemctl --user stop "$UNIT" >/dev/null 2>&1 || true
+  if out=$(cd "$APP" && HERDR_APP_STATE="$STATE" bun server/mcpbrowser.ts off 2>&1); then [ -z "$out" ] || ok "MCP-Server browser aus der Liste der App entfernt"
+  else warn "MCP-Server browser ließ sich nicht aus der Liste der App entfernen: $(printf '%s' "$out" | tail -n 1)"; fi
+  mcp_browser off || true
+}
 
 # Firewall
 FW_NFT=/etc/nftables.d/herdr-pocket.nft
@@ -804,9 +812,11 @@ if [ -f "$STATE/pr-test.json" ]; then warn "PR-Test läuft, Wächter für PR-Tes
 elif bash "$APP/bin/pr-guard-setup.sh" "$UNIT" "$STATE" "$(command -v bun)" >/dev/null 2>&1; then ok "Wächter für PR-Tests eingerichtet"
 else warn "Wächter für PR-Tests ließ sich nicht einrichten (PR testen bleibt gesperrt): bash $APP/bin/pr-guard-setup.sh $UNIT $STATE $(command -v bun)"; fi
 systemctl --user enable "$UNIT" >/dev/null 2>&1
+on BROWSER || browser_mcp_off
 systemctl --user restart "$UNIT"
 if health_wait; then ok "App antwortet auf http://$HOST:$PORT/api/health"
 else warn "App antwortet nicht. Protokoll: journalctl --user -u $UNIT -n 50"; fi
+elif ! on BROWSER; then browser_mcp_off; systemctl --user restart "$UNIT"
 fi
 
 # ---------- Zusammenfassung ----------
