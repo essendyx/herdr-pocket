@@ -148,14 +148,21 @@ export function readFile(root: string, rel: unknown): FileView {
 }
 
 // Datei roh ausliefern: anzeigbare Formate mit passendem Typ, alles andere nur zum Herunterladen
-export function rawFile(root: string, rel: unknown): { path: string; name: string; type: string; size: number; kind?: Kind } {
+// HTML zeigt der Browser als abgeschottete Seite (rawHeaders), Text nur auf Wunsch (text) als reinen Text.
+export type RawFile = { path: string; name: string; type: string; size: number; kind?: Kind; show?: "html" | "text" };
+const isHtml = (p: string) => /^\.html?$/i.test(extname(p));
+export function rawFile(root: string, rel: unknown, text = false): RawFile {
   const { real, rel: r } = resolveIn(root, rel);
   if (!r) throw new FileError(400, "Das ist keine Datei");
   const st = statSync(real!);
   if (!st.isFile()) throw new FileError(400, "Das ist keine Datei");
   try { accessSync(real!, constants.R_OK); } catch { throw new FileError(403, "Datei lässt sich nicht lesen"); }
   const m = MEDIA[extname(r).toLowerCase()];
-  return { path: real!, name: r.slice(r.lastIndexOf("/") + 1), type: m ? m[1] : "application/octet-stream", size: st.size, kind: m?.[0] };
+  const base = { path: real!, name: r.slice(r.lastIndexOf("/") + 1), size: st.size, kind: m?.[0] };
+  if (m) return { ...base, type: m[1] };
+  if (isHtml(r)) return { ...base, type: "text/html; charset=utf-8", show: "html" };
+  if (text && st.size <= MAX_EDIT && decodeText(readFileSync(real!)) !== null) return { ...base, type: "text/plain; charset=utf-8", show: "text" };
+  return { ...base, type: "application/octet-stream" };
 }
 
 // Bereich aus dem Range-Kopf (Videos und Ton springen damit, Safari verlangt das); null = ganze Datei, "bad" = unerfüllbar
@@ -171,12 +178,15 @@ export function parseRange(h: string | null, size: number): [number, number] | n
 
 // Kopfzeilen der Rohauslieferung. SVG könnte Skript enthalten: eigener Sandkasten. PDFs laufen ohne Sandkasten, sonst
 // verweigert Chrome die Anzeige; die eingebettete PDF-Anzeige der Browser führt kein Skript der Seite aus.
-export function rawHeaders(f: { name: string; type: string; kind?: Kind }, download: boolean): Record<string, string> {
-  const disp = (download || !f.kind ? "attachment" : "inline") + "; filename=\"" + f.name.replace(/[^\x20-\x7e]|["\\]/g, "_") + "\"; filename*=UTF-8''" + encodeURIComponent(f.name);
+// HTML läuft im Sandkasten ohne allow-same-origin: eigene Skripte ja, aber mit fremder Herkunft, also ohne Cookies,
+// Speicher und Schnittstelle der App. Nachladen ist ganz gesperrt, auch von der App selbst: die Datei muss alles enthalten.
+const HTML_CSP = "sandbox allow-scripts allow-modals allow-popups allow-popups-to-escape-sandbox; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+export function rawHeaders(f: Pick<RawFile, "name" | "type" | "kind" | "show">, download: boolean): Record<string, string> {
+  const disp = (download || !(f.kind || f.show) ? "attachment" : "inline") + "; filename=\"" + f.name.replace(/[^\x20-\x7e]|["\\]/g, "_") + "\"; filename*=UTF-8''" + encodeURIComponent(f.name);
   return {
     "content-type": f.type, "content-disposition": disp, "cache-control": "private, no-cache", "accept-ranges": "bytes",
     "x-content-type-options": "nosniff", "referrer-policy": "no-referrer",
-    "content-security-policy": f.kind === "pdf" && !download ? "frame-ancestors 'self'" : "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'",
+    "content-security-policy": f.kind === "pdf" && !download ? "frame-ancestors 'self'" : f.show === "html" && !download ? HTML_CSP : "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'self'",
   };
 }
 

@@ -460,6 +460,11 @@
       API.put("/api/settings", { name: n }).then(s => { H.settings = s; $("#sName").value = s.name; showName(s.name); syncAppIcon(); toast("Gespeichert"); }).catch(err => toast(err.message));
       return;
     }
+    if (t.closest("[data-mount-save]")) {
+      const v = $("#sMount").value.trim().replace(/[\\/]+$/, "");
+      API.put("/api/settings", { mount: v }).then(s => { H.settings = s; $("#sMount").value = s.mount || ""; toast((s.mount || "") === v ? "Gespeichert" : "Bitte ein Laufwerk (H:) oder einen ganzen Pfad angeben"); }).catch(err => toast(err.message));
+      return;
+    }
     if (t.dataset.clock !== undefined && t.closest(".set")) {
       if (t.dataset.clock !== I18N.clock) { const c = t.dataset.clock; H.savePrefs({ clock: c }, () => I18N.setClock(c)); }
       return;

@@ -99,7 +99,7 @@ import { loadOptPrompts, saveOptPrompts, optPromptsView, OptPromptError } from "
 import { saveEveryPrompt, syncEveryPrompt, everyPromptView, everyPromptOn, everyPromptState, loadEveryPrompt, EveryOff, EveryPromptError } from "./everyprompt.ts";
 import { loadStatusPrompt, saveStatusPrompt, agentModelPick, statusUserMarked, StatusError, DEFAULT_STATUS_PROMPT } from "./statuscheck.ts";
 import { hasNameMaterial, parseAiName, renameAiMarked, RENAME_AI_SYSTEM } from "./renameai.ts";
-import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanName, pickPrefs, pagePrefs } from "./store.ts";
+import { STATE_DIR, ensureDir, readJson, writeJson, DEFAULT_SETTINGS, type Settings, cleanMount, cleanName, pickPrefs, pagePrefs } from "./store.ts";
 import { call, DEFAULT_SOCKET } from "./herdr.ts";
 import { browserHealth, subPath, proxyHttp, isUpgrade, protocolsOf, targetUrl, openBridge, type Bridge } from "./browser.ts";
 import { PushHub, PushDebounce, PUSH_DELAY, HiddenQuestions, shownStatus, setupVapid, shouldNotify, inQuiet, pushPayload as basePayload, blockedPayload, heldPayload, planPayload, waitingCount, oneLiner } from "./push.ts";
@@ -1606,7 +1606,7 @@ async function prcTick() {
   if (changed) scheduleState();
 }
 setTimeout(() => { void prcTick(); setInterval(() => void prcTick(), 60_000); }, 45_000);
-const filesApi = fileRoutes({ agentOf, exec, activity });
+const filesApi = fileRoutes({ agentOf, exec, activity, projectsRoot: () => PROJECTS_ROOT });
 // Projekt-Übersicht (overview.ts): Agents je Projekt und Worktree, Aufräumen nur, wenn herdr einen aktuellen Stand hat
 const overviewApi = overviewRoutes({ exec, root: () => PROJECTS_ROOT, roots: () => [ROOT_RAW, projectsReal()], canon, gh: () => !!FEATURES.gh,
   agents: () => poller.snapshot.agents.map(a => ({ id: a.id, path: canon(a.home || a.cwd) })),
@@ -2982,7 +2982,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     settings = { notify: { blocked: flag(n?.blocked, !!was.blocked), done: flag(n?.done, !!was.done), working: flag(n?.working, !!was.working), detail: flag(n?.detail, was.detail === true), ask: flag(n?.ask, was.ask !== false), buttons: flag(n?.buttons, was.buttons !== false) },
       quiet: flag(b.quiet, !!settings.quiet), quietFrom: hour(b.quietFrom, settings.quietFrom), quietTo: hour(b.quietTo, settings.quietTo), quietAll: typeof b.quietAll === "boolean" ? b.quietAll : settings.quietAll === true, sleepHours, lang, name: cleanName(b.name, settings.name || "herdr"), autoTrust: typeof b.autoTrust === "boolean" ? b.autoTrust : !!settings.autoTrust, modelDefaults, ...(effortDefaults ? { effortDefaults } : {}),
       hangMin: b.hangMin != null && HANG_MINUTES.includes(Number(b.hangMin)) ? Number(b.hangMin) : hangMinOf(settings),
-      weekWarn: b.weekWarn != null && WEEK_WARN_OPTS.includes(Number(b.weekWarn)) ? Number(b.weekWarn) : weekWarnOf(settings), brief: typeof b.brief === "boolean" ? b.brief : settings.brief === true, handover: typeof b.handover === "boolean" ? b.handover : settings.handover !== false, ...(costCap ? { costCap } : {}), ...(optFavs ? { optFavs } : {}), ...(agentRows ? { agentRows } : {}), ...pickPrefs(b, settings) };
+      weekWarn: b.weekWarn != null && WEEK_WARN_OPTS.includes(Number(b.weekWarn)) ? Number(b.weekWarn) : weekWarnOf(settings), brief: typeof b.brief === "boolean" ? b.brief : settings.brief === true, handover: typeof b.handover === "boolean" ? b.handover : settings.handover !== false, mount: cleanMount(b.mount, settings.mount), ...(costCap ? { costCap } : {}), ...(optFavs ? { optFavs } : {}), ...(agentRows ? { agentRows } : {}), ...pickPrefs(b, settings) };
     setAppLang(lang);
     writeJson("settings.json", settings);
     return json(settings);

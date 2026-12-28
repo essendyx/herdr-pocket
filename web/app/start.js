@@ -80,7 +80,7 @@
     if (wsSeen) { if (state.agent) loadFeed(state.agent); loadActivity(); H.promptsChanged(); H.prwLoad(); if (window.HerdrJobs && hasJobs()) window.HerdrJobs.load(); if (window.HerdrBacklog) window.HerdrBacklog.load(); }
     wsSeen = true;
   });
-  API.get("/api/settings").then(s => { H.settings = s; H.store.set("agentRows", s.agentRows || null); if (s.agentRows) renderList(); showName(s.name); syncAppIcon(); const g = $("#trustGroup"); if (g) g.innerHTML = trustSetHTML();
+  API.get("/api/settings").then(s => { H.settings = s; H.store.set("agentRows", s.agentRows || null); if (s.agentRows) renderList(); if (s.mount && H.state.agent) H.renderMain(); showName(s.name); syncAppIcon(); const g = $("#trustGroup"); if (g) g.innerHTML = trustSetHTML();
     // Anzeige-Einstellungen noch nie beim Server: die dieses Geräts übertragen, ab dann gelten sie überall
     if (s.clock === undefined) H.savePrefs({});
     // Zusammenfassung über der Liste: ohne Angabe aus, darum erst laden, wenn die Einstellungen da sind

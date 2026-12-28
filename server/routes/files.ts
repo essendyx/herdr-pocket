@@ -2,13 +2,24 @@
 import type { Agent } from "../model.ts";
 import { homeOf } from "../model.ts";
 import { Activity, LABEL } from "../activity.ts";
-import { listDir, searchFiles, readFile, rawFile, rawHeaders, parseRange, saveFile, rootOf, dropFileCache, FileError } from "../files.ts";
+import { listDir, searchFiles, readFile, rawFile, rawHeaders, type RawFile, parseRange, saveFile, rootOf, dropFileCache, FileError } from "../files.ts";
 import { collectZip, zipStream, zipName } from "../zip.ts";
 import type { Exec } from "../git.ts";
 import { matchRoute, type Route } from "../route.ts";
 import { json, fail } from "../http.ts";
 
-export type FileDeps = { agentOf: (pane: string) => Agent | undefined; exec: Exec; activity: Activity };
+export type FileDeps = { agentOf: (pane: string) => Agent | undefined; exec: Exec; activity: Activity; projectsRoot?: () => string };
+
+// Datei roh ausliefern, auch in Teilen (Range)
+function sendRaw(req: Request, f: RawFile, download: boolean): Response {
+  const h = rawHeaders(f, download);
+  const rg = parseRange(req.headers.get("range"), f.size);
+  if (rg === "bad") return new Response(null, { status: 416, headers: { ...h, "content-range": "bytes */" + f.size } });
+  const [a, b] = rg || [0, f.size - 1];
+  const head = { ...h, "content-length": String(Math.max(0, b - a + 1)), ...(rg ? { "content-range": `bytes ${a}-${b}/${f.size}` } : {}) };
+  const data = req.method === "HEAD" || f.size === 0 ? null : rg ? Bun.file(f.path).slice(a, b + 1) : Bun.file(f.path);
+  return new Response(data, { status: rg ? 206 : 200, headers: head });
+}
 
 export function fileRoutes(d: FileDeps): Route {
   const { agentOf, exec, activity } = d;
@@ -19,6 +30,11 @@ export function fileRoutes(d: FileDeps): Route {
     const m = (re: RegExp) => matchRoute(p, re);
     const body = async () => { try { return await req.json(); } catch { return {}; } };
     let r: RegExpMatchArray | null;
+    // Dateipfad aus dem Chat (web/app/core.js, pathLinks): Pfad relativ zum Projektordner aller Projekte, öffnet im neuen Tab
+    if ((req.method === "GET" || req.method === "HEAD") && p === "/api/files/open" && d.projectsRoot) {
+      try { return sendRaw(req, rawFile(rootOf(d.projectsRoot()), url.searchParams.get("path") || "", true), false); }
+      catch (e) { if (e instanceof FileError) return fail(e.status, e.message); throw e; }
+    }
     // Dateien im Agent-Ordner (Tab Dateien): Ordner, Suche nach Namen, Lesen, ansehen oder herunterladen, Speichern
     if ((r = m(/^\/api\/agents\/([^/]+)\/fs\/(list|search|read|raw|save|zip)$/))) {
       const a = agentOf(r[1]); if (!a) return fail(404, "Agent nicht gefunden");
@@ -29,14 +45,7 @@ export function fileRoutes(d: FileDeps): Route {
         if (req.method === "GET" && op === "search") return json(await searchFiles(root, q.get("q") || "", exec));
         if (req.method === "GET" && op === "read") return json(readFile(root, q.get("path") || ""));
         if ((req.method === "GET" || req.method === "HEAD") && op === "raw") {
-          const f = rawFile(root, q.get("path") || "");
-          const h = rawHeaders(f, q.get("dl") === "1");
-          const rg = parseRange(req.headers.get("range"), f.size);
-          if (rg === "bad") return new Response(null, { status: 416, headers: { ...h, "content-range": "bytes */" + f.size } });
-          const [a, b] = rg || [0, f.size - 1];
-          const head = { ...h, "content-length": String(Math.max(0, b - a + 1)), ...(rg ? { "content-range": `bytes ${a}-${b}/${f.size}` } : {}) };
-          const data = req.method === "HEAD" || f.size === 0 ? null : rg ? Bun.file(f.path).slice(a, b + 1) : Bun.file(f.path);
-          return new Response(data, { status: rg ? 206 : 200, headers: head });
+          return sendRaw(req, rawFile(root, q.get("path") || ""), q.get("dl") === "1");
         }
         // ZIP: erst die Auswahl prüfen und einen kurzlebigen Link holen (POST), dann lädt der Browser ihn wie eine Datei
         if (req.method === "POST" && op === "zip") {
