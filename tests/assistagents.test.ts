@@ -30,6 +30,7 @@ test("Überblick und Stand: echte Kennungen, wartende mit Frage, schlafende nich
   expect(o.text.indexOf("w2:p1")).toBeLessThan(o.text.indexOf("w1:p1"));
   const s = await call("state", {});
   expect(s.map((x: any) => [x.id, x.status, x.hash])).toEqual([["w1:p1", "working", null], ["w2:p1", "blocked", "h1"]]);
+  expect(s[0]).toMatchObject({ name: "shop, Kasse", since: 0 });
   expect(s[1].line).toContain("Do you want to proceed?");
 });
 test("Frage lesen, beantworten, Auftrag geben", async () => {

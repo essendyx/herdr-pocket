@@ -26,7 +26,7 @@ export function assistantAgents(d: AgentDeps) {
   };
   return async (tool: string, args: any): Promise<any> => {
     if (tool === "overview") return { text: overview(await d.agents(), await d.brief().catch(() => null), own, Date.now(), MAX) };
-    if (tool === "state") return (await d.agents()).filter(a => a.status !== "sleep").map(a => ({ id: a.id, status: a.status, hash: a.dialog?.hash ?? null,
+    if (tool === "state") return (await d.agents()).filter(a => a.status !== "sleep").map(a => ({ id: a.id, name: nameOf(a), status: a.status, since: a.since, hash: a.dialog?.hash ?? null,
       line: `${nameOf(a)} ${STATUS[a.status] || a.status}` + (a.dialog ? ": " + [a.dialog.title, a.dialog.question].filter(Boolean).join(". ").slice(0, 600) + " Möglichkeiten: " + a.dialog.options.map((o, i) => `${i + 1}) ${o.slice(0, 120)}`).join(", ") : "") }));
     if (tool === "dialog") {
       const a = await awake(args.agent), q = await d.dialog(a.id);
