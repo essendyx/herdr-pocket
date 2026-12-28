@@ -51,16 +51,17 @@ test("Änderungen und Zweitmeinung: Ladefehler steht da, Neu laden holt sie nach
 
 test("Übersicht: Ladefehler mit Neu laden", async () => {
   fake.FAIL = { "GET /api/overview": "Zeitüberschreitung" };
+  (STATE as any).projectsRoot = "/home/alex/src";
   try {
     const w = await boot(), d = w.document;
-    (w as any).HerdrApp.setTab("activity");
-    (d.querySelector('[data-actview="projects"]') as any).click();
+    (w as any).HerdrApp.setTab("projects");
+    (d.querySelector('[data-project="/home/alex/src/idlegame"]') as any).click();
     await until(() => (d.body.textContent || "").includes("Übersicht nicht geladen: Zeitüberschreitung"));
     fake.FAIL = {};
     (d.querySelector("[data-ov-reload]") as any).click();
     await eventually(() => expect(d.body.textContent).not.toContain("Übersicht nicht geladen"));
     await end(w);
-  } finally { fake.FAIL = {}; }
+  } finally { fake.FAIL = {}; delete (STATE as any).projectsRoot; }
 });
 
 test("Auftragsliste wird nach einer Verbindungspause neu geladen", async () => {

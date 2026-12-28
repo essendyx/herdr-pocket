@@ -212,7 +212,7 @@ test("Englisch: neue Oberflächen (Worktree, Vorlagen, Systemzustand, Push-Detai
     expect(d.querySelector('label[for="wtAgent"]')!.textContent).toBe("Together with agent");
     expect((d.getElementById("wtAgent") as any).options[0].textContent).toBe("None");
     expect(I.t("{n} Commits nicht gepusht", { n: 2 })).toBe("2 commits not pushed");
-    for (const k of ["Übrige Worktrees", "Agent darin starten", "Trotzdem löschen", "Worktree gelöscht", "Prüfung fehlgeschlagen", "Der gewählte Agent läuft nicht mehr"]) expect(I.tr(k)).not.toBe(k);
+    for (const k of ["Alle aufräumen", "Agent darin starten", "Trotzdem löschen", "Worktree gelöscht", "Prüfung fehlgeschlagen", "Der gewählte Agent läuft nicht mehr"]) expect(I.tr(k)).not.toBe(k);
     (d.querySelector("[data-close-btn]") as any).click();
     (d.querySelector('[data-tab="settings"]') as any).click();
     await tick(200);
@@ -347,7 +347,7 @@ test("Englisch: Hauptansichten und alle Einstellungsbereiche ohne deutsche Reste
     await tick(150); scan(w, "Liste");
     for (const tab of ["jobs", "activity", "projects", "backlog", "prwatch"]) { H.setTab(tab); await tick(150); scan(w, tab); }
     H.setTab("activity");
-    for (const v of ["costs", "projects", "prompts"]) { (d.querySelector('[data-actview="' + v + '"]') as any).click(); await tick(150); scan(w, "activity " + v); }
+    for (const v of ["costs", "prompts"]) { (d.querySelector('[data-actview="' + v + '"]') as any).click(); await tick(150); scan(w, "activity " + v); }
     H.setTab("agents");
     for (const id of ["w1:p1", "w1:p2"]) {
       (d.querySelector('[data-agent="' + id + '"]') as any).click();

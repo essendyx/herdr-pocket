@@ -26,7 +26,7 @@
       if ((t === "browser" && !H.S.browser) || (t === "assistant" && !H.S.assistant) || (t === "jobs" && !hasJobs())) return;
       state.tab = t;
       app.dataset.mview = "main";
-      if (t === "activity") { loadActivity(); if (state.actView === "costs") loadCosts(); if (state.actView === "projects") H.loadOverview(); if (state.actView === "prompts") H.loadPrompts(); }
+      if (t === "activity") { loadActivity(); if (state.actView === "costs") loadCosts(); if (state.actView === "prompts") H.loadPrompts(); }
       if (t === "jobs" && window.HerdrJobs) window.HerdrJobs.load();
       if (t === "prwatch") H.prwLoad();
       if (t === "backlog" && window.HerdrBacklog) window.HerdrBacklog.load();
@@ -39,7 +39,7 @@
   function setHash(h) { if (IOS_APP) return; try { history.replaceState(null, "", h); } catch (_) {} }
   // Adresse der offenen Ansicht: #settings/agents, #activity/costs, #jobs, #agent-w1-p2 ... Die Agentliste hat keine.
   const TABS = ["settings", "jobs", "activity", "prwatch", "backlog", "assistant", "browser", "projects"];
-  const ACT_VIEWS = ["tl", "costs", "projects", "prompts"];
+  const ACT_VIEWS = ["tl", "costs", "prompts"];
   function viewHash() {
     if (isListTab(state.tab) && state.agent) return "#agent-" + state.agent.replace(/:/g, "-");
     if (state.tab === "settings") return "#settings" + (H.setSecId ? "/" + H.setSecId : "");
@@ -68,6 +68,7 @@
         if (byId(id)) { if (state.agent !== id || !isListTab(state.tab)) openAgent(id); return true; }
       }
       if (name === "settings") { if (state.tab !== "settings") setTab("settings"); H.openSec(sub || null); }
+      else if (name === "activity" && sub === "projects") { setTab("projects"); setHash("#projects"); }   // frühere Adresse der Projekt-Übersicht
       else if (name === "activity") { state.actView = ACT_VIEWS.includes(sub) ? sub : "tl"; setTab("activity"); }
       else if (TABS.includes(name)) { if (state.tab !== name) setTab(name); }
       else if (!isListTab(state.tab)) setTab("agents");

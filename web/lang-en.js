@@ -1,5 +1,8 @@
 // Englische Fassung der Oberflächentexte (Schlüssel: deutscher Text im Code), siehe i18n.js
 window.I18N_EN = {
+"{n} verwaister Worktree": "{n} orphaned worktree",
+"{n} verwaiste Worktrees": "{n} orphaned worktrees",
+"Alle aufräumen": "Clean up all",
 "Effort für {m}": "Effort for {m}",
 "Brichst du ab, bleibt das bisherige Konto angemeldet.": "If you cancel, the previous account stays signed in.",
 "Die bisherige Anmeldung lässt sich nicht beiseitelegen": "The previous sign-in could not be set aside",
@@ -2064,11 +2067,7 @@ window.I18N_EN = {
 "Commits nicht gepusht": "commits not pushed",
 "ignorierte Datei nicht gesichert": "ignored file not saved",
 "ignorierte Dateien nicht gesichert": "ignored files not saved",
-"Projekte werden geladen …": "Loading projects …",
-"Keine Git-Projekte im Projektordner.": "No Git projects in the projects folder.",
-"Alle verwaisten aufräumen ({n})": "Clean up all orphaned ({n})",
 "PRs werden geladen …": "Loading PRs …",
-"Neuer Agent hier": "New agent here",
 "letzter Commit {wann}": "last commit {wann}",
 "{n} Worktree": "{n} worktree",
 "{n} Worktrees": "{n} worktrees",
@@ -2509,7 +2508,6 @@ window.I18N_EN = {
 "Eigener Worktree": "Own worktree",
 "Keiner": "None",
 "Der gewählte Agent läuft nicht mehr": "The selected agent is no longer running",
-"Übrige Worktrees": "Leftover worktrees",
 "Agent darin starten": "Start agent in it",
 "Trotzdem löschen": "Delete anyway",
 "Worktree {branch} löschen?": "Delete worktree {branch}?",
