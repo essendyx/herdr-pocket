@@ -298,7 +298,8 @@ export async function discard(exec: Exec, cwd: string, path: string): Promise<vo
 // Lauf wie bei GitHub Actions. foreign: aus einem Fork oder von einem anderen Konto als dem von gh ausgelöst (oder nicht
 // zu klären); dann bestimmt jemand anders, was im Log steht.
 export type CiRun = { id: number; name: string; title: string; number: number; state: Check["state"]; conclusion: string; event: string; branch: string;
-  pr: number | null; actor: string; fork: boolean; foreign: boolean; at: number; dur: number; url: string; sha: string };
+  pr: number | null; actor: string; fork: boolean; foreign: boolean; at: number; dur: number; url: string; sha: string; wf: number;
+  gone?: boolean };   // Workflow gelöscht oder abgeschaltet: der Lauf wird nie wieder grün und zählt nicht als Fehler des Branches
 export type CiJob = { id: number; name: string; state: Check["state"]; url: string; failedStep: string | null; dur: number };
 export type CiLog = { lines: { step: string; text: string; hit: boolean }[]; total: number };
 
@@ -334,7 +335,7 @@ export function apiRun(o: any, me: string, now = Date.now()): CiRun | null {
     pr: Array.isArray(o.pull_requests) && o.pull_requests[0] && typeof o.pull_requests[0].number === "number" ? o.pull_requests[0].number : null,
     actor, fork, foreign: fork || !actor || !me || actor.toLowerCase() !== me.toLowerCase(),
     at: Date.parse(o.run_started_at || o.created_at || "") || 0, dur: span(o.run_started_at || o.created_at, state === "run" ? null : o.updated_at, now),
-    url: String(o.html_url || ""), sha: String(o.head_sha || "").slice(0, 40),
+    url: String(o.html_url || ""), sha: String(o.head_sha || "").slice(0, 40), wf: Number(o.workflow_id) || 0,
   };
 }
 export function parseRuns(out: string, me: string, now = Date.now()): CiRun[] {
@@ -440,6 +441,18 @@ export async function pushedBranches(exec: Exec, targets: PushTarget[], home = "
 // Wie oben, aber aus dem Feed (nur "!"-Befehle mit Zeit): für Verläufe ohne eigene Push-Liste
 export const feedPushes = (feed: { t: string; cmd?: string; at?: number; out?: string }[]): Push[] =>
   feed.filter(f => f.t === "bash" && typeof f.cmd === "string" && PUSH_RE.test(f.cmd)).map(f => ({ cmd: f.cmd!, at: f.at || 0, ...(f.out ? { out: f.out } : {}) }));
+// Ist der neueste Lauf eines Workflows rot, nachsehen, ob es den Workflow noch gibt (wie der PR-Wächter, prwatch.ts).
+// Lässt sich das nicht klären, bleibt rot rot.
+async function markGone(exec: Exec, cwd: string, runs: CiRun[]): Promise<void> {
+  const seen = new Set<string>();
+  const red = runs.some(r => { const k = r.branch + "\0" + r.wf; if (seen.has(k)) return false; seen.add(k); return r.wf > 0 && r.state === "fail"; });
+  if (!red) return;
+  const r = await ghIn(exec, cwd, ["api", "repos/{owner}/{repo}/actions/workflows?per_page=100"]).catch(() => null);
+  let l: any; try { l = r && JSON.parse(r.out).workflows; } catch {}
+  if (!Array.isArray(l)) return;
+  const active = new Set(l.filter((w: any) => w?.state === "active").map((w: any) => w.id));
+  for (const x of runs) if (x.wf && !active.has(x.wf)) x.gone = true;
+}
 const runCache = new Map<string, { at: number; v: { branch: string; me: string; runs: CiRun[]; also?: string[] } }>();
 // also: weitere Branches des Agents (pushedBranches), nur bei scope "branch"
 export async function ciRuns(exec: Exec, cwd: string, scope: "all" | "branch" = "all", status = "all", now = Date.now(), also: string[] = []): Promise<{ branch: string; me: string; runs: CiRun[]; also?: string[] }> {
@@ -468,6 +481,7 @@ export async function ciRuns(exec: Exec, cwd: string, scope: "all" | "branch" = 
     const have = new Set(runs.map(r => r.id));
     runs.push(...more.filter(r => !have.has(r.id)));
   }
+  if (scope === "branch") await markGone(exec, cwd, runs);
   const v = extra.length ? { branch, me, runs, also: extra } : { branch, me, runs };
   runCache.set(key, { at: now, v });
   if (runCache.size > 50) runCache.delete(runCache.keys().next().value!);

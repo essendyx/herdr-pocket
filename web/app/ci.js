@@ -70,12 +70,13 @@
   }
 
   // Zähler am Tab: Workflows, deren neuester Lauf auf diesem Branch fehlgeschlagen ist
+  // gone: Workflow gelöscht oder abgeschaltet, sein letzter Lauf bliebe für immer rot (git.ts)
   // also: weitere Branches des Agents (selbst gepusht, z. B. aus einem eigenen Worktree), zählen wie sein eigener
   function setBadge(s, runs, br, also) {
     const mine = br ? [br, ...(also || [])] : null;
     const seen = new Set(); let n = 0;
     const fails = [];
-    for (const r of runs) { if (mine && !mine.includes(r.branch)) continue; const k = r.branch + "\0" + r.name; if (seen.has(k)) continue; seen.add(k); if (r.state === "fail") { n++; fails.push(r); } }
+    for (const r of runs) { if (r.gone || (mine && !mine.includes(r.branch))) continue; const k = r.branch + "\0" + r.name; if (seen.has(k)) continue; seen.add(k); if (r.state === "fail") { n++; fails.push(r); } }
     s.badge = n; s.bAt = Date.now(); s.fails = fails;
     s.prog = ciProgress(runs, br);
     s.running = s.prog ? s.prog.total - s.prog.done : 0;
