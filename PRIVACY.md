@@ -39,7 +39,7 @@ Bug reports, ideas and chat reports are not posted to a public issue tracker. Th
 - **Key per installation:** each installation signs its submissions with its own key (`inbox-key.json` in the state folder, mode 600). The service only sees the public key, and only an id derived from it is visible in the private repository. It is used to group submissions and to limit abuse, not to identify you.
 - **Contact:** a contact for questions is only sent if you type one into the optional field of a bug report or idea. The app does not store or prefill it.
 - **Retention:** files of chat reports (history, logs, images) are deleted from the repository 90 days after receipt; the issue text remains. Bug reports and ideas consist of the issue text only.
-- **Earlier deletion:** write to dennis@db-itsolutions.de with the report number, and the report is deleted.
+- **Earlier deletion:** write to mail@db-itsolutions.de with the report number, and the report is deleted.
 - **Turning it off:** set `HERDR_APP_INBOX_URL` to an empty value. Nothing is sent then; chat reports stay on your server.
 
 The coding agents themselves (Claude Code, Codex, opencode) talk to their providers under their own terms; herdr-pocket does not change that.
