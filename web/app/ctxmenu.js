@@ -7,7 +7,7 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, API, byId, esc, state } = H;
+  const { $, API, byId, esc, state, T } = H;
   const enc = encodeURIComponent;
   // Aus anderen Teilen, aufgelöst erst beim Aufruf
   const toast = (...a) => H.toast(...a);
@@ -289,7 +289,7 @@
       a.branch ? { l: "Branch kopieren", act: () => copy(a.branch) } : null,
       a.sessionId ? { l: "Sitzungs-ID kopieren", act: () => copy(a.sessionId) } : null,
       H.RESUMABLE(a) && a.sessionId && !busy && a.status !== "blocked" ? { l: "Schlafen legen", sep: true, act: () => H.sleepAgent(a.id) } : null,
-      { l: "Agent beenden", kind: "danger", act: () => H.confirmSheet("Agent beenden?", H.kindName(a) + " wird beendet. Die Sitzung lässt sich später fortsetzen.", [
+      { l: "Agent beenden", kind: "danger", act: () => H.confirmSheet("Agent beenden?", T("{agent} wird beendet. Die Sitzung lässt sich später fortsetzen.", { agent: H.kindName(a) }), [
         { l: "Beenden, Shell offen lassen", kind: "primary", act: () => H.endAgent(a.id, true) },
         { l: "Beenden und Fenster schließen", kind: "danger", act: () => H.endAgent(a.id, false) },
         { l: "Abbrechen" }]) },

@@ -248,6 +248,8 @@
   // Agents, die eine Sitzung fortsetzen können (claude --resume, codex resume, agy --conversation, opencode --session)
   const ENGINE_KINDS = ["codex", "agy", "opencode"];
   const RESUMABLE = a => !!a && (isClaude(a) || ENGINE_KINDS.includes(a.kind));
+  const RESUME_CMD = { claude: "claude --resume", codex: "codex resume", agy: "agy --conversation", opencode: "opencode --session" };
+  const resumeCmd = kind => RESUME_CMD[kind || "claude"] || RESUME_CMD.claude;
   const kindName = a => (!a || isClaude(a) ? "Claude" : a.kind === "codex" ? "Codex" : a.kind === "agy" ? "Antigravity" : a.kind === "opencode" ? "opencode" : "Der Agent");
   const hasChat = a => !!a && (isClaude(a) || (ENGINE_KINDS.includes(a.kind) && !!a.sessionId));
   // Agent arbeitet und hat in den letzten 3 Minuten den Browser bedient (Browser-MCP oder früher Claude in Chrome)
@@ -333,6 +335,6 @@
   // Für die anderen Teile: Konstanten
   Object.assign(H, { halte, haelt, losgelassen, $, aiProv, API, app, BACK, BROWSER_VERB, browserTool, CAPPED, CHEV, CLEARX, countText, draft, EFF,
     EFFORTS, esc, feat, feeds, GLOBE_SVG, hasAi, hasChat, hasJobs, home, IOS_APP, isClaude, isDesk, KEYMAP, KIND_LONG,
-    aliasName, CODEX_MODES, KIND_NAME, kindName, clipMarked, joinMarked, marked, markedBody, markT, md, MODE, modelKey, modelName, MODELS, MODES, MUTE_SVG, PL, RANK, RESUMABLE, safeSvg,
+    aliasName, CODEX_MODES, KIND_NAME, kindName, clipMarked, joinMarked, marked, markedBody, markT, md, MODE, modelKey, modelName, MODELS, MODES, MUTE_SVG, PL, RANK, RESUMABLE, resumeCmd, safeSvg,
     SEND, SHORT, ST, state, store, T, TERM_SVG, usesBrowser, webUrl });
 })();

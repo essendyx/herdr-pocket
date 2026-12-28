@@ -30,7 +30,8 @@
   }
   async function load(id) {
     try { st[id] = Object.assign(await API.get(url(id)), { at: Date.now() }); }
-    catch (e) { st[id] = { avail: [], job: null, at: Date.now(), error: e.message }; }
+    // Der letzte bekannte Stand bleibt, die Karte zeigt den Fehler dazu
+    catch (e) { st[id] = Object.assign({ avail: [], job: null }, st[id], { at: Date.now(), error: e.message || "Fehler" }); }
     take(id);
     return st[id];
   }
@@ -57,11 +58,13 @@
     const s = st[a.id];
     if (!s) { if (!loading[a.id]) { loading[a.id] = true; load(a.id).finally(() => { loading[a.id] = false; paint(a.id); }); } return '<div class="zmcard"></div>'; }
     const g = (H.gits || {})[a.id];
-    if (!s.avail || !s.avail.length || (g && g.repo === false)) return '<div class="zmcard"></div>';
+    if (g && g.repo === false) return '<div class="zmcard"></div>';
+    const err = s.error ? '<div class="hint" role="alert" data-noi18n>' + esc(T("Zweitmeinung nicht geladen: {fehler}", { fehler: I18N.tr(s.error) })) + '</div><div class="btnrow"><button type="button" class="btn" data-zm-reload>Neu laden</button></div>' : "";
+    if (!s.avail || !s.avail.length) return '<div class="zmcard">' + err + '</div>';
     const j = s.job;
-    let body = "";
+    let body = err;
     if (j && j.state === "running") {
-      body = '<div class="zmrow"><span class="spin" aria-hidden="true"></span><span>' + esc(j.phase === "diff" ? T("Sammle Änderungen …") : T("{agent} prüft die Änderungen …", { agent: name(j.reviewer) })) +
+      body += '<div class="zmrow"><span class="spin" aria-hidden="true"></span><span>' + esc(j.phase === "diff" ? T("Sammle Änderungen …") : T("{agent} prüft die Änderungen …", { agent: name(j.reviewer) })) +
         ' <small>' + esc(mmss(j.elapsed)) + (j.files ? " · " + esc(PL(j.files, "{n} Datei", "{n} Dateien")) : "") + '</small></span></div>' +
         '<div class="btnrow"><button type="button" class="btn ghost danger" data-zm-cancel>Abbrechen</button></div>';
     } else {
@@ -125,6 +128,7 @@
   function click(t) {
     if (t.hasAttribute("data-zm-open")) { if (state.agent) open(state.agent); return true; }
     if (t.hasAttribute("data-zm-cancel")) { cancel(); return true; }
+    if (t.hasAttribute("data-zm-reload")) { const id = state.agent; if (id) { t.disabled = true; load(id).then(() => paint(id)); } return true; }
     if (!sheet) return false;
     if (t.dataset.zmRev) { sheet.reviewer = t.dataset.zmRev; paintSheet(); return true; }
     if (t.dataset.zmScope) { sheet.scope = t.dataset.zmScope; paintSheet(); return true; }

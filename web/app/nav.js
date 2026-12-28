@@ -174,7 +174,9 @@
   }, 4000);
   async function loadChanges(id) {
     loadGit(id);
-    try { H.changes[id] = (await API.get("/api/agents/" + encodeURIComponent(id) + "/changes")).changes; } catch (_) { H.changes[id] = []; }
+    try { H.changes[id] = (await API.get("/api/agents/" + encodeURIComponent(id) + "/changes")).changes; }
+    // Bisher geladene Änderungen bleiben stehen, der Fehler steht darüber (changesHTML)
+    catch (e) { H.changes[id] = Object.assign((H.changes[id] || []).slice(), { error: e.message || "Fehler" }); }
     if (state.agent === id && state.view === "changes") renderMain();
   }
   async function loadActivity() {

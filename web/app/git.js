@@ -138,13 +138,13 @@
   function gitHTML(a) {
     const g = gits[a.id];
     if (!g) return '<div class="gitcard"><div class="loading">Lade Git …</div></div>';
-    if (g.error) return '<div class="gitcard"><div class="hint" data-noi18n>' + esc(T(g.error)) + '</div></div>';
+    if (g.error) return '<div class="gitcard"><div class="hint" role="alert" data-noi18n>' + esc(I18N.tr(g.error)) + '</div><div class="btnrow"><button type="button" class="btn" data-git-reload>Neu laden</button></div></div>';
     if (!g.repo) return '<div class="gitcard"><div class="hint" data-noi18n>' + esc(T("Kein Git-Repository in {ordner}.", { ordner: home(paneHome(a)) })) + '</div></div>';
     const s = g.status, pr = g.pr, ck = pr ? pr.checks : [];
     const canPush = !!s.branch && !s.behind && (s.upstream ? s.ahead > 0 : g.commits.length > 0);
     const cnt = st => ck.filter(c => c.state === st).length;
     let h = '<div class="gitcard"><div class="ghead"><span class="branch">' + BRANCH_SVG + '<b' + (s.branch ? " data-noi18n" : "") + '>' + esc(s.branch || "kein Branch") + '</b></span>' +
-      (s.upstream ? (s.ahead ? '<span class="pill working">' + esc(T("{n} zum Pushen", { n: Number(s.ahead) })) + '</span>' : "") + (s.behind ? '<span class="pill blocked">' + esc(T("{n} hinterher", { n: Number(s.behind) })) + '</span>' : "") + (!s.ahead && !s.behind ? '<span class="pill done">aktuell</span>' : "")
+      (s.upstream ? (s.ahead ? '<span class="pill working">' + esc(T("{n} zum Pushen", { n: Number(s.ahead) })) + '</span>' : "") + (s.behind ? '<span class="pill blocked">' + esc(T("{n} hinterher", { n: Number(s.behind) })) + '</span>' : "") + (!s.ahead && !s.behind ? '<span class="pill done" data-noi18n>' + esc(T("aktuell")) + '</span>' : "")
         : '<span class="pill">ohne Upstream</span>') +
       '<button type="button" class="iconbtn greload" data-git-reload title="Neu laden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg></button></div>';
     if (pr) h += (webUrl(pr.url) ? '<a class="prrow" href="' + esc(webUrl(pr.url)) + '" target="_blank" rel="noopener noreferrer">' : '<div class="prrow">') + '<span class="prn">#' + esc(pr.number) + '</span><span class="prt">' + esc(pr.title) + '</span>' +

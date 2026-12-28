@@ -112,24 +112,24 @@
     if (isLoggedIn(p)) return '<div class="sw-panel ok sw-pop"><span class="sw-bigcheck">' + ICON.check + '</span><div class="sw-pt"><b>Angemeldet' + (who(p) ? ' als</b> <b class="sw-who" data-noi18n>' + esc(who(p)) + '</b>' : '</b>') + '<span>' + esc(I18N.t("{name} ist bereit.", { name: INFO[p].name })) + '</span></div></div>';
     if (!a.installed) return '<div class="sw-panel info"><div class="sw-pt"><b>' + esc(I18N.t("{name} ist auf diesem Server nicht installiert.", { name: INFO[p].name })) + '</b><span>Mit install.sh lässt es sich nachrüsten. Diesen Schritt kannst du überspringen.</span></div></div>';
     const st = l ? l.state : null;
+    const oops = W.err ? '<div class="sw-alert" role="alert"><b>Das hat nicht geklappt</b><span data-noi18n>' + esc(I18N.tr(W.err)) + '</span></div>' : "";
     if (st === "starting") return spinner("Anmeldung wird vorbereitet …");
     if (st === "verifying") return spinner("Code wird geprüft …");
     if (st === "waiting" && l.needsCode) {
-      return howto([
+      return oops + howto([
         ["Anmeldeseite öffnen", I18N.t("Melde dich mit deinem {name}-Konto an und erlaube den Zugriff.", { name: INFO[p].account || INFO[p].name }), '<div class="sw-row">' + openBtn(l.url) + '</div>'],
         ["Code einfügen", I18N.t("{name} zeigt danach einen Code an. Kopiere ihn und füge ihn hier ein.", { name: INFO[p].account || INFO[p].name }),
           '<form class="sw-codeform" data-login-form><input data-login-code type="text" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" placeholder="Code einfügen" aria-label="Code von der Anmeldeseite"><button type="submit" class="btn primary sw-btn" data-login-submit>Bestätigen</button></form>'],
       ]);
     }
     if (st === "waiting") {
-      return howto([
+      return oops + howto([
         ["Code kopieren", "Diesen Einmalcode brauchst du gleich auf der Anmeldeseite.",
           '<div class="sw-coderow"><code class="sw-code" data-login-codebox data-noi18n>' + esc(l.code) + '</code><button type="button" class="btn sw-btn" data-login-copy>' + ICON.copy + '<span>Kopieren</span></button></div>'],
         ["Anmeldeseite öffnen und Code eingeben", p === "gh" ? "Melde dich bei GitHub an und erlaube der GitHub CLI den Zugriff." : "Melde dich mit deinem ChatGPT-Konto an und bestätige die Anmeldung.", '<div class="sw-row">' + openBtn(l.url) + '</div>'],
       ]) + '<div class="sw-wait live"><span class="sw-pulse" aria-hidden="true"></span><span>Warte auf deine Bestätigung …</span></div>';
     }
-    const err = st === "failed" ? '<div class="sw-alert" role="alert"><b>Anmeldung nicht gelungen</b><span data-noi18n>' + esc(l.error || "") + '</span></div>'
-      : W.err ? '<div class="sw-alert" role="alert"><b>Das hat nicht geklappt</b><span data-noi18n>' + esc(W.err) + '</span></div>' : "";
+    const err = st === "failed" ? '<div class="sw-alert" role="alert"><b>Anmeldung nicht gelungen</b><span data-noi18n>' + esc(I18N.tr(l.error || "")) + '</span></div>' : oops;
     return err + '<div class="sw-start"><button type="button" class="btn primary sw-btn sw-lg" data-login-start>' + (st === "failed" ? "Erneut versuchen" : INFO[p].name + " anmelden") + '</button><span class="sw-muted">Die Anmeldeseite öffnet sich in einem neuen Tab.</span></div>';
   }
 
@@ -247,9 +247,11 @@
         if (!W || steps()[W.idx] !== s) return;
         const before = JSON.stringify(login(s));
         W.data.logins[s] = v;
+        // Die Abfrage geht wieder: ihre eigene Fehlermeldung verschwindet, die zu einem abgelehnten Code bleibt
+        const again = !!W.pollErr; if (again) { W.err = null; W.pollErr = false; }
         if (v && v.state === "done") { const a = acct(s); a.loggedIn = true; a.account = v.account || a.account; }
-        if (JSON.stringify(v) !== before) render(false); else poll();
-      } catch (e) { if (W) { W.err = e.message; render(false); } }
+        if (again || JSON.stringify(v) !== before) render(false); else poll();
+      } catch (e) { if (W) { if (!W.err) { W.err = e.message; W.pollErr = true; } render(false); } }
     }, POLL());
   }
 
@@ -260,7 +262,7 @@
     try { await fn(); } finally { w.busy = false; }
   }
   const startLogin = p => once(async () => {
-    W.err = null;
+    W.err = null; W.pollErr = false;
     try { W.data.logins[p] = await api.post("/api/setup/login/" + p); }
     catch (e) { if (W) W.err = e.message; }
     render(false);
@@ -270,7 +272,7 @@
     const inp = W.root.querySelector("[data-login-code]");
     const code = inp ? inp.value.trim() : "";
     if (!code) { if (inp) inp.focus(); return; }
-    W.err = null;
+    W.err = null; W.pollErr = false;
     try { W.data.logins[p] = await api.post("/api/setup/login/" + p + "/code", { code }); }
     catch (e) { if (W) W.err = e.message; }
     render(false);
@@ -342,7 +344,10 @@
         const tab = document.querySelector('.tabbar [data-tab="settings"]');
         if (tab) tab.click();
         // Gruppe nicht da oder versteckt (z. B. ohne eigene Anmeldung): oben in den Einstellungen bleiben
-        setTimeout(() => { const g = document.getElementById(id); if (g && !g.closest("[hidden]")) g.scrollIntoView({ behavior: "smooth", block: "start" }); }, 300);
+        setTimeout(() => { const g = document.getElementById(id); if (!g || g.closest("[hidden]")) return;
+          // Erst den Bereich öffnen, in dem die Gruppe liegt: nur der gewählte ist zu sehen
+          const sec = g.closest(".ssec"); if (sec && window.HerdrApp) window.HerdrApp.openSec(sec.dataset.sec);
+          g.scrollIntoView({ behavior: "smooth", block: "start" }); }, 300);
       });
     }
   }

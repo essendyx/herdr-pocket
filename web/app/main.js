@@ -389,7 +389,7 @@
   function activityPane() {
     const v = state.actView || "tl";
     const pv = v === "projects", pl = v === "prompts";
-    return '<div class="topbar gutter"><div class="brand"><b style="font-size:20px">Aktivität</b><span>' + (v === "costs" ? "Kosten" : pv ? "Projekte" : pl ? "Prompts" : "zuletzt") + '</span></div>' + (v === "costs" || pv || pl ? "" : '<a class="actexp" href="/api/activity/export" download title="Aktivität als JSONL herunterladen">Exportieren</a>') + '</div>' +
+    return '<div class="topbar gutter"><div class="brand"><b style="font-size:20px">Aktivität</b><span data-noi18n>' + esc(T(v === "costs" ? "Kosten" : pv ? "Projekte" : pl ? "Prompts" : "zuletzt")) + '</span></div>' + (v === "costs" || pv || pl ? "" : '<a class="actexp" href="/api/activity/export" download title="Aktivität als JSONL herunterladen">Exportieren</a>') + '</div>' +
       '<div class="gutter actseg"><div class="segw"><button type="button" data-actview="tl" aria-pressed="' + (v !== "costs" && !pv && !pl) + '">Zeitleiste</button><button type="button" data-actview="prompts" aria-pressed="' + pl + '">Prompts</button><button type="button" data-actview="costs" aria-pressed="' + (v === "costs") + '">Kosten</button><button type="button" data-actview="projects" aria-pressed="' + pv + '">Projekte</button></div></div>' +
       '<div class="scroll gutter">' + (v === "costs" ? costsHTML() : pv ? H.overviewHTML() : pl ? "" : '<div class="tl">' + tlHTML() + '</div>') + '</div>';
   }

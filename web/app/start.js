@@ -65,7 +65,7 @@
       if (m.entry.s === "done" || m.entry.s === "blocked") { clearTimeout(H.briefT); H.briefT = setTimeout(loadBrief, 3000); }
       // Fertig und lesbar: kurzer Ton (pling.js, je Gerät abschaltbar)
       if (m.entry.s === "done" && window.HerdrPling) window.HerdrPling.onDone(byId(m.entry.pane), H.settings);
-      if ((m.entry.s === "blocked" || m.entry.s === "done") && document.visibilityState === "visible" && m.entry.pane !== state.agent) {
+      if ((m.entry.s === "blocked" || m.entry.s === "done") && document.visibilityState === "visible" && (m.entry.pane !== state.agent || !H.isListTab(state.tab))) {
         banner(T(m.entry.s === "blocked" ? "{projekt} wartet auf dich" : "{projekt} ist fertig", { projekt: m.entry.project }), m.entry.d, m.entry.pane);
       }
     }
@@ -77,7 +77,7 @@
     if (!online) return;
     loadUpd();
     API.post("/api/update/probe").catch(() => {});   // App geöffnet: gleich nach einem neuen Release sehen
-    if (wsSeen) { if (state.agent) loadFeed(state.agent); loadActivity(); H.promptsChanged(); H.prwLoad(); if (window.HerdrBacklog) window.HerdrBacklog.load(); }
+    if (wsSeen) { if (state.agent) loadFeed(state.agent); loadActivity(); H.promptsChanged(); H.prwLoad(); if (window.HerdrJobs && hasJobs()) window.HerdrJobs.load(); if (window.HerdrBacklog) window.HerdrBacklog.load(); }
     wsSeen = true;
   });
   API.get("/api/settings").then(s => { H.settings = s; H.store.set("agentRows", s.agentRows || null); if (s.agentRows) renderList(); showName(s.name); syncAppIcon(); const g = $("#trustGroup"); if (g) g.innerHTML = trustSetHTML();

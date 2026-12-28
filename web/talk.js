@@ -87,6 +87,8 @@
 
   // ---------- Oberfläche ----------
   const STATUS = { connecting: "Verbinde …", listening: "Ich höre zu", hearing: "Du sprichst …", transcribing: "Verstehe …", thinking: "Denke nach …", speaking: "Spreche", muted: "Mikrofon aus", error: "Fehler" };
+  // Ruhezustand: stummgeschaltet hört niemand zu
+  const idle = t => (t.muted ? "muted" : "listening");
   function setState(s, extra) {
     if (!T) return; T.state = s;
     const el = $(".talk"); if (!el) return;
@@ -121,7 +123,7 @@
     // Dialog: Fokus hinein, Hintergrund inert, beim Schließen Fokus zurück
     t.release = U().modal ? U().modal(host, close) : null;
     // Im Tippen: Ton freischalten (iOS) und Audio vorbereiten
-    t.speaker = Speaker(() => { if (!t.ctl) t.cur = null; if (T === t && t.state === "speaking" && !t.ctl) setState(t.muted ? "muted" : "listening"); maybeDone(); });
+    t.speaker = Speaker(() => { if (!t.ctl) t.cur = null; if (T === t && t.state === "speaking" && !t.ctl) setState(idle(t)); maybeDone(); });
     let ctx;
     try { ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch (_) {}
     if (!ctx || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { setState("error", "Dieser Browser kann kein Mikrofon"); return; }
@@ -206,7 +208,7 @@
         return;
       }
       frames.push(copy);
-      if (ev2 === "short") { frames = []; setState(t.speaker.busy ? "speaking" : "listening"); return; }
+      if (ev2 === "short") { frames = []; setState(t.speaker.busy ? "speaking" : idle(t)); return; }
       if (ev2 === "end") { const speech = frames; frames = []; transcribe(t, wav(speech, rate)); }
     };
   }
@@ -230,11 +232,11 @@
     const form = new FormData(); form.append("audio", blob, "aufnahme.wav");
     let text = "";
     try { text = (await U().API.upload("/api/transcribe", form)).text || ""; }
-    catch (e) { if (T === t) setState("listening", e.message); return; }
+    catch (e) { if (T === t) setState(idle(t), e.message); return; }
     if (T !== t) return;
     text = text.trim();
-    if (!text || text.length < 2) { setState("listening"); return; }
-    if (t.cutText && isEcho(text, t.cutText)) { t.cutText = ""; setState("listening", "Das war wohl meine eigene Stimme"); return; }
+    if (!text || text.length < 2) { setState(idle(t)); return; }
+    if (t.cutText && isEcho(text, t.cutText)) { t.cutText = ""; setState(idle(t), "Das war wohl meine eigene Stimme"); return; }
     t.cutText = "";
     log("you", text);
     say(t, { text });
@@ -285,10 +287,10 @@
       }
     } catch (e) {
       if (e.name === "AbortError") return;
-      if (T === t) { log("sys", e.message, "err"); setState("listening"); }
+      if (T === t) { log("sys", e.message, "err"); setState(idle(t)); }
       return;
     } finally { if (t.ctl === ctl) t.ctl = null; if (t.cur === line && !t.speaker.busy) t.cur = null; }
-    if (T === t && !t.speaker.busy) setState(t.muted ? "muted" : "listening");
+    if (T === t && !t.speaker.busy) setState(idle(t));
     maybeDone();
   }
 
@@ -386,10 +388,10 @@
     const b = e.target.closest && e.target.closest("[data-talk-close], [data-talk-mute], [data-talk-skip]");
     if (!b || !T) return;
     if (b.hasAttribute("data-talk-close")) { close(); return; }
-    if (b.hasAttribute("data-talk-skip")) { interrupt(T); setState(T.muted ? "muted" : "listening"); return; }
+    if (b.hasAttribute("data-talk-skip")) { interrupt(T); setState(idle(T)); return; }
     if (b.hasAttribute("data-talk-mute")) {
       T.muted = !T.muted; b.classList.toggle("on", T.muted);
-      if (T.state === "listening" || T.state === "muted" || T.state === "hearing") setState(T.muted ? "muted" : "listening");
+      if (T.state === "listening" || T.state === "muted" || T.state === "hearing") setState(idle(T));
     }
   });
   document.addEventListener("keydown", e => { if (e.key === "Escape" && T) close(); });

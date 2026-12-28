@@ -67,11 +67,14 @@ test("Eine Liste statt Gruppen: oben, was dich braucht, darunter alles nach Zeit
   expect(d.querySelector('#listBody [data-k="l-need"] [data-approve]')).not.toBeNull();
   expect(d.querySelector('#listBody [data-k="h-recent"]')!.textContent).toBe("Zuletzt");
   expect(ids("l-recent")).toEqual(["w1:p2"]);
-  // Fertig und noch nicht angesehen braucht dich auch, nach den wartenden; ansehen lässt es nach unten rutschen
+  // Fertig und noch nicht angesehen steht unter eigener Überschrift und zählt nicht bei "Braucht dich" (wie die Zahl am
+  // Tab); ansehen lässt es nach unten rutschen
   FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map((a: any) => a.id === "w1:p2" ? { ...a, status: "done" } : a) } });
   await tick();
-  await eventually(() => expect(ids("l-need")).toEqual(["w1:p1", "w1:p2"]));
-  expect(d.querySelector('#listBody [data-k="h-need"]')!.textContent).toBe("Braucht dich2Als gesehen markieren");
+  await eventually(() => expect(ids("l-done")).toEqual(["w1:p2"]));
+  expect(ids("l-need")).toEqual(["w1:p1"]);
+  expect(d.querySelector('#listBody [data-k="h-need"]')!.textContent).toBe("Braucht dich1");
+  expect(d.querySelector('#listBody [data-k="h-done"]')!.textContent).toBe("Fertig1Als gesehen markieren");
   (d.querySelector("#listBody [data-clear]") as any).click();
   await tick();
   await eventually(() => {

@@ -663,7 +663,7 @@
       ...(o.view ? [{ l: "Herunterladen", act: () => download(id, o) }] : []),
       ...(text ? [{ l: o.dirty ? "Neu laden, Änderungen verwerfen" : "Neu laden", kind: o.dirty ? "danger" : undefined, act: () => { draftDrop(id, o.path); openFile(id, o.path, true); } }] : []),
       { l: "Schließen", act: () => closeFile(id) },
-      { l: "Abbrechen" }]);
+      { l: "Abbrechen" }], { raw: true });
   }
 
   const download = (id, o) => clickLink(rawUrl(id, o, true), baseName(o.path));

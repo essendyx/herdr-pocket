@@ -928,8 +928,9 @@
   // Antwortknöpfe je Agent: in welcher globalen Anweisungsdatei die Regel steht
   const RULE_PATH = { claude: "~/.claude/CLAUDE.md", codex: "~/.codex/AGENTS.md", agy: "~/.gemini/GEMINI.md", opencode: "~/.config/opencode/AGENTS.md" };
   function answersSub(x) {
-    const parts = Object.entries(x.agents).map(([k, st]) => (KIND_CHIP[k] || k) + ": " + (st === "eigen" ? "von Hand" : st === "an" ? "an" : "aus"));
-    return "Regel in " + Object.keys(x.agents).map(k => RULE_PATH[k] || k).join(", ") + (parts.length > 1 || x.state !== "aus" ? " (" + parts.join(", ") + ")" : "") + ". Gilt für neu gestartete Sitzungen";
+    const parts = Object.entries(x.agents).map(([k, st]) => (KIND_CHIP[k] || k) + ": " + T(st === "eigen" ? "von Hand" : st === "an" ? "an" : "aus"));
+    const dateien = Object.keys(x.agents).map(k => RULE_PATH[k] || k).join(", ");
+    return parts.length > 1 || x.state !== "aus" ? T("Regel in {dateien} ({stand}). Gilt für neu gestartete Sitzungen", { dateien, stand: parts.join(", ") }) : T("Regel in {dateien}. Gilt für neu gestartete Sitzungen", { dateien });
   }
   function saveFeat(patch) {
     API.put("/api/settings/features", patch).then(v => { integ.feat = v; paintInteg("featGroup"); refreshState(); chReload(); toast("Gespeichert"); })
@@ -954,7 +955,7 @@
     const v = integ.tts;
     if (!v || !v.model) return '<div class="row"><div class="lbl">Lade …</div></div>';
     return '<div class="row col">' +
-      '<div class="lbl">Live-Gespräch mit einem Agent<small>Kopfhörer-Knopf im Chat. Es denkt ' + esc(aiName()) + ' (über ' + esc(aiPlan()) + '), die Stimme kommt von ' + (v.keyHint ? "einem OpenAI-kompatiblen Dienst, Schlüssel " + esc(v.keyHint) : "der Browser-Stimme, solange kein Schlüssel hinterlegt ist") + '.</small></div>' +
+      '<div class="lbl">Live-Gespräch mit einem Agent<small data-noi18n>' + esc(T(v.keyHint ? "Kopfhörer-Knopf im Chat. Es denkt {ki} (über {abo}), die Stimme kommt von einem OpenAI-kompatiblen Dienst, Schlüssel {schluessel}." : "Kopfhörer-Knopf im Chat. Es denkt {ki} (über {abo}), die Stimme kommt von der Browser-Stimme, solange kein Schlüssel hinterlegt ist.", { ki: T(aiName()), abo: T(aiPlan()), schluessel: v.keyHint || "" })) + '</small></div>' +
       talkModelHTML(v) +
       '<div class="field"><label>Stimme</label><div class="chips">' + TTS_VOICES.map(k => '<button type="button" data-tts-voice="' + k + '" aria-pressed="' + (v.voice === k) + '">' + k + '</button>').join("") + '</div></div>' +
       field("tBase", "Adresse (OpenAI-kompatibel)", v.baseUrl, ' inputmode="url"') +

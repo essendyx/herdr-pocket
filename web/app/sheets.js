@@ -199,7 +199,7 @@
       '<div class="ubig">' + usd(u.cost) + '<small>zu API-Listenpreisen</small></div>' +
       '<div class="ubox">' + row("Input gesamt", tok(input) + " Tokens") + row("davon aus dem Cache gelesen", tok(u.cr), "sub") + row("in den Cache geschrieben", tok(u.cw), "sub") + row("neu, ohne Cache", tok(u.in), "sub") +
         row("Output", tok(u.out) + " Tokens") + row("Antworten", String(u.msgs) + (u.subMsgs ? " · " + u.subMsgs + " von Subagents" : "")) + '</div>' +
-      (u.models && u.models.length > 1 ? '<div class="ubox">' + u.models.map(m => row(esc(exactModel(m.model)), usd(m.cost) + '<small>' + tok(m.in + m.cr + m.cw) + " rein · " + tok(m.out) + " raus</small>")).join("") + '</div>' : "") +
+      (u.models && u.models.length > 1 ? '<div class="ubox">' + u.models.map(m => row(esc(exactModel(m.model)), usd(m.cost) + '<small data-noi18n>' + esc(T("{rein} rein · {raus} raus", { rein: tok(m.in + m.cr + m.cw), raus: tok(m.out) })) + "</small>")).join("") + '</div>' : "") +
       '<div class="hint">Mit dem Abo zahlst du das nicht. So viel würde dieselbe Arbeit über die API kosten. Gelesener Cache ist sehr günstig, deshalb kosten die vielen Input-Tokens vergleichsweise wenig.</div>' +
       '<div class="stack"><button type="button" class="btn" data-open-costs>Kosten über die Zeit</button><button type="button" class="btn" data-act="0">Schließen</button></div></div></div>';
   }
@@ -221,11 +221,14 @@
   }
   // Bestätigung mit Knöpfen. Mit o.input zusätzlich ein Eingabefeld (z. B. Passwort oder PR-Nummer zum Abtippen): act bekommt
   // den eingegebenen Wert; ein Knopf mit match greift nur, wenn genau dieser Wert eingetippt ist, sonst steht o.mismatch da.
+  // Titel und Text kommen fertig: fester Text (wird hier übersetzt) oder aus T() mit Platzhaltern. Danach geschützt
+  // (data-noi18n), sonst tauschte i18n.js auch bekannte Wörter in eingesetzten Namen. o.raw: Inhalt des Nutzers.
   function confirmSheet(title, text, btns, o) {
+    const tx = s => o && o.raw ? s : T(s);
     H.pending = btns.map(b => b.act || null);
     H.sheetMismatch = (o && o.mismatch) || "";
     const inp = o && o.input;
-    $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-label="' + esc(title) + '"><div class="grab"></div><h2>' + esc(title) + '</h2>' + (text ? '<div class="hint">' + esc(text) + '</div>' : "") +
+    $("#sheetHost").innerHTML = '<div class="sheet-wrap" data-close><div class="sheet gutter" role="dialog" aria-labelledby="sheetTitle"><div class="grab"></div><h2 id="sheetTitle" data-noi18n>' + esc(tx(title)) + '</h2>' + (text ? '<div class="hint" data-noi18n>' + esc(tx(text)) + '</div>' : "") +
       (inp ? '<div class="field"><label for="sheetIn">' + esc(inp.label) + '</label><input id="sheetIn" type="' + (inp.type || "text") + '"' + (inp.mode ? ' inputmode="' + inp.mode + '"' : "") +
         ' autocomplete="' + (inp.autocomplete || "off") + '" autocapitalize="off" spellcheck="false"><div class="hint" id="sheetInErr" role="alert"></div></div>' : "") +
       '<div class="stack">' + sheetBtns(btns) + '</div></div></div>';

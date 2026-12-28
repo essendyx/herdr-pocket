@@ -2,7 +2,7 @@
 import { test, expect } from "bun:test";
 import { Window } from "happy-dom";
 import { join } from "path";
-import { boot, calls, fake, openProject, SEC, STATE, tick, useWebServer, WEB, withWt } from "./helpers/web.ts";
+import { boot, calls, fake, openProject, SEC, STATE, tick, until, useWebServer, WEB, withWt } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -20,7 +20,7 @@ test("Englisch ist Standard: Oberfläche übersetzt, Chat-Inhalte bleiben, Umsch
     expect((w as any).I18N.tr("Wartet auf dich")).toBe("Waiting for you");
     expect((w as any).I18N.tr("Ergebnisse aus raus")).not.toContain("off");
     (d.querySelector('[data-agent="w1:p1"]') as any).click();
-    await new Promise(r => setTimeout(r, 150));
+    await until(() => d.querySelector(".msg-user"));
     // Eigene Nachricht "Hallo" bleibt deutsch, auch wenn sie ein bekanntes Wort wäre
     expect([...d.querySelectorAll(".msg-user")].some((e: any) => e.textContent.includes("Hallo"))).toBe(true);
     (d.querySelector('[data-tab="settings"]') as any).click();
@@ -316,3 +316,48 @@ test("Server mit Anzeige-Einstellungen: beim Start wird nichts übertragen", asy
   await new Promise(r => setTimeout(r, 100));
   expect(calls.some(c => c.p === "/api/settings" && c.m === "PUT")).toBe(false);
 });
+
+// Wörter, die im Englischen nicht vorkommen. Umlaute und ß melden sich von selbst.
+const GERMAN = /[äöüÄÖÜß]|(?<!\p{L})(?:der|die|das|den|dem|des|ein|eine|einen|einem|einer|und|oder|nicht|kein|keine|mit|ohne|ist|sind|wird|werden|für|von|vom|zum|zur|auf|aus|bei|beim|nach|noch|nur|schon|wenn|dann|hier|jetzt|gerade|wieder|alle|alles|leer|raus|rein|aktuell|zuletzt|fertig|erst|sich|du|dein|deine|deinen|dich|dir|ging|geht|gibt|läuft|laden|lade|starten|starte|senden|speichern|löschen|öffnen|Datei|Dateien|Schlüssel|Einstellungen|Nachricht|Nachrichten|Freigabe|Sitzung|Sitzungen|Befehl|Ordner|Uhr|Heute|Gestern|Tage|Tagen|Woche)(?!\p{L})/iu;
+// Testdaten und Inhalte des Nutzers, die in den Ansichten stehen (aus helpers/web.ts)
+const DATA = ["herdr läuft und antwortet", "Noch 8 GB frei", "Bald aufräumen, Chrome", "codex ist nicht installiert", "Einrichtungsassistent öffnen <b>"];
+
+test("Englisch: Hauptansichten und alle Einstellungsbereiche ohne deutsche Reste", async () => {
+  fake.LANG = "en";
+  SEC.local = true;
+  const found = new Set<string>();
+  const CONTENT = ".msg-text,.msg-user,.term,.screenfeed,.codeblock,.dwrap,.tablewrap,.prt,.rp-body,.secret,.title,.space-h,.nm,pre,code,textarea,script,style,template,[data-noscan]";
+  const ownData = (s: string) => DATA.some(x => s.includes(x));
+  const scan = (w: any, view: string) => {
+    const d = w.document;
+    w.I18N.apply();
+    const rec = (n: any) => {
+      if (n.nodeType === 1 && n.matches(CONTENT)) return;
+      if (n.nodeType === 3) { const t = n.data.trim(); if (GERMAN.test(t) && !ownData(t)) found.add(view + ": " + t); }
+      for (let c = n.firstChild; c; c = c.nextSibling) rec(c);
+    };
+    rec(d.body);
+    d.querySelectorAll("[title],[placeholder],[aria-label]").forEach((e: any) => {
+      if (e.closest(".msg-text,.msg-user")) return;
+      for (const a of ["title", "placeholder", "aria-label"]) { const v = e.getAttribute(a); if (v && GERMAN.test(v) && !ownData(v)) found.add(view + " " + a + ": " + v); }
+    });
+  };
+  const w = await boot(), d = w.document, H = (w as any).HerdrApp;
+  try {
+    await tick(150); scan(w, "Liste");
+    for (const tab of ["jobs", "activity", "projects", "backlog", "prwatch"]) { H.setTab(tab); await tick(150); scan(w, tab); }
+    H.setTab("activity");
+    for (const v of ["costs", "projects", "prompts"]) { (d.querySelector('[data-actview="' + v + '"]') as any).click(); await tick(150); scan(w, "activity " + v); }
+    H.setTab("agents");
+    for (const id of ["w1:p1", "w1:p2"]) {
+      (d.querySelector('[data-agent="' + id + '"]') as any).click();
+      await tick(150); scan(w, "Chat");
+      for (const v of ["changes", "files", "terminal"]) { const b = d.querySelector('[data-view="' + v + '"]') as any; if (b) { b.click(); await tick(120); scan(w, v); } }
+    }
+    H.setTab("settings"); await tick(250);
+    const secs = [...d.querySelectorAll(".ssec[data-sec]")].map((s: any) => s.dataset.sec);
+    expect(secs.length).toBeGreaterThan(5);
+    for (const s of secs) { H.openSec(s); await tick(60); scan(w, "Einstellungen " + s); }
+  } finally { fake.LANG = "de"; SEC.local = false; await w.happyDOM.abort(); w.close(); }
+  expect([...found]).toEqual([]);
+}, 30_000);

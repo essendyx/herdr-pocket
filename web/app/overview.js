@@ -78,11 +78,12 @@
   }
   function overviewHTML() {
     if (!data && !err) { if (!loading) loadOverview(); return '<div class="empty">Projekte werden geladen …</div>'; }
-    if (!data) return '<div class="empty" data-noi18n>' + esc(err) + '</div>';
+    const errHTML = err ? '<div class="hint" role="alert" data-noi18n>' + esc(T("Übersicht nicht geladen: {fehler}", { fehler: I18N.tr(err) })) + '</div>' : "";
+    if (!data) return errHTML + '<div class="btnrow"><button type="button" class="btn" data-ov-reload>Neu laden</button></div>';
     const n = orphans().length;
     const head = '<div class="ovtop"><span class="muted" data-noi18n>' + esc(home(data.root)) + '</span><span class="ovgap"></span>' +
       (n ? '<button type="button" class="btn small' + (H.armed === "ovclean:*" ? " armed" : "") + '" data-armkey data-ov-clean-all' + (cleaning ? " disabled" : "") + '>' + esc(T("Alle verwaisten aufräumen ({n})", { n })) + '</button>' : "") +
-      '<button type="button" class="btn small" data-ov-reload' + (loading ? " disabled" : "") + '>Neu laden</button></div>';
+      '<button type="button" class="btn small" data-ov-reload' + (loading ? " disabled" : "") + '>Neu laden</button></div>' + errHTML;
     if (!data.projects.length) return head + '<div class="empty">Keine Git-Projekte im Projektordner.</div>';
     return head + data.projects.map(projHTML).join("");
   }
@@ -106,7 +107,7 @@
     e.stopPropagation();
     if (t.dataset.ovAgent) { H.openAgent(t.dataset.ovAgent); return; }
     if (t.dataset.ovNew) { H.openSheet(t.dataset.ovNew); return; }
-    if (t.hasAttribute("data-ov-reload")) { loadOverview(true); return; }
+    if (t.hasAttribute("data-ov-reload")) { loadOverview(true); paint(); return; }
     const items = t.hasAttribute("data-ov-clean-all") ? orphans() : [{ project: t.dataset.ovClean, dir: t.dataset.ovDir }];
     if (!items.length) return;
     // Zweimal tippen statt Rückfrage (events.js, twice). Vor dem Entfernen prüft der Server noch einmal, dass nichts
