@@ -3450,5 +3450,11 @@ window.I18N_EN = {
 "ohne Git": "no Git",
 "{n} geändert": "{n} changed",
 "{n} PR": "{n} PR",
-"{n} PRs": "{n} PRs"
+"{n} PRs": "{n} PRs",
+"Branches": "Branches",
+"kein Agent": "no agent",
+"ohne lokalen Ordner": "no local folder",
+"Hauptordner": "Main folder",
+"PR und CI": "PR and CI",
+"Stand": "State"
 };

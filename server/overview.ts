@@ -20,7 +20,7 @@ export type ProjView = {
   name: string; dir: string; branch: string | null; dirty: number | null; upstream: string | null; ahead: number; behind: number;
   last: number | null; base: string | null; agents: string[]; worktrees: WtView[]; error?: string;
 };
-export type PrView = { number: number; title: string; url: string; draft: boolean; branch: string; ci: "ok" | "fail" | "run" | "none" };
+export type PrView = { number: number; title: string; url: string; draft: boolean; branch: string; ci: "ok" | "fail" | "run" | "none"; fork?: true };
 export type PrResult = { prs: PrView[] } | { error: string } | { none: true };
 
 // git worktree list --porcelain: Blöcke je Worktree, durch Leerzeilen getrennt; der erste ist der Hauptordner
@@ -183,7 +183,7 @@ export function parsePrList(out: string): PrView[] {
   const a = JSON.parse(out);
   if (!Array.isArray(a)) return [];
   return a.filter(p => p && typeof p.number === "number").map(p => ({
-    number: p.number, title: String(p.title || ""), url: String(p.url || ""), draft: !!p.isDraft, branch: String(p.headRefName || ""),
+    number: p.number, title: String(p.title || ""), url: String(p.url || ""), draft: !!p.isDraft, branch: String(p.headRefName || ""), ...(p.isCrossRepository ? { fork: true as const } : {}),
     ci: ciOf((Array.isArray(p.statusCheckRollup) ? p.statusCheckRollup : []).map(CHECK_STATE)),
   }));
 }
@@ -197,7 +197,7 @@ export async function prsOf(exec: Exec, dir: string, fresh = false, now = Date.n
   const remote = await exec(["git", "-C", dir, ...SAFE, "remote"], { timeoutMs: 5000, env: ENV });
   if (remote.code !== 0 || !remote.out.trim()) r = { none: true };
   else {
-    const g = await exec(["gh", "pr", "list", "--state", "open", "--limit", "30", "--json", "number,title,url,isDraft,headRefName,statusCheckRollup"],
+    const g = await exec(["gh", "pr", "list", "--state", "open", "--limit", "30", "--json", "number,title,url,isDraft,headRefName,isCrossRepository,statusCheckRollup"],
       { cwd: dir, timeoutMs: 20_000, env: { ...ENV, ...gitEnv(SAFE) } }).catch((e: any) => ({ code: 127, out: "", err: String(e?.message || e) }));
     if (g.code === 0) { try { r = { prs: parsePrList(g.out) }; } catch { r = { error: "Antwort von gh unlesbar" }; } }
     else r = { error: (g.code === 127 ? "gh fehlt" : g.err.trim().split("\n").filter(Boolean).pop() || "gh: Code " + g.code).slice(0, 200) };

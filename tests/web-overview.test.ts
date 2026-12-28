@@ -37,7 +37,13 @@ test("Projekte: Git-Stand, PRs mit CI und Worktrees im Projekt, Aufräumen mit z
     await until(() => d.querySelector(".ovpr"));
     const head = d.querySelector("#p-main .projhead")!.textContent;
     for (const s of ["main", "3 Dateien geändert", "↑2", "↓1"]) expect(head).toContain(s);
-    expect(d.querySelector(".ovpr .cic.bad")).not.toBeNull();
+    // Je Branch eine Zeile: Hauptordner mit seinem Agent, der PR mit CI steht bei seinem Branch, Verwaistes unten
+    const rows = () => [...d.querySelectorAll(".wtr:not(.wthead)")] as any[];
+    expect(rows().map(r => r.querySelector(".ovbr").textContent)).toEqual(["main", "wip", "fertig", "nein"]);
+    expect(rows()[0].querySelector('[data-agent="w1:p2"]')).not.toBeNull();
+    expect(rows()[0].querySelector("[data-wt-menu]")).toBeNull();
+    expect(rows()[1].querySelector(".ovpr .cic.bad")).not.toBeNull();
+    expect(d.querySelectorAll(".ovpr").length).toBe(1);
     expect(d.querySelector(".ovpr a")!.getAttribute("href")).toBe("https://github.com/a/b/pull/12");
     // Worktrees: zwei verwaist mit Knopf, einer nicht gepusht ohne
     expect(d.querySelectorAll("[data-ov-clean]").length).toBe(2);

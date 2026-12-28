@@ -9,7 +9,7 @@
   const ago = (...a) => H.ago(...a);
   const renderList = (...a) => H.renderList(...a);
   const toast = (...a) => H.toast(...a);
-  H.share({ ovBusy, ovClean: clean, ovCleanBtn, ovEnsure, ovErrHTML, ovHead, ovOrphans, ovPrsHTML, ovReload, ovRow, ovWorktrees });
+  H.share({ ovBusy, ovClean: clean, ovCleanBtn, ovEnsure, ovErrHTML, ovHead, ovOrphans, ovPrHTML, ovPrs, ovReload, ovRow, ovWorktrees });
 
   let data = null, prs = null, err = "", loading = false, cleaning = false;
   const paint = () => { if (state.list === "projects") renderList(); };
@@ -28,29 +28,25 @@
   }
 
   const base = p => String(p || "").split("/").pop();
-  const CI = { ok: '<span class="cic ok" aria-label="Erfolgreich">✓</span>', fail: '<span class="cic bad" aria-label="Fehlgeschlagen">✕</span>', run: '<span class="cic run" aria-label="Läuft"></span>', none: "" };
+  const ciIc = s => ({ ok: ["ok", "Erfolgreich", "✓"], fail: ["bad", "Fehlgeschlagen", "✕"], run: ["run", "Läuft", ""] })[s];
+  const ciHTML = s => { const c = ciIc(s); return c ? '<span class="cic ' + c[0] + '" role="img" aria-label="' + esc(T(c[1])) + '" title="' + esc(T(c[1])) + '">' + c[2] + '</span>' : ""; };
   const link = (u, inner) => webUrl(u) ? '<a href="' + esc(webUrl(u)) + '" target="_blank" rel="noopener noreferrer">' + inner + '</a>' : inner;
   // Verwaiste Worktrees, eines Projekts oder aller
   function ovOrphans(name) { return data ? data.projects.filter(p => !name || p.name === name).flatMap(p => p.worktrees.filter(w => w.orphan).map(w => ({ project: p.name, dir: w.dir }))) : []; }
 
-  function agentsHTML(ids) {
-    const list = ids.map(id => H.byId(id)).filter(Boolean);
-    if (!list.length) return "";
-    return '<div class="ovagents wtmore">' + list.map(a => '<button type="button" class="ovagent" data-ov-agent="' + esc(a.id) + '"><span class="dot ' + esc(a.status || "idle") + '"></span><span data-noi18n>' + esc(a.title || a.project) + '</span></button>').join("") + '</div>';
-  }
   const find = name => data && data.projects.find(p => p.name === name);
-  // Offene PRs eines Projekts: { n: Anzahl (null: noch unbekannt), html }, null ohne GitHub
-  function ovPrsHTML(name) {
+  // Offene PRs eines Projekts: { list, note: Hinweis darunter (lädt, Fehler, keine) }, null ohne Git oder ohne GitHub
+  function ovPrs(name) {
     if (!find(name) || (prs && !prs.gh)) return null;
-    if (!prs) return { n: null, html: '<div class="ovline muted">PRs werden geladen …</div>' };
+    if (!prs) return { list: [], note: '<div class="ovline muted">PRs werden geladen …</div>' };
     const r = prs.projects && prs.projects[name];
-    if (!r) return prs.error ? { n: null, html: '<div class="ovline warn" data-noi18n>' + esc(prs.error) + '</div>' } : null;
+    if (!r) return prs.error ? { list: [], note: '<div class="ovline warn" data-noi18n>' + esc(prs.error) + '</div>' } : null;
     if (r.none) return null;
-    if (r.error) return { n: null, html: '<div class="ovline warn"><span>GitHub: </span><span data-noi18n>' + esc(r.error) + '</span></div>' };
-    if (!r.prs.length) return { n: 0, html: '<div class="ovline muted">Keine offenen PRs</div>' };
-    return { n: r.prs.length, html: '<div class="ovprs">' + r.prs.map(x => '<div class="ovpr">' + (CI[x.ci] || '<span class="cic"></span>') + '<div class="ovprt">' + link(x.url, '<b data-noi18n>#' + x.number + '</b> <span data-noi18n>' + esc(x.title) + '</span>') +
-      '<span class="ovbr" data-noi18n>' + esc(x.branch || "") + '</span></div>' + (x.draft ? '<span class="ovtag">Entwurf</span>' : "") + '</div>').join("") + '</div>' };
+    if (r.error) return { list: [], note: '<div class="ovline warn"><span>GitHub: </span><span data-noi18n>' + esc(r.error) + '</span></div>' };
+    return { list: r.prs, note: r.prs.length ? "" : '<div class="ovline muted">Keine offenen PRs</div>' };
   }
+  // Ein PR in der Zeile seines Branches: CI, Nummer, Titel
+  function ovPrHTML(x) { return '<span class="ovpr">' + ciHTML(x.ci) + link(x.url, '<b>#' + x.number + '</b> ' + esc(x.title)) + (x.draft ? '<span class="ovtag">' + esc(T("Entwurf")) + '</span>' : "") + '</span>'; }
   function ovBusy() { return loading; }
   function ovReload() { loadOverview(true); paint(); }
   function ovErrHTML() { return err ? '<div class="hint" role="alert" data-noi18n>' + esc(T("Übersicht nicht geladen: {fehler}", { fehler: I18N.tr(err) })) + '</div><div class="btnrow"><button type="button" class="btn small" data-ov-reload>Neu laden</button></div>' : ""; }
@@ -77,21 +73,21 @@
     if (n) l.push(PL(n, "{n} PR", "{n} PRs"));
     return l.join(" · ");
   }
-  // Worktrees eines Projekts außer dem Hauptordner: Daten für die Zeile, Stand als Marken (tags), Grund und Agents (more)
+  // Hauptordner und Worktrees eines Projekts: Daten für die Zeile, Stand als Marken (tags), dazu der Grund (more)
   function ovWorktrees(name) {
     const p = find(name);
-    return !p ? [] : p.worktrees.filter(w => !w.main).map(w => {
+    return !p ? [] : p.worktrees.map(w => {
       const tags = [];
       if (w.missing) tags.push('<span class="ovtag warn">' + esc(T("Ordner fehlt")) + '</span>');
       else {
         tags.push(w.dirty === null ? '<span class="ovtag warn">' + esc(T("unbekannt")) + '</span>' : w.dirty ? '<span class="ovtag warn">' + esc(PL(w.dirty, "{n} Datei geändert", "{n} Dateien geändert")) + '</span>' : '<span class="ovtag ok">' + esc(T("sauber")) + '</span>');
         tags.push(w.pushed ? '<span class="ovtag ok">' + esc(T("gepusht")) + '</span>' : w.upstream ? '<span class="ovtag warn">' + esc(T("{n} ungepusht", { n: w.ahead })) + '</span>' : '<span class="ovtag">' + esc(T("ohne Upstream")) + '</span>');
-        if (w.merged !== null) tags.push(w.merged ? '<span class="ovtag ok">' + esc(T("gemergt")) + '</span>' : '<span class="ovtag">' + esc(T("nicht gemergt")) + '</span>');
+        if (w.behind) tags.push('<span class="ovtag">' + esc("↓" + w.behind) + '</span>');
+        if (w.merged !== null && !w.main) tags.push(w.merged ? '<span class="ovtag ok">' + esc(T("gemergt")) + '</span>' : '<span class="ovtag">' + esc(T("nicht gemergt")) + '</span>');
       }
-      if (w.agents.length) tags.push('<span class="ovtag run">' + esc(T("Agent läuft")) + '</span>');
       if (w.app) tags.push('<span class="ovtag">' + esc(T("von der App")) + '</span>');
       const why = !w.orphan && w.why && !w.agents.length && w.why !== "Geänderte Dateien" && w.why !== "Nicht gepusht" ? '<div class="ovline muted wtmore">' + esc(T(w.why)) + '</div>' : "";
-      return { project: p.name, name: base(w.dir), dir: w.dir, branch: w.branch, missing: w.missing, orphan: w.orphan, tags: tags.join(""), more: why + agentsHTML(w.agents) };
+      return { project: p.name, name: base(w.dir), dir: w.dir, main: w.main, branch: w.branch, upstream: w.upstream, agents: w.agents, missing: w.missing, orphan: w.orphan, tags: tags.join(""), more: why };
     });
   }
   // Aufräumen: ein Worktree (w.dir) oder alle verwaisten des Projekts
@@ -114,10 +110,9 @@
   }
 
   document.addEventListener("click", e => {
-    const t = e.target.closest && e.target.closest("[data-ov-agent], [data-ov-clean], [data-ov-clean-all], [data-ov-reload]");
+    const t = e.target.closest && e.target.closest("[data-ov-clean], [data-ov-clean-all], [data-ov-reload]");
     if (!t) return;
     e.stopPropagation();
-    if (t.dataset.ovAgent) { H.openAgent(t.dataset.ovAgent); return; }
     if (t.hasAttribute("data-ov-reload")) { ovReload(); return; }
     const items = t.hasAttribute("data-ov-clean-all") ? ovOrphans(t.dataset.ovCleanAll) : [{ project: t.dataset.ovClean, dir: t.dataset.ovDir }];
     if (!items.length) return;

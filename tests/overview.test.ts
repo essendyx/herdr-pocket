@@ -67,6 +67,8 @@ test("ciOf und parsePrList", () => {
   expect(ciOf(["run", "fail"])).toBe("fail");
   const p = parsePrList(JSON.stringify([{ number: 7, title: "T", url: "https://x/7", isDraft: true, headRefName: "feat", statusCheckRollup: [{ conclusion: "FAILURE" }] }, { title: "kaputt" }]));
   expect(p).toEqual([{ number: 7, title: "T", url: "https://x/7", draft: true, branch: "feat", ci: "fail" }]);
+  // PR aus einem Fork: sein Branch kann heißen wie ein eigener und gehört nicht dazu
+  expect(parsePrList(JSON.stringify([{ number: 8, headRefName: "main", isCrossRepository: true }]))[0]).toMatchObject({ branch: "main", fork: true });
 });
 
 test("overview: Repos, Worktrees mit sauber, gepusht, gemergt, Agent, verwaist; Worktree-Ordner nicht als eigenes Projekt", async () => {
