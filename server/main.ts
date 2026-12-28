@@ -44,7 +44,7 @@ import { imagePath, imageName } from "./images.ts";
 import { MAX_UPLOAD, saveUpload, uploadPath } from "./uploads.ts";
 import { cleanOld, usage as storageUsage } from "./cleanup.ts";
 import { cleanCaches, cleaning, diskUsage, listCaches, type Deps as CacheDeps } from "./caches.ts";
-import { JobStore, JobError, sendTelegram, runMessage, optimizePrompt, askText, type Spawn } from "./jobs.ts";
+import { deliverAll, JobStore, JobError, sendTelegram, runMessage, optimizePrompt, askText, type Spawn } from "./jobs.ts";
 import { buildBundle, ChatReportError, dateiListe, einreichen, nochmalEinreichen, OPTIMIZE_REPORT_SYSTEM, optimizeInputMarked, parseOptimized, Pending, readErrors, readShots, cleanView, saveLocal, severityOf, type AgentMeta, type Bundle, type EinreichenDeps } from "./chatreport.ts";
 import { matchRoute } from "./route.ts";
 import { json, fail } from "./http.ts";
@@ -704,7 +704,7 @@ const refreshClaudeNames = async () => {
   if (updateClaudeNames()) scheduleState();
 };
 setTimeout(() => void refreshClaudeNames(), 3_000); setInterval(() => void refreshClaudeNames(), 10 * 60_000);
-const baseCatalogs = () => catalogs({ kinds: FEATURES.kinds || [], home: homedir(), localModel: FEATURES.localModel, apiModel: aiSettings.baseUrl ? aiSettings.model : "", stateDir: STATE_DIR });
+const baseCatalogs = () => catalogs({ kinds: FEATURES.kinds || [], home: homedir(), apiModel: aiSettings.baseUrl ? aiSettings.model : "", stateDir: STATE_DIR });
 // Mit dem Standard-Effort je Modell aus den Einstellungen: für Agents, Aufträge und die Oberfläche. Kurze Aufrufe der
 // Hintergrund-KI (Verbessern, Gespräch, siehe aiModel) nehmen die Kataloge ohne ihn.
 const modelCatalogs = () => withEfforts(baseCatalogs(), settings.effortDefaults);
@@ -740,30 +740,29 @@ const jobSpawn: Spawn = (cmd, cwd, timeoutMs, env) => exec(cmd, { cwd, timeoutMs
 // Gruppe des Auftrags, sonst die Standardgruppe
 const jobChat = (j: { tgChat?: string }) => j.tgChat || telegramOf(STATE_DIR)?.chat || "";
 const jobs = new JobStore(STATE_DIR, jobSpawn, async (j, r) => {
-  const done: string[] = [];
-  if (j.telegram) {
+  // Jeder Weg für sich: ein Fehler bei Telegram darf Mail und Push nicht verhindern
+  return deliverAll([
+  ["telegram", !j.telegram ? null : async () => {
     const token = telegramToken(STATE_DIR), chat = jobChat(j);
     if (!token || !chat) throw new Error("Telegram ist nicht eingerichtet");
-    await sendTelegram(token, chat, runMessage(j, r)); done.push("telegram");
-  }
+    await sendTelegram(token, chat, runMessage(j, r));
+  }],
   // E-Mail verschickt die App selbst (SMTP), egal welche KI den Auftrag ausgeführt hat
-  if (j.email && FEATURES.mail) {
-    const smtp = loadSmtp(STATE_DIR);
-    if (smtp && smtpReady()) {
-      const en = L() === "en";
+  ["mail", !(j.email && FEATURES.mail && smtpReady()) ? null : async () => {
+      const smtp = loadSmtp(STATE_DIR)!, en = L() === "en";
       const text = (r.ok ? "" : tr("Der Auftrag ist fehlgeschlagen.", L()) + "\n\n") + (r.text || r.error || tr("(keine Ausgabe)", L())) + "\n\n-- \n" + appName() + ", " + (en ? "job “" : "Auftrag „") + j.name + "“, " + new Date(r.at).toLocaleString(en ? "en-US" : "de-DE");
       await sendMail(smtp, smtpPass(STATE_DIR), j.email.split(/[\s,;]+/).filter(Boolean), (r.ok ? "" : tr("Fehlgeschlagen: ", L())) + j.name, text, undefined, appName());
-      done.push("mail");
-    }
-  }
-  try { await pushHub.notifyAll({ title: tr(r.ok ? "Auftrag fertig: " : "Auftrag fehlgeschlagen: ", L()) + j.name, body: (r.text || r.error || "").slice(0, 180), pane: "" }); done.push("push"); } catch {}
-  return done;
+  }],
+  ["push", async () => { await pushHub.notifyAll({ title: tr(r.ok ? "Auftrag fertig: " : "Auftrag fehlgeschlagen: ", L()) + j.name, body: (r.text || r.error || "").slice(0, 180), pane: "" }); }],
+  ]);
 }, () => broadcastJobs(), undefined, (j): Record<string, string> => { const c = jobChat(j); return c ? { HERDR_TELEGRAM_CHAT: c } : {}; });
 // Nur vollständig eingerichtet (mit Passwort, wenn ein Benutzer eingetragen ist); sonst schickt der Agent wie früher selbst
 const smtpReady = () => { const s = loadSmtp(STATE_DIR); return !!s && (!s.user || !!smtpPass(STATE_DIR)); };
 jobs.appMail = () => !!FEATURES.mail && smtpReady();
 // Funktionsschalter Telegram aus: Aufträge schicken nichts per Telegram, auch wenn ihr eigener Schalter an ist
 jobs.appTelegram = () => FEATURES.telegram !== false;
+// Funktionsschalter E-Mail aus: weder die App noch der Agent schickt eine Mail
+jobs.mailOn = () => !!FEATURES.mail;
 // Steht ein Neustart der App bevor (Update, Versionswechsel, PR-Test, Import), startet kein neuer Lauf mehr
 jobs.hold = () => updateBusy;
 setInterval(() => jobs.tick(), 30_000);
@@ -1757,14 +1756,15 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (!b.runline && !doppelt.erstmals(a.id, text)) return json({ ok: true, doppelt: true });
     // Später zustellen (fester Zeitpunkt oder nach dem Zurücksetzen des Limits): immer über die Warteschlange
     let at: number | undefined;
-    try { at = sendAt(b, usageFor(a.kind, USAGE_SRC)); } catch (e: any) { return fail(400, e.message); }
+    try { at = sendAt(b, usageFor(a.kind, USAGE_SRC)); } catch (e: any) { doppelt.vergessen(a.id, text); return fail(400, e.message); }
     if (at) { queue.push(a.id, text, at, homeOf(a), meta); scheduleState(); return json({ queued: true, at }); }
     if (((a.status === "working" || delivery.waits(a.id)) && !b.now) || queue.locked(a.id) || delivery.applying(a.id) || atCap(a.id)) {
       queue.push(a.id, text, undefined, homeOf(a), meta); scheduleState();
       if (b.runline) { markRunSent(a, text); broadcast({ type: "feed", pane: a.id }); }
       return json({ queued: true });
     }
-    await actions.sendPrompt(a.id, text, meta);
+    // Zustellung gescheitert: ein neuer Versuch muss durch die Doppelsperre kommen
+    try { await actions.sendPrompt(a.id, text, meta); } catch (e) { doppelt.vergessen(a.id, text); throw e; }
     if (b.runline) { markRunSent(a, text); broadcast({ type: "feed", pane: a.id }); }
     return json({ ok: true });
   }

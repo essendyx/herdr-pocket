@@ -41,7 +41,7 @@ test("zwei Zeilen: Details darunter für jede Agent-Art, Fehlendes entfällt sam
   expect(t.lines("w1:p1")).toEqual(["Opus · Auto · hoch · feat/x"]);
   expect(t.lines("w1:p2")).toEqual(["Codex · gpt-5.5 · mittel"]);
   // opencode ohne weitere Angaben: die Art steht da, die Zeile bleibt
-  expect(t.lines("w1:p3")).toEqual(["Lokale KI"]);
+  expect(t.lines("w1:p3")).toEqual(["OpenCode"]);
   // Die Art steht nicht noch einmal als Marke in Zeile 1
   expect(t.row("w1:p2").querySelector(".cfgmini")).toBeNull();
   await t.end();

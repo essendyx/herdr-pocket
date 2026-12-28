@@ -176,8 +176,9 @@
     if (!o || !o.view || o.view.text == null) return;
     let v;
     try { v = await U().API.get(fsUrl(id, "read", "path=" + enc(o.path))); }
-    catch (e) { if (/gibt es nicht|not exist|404/i.test(String(e.message)) && F.open === o) { o.note = { kind: "gone" }; paintNote(id); } return; }
-    if (F.open !== o || v.hash === o.view.hash) return;
+    catch (e) { if (/gibt es nicht|not exist|404/i.test(String(e.message)) && F.open === o) { o.note = { kind: "gone" }; paintNote(id); paintTool(id); } return; }
+    // o.kept: diese fremde Fassung hat der Nutzer schon mit "Behalten" abgelehnt
+    if (F.open !== o || v.hash === o.view.hash || v.hash === o.kept) return;
     if (!o.dirty && v.text != null) {
       const ta = editorTa(id), sel = ta ? [ta.selectionStart, ta.selectionEnd] : o.sel, top = ta ? ta.scrollTop : o.scroll;
       o.view = v; o.orig = o.text = norm(v.text);
@@ -192,14 +193,18 @@
     const F = st(id), o = F.open, ta = editorTa(id);
     if (!o || !o.view || busySave) return;
     if (ta) o.text = ta.value;
+    // Datei inzwischen gelöscht: Speichern legt sie neu an, auch ohne eigene Änderung
+    if (o.note && o.note.kind === "gone") { busySave = true; paintTool(id); try { await create(id, o.path, o.text, true); } finally { busySave = false; paintTool(id); } return; }
+    // Der Editor bleibt beim Speichern bedienbar: als gespeichert gilt nur, was wirklich mitging
+    const sent = o.text;
     if (!o.dirty && !force) { U().toast("Keine Änderungen zu speichern"); return; }
     busySave = true; paintTool(id);
     try {
-      const r = await U().API.post(fsUrl(id, "save"), { path: o.path, text: o.text, base: o.view.hash, eol: o.view.eol, force: !!force });
-      o.view = { ...o.view, hash: r.hash, size: r.size, mtime: r.mtime, text: o.text };
-      o.orig = o.text; o.dirty = false; o.disk = null;
+      const r = await U().API.post(fsUrl(id, "save"), { path: o.path, text: sent, base: o.view.hash, eol: o.view.eol, force: !!force });
+      o.view = { ...o.view, hash: r.hash, size: r.size, mtime: r.mtime, text: sent };
+      o.orig = sent; o.dirty = o.text !== sent; o.disk = null; o.kept = "";
       if (o.note && /changed|restored|olddraft|gone/.test(o.note.kind)) o.note = null;
-      draftDrop(id, o.path);
+      if (o.dirty) draftPut(id, o); else draftDrop(id, o.path);
       U().toast("Gespeichert");
       const dl = F.lists[dirName(o.path)];
       if (dl && dl.entries) loadList(id, dirName(o.path), true);
@@ -440,7 +445,7 @@
   function paintTool(id) {
     const p = pane(id); if (!p) return;
     const o = st(id).open, b = p.querySelector("[data-fsave]"), dt = p.querySelector(".fdirty");
-    if (b) { b.disabled = busySave || !o || !o.dirty || !o.view.writable; b.textContent = T(busySave ? "Speichere …" : "Speichern"); }
+    if (b) { b.disabled = busySave || !o || !(o.dirty || (o.note && o.note.kind === "gone")) || !o.view.writable; b.textContent = T(busySave ? "Speichere …" : "Speichern"); }
     if (dt) dt.hidden = !(o && o.dirty);
   }
 
@@ -720,7 +725,7 @@
       else if (k === "loaddraft") { const ta = editorTa(id); o.text = o.note.draft.text; o.dirty = true; o.note = null; if (ta) ta.value = o.text; paintNote(id); paintTool(id); paintGutter(id, true); paintStatus(id); markTab(id); }
       else if (k === "dropdraft") { draftDrop(id, o.path); o.note = null; paintNote(id); }
       else if (k === "reload") { draftDrop(id, o.path); openFile(id, o.path, true); }
-      else if (k === "hide") { o.note = null; paintNote(id); }
+      else if (k === "hide") { o.kept = o.disk ? o.disk.hash : ""; o.note = null; paintNote(id); }
       return true;
     }
     return false;

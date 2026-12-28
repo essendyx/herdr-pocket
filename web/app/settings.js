@@ -22,13 +22,12 @@
     return '<div class="row"><div class="lbl">' + label + (sub ? '<small>' + sub + '</small>' : "") + '</div><button type="button" class="switch" role="switch" data-sw="' + key + '" aria-checked="' + !!on + '" aria-label="' + label + '"></button></div>';
   }
   // Nur Agents anbieten, die auf dem Rechner eingerichtet sind; die Shell geht immer
-  const KIND_CHIP = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "Lokale KI" };
+  const KIND_CHIP = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "OpenCode" };
   function kindChips(selected) {
     return [...feat().kinds, "shell"].map(k => '<button type="button" aria-pressed="' + (k === selected) + '" data-chip data-kind="' + esc(k) + '">' + esc(KIND_CHIP[k] || (k === "shell" ? "Shell" : k)) + '</button>').join("");
   }
   function kindHint(k) {
-    const m = feat().localModel;
-    return { claude: "Claude Code mit deinem Claude-Abo.", codex: "OpenAI Codex mit deinem ChatGPT-Abo.", agy: "Antigravity CLI mit deinem Google-Konto, mit den Gemini-4-Modellen deines Abos.", opencode: "opencode mit " + (m || "einem lokalen Modell") + ". Nichts verlässt das eigene Netz.", shell: "Eine leere Shell im Projektordner." }[k] || "";
+    return { claude: "Claude Code mit deinem Claude-Abo.", codex: "OpenAI Codex mit deinem ChatGPT-Abo.", agy: "Antigravity CLI mit deinem Google-Konto, mit den Gemini-4-Modellen deines Abos.", opencode: "OpenCode mit den Modellen, die dort eingerichtet sind, lokal oder in der Cloud.", shell: "Eine leere Shell im Projektordner." }[k] || "";
   }
   // Einstellungen in Bereichen: am Rechner links eine Leiste und rechts der gewählte Bereich, am Handy eine Übersicht,
   // aus der sich jeder Bereich als eigene Seite öffnet. Alle Gruppen stehen immer im DOM (nur versteckt), damit ihre
@@ -455,8 +454,7 @@
         ? row("codexFullAccess", "Codex mit vollem Zugriff", "im Container immer an, die Grenze ist der Container selbst", true, false)
         : row("codexFullAccess", "Codex mit vollem Zugriff", "startet und setzt Sitzungen fort mit --sandbox danger-full-access, ohne Sandbox", f.codexFullAccess, true)) : "") +
       kind("agy", "Antigravity", "Agent mit Google-Konto (Antigravity CLI, Gemini 4)") +
-      kind("opencode", "Lokale KI", "opencode mit lokalem Modell") +
-      (f.kinds.includes("opencode") ? '<div class="row col">' + field("fModel", "Name des lokalen Modells", f.localModel, 'placeholder="z. B. Qwen 3.5 9B" maxlength="40"') + '</div>' : "") +
+      kind("opencode", "OpenCode", "Agent mit eigenen Modellen, lokal oder in der Cloud") +
       (v.docker ? browserRow(v, row) : row("browser", "Browser-Tab", a.browser ? "Chrome der Agents ansehen und bedienen" : "nicht eingerichtet, einrichten mit install.sh", f.browser && a.browser, a.browser)) +
       row("telegram", "Telegram", "Für Aufträge, PR-Wächter und Tagesrückblick. Einrichten unter Benachrichtigungen", f.telegram, true) +
       row("mail", "E-Mail für Aufträge", a.smtp ? "Versand aus der App über deinen Mailserver (unter Benachrichtigungen, E-Mail)" : a.mailMcp ? "kein Mailserver eingerichtet, der Agent schickt über sein Mail-Werkzeug" : "unter Benachrichtigungen bei E-Mail einen Mailserver eintragen", f.mail, true) +
@@ -1185,7 +1183,7 @@
     API.put("/api/settings/optimize-prompts", { [k]: prompt }).then(v => { integ.opt = v; paintInteg("optGroup"); done(); }, e => toast(e.message));
   }
   // Text, den alle eingeschalteten Agents bei jeder Nachricht als Kontext bekommen (Hooks, opencode-Plugin), nicht nur beim Start
-  const EVERY_NAMES = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "opencode" };
+  const EVERY_NAMES = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "OpenCode" };
   function everySetHTML() {
     const v = integ.every;
     if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
@@ -1309,7 +1307,7 @@
   // nur im Speicher der Oberfläche ({ busy } oder { ok, tools, error }).
   let mcpsEd = null, mcpsDel = "";
   const mcpsHealth = {};
-  const MCPS_KIND = { claude: "Claude", codex: "Codex", opencode: "opencode", agy: "Antigravity" };
+  const MCPS_KIND = { claude: "Claude", codex: "Codex", opencode: "OpenCode", agy: "Antigravity" };
   const mcpsKind = k => MCPS_KIND[k] || k;
   const mcpsTarget = s => s.type === "remote" ? (s.url || "") : [s.command].concat(s.args || []).join(" ");
   function mcpsSetHTML() {
@@ -1489,7 +1487,7 @@
     return API.put("/api/settings/mail", body).then(v => { integ.mail = v; integ.mailSec = null; paintInteg("mailGroup"); chReload(); API.get("/api/settings/features").then(f => { integ.feat = f; paintInteg(); }); toast(body.host ? "Gespeichert" : "Mailserver entfernt"); });
   }
   // Hintergrund-KI: wer Optimierer, Zusammenfassung, Gespräch und Aufträge übernimmt
-  const AI_NAME = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "opencode", openai: "Eigene API" };
+  const AI_NAME = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "OpenCode", openai: "Eigene API" };
   function aiSetHTML() {
     const a = integ.ai;
     if (!a) return '<div class="row"><div class="lbl">Lade …</div></div>';

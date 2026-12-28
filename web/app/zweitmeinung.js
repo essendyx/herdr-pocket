@@ -9,7 +9,7 @@
   const { $, API, byId, esc, PL, state, store, T, toast } = H;
   const renderMain = (...a) => H.renderMain(...a);
   const closeSheet = (...a) => H.closeSheet(...a);
-  const NAME = { claude: "Claude", codex: "Codex", agy: "Antigravity", opencode: "opencode" };
+  const NAME = { claude: "Claude", codex: "Codex", agy: "Antigravity", opencode: "OpenCode" };
   const SEV = { high: "hoch", medium: "mittel", low: "niedrig" };
   const name = k => NAME[k] || k || "";
   const st = {};          // pane -> { avail, preferred, job, at }

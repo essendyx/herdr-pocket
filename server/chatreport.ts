@@ -94,7 +94,7 @@ export function feedMarkdown(feed: FeedItem[], who: string): string {
   return out.join("\n");
 }
 
-const KIND_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "opencode" };
+const KIND_NAMES: Record<string, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "OpenCode" };
 export const kindName = (k: string) => KIND_NAMES[k] || k;
 
 function metaRows(r: ReportInput): [string, string][] {

@@ -33,15 +33,16 @@
     const esc = U().esc;
     const last = j.last;
     const state = j.running ? '<span class="jstate run" data-noi18n>' + esc(I18N.t("läuft seit {zeit}", { zeit: new Date(j.running).toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) })) + '</span>'
-      : last ? '<span class="jstate ' + (last.ok ? "ok" : "err") + '" data-noi18n>' + esc((last.ok ? "✓" : "⚠") + " " + when(last.at) + " · " + dur(last.ms) + (last.cost ? " · " + U().usd(last.cost) : "") + (last.silent ? " · " + I18N.t("still") : "")) + '</span>' : '<span class="jstate">noch nie gelaufen</span>';
+      : last ? '<span class="jstate ' + (last.ok && !last.error ? "ok" : "err") + '" data-noi18n>' + esc((last.ok && !last.error ? "✓" : "⚠") + " " + when(last.at) + " · " + dur(last.ms) + (last.cost ? " · " + U().usd(last.cost) : "") + (last.silent ? " · " + I18N.t("still") : "")) + '</span>' : '<span class="jstate">noch nie gelaufen</span>';
     const tg = j.tgChat && data.tgGroups ? (data.tgGroups.find(g => g.id === j.tgChat) || {}).title || j.tgChat : "";
-    const to = [j.telegram && F().telegram ? "Telegram" + (tg ? " (" + tg + ")" : "") : "", j.email ? I18N.t("Mail an {an}", { an: j.email }) : ""].filter(Boolean).join(", ");
+    const to = [j.telegram && F().telegram ? "Telegram" + (tg ? " (" + tg + ")" : "") : "", j.email && F().mail ? I18N.t("Mail an {an}", { an: j.email }) : ""].filter(Boolean).join(", ");
     return '<div class="jcard' + (j.enabled ? "" : " off") + '">' +
       '<div class="jtop"><div class="jname"><b data-noi18n>' + esc(j.name) + '</b><small>' + esc(I18N.tr(j.when)) + '<span data-noi18n>' + esc(j.enabled && j.next ? " · " + I18N.t("nächster Lauf {wann}", { wann: when(j.next) }) : j.enabled ? "" : " · " + I18N.t("pausiert")) + '</span></small></div>' +
         '<button type="button" class="switch" role="switch" aria-checked="' + !!j.enabled + '" data-job-toggle="' + esc(j.id) + '" title="' + (j.enabled ? "Pausieren" : "Aktivieren") + '"></button></div>' +
       '<div class="jmeta"><span data-noi18n>' + esc(home(j.cwd)) + '</span> · ' + esc(engName(j.engine || "claude")) + ' · ' + (j.model ? '<span data-noi18n>' + esc(U().engModelName(j.engine || "claude", j.model)) + '</span>' : '<span>Standardmodell</span>') + (j.effort ? ' · ' + esc(j.effort) : "") + (to ? ' · <span data-noi18n>' + esc(to) + '</span>' : "") + '</div>' +
       '<div class="jprompt" data-noi18n>' + esc(j.prompt.length > 160 ? j.prompt.slice(0, 160) + " …" : j.prompt) + '</div>' +
       '<div class="jfoot">' + state + '</div>' +
+      (last && last.error && !j.running ? '<div class="jerr" data-noi18n>' + esc(last.error) + '</div>' : "") +
       (last && last.text && !j.running ? '<button type="button" class="jlast" data-job-runs="' + esc(j.id) + '" data-noi18n>' + esc((last.silent ? I18N.t("Nichts zugestellt:") + " " : "") + last.text.replace(/\s+/g, " ").slice(0, 200)) + '</button>' : "") +
       '<div class="btnrow"><button type="button" class="btn" data-job-run="' + esc(j.id) + '"' + (j.running ? " disabled" : "") + '>Jetzt ausführen</button><button type="button" class="btn" data-job-runs="' + esc(j.id) + '">Verlauf</button><button type="button" class="btn" data-job-edit="' + esc(j.id) + '">Bearbeiten</button><button type="button" class="btn" data-job-copy="' + esc(j.id) + '">Kopieren</button><button type="button" class="btn danger" data-job-del="' + esc(j.id) + '">Löschen</button></div>' +
     '</div>';
@@ -97,7 +98,7 @@
     if (!ed) return;
     for (const [k, id] of [["name", "jName"], ["prompt", "jPrompt"], ["email", "jEmail"], ["time", "jTime"], ["cron", "jCron"], ["tgChat", "jTgChat"]]) { const x = v(id); if (x !== undefined) ed[k] = x; }
     const p = v("jProj"), c = v("jCwd");
-    if (p !== undefined) ed.cwd = p === "__other__" ? (c || "") : p;
+    if (p !== undefined) { ed.other = p === "__other__"; ed.cwd = ed.other ? (c || "").trim() : p; }
     const mi = v("jMin"); if (mi !== undefined) ed.minute = Math.max(0, Math.min(59, Number(mi) || 0));
   }
   // Gruppe für Nachrichten dieses Auftrags: die Kurzfassung der App und alles, was der Auftrag selbst schickt (HERDR_TELEGRAM_CHAT)
@@ -110,8 +111,9 @@
   function paintEditor() {
     const esc = U().esc, e = ed;
     const root = e.root;
-    if (!e.cwd && e.projects.length) e.cwd = root + "/" + e.projects[0];
-    const inList = e.projects.some(p => e.cwd === root + "/" + p);
+    // "Anderer Ordner …" mit noch leerem Feld bleibt gewählt, sonst liefe der Auftrag im ersten Projekt
+    if (!e.cwd && !e.other && e.projects.length) e.cwd = root + "/" + e.projects[0];
+    const inList = !e.other && e.projects.some(p => e.cwd === root + "/" + p), other = e.other || (!!e.cwd && !inList);
     const chip = (attr, val, label, on) => '<button type="button" ' + attr + '="' + val + '" aria-pressed="' + !!on + '">' + label + '</button>';
     const sched = e.kind === "hourly" ? '<div class="field"><label for="jMin">Zur Minute</label><input id="jMin" type="number" min="0" max="59" value="' + e.minute + '"></div>'
       : e.kind === "custom" ? '<div class="field"><label for="jCron">Cron-Ausdruck</label><input id="jCron" value="' + esc(e.cron) + '" autocapitalize="off" spellcheck="false" placeholder="Minute Stunde Tag Monat Wochentag, z. B. 30 6 * * 1-5"></div>'
@@ -124,8 +126,8 @@
         '<button type="button" class="btn' + (e.optBusy ? " optrun" : "") + '" data-jopt' + (e.optBusy ? ' disabled aria-busy="true"' : "") + '>' + (e.optBusy ? '<span class="opt-ic" aria-hidden="true">✨</span>Verbessere …' : "✨ Mit KI verbessern") + '</button>' +
         (e.promptBefore !== null && !e.optBusy ? '<button type="button" class="btn ghost" data-jopt-undo>Rückgängig</button>' : "") + '</div></div>' +
       '<div class="field"><label for="jProj">Ordner</label><select id="jProj">' + e.projects.map(p => { const full = root + "/" + p; return '<option value="' + esc(full) + '"' + (e.cwd === full ? " selected" : "") + '>' + esc(p) + '</option>'; }).join("") +
-        '<option value="__other__"' + (e.cwd && !inList ? " selected" : "") + '>Anderer Ordner …</option></select>' +
-        '<input id="jCwd" class="jcwd" value="' + esc(inList ? "" : e.cwd) + '" placeholder="/home/…" autocapitalize="off" spellcheck="false"' + (e.cwd && !inList ? "" : " hidden") + '></div>' +
+        '<option value="__other__"' + (other ? " selected" : "") + '>Anderer Ordner …</option></select>' +
+        '<input id="jCwd" class="jcwd" value="' + esc(inList ? "" : e.cwd) + '" placeholder="/home/…" autocapitalize="off" spellcheck="false"' + (other ? "" : " hidden") + '></div>' +
       '<div class="field" role="group" aria-labelledby="jWhenL"><label id="jWhenL">Wann</label><div class="chips">' + [["daily", "Täglich"], ["weekdays", "Werktags"], ["weekly", "Wöchentlich"], ["hourly", "Stündlich"], ["custom", "Eigener Zeitplan"]].map(([k, l]) => chip("data-jkind", k, l, e.kind === k)).join("") + '</div></div>' +
       sched +
       (engines().length > 1 ? '<div class="field" role="group" aria-labelledby="jAgentL"><label id="jAgentL">Agent</label><div class="chips">' + engines().map(k => chip("data-jengine", k, esc(engName(k)), e.engine === k)).join("") + '</div></div>' : "") +
@@ -172,6 +174,8 @@
   function save() {
     if (!ed || ed.saving) return;
     readForm();
+    if (!ed.cwd) { U().toast("Bitte einen Ordner angeben"); return; }
+    if (ed.kind === "weekly" && !ed.days.length) { U().toast("Bitte mindestens einen Wochentag wählen"); return; }
     const e = ed, p = U().pickOf(e.engine, e), body = { name: e.name, cwd: e.cwd, prompt: e.prompt, engine: e.engine, model: p.model || "", effort: p.effort || "", telegram: e.telegram, tgChat: e.tgChat || "", email: e.email, enabled: e.enabled, cron: cronOf(e) };
     const req = e.id ? U().API.put("/api/jobs/" + encodeURIComponent(e.id), body) : U().API.post("/api/jobs", body);
     // Doppeltipp legt keinen zweiten Auftrag an

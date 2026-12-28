@@ -5,7 +5,7 @@
   const U = () => window.HerdrUI;
   // Wer im Gespräch antwortet: die Hintergrund-KI (Claude, Codex oder eigene API)
   // Name der KI, die das Gespräch führt (vom Server gemeldet), sonst die Hintergrund-KI
-  const WHO = { claude: "Claude", codex: "Codex", agy: "Antigravity", opencode: "Lokale KI", openai: "KI" };
+  const WHO = { claude: "Claude", codex: "Codex", agy: "Antigravity", opencode: "OpenCode", openai: "KI" };
   let talkWho = "";
   const aiWho = () => { if (WHO[talkWho]) return WHO[talkWho]; const n = U().aiName ? U().aiName() : "KI"; return n === "die KI" ? "KI" : n; };
   const $ = s => document.querySelector(s);
@@ -301,8 +301,8 @@
     b.addEventListener("click", async () => {
       b.disabled = true;
       try {
-        await U().API.post("/api/talk/" + enc(t.agent) + "/forward", { text });
-        d.textContent = I18N.t("→ An den Agent: {text}", { text }); d.className = "tline handoff";
+        const r = await U().API.post("/api/talk/" + enc(t.agent) + "/forward", { text });
+        d.textContent = I18N.t(r && r.queued ? "In der Warteschlange: {text}" : "→ An den Agent: {text}", { text }); d.className = "tline handoff";
       } catch (err) { b.disabled = false; log("sys", err.message, "err"); }
     });
     d.appendChild(document.createElement("br")); d.appendChild(b);

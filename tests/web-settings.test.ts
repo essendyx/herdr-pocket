@@ -17,7 +17,7 @@ test("Hintergrund-KI: Felder der eigenen API nur bei Eigene API, sonst ein Hinwe
     expect(g().querySelector("[data-ai-save]")).toBeNull();
     expect(g().querySelector("[data-ai-clear]")).toBeNull();
     expect(g().querySelector(".hint")!.textContent).toBe("Eigene API gespeichert, gerade nicht in Gebrauch: qwen3.5:9b auf 192.168.30.55:11434");
-    expect([...g().querySelectorAll("[data-ai-prov]")].map((b: any) => b.textContent)).toContain("opencode");
+    expect([...g().querySelectorAll("[data-ai-prov]")].map((b: any) => b.textContent)).toContain("OpenCode");
     // Eigene API wählen: Felder mit den gespeicherten Werten, Adresse bleibt beim Speichern erhalten
     (g().querySelector('[data-ai-prov="openai"]') as any).click();
     await new Promise(r => setTimeout(r, 50));
@@ -246,7 +246,7 @@ test("Nicht eingerichtete Bausteine sind ausgeblendet: Agents, Telegram, Browser
     await new Promise(r => setTimeout(r, 100));
     expect([...d.querySelectorAll("#kindChips [data-kind]")].map((b: any) => b.dataset.kind)).toEqual(["claude", "opencode", "shell"]);
     (d.querySelector('#kindChips [data-kind="opencode"]') as any).click();
-    expect(d.getElementById("kindHint")!.textContent).toContain("Qwen 3.5 9B");
+    expect(d.getElementById("kindHint")!.textContent).toContain("OpenCode mit den Modellen");
     await w.happyDOM.abort(); w.close();
     w = await boot(); d = w.document;
     (d.querySelector('.tabbar [data-tab="settings"]') as any).click();
@@ -309,7 +309,6 @@ test("Einstellungen Funktionen: an- und abschalten, nicht Installiertes grau", a
   sw("kind:opencode").click();
   await new Promise(r => setTimeout(r, 50));
   expect(calls.find(c => c.p === "/api/settings/features" && c.m === "PUT")!.body).toEqual({ kinds: ["claude", "opencode"] });
-  expect(d.getElementById("fModel")).not.toBeNull();
   calls.length = 0;
   sw("answers").click();
   await new Promise(r => setTimeout(r, 50));

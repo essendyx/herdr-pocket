@@ -15,7 +15,7 @@ export type OvAgent = { id: string; kind: string; project: string; title: string
 export type OvBriefItem = { pane: string | null; project: string; title: string; prompts: number; steps: number; files: string[]; commits: string[]; summary: string | null; lastText: string };
 export type OvBrief = { since: number; items: OvBriefItem[] };
 
-const KIND: Record<string, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "opencode" };
+const KIND: Record<string, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "OpenCode" };
 export const kindName = (k: string) => KIND[k] || k || "Agent";
 const RANK: Record<string, number> = { blocked: 0, working: 1, done: 2, idle: 3, sleep: 4 };
 const STATUS: Record<string, string> = { blocked: "wartet auf dich", working: "arbeitet", done: "fertig", idle: "bereit", sleep: "schläft (erst aufwecken, nimmt keine Aufträge an)" };

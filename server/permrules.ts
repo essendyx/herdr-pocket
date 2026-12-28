@@ -20,7 +20,8 @@ import type { Dialog } from "./prompt.ts";
 // scope "persist": der Agent merkt sich die Regel über die Sitzung hinaus, "session": nur für diese Sitzung
 export type Always = { n: number; scope: "persist" | "session" };
 
-const ALWAYS = /don't ask again|do not ask again|always allow|allow always|remember this choice|for this session|in this conversation|during this session/i;
+// Claude Code schreibt je nach Fassung don't oder don’t
+const ALWAYS = /don['’]t ask again|do not ask again|always allow|allow always|remember this choice|for this session|in this conversation|during this session/i;
 const SESSION = /this session|this conversation|this turn|until .*restart|these files/i;
 // Moduswechsel ("switch to auto mode", "switch to accept edits", "allow all edits during this session") ist keine Regel, sondern gilt für alles
 const NOT_RULE = /switch to|allow all edits|auto mode|^\s*(no|cancel|reject|deny)\b/i;

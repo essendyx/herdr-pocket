@@ -28,7 +28,7 @@ test("MCP-Server: eine kompakte Zeile je Server, browser wie jeder andere, Haken
   // grauer Punkt: noch nicht getestet
   expect(ob.querySelector(".mcpl-dot").className).toBe("mcpl-dot");
   // ein Haken je eingeschalteter Agent-Art, kurze Namen
-  expect([...ob.querySelectorAll(".mcpl-chip")].map((c: any) => c.textContent)).toEqual(["Claude", "Codex", "opencode"]);
+  expect([...ob.querySelectorAll(".mcpl-chip")].map((c: any) => c.textContent)).toEqual(["Claude", "Codex", "OpenCode"]);
   expect([...ob.querySelectorAll(".mcpl-chip")].map((c: any) => c.getAttribute("aria-checked"))).toEqual(["true", "true", "false"]);
   expect([...ob.querySelectorAll(".mcpl-btns button")].map((b: any) => b.textContent)).toEqual(["Testen", "Bearbeiten"]);
   // browser: Befehl samt Argumenten als Ziel, sonst wie jede andere Zeile

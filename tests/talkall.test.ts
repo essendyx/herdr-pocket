@@ -17,7 +17,7 @@ test("overview: wartende zuerst, mit offener Frage, Marken bleiben fest, schlafe
   expect(sortAgents(AGENTS()).map(a => a.id)).toEqual(["w1:p2", "w1:p3", "w1:p1", "sleep:s9"]);
   const o = overview(AGENTS(), { since: Date.now() - 3600_000, items: [{ pane: "w1:p1", project: "shop", title: "Checkout", prompts: 2, steps: 9, files: ["a.ts"], commits: ["Fix Checkout"], summary: "Checkout ist fertig.", lastText: "" }] }, l);
   expect(o.indexOf("[A1] Codex, Projekt api")).toBeGreaterThan(0);
-  expect(o.indexOf("[A1]")).toBeLessThan(o.indexOf("[A2] opencode"));
+  expect(o.indexOf("[A1]")).toBeLessThan(o.indexOf("[A2] OpenCode"));
   expect(o).toContain("Offene Freigabe: Bash: Do you want to proceed?");
   expect(o).toContain("1) Yes  2) Yes, always  3) No");
   expect(o).toContain("Warteschlange: 2 Nachrichten");

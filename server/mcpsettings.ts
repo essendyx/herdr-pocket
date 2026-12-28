@@ -207,8 +207,6 @@ function defs(): Def[] {
     feat("features.browser", "browser", "Browser tab (only when the agent browser is set up)"),
     feat("features.agent_tips", "agentTips", "Own tips for Codex, Antigravity and opencode"),
     feat("features.codex_full_access", "codexFullAccess", "Start Codex with --sandbox danger-full-access. Security relevant: Codex may then change anything on the server"),
-    { key: "features.local_model_name", src: "features", type: "string", maxLength: 40, default: "", description: 'Display name of the model behind opencode ("Local AI · …"), empty for none',
-      get: v => v.features?.localModel || "", put: (b, x) => { b.localModel = x; } },
     { key: "features.answer_buttons", src: "features", type: "boolean", description: "Rule in the agents' global instructions to end answers with answer buttons the app shows",
       get: v => v.answers?.state === "an", note: v => (v.answers?.state === "teil" ? "Only on for some agent kinds" : undefined), put: (b, x) => { b.answers = x; } },
     { key: "features.usage_statusline", src: "features", type: "boolean", description: "Claude Code status line that reports the subscription usage to the app",

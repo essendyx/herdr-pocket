@@ -168,7 +168,7 @@ export async function buildDayReport(o: { sources: DaySource[]; from: number; to
 }
 
 // ---------- Darstellung ----------
-const KIND: Record<string, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "opencode" };
+const KIND: Record<string, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "OpenCode" };
 const loc = (l: Lang) => (l === "en" ? "en-US" : "de-DE");
 export const usd = (x: number, l: Lang) => {
   const n = x.toLocaleString(loc(l), { minimumFractionDigits: 2, maximumFractionDigits: 2 });

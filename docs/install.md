@@ -42,7 +42,6 @@ The app only shows what is set up. The wizard writes `~/.config/herdr-app/featur
 | Key | Meaning | Detected without the file |
 |---|---|---|
 | `kinds` | agents offered under "new agent" (`claude`, `codex`, `agy`, `opencode`) | installed commands |
-| `localModel` | name shown for opencode, e.g. `Qwen 3.5 9B` | empty |
 | `telegram` | Telegram in settings and jobs; it can only be switched off once no job uses Telegram anymore, and jobs can only turn Telegram on while it is on | on |
 | `mail` | e-mail field in jobs | an SMTP server (Settings, E-Mail, or the installer) |
 | `search` | search across all transcripts | `rg` installed |

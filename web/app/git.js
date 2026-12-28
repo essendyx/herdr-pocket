@@ -83,7 +83,7 @@
   }
   function reviewSend() {
     const id = state.agent, list = reviewOf(id); if (!id || !list.length) return;
-    act(() => API.post("/api/agents/" + H.enc(id) + "/prompt", H.markedBody(reviewText(list))), "Review gesendet")
+    H.promptAgent(id, H.markedBody(reviewText(list)), "Review gesendet")
       .then(() => { saveReviews(id, reviewOf(id).filter(c => !list.includes(c))); state.view = "chat"; renderMain(); loadFeed(id); }).catch(() => {});
   }
   // Tippen auf eine Diff-Zeile im Tab Änderungen: Kommentar dazu (nicht beim Markieren von Text)
@@ -120,7 +120,11 @@
   async function loadDiff(id, path, quiet) {
     const k = id + "\0" + path;
     if (!quiet) { gdiff[k] = "load"; renderMain(); }
-    try { gdiff[k] = await API.get("/api/agents/" + H.enc(id) + "/git/diff?path=" + H.enc(path)); } catch (e) { gdiff[k] = { error: e.message }; }
+    let d;
+    try { d = await API.get("/api/agents/" + H.enc(id) + "/git/diff?path=" + H.enc(path)); } catch (e) { d = { error: e.message }; }
+    // Inzwischen zugeklappt: nicht wieder aufklappen
+    if (!(k in gdiff)) return;
+    gdiff[k] = d;
     if (state.agent === id && state.view === "changes") renderMain();
   }
   function gdiffHTML(d, path) {
@@ -190,7 +194,7 @@
   }
   // Vorlagen (Snippets): auf dem Server gespeichert, auf jedem Gerät gleich. Tippen fügt den Text ins Eingabefeld ein,
   // an der Cursorposition, wenn das Feld beim Öffnen den Fokus hatte, sonst hinten an.
-  let snips = null, snipEdit = null, snipAt = null, snipBusy = false;
+  let snips = null, snipErr = "", snipEdit = null, snipAt = null, snipBusy = false;
   document.addEventListener("pointerdown", e => {
     if (!e.target.closest || !e.target.closest("[data-snippets]")) return;
     const ta = $("#msg");
@@ -204,16 +208,17 @@
       '<div class="btnrow"><button type="button" class="btn primary" data-snip-save style="flex:1">Speichern</button>' + (e.id ? '<button type="button" class="btn danger" data-snip-del>Löschen</button>' : "") + '<button type="button" class="btn" data-snip-back>Zurück</button></div></div></div>';
     const list = snips || [];
     return '<div class="sheet-wrap" data-close><div class="sheet gutter snsheet" role="dialog" aria-label="Vorlagen"><div class="grab"></div><h2>Vorlagen</h2>' +
-      (!snips ? '<div class="loading">Lade …</div>' : !list.length ? '<div class="hint">Noch keine Vorlagen. Häufige Aufträge einmal speichern und dann mit einem Tippen einfügen.</div>'
+      (!snips ? (snipErr ? '<div class="hint">' + esc(snipErr) + '</div><div class="btnrow"><button type="button" class="btn" data-snippets>Neu laden</button></div>' : '<div class="loading">Lade …</div>') : !list.length ? '<div class="hint">Noch keine Vorlagen. Häufige Aufträge einmal speichern und dann mit einem Tippen einfügen.</div>'
         : '<div class="snlist">' + list.map(x => '<div class="snrow"><button type="button" class="snuse" data-snip-use="' + esc(x.id) + '"><b data-noi18n>' + esc(x.title) + '</b><small data-noi18n>' + esc(x.text.replace(/\s+/g, " ").slice(0, 140)) + '</small></button>' +
           '<button type="button" class="iconbtn" data-snip-edit="' + esc(x.id) + '" title="Bearbeiten" aria-label="Bearbeiten"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></svg></button></div>').join("") + '</div>') +
-      '<div class="stack"><button type="button" class="btn" data-snip-new>+ Neue Vorlage</button><button type="button" class="btn" data-snip-draft>Entwurf als Vorlage speichern</button><button type="button" class="btn" data-close-btn>Schließen</button></div></div></div>';
+      '<div class="stack">' + (snips ? '<button type="button" class="btn" data-snip-new>+ Neue Vorlage</button><button type="button" class="btn" data-snip-draft>Entwurf als Vorlage speichern</button>' : "") + '<button type="button" class="btn" data-close-btn>Schließen</button></div></div></div>';
   }
   // Nur neu zeichnen, solange das Sheet offen ist (eine späte Antwort öffnet es nicht wieder)
   const paintSnips = force => { const h = $("#sheetHost"); if (force || h.querySelector(".snsheet")) h.innerHTML = snipHTML(); };
   function openSnippets() {
-    snipEdit = null; paintSnips(true);
-    API.get("/api/snippets").then(r => { snips = r.snippets || []; if (!snipEdit) paintSnips(); }).catch(e => { snips = snips || []; toast(e.message); paintSnips(); });
+    snipEdit = null; snipErr = ""; paintSnips(true);
+    // Ohne geladene Liste kein Speichern: der Server ersetzt immer die ganze Liste, die übrigen Vorlagen wären weg
+    API.get("/api/snippets").then(r => { snips = r.snippets || []; if (!snipEdit) paintSnips(); }).catch(e => { snipErr = e.message || "Fehler"; toast(snipErr); if (!snipEdit) paintSnips(); });
   }
   function snipInsert(text) {
     const ta = $("#msg"); if (!ta) return;
@@ -226,7 +231,7 @@
     try { ta.focus(); ta.setSelectionRange(pos, pos); } catch (_) {}
   }
   async function snipSave(list, okText) {
-    if (snipBusy) return false;
+    if (snipBusy || !snips) return false;
     snipBusy = true;
     try { snips = (await API.put("/api/snippets", { snippets: list })).snippets || []; if (okText) toast(okText); return true; }
     catch (e) { toast(e.message || "Speichern ging nicht"); return false; }

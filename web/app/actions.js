@@ -36,7 +36,7 @@
     try {
       await API.post("/api/agents/" + enc(id) + "/answer", { hash, option });
       const al = a.dialog.always;
-      const msg = option === "esc" ? "Abgelehnt" : option === "submit" ? "Abgesendet" : a.dialog.multi ? "" : a.dialog.kind === "question" ? "Gesendet" : al && al.n === option ? (al.scope === "persist" ? "Immer erlaubt" : "Für die Sitzung erlaubt") : "Erlaubt";
+      const msg = option === "esc" || (a.dialog.kind === "permission" && option === a.dialog.deny) ? "Abgelehnt" : option === "submit" ? "Abgesendet" : a.dialog.multi ? "" : a.dialog.kind === "question" ? "Gesendet" : al && al.n === option ? (al.scope === "persist" ? "Immer erlaubt" : "Für die Sitzung erlaubt") : "Erlaubt";
       if (msg) toast(msg);
     } catch (e) {
       toast(e.status === 409 ? "Frage hat sich geändert, Ansicht aktualisiert" : e.message);
@@ -116,19 +116,21 @@
       const full = H.pathsMarked(key, text.trim()), v = full.text;
       if (!v) { const ta = $("#msg"); if (ta && keyNow() === key) ta.focus(); return; }
       const a = agent && byId(agent);
-      if (a && a.status === "blocked" && (a.dialog || {}).freeText) {
+      // Mit Zeitpunkt ist es keine Antwort auf die offene Frage, sondern eine Nachricht für die Warteschlange
+      const reply = !later && a && a.status === "blocked" && (a.dialog || {}).freeText;
+      if (reply) {
         const seen = dialogSeen[agent];
         if (!seen || Date.now() - seen.at < SETTLE_MS) { toast("Neue Frage, bitte erst lesen"); return; }
       }
       raw = text; writeDraft(key, ""); closeSlash();
       const auth = agent && (feeds[agent] || {}).auth;
       if (shell) { await API.post("/api/panes/" + enc(shell) + "/line", { text: v }); }
-      else if (auth && auth.paste) {
+      else if (auth && auth.paste && !later) {
         // MCP-Anmeldung wartet auf die Adresse aus dem Browser: direkt dorthin, nicht in die Warteschlange
         await API.post("/api/agents/" + enc(agent) + "/auth", { text: v });
         toast("Adresse an die Anmeldung geschickt"); setTimeout(() => loadFeed(agent), 1500);
       }
-      else if (a && a.status === "blocked" && (a.dialog || {}).freeText) {
+      else if (reply) {
         await API.post("/api/agents/" + enc(agent) + "/answer", { hash: a.dialog.hash, ...H.markedBody(full) });
         toast("Antwort gesendet"); setTimeout(refreshState, 600);
       } else {
@@ -352,7 +354,7 @@
     confirmSheet("Umbenennen", "Der Name steht danach in der Liste und im Fenstertitel. Geht nur, wenn der Agent nicht arbeitet.", [
       { l: "Umbenennen", kind: "primary", act: async v => {
         const name = String(v || "").trim(); if (!name) { toast("Name fehlt"); return; }
-        try { await API.post("/api/agents/" + enc(a.id) + "/rename", { name }); toast("Umbenannt: " + name); } catch (e) { toast(e.message); }
+        try { await API.post("/api/agents/" + enc(a.id) + "/rename", { name }); toast(T("Umbenannt: {name}", { name })); } catch (e) { toast(e.message); }
       } },
       // Ohne Tippen: die KI liest den Verlauf und vergibt den Namen
       { l: "Namen mit KI neu setzen", act: () => renameAi(a) },
@@ -394,9 +396,12 @@
     // Aus der Warteschlange eines anderen Chats (moveQueued): der Server nimmt sie dort erst heraus, wenn der neue Agent sie hat
     const src = ($("#sheetHost .sheet") || { dataset: {} }).dataset, fromQueue = src.qid ? "/api/agents/" + enc(src.qagent) + "/queue/" + enc(src.qid) + "/newchat" : "";
     if (fromQueue && !body.prompt.trim()) { toast("Nachricht fehlt"); return; }
-    closeSheet(); toast("Starte …");
+    // Das Fenster bleibt bis zum Erfolg offen: scheitert der Start, ist der Auftragstext noch da
+    const sh = $("#sheetHost .sheet"), go = $("#sheetHost [data-start]");
+    if (go) { if (go.disabled) return; go.disabled = true; go.textContent = T("Starte …"); }
     try {
       const r = await API.post(fromQueue || "/api/agents", body);
+      if (sh && sh === $("#sheetHost .sheet")) closeSheet();
       if (np) H.projects = [];
       // Neuer Worktree-Ordner: Projektliste gleich neu laden, damit er beim nächsten Mal zur Wahl steht
       if (r.worktree) API.get("/api/projects").then(setProjects).catch(() => { H.projects = []; });
@@ -404,7 +409,7 @@
       if (kind === "shell") setTimeout(() => openShell(r.pane), 1500);
       else openWhenListed(r.pane);
       if (fromBacklog && r.pane && window.HerdrBacklog) window.HerdrBacklog.started(fromBacklog, r.pane);
-    } catch (e) { toast(e.message); }
+    } catch (e) { toast(e.message); if (go) { go.disabled = false; go.textContent = T("Starten"); } }
   }
   // Autonomer Modus eines laufenden Agents (Knopf im Kopf): nach Rückfrage an oder aus, der Server schickt dem Agent die Anweisung
   // Zusatz bei jeder Nachricht nur in diesem Chat an oder aus. Sofort umschalten, bei einem Fehler zurück
