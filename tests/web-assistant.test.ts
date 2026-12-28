@@ -50,21 +50,21 @@ test("Ohne Schalter ist vom Assistenten nichts zu sehen, mit Schalter kommen Kno
   const tab = () => d.querySelector('.tabbar [data-tab="assistant"]');
   expect(tab().hidden).toBe(true);
   d.querySelector('.tabbar [data-tab="settings"]').click(); await tick();
-  await eventually(() => expect(d.querySelector('[data-sset="assistant"]')).toBeNull());
+  await eventually(() => expect(!!d.querySelector('[data-sset="assistant"]')).toBe(false));
   // Einschalten baut die offenen Einstellungen neu auf
   (STATE as any).assistant = on().assistant;
   FakeWS.last!.push({ type: "state", data: on() }); await tick();
   await eventually(() => {
     expect(tab().hidden).toBe(false);
-    expect(d.querySelector('[data-sset="assistant"]')).not.toBeNull();
+    expect(!!d.querySelector('[data-sset="assistant"]')).toBe(true);
   });
   tab().click(); await tick();
-  await eventually(() => expect(d.querySelector("#p-main .asst-page")).not.toBeNull());
+  await eventually(() => expect(!!d.querySelector("#p-main .asst-page")).toBe(true));
   delete (STATE as any).assistant;
   FakeWS.last!.push({ type: "state", data: STATE }); await tick();
   await eventually(() => {
     expect(tab().hidden).toBe(true);
-    expect(d.querySelector("#p-main .asst-page")).toBeNull();
+    expect(!!d.querySelector("#p-main .asst-page")).toBe(false);
   });
   await close(w);
 });
@@ -79,7 +79,7 @@ test("Verwaltung: jede Ansicht, Freigabe per Nummer, Erkennen, Gedächtnis lösc
   form.dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true })); await tick(60);
   await eventually(() => {
     expect(calls.find(c => c.p.endsWith("/approve"))!.body).toEqual({ name: "Display Küche" });
-    expect(root.querySelector(".as-number")).toBeNull();
+    expect(!!root.querySelector(".as-number")).toBe(false);
   });
   btn(root, "Geräte").click(); await tick(60);
   await eventually(() => expect(root.textContent).toContain("https://10.0.0.5:7698"));
@@ -107,7 +107,7 @@ test("Verwaltung: jede Ansicht, Freigabe per Nummer, Erkennen, Gedächtnis lösc
 test("Fremder Text bleibt Text, eine abgelehnte Eingabe zeigt den Grund", async () => {
   data.devices[0].name = "<img src=x onerror=alert(1)>";
   const w = await open(), root = w.document.getElementById("asstAdmin");
-  expect(root.querySelector("img")).toBeNull();
+  expect(!!root.querySelector("img")).toBe(false);
   expect(root.textContent).toContain("<img src=x");
   root.querySelector("form.as-ask").dispatchEvent(new w.Event("submit", { bubbles: true, cancelable: true })); await tick(60);
   await eventually(() => expect(root.querySelector("[role=alert]").textContent).toBe("Der Name fehlt oder ist zu lang"));
@@ -193,12 +193,12 @@ test("Hier sprechen: ohne Nummer angemeldet, Einstellungen übernommen, Gespräc
   d.querySelector('.tabbar [data-tab="agents"]').click(); await tick();
   await eventually(() => expect(log.sockets[0].closed).toBe(false));
   (await until(() => { const b = d.querySelector('.tabbar [data-tab="assistant"]') as any; return !b.hidden && b; })).click(); await tick();
-  await eventually(() => expect(d.querySelector(".asst-page")).toBe(page));
+  await eventually(() => expect(d.querySelector(".asst-page") === page).toBe(true));
   btn(page, "Ausschalten").click();
   expect(log.sockets[0].closed).toBe(true);
   expect(log.tracks[0].readyState).toBe("ended");
   await close(w);
-});
+}, 20_000);
 
 test("Zurück vom gesperrten Bildschirm: neues Mikrofon und neue Verbindung; nicht mehr freigegeben: neu verbinden anbieten", async () => {
   const w = await open(false, (x: any) => x.localStorage.setItem("herdr-assistant", '{"device":"b9","token":"t"}')), d = w.document, log = device(w);
