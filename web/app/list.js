@@ -229,11 +229,12 @@
   // Schlafender Agent: ausgegraut mit hohlem Punkt, Tippen weckt ihn auf und öffnet den Chat
   function sleepCardHTML(a, inGroup, g) {
     const cid = cardId(a.id), t = titleOf(a, inGroup), lines = rowLines(inGroup), low = lines.some(p => p.includes("title"));
+    const draft = (g || [a]).find(x => hasDraft(x.id));
     const title = '<span class="title" id="' + cid + 't"><b class="zz" data-i18n>Schläft</b>' + (t ? ' · ' + esc(t) : "") + '</span>';
-    return '<div class="card arow sleeping' + rowCls(low) + (inGroup ? " noproj" : "") + '" data-card="' + esc(a.id) + '">' +
+    return '<div class="card arow sleeping' + rowCls(low) + (inGroup ? " noproj" : "") + (draft ? " hasdraft" : "") + '" data-card="' + esc(a.id) + '">' +
       '<button type="button" class="cardhit" data-wake="' + esc(a.sessionId) + '" title="Schläft, tippen zum Aufwecken" aria-labelledby="' + labelIds(cid, inGroup) + '"></button>' +
       tileHTML(a) + (g ? countHTML(g) : "") + '<span class="dot sleep"></span>' + projHTML(a, cid, inGroup) + (low ? "" : title) +
-      '<span class="time">' + originHTML(a) + (g ? "" : '<button type="button" class="rowx hov forget' + armCls("forget:" + a.sessionId) + '" data-armkey data-forget="' + esc(a.sessionId) + '" title="Aus der Liste entfernen" aria-label="Aus der Liste entfernen">' + X_SVG + '</button>') +
+      '<span class="time">' + (draft ? draftHTML(draft) : "") + originHTML(a) + (g ? "" : '<button type="button" class="rowx hov forget' + armCls("forget:" + a.sessionId) + '" data-armkey data-forget="' + esc(a.sessionId) + '" title="Aus der Liste entfernen" aria-label="Aus der Liste entfernen">' + X_SVG + '</button>') +
       '<span class="ago" id="' + cid + 's">' + esc(ago(a.lastActive || a.sleptAt)) + '</span></span>' + (g ? groupRows(a, g, lines, title, cid) : rowsHTML(a, lines, title)) + '</div>';
   }
   // Ehemaliger Agent (beendet, Fenster zu, VM neu gestartet; über stop_agent archiviert): ausgegraut, Tippen setzt die
@@ -334,6 +335,8 @@
     if (card) { if (card.classList.contains("waking")) return; card.classList.add("waking"); if (z) z.textContent = "Wecke auf …"; }
     try {
       const r = await API.post("/api/sleeping/" + H.enc(sid) + "/wake");
+      // Sein Entwurf wartet dann schon im neuen Fenster, auch bevor herdr die Sitzung kennt
+      H.moveDraft("zz:" + sid, r.pane);
       // Bis herdr den Agent meldet, dauert es einen Moment
       for (let i = 0; i < 40 && !byId(r.pane); i++) { if (i % 4 === 3) refreshState(); await waitMs(250); }
       if (byId(r.pane)) openAgent(r.pane); else toast("Aufgeweckt, erscheint gleich in der Liste");
