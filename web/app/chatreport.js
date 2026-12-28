@@ -95,12 +95,10 @@
     (cr.shots.length < MAX_SHOTS ? '<label class="cr-add"><input type="file" id="crFiles" accept="image/png,image/jpeg,image/webp" multiple hidden><span>+ ' + esc(T("Bild")) + '</span></label>' : "") + '</div>';
   function html() {
     const a = byId(cr.agent), p = cr.prev, head = T("Fehler in diesem Chat melden");
-    const wrap = inner => '<div class="sheet-wrap" data-close><div class="sheet gutter report cr" role="dialog" aria-label="' + esc(head) + '"><div class="grab"></div><h2>' + esc(head) + '</h2>' + inner + '</div></div>';
+    const wrap = inner => H.meldeSheet(head, inner, "cr");
     if (cr.done) {
       const d = cr.done;
-      return wrap('<div class="hint">' + (d.nummer ? esc(T("Bericht {nummer} ist eingegangen.", { nummer: d.nummer }))
-          : esc(T("Einreichen ist abgeschaltet. Der Bericht liegt auf dem Server unter {pfad}.", { pfad: d.local || "" }))) + '</div>' +
-        '<div class="stack"><button type="button" class="btn" data-close-btn>' + esc(T("Schließen")) + '</button></div>');
+      return wrap(H.meldeFertig(d.nummer ? T("Bericht {nummer} ist eingegangen.", { nummer: d.nummer }) : T("Einreichen ist abgeschaltet. Der Bericht liegt auf dem Server unter {pfad}.", { pfad: d.local || "" })));
     }
     if (p) {
       const on = inboxOn();
@@ -110,9 +108,7 @@
         '<div class="field"><label>' + esc(T("Bericht, wie er eingereicht wird")) + '</label><pre class="rp-body" data-noi18n>' + esc(p.body) + '</pre></div>' +
         '<div class="field"><label>' + esc(T("Dateien im Paket")) + '</label><ul class="cr-files" data-noi18n>' + p.files.map(f => '<li><code>' + esc(f.path) + '</code><span>' + (on && f.mark ? '<em class="cr-mark">' + esc(T(f.mark)) + '</em> ' : "") + esc(f.size) + '</span></li>').join("") + '</ul></div>' +
         (on ? H.pruefungHTML("crCheck") : "") +
-        '<div class="hint cr-status" role="status">' + esc(cr.status) + '</div>' +
-        '<div class="stack"><button type="button" class="btn primary" data-cr-send' + (sendOff() ? " disabled" : "") + '>' + esc(sendLabel()) + '</button>' +
-        '<button type="button" class="btn" data-cr-edit' + (cr.busy ? " disabled" : "") + '>' + esc(T("Zurück und ändern")) + '</button></div>');
+        H.meldeFuss("cr", fuss()));
     }
     return wrap('<div class="hint">' + esc(T("Geht mit dem ganzen Verlauf, Metadaten zu Agent, App und Gerät und deinen Bildern an ein privates Repo, damit sich der Fehler beheben lässt.")) + '</div>' +
       (a ? '<div class="cr-agent" data-noi18n>' + esc(a.project + (a.title && a.title !== a.project ? ": " + a.title : "")) + '</div>' : "") +
@@ -130,13 +126,8 @@
   // Neue Prüfung: frisches iframe (ein Token gilt nur einmal), bis zum neuen Token ist Senden aus
   const freshCheck = () => chk.neu($("#crCheck"));
   const paint = () => { if (!cr) return; $("#sheetHost").innerHTML = html(); freshCheck(); };
-  // Knopf und Hinweis in der Vorschau, ohne das iframe anzufassen (neu einhängen hieße neu laden)
-  function paintSend() {
-    const b = $("#sheetHost [data-cr-send]"), e = $("#sheetHost [data-cr-edit]"), st = $("#sheetHost .cr-status");
-    if (b) { b.disabled = sendOff(); b.textContent = sendLabel(); }
-    if (e) e.disabled = cr.busy;
-    if (st) st.textContent = cr.status;
-  }
+  const fuss = () => ({ label: sendLabel(), off: sendOff(), busy: cr.busy, status: cr.status });
+  const paintSend = () => H.meldeStand("cr", fuss());
   // Sheet geschlossen (Hintergrund, Abbrechen): Bericht vergessen, sonst blieben Bilder im Speicher
   const isOpen = () => !!document.querySelector("#sheetHost .cr");
 

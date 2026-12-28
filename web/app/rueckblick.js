@@ -3,11 +3,9 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, API, esc, T, toast } = H;
+  const { $, API, CHANNELS: CH, esc, setRow: row, T, toast } = H;
   const URL_SET = "/api/settings/day-report";
   let v = null, timer = 0;
-  const CH = [["push", "Push"], ["telegram", "Telegram"], ["email", "E-Mail"]];
-  const row = (label, sub, inner, col) => '<div class="row' + (col ? " col" : "") + '"><div class="lbl">' + esc(label) + (sub ? "<small>" + esc(sub) + "</small>" : "") + "</div>" + inner + "</div>";
 
   function lastText() {
     const l = v.last;
@@ -21,14 +19,10 @@
   }
   function setHTML() {
     if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
-    const need = CH.filter(c => c[0] !== "push" && !v.ready[c[0]]).map(c => c[1]);
     let h = row(T("Tagesrückblick"), T("Am Tagesende eine Zusammenfassung, was jeder Agent gemacht hat: Projekt, Aufgabe, Ergebnis, Offenes, Kosten."),
       '<button type="button" class="switch" role="switch" data-day-on aria-checked="' + v.on + '" aria-label="' + esc(T("Tagesrückblick")) + '"></button>');
     h += row(T("Uhrzeit"), T("Umfasst den Tag bis zu dieser Uhrzeit. Von 00:00 bis 04:59 den ganzen Vortag."), H.timeField("dayTime", v.time, T("Uhrzeit")));
-    h += row(T("Schicken per"), H.chHint(need, v.tg, "Erst unter Verbindungen einrichten: {namen}"),
-      '<div class="chips">' + CH.map(([k, l]) => { const on = v.channels.includes(k); return '<button type="button" data-day-ch="' + k + '" aria-pressed="' + on + '"' + (!on && k !== "push" && !v.ready[k] ? " disabled" : "") + ">" + esc(l) + "</button>"; }).join("") + "</div>", true);
-    if (v.channels.includes("telegram")) h += H.tgRow("dayTg", v.tg, v.tgChat);
-    if (v.channels.includes("email")) h += '<div class="row"><div class="field" style="flex:1;margin:0"><label for="dayMail">' + esc(T("E-Mail-Empfänger")) + '</label><input id="dayMail" type="text" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false" value="' + esc(v.email) + '" placeholder="' + esc(v.sender || "ich@example.com") + '"></div><button type="button" class="btn" data-day-mail>' + esc(T("Speichern")) + "</button></div>";
+    h += H.chanHTML("day", v, "Erst unter Verbindungen einrichten: {namen}");
     return h + '<div class="row col"><div class="lbl">' + esc(T("Letzter Rückblick")) + '<small id="dayLast" role="status" data-noi18n>' + esc(lastText()) + "</small></div>" +
       '<div class="btnrow"><button type="button" class="btn" data-day-run' + (v.running ? " disabled" : "") + ">" + esc(T("Jetzt senden")) + "</button>" +
       (v.last && v.last.text ? '<button type="button" class="btn" data-day-show>' + esc(T("Ansehen")) + "</button>" : "") + "</div></div>";
@@ -60,8 +54,7 @@
   // Klicks aus events.js: true, wenn erledigt
   function click(t) {
     if (t.hasAttribute("data-day-on")) { save({ on: !v.on }); return true; }
-    if (t.dataset.dayCh) { const k = t.dataset.dayCh; save({ channels: v.channels.includes(k) ? v.channels.filter(x => x !== k) : [...v.channels, k] }); return true; }
-    if (t.hasAttribute("data-day-mail")) { save({ email: $("#dayMail").value.trim() }); return true; }
+    if (H.chanClick("day", t, v, save)) return true;
     if (t.hasAttribute("data-day-run")) { API.post(URL_SET + "/run", {}).then(got).catch(e => toast(e.message)); return true; }
     if (t.hasAttribute("data-day-show")) { show(); return true; }
     return false;
