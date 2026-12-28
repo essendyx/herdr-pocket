@@ -269,8 +269,8 @@ test("Worktree-Agent steht im Projekt smarthome und zeigt agent/1 in seiner Zeil
     (d.querySelector('[data-project="/home/alex/src/smarthome"]') as any).click();
     await tick(30);
     expect(d.querySelector('[data-agent="w1:p1"]')).not.toBeNull();
-    expect(d.querySelector('[data-card="w1:p3"] .br')!.textContent).toContain("agent/1");
-    expect(d.querySelector('[data-card="w1:p1"] .br')?.textContent || "").not.toContain("agent/");
+    expect(d.querySelector('[data-card="w1:p3"] .rline')!.textContent).toContain("agent/1");
+    expect(d.querySelector('[data-card="w1:p1"] .rline')!.textContent).not.toContain("agent/");
     expect(d.querySelector('[data-agent="w1:p4"]')).toBeNull();
     await w.happyDOM.abort(); w.close();
   });

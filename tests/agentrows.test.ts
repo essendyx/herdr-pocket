@@ -1,21 +1,26 @@
-// Zeilen je Agent in der Seitenleiste (server/agentrows.ts): prüfen und Vorgaben
+// Zeilen 2 und 3 der Agent-Liste (server/agentrows.ts): prüfen, Vorgaben, alte Werte
 import { test, expect } from "bun:test";
-import { cleanRows, ROWS_DEFAULT } from "../server/agentrows.ts";
+import { cleanRows, ROWS_DEFAULT, rowsOf } from "../server/agentrows.ts";
 
-test("ohne Angabe bleibt es, wie es war (nicht gesetzt heißt einzeilig)", () => {
+test("ohne Angabe bleibt es, wie es war", () => {
   expect(cleanRows(undefined, undefined)).toBeUndefined();
   expect(cleanRows("quatsch", undefined)).toBeUndefined();
-  expect(ROWS_DEFAULT.lines).toBe(1);
-  const cur = { ...ROWS_DEFAULT, lines: 3 as const };
+  const cur = rowsOf({ three: [["plan"], ["model"]] });
   expect(cleanRows(undefined, cur)).toEqual(cur);
+  expect(cleanRows({ three: "alles" }, cur)).toEqual(cur);
 });
-test("gültige Werte übernehmen, Unbekanntes weglassen, feste Reihenfolge", () => {
-  expect(cleanRows({ lines: 2 }, undefined)).toEqual({ ...ROWS_DEFAULT, lines: 2 });
-  expect(cleanRows({ lines: 2, two: ["branch", "x", "model", "model"] }, undefined)!.two).toEqual(["model", "branch"]);
-  expect(cleanRows({ lines: 7, two: "alles" }, { ...ROWS_DEFAULT, lines: 2 })).toEqual({ ...ROWS_DEFAULT, lines: 2 });
-  expect(cleanRows({ two: [] }, undefined)!.two).toEqual([]);
+test("Unbekanntes weglassen, feste Reihenfolge, jeder Baustein steht nur einmal", () => {
+  expect(cleanRows({ three: [["plan", "title", "x"], ["plan", "model", "model"]] }, undefined)!.three).toEqual([["title", "plan"], ["model"]]);
+  expect(cleanRows({ three: [["title"]] }, undefined)).toEqual(ROWS_DEFAULT);
 });
-test("drei Zeilen: jeder Baustein steht nur einmal", () => {
-  expect(cleanRows({ three: [["title", "plan"], ["plan", "model"]] }, undefined)!.three).toEqual([["title", "plan"], ["model"]]);
-  expect(cleanRows({ three: [["title"]] }, undefined)!.three).toEqual(ROWS_DEFAULT.three);
+test("früher ein- oder zweizeilig gespeichert: wird dreizeilig, die Bausteine der drei Zeilen bleiben", () => {
+  const three = [["title"], ["model", "branch"]];
+  for (const lines of [1, 2, 3]) {
+    const old = { lines, two: ["model"], three };
+    expect(rowsOf(old)).toEqual({ lines: 3, two: [], three } as any);
+    expect(cleanRows(undefined, old)).toEqual({ lines: 3, two: [], three } as any);
+  }
+});
+test("unlesbare gespeicherte Werte ergeben die Vorgabe", () => {
+  for (const v of [null, undefined, 1, "2", [], {}, { lines: 1 }, { lines: 2, two: ["model"] }, { three: null }, { three: [1, 2] }, { three: [["title"], null] }]) expect(rowsOf(v)).toEqual(ROWS_DEFAULT);
 });

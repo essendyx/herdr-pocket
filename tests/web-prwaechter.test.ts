@@ -71,7 +71,7 @@ test("Einstellungen: scheitert das Speichern, springen Schalter und Auswahl zur√
   await back('[data-hang-min="30"]', "aria-pressed");
   await back('[data-week-warn="20"]', "aria-pressed");
   await back('[data-sleep-hours="48"]', "aria-pressed");
-  await back('[data-row-lines="3"]', "aria-pressed");
+  await back('[data-row-part="2:plan"]', "aria-pressed");
   await back('[data-feat="search"]', "aria-checked");
   expect(H.settings.notify.done).toBe(true);
   const q = d.querySelector('[data-quiet-hour="quietFrom"]') as any;

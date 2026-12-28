@@ -118,10 +118,6 @@ svg { display: block; }
 .card[aria-current="true"], .card.cur { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .card.is-blocked { background: var(--blocked-soft); border-color: color-mix(in srgb, var(--blocked) 45%, var(--line)); }
 .card .title { font-weight: 600; min-width: 0; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.card .meta { grid-column: 2 / 3; color: var(--muted); font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.card .cfgmini { grid-column: 3 / 4; justify-self: end; font-size: 11.5px; color: var(--muted); white-space: nowrap; align-self: center; border: 1px solid var(--line); border-radius: 4px; padding: 2px 8px; background: var(--bg); }
-.card .cfgmini:hover { color: var(--fg); border-color: var(--muted); }
-.card .meta code { font-family: var(--font-mono); font-size: 12px; }
 .card .time { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; justify-self: end; padding-top: 1px; }
 .card .ask { grid-column: 1 / 4; margin-top: 8px; display: grid; gap: 8px; }
 .card .ask code { font-family: var(--font-mono); font-size: 12px; line-height: 1.45; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; white-space: pre-wrap; word-break: break-all; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
@@ -871,9 +867,9 @@ input, textarea, select { font-size: 16px !important; }
 .oldacct .btn { padding: 4px 10px; font-size: 13px; }
 .quota .q small { color: var(--muted); opacity: 0.8; font-size: 11.5px; }
 /* Agent-Arten */
-.cfgmini.kind-codex, .cfg.kind-codex { color: #7fb4ff; border-color: color-mix(in srgb, #7fb4ff 45%, var(--line)); }
-.cfgmini.kind-agy, .cfg.kind-agy { color: #5fc9b8; border-color: color-mix(in srgb, #5fc9b8 45%, var(--line)); }
-.cfgmini.kind-opencode, .cfg.kind-opencode { color: #e0b15c; border-color: color-mix(in srgb, #e0b15c 45%, var(--line)); }
+.cfg.kind-codex { color: #7fb4ff; border-color: color-mix(in srgb, #7fb4ff 45%, var(--line)); }
+.cfg.kind-agy { color: #5fc9b8; border-color: color-mix(in srgb, #5fc9b8 45%, var(--line)); }
+.cfg.kind-opencode { color: #e0b15c; border-color: color-mix(in srgb, #e0b15c 45%, var(--line)); }
 #kindHint { margin-top: 6px; }
 /* Codeblöcke im Chat */
 .codewrap { margin: 6px 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); overflow: hidden; white-space: normal; }
@@ -893,21 +889,34 @@ input, textarea, select { font-size: 16px !important; }
 
 /* Projektname auf der Karte */
 .card .proj { grid-column: 1 / 4; font-size: 12.5px; font-weight: 700; color: var(--accent); letter-spacing: 0.01em; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 1px; }
-/* Agent-Liste als Einzeiler (app/list.js): Punkt, Projekt, Titel, Marken, Zeit. Kein Rahmen je Zeile, der offene
-   Agent ist hinterlegt. Eine zweite Zeile gibt es nur mit festem Grund (offener Agent, Freigabe, Hänger), nie durch
-   Überfahren: was erst dann erscheint (.hov), hat seinen Platz schon vorher und wird nur sichtbar. Die Zeile ändert
-   beim Überfahren also weder Höhe noch Breite. */
-.list.rows { gap: 1px; margin-top: 10px; padding-bottom: 6px; }
+/* Agent-Liste (app/list.js): jeder Agent eine Karte mit drei Zeilen, links der Kasten mit dem Projekt, an dessen Ecke der
+   Statuspunkt. --cbg ist die Fläche der Karte, der Ring um den Punkt nimmt sie auf. Überfahren ändert nur --cbg: was erst dann
+   erscheint (.hov), hat seinen Platz schon vorher und wird nur sichtbar, die Karte bleibt gleich hoch und breit. */
+.list.rows { margin-top: 10px; padding-bottom: 6px; }
 .section-h + .list.rows { margin-top: 0; }
 .section-h .sec-t { display: inline-flex; align-items: baseline; gap: 8px; }
 .section-h .sec-t b { font-weight: 600; letter-spacing: 0; font-variant-numeric: tabular-nums; color: var(--fg); }
-.card.arow { grid-template-columns: 10px minmax(0, max-content) minmax(0, 1fr) auto; gap: 0 8px; align-items: center; min-height: 34px; padding: 4px 8px; background: none; border: 0; border-radius: 6px; }
-.card.arow:hover { background: var(--surface); }
+.card.arow { --cbg: var(--surface); --cline: var(--line); grid-template-columns: 34px minmax(0, max-content) minmax(0, 1fr) auto; gap: 0 10px; align-items: center; align-content: center; padding: 8px 10px; background: var(--cbg); border: 0; border-radius: 8px; box-shadow: inset 0 0 0 1px var(--cline); }
+.card.arow:hover { --cbg: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); }
+.card.arow.sleeping, .card.arow.ended { --cbg: var(--bg); }
+.card.arow.sleeping:hover, .card.arow.ended:hover { --cbg: var(--surface); }
+.card.arow.is-blocked { --cbg: var(--blocked-soft); --cline: color-mix(in srgb, var(--blocked) 45%, var(--line)); }
+.card.arow.cur { --cbg: var(--accent-soft); --cline: var(--accent); }
+.card.arow > .proj, .card.arow > .title, .card.arow > .time { grid-row: 1; }
+.card.arow > .ptile, .card.arow > .dot { grid-column: 1; grid-row: 1 / span 2; }
+.card.arow:has(> .rline + .rline) > .ptile, .card.arow:has(> .rline + .rline) > .dot { grid-row: 1 / span 3; }
 .card.arow .dot { margin: 0; }
+.card.arow > .dot { justify-self: end; transform: translate(3px, 15px); box-shadow: 0 0 0 2px var(--cbg); }
+.card.arow > .dot.sleep, .card.arow > .dot.ended { background: var(--cbg); opacity: 1; }
+/* Farbe des Projekts setzt app/list.js (PROJ_COLORS), ohne Nummer vom Server bleibt der Kasten grau */
+.ptile { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; font-size: 13px; font-weight: 700; line-height: 1; color: var(--fg); background: var(--surface-2); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg) 14%, transparent); }
+/* Weniger Sättigung statt Deckkraft: die Buchstaben bleiben lesbar */
+.card.arow.sleeping .ptile, .card.arow.ended .ptile { filter: saturate(0.5); }
 .card.arow .proj { grid-column: auto; margin: 0; max-width: 12em; font-size: 13.5px; font-weight: 600; letter-spacing: 0; color: var(--fg); }
+.card.arow.tlow .proj { grid-column: 2 / 4; max-width: none; }
 .card.arow .title { display: block; font-size: 13px; font-weight: 400; line-height: 1.4; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
 .card.arow.noproj .title { grid-column: 2 / 4; font-weight: 500; color: var(--fg); }
-.card.arow .time { gap: 4px; padding: 0; font-size: 11.5px; }
+.card.arow .time { grid-column: 4; gap: 4px; padding: 0; font-size: 11.5px; }
 .card.arow .time .ago { min-width: 5.4em; text-align: right; }
 .card.arow .rowx svg, .card.arow .mutemark svg { width: 13px; height: 13px; }
 .card.arow .mutemark { margin: 0; }
@@ -935,49 +944,17 @@ input, textarea, select { font-size: 16px !important; }
 @keyframes draftpulse { 50% { opacity: 0.45; } }
 .card.arow .bmark { margin: 0; padding: 1px 6px; gap: 3px; font-size: 11px; pointer-events: auto; cursor: pointer; }
 .card.arow .bmark svg { width: 12px; height: 12px; }
-.card.arow .cfgmini { padding: 0 5px; font-size: 10.5px; }
 .card.arow .br { max-width: 9em; overflow: hidden; text-overflow: ellipsis; font-family: var(--font-mono); font-size: 11px; }
-.card.arow .meta { grid-column: 2 / -1; padding-bottom: 2px; font-size: 11.5px; }
-.card.arow .meta code { font-size: 11px; }
-.card.arow .meta .cfgmini { padding: 0; border: 0; background: none; font-size: inherit; }
 .card.arow .stallmark { grid-column: 2 / -1; margin: 2px 0; }
 .card.arow .ask { grid-column: 1 / -1; margin: 4px 0 2px; gap: 6px; }
 /* Zwei Zeilen Befehl; der Abstand oben und unten ist ein Rand in Flächenfarbe, damit keine dritte Zeile hervorschaut */
 .card.arow .ask code { padding: 0 8px; border: solid var(--surface); border-width: 4px 0; box-shadow: 0 0 0 1px var(--line); -webkit-line-clamp: 2; }
 .card.arow .ask .btn { padding: 5px 10px; font-size: 13px; }
-.card.arow.is-blocked { background: var(--blocked-soft); }
-.card.arow.cur, .card.arow[aria-current="true"] { background: var(--accent-soft); box-shadow: none; }
-.card.arow.sleeping .proj, .card.arow.sleeping .title, .card.arow.old .proj, .card.arow.old .title { opacity: 0.62; }
+.card.arow:is(.sleeping, .ended, .old) :is(.proj, .title, .rline) { opacity: 0.62; }
+.card.arow:is(.sleeping, .ended, .old) .rline .title { opacity: 1; }
 .card.arow.old .proj { font-weight: 500; }
-/* Zwei oder drei Zeilen je Agent (Einstellung): feste Zeilen unter der ersten, auch leer gleich hoch */
-.card.arow.multi { align-content: center; padding-block: 6px; }
-.card.arow.multi .time { grid-column: 4; }
-.card.arow.tlow .proj { grid-column: 2 / 4; max-width: none; }
 .card.arow .rline { grid-column: 2 / -1; min-width: 0; min-height: 1.5em; font-size: 12px; line-height: 1.5; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card.arow .rline .title { display: inline; font-size: 13px; color: var(--fg); }
-.card.arow.sleeping .rline, .card.arow.old .rline { opacity: 0.62; }
-.card.arow.sleeping .rline .title, .card.arow.old .rline .title { opacity: 1; }
-@media (pointer: coarse) { .card.arow { min-height: 44px; } }
-/* Drei Zeilen: jeder Agent als Karte mit Rand, links die Kachel für die Art des Agents, der Statuspunkt an ihrer Ecke.
-   --cbg ist die Fläche der Karte, der Ring um den Punkt nimmt sie auf. Überfahren ändert nur --cbg. */
-.list.rows:has(> .card.tiled) { gap: 8px; }
-.card.arow.tiled { --cbg: var(--surface); --cline: var(--line); grid-template-columns: 34px minmax(0, max-content) minmax(0, 1fr) auto; column-gap: 10px; padding: 8px 10px; border-radius: 8px; background: var(--cbg); box-shadow: inset 0 0 0 1px var(--cline); }
-.card.arow.tiled:hover { --cbg: color-mix(in srgb, var(--surface-2) 55%, var(--surface)); }
-.card.arow.tiled.sleeping { --cbg: var(--bg); }
-.card.arow.tiled.sleeping:hover { --cbg: var(--surface); }
-.card.arow.tiled.is-blocked { --cbg: var(--blocked-soft); --cline: color-mix(in srgb, var(--blocked) 45%, var(--line)); }
-.card.arow.tiled.cur { --cbg: var(--accent-soft); --cline: var(--accent); }
-.card.arow.tiled > .proj, .card.arow.tiled > .title, .card.arow.tiled > .time { grid-row: 1; }
-.card.arow.tiled > .ktile, .card.arow.tiled > .dot { grid-column: 1; grid-row: 1 / span 2; }
-.card.arow.tiled:has(> .rline + .rline) > .ktile, .card.arow.tiled:has(> .rline + .rline) > .dot { grid-row: 1 / span 3; }
-.card.arow.tiled > .dot { justify-self: end; transform: translate(3px, 15px); box-shadow: 0 0 0 2px var(--cbg); }
-.card.arow.tiled > .dot.sleep { background: var(--cbg); }
-.ktile { --k: var(--muted); display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; font-size: 13px; font-weight: 600; line-height: 1; color: color-mix(in srgb, var(--k) 62%, var(--fg)); background: color-mix(in srgb, var(--k) 20%, var(--surface)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k) 50%, var(--line)); }
-.ktile.kind-claude { --k: #d98562; }
-.ktile.kind-codex { --k: #7fb4ff; }
-.ktile.kind-opencode { --k: #e0b15c; }
-.ktile.kind-agy { --k: #5fc9b8; }
-.card.arow.sleeping .ktile { opacity: 0.55; }
 
 /* Tabellen im Chat: eigener Kasten, breite Tabellen seitlich wischbar, die Seite bleibt stehen */
 .msg-text .tablewrap { overflow-x: auto; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; margin: 6px 0; border: 1px solid var(--line); border-radius: 10px; white-space: normal; max-width: 100%; }
@@ -1197,8 +1174,6 @@ input, textarea, select { font-size: 16px !important; }
 .card.sleeping .zz { font-weight: 600; color: var(--fg); opacity: 0.75; }
 .card.sleeping.waking { opacity: 0.6; pointer-events: none; }
 /* Beendete Agents (ehemalige): wie schlafende ausgegraut, Punkt gestrichelt */
-.card.ended { background: transparent; border-style: dashed; }
-.card.ended .title, .card.ended .proj { opacity: 0.55; }
 .card.ended .zz { font-weight: 600; color: var(--muted); }
 .dot.ended { background: transparent; border: 2px solid var(--idle); box-sizing: border-box; opacity: 0.45; }
 .section-h .endedtoggle { display: inline-flex; align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; }

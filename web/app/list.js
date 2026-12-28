@@ -141,9 +141,8 @@
   }
 
   // Agent-Zeilen
-  // Je Agent eine Zeile (Vorgabe, mehr per Einstellung, siehe rowLines): Punkt, Projekt, Titel, Marken, Zeit. Eine zweite Zeile gibt es nur mit festem Grund (der
-  // offene Agent zeigt Branch und Modell, dazu Freigaben und Hänger), nie durch Überfahren mit der Maus: was erst beim
-  // Überfahren erscheint (Klasse hov), hat seinen Platz schon vorher. Die Zeile ändert also nie Höhe oder Breite.
+  // Jeder Agent ist eine Karte mit drei Zeilen (siehe rowLines), links der Kasten mit dem Projekt. Was erst beim Überfahren mit
+  // der Maus erscheint (Klasse hov), hat seinen Platz schon vorher: die Karte ändert dabei nie Höhe oder Breite.
   const X_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>';
   // Zeile: ein div mit einem Knopf über die ganze Fläche (öffnen bzw. aufwecken) und daneben eigenen Knöpfen
   // (Erlauben, Ablehnen, Neu ...), statt Knöpfen im Knopf. Beschriftet über Projekt, Titel und Zeit.
@@ -154,9 +153,6 @@
   // Lieblingsprojekt: derselbe Stern wie in der Projektliste vor dem Namen
   const projHTML = (a, cid, inGroup) => inGroup ? "" : '<span class="proj" id="' + cid + 'p" data-noi18n>' + (isFav(projDir(a)) ? '<span class="favmark" role="img" title="Favorit" aria-label="Favorit">' + STAR_SVG + '</span>' : "") + esc(a.project) + '</span>';
   const labelIds = (cid, inGroup) => (inGroup ? "" : cid + "p ") + cid + "t " + cid + "s";
-  // Modell, Modus und Effort bzw. die Art des Agents
-  const cfgHTML = a => isClaude(a) ? '<span class="cfgmini" title="Modell, Modus und Effort">' + esc(modelName(a.model).split(" ")[0]) + ' · ' + esc((MODE[a.mode] || MODE.default).s.split(" ")[0]) + ' · ' + esc(EFF[a.effort] || a.effort || "?") + '</span>'
-    : '<span class="cfgmini kind-' + esc(a.kind) + '">' + esc(KIND_NAME[a.kind] || a.kind) + '</span>';
   // Über die Fernsteuerung (MCP, start_agent) gestartet: kleine Marke in der Zeile, auch schlafend und beendet
   const originHTML = a => a.origin === "mcp" ? '<span class="originmark" title="Über die Fernsteuerung (MCP) gestartet">MCP</span>' : "";
   // Autonom (bis zum gemergten PR, beendet sich selbst): eigene Marke in der Zeile laufender Agents
@@ -182,21 +178,23 @@
     draftSig = sig;
     if (H.loaded) renderList();
   };
-  // Zeilen je Agent (Einstellungen > Allgemein > Liste, agentRows): 1 ist der Einzeiler. Bei 2 und 3 stehen darunter feste
-  // Zeilen aus Bausteinen, bei jedem Eintrag gleich viele, auch wenn Angaben fehlen: so springt beim Öffnen und Überfahren
-  // nichts. Reihenfolge und Vorgabe wie in server/agentrows.ts. Bis die Einstellungen da sind, gilt der letzte Stand des Geräts.
+  // Zeile 1 ist fest, die Zeilen 2 und 3 bestehen aus Bausteinen (Einstellungen > Allgemein > Liste, agentRows.three), bei jedem
+  // Eintrag gleich viele, auch wenn Angaben fehlen: so springt beim Öffnen und Überfahren nichts. Reihenfolge und Vorgabe wie
+  // in server/agentrows.ts. Bis die Einstellungen da sind, gilt der letzte Stand des Geräts. Früher war die Anzahl der Zeilen
+  // wählbar: davon zählt nur noch three, Unlesbares ergibt die Vorgabe.
   const ROW_PARTS = ["title", "kind", "model", "mode", "effort", "branch", "plan", "ctx", "cost"];
-  const ROW_INFO = ["kind", "model", "mode", "effort", "branch"];
-  function agentRows() { return (H.settings && H.settings.agentRows) || store.get("agentRows", null) || { lines: 1, two: ROW_INFO, three: [["title"], ROW_INFO] }; }
-  // Zeilen unter der ersten. Eine Zeile ohne Bausteine entfällt überall; in der Ansicht eines Projekts steht der Titel schon vorn
-  function rowLines(inGroup) {
-    const r = agentRows(), l = r.lines === 2 ? [r.two] : r.lines === 3 ? r.three : [];
-    return l.map(p => ROW_PARTS.filter(x => p.includes(x) && !(inGroup && x === "title"))).filter(p => p.length);
+  function agentRows() {
+    const r = (H.settings && H.settings.agentRows) || store.get("agentRows", null), t = r && r.three;
+    return Array.isArray(t) && t.length === 2 && t.every(Array.isArray) ? t : [["title"], ["kind", "model", "mode", "effort", "branch"]];
   }
-  // Text je Baustein, leer: der Agent hat die Angabe nicht, dann entfällt sie samt Trennpunkt. Die Art steht wie die Marke
-  // in Zeile 1 nur bei anderen als Claude, der normale Modus nur bei Claude (dort heißt er "Fragt").
+  // Eine Zeile ohne Bausteine entfällt überall; in der Ansicht eines Projekts steht der Titel schon vorn
+  function rowLines(inGroup) {
+    return agentRows().map(p => ROW_PARTS.filter(x => p.includes(x) && !(inGroup && x === "title"))).filter(p => p.length);
+  }
+  // Text je Baustein, leer: der Agent hat die Angabe nicht, dann entfällt sie samt Trennpunkt. Der normale Modus
+  // steht nur bei Claude (dort heißt er "Fragt").
   const ROW_TEXT = {
-    kind: a => isClaude(a) ? "" : T(KIND_NAME[a.kind] || a.kind || ""),
+    kind: a => T(KIND_NAME[a.kind || "claude"] || a.kind),
     model: a => !a.model ? "" : isClaude(a) ? modelName(a.model).split(" ")[0] : H.engModelName(a.kind, a.model),
     mode: a => !a.mode ? "" : isClaude(a) ? T((MODE[a.mode] || MODE.default).s) : a.mode === "default" ? "" : T(H.engModeName(a.kind, a.mode)),
     effort: a => !a.effort || a.effort === "default" ? "" : T(EFF[a.effort] || a.effort),
@@ -207,37 +205,46 @@
   };
   const rowsHTML = (a, lines, title) => lines.map(p => '<span class="rline" data-noi18n>' +
     p.map(x => x === "title" ? title : esc(ROW_TEXT[x](a))).filter(Boolean).join(" · ") + '</span>').join("");
-  // Bei drei Zeilen ist jeder Eintrag eine Karte mit Kachel für die Art des Agents (auch in der Ansicht eines Projekts, wo die
-  // Titelzeile entfällt). Die Kachel ist nur Schmuck: die Art steht als Baustein in den Zeilen.
-  const tiled = lines => lines.length > 0 && agentRows().lines === 3;
-  const rowCls = (lines, low) => lines.length ? " multi" + (low ? " tlow" : "") + (tiled(lines) ? " tiled" : "") : "";
-  const KIND_TILE = { claude: "Cl", codex: "Cx", agy: "Ag", opencode: "oc" };
-  const tileHTML = (a, lines) => { const k = a.kind || "claude"; return tiled(lines) ? '<span class="ktile kind-' + esc(k) + '" aria-hidden="true" data-noi18n>' + esc(KIND_TILE[k] || k.slice(0, 2)) + '</span>' : ""; };
-  // Laufen Agents verschiedener Art, trägt jede Zeile ohne Claude ihre Art (gesetzt in renderList)
-  let mixedKinds = false;
+  const rowCls = low => low ? " tlow" : "";
+  // Kasten: die ersten beiden Buchstaben des Projekts auf dessen Farbe. Die Nummer vergibt der Server einmal je Projekt
+  // (server/projectcolors.ts), ohne Nummer ist der Kasten grau. Je Farbe [Fläche, Schrift], in hell und dunkel gleich, Kontrast
+  // mindestens 4,5:1; Nachbarn unterscheiden sich in Farbton und Helligkeit. Reihenfolge nicht ändern, sonst wechseln
+  // Projekte ihre Farbe. Nur Schmuck für Screenreader: der Projektname steht daneben.
+  const PROJ_COLORS = [
+    ["#c84341", "#ffffff"], ["#bbdb94", "#233407"], ["#00435d", "#c7ebfe"], ["#be4487", "#ffffff"], ["#e5cc80", "#392c00"],
+    ["#004744", "#bff0ec"], ["#885acb", "#ffffff"], ["#fdbe94", "#482304"], ["#074a24", "#cdefd5"], ["#386dd5", "#ffffff"],
+    ["#febab4", "#4b1d1b"], ["#2f4505", "#dbecc8"], ["#057aa5", "#ffffff"], ["#feb4d7", "#471d33"], ["#4b3b00", "#f0e4bf"],
+    ["#107f7a", "#ffffff"], ["#d6c2fd", "#33244b"], ["#602d00", "#feddc8"], ["#098342", "#ffffff"], ["#b4cffe", "#1a2d51"],
+    ["#642724", "#fddbd8"], ["#577d09", "#ffffff"], ["#91d8fe", "#003347"], ["#5f2644", "#fed9e9"], ["#896f09", "#ffffff"],
+    ["#78e3dc", "#033633"], ["#453065", "#e8dffd"], ["#b05a02", "#ffffff"], ["#9ce1ae", "#0a371b"], ["#223b6c", "#d7e5ff"]];
+  const projLetters = p => [...[...String(p || "").normalize("NFC")].filter(c => /[\p{L}\p{N}]/u.test(c)).slice(0, 2).join("").toUpperCase()].slice(0, 2).join("") || "?";
+  function tileHTML(a) {
+    const c = PROJ_COLORS[a.projectColor];
+    return '<span class="ptile"' + (c ? ' style="background:' + c[0] + ';color:' + c[1] + '"' : "") + ' aria-hidden="true" data-noi18n>' + esc(projLetters(a.project)) + '</span>';
+  }
   // Scharf nach dem ersten Tippen (events.js, twice): übersteht das Neuzeichnen der Liste
   const armCls = k => H.armed === k ? " armed" : "";
   // Schlafender Agent: ausgegraut mit hohlem Punkt, Tippen weckt ihn auf und öffnet den Chat
   function sleepCardHTML(a, inGroup) {
     const cid = cardId(a.id), t = titleOf(a, inGroup), lines = rowLines(inGroup), low = lines.some(p => p.includes("title"));
     const title = '<span class="title" id="' + cid + 't"><b class="zz" data-i18n>Schläft</b>' + (t ? ' · ' + esc(t) : "") + '</span>';
-    return '<div class="card arow sleeping' + rowCls(lines, low) + (inGroup ? " noproj" : "") + '" data-card="' + esc(a.id) + '">' +
+    return '<div class="card arow sleeping' + rowCls(low) + (inGroup ? " noproj" : "") + '" data-card="' + esc(a.id) + '">' +
       '<button type="button" class="cardhit" data-wake="' + esc(a.sessionId) + '" title="Schläft, tippen zum Aufwecken" aria-labelledby="' + labelIds(cid, inGroup) + '"></button>' +
-      tileHTML(a, lines) + '<span class="dot sleep"></span>' + projHTML(a, cid, inGroup) + (low ? "" : title) +
+      tileHTML(a) + '<span class="dot sleep"></span>' + projHTML(a, cid, inGroup) + (low ? "" : title) +
       '<span class="time">' + originHTML(a) + '<button type="button" class="rowx hov forget' + armCls("forget:" + a.sessionId) + '" data-armkey data-forget="' + esc(a.sessionId) + '" title="Aus der Liste entfernen" aria-label="Aus der Liste entfernen">' + X_SVG + '</button>' +
       '<span class="ago" id="' + cid + 's">' + esc(ago(a.lastActive || a.sleptAt)) + '</span></span>' + rowsHTML(a, lines, title) + '</div>';
   }
   // Ehemaliger Agent (beendet, Fenster zu, VM neu gestartet; über stop_agent archiviert): ausgegraut, Tippen setzt die
   // Sitzung nach Rückfrage fort
   function endedCardHTML(x, inGroup) {
-    const cid = cardId("ended:" + x.key), t = titleOf(x, inGroup), can = canResume(x);
-    return '<div class="card arow ended' + (inGroup ? " noproj" : "") + '" data-card="ended:' + esc(x.key) + '">' +
+    const cid = cardId("ended:" + x.key), t = titleOf(x, inGroup), can = canResume(x), lines = rowLines(inGroup), low = lines.some(p => p.includes("title"));
+    const title = '<span class="title" id="' + cid + 't"><b class="zz" data-i18n>' + (x.archived ? "Archiviert" : "Beendet") + '</b>' + (t ? ' · ' + esc(t) : "") + '</span>';
+    return '<div class="card arow ended' + rowCls(low) + (inGroup ? " noproj" : "") + '" data-card="ended:' + esc(x.key) + '">' +
       '<button type="button" class="cardhit" data-ended-open="' + esc(x.key) + '" title="' + (can ? "Beendet, tippen zum Fortsetzen" : "Beendet, lässt sich nicht fortsetzen") + '" aria-labelledby="' + labelIds(cid, inGroup) + '"></button>' +
-      '<span class="dot ended"></span>' + projHTML(x, cid, inGroup) +
-      '<span class="title" id="' + cid + 't"><b class="zz" data-i18n>' + (x.archived ? "Archiviert" : "Beendet") + '</b>' + (t ? ' · ' + esc(t) : "") + '</span>' +
-      '<span class="time">' + originHTML(x) + (mixedEnded && !isClaude(x) ? cfgHTML(x) : "") +
+      tileHTML(x) + '<span class="dot ended"></span>' + projHTML(x, cid, inGroup) + (low ? "" : title) +
+      '<span class="time">' + originHTML(x) +
       '<button type="button" class="rowx hov forget' + armCls("forget:" + x.key) + '" data-armkey data-ended-forget="' + esc(x.key) + '" title="Aus der Liste entfernen" aria-label="Aus der Liste entfernen">' + X_SVG + '</button>' +
-      '<span class="ago" id="' + cid + 's">' + esc(ago(x.endedAt)) + '</span></span></div>';
+      '<span class="ago" id="' + cid + 's">' + esc(ago(x.endedAt)) + '</span></span>' + rowsHTML(x, lines, title) + '</div>';
   }
   function cardHTML(a, inGroup) {
     if (a.sleeping) return sleepCardHTML(a, inGroup);
@@ -264,18 +271,17 @@
     }
     // Lange nichts mehr passiert: die Zeile tritt zurück
     const old = st === "idle" && Date.now() - recency(a) > 86400000;
-    // Ordner und Branch stehen nur beim offenen Agent in der Zeile, bei allen anderen im Tooltip
+    // Tooltip: Ordner und Branch
     const where = home(projDir(a)) + (a.branch ? " · " + a.branch : "");
-    const lines = rowLines(inGroup), low = lines.some(p => p.includes("title")), below = p => lines.some(l => l.includes(p));
+    const lines = rowLines(inGroup), low = lines.some(p => p.includes("title"));
     const title = '<span class="title" id="' + cid + 't">' + (a.tip ? '<span class="tipmark" title="' + esc(I18N.t("Offener Tipp")) + '">✦</span> ' : "") + esc(titleOf(a, inGroup)) + '</span>';
-    return '<div class="card arow' + rowCls(lines, low) + (st === "blocked" ? " is-blocked" : "") + (cur ? " cur" : "") + (old ? " old" : "") + (inGroup ? " noproj" : "") + '" data-card="' + esc(a.id) + '">' +
+    return '<div class="card arow' + rowCls(low) + (st === "blocked" ? " is-blocked" : "") + (cur ? " cur" : "") + (old ? " old" : "") + (inGroup ? " noproj" : "") + '" data-card="' + esc(a.id) + '">' +
       '<button type="button" class="cardhit" data-agent="' + esc(a.id) + '"' + (cur ? ' aria-current="true"' : "") + ' title="' + esc(where) + '" data-noi18n aria-labelledby="' + labelIds(cid, inGroup) + '"></button>' +
-      tileHTML(a, lines) + '<span class="dot ' + esc(st) + '"></span>' + projHTML(a, cid, inGroup) + (low ? "" : title) +
+      tileHTML(a) + '<span class="dot ' + esc(st) + '"></span>' + projHTML(a, cid, inGroup) + (low ? "" : title) +
       '<span class="time' + (H.canNewChat(a) ? " hasnew" : "") + '">' + (a.muted || a.projectMuted ? '<span class="mutemark" role="img" title="' + (a.projectMuted ? "Projekt stummgeschaltet" : "Mitteilungen aus") + '" aria-label="' + (a.projectMuted ? "Projekt stummgeschaltet" : "Mitteilungen aus") + '">' + MUTE_SVG + '</span>' : "") +
       draftHTML(a, cur) +
       // In der Ansicht eines Projekts unterscheidet der Branch die Agents (Worktrees), dort steht er in der Zeile
-      (inGroup && a.branch && (!cur || lines.length) && !below("branch") ? '<code class="br" data-noi18n>' + esc(a.branch) + '</code>' : "") +
-      (mixedKinds && (!cur || lines.length) && !below("kind") && !isClaude(a) ? cfgHTML(a) : "") +
+      (inGroup && a.branch && !lines.some(p => p.includes("branch")) ? '<code class="br" data-noi18n>' + esc(a.branch) + '</code>' : "") +
       (usesBrowser(a) && H.S.browser ? '<button type="button" class="bmark" data-open-browser title="Browser live ansehen" aria-label="Browser live ansehen">' + GLOBE_SVG + '</button>' : "") +
       (a.prNew > 0 ? '<span class="bmark prcmark" data-noi18n title="' + esc(PL(a.prNew, "{n} neuer PR-Kommentar", "{n} neue PR-Kommentare")) + '">PR ' + Number(a.prNew) + '</span>' : "") +
       previewsOf(a).slice(0, 1).map(p => '<button type="button" class="bmark pmark" data-preview="' + Number(p.port) + '" title="Dev-Server ansehen">:' + Number(p.port) + '</button>').join("") +
@@ -283,8 +289,6 @@
       // Neue Anfrage (Verlauf leeren): beim Überfahren anstelle der Zeit, im selben Platz. Nur wenn der Agent nichts tut.
       (H.canNewChat(a) ? '<button type="button" class="rownew hov' + armCls("newchat:" + a.id) + '" data-armkey data-newchat="' + esc(a.id) + '" title="Verlauf leeren und neue Anfrage stellen">Neu</button>' : "") + '</span>' +
       rowsHTML(a, lines, title) +
-      // Einzeiler: der offene Agent zeigt Branch und Modell in einer zweiten Zeile
-      (cur && !lines.length ? '<span class="meta">' + (a.branch ? '<code data-noi18n>' + esc(a.branch) + '</code> · ' : "") + cfgHTML(a) + '</span>' : "") +
       (H.watchCard ? H.watchCard(a) : "") + ask + '</div>';
   }
 
@@ -329,7 +333,6 @@
   // Ehemalige Agents: Liste vom Server (GET /api/history), erst geladen, wenn sie gebraucht wird. Der Zustand nennt nur
   // Anzahl und Stand (S.ended.rev); weicht der Stand ab, wird neu geladen.
   const ended = { rev: null, items: [], busy: false, failAt: 0 };
-  let mixedEnded = false;
   const endedN = () => (H.S.ended && H.S.ended.n) || 0;
   const canResume = x => !!x.sessionId && H.RESUMABLE(x);
   function loadEnded() {
@@ -363,7 +366,6 @@
     // Was inzwischen wieder läuft oder schläft, steht oben schon (die Liste im Gerät kann älter sein als der Zustand)
     const busy = new Set(H.S.agents.map(a => a.sessionId).concat((H.S.sleeping || []).map(x => x.sessionId)).filter(Boolean));
     const items = open ? ended.items.filter(x => !(x.sessionId && busy.has(x.sessionId)) && match(x) && (!dir || projDir(x) === dir)) : [];
-    mixedEnded = new Set(items.map(x => x.kind || "claude")).size > 1;
     if (dir) return items.length ? '<div class="section-h" data-k="h-ended"><span>Beendet</span></div><div class="list rows" data-k="l-ended">' + items.map(x => endedCardHTML(x, true)).join("") + '</div>' : "";
     let h = '<div class="section-h endedh" data-k="h-ended"><button type="button" class="sec-t endedtoggle" data-ended-toggle aria-expanded="' + open + '"><span>Beendet</span><b>' + n + '</b>' +
       '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div>';
@@ -388,7 +390,6 @@
     H.setFavDot(awake.includes("blocked") ? "blocked" : awake.includes("done") ? "done" : "");
     const countsHTML = ["blocked", "working", "done", "idle"].map(s =>
       '<button type="button" class="count" data-filter="' + s + '" aria-pressed="' + (state.filter === s) + '"><span class="dot ' + s + '"></span><span class="n">' + c[s] + '</span>' + SHORT[s] + '</button>').join("");
-    mixedKinds = new Set(H.S.agents.map(a => a.kind)).size > 1;
     keepFocus($("#counts"), () => { if ($("#counts").innerHTML !== countsHTML) $("#counts").innerHTML = countsHTML; });
     // Abo-Verbrauch wie im Entwurf: 5 Stunden und Woche, mit Zeitpunkt des Zurücksetzens
     // Ampel je Fenster (limitPace): Balken in Grün, Gelb oder Rot, der Strich darauf zeigt die vergangene Zeit
