@@ -83,6 +83,7 @@ export function selfMcp(d: SelfDeps) {
   const each = async (fn: (k: Kind) => Promise<SelfState>): Promise<States> => { const out: States = {}; for (const k of d.kinds().filter(k => KINDS_MCP.includes(k))) out[k] = await fn(k); return out; };
   let said = "";
   return {
+    entry: want,
     check: () => each(k => look(k).then(s => s.state, () => "error" as const)),
     async ensure(): Promise<States> {
       const out = await each(one);

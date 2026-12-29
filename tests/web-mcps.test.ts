@@ -251,3 +251,22 @@ test("MCP-Server: leere Liste und nur eingeschaltete Agent-Arten", async () => {
   expect([...w.document.querySelectorAll(".mcpl-chip")].map((c: any) => c.textContent)).toEqual(["Antigravity"]);
   await w.happyDOM.abort(); w.close();
 });
+
+test("MCP-Server: der eigene Server der App steht als feste Zeile oben, ohne Bearbeiten, mit Reparieren nur bei Bedarf", async () => {
+  fake.MCPS = { ...MCPS(), self: { agents: { claude: "ok", codex: "ok", opencode: "ok" }, whatsapp: true } };
+  let w = await openSettings(); await tick();
+  let r = rowOf(w.document, "herdr");
+  expect(w.document.querySelector("#mcpsGroup .mcpl")).toBe(r);
+  expect(r.querySelector(".mcpl-tgt").textContent).toContain("WhatsApp");
+  expect([...r.querySelectorAll(".mcpl-chip")].map((c: any) => c.getAttribute("aria-checked"))).toEqual(["true", "true", "true"]);
+  expect([...r.querySelectorAll("button")].map((b: any) => b.textContent)).toEqual(["Testen"]);
+  r.querySelector("[data-mcps-test]").click(); await tick();
+  expect(calls.some((c: any) => c.p === "/api/mcp-servers/herdr/check")).toBe(true);
+  expect(rowOf(w.document, "herdr").querySelector(".mcpl-res").textContent).toContain("3");
+  fake.MCPS = { ...MCPS(), self: { agents: { claude: "ok", codex: "missing", opencode: "taken" }, whatsapp: false } };
+  w = await openSettings(); await tick(); r = rowOf(w.document, "herdr");
+  expect(r.querySelector(".mcpl-tgt").textContent).not.toContain("WhatsApp");
+  expect(r.querySelector(".mcpl-prob").textContent).toContain("Codex: fehlt");
+  r.querySelector("[data-mcps-repair]").click(); await tick();
+  expect(calls.some((c: any) => c.p === "/api/mcp-servers/self/repair")).toBe(true);
+});

@@ -1707,6 +1707,7 @@ function mcpServerProjects(): { name: string; dir: string }[] {
 }
 const mcpServersApi = mcpServerRoutes({ stateDir: STATE_DIR, home: homedir(), run, launcher: mcpLauncher, toolEnv: () => TOOL_ENV as Record<string, string>, kinds: () => FEATURES.kinds as McpKind[], selfUrls: () => [ORIGIN, mcpSetup().url].filter(Boolean), appPort: PORT,
   projects: mcpServerProjects, codexHome: process.env.CODEX_HOME || undefined,
+  whatsapp: () => FEATURES.whatsapp,
   self: selfMcp({ home: homedir(), codexHome: process.env.CODEX_HOME || undefined, stateDir: STATE_DIR, run, url: appUrl(HOST, PORT), kinds: () => FEATURES.kinds as McpKind[],
     command: () => (DOCKER ? { command: "bun", args: [join(APP_ROOT, "bin", "herdr-mcp.ts")] } : { command: ensureLauncher({ home: homedir(), appRoot: APP_ROOT, bun: process.execPath, docker: false }, SELF), args: [] }) }),
   runIn: async (cmd, cwd, timeoutMs) => { const r = await exec(cmd, { cwd, timeoutMs }); return { code: r.code, out: r.out + r.err }; },

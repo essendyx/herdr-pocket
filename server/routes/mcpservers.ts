@@ -19,7 +19,7 @@ export type McpServerDeps = { stateDir: string; home: string; run: Run; launcher
   // Projekte für die Sicht je Projekt (mcpagents.ts), Befehle in einem Ordner (claude mcp ...), abweichender Codex-Ordner
   projects?: () => { name: string; dir: string }[]; runIn?: RunIn; codexHome?: string;
   // Der eigene MCP-Server der App (mcpself.ts), wird in derselben Kette abgeglichen
-  self?: SelfMcp };
+  self?: SelfMcp; whatsapp?: () => boolean };
 type Health = { ok: boolean; tools?: number; error?: string; at: number };
 
 type Api = Route & { syncAll(): Promise<void>; ensureSelf(): Promise<void> };
@@ -201,12 +201,14 @@ export function mcpServerRoutes(d: McpServerDeps): Api {
     // Eigener Server der App: Stand je Agent-Art, reparieren auf Wunsch des Nutzers
     if (p === "/api/mcp-servers/self" && req.method === "GET") return json({ agents: (await d.self?.check()) || {} });
     if (p === "/api/mcp-servers/self/repair" && req.method === "POST") return json({ agents: (await serial(async () => d.self?.repair())) || {} });
+    if (p === "/api/mcp-servers/herdr/check" && req.method === "POST" && d.self) return json({ health: await check({ name: "herdr", type: "local", ...d.self.entry(), agents: {}, managed: {} }) });
     if (req.method !== "GET" && !serversReadable(d.stateDir)) return fail(409, BROKEN);
     try {
       if (req.method === "GET" && p === "/api/mcp-servers") {
         const list = loadServers(d.stateDir);
         const names = new Set(list.map(s => s.name));
-        return json({ servers: await Promise.all(list.map(view)), kinds: kinds(), importable: claudeNames(d.home).filter(n => !names.has(n)), broken: !serversReadable(d.stateDir) || undefined });
+        return json({ servers: await Promise.all(list.map(view)), kinds: kinds(), importable: claudeNames(d.home).filter(n => !names.has(n)), broken: !serversReadable(d.stateDir) || undefined,
+          self: d.self ? { agents: await d.self.check(), whatsapp: !!d.whatsapp?.() } : undefined });
       }
       if (req.method === "GET" && p === "/api/mcp-servers/agents") return json(await agentsView(projectDir(url.searchParams.get("project")), url.searchParams.get("check") === "1"));
       if (req.method === "POST" && p === "/api/mcp-servers/agents/switch") {
