@@ -279,12 +279,28 @@ test("Am Handy abgemeldet bleibt über Neustarts gemerkt, selbst getrennt nicht"
 });
 
 test("Ausfall am echten Prozess: abgeschossen und eingefroren, beide Male kommt er von selbst wieder", async () => {
-  const dir = mkdtempSync(join(tmpdir(), "wa-")), wa = new WhatsApp({ stateDir: dir, origin: ORIGIN, restartMs: 20, watchMs: 150 });
-  const back = async (old: number) => { for (let i = 0; i < 150; i++) { const p = (wa as any).child?.pid; if (p && p !== old && await wa.call("agent", "status", {}).then(() => true, () => false)) return p as number; await Bun.sleep(50); } throw new Error("kommt nicht wieder"); };
+  // Der Wächter läuft hier mit seinem normalen Takt (jede Minute) und stört den Start nicht, auch wenn der auf einem ausgelasteten Rechner dauert.
+  // Nur für den eingefrorenen Prozess prüft der Test selbst dreimal mit kurzer Frist.
+  const o = { stateDir: mkdtempSync(join(tmpdir(), "wa-")), origin: ORIGIN, restartMs: 20, watchMs: undefined as number | undefined }, wa = new WhatsApp(o);
+  const back = async (old: number) => { for (const end = Date.now() + 25_000; Date.now() < end;) { const p = (wa as any).child?.pid; if (p && p !== old && await wa.call("agent", "status", {}).then(() => true, () => false)) return p as number; await Bun.sleep(50); } throw new Error("kommt nicht wieder"); };
   try {
     wa.set(true); const p1 = await back(0);
     process.kill(p1, "SIGKILL"); const p2 = await back(p1);
-    process.kill(p2, "SIGSTOP"); const p3 = await back(p2);
+    process.kill(p2, "SIGSTOP"); o.watchMs = 100; for (let i = 0; i < 3; i++) await (wa as any).check();
+    const p3 = await back(p2);
     expect(new Set([p1, p2, p3]).size).toBe(3); expect(wa.health().ok).toBe(true);
-  } finally { wa.set(false); await Bun.sleep(100); rmSync(dir, { recursive: true, force: true }); }
+  } finally { wa.set(false); await Bun.sleep(100); rmSync(o.stateDir, { recursive: true, force: true }); }
+}, 80_000);
+
+test("Wächter prüft von selbst im Takt: ein stummer Prozess wird ersetzt, ein antwortender bleibt", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wa-")); let starts = 0, asked = 0;
+  const wa = new WhatsApp({ stateDir: dir, origin: ORIGIN, restartMs: 1, watchMs: 10, spawn: o => {
+    const stumm = ++starts === 1; let end!: (v: unknown) => void;
+    return { send(m: any) { if (!stumm) { asked++; o.onMessage({ n: m.n, ok: {} }); } }, kill: () => end(0), exited: new Promise(r => { end = r; }) };
+  } });
+  try {
+    wa.set(true);
+    for (const t = Date.now() + 15_000; asked < 6 && Date.now() < t;) await Bun.sleep(5);
+    expect(asked).toBeGreaterThanOrEqual(6); expect(starts).toBe(2);
+  } finally { wa.set(false); rmSync(dir, { recursive: true, force: true }); }
 }, 20_000);
