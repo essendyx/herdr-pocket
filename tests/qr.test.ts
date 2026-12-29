@@ -15,5 +15,5 @@ test("QR: SVG mit Rand, zu langer Text wird abgelehnt", () => {
   const s = qrSvg("otpauth://totp/herdr?secret=ABC");
   expect(s).toStartWith("<svg");
   expect(s).toContain('fill="#000"');
-  expect(() => qrMatrix("x".repeat(400))).toThrow();
+  expect(() => qrMatrix("x".repeat(700))).toThrow();
 });

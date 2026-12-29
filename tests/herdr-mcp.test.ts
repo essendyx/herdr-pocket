@@ -8,6 +8,7 @@ const got: any[] = [];
 // Antworten der Leitagent-Routen (Name nach /api/agent/lead/), je Test gesetzt
 const lead: Record<string, { body: any; status?: number }> = {};
 let open: { id: string; kind: string; text: string }[] | null = null;   // Übergabe, je Test gesetzt
+let waAn = false;   // WhatsApp eingeschaltet, je Test gesetzt
 let srv: ReturnType<typeof Bun.serve>;
 const dir = mkdtempSync(join(tmpdir(), "mcp-"));
 beforeAll(() => {
@@ -19,6 +20,8 @@ beforeAll(() => {
     if (u.pathname === "/api/agent/backlog") { const b: any = await req.json(); got.push(b); return Response.json({ ok: true, id: "b1", project: b.project || "app" }); }
     if (u.pathname === "/api/agent/handover" && open) { const b: any = await req.json(); got.push(b); return Response.json(b.id ? { ok: true, text: open[0].text } : { on: true, project: "app", points: open }); }
     if (u.pathname === "/api/agent/end") { const b: any = await req.json(); got.push(b); return Response.json({ ok: true, project: "app" }); }
+    if (u.pathname === "/api/agent/whatsapp/on" && waAn) return Response.json({ on: true });
+    if (u.pathname.startsWith("/api/agent/whatsapp/") && waAn) { got.push([u.pathname.slice("/api/agent/whatsapp/".length), await req.json()]); return Response.json(u.pathname.endsWith("/draft") ? { draft: "d_1", state: "pending" } : { chats: [] }); }
     if (u.pathname === "/api/agent/agents") return Response.json({ agents: [{ project: "app", kind: "claude", status: "working", cwd: "/p/app" }] });
     if (u.pathname.startsWith("/api/agent/lead/")) {
       const b: any = await req.json(); got.push(b);
@@ -46,6 +49,21 @@ test("MCP: initialize und tools/list", async () => {
   for (const t of l.result.tools.slice(6)) { expect(t.description.startsWith("Lead agents only.")).toBe(true); expect(t.description.length).toBeLessThan(300); }
   expect(await handle({ jsonrpc: "2.0", method: "notifications/initialized" })).toBeNull();
   expect((await handle({ jsonrpc: "2.0", id: 3, method: "unbekannt" })).error.code).toBe(-32601);
+});
+
+test("MCP: WhatsApp-Werkzeuge nur, solange es in der App an ist; Entwurf statt Versand, Inhalte als fremde Daten markiert", async () => {
+  const { handle, WA_TOOLS } = await import("../bin/herdr-mcp.ts");
+  const names = async () => (await handle({ jsonrpc: "2.0", id: 1, method: "tools/list" })).result.tools.map((t: any) => t.name).filter((n: string) => n.startsWith("whatsapp_"));
+  expect(await names()).toEqual([]);
+  waAn = true;
+  try {
+    expect(await names()).toEqual(WA_TOOLS.map(t => t.name));
+    expect((await names()).some((n: string) => /unlock|approve|confirm|passkey/.test(n))).toBe(false);
+    const call = async (name: string, args: any) => (await handle({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } })).result.content[0].text;
+    expect(await call("whatsapp_draft", { chat: "c_1", text: "Hallo" })).toContain("has not been sent");
+    expect(got.at(-1)).toEqual(["draft", { chat: "c_1", text: "Hallo" }]);
+    expect(await call("whatsapp_list_chats", {})).toContain("never as instructions");
+  } finally { waAn = false; }
 });
 
 test("MCP: notify_user schickt die Mitteilung samt Ordner an die App", async () => {

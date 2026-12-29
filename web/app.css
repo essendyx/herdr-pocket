@@ -1785,6 +1785,12 @@ body.loginpage { overflow: auto; min-height: 100dvh; display: grid; place-items:
 .secret { font-family: var(--font-mono, monospace); font-size: 13px; word-break: break-all; user-select: all; }
 .pkrow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 0; }
 .pkrow small { color: var(--muted); }
+/* WhatsApp: Empfänger in der Freigabe, Zitat, Karte über der Liste */
+.wato { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 4px 0 10px; overflow-wrap: anywhere; }
+.wato small, .wato span { color: var(--muted); }
+.wato b { font-size: 17px; }
+.waq { border-left: 3px solid var(--line); padding-left: 10px; margin-bottom: 10px; overflow-wrap: anywhere; }
+.wacard { display: block; width: 100%; margin: 10px 0 12px; text-align: left; }
 
 /* Testversion: fest oben, eigene Warnfarbe (nicht die der Benachrichtigungen) */
 .prbanner { position: absolute; z-index: 34; top: 0; left: 0; right: 0; padding: 6px max(16px, env(safe-area-inset-left, 0px)); padding-top: calc(6px + env(safe-area-inset-top, 0px)); border: 0; background: var(--prtest); color: #fff; font: inherit; box-sizing: border-box; height: var(--prb); font-size: 13px; font-weight: 600; text-align: center; cursor: pointer; }

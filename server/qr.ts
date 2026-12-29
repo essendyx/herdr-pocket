@@ -1,9 +1,9 @@
-// QR-Code als SVG, ohne Abhängigkeit: Byte-Modus, Fehlerkorrektur M, Version 1 bis 10 (reicht für otpauth-Links).
+// QR-Code als SVG, ohne Abhängigkeit: Byte-Modus, Fehlerkorrektur M, Version 1 bis 20 (reicht für otpauth-Links und das Koppeln von WhatsApp).
 // Ablauf nach ISO/IEC 18004 (Aufbau wie bei Project Nayuki): Daten und Reed-Solomon-Prüfwörter, Muster, Maske.
 
-const ECC_PER_BLOCK = [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26];
-const NUM_BLOCKS = [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5];
-const MAX_VERSION = 10;
+const ECC_PER_BLOCK = [-1, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26];
+const NUM_BLOCKS = [-1, 1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16];
+const MAX_VERSION = 20;
 
 function rawModules(ver: number): number {
   let r = (16 * ver + 128) * ver + 64;

@@ -16,6 +16,7 @@ export type Features = {
   browser: boolean;       // Browser-Tab (nur, wenn HERDR_APP_BROWSER_UPSTREAM gesetzt ist)
   agentTips: boolean;     // eigene Tipps für Codex, Antigravity und opencode (Claude hat dafür sein Plugin)
   assistant: boolean;     // persönlicher Assistent (server/assistant.ts), Standard aus
+  whatsapp: boolean;      // WhatsApp als verknüpftes Gerät (server/whatsapp.ts), Standard aus
   codexFullAccess: boolean; // Codex mit "--sandbox danger-full-access" starten (Standard aus)
 };
 export type Avail = { claude: boolean; codex: boolean; agy: boolean; opencode: boolean; rg: boolean; gh: boolean; browser: boolean; mailMcp: boolean; smtp: boolean; assistant: boolean };
@@ -53,6 +54,7 @@ export function loadFeatures(stateDir: string, home: string, which: Which): Feat
     browser: bool("browser", () => true),
     agentTips: bool("agentTips", () => true),
     assistant: bool("assistant", () => false),
+    whatsapp: bool("whatsapp", () => false),
     codexFullAccess: bool("codexFullAccess", () => false),
   };
 }
@@ -66,7 +68,7 @@ export function availability(home: string, which: Which, browserConfigured: bool
 export function saveFeatures(stateDir: string, patch: Record<string, unknown>): void {
   const path = join(stateDir, "features.json");
   const f = readObj(path);
-  for (const k of ["telegram", "mail", "search", "gh", "browser", "agentTips", "assistant", "codexFullAccess"]) if (typeof patch[k] === "boolean") f[k] = patch[k];
+  for (const k of ["telegram", "mail", "search", "gh", "browser", "agentTips", "assistant", "whatsapp", "codexFullAccess"]) if (typeof patch[k] === "boolean") f[k] = patch[k];
   if (Array.isArray(patch.kinds)) {
     const kinds = KINDS.filter(k => (patch.kinds as unknown[]).includes(k));
     if (!kinds.length) throw new Error("Mindestens ein Agent muss an bleiben");
