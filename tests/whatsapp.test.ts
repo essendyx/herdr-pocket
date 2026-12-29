@@ -155,6 +155,15 @@ test("Direktversand: nur freigeschaltete Einzelchats, nur per Passkey, mit Grenz
   expect(await status(s.core.agent("send_direct", { chat, text: "x" }))).toBe(403);
 });
 
+test("Direktversand: eigene Tagesgrenze, freigegebene Nachrichten zählen getrennt", async () => {
+  const s = setup(), chat = s.id(A); await s.enroll(); await s.act({ kind: "direct", chat });
+  expect([LIMITS.perDay, LIMITS.directPerDay]).toEqual([200, 30]);
+  for (let i = 0; i < LIMITS.directPerDay; i++) { await s.core.agent("send_direct", { chat, text: "Text " + i }); if (i % 5 === 4) s.tick(3_700_000); }
+  expect(await status(s.core.agent("send_direct", { chat, text: "zu viel" }))).toBe(429);
+  const d = await s.core.agent("draft", { chat, text: "freigegeben" }); await s.act({ kind: "send", draft: d.draft });
+  expect(await s.core.user("view", {})).toMatchObject({ sentToday: 1, directToday: 30 });
+});
+
 test("Keine Massennachrichten: Tagesgrenze, gleicher Text, Trennen setzt die Grenze nicht zurück", async () => {
   const s = setup(); await s.enroll();
   const send = async (jid: string, text: string) => { const d = await s.core.agent("draft", { chat: s.id(jid), text }); return status(s.act({ kind: "send", draft: d.draft })); };

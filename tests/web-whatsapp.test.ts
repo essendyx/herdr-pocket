@@ -8,7 +8,7 @@ test("WhatsApp: einschalten, QR-Code, Entwurf mit Empfänger freigeben, Direktve
   const w = await boot(), d = w.document, H = (w as any).HerdrApp;
   const chat = { id: "c_1", name: "<b>Alice</b>", phone: "+15550001", group: false, direct: false, stamp: "sC" };
   let v: any = { on: false }; const posts: any[] = [], get = H.API.get, put = H.API.put, post = H.API.post;
-  const base = { on: true, passkeyPossible: true, passkeys: [], drafts: [], direct: [], chats: 0, messages: 0, sentToday: 0, me: "", limits: { perDay: 30, directPerHour: 5, text: 4000 } };
+  const base = { on: true, passkeyPossible: true, passkeys: [], drafts: [], direct: [], chats: 0, messages: 0, sentToday: 0, directToday: 0, me: "", limits: { perDay: 200, directPerDay: 30, directPerHour: 5, text: 4000 } };
   H.API.get = (p: string) => (p === "/api/whatsapp" ? Promise.resolve(v) : get(p));
   H.API.put = (p: string, b: any) => { if (p !== "/api/whatsapp") return put(p, b); v = { ...base, state: "off" }; return Promise.resolve({ on: b.on }); };
   H.API.post = (p: string, b: any) => {

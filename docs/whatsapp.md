@@ -22,7 +22,7 @@ Agents started after that see the tools `whatsapp_*` in the MCP server `herdr`, 
 
 - **Default:** an agent writes a draft. The app shows recipient and text, you can edit it and approve it with your passkey. The approval counts for exactly this recipient and text, once.
 - **Direct sending:** you can unlock single chats with your passkey. There an agent may send when you tell it to. The app cannot check whether the order really came from you. There is no switch for all chats, and groups cannot be unlocked.
-- **Limits:** 30 messages in 24 hours, 5 direct messages per chat and hour, the same text to at most two chats a day, one recipient per message, existing chats only.
+- **Limits:** 200 approved messages in 24 hours; direct sending 30 in 24 hours and 5 per chat and hour, counted separately; the same text to at most two chats a day, one recipient per message, existing chats only.
 - Incoming messages never trigger anything. Read receipts are not sent, media are not downloaded.
 
 ## Monitoring

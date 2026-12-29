@@ -3585,7 +3585,7 @@ window.I18N_EN = {
 "Der QR-Code ist abgelaufen.": "The QR code has expired.",
 "Eine andere Anwendung hat diese Verbindung übernommen.": "Another application took over this connection.",
 "WhatsApp lehnt die Anmeldung ab. Bitte am Handy nachsehen, ob das Konto eingeschränkt ist.": "WhatsApp refuses the sign-in. Please check on your phone whether the account is restricted.",
-"{nummer}, {chats} Chats, {n} Nachrichten. Heute gesendet: {x} von {max}": "{nummer}, {chats} chats, {n} messages. Sent today: {x} of {max}",
+"{nummer}, {chats} Chats, {n} Nachrichten. Heute gesendet: {x} von {max}, direkt: {y} von {dmax}": "{nummer}, {chats} chats, {n} messages. Sent today: {x} of {max}, direct: {y} of {dmax}",
 "Trennen": "Disconnect",
 "Mit dem Handy koppeln": "Pair with your phone",
 "In WhatsApp auf dem Handy: Einstellungen, Verknüpfte Geräte, Gerät hinzufügen, dann diesen Code scannen. Er erneuert sich von selbst.": "In WhatsApp on your phone: Settings, Linked devices, Link a device, then scan this code. It renews itself.",
@@ -3643,6 +3643,7 @@ window.I18N_EN = {
 "Der Text fehlt": "The text is missing",
 "Der Text ist zu lang (höchstens 4000 Zeichen)": "The text is too long (at most 4000 characters)",
 "Tagesgrenze erreicht (30 Nachrichten in 24 Stunden)": "Daily limit reached (30 messages in 24 hours)",
+"Tagesgrenze erreicht (200 Nachrichten in 24 Stunden)": "Daily limit reached (200 messages in 24 hours)",
 "Derselbe Text ging heute schon an andere Chats. Massennachrichten sendet die App nicht.": "The same text already went to other chats today. The app does not send mass messages.",
 "WhatsApp hat das Senden nicht bestätigt. Bitte am Handy nachsehen, bevor du es noch einmal versuchst.": "WhatsApp did not confirm sending. Please check on your phone before you try again.",
 "Unbekannte Handlung": "Unknown action"
