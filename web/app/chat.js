@@ -289,7 +289,7 @@
     }
     if (d.kind === "question") {
       // Mehrfachauswahl: Freitext-Zeile nur verstecken, solange dort noch kein eigener Text steht
-      const hideFree = i => i + 1 === d.freeText && (!d.multi || /^Type something\.?$/i.test(d.options[i]));
+      const hideFree = i => i + 1 === d.freeText && (!d.multi || /^Type (something\.?|your own answer)$/i.test(d.options[i]));
       const opts = d.options.map((o, i) => ({ o, i, desc: (d.descs || [])[i] || "" })).filter(x => !hideFree(x.i));
       // Mehrere Teilfragen: Fortschritt und Reiter (beantwortete abgehakt), statt der rohen Reiterzeile aus dem Terminal
       const tabs = d.tabs && d.tabs.length > 1

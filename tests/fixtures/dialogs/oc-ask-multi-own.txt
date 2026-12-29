@@ -1,0 +1,32 @@
+     1. erstens
+     2. zweitens
+
+     → Asked 3 questions
+
+     ▣  Build · Mock
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃   Farbe   Obst   Ort   Confirm
+  ┃
+  ┃  Welches Obst magst du? (select all that apply)
+  ┃
+  ┃  1. [✓] Apfel
+  ┃     Knackig
+  ┃  2. [ ] Birne
+  ┃     Weich
+  ┃  3. [✓] Kirsche
+  ┃     Klein
+  ┃  4. [✓] Type your own answer
+  ┃     Mango und Kiwi
+  ┃
+  ┃  ⇆ tab  ↑↓ select  enter toggle  esc dismiss
+  ┃

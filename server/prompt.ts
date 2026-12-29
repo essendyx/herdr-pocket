@@ -12,7 +12,10 @@ export type Dialog = { hash: string; kind: "permission" | "question" | "trust"; 
   behind?: boolean;
   // nav "row": Optionen nebeneinander (opencode), Auswahl mit links/rechts ab cursor (läuft im Kreis), dann Enter
   // "list": Codex, vom Zeiger › aus mit Pfeiltasten zur Option, dann Enter (Ziffern wirken je nach Fenster unterschiedlich)
-  nav?: "row" | "list";
+  // "digits": opencode-Frage, Ziffern wählen direkt bzw. schalten um, tab geht zur nächsten Frage
+  nav?: "row" | "list" | "digits";
+  // editing: opencode-Frage, das leere Textfeld der eigenen Antwort ist offen (Ziffern landeten im Text)
+  editing?: boolean;
   // input: Codex-Formularfeld ohne Auswahl, die Antwort wird getippt (Option freeText ist nur Platzhalter)
   input?: boolean;
   // notes: Codex-Frage (request_user_input), eigener Text geht als Notiz an die Option freeText (Pfeile, Tab, tippen, Enter)
@@ -124,6 +127,9 @@ export function parseDialog(screen: string): Dialog | null {
   });
   const trust = parseTrust(lines);
   if (trust) return trust;
+  // opencode-Frage: ebenfalls vorweg, eine nummerierte Liste in der Antwort darüber sähe sonst mit ihrer Fußzeile wie ein Codex-Dialog aus
+  const ocq = parseOpencodeQuestion(lines);
+  if (ocq) return ocq;
   // Codex-Frage zuerst: der Plan darüber hat oft eigene Listen mit "1.", die sonst als Claude-Dialog gelesen würden
   const cxq = parseCodexQuestion(lines);
   if (cxq) return cxq;
@@ -613,6 +619,106 @@ export function markOpencodeCursor(text: string, ansi: string): string {
   const best = segs.reduce((a, b) => (bg(b[1]) > bg(a[1]) ? b : a));
   if (segs.filter(x => bg(x[1]) === bg(best[1])).length > 1) return text;
   return text.split("\n").map(l => (ocButtonRow(l) && !l.includes("▸") ? l.replace(new RegExp("(\\s)" + best[2] + "\\b"), "$1▸" + best[2]) : l)).join("\n");
+}
+
+// opencode-Frage (Werkzeug question), ein Block mit "┃" am Rand, darunter kein Eingabefeld:
+//    Farbe   Obst   Ort   Confirm          (Reiter nur bei mehreren Fragen oder Mehrfachauswahl, der aktuelle ist farbig hinterlegt)
+//   Welches Obst magst du? (select all that apply)
+//   1. [✓] Apfel                           (Kästchen nur bei Mehrfachauswahl, sonst "✓" hinter der gewählten Option)
+//      Knackig
+//   4. [ ] Type your own answer            (darunter das Textfeld oder der gespeicherte Text)
+//   ⇆ tab  ↑↓ select  enter toggle  esc dismiss      (schmal: umgebrochen)
+// Unter dem letzten Reiter "Confirm" steht "Review" mit allen Antworten. Zeiger und Reiter markiert markOpencodeQuestion mit "▸".
+const OC_BAR = /^\s*┃/;
+const OCQ_OPT = /^\s{0,3}(▸?)(\d+)\.\s+(.*\S)\s*$/;
+const OCQ_OWN = "Type your own answer";
+function ocQuestionBlock(lines: string[]): { from: number; to: number; tabbed: boolean } | null {
+  let end = lines.length - 1;
+  while (end >= 0 && !OC_BAR.test(lines[end])) { if (/^\s*╹/.test(lines[end])) return null; end--; }
+  let from = end;
+  while (from > 0 && OC_BAR.test(lines[from - 1])) from--;
+  if (end < 0) return null;
+  const bare = (i: number) => lines[i].replace(OC_BAR, "").trim();
+  let last = end;
+  // Rechts neben der letzten, leeren Zeile kann die Seitenleiste stehen, deshalb die Fußzeile selbst suchen
+  while (last > from && !/\besc\b/.test(bare(last))) last--;
+  if (end - last > 3) return null;
+  const foot = lines.slice(last, end + 1).map((_, k) => bare(last + k)).join(" ");
+  if (!/\benter\b/.test(foot) || !/\b(submit|confirm|toggle)\b/.test(foot) || !/\bdismiss\b/.test(foot)) return null;
+  return { from, to: last, tabbed: /⇆/.test(foot) };
+}
+export function parseOpencodeQuestion(lines: string[]): Dialog | null {
+  const b = ocQuestionBlock(lines);
+  if (!b) return null;
+  // Seitenleiste (breites Fenster) abschneiden: sie ist durch viele Leerzeichen abgesetzt
+  const body = lines.slice(b.from, b.to).map(l => l.replace(OC_BAR, "").replace(/\s{6,}\S.*$/, "").replace(/\s+$/, ""));
+  let at = body.findIndex(l => l.trim());
+  if (at < 0) return null;
+  let tabs: Dialog["tabs"], step = 0;
+  if (b.tabbed) {
+    const row = body[at++].trim().split(/\s{2,}/);
+    while (at < body.length && body[at].trim()) at++;
+    const names = row.filter(x => x.replace(/^▸/, "") !== "Confirm");
+    step = Math.max(0, names.findIndex(x => x.startsWith("▸")));
+    tabs = names.map((x, k) => ({ label: x.replace(/^▸/, ""), done: k < step }));
+  }
+  const id = (...p: string[]) => createHash("sha256").update(["opencode-q", (tabs || []).map(t => t.label).join("|"), ...p].join("\n")).digest("hex").slice(0, 16);
+  let first = -1;
+  for (let i = at; i < body.length; i++) if (OCQ_OPT.exec(body[i])?.[2] === "1" && !(body[i - 1] || "").trim()) first = i;
+  const head = body.slice(at, first < 0 ? undefined : first).map(l => l.trim()).filter(Boolean);
+  if (first < 0) {
+    if (!tabs || head[0] !== "Review") return null;
+    const detail = head.slice(1).join("\n");
+    return { hash: id("review", detail), kind: "question", title: "", question: "Antworten prüfen und absenden", detail, options: ["Submit answers", "Cancel"], descs: [head.slice(1).join(" · "), ""], freeText: null, nav: "digits" };
+  }
+  const options: string[] = [], descs: string[] = [];
+  let cursor = 1;
+  for (const l of body.slice(first)) {
+    const m = OCQ_OPT.exec(l);
+    if (m && Number(m[2]) === options.length + 1) { options.push(m[3].replace(/\s*✓$/, "")); descs.push(""); if (m[1]) cursor = options.length; }
+    else if (l.trim()) descs[descs.length - 1] = (descs[descs.length - 1] + " " + l.trim()).trim();
+  }
+  const boxed = options.map(o => o.match(BOX)), multi = boxed.every(Boolean);
+  if (multi) boxed.forEach((x, k) => { options[k] = options[k].slice(x![0].length); });
+  const question = head.join(" ").replace(/\s*\(select all that apply\)$/, "");
+  // Eigene Antwort: Text darunter ist das offene, leere Feld (Platzhalter) oder der gespeicherte Text. Beides gehört nicht in den Hash
+  const own = options.length - 1, free = options[own] === OCQ_OWN, typed = free ? descs[own] : "";
+  if (free) descs[own] = "";
+  const d: Dialog = { hash: id(question, options.join("|"), descs.join("|")), kind: "question", title: tabs?.[step]?.label || "opencode", question, detail: "", options, descs, freeText: free ? own + 1 : null, cursor, nav: "digits" };
+  if (typed === OCQ_OWN) d.editing = true; else if (typed) options[own] = typed;
+  if (tabs) { d.tabs = tabs; d.step = step; }
+  if (multi) { d.multi = true; d.checked = boxed.map(x => x![1] !== " "); }
+  return d;
+}
+// Aus der Farbfassung: aktueller Reiter und Option unter dem Zeiger haben einen anderen Hintergrund als der Block
+export function markOpencodeQuestion(text: string, ansi: string): string {
+  const lines = text.split("\n"), b = ocQuestionBlock(lines);
+  if (!b) return text;
+  // Zuordnen nach Inhalt, die Zeilennummern beider Fassungen können auseinanderliegen; die Frage steht unten, also die letzte
+  const colored = new Map(ansi.split("\n").map(l => [l.replace(ESC_SEQ, "").trimEnd(), l.replace(/\r$/, "")]));
+  let tabRow = b.tabbed;
+  for (let i = b.from; i < b.to; i++) {
+    if (!lines[i].replace(OC_BAR, "").trim()) continue;
+    const isTabs = tabRow; tabRow = false;
+    if (!isTabs && !OCQ_OPT.test(lines[i].replace(OC_BAR, ""))) continue;
+    const raw = colored.get(lines[i].trimEnd());
+    if (!raw) continue;
+    // Hintergrund je Stück Text; der erste Leerraum nach dem Rand zeigt die Farbe des Blocks
+    let bg = "", base: string | null = null, seen = false, pos = 0, mark = -1;
+    for (const p of raw.split(/(\x1b\[[0-9;?]*[A-Za-z])/)) {
+      if (p.startsWith("\x1b[")) { const c = /\b48;(?:2;\d+;\d+;\d+|5;\d+)/.exec(p); if (c) bg = c[0]; else if (/^\x1b\[0?m$/.test(p)) bg = ""; continue; }
+      if (!p) continue;
+      if (seen && base === null) base = bg;
+      if (p.includes("┃")) seen = true;
+      if (base !== null && mark < 0 && p.trim() && bg !== base) mark = pos + p.search(/\S/);
+      pos += p.length;
+      // Die Seitenleiste rechts hat eigene Farben und zählt nicht
+      if (base !== null && /\s{6,}$/.test(p)) break;
+      if (!isTabs && base !== null && p.trim()) break;
+    }
+    if (mark >= 0) lines[i] = lines[i].slice(0, mark) + "▸" + lines[i].slice(mark);
+  }
+  return lines.join("\n");
 }
 
 // ---------- Antigravity ----------

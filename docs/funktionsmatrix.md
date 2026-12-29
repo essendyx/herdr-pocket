@@ -11,7 +11,7 @@ Zeichen: ✓ geht, ◐ teilweise, ✗ geht nicht, n/a ergibt keinen Sinn.
 | Funktion | Claude Code | Codex | opencode | Woran es hängt |
 |---|---|---|---|---|
 | Liste, Status, Wartet/Fertig | ✓ | ✓ | ✓ | herdr-Integration je Agent |
-| Freigaben und Fragen beantworten | ✓ | ✓ | ✓ | Bildschirm-Erkennung je Agent: Codex mit Ziffern, opencode mit der Knopfzeile (markierter Knopf aus den Farben) |
+| Freigaben und Fragen beantworten | ✓ | ✓ | ✓ | Bildschirm-Erkennung je Agent: Codex mit Ziffern, opencode mit der Knopfzeile (markierter Knopf aus den Farben), seine Fragen (Werkzeug `question`, auch mehrere und Mehrfachauswahl) mit Ziffern |
 | „Immer erlauben“ auf der Freigabe-Karte | ✓ | ◐ | ◐ | eigene Option des Agents (`server/permrules.ts`): Claude „Yes, and don't ask again …“ (dauerhaft); Codex „don't ask again for commands that start with …“ dauerhaft, bei Dateien und Rechten nur für die Sitzung; opencode „Allow always“ nur bis zum Neustart; Antigravity „(Persist to settings.json)“ |
 | Freigabe-Regeln verwalten (Einstellungen) | ✓ | ✓ | ◐ | Claude: `permissions.allow` global und je Projekt (`.claude/settings.local.json`), anzeigen, löschen, hinzufügen; Codex: `prefix_rule` in `~/.codex/rules/default.rules`, gilt für neu gestartete Sitzungen; opencode: `permission` aus `opencode.json` nur anzeigen; Antigravity: Ablage nicht dokumentiert, keine Verwaltung |
 | Chatverlauf (Text, Werkzeuge, Diffs, Plan) | ✓ | ✓ | ✓ | Claude: `~/.claude/projects/*.jsonl`; Codex: `~/.codex/sessions/**/rollout-*.jsonl`; opencode: `~/.local/share/opencode/opencode.db`. Sitzung meldet die herdr-Integration |

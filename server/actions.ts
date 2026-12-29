@@ -2,7 +2,7 @@
 import { basename } from "path";
 import { parseTip } from "./tip.ts";
 import { call as herdrCall, HerdrError, DEFAULT_SOCKET } from "./herdr.ts";
-import { parseDialog, denyOption, parseAuth, parsePanel, parseBgAgents, parseSpinner, markCurrentTab, ASK_TABS, markOpencodeCursor, isOpencodeAlways, TRUST_YES, type Dialog } from "./prompt.ts";
+import { parseDialog, denyOption, parseAuth, parsePanel, parseBgAgents, parseSpinner, markCurrentTab, ASK_TABS, markOpencodeCursor, markOpencodeQuestion, parseOpencodeQuestion, isOpencodeAlways, TRUST_YES, type Dialog } from "./prompt.ts";
 import { START_QUEUED, type Snapshot, type Agent, type Status } from "./model.ts";
 import { readFileSync, readdirSync } from "fs";
 import { catalogOf, engineArgs, pick, ENGINE_NAME, CLAUDE_MODELS, CLAUDE_EFFORTS, type Catalog, type Engine } from "./models.ts";
@@ -157,9 +157,11 @@ export class Actions {
     this.shown.set(pane, text);
     // Teilfragen (Claude) und Freigabe-Knöpfe (opencode): welcher dran ist, steht nur in den Farben
     const tabs = /^\s*←.*→\s*$/m.test(text) || text.split("\n").some(l => ASK_TABS.test(l)), oc = /Allow once.*Reject|Confirm\s{2,}Cancel/.test(text);
-    if (!tabs && !oc) return text;
+    const ask = !tabs && !oc && !!parseOpencodeQuestion(text.split("\n"));
+    if (!tabs && !oc && !ask) return text;
     const a = await this.callFn("pane.read", { pane_id: pane, source: "visible", format: "ansi" }).catch(() => null);
     if (!a?.read?.text) return text;
+    if (ask) return markOpencodeQuestion(text, a.read.text);
     return oc ? markOpencodeCursor(text, a.read.text) : markCurrentTab(text, a.read.text);
   }
   private wrap<T>(p: Promise<T>): Promise<T> {
@@ -412,6 +414,7 @@ export class Actions {
   }
   private async answerNow(pane: string, d: Dialog, option: number | "esc" | "submit") {
     await this.unscroll(pane, d);
+    if (d.nav === "digits") return this.answerOpencode(pane, d, option);
     if (option === "esc") { await this.callFn("pane.send_keys", { pane_id: pane, keys: ["esc"] }); return; }
     if (option === "submit") {
       // Mehrfachauswahl: mit Pfeiltasten auf "Submit" (steht ohne Nummer hinter Option submitAt), dann Enter
@@ -441,6 +444,29 @@ export class Actions {
       return;
     }
     await this.callFn("pane.send_keys", { pane_id: pane, keys: [String(option)] });
+  }
+
+  // opencode-Frage: Ziffer wählt (und geht weiter) oder schaltet bei Mehrfachauswahl um, tab geht zur nächsten Frage bzw. zur
+  // Prüfseite, dort schickt Enter ab. Esc verwirft die ganze Frage, bei offenem Textfeld schließt es erst einmal nur das Feld.
+  private async answerOpencode(pane: string, d: Dialog, option: number | "esc" | "submit") {
+    const press = (...keys: string[]) => this.callFn("pane.send_keys", { pane_id: pane, keys });
+    const review = d.options[0] === "Submit answers" && !d.freeText;
+    if (option !== "esc" && option !== "submit" && (!Number.isInteger(option) || option < 1 || option > d.options.length)) throw new ActionError(400, "Option gibt es nicht");
+    if (option === "submit" && !d.multi) throw new ActionError(400, "Hier gibt es nichts abzusenden");
+    const own = option === d.freeText, picked = !!d.multi && !!d.checked?.[d.options.length - 1];
+    const saved = own && !!d.multi && d.options[d.options.length - 1] !== "Type your own answer";
+    if (own && !saved) throw new ActionError(400, "Antwort bitte ins Eingabefeld schreiben");
+    // Einzeln senden: Esc direkt vor einer Taste läse opencode als Alt+Taste
+    if (d.editing) { await press("esc"); await this.sleep(this.waitMs); }
+    if (option === "esc" || (review && option === 2)) { await press("esc"); return; }
+    if (option === "submit") { await press("tab"); return; }
+    if (review) { await press("enter"); return; }
+    if (option > 9) {
+      const diff = option - (d.cursor || 1);
+      await press(...Array(Math.abs(diff)).fill(diff > 0 ? "down" : "up"), "enter");
+    } else await press(String(option));
+    // Eigener Text ohne Haken: die Taste öffnet nur das gefüllte Feld, Enter hakt ihn an
+    if (own && !picked) { await this.sleep(this.waitMs); await press("enter"); }
   }
 
   // opencode fragt nach "Allow always" noch einmal nach ("Always allow", Confirm/Cancel). Die Wahl in der App war eindeutig,
@@ -495,6 +521,15 @@ export class Actions {
       const t = answerLine(text);
       if (!t) throw new ActionError(400, "Text fehlt");
       await this.unscroll(pane, d);
+      if (d.nav === "digits") {
+        // opencode: Textfeld öffnen (ein angehakter eigener Text verliert dabei zuerst den Haken), leeren, tippen, Enter
+        const n = d.freeText, diff = n - (d.cursor || 1);
+        const open = n > 9 ? [...Array(Math.abs(diff)).fill(diff > 0 ? "down" : "up"), "enter"] : [String(n)];
+        const steps = d.editing ? [] : d.multi && d.checked?.[n - 1] ? [open, n > 9 ? ["enter"] : open] : [open];
+        for (const keys of [...steps, ["ctrl+u"]]) { await this.callFn("pane.send_keys", { pane_id: pane, keys }); await this.sleep(this.waitMs); }
+        await this.callFn("pane.send_input", { pane_id: pane, text: t, keys: ["enter"] });
+        return;
+      }
       if (d.input) {
         // Codex-Textfeld: tippen und abschicken
         await this.callFn("pane.send_input", { pane_id: pane, text: t, keys: ["enter"] });

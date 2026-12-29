@@ -1,0 +1,32 @@
+     1. erstens
+     2. zweitens
+
+     → Asked 3 questions
+
+     ▣  Build · Mock
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ┃
+  ┃   Farbe   Obst   Ort   Confirm
+  ┃
+  ┃  Review
+  ┃
+  ┃  Farbe: Grün
+  ┃
+  ┃  Obst: Apfel, Kirsche, Mango und Kiwi
+  ┃
+  ┃  Ort: Lieber Wald
+  ┃
+  ┃  ⇆ tab  enter submit  esc dismiss
+  ┃
