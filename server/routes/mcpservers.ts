@@ -6,6 +6,7 @@ import { json, fail } from "../http.ts";
 import type { Run } from "../browserctl.ts";
 import { type Kind, type McpServer, KINDS_MCP, McpServerError, RESERVED, loadServers, saveServers, validateServer, publicView, readSecretHeaders, readSecretEnv, writeSecretHeaders, writeSecretEnv, serversReadable } from "../mcpservers.ts";
 import { applyServer, removeServer, takeOver, inspect, importClaude, claudeNames, type EntryState } from "../mcpwriters.ts";
+import type { SelfMcp } from "../mcpself.ts";
 import { withSession, listTools } from "../mcpclient.ts";
 import { stdioToolCount } from "../mcpstdio.ts";
 import { needsSignIn } from "../mcpsignin.ts";
@@ -16,10 +17,13 @@ export type McpServerDeps = { stateDir: string; home: string; run: Run; launcher
   // Umgebung für "Testen" bei lokalen Servern (PATH mit npx, claude usw.), Vorgabe: die des Prozesses
   toolEnv?: () => Record<string, string>; testTimeoutMs?: number;
   // Projekte für die Sicht je Projekt (mcpagents.ts), Befehle in einem Ordner (claude mcp ...), abweichender Codex-Ordner
-  projects?: () => { name: string; dir: string }[]; runIn?: RunIn; codexHome?: string };
+  projects?: () => { name: string; dir: string }[]; runIn?: RunIn; codexHome?: string;
+  // Der eigene MCP-Server der App (mcpself.ts), wird in derselben Kette abgeglichen
+  self?: SelfMcp };
 type Health = { ok: boolean; tools?: number; error?: string; at: number };
 
-export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<void> } {
+type Api = Route & { syncAll(): Promise<void>; ensureSelf(): Promise<void> };
+export function mcpServerRoutes(d: McpServerDeps): Api {
   let chain: Promise<unknown> = Promise.resolve();
   const serial = <T>(fn: () => Promise<T>): Promise<T> => { const p = chain.then(fn, fn); chain = p.catch(() => {}); return p; };
   const kinds = () => d.kinds().filter(k => KINDS_MCP.includes(k));
@@ -38,6 +42,7 @@ export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<
   }
   async function syncAll() {
     await serial(async () => {
+      await d.self?.ensure();
       if (!serversReadable(d.stateDir)) { console.error("MCP-Server: " + BROKEN); return; }
       if (await adoptBrowser(d.run, d.home, d.stateDir, kinds())) console.log("MCP-Server: browser in die Liste übernommen");
       const list = loadServers(d.stateDir);
@@ -193,6 +198,9 @@ export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<
     const p = url.pathname;
     if (!p.startsWith("/api/mcp-servers")) return null;
     const body = async () => { try { return await req.json(); } catch { return {}; } };
+    // Eigener Server der App: Stand je Agent-Art, reparieren auf Wunsch des Nutzers
+    if (p === "/api/mcp-servers/self" && req.method === "GET") return json({ agents: (await d.self?.check()) || {} });
+    if (p === "/api/mcp-servers/self/repair" && req.method === "POST") return json({ agents: (await serial(async () => d.self?.repair())) || {} });
     if (req.method !== "GET" && !serversReadable(d.stateDir)) return fail(409, BROKEN);
     try {
       if (req.method === "GET" && p === "/api/mcp-servers") {
@@ -247,6 +255,7 @@ export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<
           const list = loadServers(d.stateDir);
           for (const s of list) { await removeServer(d.run, d.home, b.kind, s); await dropFromProjects(s.name, [b.kind]); }
           saveServers(d.stateDir, list);
+          await d.self?.remove(b.kind);
           return { ok: true };
         }));
       }
@@ -299,7 +308,8 @@ export function mcpServerRoutes(d: McpServerDeps): Route & { syncAll(): Promise<
       if (e instanceof McpServerError) return fail(e.status, e.message);
       throw e;
     }
-  }) as Route & { syncAll(): Promise<void> };
+  }) as Api;
   api.syncAll = syncAll;
+  api.ensureSelf = () => serial(async () => { await d.self?.ensure(); });
   return api;
 }

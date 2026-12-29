@@ -6,7 +6,9 @@ import { join } from "path";
 import { writeAtomic } from "./atomic.ts";
 
 // Ebenso der Starter des Wächters für Agents aus Webhooks (GUARD)
-export const BRIDGE = { name: "herdr-mcp-bridge", script: "mcp-bridge.ts", what: "MCP-Brücke" }, GUARD = { name: "herdr-webhook-guard", script: "webhook-guard.ts", what: "Webhook-Wächter" };
+export const BRIDGE = { name: "herdr-mcp-bridge", script: "mcp-bridge.ts", what: "MCP-Brücke" }, GUARD = { name: "herdr-webhook-guard", script: "webhook-guard.ts", what: "Webhook-Wächter" },
+  // Der eigene MCP-Server der App (mcpself.ts), nur ohne Docker
+  SELF = { name: "herdr-mcp", script: "herdr-mcp.ts", what: "MCP-Server der App" };
 export function ensureLauncher(o: { home: string; appRoot: string; bun: string; docker: boolean }, t = BRIDGE): string {
   if (o.docker) return join(o.appRoot, "bin", t.name);
   const p = join(o.home, ".local", "bin", t.name);

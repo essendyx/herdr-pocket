@@ -16,7 +16,7 @@ Optional and off by default. The app becomes a linked device of your WhatsApp ac
 3. On your phone in WhatsApp: *Settings > Linked devices > Link a device*, then scan the code.
 4. Add a passkey right away. Sending needs it. Passkeys work only over HTTPS with a host name or on `localhost`, not with an IP address. Without one, reading and drafting still work.
 
-Agents started after that see the tools `whatsapp_*` in the MCP server `herdr`, which the installer sets up. They are not part of the [remote control](remote-mcp.md) from outside.
+The agents get the tools `whatsapp_*` through the MCP server `herdr`. The app adds it to Claude Code, Codex, Antigravity and opencode by itself and puts it back when it is missing; the settings show the state per agent. Agents that were already running when it was added need a restart. Switching WhatsApp off only removes the `whatsapp_*` tools. They are not part of the [remote control](remote-mcp.md) from outside.
 
 ## Sending
 

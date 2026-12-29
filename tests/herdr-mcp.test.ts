@@ -52,11 +52,13 @@ test("MCP: initialize und tools/list", async () => {
 });
 
 test("MCP: WhatsApp-Werkzeuge nur, solange es in der App an ist; Entwurf statt Versand, Inhalte als fremde Daten markiert", async () => {
-  const { handle, WA_TOOLS } = await import("../bin/herdr-mcp.ts");
+  const { handle, listChanged, WA_TOOLS } = await import("../bin/herdr-mcp.ts");
   const names = async () => (await handle({ jsonrpc: "2.0", id: 1, method: "tools/list" })).result.tools.map((t: any) => t.name).filter((n: string) => n.startsWith("whatsapp_"));
   expect(await names()).toEqual([]);
   waAn = true;
   try {
+    // Laufende Agents erfahren einmal davon, nach dem neuen Lesen der Liste nicht noch einmal
+    expect(await listChanged()).toBe(true); expect(await listChanged()).toBe(false);
     expect(await names()).toEqual(WA_TOOLS.map(t => t.name));
     expect((await names()).some((n: string) => /unlock|approve|confirm|passkey/.test(n))).toBe(false);
     const call = async (name: string, args: any) => (await handle({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name, arguments: args } })).result.content[0].text;
