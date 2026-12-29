@@ -57,7 +57,10 @@ import { setupRoutes } from "./routes/setup.ts";
 import { mcpServerRoutes } from "./routes/mcpservers.ts";
 import { opencodeEndpointRoutes } from "./routes/opencodeendpoints.ts";
 import { syncEndpoints } from "./opencodeendpoints.ts";
-import { ensureLauncher } from "./mcplauncher.ts";
+import { ensureLauncher, GUARD } from "./mcplauncher.ts";
+import { Webhooks, cleanState, cleanWebhooks, protectionOf, type HookChecks, type HookState, type Run as HookRun, type Webhook } from "./webhooks.ts";
+import { GuardFiles } from "./webhookfiles.ts";
+import { webhookIntake, webhookRoutes } from "./routes/webhooks.ts";
 import type { Kind as McpKind } from "./mcpservers.ts";
 import { webRoutes } from "./routes/web.ts";
 import { agentApiRoutes } from "./routes/agentapi.ts";
@@ -3016,6 +3019,7 @@ async function streamdeckRoute(req: Request, url: URL): Promise<Response> {
   }
 }
 export const extraRoutes: ((req: Request, url: URL) => Promise<Response | null>)[] = [];
+let hookIntake: ((req: Request, url: URL) => Promise<Response | null>) | null = null;
 
 const serveStatic = webRoutes({ webDir: WEB, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, appName, appIcons, prefs: () => pagePrefs(settings) });
 
@@ -3060,6 +3064,8 @@ export const server = Bun.serve({
       srv.timeout(req, 0);
       return mcpHttp(mcpDeps, req, appName());
     }
+    // Eingang der Webhooks (webhooks.ts): nur das Token des Webhooks zählt, deshalb vor Host-Prüfung und Anmeldung
+    if (url.pathname.startsWith("/api/hook/")) return (await hookIntake?.(req, url)) ?? fail(503, "Startet noch");
     // Schnittstelle für die Agents (MCP-Server herdr): eigener Token statt Browser-Anmeldung, nur von diesem Rechner
     if (url.pathname.startsWith("/api/agent/")) {
       if (!hostOk(req, ALLOWED_HOSTS) || !agentAuthOk(req, AGENT_TOKEN, srv.requestIP(req)?.address, [HOST])) return fail(401, "Nicht angemeldet");
@@ -3792,7 +3798,7 @@ async function startedModelId(pane: string, kind: string): Promise<string | null
 // Neuer Agent wie im Dialog "Neuer Agent" (auch für die Fernsteuerung per MCP): Projekt, optional neues Projekt oder
 // eigener Worktree, Modell und Effort gegen den Katalog des Agents. waitReady: erst zurück, wenn der Agent bereit ist.
 // meta: Herkunft des Auftrags und eingesetzte Werte darin (Prompt-Verlauf)
-async function startNewAgent(b: any, waitReady = false, meta: SendMeta = { src: "start", vars: cleanSpans(b.vars, String(b.prompt || "")) }, mustSend = false): Promise<{ pane: string; dir: string; worktree?: string; model?: string; effort?: string; warnings?: string[]; autonomous?: boolean; costLimit?: number }> {
+async function startNewAgent(b: any, waitReady = false, meta: SendMeta = { src: "start", vars: cleanSpans(b.vars, String(b.prompt || "")) }, mustSend = false, onPane?: (pane: string) => void): Promise<{ pane: string; dir: string; worktree?: string; model?: string; effort?: string; warnings?: string[]; autonomous?: boolean; costLimit?: number }> {
   if (!b.shell && !(FEATURES.kinds || []).includes(b.agent ? String(b.agent) : "claude")) throw new ActionError(400, "Dieser Agent ist nicht eingerichtet");
   // Kostendeckel vor allem anderen prüfen, damit bei einer falschen Angabe kein Worktree liegen bleibt
   let cap: number | null = null;
@@ -3825,7 +3831,8 @@ async function startNewAgent(b: any, waitReady = false, meta: SendMeta = { src: 
     b.prompt = long.text; meta = { ...meta, vars: long.vars };
   }
   // Offene Punkte früherer Agents im Projekt (uebergabe.ts) an den ersten Auftrag hängen, nie an Befehle wie /compact
-  if (!b.shell && String(b.prompt || "").trim() && !isCommand(String(b.prompt))) {
+  // (nicht bei Webhooks: der Agent soll nur den Ausfall ansehen)
+  if (!b.shell && meta.src !== "webhook" && String(b.prompt || "").trim() && !isCommand(String(b.prompt))) {
     const more = startText(await handover.fresh(projectOfDir(cwd) || name), L() === "en" ? "en" : "de"), text = String(b.prompt);
     if (more) { const long = withSuffix(new Marked(text, cleanSpans(meta.vars, text)), "zusatz übergabe", more); b.prompt = long.text; meta = { ...meta, vars: long.vars }; }
   }
@@ -3852,7 +3859,7 @@ async function startNewAgent(b: any, waitReady = false, meta: SendMeta = { src: 
   const warnings: string[] = [];
   if (!b.shell) freshProjects.allow(agent, repoDir, [cwd], !!settings.autoTrust);
   let pane;
-  try { pane = await actions.startAgent({ ws: b.ws || undefined, newSpace: b.newSpace || undefined, cwd, mode: b.mode, model, effort, prompt: b.prompt, shell: !!b.shell, agent, name: typeof b.name === "string" ? b.name : undefined, waitReady, mustSend, onWarn: waitReady ? (w: string) => warnings.push(w) : undefined, meta }); }
+  try { pane = await actions.startAgent({ ws: b.ws || undefined, newSpace: b.newSpace || undefined, cwd, mode: b.mode, model, effort, prompt: b.prompt, shell: !!b.shell, agent, name: typeof b.name === "string" ? b.name : undefined, waitReady, mustSend, onWarn: waitReady ? (w: string) => warnings.push(w) : undefined, meta, onPane }); }
   catch (e) {
     if (wt) { await dropWorktree(exec, repoDir, wt).catch(() => {}); dropWt(wt.dir); saveWts(); }
     throw e;
@@ -4425,6 +4432,61 @@ const prWatchApi = prWatchRoutes({
   gh: () => !!FEATURES.gh, ready: dayReady, devices: () => pushHub.count(), sender: daySender, lang: L, quiet: () => inQuiet(settings, new Date()), tg: tgView,
 });
 setInterval(() => { void prWatcher.tick().catch(e => console.error("PR-Wächter:", e?.message || e)); }, 30_000);
+
+// Eingehende Webhooks (webhooks.ts): ein Ausfall startet einen Agent, sein Ergebnis kommt als Push mit Fazit (mcpwatch.ts).
+// Der Wächter über seine Werkzeuge hängt an jedem Start, auch beim Fortsetzen (webhookfiles.ts).
+let webhookList = cleanWebhooks(readJson("webhooks.json", []));
+const hookGuards = new GuardFiles(join(STATE_DIR, "webhook-guard"), () => ensureLauncher({ home: homedir(), appRoot: APP_ROOT, bun: process.execPath, docker: !!DOCKER }, GUARD),
+  () => { const f = classicTuiSettings(STATE_DIR); return f ? JSON.parse(readFileSync(f, "utf8")) : {}; });
+const hookAgent = (r: HookRun) => poller.snapshot.agents.find(a => a.id === r.pane && canon(homeOf(a) || "") === r.dir);
+const hookWatch = (pane: string, project: string) => saveWatches(addWatch(mcpWatches, { pane, project, at: Date.now() }));
+const hookProtection = (engine: string) => protectionOf(engine, !!CODEX_CONTAINER);
+const webhooks = new Webhooks({
+  hooks: () => webhookList, state: cleanState(readJson<Partial<HookState>>("webhook-state.json", {})), save: s => writeJson("webhook-state.json", s),
+  async start(h, run, prompt, title) {
+    const s = await startNewAgent({ agent: h.engine, project: h.project, model: h.model || undefined, effort: h.effort || undefined, mode: h.mode || undefined, costLimit: h.costLimit ?? undefined, prompt: prompt.text, name: title },
+      false, { src: "webhook", auto: true, vars: prompt.vars }, true, pane => webhooks.opened(pane, run));
+    hookWatch(s.pane, h.project); scheduleState();
+    return { pane: s.pane, dir: canon(s.dir) };
+  },
+  async send(run, msg) {
+    const a = hookAgent(run);
+    if (!a) return false;
+    const meta: SendMeta = { src: "webhook", auto: true, vars: msg.vars }, later = () => { queue.push(a.id, msg.text, undefined, homeOf(a), meta); };
+    hookWatch(a.id, a.project);
+    if (holdsBack(a) || mcpWaiting(a)) later(); else try { await actions.sendPrompt(a.id, msg.text, meta); } catch { later(); }
+    scheduleState();
+    return true;
+  },
+  // Gleich nach dem Start meldet herdr noch "bereit", bis der Auftrag läuft: so lange zählt er als beschäftigt
+  live(run) { const a = hookAgent(run); return !a ? (Date.now() - run.at < 30_000 ? "busy" : "gone") : ["working", "blocked"].includes(effStatus(a)) || Date.now() - run.at < 30_000 ? "busy" : "idle"; },
+  guard: r => hookGuards.write(r), restarts: r => hookGuards.restarts(r), protection: hookProtection,
+  ready: () => poller.snapshot.ok && !updateBusy, full: () => poller.snapshot.agents.length >= mcpMaxAgents(),
+  notify(title, body) {
+    if (inQuiet(settings, new Date()) && settings.quietAll === true) return;
+    void pushHub.notifyAll({ title, body, pane: "", tag: "webhook" }).catch(e => console.error("Push:", e));
+  },
+  lang: L, changed: () => broadcast({ type: "webhooks" }),
+});
+hookGuards.clean(new Set(webhooks.state.runs.map(r => r.id)));
+actions.newPane = pane => webhooks.opened(pane);
+actions.guardArgs = (pane, kind, args) => { const r = webhooks.forStart(pane, args); return r ? hookGuards.args(r, kind, args) : args; };
+poller.addEventListener("snapshot", () => { if (poller.snapshot.ok && webhooks.state.runs.length) webhooks.seen(poller.snapshot.agents.map(a => ({ id: a.id, sessionId: a.sessionId, cwd: canon(homeOf(a) || a.cwd) }))); });
+const hookChecks: HookChecks = {
+  projects: () => listProjects().projects, engines: () => (FEATURES.kinds || []).filter(k => JOB_ENGINES.includes(k)), protection: hookProtection,
+  // Leer heißt Standardmodell (Einstellungen, Modelle je Zweck), sonst muss es der Katalog des Agents kennen
+  model(engine, model, effort) {
+    const cat = catalogOf(modelCatalogs(), engine), m = cat?.models.find(x => x.id === model), all = cat?.models.flatMap(x => x.efforts) || [];
+    if (model && cat?.models.length && !m) return "Unbekanntes Modell";
+    if (effort && all.length && !(m ? m.efforts : all).includes(effort)) return "Unbekannter Effort";
+    return /^[\w.:/@-]{0,120}$/.test(model) && /^[\w-]{0,30}$/.test(effort) ? { model, effort } : "Unbekanntes Modell";
+  },
+  modes: engine => engine === "claude" ? ["auto", "default", "acceptEdits", "plan"] : engine === "opencode" ? (catalogOf(modelCatalogs(), "opencode")?.modes || []).map(m => m.id) : [],
+};
+const saveHooks = (l: Webhook[]) => { webhookList = l; writeJson("webhooks.json", l); broadcast({ type: "webhooks" }); };
+hookIntake = webhookIntake({ hooks: webhooks, list: () => webhookList });
+extraRoutes.push(webhookRoutes({ hooks: webhooks, list: () => webhookList, save: saveHooks, checks: hookChecks, lang: L, origin: () => ORIGIN, live: r => webhooks.live(r), devices: () => pushHub.count() }));
+setInterval(() => { void webhooks.tick().catch(e => console.error("Webhooks:", e?.message || e)); }, 5_000);
 
 // Nächtliches Aufräumen (nightclean.ts): alte Worktrees und Branches beendeter Agents, deren PR gemergt oder geschlossen ist.
 // Wer woran gearbeitet hat, merkt sich die App alle 5 Minuten in agent-work.json (Arbeitsordner und gepushte Branches).

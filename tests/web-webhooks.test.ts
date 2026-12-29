@@ -1,0 +1,43 @@
+// Web-Oberfläche: eingehende Webhooks (webhooks.js) in den Einstellungen
+import { test, expect } from "bun:test";
+import { boot, until, useWebServer } from "./helpers/web.ts";
+
+useWebServer();
+
+test("Webhook anlegen, Adresse einmal zeigen, Verlauf mit Chat, Rückfragen erlauben, Löschen mit zweitem Tipp", async () => {
+  const w = await boot(), d = w.document, H = (w as any).HerdrApp, calls: any[] = [];
+  const hook = { id: "aaaaaaaaaaaa", name: "<b>Kuma</b>", kind: "kuma", on: true, project: "infra", engine: "claude", model: "", effort: "", mode: "auto", costLimit: null, instruction: "x", rights: "report", tools: [], unguarded: false, delay: 60, maxAgents: 1, protection: "hook" };
+  let v: any = { hooks: [], open: [], log: [], base: "https://app.example.com/api/hook/", projects: ["infra", "web"], engines: [{ id: "opencode", protection: "none" }, { id: "claude", protection: "hook" }], delays: [0, 60], maxAgents: [1, 2], devices: 1 };
+  for (const m of ["get", "post", "put", "del"]) {
+    const old = H.API[m];
+    H.API[m] = (p: string, b?: any) => {
+      if (!p.startsWith("/api/webhooks")) return old(p, b);
+      if (m !== "get") calls.push([m, p, b]);
+      if (m === "post" && p === "/api/webhooks") { v = { ...v, hooks: [hook], log: [{ at: Date.now(), hook: hook.id, kind: "agent", service: "<i>Shop</i>", run: "r1", pane: "p", dir: "/src/infra", level: "report", protection: "hook", live: "busy" }, { at: Date.now(), hook: hook.id, kind: "down", service: "Shop", n: 3, msg: "timeout" }] }; return Promise.resolve({ ...v, created: { id: hook.id, url: "https://app.example.com/api/hook/a/TOKEN", short: "https://app.example.com/api/hook/a", token: "TOKEN" } }); }
+      return Promise.resolve(v);
+    };
+  }
+  H.setTab("settings"); await H.whLoad();
+  const g = (s: string) => d.querySelector("#whGroup " + s) as any, s = (x: string) => d.querySelector("#sheetHost " + x) as any;
+  (await until(() => g("[data-wh-new]:not([disabled])"))).click(); await until(() => s(".whedit"));
+  // Vorgabe ist ein Agent, dessen Rechte sich erzwingen lassen
+  expect(s('[data-wh-set="engine"][aria-pressed="true"]').dataset.val).toBe("claude");
+  expect([...d.querySelectorAll('#sheetHost [data-wh-set="engine"]')].map((b: any) => b.textContent)).toEqual([H.KIND_NAME.opencode, H.KIND_NAME.claude]);
+  expect(s('[data-wh-set="rights"][aria-pressed="true"]').dataset.val).toBe("report");
+  s("#whName").value = "Mein Kuma"; s('[data-wh-set="rights"][data-val="fix"]').click(); expect(s("#whName").value).toBe("Mein Kuma");
+  s('[data-wh-set="engine"][data-val="opencode"]').click(); expect(s("[data-wh-ung]").getAttribute("aria-checked")).toBe("false");
+  s('[data-wh-set="engine"][data-val="claude"]').click(); expect(s("[data-wh-ung]")).toBeNull();
+  s("#whCost").value = "2,5"; s("#whProj").value = "web"; s("[data-wh-save]").click();
+  await until(() => s("#whUrl"));
+  expect(s("#whUrl").value).toEndWith("/TOKEN");
+  expect(calls[0]).toMatchObject(["post", "/api/webhooks", { name: "Mein Kuma", project: "web", engine: "claude", rights: "fix", costLimit: "2.5", delay: 60, maxAgents: 1, model: "", unguarded: false }]);
+  s("[data-close-btn]").click(); await until(() => !s("#whUrl") || null);
+  expect(d.body.innerHTML).not.toContain("TOKEN");
+  // Fremder Text wird nie zu HTML
+  expect(g("b b")).toBeNull(); expect(g("i")).toBeNull(); expect(g(".whlog").textContent).toContain("3-mal");
+  g("[data-wh-lift]").click(); expect(calls.length).toBe(1); g("[data-wh-lift]").click(); await until(() => calls.length === 2 || null);
+  expect(calls[1][1]).toBe("/api/webhooks/runs/r1/lift");
+  g("[data-wh-on]").click(); await until(() => calls.length === 3 || null); expect(calls[2]).toEqual(["put", "/api/webhooks/" + hook.id, { on: false }]);
+  g("[data-wh-del]").click(); expect(calls.length).toBe(3); g("[data-wh-del]").click(); await until(() => calls.length === 4 || null); expect(calls[3][0]).toBe("del");
+  await w.happyDOM.abort(); w.close();
+});

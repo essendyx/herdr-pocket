@@ -1,0 +1,92 @@
+# Incoming webhooks
+
+Another system, for example Uptime Kuma, reports an outage to the app. An agent starts in the project you chose, looks for the cause and sends you the result as a push notification. When the service comes back, the same agent gets a message.
+
+## Set it up in the app
+
+Settings, Connections, Webhooks, *New*:
+
+| Field | Meaning |
+|---|---|
+| Source | *Uptime Kuma* or *Generic JSON* |
+| Project | The agent starts in this folder. Best is a project whose notes say where your services run and how to look at them |
+| Agent, model, mode | As in the new agent dialog. For Claude Code, mode `auto` is the default |
+| What the agent may do | *Investigate and report only* (default) or *Also restart*, see below |
+| Cost limit | Claude Code only. Empty uses the limit from the settings |
+| Instruction | Empty uses the template. Placeholders: `{{dienst}}`, `{{meldung}}`, `{{adresse}}`, `{{host}}`, `{{typ}}`, `{{seit}}`, `{{webhook}}` (also `{{service}}`, `{{message}}`, `{{url}}`, `{{type}}`, `{{since}}`) |
+| Delay | If the service is back within this time, no agent starts. Default 60 seconds |
+| Agents at the same time | Default 1 |
+| Additional tools | MCP tools the agent may use without asking, for example `mcp__wiki__search`. Enter reading tools only, the app does not check what they do |
+
+After saving, the app shows the address **once**. It contains the secret token, of which the app keeps only a SHA-256 hash. *New address* creates a new token and disables the old one.
+
+*Test* starts a short trial run with an agent. The history lists every report and links to the chat of the agent it started.
+
+## Uptime Kuma
+
+1. Settings, Notifications, *Setup Notification*, type *Webhook*.
+2. Paste the address into *Post URL*, request body `application/json`.
+3. *Test* must show up in the history of the webhook as a test message. It does not start an agent.
+4. Save and enable the notification for the monitors.
+
+Set *Retries* in the monitor to at least 1, so that single failures do not count as an outage.
+
+To keep the token out of proxy logs, use the short address (`https://your-app.example.com/api/hook/<id>`) and add this under *Additional Headers*:
+
+```json
+{ "X-Webhook-Token": "<token>" }
+```
+
+## Generic JSON
+
+```sh
+curl -X POST https://your-app.example.com/api/hook/<id> \
+  -H "Authorization: Bearer <token>" -H "Content-Type: application/json" \
+  -d '{"service": "Shop", "status": "down", "message": "HTTP 502", "url": "https://shop.example.com/"}'
+```
+
+`service` and `status` (`down` or `up`) are required. Optional: `id` (stable key if the name can change), `message`, `url`, `host`, `type`. The report with `up` must use the same `id` or `service`.
+
+Answers: 202 accepted, 400 wrong format, 404 wrong id or token, 413 larger than 64 KB, 415 not JSON, 429 more than 60 reports a minute.
+
+## If a sign-in sits in front of the app
+
+The intake checks only the token of the webhook, not the sign-in of the app. A proxy with its own sign-in has to let the path through. With Cloudflare Access: add a second application for `your-app.example.com/api/hook/*` with a *Bypass* policy for everyone, or better, only for the address of the sender. If the sender is in the same network, use the local address of the app and no exception is needed. Never open other paths.
+
+## What limits the number of agents
+
+- Several reports for the same service count as one outage.
+- When one outage is due, all open ones of the webhook go to a single agent, with the hint to look for a common cause first.
+- Outages within 10 minutes after an agent started, or after an agent from a webhook restarted something, go to that agent as a message. This is how a restart by the agent does not start the next agent.
+- A service that fails again within 30 minutes goes to the agent that already knows it, at most 5 follow-ups per agent.
+- At most 3 agents per service in 24 hours, 4 busy webhook agents in total, and never more than the limit of running agents in the app. After that you only get a push notification.
+- The guard blocks calls to the app's own intake.
+
+## What the agent may do
+
+Every report is foreign data. The app takes over only known fields (a Kuma monitor can contain passwords, they are dropped), shortens them and hands them to the agent fenced off and marked as data.
+
+| Agent | How the limit is enforced |
+|---|---|
+| Claude Code | A hook checks **every tool call**, also in subagents and after resuming the chat in the app. Only commands from a list of reading ones pass. If the hook fails, the call is blocked |
+| Codex | Its own sandbox, read-only, everything else asks you. That includes commands that use the network, so it asks often |
+| Codex in the Docker image, OpenCode, Antigravity | Not enforceable, only the instruction. You have to confirm this in the editor |
+
+*Investigate and report only*: everything that is not certain to only read is refused. Under the history entry you can allow asking for this one agent, then changes ask you instead of being refused.
+
+*Also restart*: additionally `systemctl restart`, `docker restart`, `docker compose restart <service>` and the like, for named services, at most two per outage. Services that would cut the connection or hit the whole machine (ssh, network, Docker itself, the app) ask you. Deleting, changing data, updates and configuration always ask you.
+
+Not possible for the agent: writing files, variables, substitutions or redirects in commands, addresses outside private networks (except those from the report), files that look like credentials by their name, such as `.env` or SSH keys.
+
+### What cannot be enforced
+
+- The guard reads the text of a command. It does not see what the target machine makes of it: an alias, a script with the name of a standard command, or what a service does when it starts. A restart can lose data that a service only kept in memory.
+- Credentials are only recognised by the file name. A recursive search, a wildcard, or `docker inspect` can still show some to the agent, and then they are in its chat.
+- A GET request can change something if a service is built badly.
+- Logs and pages the agent reads are foreign text too. They can mislead its conclusions, but not get it past the guard.
+- Additional tools you enter are allowed as they are.
+- Rules you set up yourself still count. A Claude Code mod that approves tool calls could override the guard.
+- A chat you resume by hand in a terminal runs without the guard. The same goes for chats that the app has not touched for 90 days.
+- With Codex, MCP servers run outside its sandbox.
+- The guard needs a current Claude Code (2.1.295 or later), otherwise a hook that cannot start does not block.
+- Anyone who knows the address can report outages. That costs quota within the limits above, but gives no access to the app.

@@ -730,9 +730,16 @@ export class Actions {
   // Codex mit "--sandbox danger-full-access" starten (main.ts: Schalter in den Einstellungen, Standard aus)
   codexFullAccess: () => boolean = () => false;
 
+  // Letztes Wort über die Argumente jedes Starts, auch beim Fortsetzen (main.ts: Wächter für Agents aus Webhooks).
+  // Ein Fehler darin verhindert den Start: ohne Wächter darf so ein Agent nicht laufen
+  guardArgs: (pane: string, kind: string, args: string[]) => string[] = (_p, _k, args) => args;
+  // Neues Fenster für einen Agent, vor seinem Start
+  newPane: (pane: string) => void = () => {};
+
   private async startIn(pane: string, _cwd: string, args: string[], kind = "claude") {
     if (kind === "claude" && this.beforeClaude) { try { this.beforeClaude(); } catch {} }
     if (kind === "claude") { try { args = [...this.claudeArgs(), ...args]; } catch {} }
+    args = this.guardArgs(pane, kind, args);
     // Nach /exit meldet herdr den Agent schon als weg, bevor die Shell bereit ist: kurz warten und erneut versuchen
     for (let i = 0; ; i++) {
       try {
@@ -766,7 +773,7 @@ export class Actions {
   // schon (dann nennt die Meldung seine ID). waitReady: auch ohne erste Nachricht warten, bis der Agent bereit ist.
   // mustSend: Kommt die erste Nachricht nicht an, den neuen Agent wieder schließen. Der Aufrufer behält sie dann, und auch eine
   // nur scheinbar gescheiterte (Zeitüberschreitung bei herdr) läuft nicht doppelt.
-  async startAgent(o: { ws?: string; newSpace?: string; cwd: string; mode?: Mode | string; model?: string; effort?: string; prompt?: string; shell?: boolean; agent?: string; name?: string; waitReady?: boolean; mustSend?: boolean; onWarn?: (msg: string) => void; meta?: SendMeta }): Promise<string> {
+  async startAgent(o: { ws?: string; newSpace?: string; cwd: string; mode?: Mode | string; model?: string; effort?: string; prompt?: string; shell?: boolean; agent?: string; name?: string; waitReady?: boolean; mustSend?: boolean; onWarn?: (msg: string) => void; meta?: SendMeta; onPane?: (pane: string) => void }): Promise<string> {
     if (!o.cwd) throw new ActionError(400, "Projektordner fehlt");
     const kind = o.agent || "claude";
     if (!o.shell && !AGENT_KINDS.has(kind)) throw new ActionError(400, "Unbekannter Agent");
@@ -801,6 +808,7 @@ export class Actions {
         if (ws) await this.closeIfEmpty(ws);
         throw new StartError(500, START_STEPS.tab, "neues Fenster nicht gefunden");
       }
+      this.newPane(pane); o.onPane?.(pane);
       if (o.shell) return pane;
       // Bis der Agent läuft: bei einem Fehler den Tab wieder schließen, sonst bliebe eine leere Shell übrig
       const drop = async () => { await this.callFn("pane.close", { pane_id: pane }).catch(() => {}); if (ws) await this.closeIfEmpty(ws); };
@@ -867,6 +875,7 @@ export class Actions {
       const panes = await this.callFn("pane.list", {});
       const pane = panes.panes.find((p: any) => p.tab_id === t.tab?.tab_id)?.pane_id;
       if (!pane) throw new ActionError(500, "Neues Fenster nicht gefunden");
+      this.newPane(pane);
       await this.startIn(pane, info.cwd, args, kind);
       return pane;
     })());
