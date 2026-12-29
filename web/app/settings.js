@@ -474,6 +474,7 @@
       row("telegram", "Telegram", "Für Aufträge, PR-Wächter und Tagesrückblick. Einrichten unter Verbindungen", f.telegram, true) +
       row("mail", "E-Mail für Aufträge", a.smtp ? "Versand aus der App über deinen Mailserver (unter Verbindungen, E-Mail)" : a.mailMcp ? "kein Mailserver eingerichtet, der Agent schickt über sein Mail-Werkzeug" : "unter Verbindungen bei E-Mail einen Mailserver eintragen", f.mail, true) +
       row("assistant", "Persönlicher Assistent", a.assistant ? (f.assistant ? "Sprechen über den eigenen Knopf in der Leiste, verwalten im Bereich Assistent" : "Gespräch mit Gesicht und Stimme, Spracherkennung und Stimme laufen auf deinem eigenen Rechner") : "noch nicht eingerichtet, siehe docs/configuration.md", f.assistant && a.assistant, a.assistant) +
+      (H.waSetHTML ? '<div class="row"><div class="lbl">WhatsApp<small>Agents lesen Chats und schreiben Entwürfe, gesendet wird nur mit deiner Freigabe. Einschalten und koppeln unter Verbindungen</small></div><button type="button" class="btn" data-wa-settings>Öffnen</button></div>' : "") +
       row("search", "Suche in allen Verläufen", a.rg ? "über ripgrep" : "ripgrep fehlt", f.search, a.rg || f.search) +
       row("gh", "Pull Requests und CI", a.gh ? "über die GitHub CLI" : "GitHub CLI fehlt", f.gh, a.gh || f.gh) +
       '<div class="row"><div class="lbl">PR-Wächter<small>Meldet Pull Requests, die nicht von selbst weiterkommen. Einschalten und einstellen auf seiner Seite</small></div><button type="button" class="btn" data-tab="prwatch">Öffnen</button></div>' +

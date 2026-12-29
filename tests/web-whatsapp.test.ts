@@ -25,6 +25,9 @@ test("WhatsApp: einschalten, QR-Code, Entwurf mit Empfänger freigeben, Direktve
   expect(g().querySelector("[data-wa-on]")!.getAttribute("aria-checked")).toBe("false");
   (g().querySelector("[data-wa-on]") as any).click(); await tick(30);
   (g().querySelector("[data-wa-pair]") as any).click(); await tick(30);
+  // Erst der Hinweis auf die Risiken, dann der QR-Code
+  expect(posts).toEqual([]); expect(d.getElementById("sheetHost")!.textContent).toContain("sperren");
+  ([...d.querySelectorAll("#sheetHost .stack button")][0] as any).click(); await tick(30);
   expect(posts.map(p => p[0])).toEqual(["pair"]);
   v = { ...v, state: "pairing", svg: "<svg><path/></svg>" }; await H.waLoad();
   expect(g().querySelector(".qrbox svg")).toBeTruthy();

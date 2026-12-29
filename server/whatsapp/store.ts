@@ -19,7 +19,7 @@ const isLid = (jid: string) => jid.endsWith("@lid");
 const isPn = (jid: string) => jid.endsWith("@s.whatsapp.net");
 // Nur Einzelchats und Gruppen: Status, Kanäle, Rundsendungen und Bots bleiben draußen
 export const usable = (jid: string) => isGroup(jid) || isLid(jid) || isPn(jid);
-// Ohne Gerätenummer: 49151…:12@s.whatsapp.net ist derselbe Mensch wie 49151…@s.whatsapp.net
+// Ohne Gerätenummer: 15550001:12@s.whatsapp.net ist derselbe Mensch wie 15550001@s.whatsapp.net
 export const bare = (jid: string | null | undefined) => String(jid || "").replace(/[:_]\d+(?=@)/, "").replace(/@c\.us$/, "@s.whatsapp.net");
 export const phoneOf = (jid: string) => (isPn(jid) ? "+" + jid.slice(0, jid.indexOf("@")) : "");
 

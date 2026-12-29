@@ -123,7 +123,15 @@
   function click(t) {
     const has = a => t.hasAttribute("data-wa-" + a);
     if (has("on")) { const on = !v.on; API.put(URL_WA, { on }).then(load).catch(fail); return true; }
-    if (has("pair")) { post("pair").then(load).catch(fail); return true; }
+    if (has("pair")) {
+      const go = () => post("pair").then(load).catch(fail);
+      // Schon gekoppelt: nur neu verbinden. Sonst erst die Risiken bestätigen lassen
+      if (v.chats) { go(); return true; }
+      H.confirmSheet("Vor dem Koppeln", "Das ist eine inoffizielle Anbindung: WhatsApp kann deine Nummer dafür einschränken oder dauerhaft sperren. Chats, die ein Agent liest, gehen an den Anbieter seines KI-Modells und bleiben in seinem Sitzungsverlauf.",
+        [{ l: "Verstanden, QR-Code anzeigen", kind: "primary", act: go }, { l: "Abbrechen" }]);
+      return true;
+    }
+    if (has("settings")) { H.openSec("conn"); H.openFold("waGroup"); const f = document.querySelector('[data-fold="waGroup"]'); if (f && f.scrollIntoView) f.scrollIntoView({ block: "start" }); return true; }
     if (has("unlink")) {
       H.confirmSheet("WhatsApp trennen?", "Die App wird am Handy abgemeldet. Der gelesene Verlauf, Entwürfe und Freischaltungen werden hier gelöscht, auf dem Handy bleibt alles.",
         [{ l: "Trennen", kind: "danger", act: () => once(async () => { const r = await post("unlink"); hits = null; toast(T(r.phone ? "WhatsApp getrennt" : "Hier getrennt. Entferne das Gerät noch am Handy unter Verknüpfte Geräte.")); }) }, { l: "Abbrechen" }]);
