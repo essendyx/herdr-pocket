@@ -27,7 +27,7 @@
   const btn = (attr, label, cls, off) => '<button type="button" class="btn' + (cls ? " " + cls : "") + '" ' + attr + (off ? " disabled" : "") + ">" + esc(T(label)) + "</button>";
   const who = c => '<span data-noi18n>' + esc(c ? c.name : "?") + "<small> " + esc((c && c.phone) || "") + "</small></span>";
   function linkHTML() {
-    if (v.state === "open") return row(T("Verbunden"), T("{nummer}, {chats} Chats, {n} Nachrichten. Heute gesendet: {x} von {max}", { nummer: v.me, chats: v.chats, n: v.messages, x: v.sentToday, max: v.limits.perDay }), btn("data-wa-unlink", "Trennen"));
+    if (v.state === "open") return row(T("Verbunden"), T("{nummer}, {chats} Chats, {n} Nachrichten. Heute gesendet: {x} von {max}, direkt: {y} von {dmax}", { nummer: v.me, chats: v.chats, n: v.messages, x: v.sentToday, max: v.limits.perDay, y: v.directToday, dmax: v.limits.directPerDay }), btn("data-wa-unlink", "Trennen"));
     if (v.state === "pairing" && v.svg) return row(T("Mit dem Handy koppeln"), T("In WhatsApp auf dem Handy: Einstellungen, Verknüpfte Geräte, Gerät hinzufügen, dann diesen Code scannen. Er erneuert sich von selbst."), '<div class="qrbox">' + H.safeSvg(v.svg) + "</div>", true);
     if (v.state === "connecting" || v.state === "starting") return row(T("Verbindet …"), v.me || v.chats ? "" : T("Der QR-Code erscheint gleich."), v.chats ? btn("data-wa-unlink", "Trennen") : "");
     // Vom Handy aus getrennt oder nie gekoppelt: neuer Code. Bei übernommener Verbindung gilt die Kopplung noch.

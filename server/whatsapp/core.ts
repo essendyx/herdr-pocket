@@ -20,7 +20,8 @@ export interface Wire {
   send(jid: string, text: string, quoted?: { id: string; me: boolean; sender: string; text: string }): Promise<{ id: string; ts: number }>;
 }
 
-export const LIMITS = { perDay: 30, directPerHour: 5, text: 4000, openDrafts: 50, draftDays: 7, keepDays: 180, sameText: 2 };
+type Via = "draft" | "direct";
+export const LIMITS = { perDay: 200, directPerDay: 30, directPerHour: 5, text: 4000, openDrafts: 50, draftDays: 7, keepDays: 180, sameText: 2 };
 const DAY = 86_400_000, HOUR = 3_600_000;
 const clampInt = (v: unknown, d: number, max: number) => Math.max(1, Math.min(max, Math.floor(Number(v)) || d));
 const like = (q: string) => "%" + q.replace(/[\\%_]/g, c => "\\" + c) + "%";
@@ -91,7 +92,7 @@ export class WaCore {
   // Telefonnummern stehen nie in den Antworten, Chats haben eigene Kennungen
   async agent(op: string, a: any): Promise<any> {
     a = a && typeof a === "object" ? a : {};
-    if (op === "status") return { state: this.state.state, open_drafts: this.pending().length, sent_today: this.sentSince(DAY), limit_per_day: LIMITS.perDay };
+    if (op === "status") return { state: this.state.state, open_drafts: this.pending().length, sent_today: this.sentToday("draft"), limit_per_day: LIMITS.perDay, sent_direct_today: this.sentToday("direct"), limit_direct_per_day: LIMITS.directPerDay };
     if (op === "chats") {
       const q = String(a.query || "").trim().toLowerCase(), n = clampInt(a.limit, 30, 100);
       const rows = (this.store.db.query("SELECT * FROM chats WHERE last_ts>0 ORDER BY last_ts DESC").all() as ChatRow[]).filter(c => (a.archived === true || !c.archived) && (!q || this.store.nameOf(c).toLowerCase().includes(q)));
@@ -148,7 +149,7 @@ export class WaCore {
     if (op === "view") {
       return { state: this.state.state, reason: this.state.reason, qr: this.state.qr, me: this.state.me ? phoneOf(bare(this.state.me)) : "", passkeys: this.passkeys.list(), passkeyPossible: this.passkeys.possible,
         chats: (this.store.db.query("SELECT count(*) n FROM chats").get() as any).n, messages: (this.store.db.query("SELECT count(*) n FROM msgs").get() as any).n,
-        sentToday: this.sentSince(DAY), limits: LIMITS, direct: (this.store.db.query("SELECT * FROM chats WHERE direct=1").all() as ChatRow[]).map(c => this.chatUser(c)),
+        sentToday: this.sentToday("draft"), directToday: this.sentToday("direct"), limits: LIMITS, direct: (this.store.db.query("SELECT * FROM chats WHERE direct=1").all() as ChatRow[]).map(c => this.chatUser(c)),
         drafts: this.pending().map(d => this.draftOut(d)) };
     }
     if (op === "chats") {
@@ -214,16 +215,18 @@ export class WaCore {
   }
 
   // ---------- Senden ----------
-  private sentSince(ms: number): number { return (this.store.db.query("SELECT count(*) n FROM sends WHERE ts>?").get(this.now() - ms) as any).n; }
+  // Freigegebene und direkt gesendete Nachrichten zählen getrennt
+  private sentToday(via: Via): number { return (this.store.db.query("SELECT count(*) n FROM sends WHERE via=? AND ts>?").get(via, this.now() - DAY) as any).n; }
   private hash(text: string) { return createHash("sha256").update(text.toLowerCase().replace(/\s+/g, " ").trim()).digest("hex"); }
-  private checkSend(c: ChatRow, text: string) {
+  private checkSend(c: ChatRow, text: string, via: Via) {
     if (this.state.state !== "open" || !this.wire) throw new WaError(409, "WhatsApp ist gerade nicht verbunden");
-    if (this.sentSince(DAY) >= LIMITS.perDay) throw new WaError(429, "Tagesgrenze erreicht (" + LIMITS.perDay + " Nachrichten in 24 Stunden)");
+    const max = via === "direct" ? LIMITS.directPerDay : LIMITS.perDay;
+    if (this.sentToday(via) >= max) throw new WaError(429, "Tagesgrenze erreicht (" + max + " Nachrichten in 24 Stunden)");
     const same = (this.store.db.query("SELECT count(DISTINCT chat) n FROM sends WHERE hash=? AND chat<>? AND ts>?").get(this.hash(text), c.id, this.now() - DAY) as any).n;
     if (same >= LIMITS.sameText) throw new WaError(429, "Derselbe Text ging heute schon an andere Chats. Massennachrichten sendet die App nicht.");
   }
-  private async deliver(c: ChatRow, text: string, replyTo: string, via: "draft" | "direct") {
-    this.checkSend(c, text);
+  private async deliver(c: ChatRow, text: string, replyTo: string, via: Via) {
+    this.checkSend(c, text, via);
     // Vor dem Senden zählen: ein Fehler danach darf die Grenze nicht aufweichen
     this.store.db.query("INSERT INTO sends(ts,chat,hash,via) VALUES(?,?,?,?)").run(this.now(), c.id, this.hash(text), via);
     const q = replyTo ? this.store.msg(c.id, replyTo) : null;
