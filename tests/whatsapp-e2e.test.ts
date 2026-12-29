@@ -11,11 +11,11 @@ afterAll(t.stop);
 
 test("Einschalten startet den Prozess, Agents dürfen lesen, aber nichts freigeben, Ausschalten beendet ihn", async () => {
   expect((await t.api("GET", "/api/whatsapp")).body).toEqual({ on: false });
-  expect((await t.api("GET", "/api/health/whatsapp")).body).toEqual({ ok: true, on: false });
+  expect((await t.api("GET", "/api/health/whatsapp")).body).toEqual({ ok: true, status: "OK", state: "disabled" });
   expect((await t.api("PUT", "/api/whatsapp", { on: true })).body).toEqual({ on: true });
   expect((await t.api("GET", "/api/whatsapp")).body).toMatchObject({ on: true, state: "off", drafts: [] });
   expect(JSON.parse(readFileSync(join(home1, "state", "features.json"), "utf8")).whatsapp).toBe(true);
-  expect((await t.api("GET", "/api/health/whatsapp")).status).toBe(503);
+  expect((await t.api("GET", "/api/health/whatsapp"))).toEqual({ status: 200, body: { ok: true, status: "OK", state: "not paired" } });
   const base = t.url();
   const agent = async (op: string, token?: string) => { const r = await fetch(base + "/api/agent/whatsapp/" + op, { method: "POST", headers: { "content-type": "application/json", ...(token ? { "x-herdr-agent-token": token } : {}) }, body: "{}" }); return { status: r.status, body: await r.json() as any }; };
   const token = readFileSync(join(home1, "state", "agent-token"), "utf8").trim();

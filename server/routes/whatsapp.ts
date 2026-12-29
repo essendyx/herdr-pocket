@@ -37,9 +37,5 @@ export async function agentWhatsapp(d: Pick<Deps, "wa" | "on">, req: Request, op
   try { return json(await d.wa.call("agent", op, await bodyOf(req))); } catch (e) { return err(e); }
 }
 
-// Zustand ohne Inhalte: 200, wenn verbunden oder ausgeschaltet, sonst 503
-export function whatsappHealth(d: Pick<Deps, "wa" | "on">): Response {
-  if (!d.on()) return json({ ok: true, on: false });
-  const { state, reason, since } = d.wa.last;
-  return json({ ok: state === "open", on: true, state, ...(reason ? { reason } : {}), since: new Date(since).toISOString() }, state === "open" ? 200 : 503);
-}
+// Zustand ohne Inhalte für eine Überwachung wie Uptime Kuma: 200 oder, wenn jemand eingreifen muss, 503 (WhatsApp.health)
+export function whatsappHealth(d: Pick<Deps, "wa">): Response { const h = d.wa.health(); return json(h, h.ok ? 200 : 503); }

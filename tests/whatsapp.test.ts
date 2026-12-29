@@ -233,11 +233,49 @@ test("Echter Prozess: startet ohne Verbindung, Ordner nur für den Nutzer lesbar
     await req("PUT", "/api/whatsapp", { on: true });
     const v = (await req("GET", "/api/whatsapp")).body;
     expect(v).toMatchObject({ on: true, state: "off", passkeys: [], drafts: [], passkeyPossible: true });
-    expect(whatsappHealth(deps).status).toBe(503);
+    expect(await whatsappHealth(deps).json()).toEqual({ ok: true, status: "OK", state: "not paired" });
     expect((await req("POST", "/api/whatsapp/send_direct", { chat: "x" })).status).toBe(404);
     const ag = await agentWhatsapp(deps, new Request("http://x", { method: "POST", body: "{}" }), "status");
     expect(await ag.json()).toMatchObject({ state: "off", sent_today: 0 });
     expect((await agentWhatsapp(deps, new Request("http://x", { method: "POST", body: "{}" }), "confirm")).status).toBe(404);
     expect(statSync(join(dir, "whatsapp")).mode & 0o777).toBe(0o700); expect(statSync(join(dir, "whatsapp", "whatsapp.db")).mode & 0o777).toBe(0o600);
+  } finally { wa.set(false); await Bun.sleep(100); rmSync(dir, { recursive: true, force: true }); }
+}, 20_000);
+
+test("Überwachung: kurze Aussetzer still, echter Ausfall und verlorene Kopplung rot, ungekoppelt und aus grün", async () => {
+  let now = 1e12, tell!: (m: any) => void; const min = 60_000, dir = mkdtempSync(join(tmpdir(), "wa-"));
+  const wa = new WhatsApp({ stateDir: dir, origin: ORIGIN, now: () => now, restartMs: 1, spawn: o => { tell = o.onMessage; let end!: (v: unknown) => void; return { send() {}, kill: () => end(0), exited: new Promise(r => { end = r; }), crash: () => end(1) } as any; } });
+  const st = (state: string, o: any = {}) => tell({ ev: "state", state, linked: true, relink: false, ...o }), h = () => { const x = wa.health(); return [x.ok, x.status]; }, good = [true, "OK"];
+  expect(h()).toEqual(good);
+  wa.set(true); expect(h()).toEqual(good); now += 6 * min; expect(h()).toEqual([false, "WhatsApp process is not running"]);
+  st("off", { linked: false }); now += 1000 * min; expect(h()).toEqual(good); st("pairing", { linked: false }); expect(h()).toEqual(good);
+  st("open"); expect(h()).toEqual(good);
+  st("connecting"); now += 4 * min; expect(h()).toEqual(good); st("open"); st("connecting"); now += 4 * min; expect(h()).toEqual(good);
+  // Wiederholte Versuche und ein Absturz verlängern die Frist nicht
+  st("connecting"); (wa as any).child.crash(); await Bun.sleep(20); st("connecting"); now += 2 * min; expect(h()).toEqual([false, "not connected to WhatsApp"]);
+  st("open"); expect(h()).toEqual(good);
+  st("off", { linked: false, relink: true, reason: "loggedOut" }); expect(h()).toEqual([false, "device must be paired again"]);
+  st("off", { linked: false }); expect(h()).toEqual(good);
+  st("off", { reason: "replaced" }); expect(h()[0]).toBe(false); wa.set(false); expect(h()).toEqual(good);
+  rmSync(dir, { recursive: true });
+});
+
+test("Am Handy abgemeldet bleibt über Neustarts gemerkt, selbst getrennt nicht", async () => {
+  const s = setup(), a = authState(s.store); a.creds.me = { id: "15559999:3@s.whatsapp.net" } as any; a.save();
+  expect(s.store.linked).toBe(true);
+  s.core.onLoggedOut(); expect([s.store.linked, s.store.relink]).toEqual([false, true]);
+  expect(new WaCore(s.store, { origin: ORIGIN }).state).toEqual({ state: "off", reason: "loggedOut" });
+  s.core.onState({ state: "open" }); expect(s.store.relink).toBe(false);
+  a.save(); s.core.onLoggedOut(); await s.core.user("unlink", {}); expect(s.store.relink).toBe(false);
+});
+
+test("Ausfall am echten Prozess: abgeschossen und eingefroren, beide Male kommt er von selbst wieder", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wa-")), wa = new WhatsApp({ stateDir: dir, origin: ORIGIN, restartMs: 20, watchMs: 150 });
+  const back = async (old: number) => { for (let i = 0; i < 150; i++) { const p = (wa as any).child?.pid; if (p && p !== old && await wa.call("agent", "status", {}).then(() => true, () => false)) return p as number; await Bun.sleep(50); } throw new Error("kommt nicht wieder"); };
+  try {
+    wa.set(true); const p1 = await back(0);
+    process.kill(p1, "SIGKILL"); const p2 = await back(p1);
+    process.kill(p2, "SIGSTOP"); const p3 = await back(p2);
+    expect(new Set([p1, p2, p3]).size).toBe(3); expect(wa.health().ok).toBe(true);
   } finally { wa.set(false); await Bun.sleep(100); rmSync(dir, { recursive: true, force: true }); }
 }, 20_000);

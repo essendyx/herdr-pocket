@@ -32,7 +32,6 @@ export function authState(store: WaStore) {
     },
   };
 }
-export const paired = (store: WaStore) => !!authState(store).creds.me?.id;
 
 // Art und Text einer Nachricht; null für alles, was kein Gesprächsinhalt ist (Reaktionen, Schlüssel, Systemmeldungen)
 export function contentOf(message: any): { type: string; text: string; quoted?: string; mentions?: string[] } | null {
@@ -135,8 +134,8 @@ export class BaileysWire implements Wire {
     if (code === DisconnectReason.connectionReplaced) return this.core.onState({ state: "off", reason: "replaced" });
     if (code === DisconnectReason.forbidden) return this.core.onState({ state: "off", reason: "forbidden" });
     if (code !== DisconnectReason.restartRequired && !linked) return this.core.onState({ state: "off", reason: this.sawQr ? "qrTimeout" : "network" });
-    // Nach dem Koppeln verlangt WhatsApp sofort eine neue Verbindung, sonst immer länger warten (höchstens 5 Minuten)
-    const wait = code === DisconnectReason.restartRequired && this.tries === 0 ? 0 : Math.min(300_000, 2_000 * 2 ** this.tries);
+    // Nach dem Koppeln verlangt WhatsApp sofort eine neue Verbindung, sonst immer länger warten (höchstens 2 Minuten), ohne Ende
+    const wait = code === DisconnectReason.restartRequired && this.tries === 0 ? 0 : Math.min(120_000, 2_000 * 2 ** this.tries);
     this.tries++;
     this.core.onState({ state: "connecting" });
     this.timer = setTimeout(() => void this.open(), wait);

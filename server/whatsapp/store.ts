@@ -43,10 +43,16 @@ export class WaStore {
       CREATE INDEX IF NOT EXISTS msgs_ts ON msgs(chat, ts);
       CREATE TABLE IF NOT EXISTS drafts(id TEXT PRIMARY KEY, chat TEXT, text TEXT, reply_to TEXT DEFAULT '', state TEXT, created INT, updated INT, error TEXT DEFAULT '');
       CREATE TABLE IF NOT EXISTS sends(ts INT, chat TEXT, hash TEXT, via TEXT);
+      CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
       CREATE TABLE IF NOT EXISTS passkeys(id TEXT PRIMARY KEY, key TEXT, alg INT, name TEXT, created INT, used INT, count INT);
     `);
   }
   close() { this.db.close(); }
+
+  // Gekoppelt? Und: ging eine Kopplung verloren, ohne dass der Nutzer getrennt hat (übersteht Neustarts, für die Überwachung)
+  get linked(): boolean { const r = this.db.query("SELECT v FROM auth WHERE type='creds'").get() as any; try { return !!JSON.parse(r.v).me?.id; } catch { return false; } }
+  get relink(): boolean { return !!this.db.query("SELECT 1 FROM meta WHERE k='relink'").get(); }
+  set relink(on: boolean) { this.db.query(on ? "INSERT OR REPLACE INTO meta(k,v) VALUES('relink','1')" : "DELETE FROM meta WHERE k='relink'").run(); }
 
   // ---------- Adressen: LID (anonyme Kennung) und Telefonnummer meinen denselben Chat ----------
   canon(jid: string, alt = ""): string {

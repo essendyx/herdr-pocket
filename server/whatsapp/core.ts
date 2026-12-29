@@ -35,6 +35,7 @@ export class WaCore {
     this.now = o.now || (() => Date.now());
     this.emit = o.emit || (() => {});
     this.passkeys = new WaPasskeys(store, o.origin, this.now);
+    if (store.relink) this.state = { state: "off", reason: "loggedOut" };
     // Abgebrochen mitten im Senden: nie von selbst wiederholen, der Nutzer sieht am Handy nach
     store.db.query("UPDATE drafts SET state='failed', error='unklar' WHERE state='sending'").run();
   }
@@ -42,7 +43,7 @@ export class WaCore {
   private emit: (e: { type: string }) => void;
 
   // ---------- Was von WhatsApp kommt ----------
-  onState(s: WireState) { this.state = s; this.emit({ type: "state" }); }
+  onState(s: WireState) { if (s.state === "open") this.store.relink = false; this.state = s; this.emit({ type: "state" }); }
   onLids(l: Lid[]) { for (const m of l) this.store.addLid(m); }
   onContacts(l: InContact[]) { for (const c of l) { const j = this.store.canon(c.jid, c.alt); if (usable(j)) this.store.setContact(j, c); } }
   onChats(l: InChat[]) {
@@ -75,7 +76,7 @@ export class WaCore {
     else if (e.text) this.store.db.query("UPDATE msgs SET edited=1, text=? WHERE chat=? AND id=? AND deleted=0").run(this.store.nameMentions(e.text, e.mentions || []).slice(0, 20_000), c.id, e.id);
   }
   // Vom Handy abgemeldet: Verlauf und Schlüssel sind damit hier auch weg
-  onLoggedOut() { this.store.wipe(); }
+  onLoggedOut() { if (this.store.linked) this.store.relink = true; this.store.wipe(); }
   ownText(jid: string, id: string): string | undefined {
     const c = this.store.byJid(this.store.canon(jid)), m = c && this.store.msg(c.id, id);
     return m && m.me && !m.deleted ? m.text : undefined;
@@ -164,7 +165,7 @@ export class WaCore {
     if (op === "register") { this.passkeys.register(a as Registration); this.emit({ type: "passkey" }); return { ok: true }; }
     if (op === "unlink") {
       const phone = await (this.wire?.logout() ?? Promise.resolve(false)).catch(() => false);
-      this.wire?.stop(); this.store.wipe(); this.onState({ state: "off" });
+      this.wire?.stop(); this.store.wipe(); this.store.relink = false; this.onState({ state: "off" });
       return { ok: true, phone };
     }
     // Neuer QR-Code; eine bestehende Verbindung bleibt unberührt
