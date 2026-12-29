@@ -6,7 +6,7 @@
   const H = window.HerdrApp;
   const { $, API, esc, PL, setRow: row, T, toast } = H;
   const URL_WA = "/api/whatsapp";
-  let v = null, hits = null, busy = false, known = null, qT = 0, poll = 0;
+  let v = null, mcp = null, hits = null, busy = false, known = null, qT = 0, poll = 0;
 
   const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
@@ -33,6 +33,16 @@
     // Vom Handy aus getrennt oder nie gekoppelt: neuer Code. Bei übernommener Verbindung gilt die Kopplung noch.
     return row(T("Nicht verbunden"), v.reason && REASON[v.reason] ? T(REASON[v.reason]) : T("Die App wird ein verknüpftes Gerät, wie WhatsApp Web."), '<div class="btnrow">' + btn("data-wa-pair", v.chats ? "Neu verbinden" : "QR-Code anzeigen", "primary") + (v.chats ? btn("data-wa-unlink", "Trennen") : "") + "</div>", true);
   }
+  // MCP-Zugang der Agents (server/mcpself.ts): die App trägt ihn selbst ein und ergänzt ihn, wenn er fehlt
+  const MCP = { ok: "eingerichtet", missing: "fehlt", off: "beim Agent abgeschaltet", taken: "Name herdr schon anders belegt", error: "ließ sich nicht eintragen" };
+  const KIND = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode", agy: "Antigravity" };
+  function mcpHTML() {
+    const l = Object.entries(mcp || {}); if (!l.length) return "";
+    const st = l.map(x => x[1]), fix = st.some(s => s === "missing" || s === "off" || s === "error");
+    return row(T("Zugang für die Agents"), l.map(x => KIND[x[0]] + ": " + T(MCP[x[1]] || x[1])).join(", ") + ". " +
+      T(st.includes("taken") ? "Einen eigenen Eintrag mit dem Namen herdr ändert die App nicht. Benenne ihn um, dann trägt sie ihren ein." : "Die App hält den MCP-Server herdr selbst aktuell. Agents, die beim Einrichten schon liefen, brauchen einen Neustart."),
+      fix ? btn("data-wa-mcp", "Reparieren") : "");
+  }
   function passkeyHTML() {
     const can = v.passkeyPossible && window.PublicKeyCredential;
     return '<div class="row col"><div class="lbl">' + esc(T("Freigabe mit Passkey")) + "<small>" + esc(T("Jede Nachricht gibst du mit Fingerabdruck, Gesicht oder Geräte-PIN frei. So kann kein Agent selbst auf Senden drücken.")) + "</small></div>" +
@@ -55,7 +65,7 @@
     let h = row(T("WhatsApp"), T("Agents lesen deine Chats, finden Unbeantwortetes und schreiben Entwürfe. Inoffizielle Anbindung: WhatsApp kann Nummern dafür im schlimmsten Fall sperren. Gelesene Chats gehen an den Anbieter des jeweiligen Agents."),
       '<button type="button" class="switch" role="switch" data-wa-on aria-checked="' + !!v.on + '" aria-label="WhatsApp"></button>');
     if (!v.on) return h;
-    h += linkHTML();
+    h += linkHTML() + mcpHTML();
     if (!v.limits) return h;
     if (drafts().length) h += '<div class="row col"><div class="lbl">' + esc(T("Entwürfe zur Freigabe")) + "</div>" + drafts().map(d => '<div class="pkrow">' + who(d.chat) + btn('data-wa-draft="' + esc(d.id) + '"', "Ansehen", "primary") + "</div>").join("") + "</div>";
     return h + passkeyHTML() + (v.chats ? directHTML() : "");
@@ -83,7 +93,8 @@
     // Der Prozess meldet Änderungen selbst; nur der Start braucht Nachfragen
     clearTimeout(poll); if (v.on && v.state === "starting") poll = setTimeout(load, 1500);
   }
-  const load = () => API.get(URL_WA).then(got).catch(() => {});
+  const loadMcp = () => (v && v.on ? API.get("/api/mcp-servers/self").then(r => { mcp = r.agents; paint(); }).catch(() => {}) : null);
+  const load = () => API.get(URL_WA).then(got).then(loadMcp).catch(() => {});
   const fail = e => { if (e && e.name === "NotAllowedError") toast(T("Abgebrochen")); else toast((e && e.message) || T("Ging nicht")); };
 
   // ---------- Passkeys ----------
@@ -132,6 +143,7 @@
       return true;
     }
     if (has("settings")) { H.openSec("conn"); H.openFold("waGroup"); const f = document.querySelector('[data-fold="waGroup"]'); if (f && f.scrollIntoView) f.scrollIntoView({ block: "start" }); return true; }
+    if (has("mcp")) { t.disabled = true; API.post("/api/mcp-servers/self/repair").then(r => { mcp = r.agents; paint(); toast(T(Object.values(mcp).every(s => s === "ok") ? "Zugang eingerichtet" : "Nicht bei allen Agents möglich")); }).catch(e => { t.disabled = false; fail(e); }); return true; }
     if (has("unlink")) {
       H.confirmSheet("WhatsApp trennen?", "Die App wird am Handy abgemeldet. Der gelesene Verlauf, Entwürfe und Freischaltungen werden hier gelöscht, auf dem Handy bleibt alles.",
         [{ l: "Trennen", kind: "danger", act: () => once(async () => { const r = await post("unlink"); hits = null; toast(T(r.phone ? "WhatsApp getrennt" : "Hier getrennt. Entferne das Gerät noch am Handy unter Verknüpfte Geräte.")); }) }, { l: "Abbrechen" }]);
@@ -169,5 +181,5 @@
   hash();
   window.addEventListener("hashchange", hash);
 
-  Object.assign(H, { waSetHTML: setHTML, waSum: sum, waLoad: load, waShow: show, waClick: click });
+  Object.assign(H, { waSetHTML: setHTML, waSum: sum, waLoad: load, waShow: show, waClick: click, waOn: () => !!(v && v.on) });
 })();

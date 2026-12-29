@@ -218,38 +218,11 @@ if on BROWSER; then mcp_browser on; else mcp_browser off; fi
 # Läuft mit bun aus dem Image und spricht mit der App auf diesem Rechner (Token in agent-token im Zustandsordner)
 APP_HOST="${HOST:-127.0.0.1}"; case "$APP_HOST" in ""|0.0.0.0|::|"[::]") APP_HOST=127.0.0.1 ;; esac
 APP_URL="http://$APP_HOST:${PORT:-7683}"
-HMCP="/opt/herdr-pocket/bin/herdr-mcp.ts"
+# Eintragen kann es die App selbst (server/mcpself.ts, auch später, wenn ein Eintrag fehlt); hier nur, damit er schon vor ihrem Start da ist
 mcp_herdr() {
-  local f cur
-  [ -f "$HMCP" ] || { warn "MCP server herdr is missing in the image ($HMCP)"; return 0; }
-  if have claude && on AG_CLAUDE; then
-    cur=$(claude mcp get herdr 2>/dev/null || true)
-    if printf '%s' "$cur" | grep -qF "$HMCP" && printf '%s' "$cur" | grep -qF "HERDR_APP_URL=$APP_URL"; then ok "Claude: MCP server herdr up to date"
-    elif [ -n "$cur" ] && ! printf '%s' "$cur" | grep -qF "$HMCP"; then warn "Claude: own MCP server herdr exists, left unchanged"
-    else
-      claude mcp remove --scope user herdr >/dev/null 2>&1 || true
-      claude_mcp_add --scope user herdr -e "HERDR_APP_URL=$APP_URL" -e "HERDR_APP_STATE=$STATE" -- bun "$HMCP" && ok "Claude: MCP server herdr added" || warn "Claude: MCP server herdr could not be added"
-    fi
-  fi
-  f="${CODEX_HOME:-$HOME/.codex}/config.toml"
-  if on AG_CODEX; then
-    if [ -f "$f" ] && grep -q '^\[mcp_servers\.herdr\]' "$f" && ! grep -q '# herdr-pocket:herdr:start' "$f"; then warn "Codex: own entry [mcp_servers.herdr], left unchanged"
-    # env_vars: Codex gibt MCP-Servern sonst nur HOME, PATH und wenige andere Werte weiter, das Werkzeug braucht sein Fenster
-    else toml_block "$f" "$(printf '[mcp_servers.herdr]\ncommand = "bun"\nargs = ["%s"]\nenv = { HERDR_APP_URL = "%s", HERDR_APP_STATE = "%s" }\nenv_vars = ["HERDR_PANE_ID"]' "$HMCP" "$APP_URL" "$STATE")" herdr && ok "Codex: MCP server herdr added" || ok "Codex: MCP server herdr up to date"; fi
-  else toml_block "$f" "" herdr && ok "Codex: MCP server herdr removed" || true; fi
-  f="$HOME/.gemini/config/mcp_config.json"
-  if on AG_AGY; then
-    mkdir -p "$(dirname "$f")"; [ -s "$f" ] || echo '{"mcpServers": {}}' > "$f"
-    if ! jq -e . "$f" >/dev/null 2>&1; then warn "Antigravity: $f is not plain JSON, please add the MCP server herdr by hand"
-    elif jq -e '.mcpServers.herdr' "$f" >/dev/null 2>&1 && ! jq -e --arg m "$HMCP" '.mcpServers.herdr.args | index($m)' "$f" >/dev/null 2>&1; then warn "Antigravity: own MCP server herdr exists, left unchanged"
-    else jq_set "$f" --arg m "$HMCP" --arg u "$APP_URL" --arg s "$STATE" '.mcpServers.herdr = {command: "bun", args: [$m], env: {HERDR_APP_URL: $u, HERDR_APP_STATE: $s}, disabled: false}' && ok "Antigravity: MCP server herdr added" || ok "Antigravity: MCP server herdr up to date"; fi
-  fi
-  f="$HOME/.config/opencode/opencode.json"
-  if on AG_OPENCODE; then
-    mkdir -p "$(dirname "$f")"; [ -s "$f" ] || echo '{"$schema": "https://opencode.ai/config.json"}' > "$f"
-    if ! jq -e . "$f" >/dev/null 2>&1; then warn "opencode: $f is not plain JSON, please add the MCP server herdr by hand"
-    else jq_set "$f" --arg m "$HMCP" --arg u "$APP_URL" --arg s "$STATE" '.mcp.herdr = {type: "local", command: ["bun", $m], environment: {HERDR_APP_URL: $u, HERDR_APP_STATE: $s}, enabled: true}' && ok "opencode: MCP server herdr added" || ok "opencode: MCP server herdr up to date"; fi
-  fi
+  local k v ks=()
+  for k in claude codex agy opencode; do v="AG_${k^^}"; if on "$v"; then ks+=("$k"); fi; done
+  HERDR_APP_STATE="$STATE" bun "$APP/server/mcpself.ts" "$APP_URL" "${ks[@]}" || warn "MCP server herdr could not be added everywhere, the app tries again"
 }
 mcp_herdr
 

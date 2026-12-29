@@ -57,7 +57,8 @@ import { setupRoutes } from "./routes/setup.ts";
 import { mcpServerRoutes } from "./routes/mcpservers.ts";
 import { opencodeEndpointRoutes } from "./routes/opencodeendpoints.ts";
 import { syncEndpoints } from "./opencodeendpoints.ts";
-import { ensureLauncher, GUARD } from "./mcplauncher.ts";
+import { ensureLauncher, GUARD, SELF } from "./mcplauncher.ts";
+import { appUrl, selfMcp } from "./mcpself.ts";
 import { Webhooks, cleanState, cleanWebhooks, protectionOf, resolveAgent, type HookChecks, type HookState, type Run as HookRun, type Webhook } from "./webhooks.ts";
 import { GuardFiles } from "./webhookfiles.ts";
 import { webhookIntake, webhookRoutes } from "./routes/webhooks.ts";
@@ -1607,7 +1608,9 @@ const wa = new WhatsApp({ stateDir: STATE_DIR, origin: ORIGIN, onEvent: e => {
   if (e.ev === "passkey") waPush("Ein Passkey für Freigaben wurde eingerichtet");
   if (e.ev === "state" && (e.reason === "loggedOut" || e.reason === "replaced" || e.reason === "forbidden")) waPush("Verbindung getrennt, bitte in den Einstellungen nachsehen");
 } });
-const waDeps = { wa, on: () => FEATURES.whatsapp, setOn: (on: boolean) => { saveFeatures(STATE_DIR, { whatsapp: on }); FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool); wa.set(on); waChanged(); scheduleState(); } };
+const waDeps = { wa, on: () => FEATURES.whatsapp, setOn: (on: boolean) => { saveFeatures(STATE_DIR, { whatsapp: on }); FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool); wa.set(on); waChanged(); scheduleState();
+  // Ohne den eigenen MCP-Server sähe kein Agent die Werkzeuge
+  if (on) void mcpServersApi.ensureSelf().catch(e => console.error("MCP-Server herdr:", e)).then(waChanged); } };
 const waApi = whatsappRoutes(waDeps);
 if (FEATURES.whatsapp) wa.set(true);
 process.on("exit", () => wa.set(false));
@@ -1704,9 +1707,13 @@ function mcpServerProjects(): { name: string; dir: string }[] {
 }
 const mcpServersApi = mcpServerRoutes({ stateDir: STATE_DIR, home: homedir(), run, launcher: mcpLauncher, toolEnv: () => TOOL_ENV as Record<string, string>, kinds: () => FEATURES.kinds as McpKind[], selfUrls: () => [ORIGIN, mcpSetup().url].filter(Boolean), appPort: PORT,
   projects: mcpServerProjects, codexHome: process.env.CODEX_HOME || undefined,
+  self: selfMcp({ home: homedir(), codexHome: process.env.CODEX_HOME || undefined, stateDir: STATE_DIR, run, url: appUrl(HOST, PORT), kinds: () => FEATURES.kinds as McpKind[],
+    command: () => (DOCKER ? { command: "bun", args: [join(APP_ROOT, "bin", "herdr-mcp.ts")] } : { command: ensureLauncher({ home: homedir(), appRoot: APP_ROOT, bun: process.execPath, docker: false }, SELF), args: [] }) }),
   runIn: async (cmd, cwd, timeoutMs) => { const r = await exec(cmd, { cwd, timeoutMs }); return { code: r.code, out: r.out + r.err }; },
   localHosts: () => [hostname(), ...Object.values(networkInterfaces()).flat().map(a => a ? a.address : "").filter(Boolean)] });
 setTimeout(() => { try { mcpLauncher(); } catch (e) { console.error("MCP-Brücke, Starter:", e); } void mcpServersApi.syncAll().catch(e => console.error("MCP-Server abgleichen:", e)); }, 10_000);
+// Fehlt der Eintrag des eigenen MCP-Servers später (von Hand gelöscht, Datei ersetzt), kommt er von selbst zurück
+setInterval(() => void mcpServersApi.ensureSelf().catch(e => console.error("MCP-Server herdr:", e)), 10 * 60_000);
 // Eigene OpenAI-kompatible Endpunkte für opencode; danach die Modellliste neu lesen (Varianten)
 const ocEndpointsApi = opencodeEndpointRoutes({ stateDir: STATE_DIR, home: homedir(), changed: () => { scheduleState(); void refreshOc(true).catch(e => console.error("opencode-Modelle:", e?.message || e)); } });
 function syncOcEndpoints() {

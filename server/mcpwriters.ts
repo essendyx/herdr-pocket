@@ -12,7 +12,7 @@ import type { Run } from "./browserctl.ts";
 import { type Kind, type McpServer, NAME_RE, RESERVED, writeSecretHeaders, writeSecretEnv } from "./mcpservers.ts";
 
 export type EntryState = "eingetragen" | "fehlt" | "belegt" | "fehler";
-type Entry = { command: string; args: string[]; env?: Record<string, string> };
+export type Entry = { command: string; args: string[]; env?: Record<string, string> };
 
 // stateDir: Zustandsordner der App, die Brücke bekommt ihn als HERDR_APP_STATE mit (abweichender Ordner, Docker)
 export function entryFor(s: McpServer, launcher: string, stateDir?: string): Entry {
@@ -77,7 +77,7 @@ async function codexOld(run: Run, name: string): Promise<any> {
 const fromOld = (o: any): Entry | null => o && typeof o.command === "string" ? { command: o.command, args: Array.isArray(o.args) ? o.args.map(String) : [], ...(o.env && Object.keys(o.env).length ? { env: o.env } : {}) } : null;
 
 // Eintrag schreiben, ohne Eigentum zu prüfen (das machen applyServer und takeOver)
-async function write(run: Run, home: string, kind: Kind, name: string, e: Entry, stateDir?: string): Promise<boolean> {
+export async function writeEntry(run: Run, home: string, kind: Kind, name: string, e: Entry, stateDir?: string): Promise<boolean> {
   if (kind === "claude") {
     const c = claudeOld(home, name);
     if (!c.ok) return false;
@@ -132,7 +132,7 @@ export async function current(run: Run, home: string, kind: Kind, name: string):
   if (kind === "opencode") return Array.isArray(o.command) ? { command: String(o.command[0]), args: o.command.slice(1).map(String), ...(o.environment ? { env: o.environment } : {}) } : null;
   return fromOld(o);
 }
-const sameEntry = (a: Entry | null, b: Entry) => !!a && a.command === b.command && JSON.stringify(a.args) === JSON.stringify(b.args)
+export const sameEntry = (a: Entry | null, b: Entry) => !!a && a.command === b.command && JSON.stringify(a.args) === JSON.stringify(b.args)
   && JSON.stringify(Object.entries(a.env || {}).sort()) === JSON.stringify(Object.entries(b.env || {}).sort());
 
 async function present(run: Run, home: string, kind: Kind, name: string): Promise<boolean | null> {
@@ -156,7 +156,7 @@ export async function applyServer(run: Run, home: string, kind: Kind, s: McpServ
   if (p && !s.managed[kind]) return "belegt";
   const e = entryFor(s, launcher, stateDir);
   if (p && sameEntry(await current(run, home, kind, s.name), e)) return "eingetragen";
-  if (!(await write(run, home, kind, s.name, e, stateDir))) return "fehler";
+  if (!(await writeEntry(run, home, kind, s.name, e, stateDir))) return "fehler";
   s.managed[kind] = true;
   return "eingetragen";
 }
@@ -166,7 +166,7 @@ export async function takeOver(run: Run, home: string, kind: Kind, s: McpServer,
     const f = filePath(home, kind);
     if (existsSync(f)) copyFileSync(f, f + ".bak-herdr-" + new Date().toISOString().replace(/[:.]/g, "-"));
   }
-  if (!(await write(run, home, kind, s.name, entryFor(s, launcher, stateDir), stateDir))) return "fehler";
+  if (!(await writeEntry(run, home, kind, s.name, entryFor(s, launcher, stateDir), stateDir))) return "fehler";
   s.managed[kind] = true;
   return "eingetragen";
 }

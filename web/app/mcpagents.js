@@ -5,7 +5,7 @@
   const H = window.HerdrApp;
   const { $, API, esc, T, toast } = H;
   const NAME = { claude: "Claude Code", codex: "Codex", opencode: "OpenCode", agy: "Antigravity" };
-  const SOURCE = { app: "App", user: "eigener Eintrag", local: "nur dieses Projekt", file: "Projektdatei", plugin: "Plugin", connector: "claude.ai-Connector", herdr: "Teil der App" };
+  const SOURCE = { app: "App", user: "eigener Eintrag", local: "nur dieses Projekt", file: "Projektdatei", plugin: "Plugin", connector: "claude.ai-Connector", herdr: "gehört zur App, wird von ihr aktuell gehalten" };
   const OFF = { global: "global aus", project: "im Projekt aus", shared: "gesperrt in .claude/settings.json", menu: "in Claude Code über /mcp aus", untrusted: "Codex vertraut dem Projekt nicht", approval: "noch nicht in Claude Code freigegeben", connectors: "alle Connectors aus" };
   const STATUS = { connected: "erreichbar", needs_auth: "Anmeldung nötig", failed: "nicht erreichbar", disabled: "aus", pending_approval: "nicht freigegeben", not_checked: "nicht geprüft" };
   let view = null, err = "", project = "", checking = false, seq = 0;
@@ -14,6 +14,7 @@
     const bad = e.status === "failed" || e.status === "needs_auth";
     const dot = e.status && e.enabled ? '<span class="mcpl-dot' + (e.status === "connected" ? " ok" : bad ? " bad" : "") + '" title="' + esc(T(STATUS[e.status] || e.status)) + '"></span>' : "";
     const info = [T(SOURCE[e.source] || e.source)];
+    if (e.source === "herdr" && H.waOn && H.waOn()) info.push(T("wird von WhatsApp benötigt"));
     if (!e.enabled && e.offBy) info.push(T(OFF[e.offBy] || e.offBy));
     else if (e.status) info.push(typeof e.tools === "number" ? T("ok, {n} Werkzeuge", { n: e.tools }) : T(STATUS[e.status] || e.status));
     return '<li><div class="ma-main"><b data-noi18n>' + esc(e.name) + '</b>' + dot + '<small>' + esc(info.join(" · ")) + '</small>' +
