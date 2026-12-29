@@ -13,7 +13,7 @@
   const de = (...a) => H.de(...a);
   const refreshState = (...a) => H.refreshState(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
-  H.share({ acctSubmit, applySec, mcpsReload, bkClick, browserPower, cfgFields, enablePush, integClick, kindChips, kindHint, loadInteg, loadPr,
+  H.share({ acctSubmit, applySec, mcpsReload, bkClick, browserPower, cfgFields, get deviceName() { return deviceName; }, enablePush, integClick, kindChips, kindHint, loadInteg, loadPr,
     loadUpd, ocepPick, openCfg, openSec, prAlive, rbDrop, rbRestore, relInstall, relMore, relOpen, prLeave, prSwitch, refreshPushStatus, saveFeat, asstSecs, saveTtsSet, secClick,
     setSearch, rowsSetHTML, settingsPane, setUpd, sleepSetHTML, get upd() { return upd; }, set upd(v) { upd = v; } });
   // Einstellungen und Push
@@ -111,6 +111,7 @@
   const FOLD_SUM = {
     tgGroup: () => { const v = integ.tg; if (!v) return ""; const g = v.groups || [], d = g.find(x => x.id === v.chat); return !v.keyHint ? "Nicht eingerichtet" : esc(PL(g.length, "{n} Gruppe", "{n} Gruppen") + (d ? ", " + T("Standard: {name}", { name: d.title || d.id }) : "")); },
     mailGroup: () => { const m = integ.mail; return !m ? "" : m.smtp ? '<span data-noi18n>' + esc(m.smtp.from) + '</span>' : "Nicht eingerichtet"; },
+    waGroup: () => (H.waSum ? esc(H.waSum()) : ""),
     mcpGroup: () => { const v = integ.mcp; return !v ? "" : !v.configured ? "Nicht eingerichtet" : (MCP_OPTS.find(o => o[0] === v.mode) || MCP_OPTS[0])[1]; },
     mcpsGroup: () => { const v = integ.mcps; return v && v.servers ? esc(PL(v.servers.length, "{n} Server", "{n} Server")) : ""; },
   };
@@ -158,7 +159,7 @@
         sblock("Ruhige Agents", smerge(sgroup("sleepGroup", sleepSetHTML()) + sgroup("autoCloseGroup", autoCloseHTML()))),
       conn:
         sblock("Konten", sgroup("acctGroup", acctSetHTML())) +
-        sblock("Nachrichten und Dienste", '<div class="sfolds">' + (feat().telegram ? sfold("tgGroup", "Telegram", tgSetHTML()) : "") + sfold("mailGroup", "E-Mail", mailSetHTML()) + '</div>') +
+        sblock("Nachrichten und Dienste", '<div class="sfolds">' + (feat().telegram ? sfold("tgGroup", "Telegram", tgSetHTML()) : "") + sfold("mailGroup", "E-Mail", mailSetHTML()) + (H.waSetHTML ? sfold("waGroup", "WhatsApp", H.waSetHTML()) : "") + '</div>') +
         sblock("MCP", '<div class="sfolds">' + sfold("mcpGroup", "Fernsteuerung von außen", mcpSetHTML()) + sfold("mcpsGroup", "MCP-Server für die Agents", mcpsSetHTML()) + '</div>'),
       voice:
         sblock("Spracheingabe", sgroup("voiceGroup", voiceSetHTML())) +
@@ -473,6 +474,7 @@
       row("telegram", "Telegram", "Für Aufträge, PR-Wächter und Tagesrückblick. Einrichten unter Verbindungen", f.telegram, true) +
       row("mail", "E-Mail für Aufträge", a.smtp ? "Versand aus der App über deinen Mailserver (unter Verbindungen, E-Mail)" : a.mailMcp ? "kein Mailserver eingerichtet, der Agent schickt über sein Mail-Werkzeug" : "unter Verbindungen bei E-Mail einen Mailserver eintragen", f.mail, true) +
       row("assistant", "Persönlicher Assistent", a.assistant ? (f.assistant ? "Sprechen über den eigenen Knopf in der Leiste, verwalten im Bereich Assistent" : "Gespräch mit Gesicht und Stimme, Spracherkennung und Stimme laufen auf deinem eigenen Rechner") : "noch nicht eingerichtet, siehe docs/configuration.md", f.assistant && a.assistant, a.assistant) +
+      (H.waSetHTML ? '<div class="row"><div class="lbl">WhatsApp<small>Agents lesen Chats und schreiben Entwürfe, gesendet wird nur mit deiner Freigabe. Einschalten und koppeln unter Verbindungen</small></div><button type="button" class="btn" data-wa-settings>Öffnen</button></div>' : "") +
       row("search", "Suche in allen Verläufen", a.rg ? "über ripgrep" : "ripgrep fehlt", f.search, a.rg || f.search) +
       row("gh", "Pull Requests und CI", a.gh ? "über die GitHub CLI" : "GitHub CLI fehlt", f.gh, a.gh || f.gh) +
       '<div class="row"><div class="lbl">PR-Wächter<small>Meldet Pull Requests, die nicht von selbst weiterkommen. Einschalten und einstellen auf seiner Seite</small></div><button type="button" class="btn" data-tab="prwatch">Öffnen</button></div>' +
@@ -1721,6 +1723,7 @@
     loadAcct();
     if (H.dayLoad) H.dayLoad();
     if (H.prwLoad) H.prwLoad();
+    if (H.waLoad) H.waLoad();
     API.get("/api/settings/voice").then(v => { integ.voice = v; paintInteg(); }).catch(e => toast(e.message));
     if (H.S.browser) API.get("/api/settings/browser").then(b => { integ.browser = b; paintInteg(); }).catch(e => toast(e.message));
     API.get("/api/settings/tts").then(v => { integ.tts = v; paintInteg(); }).catch(e => toast(e.message));

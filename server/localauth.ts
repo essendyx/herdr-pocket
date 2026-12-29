@@ -21,9 +21,9 @@ const CHALLENGE_MS = 5 * 60_000;
 export const FRESH_MS = 5 * 60_000;
 
 // ---------- Hilfen ----------
-const b64u = (b: Uint8Array | Buffer) => Buffer.from(b).toString("base64url");
-const unb64u = (s: string) => new Uint8Array(Buffer.from(String(s || ""), "base64url"));
-const sha256 = (b: Uint8Array | string) => new Uint8Array(createHash("sha256").update(b).digest());
+export const b64u = (b: Uint8Array | Buffer) => Buffer.from(b).toString("base64url");
+export const unb64u = (s: string) => new Uint8Array(Buffer.from(String(s || ""), "base64url"));
+export const sha256 = (b: Uint8Array | string) => new Uint8Array(createHash("sha256").update(b).digest());
 const sameBytes = (a: Uint8Array, b: Uint8Array) => a.length === b.length && timingSafeEqual(a, b);
 
 // ---------- TOTP (RFC 6238, SHA-1, 6 Stellen, 30 s) ----------
@@ -62,7 +62,7 @@ export function totpUri(secret: string, label: string): string {
 
 // ---------- WebAuthn (Passkeys) ----------
 type ClientData = { type: string; challenge: string; origin: string };
-function clientData(json: Uint8Array, type: string, challenge: string, origin: string): ClientData {
+export function clientData(json: Uint8Array, type: string, challenge: string, origin: string): ClientData {
   let c: ClientData;
   try { c = JSON.parse(new TextDecoder().decode(json)); } catch { throw new AuthError(400, "Passkey-Antwort unlesbar"); }
   if (c.type !== type) throw new AuthError(400, "Passkey-Antwort hat den falschen Typ");
@@ -71,7 +71,7 @@ function clientData(json: Uint8Array, type: string, challenge: string, origin: s
   return c;
 }
 // authenticatorData: 32 Bytes RP-ID-Hash, 1 Byte Flags (UP 0x01, UV 0x04), 4 Bytes Zähler
-function authData(ad: Uint8Array, rpId: string): { count: number } {
+export function authData(ad: Uint8Array, rpId: string): { count: number } {
   if (ad.length < 37) throw new AuthError(400, "Passkey-Antwort zu kurz");
   if (!sameBytes(ad.slice(0, 32), sha256(rpId))) throw new AuthError(400, "Passkey gehört zu einer anderen Adresse");
   const flags = ad[32];
@@ -90,7 +90,7 @@ function derToRaw(der: Uint8Array): Uint8Array {
   };
   const r = part(), s = part(), out = new Uint8Array(64); out.set(r); out.set(s, 32); return out;
 }
-async function verifySig(pk: Passkey, dataIn: Uint8Array, sigIn: Uint8Array): Promise<boolean> {
+export async function verifySig(pk: Pick<Passkey, "key" | "alg">, dataIn: Uint8Array, sigIn: Uint8Array): Promise<boolean> {
   const data = dataIn as unknown as ArrayBuffer, sig = sigIn as unknown as ArrayBuffer;
   const spki = unb64u(pk.key) as unknown as ArrayBuffer;
   if (pk.alg === -7) {

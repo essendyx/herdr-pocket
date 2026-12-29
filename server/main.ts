@@ -142,6 +142,8 @@ import { CostIndex } from "./costs.ts";
 import { readTail } from "./transcript.ts";
 import { claudeRewind, nthFromEnd, rewoundFeed, REWIND_KINDS, type Rewound } from "./rewind.ts";
 import { clearRename } from "./clearname.ts";
+import { WhatsApp } from "./whatsapp.ts";
+import { agentWhatsapp, whatsappHealth, whatsappRoutes } from "./routes/whatsapp.ts";
 import { SecondOpinions, zweitmeinungRoutes, reviewerName, ZM_KINDS, type ZmRun } from "./zweitmeinung.ts";
 import { readFile } from "fs/promises";
 import type { Agent, Status } from "./model.ts";
@@ -1592,6 +1594,20 @@ const zm = new SecondOpinions({ exec, stateDir: STATE_DIR, lang: L, gh: () => !!
     const body = j.state === "error" ? tr("Fehlgeschlagen", L()) + ": " + tr(j.error || "", L()) : tr(j.items.length === 1 ? "{n} Hinweis von {agent}" : "{n} Hinweise von {agent}", L()).replace("{n}", String(j.items.length)).replace("{agent}", reviewerName(j.reviewer));
     pushHub.notifyAll({ title: tr("Zweitmeinung fertig", L()) + ": " + a.project, body: body.slice(0, 180), pane: a.id }).catch(e => console.error("Push:", e));
   } });
+// WhatsApp (server/whatsapp.ts): eigener Prozess, solange eingeschaltet. Push und Nachrichten an die App nennen nie Inhalte oder Namen.
+const waPush = (text: string) => { void pushHub.notifyAll({ title: "WhatsApp", body: tr(text, L()), pane: "", tag: "whatsapp", view: "whatsapp" }).catch(e => console.error("Push:", e)); };
+const waChanged = coalesce(async () => broadcast({ type: "whatsapp" }), 300, () => {});
+const wa = new WhatsApp({ stateDir: STATE_DIR, origin: ORIGIN, onEvent: e => {
+  waChanged();
+  if (e.ev === "draft") waPush("Ein Entwurf wartet auf deine Freigabe");
+  if (e.ev === "direct") waPush("Eine Nachricht ging per Direktversand raus");
+  if (e.ev === "passkey") waPush("Ein Passkey für Freigaben wurde eingerichtet");
+  if (e.ev === "state" && (e.reason === "loggedOut" || e.reason === "replaced" || e.reason === "forbidden")) waPush("Verbindung getrennt, bitte in den Einstellungen nachsehen");
+} });
+const waDeps = { wa, on: () => FEATURES.whatsapp, setOn: (on: boolean) => { saveFeatures(STATE_DIR, { whatsapp: on }); FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool); wa.set(on); waChanged(); scheduleState(); } };
+const waApi = whatsappRoutes(waDeps);
+if (FEATURES.whatsapp) wa.set(true);
+process.on("exit", () => wa.set(false));
 const zmApi = zweitmeinungRoutes({ zm, agentOf, homeOf, dirOf: async a => (await agentWorkDir(a).catch(() => undefined)) || homeOf(a)!,
   avail: zmAvail });
 // Kommentare zum offenen PR (server/prcomments.ts): beim Öffnen des Chats und im Hintergrund für alle Agents
@@ -2533,6 +2549,7 @@ async function route(req: Request, url: URL): Promise<Response> {
   { const res = await setupApi(req, url); if (res) return res; }
   { const res = await mcpServersApi(req, url); if (res) return res; }
   { const res = await ocEndpointsApi(req, url); if (res) return res; }
+  { const res = await waApi(req, url); if (res) return res; }
   { const res = await permRuleApi(req, url); if (res) return res; }
   // Funktionen an- und abschalten (wie install.sh): features.json, dazu Antwortknöpfe und Abo-Anzeige in Claudes Einstellungen
   if (req.method === "GET" && p === "/api/settings/features") return json(featureView());
@@ -2639,6 +2656,7 @@ async function route(req: Request, url: URL): Promise<Response> {
       if (typeof b.usage === "boolean") setUsage(homedir(), b.usage, "sh " + join(APP_ROOT, "bin", "usage-statusline.sh"));
     } catch (e: any) { return fail(400, e.message || "Ging nicht"); }
     FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool);
+    if (typeof b.whatsapp === "boolean") wa.set(FEATURES.whatsapp);
     // Prompt bei jeder Nachricht folgt den Agents wie die Antwortknöpfe
     if (Array.isArray(b.kinds)) { syncEveryPrompt(homedir(), STATE_DIR, FEATURES.kinds); everyKinds.at = 0; }
     if (Array.isArray(b.kinds)) void mcpServersApi.syncAll().catch(e => console.error("MCP-Server abgleichen:", e));
@@ -3032,6 +3050,7 @@ export const server = Bun.serve({
       const h = await browserHealth(BROWSER);
       return json(h, h.ok ? 200 : 503);
     }
+    if (url.pathname === "/api/health/whatsapp") return whatsappHealth(waDeps);
     // Fernsteuerung per MCP mit eigenem OIDC-Anmeldeserver: Metadaten offen, /mcp nur mit gültigem Bearer-Token (server/mcpauth.ts)
     if (MCP_OIDC && verifyMcpOidc && (url.pathname === "/mcp" || METADATA_PATHS.includes(url.pathname))) {
       const oidc = MCP_OIDC;
@@ -3063,6 +3082,7 @@ export const server = Bun.serve({
     // Schnittstelle für die Agents (MCP-Server herdr): eigener Token statt Browser-Anmeldung, nur von diesem Rechner
     if (url.pathname.startsWith("/api/agent/")) {
       if (!hostOk(req, ALLOWED_HOSTS) || !agentAuthOk(req, AGENT_TOKEN, srv.requestIP(req)?.address, [HOST])) return fail(401, "Nicht angemeldet");
+      if (url.pathname.startsWith("/api/agent/whatsapp/")) { srv.timeout(req, 0); return agentWhatsapp(waDeps, req, url.pathname.slice("/api/agent/whatsapp/".length)); }
       return agentRoute(req, url);
     }
     // Schnittstelle für das Stream Deck: eigener Token, nur vom selben Rechner, nur die freigegebenen Wege

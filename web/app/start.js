@@ -64,6 +64,7 @@
     else if (m.type === "jobs") { if (window.HerdrJobs) window.HerdrJobs.load(); }
     else if (m.type === "backlog") { if (window.HerdrBacklog) window.HerdrBacklog.load(); }
     else if (m.type === "prwatch") H.prwLoad();
+    else if (m.type === "whatsapp") H.waLoad();
     else if (m.type === "handover") H.ptLoad();
     else if (m.type === "feed") { if (m.pane === state.agent) { loadFeed(m.pane); if (state.view === "changes") loadChanges(m.pane); if (state.view === "files" && window.HerdrFiles) { HerdrFiles.onFeed(m.pane); loadGit(m.pane); } } else delete feeds[m.pane]; }
     else if (m.type === "activity") {
@@ -83,7 +84,7 @@
     if (!online) return;
     loadUpd();
     API.post("/api/update/probe").catch(() => {});   // App geöffnet: gleich nach einem neuen Release sehen
-    if (wsSeen) { if (state.agent) loadFeed(state.agent); loadActivity(); H.promptsChanged(); H.prwLoad(); H.ptLoad(); if (window.HerdrJobs && hasJobs()) window.HerdrJobs.load(); if (window.HerdrBacklog) window.HerdrBacklog.load(); }
+    if (wsSeen) { if (state.agent) loadFeed(state.agent); loadActivity(); H.promptsChanged(); H.prwLoad(); H.waLoad(); H.ptLoad(); if (window.HerdrJobs && hasJobs()) window.HerdrJobs.load(); if (window.HerdrBacklog) window.HerdrBacklog.load(); }
     wsSeen = true;
   });
   API.get("/api/settings").then(s => { H.settings = s; H.store.set("agentRows", s.agentRows || null); if (s.agentRows) renderList(); if (s.mount && H.state.agent) H.renderMain(); showName(s.name); syncAppIcon(); const g = $("#trustGroup"); if (g) g.innerHTML = trustSetHTML();
@@ -94,6 +95,7 @@
     const rg = $("#rowsGroup"); if (rg) rg.innerHTML = H.rowsSetHTML();
     loadBrief(); }).catch(() => {});
   loadActivity();
+  H.waLoad();
   loadShare();
   // Für jobs.js und talk.js: was sie von der App brauchen
   // Name und Abo der Hintergrund-KI (Aufträge, Live-Gespräch): Claude, Codex, Antigravity, lokale KI oder eigene API
@@ -104,7 +106,7 @@
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { loadBrief(); API.post("/api/update/probe").catch(() => {}); if (state.tab === "settings" && H.upd && !H.upd.docker) loadPr(); } });
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
-    navigator.serviceWorker.addEventListener("message", e => { if (e.data && e.data.type === "open") { if (e.data.view === "dayreport") H.dayShow(); else if (e.data.view === "prwatch") H.prwShow(); else if (e.data.pane) openAgent(e.data.pane); } });
+    navigator.serviceWorker.addEventListener("message", e => { if (e.data && e.data.type === "open") { if (e.data.view === "dayreport") H.dayShow(); else if (e.data.view === "prwatch") H.prwShow(); else if (e.data.view === "whatsapp") H.waShow(); else if (e.data.pane) openAgent(e.data.pane); } });
   }
   // App-Kurzbefehle (lange auf das App-Symbol drücken): #waiting zeigt nur wartende Agents, #new öffnet "Neuer Agent",
   // #idea eine neue Idee im Backlog. Beim Start und, falls die App schon offen war, beim Wechsel des Hashes.
