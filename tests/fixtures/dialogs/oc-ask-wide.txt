@@ -1,0 +1,16 @@
+  ┃
+  ┃   Farbe   Obst   Ort   Confirm
+  ┃
+  ┃  Welche Farbe magst du?
+  ┃
+  ┃  1. Rot (Empfohlen)
+  ┃     Warm und kräftig
+  ┃  2. Grün
+  ┃     Ruhig, passt gut zu Pflanzen und zu allem anderen, was man draußen im Garten bei schönem Wetter sehen kann, auch
+  ┃     im Winter bei Schnee
+  ┃  3. Blau
+  ┃     Kühl
+  ┃  4. Type your own answer
+  ┃                                                                                                                               /tmp/ocfrage
+  ┃  ⇆ tab  ↑↓ select  enter confirm  esc dismiss
+  ┃                                                                                                                               • OpenCode 1.19.5
