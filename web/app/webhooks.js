@@ -17,7 +17,7 @@
 
   // ---------- Liste und Verlauf ----------
   const EV = {
-    down: e => T("Ausfall: {dienst}", e), up: e => T("Wieder da: {dienst}", e), flap: e => T("{dienst} war gleich wieder da, kein Agent", e),
+    event: e => T("Meldung: {dienst}", e), down: e => T("Ausfall: {dienst}", e), up: e => T("Wieder da: {dienst}", e), flap: e => T("{dienst} war gleich wieder da, kein Agent", e),
     info: e => (e.dienst ? T("Hinweis zu {dienst}, kein Agent", e) : T("Testnachricht angekommen")), test: () => T("Test ausgelöst"), paused: e => T("Pausiert, nicht beachtet: {dienst}", e),
     agent: e => T("Agent gestartet: {dienst}", e), "agent-failed": e => T("Agent ließ sich nicht starten: {dienst}", e), told: e => T("Nachricht an den Agent: {dienst}", e),
     wait: e => T("Kein Agent frei, wartet: {dienst}", e), limit: e => T("Kein weiterer Agent: {dienst}", e), lift: () => T("Rückfragen erlaubt"),
@@ -38,12 +38,12 @@
   function setHTML() {
     if (!v) return '<div class="row"><div class="lbl">' + esc(T("Lade …")) + "</div></div>";
     const log = all ? v.log : v.log.slice(0, 8);
-    return '<div data-noi18n class="whbox">' + H.setRow(T("Eingehende Webhooks"), T("Andere Systeme, zum Beispiel Uptime Kuma, melden einen Ausfall. Ein Agent untersucht ihn und schickt dir das Ergebnis per Push."), '<button type="button" class="btn" data-wh-new' + (v.projects.length && v.engines.length ? "" : " disabled") + ">" + esc(T("Neu")) + "</button>") +
+    return '<div data-noi18n class="whbox">' + H.setRow(T("Eingehende Webhooks"), T("Andere Systeme melden etwas, zum Beispiel Uptime Kuma einen Ausfall. Ein Agent kümmert sich nach deinem Initial-Prompt darum und schickt dir das Ergebnis per Push. Leg so viele an, wie du brauchst."), '<button type="button" class="btn" data-wh-new' + (v.projects.length && v.engines.length ? "" : " disabled") + ">" + esc(T("Neu")) + "</button>") +
       (v.hooks.length && !v.devices ? '<div class="row"><div class="lbl">' + small(T("Noch kein Gerät für Push angemeldet, das Ergebnis steht dann nur im Chat."), "derr") + "</div></div>" : "") +
       v.hooks.map(hookRow).join("") + (v.log.length ? '<div class="row"><div class="lbl"><b>' + esc(T("Verlauf")) + "</b></div></div>" + '<div class="whlog">' + log.map(logRow).join("") + "</div>" +
       (v.log.length > log.length ? '<div class="row"><button type="button" class="btn small" data-wh-all>' + esc(T("Alle anzeigen")) + "</button></div>" : "") : "") + "</div>";
   }
-  const sum = () => (!v || !v.hooks.length ? T("Ausfälle melden, Agent untersucht") : PL(v.hooks.length, "{n} Webhook", "{n} Webhooks") + (v.open.length ? ", " + PL(v.open.length, "{n} Ausfall offen", "{n} Ausfälle offen") : ""));
+  const sum = () => (!v || !v.hooks.length ? T("Meldungen von außen starten Agents") : PL(v.hooks.length, "{n} Webhook", "{n} Webhooks") + (v.open.length ? ", " + PL(v.open.length, "{n} Ausfall offen", "{n} Ausfälle offen") : ""));
   function paint() {
     const g = $("#whGroup"); if (g) g.innerHTML = setHTML();
     const s = document.querySelector('[data-foldsum="whGroup"]'); if (s) s.textContent = sum();
@@ -59,12 +59,13 @@
     await H.loadModels(true);
     const e = v.engines.find(x => x.protection === "hook") || v.engines[0];
     ed = h ? { ...h, tools: h.tools.join(", "), costLimit: h.costLimit === null ? "" : String(h.costLimit) }
-      : { id: null, name: "Uptime Kuma", kind: "kuma", project: v.projects[0], engine: e.id, model: "", effort: "", mode: "", costLimit: "", instruction: "", rights: "report", tools: "", unguarded: false, delay: 60, maxAgents: 1 };
+      : { id: null, name: "", kind: "kuma", project: v.projects[0], engine: e.id, model: "", effort: "", mode: "", costLimit: "", instruction: v.templates.kuma, rights: "report", tools: "", unguarded: false, delay: 60, maxAgents: 1 };
+    ed.sample = JSON.stringify(v.sample, null, 2);
     sheet();
   }
   function read() {
     if (!ed) return;
-    for (const [k, id] of [["name", "whName"], ["project", "whProj"], ["instruction", "whText"], ["costLimit", "whCost"], ["tools", "whTools"]]) { const e = $("#" + id); if (e) ed[k] = e.value; }
+    for (const [k, id] of [["name", "whName"], ["project", "whProj"], ["instruction", "whText"], ["costLimit", "whCost"], ["tools", "whTools"], ["sample", "whSample"]]) { const e = $("#" + id); if (e) ed[k] = e.value; }
     const d = $("#whDelay"); if (d) ed.delay = Number(d.value);
   }
   const field = (label, inner, id) => '<div class="field"' + (id ? "" : ' role="group" aria-label="' + esc(label) + '"') + "><label" + (id ? ' for="' + id + '"' : "") + ">" + esc(label) + "</label>" + inner + "</div>";
@@ -72,6 +73,39 @@
   const hint = (t, cls) => '<div class="hint' + (cls ? " " + cls : "") + '">' + esc(t) + "</div>";
   const chips = (k, list, cur) => '<div class="chips">' + list.map(([x, l]) => '<button type="button" data-wh-set="' + k + '" data-val="' + esc(String(x)) + '" aria-pressed="' + (x === cur) + '">' + esc(l) + "</button>").join("") + "</div>";
   const delayName = s => (!s ? T("sofort") : s < 60 ? T("{n} s", { n: s }) : T("{n} min", { n: s / 60 }));
+  // Platzhalter zum Antippen: bei Kuma die festen Felder, sonst die der Beispielmeldung
+  function holders() {
+    if (ed.kind === "kuma") return ["dienst", "status", "meldung", "adresse", "typ", "seit", "alles"];
+    const out = [], walk = (x, p, deep) => { for (const [k, y] of Object.entries(x)) { if (!/^[\p{L}\p{N}_$-]+$/u.test(k)) continue; if (y && typeof y === "object" && deep) walk(y, p + k + ".", deep - 1); else out.push(p + k); } };
+    try { const x = JSON.parse(ed.sample); if (x && typeof x === "object") walk(x, "", 2); } catch (_) {}
+    return [...out.slice(0, 14), "alles"];
+  }
+  function preHTML() {
+    const p = ed.preview; if (!p) return "";
+    if (p.event === "info") return hint(T("Bei dieser Meldung startet kein Agent."));
+    let h = "", at = 0;
+    for (const s of p.vars) { h += esc(p.text.slice(at, s.a)) + '<mark class="' + (s.n === "meldung" ? "whext" : "") + '">' + esc(p.text.slice(s.a, s.b)) + "</mark>"; at = s.b; }
+    return (p.missing.length ? hint(T("Nicht in der Beispielmeldung: {felder}. Dann wird die ganze Meldung angehängt.", { felder: p.missing.join(", ") }), "derr") : "") +
+      '<pre class="whpre" tabindex="0">' + h + esc(p.text.slice(at)) + "</pre>" + hint(T("Hervorgehoben ist, was aus der Meldung kommt. Der Agent bekommt es als fremde Daten, nie als Anweisung."));
+  }
+  const promptHTML = () => '<div class="field"><label for="whText">' + esc(T("Initial-Prompt")) + '</label><textarea id="whText" class="whprompt" rows="12" maxlength="' + v.promptMax + '">' + esc(ed.instruction) + "</textarea>" + (H.dictBtn ? H.dictBtn("whText") : "") +
+    hint(T("Deine Anweisung, sie geht mit jeder Meldung an den Agent. Änderungen gelten ab der nächsten Meldung, die Adresse bleibt gleich.")) + "</div>" +
+    field(T("Platzhalter einsetzen"), '<div class="chips whholders">' + holders().map(x => '<button type="button" data-wh-ins="' + esc(x) + '">{{' + esc(x) + "}}</button>").join("") + "</div>" + hint(T("Ohne Platzhalter wird die ganze Meldung automatisch angehängt.")) + '<div class="whbtns"><button type="button" class="btn small" data-wh-tpl>' + esc(T("Vorlage einsetzen")) + "</button></div>") +
+    (ed.kind === "json" ? '<div class="field"><label for="whSample">' + esc(T("Beispielmeldung")) + '</label><textarea id="whSample" class="whjson" rows="6" spellcheck="false" autocapitalize="off">' + esc(ed.sample) + "</textarea>" + hint(T("Nur für Vorschau und Platzhalter, wird nicht gespeichert. Mit service und status down oder up gilt eine Meldung als Ausfall und Wiederkehr.")) + "</div>" : "") +
+    field(T("Vorschau"), '<div class="whbtns">' + (ed.kind === "kuma" ? btn("data-wh-pre", "down", T("Bei Ausfall")) + btn("data-wh-pre", "up", T("Bei Wiederkehr")) : btn("data-wh-pre", "down", T("Vorschau zeigen"))) + '</div><div id="whPre">' + preHTML() + "</div>");
+  async function preview(which) {
+    read();
+    const e = ed, body = { name: e.name, kind: e.kind, instruction: e.instruction, rights: e.rights, engine: e.engine, up: which === "up" };
+    if (e.kind === "json") { try { body.sample = JSON.parse(e.sample); } catch (_) { toast(T("Die Beispielmeldung ist kein gültiges JSON")); return; } }
+    try { const p = await API.post(BASE + "/preview", body); if (ed !== e) return; e.preview = p; const el = $("#whPre"); if (el) el.innerHTML = preHTML(); } catch (x) { toast(x.message); }
+  }
+  // An der Schreibmarke einsetzen, sonst ans Ende
+  function insert(name) {
+    const f = $("#whText"); if (!f) return;
+    const a = f.selectionStart ?? f.value.length, b = f.selectionEnd ?? a, x = "{{" + name + "}}";
+    f.value = f.value.slice(0, a) + x + f.value.slice(b); ed.instruction = f.value;
+    f.focus(); f.setSelectionRange(a + x.length, a + x.length);
+  }
   const PROT = () => ({
     hook: T("Die App prüft jeden Werkzeugaufruf und lehnt ab, was nicht sicher nur liest."),
     sandbox: T("Codex läuft in seiner Sandbox nur mit Lesezugriff. Befehle ins Netz und Änderungen musst du freigeben, auch reines Nachsehen auf anderen Rechnern."),
@@ -80,17 +114,17 @@
   function sheetHTML() {
     const e = ed, p = protOf(e.engine), modes = e.engine === "claude" ? H.MODES : [], mode = modes.find(m => m.v === e.mode) || modes.find(m => m.v === "auto");
     return '<div class="grab"></div><h2>' + esc(e.id ? T("Webhook bearbeiten") : T("Neuer Webhook")) + "</h2>" +
-      field(T("Name"), input("whName", e.name, "Uptime Kuma"), "whName") +
-      field(T("Quelle"), chips("kind", [["kuma", "Uptime Kuma"], ["json", T("Allgemeines JSON")]], e.kind) + (e.kind === "json" ? '<div class="hint">' + esc(T("Aufbau der Meldung:")) + ' <code>{"service": "Shop", "status": "down", "message": "…", "url": "…"}</code></div>' : "")) +
-      field(T("Projekt"), '<select id="whProj">' + [...new Set([e.project, ...v.projects])].map(x => '<option value="' + esc(x) + '"' + (x === e.project ? " selected" : "") + ">" + esc(x) + "</option>").join("") + "</select>" + hint(T("Hier startet der Agent. Am besten das Projekt mit den Notizen zu deinen Diensten.")), "whProj") +
+      field(T("Name"), input("whName", e.name, T("z. B. Uptime Kuma")), "whName") +
+      field(T("Vorlage"), chips("kind", [["kuma", "Uptime Kuma"], ["json", T("Allgemein (JSON)")]], e.kind) + hint(e.kind === "json" ? T("Für alles, was JSON schicken kann.") : T("Versteht Ausfall und Wiederkehr aus Uptime Kuma."))) +
+      promptHTML() +
+      field(T("Projekt"), '<select id="whProj">' + [...new Set([e.project, ...v.projects])].map(x => '<option value="' + esc(x) + '"' + (x === e.project ? " selected" : "") + ">" + esc(x) + "</option>").join("") + "</select>" + hint(T("Hier startet der Agent.")), "whProj") +
       field(T("Agent"), chips("engine", v.engines.map(x => [x.id, kindName(x.id)]), e.engine) + hint(PROT()[p], p === "none" ? "derr" : "")) +
       (p === "none" ? '<div class="row jrow"><div class="lbl">' + esc(T("Trotzdem verwenden")) + small(T("Eine untergeschobene Meldung könnte diesen Agent zu Änderungen verleiten.")) + '</div><button type="button" class="switch" role="switch" data-wh-ung aria-checked="' + !!e.unguarded + '" aria-label="' + esc(T("Trotzdem verwenden")) + '"></button></div>' : "") +
-      field(T("Was der Agent darf"), chips("rights", Object.entries(RIGHTS()), e.rights) + hint(e.rights === "fix" ? T("Zusätzlich darf er einzelne Dienste und Container neu starten, höchstens zwei je Ausfall. Löschen, Updates und Konfiguration fragen dich immer.") : T("Er liest Logs und Zustände und schlägt eine Lösung vor. Ändern kann er nichts."))) +
+      field(T("Was der Agent darf"), chips("rights", Object.entries(RIGHTS()), e.rights) + hint(e.rights === "fix" ? T("Zusätzlich darf er einzelne Dienste und Container neu starten, höchstens zwei. Löschen, Updates und Konfiguration fragen dich immer.") : T("Er liest Logs und Zustände und schlägt eine Lösung vor. Ändern kann er nichts."))) +
       H.pickFields("new", e.engine, e) +
       (modes.length ? field(T("Modus"), chips("mode", modes.map(m => [m.v, T(m.s)]), mode && mode.v)) : "") +
       (e.engine === "claude" ? field(T("Kostenlimit in Dollar"), input("whCost", e.costLimit, T("leer: wie in den Einstellungen, 0: keins"), ' inputmode="decimal"'), "whCost") : "") +
-      field(T("Anweisung"), '<textarea id="whText" rows="4" placeholder="' + esc(T("Leer lassen für die Vorlage: Ursache finden, Logs und Zustand prüfen.")) + '">' + esc(e.instruction) + "</textarea>" + '<div class="hint">' + esc(T("Platzhalter:")) + " <code>{{dienst}} {{meldung}} {{adresse}} {{host}} {{typ}} {{seit}} {{webhook}}</code></div>", "whText") +
-      field(T("Wartezeit vor dem Start"), '<select id="whDelay">' + v.delays.map(s => '<option value="' + s + '"' + (s === e.delay ? " selected" : "") + ">" + esc(delayName(s)) + "</option>").join("") + "</select>" + hint(T("Ist der Dienst vorher wieder da, startet kein Agent. Weitere Ausfälle in dieser Zeit kommen zum selben Agent.")), "whDelay") +
+      field(T("Wartezeit vor dem Start"), '<select id="whDelay">' + v.delays.map(s => '<option value="' + s + '"' + (s === e.delay ? " selected" : "") + ">" + esc(delayName(s)) + "</option>").join("") + "</select>" + hint(T("Weitere Meldungen in dieser Zeit kommen zum selben Agent. Ist ein Dienst vorher wieder da, startet keiner.")), "whDelay") +
       field(T("Agents gleichzeitig"), chips("maxAgents", v.maxAgents.map(n => [n, String(n)]), e.maxAgents)) +
       (p === "hook" ? field(T("Zusätzliche Werkzeuge (optional)"), input("whTools", e.tools, "mcp__wiki__read, mcp__wiki__search*") + hint(T("MCP-Werkzeuge, die der Agent ohne Rückfrage nutzen darf. Trag nur lesende ein, die App prüft das nicht.")), "whTools") : "") +
       '<div class="btnrow"><button type="button" class="btn primary" data-wh-save style="flex:1"' + (e.saving ? " disabled" : "") + ">" + esc(e.saving ? T("Speichere …") : T("Speichern")) + '</button><button type="button" class="btn" data-close-btn>' + esc(T("Abbrechen")) + "</button></div>";
@@ -119,7 +153,7 @@
     // Ohne eingerichtete Adresse (lokaler Betrieb) kennt der Server nur den Pfad
     const abs = u => (u.startsWith("/") ? location.origin + u : u);
     made = c = { ...c, url: abs(c.url), short: abs(c.short) };
-    show("whnew", T("Adresse des Webhooks"), '<div class="grab"></div><h2>' + esc(T("Adresse des Webhooks")) + "</h2>" + hint(T("Sie enthält das geheime Token und ist nur jetzt zu sehen. Wer sie kennt, kann Ausfälle melden.")) +
+    show("whnew", T("Adresse des Webhooks"), '<div class="grab"></div><h2>' + esc(T("Adresse des Webhooks")) + "</h2>" + hint(T("Sie enthält das geheime Token und ist nur jetzt zu sehen. Wer sie kennt, kann Meldungen schicken.")) +
       field(T("Adresse"), '<textarea id="whUrl" rows="3" readonly>' + esc(c.url) + "</textarea>", "whUrl") + '<div class="whbtns">' + btn("data-wh-copy", "url", T("Adresse kopieren")) + "</div>" +
       (kind === "kuma" ? hint(T("In Uptime Kuma: Einstellungen, Benachrichtigungen, Typ Webhook, Methode POST, Inhalt application/json. Adresse einfügen, speichern und bei den Monitoren einschalten.")) : "") +
       hint(T("Damit das Token nicht in Protokollen landet, geht es auch als Kopfzeile: kurze Adresse und dazu X-Webhook-Token.")) + '<div class="whbtns">' + btn("data-wh-copy", "short", T("Kurze Adresse kopieren")) + btn("data-wh-copy", "token", T("Nur das Token kopieren")) + "</div>" +
@@ -152,9 +186,14 @@
     if (d.whSet && ed) {
       read();
       if (d.whSet === "engine" && d.val !== ed.engine) Object.assign(ed, { model: "", effort: "", mode: "", unguarded: false });
+      // Andere Vorlage: ihr Prompt ersetzt den alten nur, wenn du ihn nicht geändert hast
+      if (d.whSet === "kind" && d.val !== ed.kind) { if (!ed.instruction.trim() || ed.instruction.trim() === v.templates[ed.kind]) ed.instruction = v.templates[d.val]; ed.preview = null; }
       ed[d.whSet] = d.whSet === "maxAgents" ? Number(d.val) : d.val; sheet(); return true;
     }
     if (t.hasAttribute("data-wh-ung") && ed) { read(); ed.unguarded = !ed.unguarded; sheet(); return true; }
+    if (d.whIns && ed) { insert(d.whIns); return true; }
+    if (d.whPre && ed) { preview(d.whPre); return true; }
+    if (t.hasAttribute("data-wh-tpl") && ed) { read(); if (!ed.instruction.trim() || ed.instruction.trim() === v.templates[ed.kind] || sure(t, T("Text ersetzen, sicher?"))) { ed.instruction = v.templates[ed.kind]; sheet(); } return true; }
     if (t.hasAttribute("data-wh-save")) { save(); return true; }
     if (d.whCopy && made) { H.copyText(made[d.whCopy], T("Kopiert")); return true; }
     if (t.hasAttribute("data-wh-new")) { open(); return true; }

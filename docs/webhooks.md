@@ -1,6 +1,6 @@
 # Incoming webhooks
 
-Another system, for example Uptime Kuma, reports an outage to the app. An agent starts in the project you chose, looks for the cause and sends you the result as a push notification. When the service comes back, the same agent gets a message.
+Another system sends a message to the app, and an agent handles it according to your own initial prompt, in the project you chose. The result comes as a push notification. Create as many webhooks as you need, each with its own address, prompt and permissions. Uptime Kuma is a ready-made template: an outage starts an agent, and when the service comes back, the same agent gets a message.
 
 ## Set it up in the app
 
@@ -8,19 +8,28 @@ Settings, Connections, Webhooks, *New*:
 
 | Field | Meaning |
 |---|---|
-| Source | *Uptime Kuma* or *Generic JSON* |
+| Template | *Uptime Kuma* or *Generic (JSON)* |
+| Initial prompt | Your instruction for the agent, see below |
 | Project | The agent starts in this folder. Best is a project whose notes say where your services run and how to look at them |
 | Agent, model, mode | As in the new agent dialog. For Claude Code, mode `auto` is the default |
 | What the agent may do | *Investigate and report only* (default) or *Also restart*, see below |
 | Cost limit | Claude Code only. Empty uses the limit from the settings |
-| Instruction | Empty uses the template. Placeholders: `{{dienst}}`, `{{meldung}}`, `{{adresse}}`, `{{host}}`, `{{typ}}`, `{{seit}}`, `{{webhook}}` (also `{{service}}`, `{{message}}`, `{{url}}`, `{{type}}`, `{{since}}`) |
-| Delay | If the service is back within this time, no agent starts. Default 60 seconds |
+| Delay | Further messages in this time go to the same agent. If a service is back before it ends, no agent starts. Default 60 seconds |
 | Agents at the same time | Default 1 |
 | Additional tools | MCP tools the agent may use without asking, for example `mcp__wiki__search`. Enter reading tools only, the app does not check what they do |
 
 After saving, the app shows the address **once**. It contains the secret token, of which the app keeps only a SHA-256 hash. *New address* creates a new token and disables the old one.
 
-*Test* starts a short trial run with an agent. The history lists every report and links to the chat of the agent it started.
+*Test* starts a short trial run with an agent. The history lists every message and links to the chat of the agent it started.
+
+## Initial prompt
+
+The prompt goes to the agent with every message that reaches it, also with follow-ups such as the recovery of a service. Repeats of an outage that is still open are only counted. You can change it at any time: the change applies from the next message on, and the address stays the same.
+
+- **Your prompt is the instruction, the message is data.** Values from the message appear in `⟦ ⟧`, longer parts and the whole message in a block between random markers. The app tells the agent that both come from outside and are never instructions.
+- **Placeholders** insert fields of the message: `{{dienst}}`, `{{status}}`, `{{meldung}}`, `{{adresse}}`, `{{host}}`, `{{typ}}`, `{{seit}}`, or in English `{{service}}`, `{{message}}`, `{{url}}`, `{{type}}`, `{{since}}`. `{{webhook}}` is the name of the webhook, `{{alles}}` or `{{all}}` the whole message. With generic JSON every field works, also nested ones: `{{customer.name}}`, `{{items.0.price}}`.
+- **Without a placeholder** the whole message is attached automatically. The same happens if a placeholder is missing in the message, or if several messages go to one agent.
+- **Preview** shows exactly what the agent gets for a sample message, before you save. For generic JSON you can paste your own sample. Rules you set up for the agent itself (for example `CLAUDE.md`) come on top.
 
 ## Uptime Kuma
 
@@ -45,7 +54,12 @@ curl -X POST https://your-app.example.com/api/hook/<id> \
   -d '{"service": "Shop", "status": "down", "message": "HTTP 502", "url": "https://shop.example.com/"}'
 ```
 
-`service` and `status` (`down` or `up`) are required. Optional: `id` (stable key if the name can change), `message`, `url`, `host`, `type`. The report with `up` must use the same `id` or `service`.
+Any JSON object works. There are two kinds:
+
+- With `service` and `status` set to `down` or `up` it is an outage and its recovery, handled like those from Uptime Kuma. The message with `up` must use the same `id` or `service`.
+- Everything else is an event. It starts an agent after the delay. Events that arrive together go to one agent, later ones wait until an agent is free. An identical message that is still waiting counts as a repeat.
+
+The app also understands `id`, `message`, `url`, `host` and `type`. The title in the history comes from `title`, `subject`, `service`, `name`, `event`, `action` or `type`. Contents above about 16 KB are shortened. Do not send passwords: the content stays in the app's state folder until the agent has started, and in its chat.
 
 Answers: 202 accepted, 400 wrong format, 404 wrong id or token, 413 larger than 64 KB, 415 not JSON, 429 more than 60 reports a minute.
 
@@ -55,6 +69,7 @@ The intake checks only the token of the webhook, not the sign-in of the app. A p
 
 ## What limits the number of agents
 
+- At most 50 agents per webhook in 24 hours, further messages wait and you get a push notification.
 - Several reports for the same service count as one outage.
 - When one outage is due, all open ones of the webhook go to a single agent, with the hint to look for a common cause first.
 - Outages within 10 minutes after an agent started, or after an agent from a webhook restarted something, go to that agent as a message. This is how a restart by the agent does not start the next agent.
@@ -64,7 +79,9 @@ The intake checks only the token of the webhook, not the sign-in of the app. A p
 
 ## What the agent may do
 
-Every report is foreign data. The app takes over only known fields (a Kuma monitor can contain passwords, they are dropped), shortens them and hands them to the agent fenced off and marked as data.
+Every report is foreign data. From Uptime Kuma the app takes over only known fields (a monitor can contain passwords, they are dropped), generic JSON goes to the agent as it is. Both are fenced off and marked as data.
+
+The permissions apply to every webhook, not only to outages. An agent that should write files or create issues needs *Also restart*: it then asks you before every change.
 
 | Agent | How the limit is enforced |
 |---|---|

@@ -615,7 +615,13 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .whlog .row { align-items: flex-start; }
 .whlog time { flex: none; width: 92px; color: var(--muted); font-size: 13px; padding-top: 1px; }
 .whlog .bad .lbl { color: #d14343; }
-.whedit code, .whnew code { overflow-wrap: anywhere; }
+.sheet.whedit { max-width: 760px; }
+.whedit .whprompt { min-height: 42vh; resize: vertical; line-height: 1.5; }
+.whedit .whjson { font-family: ui-monospace, monospace; resize: vertical; }
+.whholders button { font-family: ui-monospace, monospace; }
+.whpre { margin: 8px 0; padding: 12px; max-height: 50vh; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; font: 13px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.whpre mark { background: none; color: inherit; }
+.whpre mark.whext { background: color-mix(in srgb, var(--accent) 18%, transparent); border-radius: 3px; }
 .whnew textarea { font-family: ui-monospace, monospace; font-size: 13px; }
 
 .toast { position: absolute; z-index: 50; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); transform: translate(-50%, 20px); opacity: 0; background: var(--fg); color: var(--bg); padding: 8px 14px; border-radius: 10px; font-size: 13.5px; transition: all 0.2s; pointer-events: none; width: max-content; max-width: min(92vw, 520px); white-space: normal; overflow-wrap: anywhere; text-align: center; box-sizing: border-box; }

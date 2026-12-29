@@ -17,12 +17,13 @@ Stand 2026-12-29, Branch `feat/webhooks`. Einrichtung und Bedienung stehen in [w
 1. `server/webhooks.ts`: Einstellungen, Token, Lesen der Meldungen (Uptime Kuma, allgemeines JSON), Vorfälle, Bündeln, Grenzen, Auftragstext. Ohne Zugriff auf herdr, damit alles mit Attrappen testbar ist.
 2. `server/routes/webhooks.ts`: Verwaltung unter `/api/webhooks` (mit Anmeldung der App) und Eingang `POST /api/hook/<id>/<token>` (nur mit Token, vor der Anmeldung).
 3. `server/webhookguard.ts` und `bin/webhook-guard.ts`: Wächter über die Werkzeuge des Agents, bei Claude als PreToolUse-Hook.
+   `server/webhooktext.ts`: Initial-Prompt, Platzhalter, Trennung von fremden Daten, Vorschau.
 4. `web/app/webhooks.js`: Abschnitt in den Einstellungen, Editor, Verlauf.
 5. `docs/webhooks.md`, Zeilen in SECURITY.md, features.md und README.
 
 ## Ablauf
 
-Meldung, Token prüfen, nur erlaubte Felder übernehmen, Vorfall je Dienst. Nach der Wartezeit startet ein Agent für alle gerade offenen Vorfälle des Webhooks. Kommt der Dienst vorher wieder, startet keiner. Kommt er später wieder, geht eine Nachricht an den Agent.
+Webhooks sind allgemein nutzbar, Uptime Kuma ist eine Vorlage. Der Initial-Prompt des Nutzers geht mit jeder Meldung an den Agent, getrennt vom Inhalt der Meldung. Bei Ausfällen: Meldung, Token prüfen, Vorfall je Dienst. Andere Meldungen sind Ereignisse und mit dem Start erledigt. Nach der Wartezeit startet ein Agent für alle gerade offenen Vorfälle des Webhooks. Kommt der Dienst vorher wieder, startet keiner. Kommt er später wieder, geht eine Nachricht an den Agent.
 
 ## Rechte des Agents
 

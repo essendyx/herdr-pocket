@@ -7,12 +7,13 @@ useWebServer();
 test("Webhook anlegen, Adresse einmal zeigen, Verlauf mit Chat, Rückfragen erlauben, Löschen mit zweitem Tipp", async () => {
   const w = await boot(), d = w.document, H = (w as any).HerdrApp, calls: any[] = [];
   const hook = { id: "aaaaaaaaaaaa", name: "<b>Kuma</b>", kind: "kuma", on: true, project: "infra", engine: "claude", model: "", effort: "", mode: "auto", costLimit: null, instruction: "x", rights: "report", tools: [], unguarded: false, delay: 60, maxAgents: 1, protection: "hook" };
-  let v: any = { hooks: [], open: [], log: [], base: "https://app.example.com/api/hook/", projects: ["infra", "web"], engines: [{ id: "opencode", protection: "none" }, { id: "claude", protection: "hook" }], delays: [0, 60], maxAgents: [1, 2], devices: 1 };
+  let v: any = { hooks: [], open: [], log: [], base: "https://app.example.com/api/hook/", projects: ["infra", "web"], engines: [{ id: "opencode", protection: "none" }, { id: "claude", protection: "hook" }], delays: [0, 60], maxAgents: [1, 2], devices: 1, promptMax: 20000, templates: { kuma: "Kuma {{dienst}}", json: "Allgemein" }, sample: { title: "T", kunde: { name: "N" } } };
   for (const m of ["get", "post", "put", "del"]) {
     const old = H.API[m];
     H.API[m] = (p: string, b?: any) => {
       if (!p.startsWith("/api/webhooks")) return old(p, b);
       if (m !== "get") calls.push([m, p, b]);
+      if (p.endsWith("/preview")) return Promise.resolve({ event: "down", text: "Tu <b>x</b>", vars: [{ n: "meldung", a: 3, b: 11 }], missing: ["foo"] });
       if (m === "post" && p === "/api/webhooks") { v = { ...v, hooks: [hook], log: [{ at: Date.now(), hook: hook.id, kind: "agent", service: "<i>Shop</i>", run: "r1", pane: "p", dir: "/src/infra", level: "report", protection: "hook", live: "busy" }, { at: Date.now(), hook: hook.id, kind: "down", service: "Shop", n: 3, msg: "timeout" }] }; return Promise.resolve({ ...v, created: { id: hook.id, url: "https://app.example.com/api/hook/a/TOKEN", short: "https://app.example.com/api/hook/a", token: "TOKEN" } }); }
       return Promise.resolve(v);
     };
@@ -24,13 +25,22 @@ test("Webhook anlegen, Adresse einmal zeigen, Verlauf mit Chat, Rückfragen erla
   expect(s('[data-wh-set="engine"][aria-pressed="true"]').dataset.val).toBe("claude");
   expect([...d.querySelectorAll('#sheetHost [data-wh-set="engine"]')].map((b: any) => b.textContent)).toEqual([H.KIND_NAME.opencode, H.KIND_NAME.claude]);
   expect(s('[data-wh-set="rights"][aria-pressed="true"]').dataset.val).toBe("report");
+  // Vorlage füllt den Prompt, Platzhalter landen an der Schreibmarke, die Vorschau nutzt den ungespeicherten Text
+  expect(s("#whText").value).toBe("Kuma {{dienst}}");
+  s('[data-wh-set="kind"][data-val="json"]').click(); expect(s("#whText").value).toBe("Allgemein");
+  expect(s('[data-wh-ins="kunde.name"]')).not.toBeNull();
+  s("#whText").value = "Mein "; s("#whText").setSelectionRange(5, 5); s('[data-wh-ins="title"]').click(); expect(s("#whText").value).toBe("Mein {{title}}");
+  s("[data-wh-pre]").click(); await until(() => s(".whpre"));
+  expect(calls.pop()).toMatchObject(["post", "/api/webhooks/preview", { instruction: "Mein {{title}}", sample: { title: "T" } }]);
+  expect([s(".whpre mark").textContent, s(".whpre b"), s("#whPre").textContent.includes("foo")]).toEqual(["<b>x</b>", null, true]);
+  s('[data-wh-set="kind"][data-val="kuma"]').click(); expect(s("#whText").value).toBe("Mein {{title}}");
   s("#whName").value = "Mein Kuma"; s('[data-wh-set="rights"][data-val="fix"]').click(); expect(s("#whName").value).toBe("Mein Kuma");
   s('[data-wh-set="engine"][data-val="opencode"]').click(); expect(s("[data-wh-ung]").getAttribute("aria-checked")).toBe("false");
   s('[data-wh-set="engine"][data-val="claude"]').click(); expect(s("[data-wh-ung]")).toBeNull();
   s("#whCost").value = "2,5"; s("#whProj").value = "web"; s("[data-wh-save]").click();
   await until(() => s("#whUrl"));
   expect(s("#whUrl").value).toEndWith("/TOKEN");
-  expect(calls[0]).toMatchObject(["post", "/api/webhooks", { name: "Mein Kuma", project: "web", engine: "claude", rights: "fix", costLimit: "2.5", delay: 60, maxAgents: 1, model: "", unguarded: false }]);
+  expect(calls[0]).toMatchObject(["post", "/api/webhooks", { name: "Mein Kuma", instruction: "Mein {{title}}", project: "web", engine: "claude", rights: "fix", costLimit: "2.5", delay: 60, maxAgents: 1, model: "", unguarded: false }]);
   s("[data-close-btn]").click(); await until(() => !s("#whUrl") || null);
   expect(d.body.innerHTML).not.toContain("TOKEN");
   // Fremder Text wird nie zu HTML

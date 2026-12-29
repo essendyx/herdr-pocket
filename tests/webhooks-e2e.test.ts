@@ -64,6 +64,13 @@ test("Ausfall startet den Agent mit Wächter, Wiederkehr geht als Nachricht an i
   expect(t.prompts.at(-1)).toMatchObject({ cwd: join(t.src, "infra") });
   expect(t.prompts.at(-1)!.text).toMatch(/wieder erreichbar|reachable again/);
   expect(t.starts.length).toBe(1);
+  // Vorschau und geänderter Prompt: gilt ab der nächsten Meldung, die Adresse bleibt
+  expect((await t.api("POST", H + "/preview", { kind: "kuma", engine: "claude", instruction: "Sieh nach {{service}}" })).body.text).toContain("Sieh nach ⟦Shop⟧");
+  expect((await t.api("PUT", H + "/" + id, { instruction: "Geänderter Prompt für {{dienst}}" })).status).toBe(200);
+  const m = t.prompts.length;
+  expect((await post(url + "/" + token, kuma(0))).status).toBe(202);
+  await until(() => t.prompts.length > m);
+  expect(t.prompts.at(-1)!.text).toContain("Geänderter Prompt für ⟦Shop 5⟧");
   const e = (await t.api("GET", H)).body.log.find((x: any) => x.kind === "agent");
   expect(e).toMatchObject({ dir: join(t.src, "infra"), level: "report", protection: "hook" });
   expect((await t.api("POST", H + "/runs/" + e.run + "/lift", {})).body.log.find((x: any) => x.kind === "agent").level).toBe("ask");
