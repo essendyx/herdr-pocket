@@ -1,0 +1,3 @@
+#!/bin/sh
+# Fester Starter des Webhook-Wächters im Docker-Image (Pfad steht in den Wächterdateien der Agents)
+exec bun "$(dirname "$0")/webhook-guard.ts" "$@"

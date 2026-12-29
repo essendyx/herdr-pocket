@@ -19,7 +19,8 @@ const SAFE_VARIANT = /^[a-z]{2,12}$/;
 export const SAFE_MODE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
 const MAX_MODELS = 300;
 // Interne Agents von opencode (Zusammenfassen, Titel): primär, aber im Programm nicht per Tab wählbar
-const HIDDEN_MODES = new Set(["compaction", "summary", "title"]);
+// alfred-webhook: Profil der App für Agents aus Webhooks (webhookfiles.ts)
+const HIDDEN_MODES = new Set(["compaction", "summary", "title", "alfred-webhook"]);
 // Eingebaute Modi, solange noch keine Liste gelesen wurde
 export const OC_MODES: OcMode[] = [{ id: "build", name: "Build" }, { id: "plan", name: "Plan" }];
 

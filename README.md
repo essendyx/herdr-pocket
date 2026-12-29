@@ -88,6 +88,7 @@ Read [SECURITY.md](SECURITY.md) for the threat model and how to report a vulnera
 | All features | [docs/features.md](docs/features.md) |
 | Installation, agent browser, usage status line | [docs/install.md](docs/install.md) |
 | Environment variables | [docs/configuration.md](docs/configuration.md) |
+| Incoming webhooks: any system starts an agent with your own prompt, template for Uptime Kuma | [docs/webhooks.md](docs/webhooks.md) |
 | Remote control over MCP (e.g. a Claude connector), also reading and changing settings | [docs/remote-mcp.md](docs/remote-mcp.md) |
 | CI, releases, updates, testing pull requests | [docs/releases.md](docs/releases.md) |
 | Requirements per component (German) | [docs/installation-anforderungen.md](docs/installation-anforderungen.md) |

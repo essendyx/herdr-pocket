@@ -127,6 +127,6 @@
     return false;
   }
   document.addEventListener("change", e => { if (e.target && e.target.id === "prwTg") save({ tgChat: e.target.value }); });
-  Object.assign(H, { prwShort: () => (v ? shortText() : ""), prwLoad: load, prwShow: show, prwRender: render, prwClick: click });
+  Object.assign(H, { prwShort: () => (v ? shortText() : ""), prwLoad: load, prwShow: show, prwRender: render, prwClick: click, openStarted: openAgentOf });
   load();
 })();

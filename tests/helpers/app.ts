@@ -13,7 +13,7 @@ const home = realpathSync(mkdtempSync(join(tmpdir(), "app-e2e-"))), src = join(h
 const shot = (n: string) => readFileSync(join(import.meta.dir, "../fixtures", n), "utf8");
 type Pane = { agent_session?: { value: string }; pane_id: string; tab_id: string; workspace_id: string; cwd: string; agent?: string; agent_status?: string; screen: string };
 const panes: Pane[] = [], spaces: { workspace_id: string; label: string; number: number }[] = [];
-const asked: string[] = [], keys: string[] = [], prompts: { cwd: string; text: string }[] = [], lost: string[] = [];
+const asked: string[] = [], keys: string[] = [], prompts: { cwd: string; text: string }[] = [], starts: { cwd: string; kind: string; args: string[] }[] = [], lost: string[] = [];
 // herdr-Aufruf, der scheitern soll: fail.set("agent.start", "Meldung"); gate: Aufruf hängt, bis das Versprechen erfüllt ist
 const fail = new Map<string, string>(), gate = new Map<string, Promise<unknown>>();
 
@@ -42,6 +42,7 @@ function herdr(m: string, p: any): any {
     case "workspace.create": { const id = "w" + (spaces.length + 1); spaces.push({ workspace_id: id, label: p.label, number: spaces.length + 1 }); return { workspace: { workspace_id: id }, tab: open(p.cwd, id) }; }
     case "tab.create": return { tab: open(p.cwd, p.workspace_id) };
     case "agent.start": {
+      starts.push({ cwd: pane!.cwd, kind: p.kind, args: p.args });
       const ok = trusted(p.kind, pane!.cwd);
       if (!ok) asked.push(p.kind + " " + pane!.cwd);
       Object.assign(pane!, { agent: p.kind, agent_status: ok ? "idle" : "blocked", screen: ok ? "" : p.kind === "codex" ? shot("dialogs/cx-trust.txt") : shot("screens/screen-trust-2.1.358.txt").replace("/home/alex/src/neu", pane!.cwd) });
@@ -107,5 +108,5 @@ async function api(method: string, path: string, body?: any) {
   const t = await r.text(); let d: any = t; try { d = JSON.parse(t); } catch {}
   return { status: r.status, body: d };
 }
-return { home, src, state, panes, asked, keys, prompts, lost, fail, gate, trust, start, stop, mcp, api, url: () => base, log: () => log };
+return { home, src, state, panes, asked, keys, prompts, starts, lost, fail, gate, trust, start, stop, mcp, api, url: () => base, log: () => log };
 }

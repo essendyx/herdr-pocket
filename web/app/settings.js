@@ -159,7 +159,7 @@
         sblock("Ruhige Agents", smerge(sgroup("sleepGroup", sleepSetHTML()) + sgroup("autoCloseGroup", autoCloseHTML()))),
       conn:
         sblock("Konten", sgroup("acctGroup", acctSetHTML())) +
-        sblock("Nachrichten und Dienste", '<div class="sfolds">' + (feat().telegram ? sfold("tgGroup", "Telegram", tgSetHTML()) : "") + sfold("mailGroup", "E-Mail", mailSetHTML()) + (H.waSetHTML ? sfold("waGroup", "WhatsApp", H.waSetHTML()) : "") + '</div>') +
+        sblock("Nachrichten und Dienste", '<div class="sfolds">' + (feat().telegram ? sfold("tgGroup", "Telegram", tgSetHTML()) : "") + sfold("mailGroup", "E-Mail", mailSetHTML()) + (H.waSetHTML ? sfold("waGroup", "WhatsApp", H.waSetHTML()) : "") + (H.whSetHTML ? H.fold("whGroup", "Webhooks", H.esc(H.whSum()), H.whSetHTML()) : "") + '</div>') +
         sblock("MCP", '<div class="sfolds">' + sfold("mcpGroup", "Fernsteuerung von außen", mcpSetHTML()) + sfold("mcpsGroup", "MCP-Server für die Agents", mcpsSetHTML()) + '</div>'),
       voice:
         sblock("Spracheingabe", sgroup("voiceGroup", voiceSetHTML())) +

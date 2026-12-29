@@ -64,6 +64,7 @@
     else if (m.type === "jobs") { if (window.HerdrJobs) window.HerdrJobs.load(); }
     else if (m.type === "backlog") { if (window.HerdrBacklog) window.HerdrBacklog.load(); }
     else if (m.type === "prwatch") H.prwLoad();
+    else if (m.type === "webhooks") H.whLoad();
     else if (m.type === "whatsapp") H.waLoad();
     else if (m.type === "handover") H.ptLoad();
     else if (m.type === "feed") { if (m.pane === state.agent) { loadFeed(m.pane); if (state.view === "changes") loadChanges(m.pane); if (state.view === "files" && window.HerdrFiles) { HerdrFiles.onFeed(m.pane); loadGit(m.pane); } } else delete feeds[m.pane]; }
