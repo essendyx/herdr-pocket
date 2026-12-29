@@ -96,6 +96,7 @@ test("über die App: Stand abfragen und reparieren", async () => {
   const api = mcpServerRoutes({ stateDir: state, home, run, launcher: () => "/l", kinds: () => kinds, selfUrls: () => [], appPort: 7683, self: mk() });
   const call = async (m: string, p: string) => { const u = new URL("http://x/api/mcp-servers" + p); return (await api(new Request(u, { method: m }), u))!.json(); };
   expect(await call("GET", "/self")).toEqual({ agents: { opencode: "missing" } }); expect(await call("POST", "/self/repair")).toEqual({ agents: { opencode: "ok" } });
+  expect(await call("GET", "")).toMatchObject({ servers: [], self: { agents: { opencode: "ok" }, whatsapp: false } });
   put(F().opencode, "{}"); await api.syncAll(); expect(await call("GET", "/self")).toEqual({ agents: { opencode: "ok" } });
 });
 

@@ -113,7 +113,7 @@
     mailGroup: () => { const m = integ.mail; return !m ? "" : m.smtp ? '<span data-noi18n>' + esc(m.smtp.from) + '</span>' : "Nicht eingerichtet"; },
     waGroup: () => (H.waSum ? esc(H.waSum()) : ""),
     mcpGroup: () => { const v = integ.mcp; return !v ? "" : !v.configured ? "Nicht eingerichtet" : (MCP_OPTS.find(o => o[0] === v.mode) || MCP_OPTS[0])[1]; },
-    mcpsGroup: () => { const v = integ.mcps; return v && v.servers ? esc(PL(v.servers.length, "{n} Server", "{n} Server")) : ""; },
+    mcpsGroup: () => { const v = integ.mcps; return v && v.servers ? esc(PL(v.servers.length + (v.self ? 1 : 0), "{n} Server", "{n} Server")) : ""; },
   };
   const sfold = (id, title, inner) => H.fold(id, title, FOLD_SUM[id] ? FOLD_SUM[id]() : "", inner);
   function settingsPane() {
@@ -1376,17 +1376,31 @@
       (v.broken ? '<div class="row"><small class="muted">mcp-servers.json ist beschädigt, bitte prüfen</small></div>' : "");
     const imp = v.importable && v.importable.length ? '<div class="mcpl-imp"><small><span>In Claude Code gefunden:</span> <span data-noi18n>' + esc(v.importable.join(", ")) + '</span></small>' +
       '<button type="button" class="btn small" data-mcps-import>Übernehmen</button></div>' : "";
-    const rows = v.servers.map(s => mcpsRowHTML(s, v.kinds) + (mcpsEd && mcpsEd.name === s.name ? mcpsFormHTML() : "")).join("");
-    const empty = v.servers.length ? "" : '<div class="mcpl-empty"><small class="muted">Noch keine MCP-Server</small></div>';
+    const rows = mcpsSelfHTML(v) + v.servers.map(s => mcpsRowHTML(s, v.kinds) + (mcpsEd && mcpsEd.name === s.name ? mcpsFormHTML() : "")).join("");
+    const empty = v.servers.length || v.self ? "" : '<div class="mcpl-empty"><small class="muted">Noch keine MCP-Server</small></div>';
     const add = mcpsEd && mcpsEd.name === null ? mcpsFormHTML() : '<div class="mcpl-add"><button type="button" class="btn small" data-mcps-new>+ MCP-Server hinzufügen</button></div>';
     const all = '<div class="row"><div class="lbl">Alle MCP-Server der Agents<small>Auch eigene Einträge, Plugins und Connectors, global und je Projekt schaltbar</small></div><button type="button" class="btn" data-mcpagents>Anzeigen</button></div>';
     return head + imp + '<div class="mcpl-list">' + rows + empty + '</div>' + add + all;
   }
+  // Der eigene MCP-Server der App (server/mcpself.ts) als feste Zeile: Haken zeigen nur den Stand, die App hält ihn selbst aktuell
+  function mcpsSelfHTML(v) {
+    if (!v.self) return "";
+    const h = mcpsHealth.herdr, a = v.self.agents || {}, note = T(v.self.whatsapp ? "WhatsApp, Teil der App" : "Teil der App");
+    const WHY = { missing: "fehlt", off: "beim Agent abgeschaltet", taken: "Name herdr schon anders belegt", error: "ließ sich nicht eintragen" };
+    const bad = v.kinds.filter(k => a[k] && a[k] !== "ok");
+    return '<div class="mcpl" data-mcpl="herdr"><div class="mcpl-line"><b class="mcpl-name" data-noi18n>herdr</b><span class="mcpl-tgt own" title="' + esc(note) + '">' + esc(note) + '</span>' + mcpsDotHTML(h) +
+      '<span class="mcpl-acts"><span class="mcpl-chips">' + v.kinds.map(k => '<span class="mcpl-chip' + (bad.includes(k) ? " warn" : "") + '" role="checkbox" aria-disabled="true" aria-checked="' + (a[k] === "ok") + '" title="' + esc(T("Die App hält diesen Eintrag selbst aktuell")) + '">' + esc(mcpsKind(k)) + '</span>').join("") + '</span>' +
+      '<span class="mcpl-btns"><button type="button" class="btn small" data-mcps-test="herdr"' + (h && h.busy ? " disabled" : "") + '>Testen</button>' +
+      (bad.some(k => a[k] !== "taken") ? '<button type="button" class="btn small" data-mcps-repair>Reparieren</button>' : '<span class="btn small mcpl-gap" aria-hidden="true">Bearbeiten</span>') + '</span></span></div>' +
+      (h && !h.busy && !h.ok ? '<small class="mcpl-err">' + esc(h.error || "Test fehlgeschlagen") + '</small>' : "") +
+      (bad.length ? '<small class="mcpl-prob">' + bad.map(k => esc(mcpsKind(k) + ": " + T(WHY[a[k]] || a[k]))).join(" · ") + '</small>' : "") + '</div>';
+  }
+  function mcpsDotHTML(h) {
+    return (!h || h.busy ? '<span class="mcpl-dot' + (h && h.busy ? " busy" : "") + '" title="' + (h && h.busy ? "Teste …" : "Noch nicht getestet") + '"></span>'
+      : h.ok ? '<span class="mcpl-dot ok" title="Test ok"></span>' : '<span class="mcpl-dot bad" title="' + esc(h.error || "Test fehlgeschlagen") + '"></span>') + (h && h.ok && !h.busy ? '<small class="mcpl-res">' + esc(typeof h.tools === "number" ? T("ok, {n} Werkzeuge", { n: h.tools }) : "ok") + '</small>' : "");
+  }
   function mcpsRowHTML(s, kinds) {
     const h = mcpsHealth[s.name], tgt = mcpsTarget(s), n = esc(s.name);
-    const dot = !h || h.busy ? '<span class="mcpl-dot' + (h && h.busy ? " busy" : "") + '" title="' + (h && h.busy ? "Teste …" : "Noch nicht getestet") + '"></span>'
-      : h.ok ? '<span class="mcpl-dot ok" title="Test ok"></span>' : '<span class="mcpl-dot bad" title="' + esc(h.error || "Test fehlgeschlagen") + '"></span>';
-    const res = h && h.ok && !h.busy ? '<small class="mcpl-res">' + esc(typeof h.tools === "number" ? T("ok, {n} Werkzeuge", { n: h.tools }) : "ok") + '</small>' : "";
     const probs = [];
     const chips = kinds.map(k => {
       const on = !!(s.agents || {})[k], st = (s.state || {})[k];
@@ -1400,7 +1414,7 @@
     }).join("");
     const open = mcpsEd && mcpsEd.name === s.name;
     return '<div class="mcpl' + (open ? " open" : "") + '" data-mcpl="' + n + '"><div class="mcpl-line">' +
-      '<b class="mcpl-name" data-noi18n>' + n + '</b><span class="mcpl-tgt" data-noi18n title="' + esc(tgt) + '">' + esc(tgt) + '</span>' + dot + res +
+      '<b class="mcpl-name" data-noi18n>' + n + '</b><span class="mcpl-tgt" data-noi18n title="' + esc(tgt) + '">' + esc(tgt) + '</span>' + mcpsDotHTML(h) +
       '<span class="mcpl-acts"><span class="mcpl-chips">' + chips + '</span>' +
       '<span class="mcpl-btns"><button type="button" class="btn small" data-mcps-test="' + n + '"' + (h && h.busy ? " disabled" : "") + '>Testen</button>' +
       '<button type="button" class="btn small" data-mcps-edit="' + n + '" aria-expanded="' + open + '">Bearbeiten</button></span></span></div>' +
@@ -1500,6 +1514,7 @@
       return true;
     }
     if (d.mcpsTake) { mcpsTake(d.mcpsTake, d.kind); return true; }
+    if (t.hasAttribute("data-mcps-repair")) { t.disabled = true; API.post("/api/mcp-servers/self/repair").then(() => mcpsReload(), e => { t.disabled = false; toast(e.message); }); return true; }
     if (d.mcpsTest) {
       const n = d.mcpsTest;
       mcpsHealth[n] = { busy: true }; paintInteg();

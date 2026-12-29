@@ -1276,6 +1276,8 @@ input, textarea, select { font-size: 16px !important; }
 .mcpl-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .mcpl-name { flex: none; max-width: 34%; font-size: 14px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mcpl-tgt { flex: 1 1 0; min-width: 30px; color: var(--muted); font-family: var(--font-mono); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mcpl-tgt.own { font-family: inherit; }
+.mcpl-gap { visibility: hidden; }
 .mcpl-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--line); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--muted) 45%, transparent); }
 .mcpl-dot.ok { background: var(--done); box-shadow: none; }
 .mcpl-dot.bad { background: #d14343; box-shadow: none; }
