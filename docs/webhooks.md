@@ -11,9 +11,10 @@ Settings, Connections, Webhooks, *New*:
 | Template | *Uptime Kuma* or *Generic (JSON)* |
 | Initial prompt | Your instruction for the agent, see below |
 | Project | The agent starts in this folder. Best is a project whose notes say where your services run and how to look at them |
-| Agent, model, mode | As in the new agent dialog. For Claude Code, mode `auto` is the default |
+| Agent | *Default* takes agent, model and effort from the settings of the app. Or choose one of the agents set up on the server. Below each one you see whether its permissions can be enforced |
+| Model, effort, mode | Same lists as in the new agent dialog, only what the agent and model support. Without a choice the defaults of the app apply. The mode exists only for Claude Code, default `auto` |
 | What the agent may do | *Investigate and report only* (default) or *Also restart*, see below |
-| Cost limit | Claude Code only. Empty uses the limit from the settings |
+| Cost limit in dollars | Claude Code only. Empty uses the limit from the settings |
 | Delay | Further messages in this time go to the same agent. If a service is back before it ends, no agent starts. Default 60 seconds |
 | Agents at the same time | Default 1 |
 | Additional tools | MCP tools the agent may use without asking, for example `mcp__wiki__search`. Enter reading tools only, the app does not check what they do |
@@ -21,6 +22,12 @@ Settings, Connections, Webhooks, *New*:
 After saving, the app shows the address **once**. It contains the secret token, of which the app keeps only a SHA-256 hash. *New address* creates a new token and disables the old one.
 
 *Test* starts a short trial run with an agent. The history lists every message and links to the chat of the agent it started.
+
+### If the agent or model is gone
+
+If the chosen agent, model, effort or mode is not available any more when a message arrives, the message is still handled: only the missing part falls back to the default. You get one push notification about it, and the webhook shows a note until you choose again. The app never falls back to an agent whose permissions it cannot enforce. If no other agent is left, the messages wait and you get a push notification.
+
+The app notices this from its model lists. If a provider refuses a model that is still listed, or a sign-in has expired, the agent starts and reports the error in its chat.
 
 ## Initial prompt
 
@@ -87,7 +94,8 @@ The permissions apply to every webhook, not only to outages. An agent that shoul
 |---|---|
 | Claude Code | A hook checks **every tool call**, also in subagents and after resuming the chat in the app. Only commands from a list of reading ones pass. If the hook fails, the call is blocked |
 | Codex | Its own sandbox, read-only, everything else asks you. That includes commands that use the network, so it asks often |
-| Codex in the Docker image, OpenCode, Antigravity | Not enforceable, only the instruction. You have to confirm this in the editor |
+| OpenCode | A profile that the app writes to `~/.config/opencode/agent/alfred-webhook.md`. It reads files in the project, every command, change and MCP tool asks you, even if your own settings allow them |
+| Antigravity, Codex in the Docker image | Not enforceable, only the instruction. You have to confirm this in the editor. Antigravity has hooks, but lets a call through if a hook fails. Its rules per session are not used, because they could not be tested |
 
 *Investigate and report only*: everything that is not certain to only read is refused. Under the history entry you can allow asking for this one agent, then changes ask you instead of being refused.
 
@@ -105,5 +113,6 @@ Not possible for the agent: writing files, variables, substitutions or redirects
 - Rules you set up yourself still count. A Claude Code mod that approves tool calls could override the guard.
 - A chat you resume by hand in a terminal runs without the guard. The same goes for chats that the app has not touched for 90 days.
 - With Codex, MCP servers run outside its sandbox.
+- With Codex and OpenCode, both permission levels work the same: what is not allowed asks you, and what you approve runs. If you switch the mode of such an OpenCode chat, the profile no longer applies.
 - The guard needs a current Claude Code (2.1.295 or later), otherwise a hook that cannot start does not block.
 - Anyone who knows the address can report outages. That costs quota within the limits above, but gives no access to the app.

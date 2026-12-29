@@ -29,4 +29,6 @@ Webhooks sind allgemein nutzbar, Uptime Kuma ist eine Vorlage. Der Initial-Promp
 
 - `report` (Vorgabe): nur lesende Befehle, alles andere lehnt der Wächter ab.
 - `fix`: dazu Neustart einzelner Dienste und Container, höchstens zwei je Vorfall. Alles andere fragt den Nutzer.
+- Claude über den Wächter, Codex über seine Sandbox, OpenCode über ein eigenes Profil, das vor jedem Befehl fragt. Antigravity und Codex im Container lassen sich nicht begrenzen.
+- Fehlt die gewählte Agent-Art, das Modell oder der Effort, läuft die Meldung mit dem Standard (`resolveAgent`), nie mit einem Agent ohne erzwingbare Rechte. Sonst wartet sie.
 - Der Wächter arbeitet mit einer Liste erlaubter Befehle. Was er nicht sicher erkennt, gilt als verändernd.

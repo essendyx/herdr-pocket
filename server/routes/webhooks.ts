@@ -2,7 +2,7 @@
 // POST /api/hook/<id>/<token> oder /api/hook/<id> mit "Authorization: Bearer <token>" bzw. "X-Webhook-Token: <token>".
 // Der Eingang kennt nur das Token. Er schreibt es nirgends hin und antwortet bei falscher Kennung und falschem Token gleich.
 import { TEMPLATES } from "../webhooktext.ts";
-import { DELAYS, LIMITS, MAX_AGENTS, SAMPLES, WebhookError, previewHook, mergeWebhook, newToken, parseReport, tokenHash, tokenOk, type HookChecks, type Live, type Run, type Webhook, type Webhooks } from "../webhooks.ts";
+import { DELAYS, LIMITS, MAX_AGENTS, SAMPLES, WebhookError, previewHook, goneText, mergeWebhook, resolveAgent, newToken, parseReport, tokenHash, tokenOk, type HookChecks, type Live, type Run, type Webhook, type Webhooks } from "../webhooks.ts";
 import type { Lang } from "../i18n.ts";
 import { type Route } from "../route.ts";
 import { json, fail } from "../http.ts";
@@ -46,13 +46,17 @@ export function webhookIntake(d: Pick<WebhookRouteDeps, "hooks" | "list">): Rout
 }
 
 export function webhookRoutes(d: WebhookRouteDeps): Route {
-  const pub = ({ hash, ...h }: Webhook) => ({ ...h, protection: d.checks.protection(h.engine) });
+  const pub = ({ hash, ...h }: Webhook) => {
+    // now: womit er jetzt starten würde, gone: was von der Wahl nicht mehr geht (null: kein Agent möglich)
+    const now = resolveAgent(h, d.checks);
+    return { ...h, protection: now?.protection || "none", now: now && { engine: now.engine, model: now.model, effort: now.effort, mode: now.mode }, gone: now ? goneText(now, d.lang()) : "" };
+  };
   const view = () => {
     const runs = new Map(d.hooks.state.runs.map(r => [r.id, r]));
     return {
       hooks: d.list().map(pub), open: d.hooks.state.incidents.filter(i => !i.test && i.status === "down").map(i => ({ hook: i.hook, service: i.service, since: i.since, n: i.n, state: i.state })),
       log: d.hooks.state.log.map(e => { const r = e.run ? runs.get(e.run) : undefined; return { ...e, ...(r ? { pane: r.pane, dir: r.dir, level: r.level, protection: r.protection, live: d.live(r) } : {}) }; }),
-      base: d.origin() + "/api/hook/", projects: d.checks.projects(), engines: d.checks.engines().map(e => ({ id: e, protection: d.checks.protection(e) })), templates: TEMPLATES[d.lang() === "en" ? "en" : "de"], sample: SAMPLES.json, promptMax: LIMITS.prompt, delays: DELAYS, maxAgents: MAX_AGENTS, devices: d.devices(),
+      base: d.origin() + "/api/hook/", projects: d.checks.projects(), engines: d.checks.engines().map(e => ({ id: e, protection: d.checks.protection(e) })), standard: d.checks.standard(), templates: TEMPLATES[d.lang() === "en" ? "en" : "de"], sample: SAMPLES.json, promptMax: LIMITS.prompt, delays: DELAYS, maxAgents: MAX_AGENTS, devices: d.devices(),
     };
   };
   const put = (h: Webhook) => d.save(d.list().some(x => x.id === h.id) ? d.list().map(x => (x.id === h.id ? h : x)) : [...d.list(), h]);
@@ -68,7 +72,7 @@ export function webhookRoutes(d: WebhookRouteDeps): Route {
         return fresh(mergeWebhook(await body(), undefined, d.checks, d.lang()));
       }
       // Vorschau mit den Angaben aus dem Editor, auch vor dem Speichern
-      if (id === "preview" && !act) { if (req.method !== "POST") return fail(405, "Methode nicht erlaubt"); return json(previewHook(await body(), d.checks.protection, d.lang())); }
+      if (id === "preview" && !act) { if (req.method !== "POST") return fail(405, "Methode nicht erlaubt"); return json(previewHook(await body(), e => d.checks.protection(e || d.checks.standard()), d.lang())); }
       if (id === "runs" && act && more === "lift") { if (req.method !== "POST") return fail(405, "Methode nicht erlaubt"); d.hooks.lift(act); return json(view()); }
       const h = d.list().find(x => x.id === id);
       if (!h) return fail(404, "Diesen Webhook gibt es nicht mehr");

@@ -58,7 +58,7 @@ import { mcpServerRoutes } from "./routes/mcpservers.ts";
 import { opencodeEndpointRoutes } from "./routes/opencodeendpoints.ts";
 import { syncEndpoints } from "./opencodeendpoints.ts";
 import { ensureLauncher, GUARD } from "./mcplauncher.ts";
-import { Webhooks, cleanState, cleanWebhooks, protectionOf, type HookChecks, type HookState, type Run as HookRun, type Webhook } from "./webhooks.ts";
+import { Webhooks, cleanState, cleanWebhooks, protectionOf, resolveAgent, type HookChecks, type HookState, type Run as HookRun, type Webhook } from "./webhooks.ts";
 import { GuardFiles } from "./webhookfiles.ts";
 import { webhookIntake, webhookRoutes } from "./routes/webhooks.ts";
 import type { Kind as McpKind } from "./mcpservers.ts";
@@ -4437,7 +4437,8 @@ setInterval(() => { void prWatcher.tick().catch(e => console.error("PR-Wächter:
 // Der Wächter über seine Werkzeuge hängt an jedem Start, auch beim Fortsetzen (webhookfiles.ts).
 let webhookList = cleanWebhooks(readJson("webhooks.json", []));
 const hookGuards = new GuardFiles(join(STATE_DIR, "webhook-guard"), () => ensureLauncher({ home: homedir(), appRoot: APP_ROOT, bun: process.execPath, docker: !!DOCKER }, GUARD),
-  () => { const f = classicTuiSettings(STATE_DIR); return f ? JSON.parse(readFileSync(f, "utf8")) : {}; });
+  () => { const f = classicTuiSettings(STATE_DIR); return f ? JSON.parse(readFileSync(f, "utf8")) : {}; },
+  join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "opencode"));
 const hookAgent = (r: HookRun) => poller.snapshot.agents.find(a => a.id === r.pane && canon(homeOf(a) || "") === r.dir);
 const hookWatch = (pane: string, project: string) => saveWatches(addWatch(mcpWatches, { pane, project, at: Date.now() }));
 const hookProtection = (engine: string) => protectionOf(engine, !!CODEX_CONTAINER);
@@ -4460,7 +4461,7 @@ const webhooks = new Webhooks({
   },
   // Gleich nach dem Start meldet herdr noch "bereit", bis der Auftrag läuft: so lange zählt er als beschäftigt
   live(run) { const a = hookAgent(run); return !a ? (Date.now() - run.at < 30_000 ? "busy" : "gone") : ["working", "blocked"].includes(effStatus(a)) || Date.now() - run.at < 30_000 ? "busy" : "idle"; },
-  guard: r => hookGuards.write(r), restarts: r => hookGuards.restarts(r), protection: hookProtection,
+  guard: r => hookGuards.write(r), restarts: r => hookGuards.restarts(r), resolve: h => resolveAgent(h, hookChecks),
   ready: () => poller.snapshot.ok && !updateBusy, full: () => poller.snapshot.agents.length >= mcpMaxAgents(),
   notify(title, body) {
     if (inQuiet(settings, new Date()) && settings.quietAll === true) return;
@@ -4473,15 +4474,19 @@ actions.newPane = pane => webhooks.opened(pane);
 actions.guardArgs = (pane, kind, args) => { const r = webhooks.forStart(pane, args); return r ? hookGuards.args(r, kind, args) : args; };
 poller.addEventListener("snapshot", () => { if (poller.snapshot.ok && webhooks.state.runs.length) webhooks.seen(poller.snapshot.agents.map(a => ({ id: a.id, sessionId: a.sessionId, cwd: canon(homeOf(a) || a.cwd) }))); });
 const hookChecks: HookChecks = {
-  projects: () => listProjects().projects, engines: () => (FEATURES.kinds || []).filter(k => JOB_ENGINES.includes(k)), protection: hookProtection,
+  projects: () => listProjects().projects, engines: jobEngines, protection: hookProtection,
+  // Wie im Dialog "Neuer Agent" (firstKind)
+  standard: () => defaultForArea(modelCatalogs(), settings.modelDefaults, "agent", { engines: jobEngines() })?.engine || jobEngines()[0] || "",
   // Leer heißt Standardmodell (Einstellungen, Modelle je Zweck), sonst muss es der Katalog des Agents kennen
   model(engine, model, effort) {
-    const cat = catalogOf(modelCatalogs(), engine), m = cat?.models.find(x => x.id === model), all = cat?.models.flatMap(x => x.efforts) || [];
-    if (model && cat?.models.length && !m) return "Unbekanntes Modell";
-    if (effort && all.length && !(m ? m.efforts : all).includes(effort)) return "Unbekannter Effort";
+    const cat = catalogOf(modelCatalogs(), engine), known = (id?: string | null) => cat?.models.find(x => x.id === id);
+    if (model && cat?.models.length && !known(model)) return "Unbekanntes Modell";
+    // Ohne eigenes Modell zählen die Stufen des Standardmodells, mit dem der Agent dann startet
+    const m = known(model || agentPick(engine).model || cat?.model);
+    if (effort && m && !m.efforts.includes(effort)) return "Unbekannter Effort";
     return /^[\w.:/@-]{0,120}$/.test(model) && /^[\w-]{0,30}$/.test(effort) ? { model, effort } : "Unbekanntes Modell";
   },
-  modes: engine => engine === "claude" ? ["auto", "default", "acceptEdits", "plan"] : engine === "opencode" ? (catalogOf(modelCatalogs(), "opencode")?.modes || []).map(m => m.id) : [],
+  modes: engine => engine === "claude" ? ["auto", "default", "acceptEdits", "plan"] : [],   // opencode läuft im Profil des Webhooks
 };
 const saveHooks = (l: Webhook[]) => { webhookList = l; writeJson("webhooks.json", l); broadcast({ type: "webhooks" }); };
 hookIntake = webhookIntake({ hooks: webhooks, list: () => webhookList });

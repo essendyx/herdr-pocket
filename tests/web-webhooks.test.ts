@@ -6,8 +6,8 @@ useWebServer();
 
 test("Webhook anlegen, Adresse einmal zeigen, Verlauf mit Chat, Rückfragen erlauben, Löschen mit zweitem Tipp", async () => {
   const w = await boot(), d = w.document, H = (w as any).HerdrApp, calls: any[] = [];
-  const hook = { id: "aaaaaaaaaaaa", name: "<b>Kuma</b>", kind: "kuma", on: true, project: "infra", engine: "claude", model: "", effort: "", mode: "auto", costLimit: null, instruction: "x", rights: "report", tools: [], unguarded: false, delay: 60, maxAgents: 1, protection: "hook" };
-  let v: any = { hooks: [], open: [], log: [], base: "https://app.example.com/api/hook/", projects: ["infra", "web"], engines: [{ id: "opencode", protection: "none" }, { id: "claude", protection: "hook" }], delays: [0, 60], maxAgents: [1, 2], devices: 1, promptMax: 20000, templates: { kuma: "Kuma {{dienst}}", json: "Allgemein" }, sample: { title: "T", kunde: { name: "N" } } };
+  const hook = { id: "aaaaaaaaaaaa", name: "<b>Kuma</b>", kind: "kuma", on: true, project: "infra", engine: "claude", model: "", effort: "", mode: "auto", costLimit: null, instruction: "x", rights: "report", tools: [], unguarded: false, delay: 60, maxAgents: 1, protection: "hook", now: { engine: "claude", model: "", effort: "", mode: "auto" }, gone: "Modell weg" };
+  let v: any = { hooks: [], open: [], log: [], base: "https://app.example.com/api/hook/", projects: ["infra", "web"], standard: "claude", engines: [{ id: "agy", protection: "none" }, { id: "claude", protection: "hook" }], delays: [0, 60], maxAgents: [1, 2], devices: 1, promptMax: 20000, templates: { kuma: "Kuma {{dienst}}", json: "Allgemein" }, sample: { title: "T", kunde: { name: "N" } } };
   for (const m of ["get", "post", "put", "del"]) {
     const old = H.API[m];
     H.API[m] = (p: string, b?: any) => {
@@ -21,9 +21,9 @@ test("Webhook anlegen, Adresse einmal zeigen, Verlauf mit Chat, Rückfragen erla
   H.setTab("settings"); await H.whLoad();
   const g = (s: string) => d.querySelector("#whGroup " + s) as any, s = (x: string) => d.querySelector("#sheetHost " + x) as any;
   (await until(() => g("[data-wh-new]:not([disabled])"))).click(); await until(() => s(".whedit"));
-  // Vorgabe ist ein Agent, dessen Rechte sich erzwingen lassen
-  expect(s('[data-wh-set="engine"][aria-pressed="true"]').dataset.val).toBe("claude");
-  expect([...d.querySelectorAll('#sheetHost [data-wh-set="engine"]')].map((b: any) => b.textContent)).toEqual([H.KIND_NAME.opencode, H.KIND_NAME.claude]);
+  // Vorgabe ist der Standard der App, ohne eigene Modellwahl; bei jeder Agent-Art steht, ob sich die Rechte erzwingen lassen
+  expect(s('[data-wh-set="engine"][aria-pressed="true"]').dataset.val).toBe(""); expect(s('[data-pick="new"]')).toBeNull(); expect(s("#whCost")).not.toBeNull();
+  expect([...d.querySelectorAll('#sheetHost [data-wh-set="engine"]')].map((b: any) => [b.dataset.val, !!b.querySelector(".derr")])).toEqual([["", false], ["agy", true], ["claude", false]]);
   expect(s('[data-wh-set="rights"][aria-pressed="true"]').dataset.val).toBe("report");
   // Vorlage füllt den Prompt, Platzhalter landen an der Schreibmarke, die Vorschau nutzt den ungespeicherten Text
   expect(s("#whText").value).toBe("Kuma {{dienst}}");
@@ -35,7 +35,7 @@ test("Webhook anlegen, Adresse einmal zeigen, Verlauf mit Chat, Rückfragen erla
   expect([s(".whpre mark").textContent, s(".whpre b"), s("#whPre").textContent.includes("foo")]).toEqual(["<b>x</b>", null, true]);
   s('[data-wh-set="kind"][data-val="kuma"]').click(); expect(s("#whText").value).toBe("Mein {{title}}");
   s("#whName").value = "Mein Kuma"; s('[data-wh-set="rights"][data-val="fix"]').click(); expect(s("#whName").value).toBe("Mein Kuma");
-  s('[data-wh-set="engine"][data-val="opencode"]').click(); expect(s("[data-wh-ung]").getAttribute("aria-checked")).toBe("false");
+  s('[data-wh-set="engine"][data-val="agy"]').click(); expect(s("[data-wh-ung]").getAttribute("aria-checked")).toBe("false"); expect(s("#whCost")).toBeNull();
   s('[data-wh-set="engine"][data-val="claude"]').click(); expect(s("[data-wh-ung]")).toBeNull();
   s("#whCost").value = "2,5"; s("#whProj").value = "web"; s("[data-wh-save]").click();
   await until(() => s("#whUrl"));
@@ -44,6 +44,7 @@ test("Webhook anlegen, Adresse einmal zeigen, Verlauf mit Chat, Rückfragen erla
   s("[data-close-btn]").click(); await until(() => !s("#whUrl") || null);
   expect(d.body.innerHTML).not.toContain("TOKEN");
   // Fremder Text wird nie zu HTML
+  expect(g(".whhook .derr").textContent).toBe("Modell weg");
   expect(g("b b")).toBeNull(); expect(g("i")).toBeNull(); expect(g(".whlog").textContent).toContain("3-mal");
   g("[data-wh-lift]").click(); expect(calls.length).toBe(1); g("[data-wh-lift]").click(); await until(() => calls.length === 2 || null);
   expect(calls[1][1]).toBe("/api/webhooks/runs/r1/lift");

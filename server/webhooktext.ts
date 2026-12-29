@@ -80,26 +80,33 @@ function build(h: Webhook, head: string, list: Facts[], rules: string, lang: Lan
   return mark(head + "\n\n" + (lang === "en" ? "The user's instruction for this webhook:\n" : "Anweisung des Nutzers für diesen Webhook:\n"), f.text, "\n\n" + (rules ? (lang === "en" ? "Rules of the app:\n" : "Regeln der App:\n") + rules + "\n\n" : ""), foreign(f, list, lang));
 }
 
-const RULES: Record<Lang, Record<Rights | "sandbox" | "none", string>> = {
+const RULES: Record<Lang, Record<Rights | "sandbox" | "ask" | "none", string>> = {
   de: {
     report: "Du darfst nur untersuchen und melden. Ein Wächter der App lehnt alles ab, was nicht sicher nur liest. Lies mit einfachen Befehlen (auch über ssh), ohne Variablen, Klammern und Umleitungen in Dateien. Lehnt er etwas ab, such keinen Umweg, sondern nimm es als Vorschlag ins Ergebnis.",
     fix: "Du darfst untersuchen und, wenn es nötig und die Ursache klar ist, einen betroffenen Dienst oder Container neu starten (systemctl restart, docker restart, docker compose restart), höchstens zwei Neustarts. Alles andere fragt den Nutzer: Löschen, Datenänderungen, Updates und Konfiguration nur nach seinem Ja. Prüfe nach einem Neustart, ob der Dienst wieder antwortet. Lies mit einfachen Befehlen, ohne Variablen, Klammern und Umleitungen in Dateien.",
     sandbox: "Befehle, die ins Netz gehen oder etwas ändern, muss der Nutzer freigeben. Frag nur nach dem, was du wirklich brauchst.",
+    ask: "Jeder Befehl und jedes Werkzeug außer dem Lesen von Dateien im Projekt braucht die Freigabe des Nutzers. Frag nur nach dem, was du wirklich brauchst, und fasse Lesebefehle zusammen.",
     none: "Hier überwacht dich kein Wächter, halte dich deshalb streng an diese Grenze.",
   },
   en: {
     report: "You may only investigate and report. A guard of the app refuses everything that is not certain to only read. Read with simple commands (also over ssh), without variables, brackets or redirects into files. If it refuses something, look for no way around it, put it into the result as a suggestion.",
     fix: "You may investigate and, if it is needed and the cause is clear, restart an affected service or container (systemctl restart, docker restart, docker compose restart), at most two restarts. Everything else asks the user: deleting, changing data, updates and configuration only after their yes. After a restart, check that the service responds again. Read with simple commands, without variables, brackets or redirects into files.",
     sandbox: "Commands that use the network or change something need the user's approval. Only ask for what you really need.",
+    ask: "Every command and every tool except reading files in the project needs the user's approval. Only ask for what you really need, and combine reading commands.",
     none: "No guard watches you here, so keep strictly to this limit.",
   },
+};
+// Ohne Wächter: dieselben Grenzen, aber ohne zu behaupten, dass er etwas ablehnt
+const SOFT: Record<Lang, Record<Rights, string>> = {
+  de: { report: "Du sollst nur untersuchen und melden, nichts ändern. Was du ändern würdest, nimm als Vorschlag ins Ergebnis.", fix: "Du darfst untersuchen und, wenn es nötig und die Ursache klar ist, einen betroffenen Dienst oder Container neu starten, höchstens zwei Neustarts. Löschen, Datenänderungen, Updates und Konfiguration nur nach dem Ja des Nutzers. Prüfe nach einem Neustart, ob der Dienst wieder antwortet." },
+  en: { report: "You should only investigate and report, and change nothing. Put what you would change into the result as a suggestion.", fix: "You may investigate and, if it is needed and the cause is clear, restart an affected service or container, at most two restarts. Deleting, changing data, updates and configuration only after the user's yes. After a restart, check that the service responds again." },
 };
 export function startPrompt(h: Webhook, list: Incident[], p: Protection, lang: Lang): Marked {
   const en = lang === "en", n = list.length, down = list.some(i => i.status === "down");
   if (list.every(i => i.test)) return mark(en ? "This is a test of the webhook " : "Das ist ein Test des Webhooks ", v("webhook", '"' + h.name + '"'), en ? ". There is nothing to do. Run the command uptime once and answer in one sentence that the webhook works." : ". Es gibt nichts zu tun. Führe einmal den Befehl uptime aus und antworte in einem Satz, dass der Webhook funktioniert.");
   const head = en ? (n > 1 ? n + " messages" : "A message") + ' came in through the webhook "' + h.name + '". You were started automatically, the user is probably away.'
     : "Über den Webhook \"" + h.name + "\" " + (n > 1 ? "kamen " + n + " Meldungen" : "kam eine Meldung") + ". Du wurdest automatisch gestartet, der Nutzer ist wahrscheinlich nicht da.";
-  const rules = [RULES[lang][h.rights] + (p === "hook" ? "" : " " + RULES[lang][p]),
+  const rules = [p === "hook" ? RULES[lang][h.rights] : SOFT[lang][h.rights] + " " + RULES[lang][p],
     down && n > 1 ? (en ? "Look for a common cause first (host, network, DNS, reverse proxy, storage) before you go into single services." : "Such zuerst nach einer gemeinsamen Ursache (Rechner, Netz, DNS, Reverse Proxy, Speicher), bevor du einzelne Dienste ansiehst.") : "",
     down ? (en ? "If the service comes back or others fail, the app sends you a message. Do not wait for it." : "Kommt der Dienst wieder oder fallen weitere aus, schickt dir die App eine Nachricht. Warte nicht darauf.") : "",
     en ? "Your last message is the result and goes to the user's phone: five sentences at most, most important first. Say openly what you could not find out." : "Deine letzte Nachricht ist das Ergebnis und geht aufs Handy des Nutzers: höchstens fünf Sätze, das Wichtigste zuerst. Sag offen, was du nicht klären konntest."];

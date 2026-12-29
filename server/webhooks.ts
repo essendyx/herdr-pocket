@@ -31,17 +31,20 @@ export const LIMITS = {
 // ---------- Einstellungen ----------
 export type HookKind = "kuma" | "json";
 export type Rights = "report" | "fix";
-// hook: jeder Werkzeugaufruf geht am Wächter vorbei (Claude), sandbox: nur Lesen ohne Netz, Rest fragt (Codex), none: nicht erzwingbar
-export type Protection = "hook" | "sandbox" | "none";
+// hook: jeder Werkzeugaufruf geht am Wächter vorbei (Claude), sandbox: nur Lesen ohne Netz, Rest fragt (Codex),
+// ask: nur Dateien lesen, jeder Befehl und jedes andere Werkzeug fragt (opencode, eigenes Profil), none: nicht erzwingbar
+export type Protection = "hook" | "sandbox" | "ask" | "none";
 export type Webhook = {
-  id: string; name: string; kind: HookKind; hash: string; on: boolean; project: string; engine: string; model: string; effort: string; mode: string;
+  id: string; name: string; kind: HookKind; hash: string; on: boolean; project: string;
+  engine: string; model: string; effort: string; mode: string;   // leer: Standard der App
+ 
   costLimit: number | null;   // null: Kostendeckel aus den Einstellungen, 0: keiner
   instruction: string;        // Initial-Prompt, geht mit jeder Meldung an den Agent
   rights: Rights; tools: string[]; unguarded: boolean; delay: number; maxAgents: number; created: number; tokenAt: number;
 };
 export const DELAYS = [0, 30, 60, 120, 300, 600];
 export const MAX_AGENTS = [1, 2, 3];
-export const protectionOf = (engine: string, codexContainer: boolean): Protection => (engine === "claude" ? "hook" : engine === "codex" && !codexContainer ? "sandbox" : "none");
+export const protectionOf = (engine: string, codexContainer: boolean): Protection => (engine === "claude" ? "hook" : engine === "codex" && !codexContainer ? "sandbox" : engine === "opencode" ? "ask" : "none");
 
 export const tokenHash = (t: string) => createHash("sha256").update(t).digest("hex");
 export const newToken = () => randomBytes(32).toString("base64url");
@@ -52,7 +55,8 @@ export function tokenOk(h: Webhook | undefined, token: string): boolean {
 }
 
 export type HookChecks = {
-  projects: () => string[]; engines: () => string[]; protection: (engine: string) => Protection;
+  projects: () => string[]; engines: () => string[]; standard: () => string;   // standard: Agent-Art aus den Vorgaben der App
+  protection: (engine: string) => Protection;
   model: (engine: string, model: string, effort: string) => { model: string; effort: string } | string; modes: (engine: string) => string[];
 };
 const TOOL = /^mcp__[\w-]+__[\w-]*\*?$/;
@@ -60,22 +64,24 @@ const TOOL = /^mcp__[\w-]+__[\w-]*\*?$/;
 export function mergeWebhook(b: any, prev: Webhook | undefined, c: HookChecks, lang: Lang, now = Date.now()): Webhook {
   if (!b || typeof b !== "object" || Array.isArray(b)) throw new WebhookError(400, "Kein JSON");
   const get = <K extends keyof Webhook>(k: K, d: Webhook[K]): any => (b[k] !== undefined ? b[k] : prev ? prev[k] : d);
-  const name = oneLine(get("name", ""), 60), kind = get("kind", "kuma"), project = String(get("project", "")), engine = String(get("engine", c.engines()[0] || ""));
+  const name = oneLine(get("name", ""), 60), kind = get("kind", "kuma"), project = String(get("project", "")), engine = String(get("engine", ""));
   if (!name) throw new WebhookError(400, "Name fehlt");
   if (kind !== "kuma" && kind !== "json") throw new WebhookError(400, "Unbekannte Vorlage");
   if ((b.project !== undefined || !prev) && !c.projects().includes(project)) throw new WebhookError(400, "Bitte ein Projekt wählen");
-  if ((b.engine !== undefined || !prev) && !c.engines().includes(engine)) throw new WebhookError(400, "Dieser Agent ist nicht eingerichtet");
+  if (engine && (b.engine !== undefined || !prev) && !c.engines().includes(engine)) throw new WebhookError(400, "Dieser Agent ist nicht eingerichtet");
   const same = !!prev && prev.engine === engine;
   let model = String(b.model ?? (same ? prev!.model : "")), effort = String(b.effort ?? (same ? prev!.effort : ""));
-  if (!same || b.model !== undefined || b.effort !== undefined) {
+  // Ohne feste Agent-Art kommt auch das Modell aus den Vorgaben
+  if (!engine) model = effort = "";
+  else if (!same || b.model !== undefined || b.effort !== undefined) {
     const r = c.model(engine, model, effort);
     if (typeof r === "string") throw new WebhookError(400, r);
     ({ model, effort } = r);
   }
-  const modes = c.modes(engine), mode = String(b.mode ?? (same ? prev!.mode : modes[0] || ""));
-  if (modes.length ? !modes.includes(mode) : mode) throw new WebhookError(400, "Dieser Modus geht hier nicht");
-  let costLimit: number | null = engine === "claude" ? get("costLimit", null) : null;
-  if (engine === "claude" && b.costLimit !== undefined) {
+  const modes = engine ? c.modes(engine) : [], mode = String(b.mode ?? (same ? prev!.mode : modes[0] || ""));
+  if ((!same || b.mode !== undefined) && (modes.length ? !modes.includes(mode) : mode)) throw new WebhookError(400, "Dieser Modus geht hier nicht");
+  let costLimit: number | null = engine === "claude" || !engine ? get("costLimit", null) : null;
+  if ((engine === "claude" || !engine) && b.costLimit !== undefined) {
     try { costLimit = b.costLimit === null || String(b.costLimit).trim() === "" ? null : parseCostCap(b.costLimit); } catch (e) { if (e instanceof BudgetError) throw new WebhookError(400, e.message); throw e; }
   }
   const instruction = String(get("instruction", "")).trim() || TEMPLATES[lang][kind as HookKind];
@@ -84,8 +90,10 @@ export function mergeWebhook(b: any, prev: Webhook | undefined, c: HookChecks, l
   if (rights !== "report" && rights !== "fix") throw new WebhookError(400, "Unbekannte Berechtigung");
   const raw = get("tools", []), tools: string[] = [...new Set<string>((Array.isArray(raw) ? raw : String(raw).split(/[\s,;]+/)).map((x: unknown) => String(x).trim()).filter(Boolean))];
   if (tools.length > 50 || tools.some(t => t.length > 120 || !TOOL.test(t))) throw new WebhookError(400, "Zusätzliche Werkzeuge: nur MCP-Werkzeuge wie mcp__server__werkzeug, mehrere mit Komma");
-  const unguarded = c.protection(engine) === "none" && get("unguarded", false) === true;
-  if (c.protection(engine) === "none" && !unguarded) throw new WebhookError(400, "Bei diesem Agent kann die App die Rechte nicht erzwingen. Bitte bestätigen oder einen anderen Agent wählen");
+  // Nur prüfen, wenn es darum geht: Pausieren muss immer klappen, auch wenn sich der Agent inzwischen geändert hat
+  const asked = !prev || b.engine !== undefined || b.unguarded !== undefined, open = c.protection(engine || c.standard()) === "none";
+  const unguarded = asked ? open && get("unguarded", false) === true : prev!.unguarded;
+  if (asked && open && !unguarded) throw new WebhookError(400, "Bei diesem Agent kann die App die Rechte nicht erzwingen. Bitte bestätigen oder einen anderen Agent wählen");
   const delay = Number(get("delay", 60)), maxAgents = Number(get("maxAgents", 1));
   if (!DELAYS.includes(delay)) throw new WebhookError(400, "Wartezeit ist ungültig");
   if (!MAX_AGENTS.includes(maxAgents)) throw new WebhookError(400, "Zahl der Agents ist ungültig");
@@ -99,6 +107,40 @@ export function cleanWebhooks(raw: unknown): Webhook[] {
     .map((h: any) => ({ id: h.id, name: h.name, kind: h.kind === "json" ? "json" : "kuma", hash: h.hash, on: h.on === true, project: h.project, engine: h.engine, model: String(h.model || ""), effort: String(h.effort || ""), mode: String(h.mode || ""),
       costLimit: typeof h.costLimit === "number" && h.costLimit >= 0 ? h.costLimit : null, instruction: h.instruction, rights: h.rights === "fix" ? "fix" : "report", tools: Array.isArray(h.tools) ? h.tools.filter((t: any) => typeof t === "string" && TOOL.test(t)) : [],
       unguarded: h.unguarded === true, delay: DELAYS.includes(h.delay) ? h.delay : 60, maxAgents: MAX_AGENTS.includes(h.maxAgents) ? h.maxAgents : 1, created: Number(h.created) || 0, tokenAt: Number(h.tokenAt) || 0 }));
+}
+
+// ---------- Agent, Modell und Modus für einen Start ----------
+export type Gone = { what: "engine" | "rights" | "model" | "effort" | "mode"; value: string };
+export type Picked = { engine: string; model: string; effort: string; mode: string; costLimit: number | null; unguarded: boolean; protection: Protection; gone: Gone[] };
+type PickOf = Pick<Webhook, "engine" | "model" | "effort" | "mode" | "costLimit" | "unguarded">;
+// Was von der Wahl heute noch geht; der Rest weicht auf den Standard aus und steht in gone. null: kein Agent eingerichtet, den der
+// Webhook nutzen darf. Ein Agent, dessen Rechte sich nicht erzwingen lassen, läuft nur mit der Bestätigung für genau diese Wahl.
+export function resolveAgent(h: PickOf, c: Pick<HookChecks, "engines" | "standard" | "protection" | "model" | "modes">): Picked | null {
+  const engines = c.engines(), std = c.standard(), gone: Gone[] = [], first = h.engine || std;
+  const may = (e: string) => engines.includes(e) && (c.protection(e) !== "none" || (h.unguarded && e === first));
+  const engine = [first, std, ...engines].find(may);
+  if (!engine) return null;
+  if (engine !== first) gone.push({ what: engines.includes(first) ? "rights" : "engine", value: first });
+  const kept = !!h.engine && engine === h.engine, modes = c.modes(engine);
+  let model = kept ? h.model : "", effort = kept ? h.effort : "", mode = kept ? h.mode : "";
+  if (typeof c.model(engine, model, effort) === "string") {
+    if (typeof c.model(engine, model, "") !== "string") gone.push({ what: "effort", value: effort });
+    else { gone.push({ what: "model", value: model }); model = ""; }
+    effort = "";
+  }
+  if (!modes.includes(mode)) { if (mode && modes.length) gone.push({ what: "mode", value: mode }); mode = modes[0] || ""; }
+  return { engine, model, effort, mode, costLimit: engine === "claude" ? h.costLimit : null, unguarded: h.unguarded && engine === first, protection: c.protection(engine), gone };
+}
+const AGENT: Record<string, string> = { claude: "Claude Code", codex: "Codex", agy: "Antigravity", opencode: "OpenCode" };
+export function goneText(p: Pick<Picked, "engine" | "gone">, lang: Lang): string {
+  const en = lang === "en", name = (e: string) => AGENT[e] || e;
+  return p.gone.map(g => {
+    const x = g.what === "engine" || g.what === "rights" ? name(g.value) : g.value;
+    if (g.what === "engine") return en ? x + " is not set up any more, " + name(p.engine) + " is used instead." : x + " ist nicht mehr eingerichtet, stattdessen läuft " + name(p.engine) + ".";
+    if (g.what === "rights") return en ? "The permissions cannot be enforced for " + x + ", " + name(p.engine) + " is used instead." : "Bei " + x + " lassen sich die Rechte nicht erzwingen, stattdessen läuft " + name(p.engine) + ".";
+    if (g.what === "model") return en ? "The model " + x + " is not available any more, the default model is used." : "Das Modell " + x + " gibt es nicht mehr, es gilt das Standardmodell.";
+    return g.what === "effort" ? (en ? "The model does not know the effort " + x + " any more, its default is used." : "Den Effort " + x + " kennt das Modell nicht mehr, es gilt dessen Vorgabe.") : en ? "The mode " + x + " does not exist any more, the default is used." : "Den Modus " + x + " gibt es nicht mehr, es gilt die Vorgabe.";
+  }).join(" ");
 }
 
 // ---------- Meldungen lesen ----------
@@ -158,7 +200,7 @@ export const SAMPLES = {
   kuma: (up: boolean) => ({ heartbeat: { monitorID: 1, status: up ? 1 : 0, msg: up ? "200 - OK" : "connect ECONNREFUSED 10.0.0.5:8080" }, monitor: { id: 1, name: "Shop", type: "http", url: "http://10.0.0.5:8080/health" }, msg: "[Shop]" }),
   json: { title: "Backup fehlgeschlagen", host: "nas", message: "Kein Platz mehr auf dem Ziel", job: { name: "taeglich", dauer: 312 } },
 };
-// Was der Agent mit diesen (auch noch nicht gespeicherten) Einstellungen bei einer Beispielmeldung bekäme
+// protection bekommt die gewählte Agent-Art, leer für den Standard der App. Was der Agent mit diesen (auch noch nicht gespeicherten) Einstellungen bei einer Beispielmeldung bekäme
 export function previewHook(b: any, protection: (engine: string) => Protection, lang: Lang, now = Date.now()) {
   const kind: HookKind = b?.kind === "json" ? "json" : "kuma", instruction = String(b?.instruction ?? "").trim() || TEMPLATES[lang][kind];
   if (instruction.length > LIMITS.prompt) throw new WebhookError(400, "Der Initial-Prompt ist zu lang");
@@ -172,13 +214,14 @@ export function previewHook(b: any, protection: (engine: string) => Protection, 
 
 // ---------- Verlauf ----------
 // down: Ausfall, n mal gemeldet. event: anderes Ereignis. flap: vor dem Start wieder da. up: wieder da. told: Nachricht an den Agent. wait: kein Agent frei
-export type EventKind = "down" | "event" | "up" | "flap" | "info" | "test" | "paused" | "agent" | "agent-failed" | "told" | "wait" | "limit" | "lift";
+export type EventKind = "down" | "event" | "up" | "flap" | "info" | "test" | "paused" | "agent" | "agent-failed" | "fallback" | "told" | "wait" | "limit" | "lift";
 export type HookEvent = { at: number; hook: string; kind: EventKind; service?: string; msg?: string; run?: string; n?: number };
 
 // ---------- Ablauf ----------
 export type Run = { id: string; hook: string; pane: string; dir: string; engine: string; sids: string[]; at: number; touched: number; level: Level; protection: Protection; hosts: string[]; tools: string[]; again: number };
-export type HookState = { incidents: Incident[]; runs: Run[]; log: HookEvent[]; starts: Record<string, number[]>; closed: Record<string, { at: number; run: string }> };
-export const cleanState = (s: any): HookState => ({ incidents: Array.isArray(s?.incidents) ? s.incidents : [], runs: Array.isArray(s?.runs) ? s.runs : [], log: Array.isArray(s?.log) ? s.log : [], starts: s?.starts && typeof s.starts === "object" ? s.starts : {}, closed: s?.closed && typeof s.closed === "object" ? s.closed : {} });
+export type HookState = { incidents: Incident[]; runs: Run[]; log: HookEvent[]; starts: Record<string, number[]>; closed: Record<string, { at: number; run: string }>;
+  notes: Record<string, string> };   // je Webhook die schon gemeldete Ausweichlösung
+export const cleanState = (s: any): HookState => ({ incidents: Array.isArray(s?.incidents) ? s.incidents : [], runs: Array.isArray(s?.runs) ? s.runs : [], log: Array.isArray(s?.log) ? s.log : [], starts: s?.starts && typeof s.starts === "object" ? s.starts : {}, closed: s?.closed && typeof s.closed === "object" ? s.closed : {}, notes: s?.notes && typeof s.notes === "object" ? s.notes : {} });
 export type Live = "busy" | "idle" | "gone";
 export type HookDeps = {
   hooks: () => Webhook[]; state: HookState; save: (s: HookState) => void;
@@ -187,7 +230,7 @@ export type HookDeps = {
   live: (run: Run) => Live;
   guard: (run: Run) => void;                            // Wächterdatei schreiben (Stufe, Adressen, Werkzeuge)
   restarts: (run: Run) => number[];                     // Zeitpunkte der Neustarts dieses Agents
-  protection: (engine: string) => Protection;
+  resolve: (h: Webhook) => Picked | null;               // womit der Webhook jetzt startet (resolveAgent)
   ready: () => boolean; full: () => boolean;            // full: Grenze laufender Agents der App erreicht
   notify: (title: string, body: string) => void;
   lang: () => Lang; changed?: () => void; now?: () => number;
@@ -318,15 +361,30 @@ export class Webhooks {
       }
       return;
     }
-    await this.launch(h, fresh);
+    const use = this.d.resolve(h);
+    if (use) { await this.launch(h, fresh, use); return; }
+    // Kein Agent, den der Webhook nutzen darf: die Meldungen bleiben liegen, bis es wieder einen gibt
+    const msg = this.en() ? "No agent is set up that this webhook may use. The messages wait, please check the webhook." : "Es ist kein Agent eingerichtet, den dieser Webhook nutzen darf. Die Meldungen warten, bitte den Webhook prüfen.";
+    if (fresh.some(i => i.test)) { this.state.incidents = this.state.incidents.filter(i => !fresh.includes(i) || !i.test); this.log(h.id, "agent-failed", { msg }); }
+    if (this.state.notes[h.id] !== "none") { this.state.notes[h.id] = "none"; this.log(h.id, "wait", { service: names(fresh), msg }); this.d.notify("Webhook " + h.name, msg); }
+    this.save();
+  }
+  // Ausweichlösung: im Verlauf bei jedem Start, als Push nur einmal, solange sich nichts daran ändert
+  private note(h: Webhook, use: Picked) {
+    const sig = JSON.stringify([use.engine, use.gone]), msg = goneText(use, this.d.lang());
+    if (!use.gone.length) { delete this.state.notes[h.id]; return; }
+    this.log(h.id, "fallback", { msg });
+    if (this.state.notes[h.id] === sig) return;
+    this.state.notes[h.id] = sig;
+    this.d.notify("Webhook " + h.name, msg + (this.en() ? " The message was handled, please choose again in the webhook." : " Die Meldung ist bearbeitet, bitte im Webhook neu wählen."));
   }
 
   // Überschrift einer Mitteilung
   private what(h: Webhook, l: Incident[]) { return l.some(i => i.status === "down") ? names(l) + (this.en() ? ": down" : ": ausgefallen") : h.name + ": " + names(l); }
 
-  private async launch(h: Webhook, list: Incident[]) {
-    const now = this.now(), lang = this.d.lang(), protection = this.d.protection(h.engine);
-    const run: Run = { id: randomBytes(6).toString("hex"), hook: h.id, pane: "", dir: "", engine: h.engine, sids: [], at: now, touched: now, level: h.rights, protection, hosts: [...new Set(list.map(i => i.host).filter(Boolean))], tools: h.tools, again: 0 };
+  private async launch(h: Webhook, list: Incident[], use: Picked) {
+    const now = this.now(), lang = this.d.lang(), { protection, engine } = use;
+    const run: Run = { id: randomBytes(6).toString("hex"), hook: h.id, pane: "", dir: "", engine, sids: [], at: now, touched: now, level: h.rights, protection, hosts: [...new Set(list.map(i => i.host).filter(Boolean))], tools: h.tools, again: 0 };
     // Erst merken, dann starten: auch nach einem Absturz gibt es nie zwei Agents zum selben Ausfall
     this.state.runs.push(run);
     if (list.some(i => !i.test)) (this.state.starts["hook|" + h.id] ||= []).push(now);
@@ -335,11 +393,12 @@ export class Webhooks {
     const title = (list.some(i => i.status === "down") ? (this.en() ? "Outage: " : "Ausfall: ") : h.name + ": ") + names(list);
     try {
       // Die Bestätigung gilt nur, solange der Agent wirklich nicht zu begrenzen ist, und umgekehrt
-      if (protection === "none" && !h.unguarded) throw new Error("Bei diesem Agent kann die App die Rechte nicht erzwingen");
+      if (protection === "none" && !use.unguarded) throw new Error("Bei diesem Agent kann die App die Rechte nicht erzwingen");
       this.d.guard(run);
-      const r = await this.d.start(h, run, startPrompt(h, list, protection, lang), title.slice(0, 70));
+      const r = await this.d.start({ ...h, engine, model: use.model, effort: use.effort, mode: use.mode, costLimit: use.costLimit }, run, startPrompt(h, list, protection, lang), title.slice(0, 70));
       run.pane = r.pane; run.dir = r.dir; run.touched = this.now(); this.opening.delete(r.pane);
       this.log(h.id, "agent", { service: names(list), run: run.id });
+      this.note(h, use);
       this.settle();
       this.save();
       const box = this.outbox.get(run.id) || []; this.outbox.delete(run.id);
@@ -372,7 +431,7 @@ export class Webhooks {
     if (r.level !== "report") return;
     r.level = "ask"; this.d.guard(r); this.log(r.hook, "lift", { run: r.id }); this.save();
   }
-  removed(id: string) { this.state.incidents = this.state.incidents.filter(i => i.hook !== id); this.state.log = this.state.log.filter(e => e.hook !== id); delete this.state.starts["hook|" + id]; this.rate.delete(id); this.save(); }
+  removed(id: string) { this.state.incidents = this.state.incidents.filter(i => i.hook !== id); this.state.log = this.state.log.filter(e => e.hook !== id); delete this.state.starts["hook|" + id]; delete this.state.notes[id]; this.rate.delete(id); this.save(); }
 
   // ---------- Zuordnung Agent und Wächter ----------
   // Neues Fenster: herdr vergibt Nummern wieder, ein früherer Webhook-Agent mit dieser Nummer gehört nicht mehr dazu

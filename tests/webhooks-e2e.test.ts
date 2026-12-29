@@ -23,6 +23,8 @@ test("Anlegen zeigt die Adresse einmal, gespeichert ist nur der Hash", async () 
   const l = await t.api("GET", H);
   expect(l.body.hooks).toMatchObject([{ id, name: "Kuma", rights: "report", protection: "hook", mode: "auto" }]);
   expect(JSON.stringify(l.body)).not.toContain(token); expect(l.body.hooks[0].hash).toBeUndefined();
+  expect(l.body).toMatchObject({ standard: "claude" }); expect(l.body.hooks[0]).toMatchObject({ gone: "", now: { engine: "claude" } });
+  expect((await t.api("PUT", H + "/" + id, { model: "gibtsnicht" })).status).toBe(400);
   const f = join(t.state, "webhooks.json"); expect(readFileSync(f, "utf8")).not.toContain(token); expect(statSync(f).mode & 0o777).toBe(0o600);
 });
 

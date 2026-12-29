@@ -3481,9 +3481,6 @@ window.I18N_EN = {
 "Noch kein Gerät für Push angemeldet, das Ergebnis steht dann nur im Chat.": "No device is registered for push yet, so the result is only in the chat.",
 "Alle anzeigen": "Show all",
 "sofort": "immediately",
-"Die App prüft jeden Werkzeugaufruf und lehnt ab, was nicht sicher nur liest.": "The app checks every tool call and refuses what is not certain to only read.",
-"Codex läuft in seiner Sandbox nur mit Lesezugriff. Befehle ins Netz und Änderungen musst du freigeben, auch reines Nachsehen auf anderen Rechnern.": "Codex runs in its read-only sandbox. You have to approve commands that use the network and changes, even just looking at other machines.",
-"Bei diesem Agent kann die App nichts erzwingen. Die Grenzen stehen nur in seiner Anweisung.": "The app cannot enforce anything for this agent. The limits are only in its instruction.",
 "Webhook bearbeiten": "Edit webhook",
 "Neuer Webhook": "New webhook",
 "Quelle": "Source",
@@ -3565,5 +3562,15 @@ window.I18N_EN = {
 "Zu viele Meldungen, bitte langsamer": "Too many reports, please slow down",
 "Meldung ist zu groß": "The report is too large",
 "Diesen Webhook gibt es nicht mehr": "This webhook no longer exists",
-"Startet noch": "Still starting"
+"Startet noch": "Still starting",
+"Auf den Standard ausgewichen": "Fell back to the default",
+"Kein Agent eingerichtet, den dieser Webhook nutzen darf. Meldungen warten.": "No agent is set up that this webhook may use. Messages wait.",
+"Rechte werden erzwungen: Die App prüft jeden Werkzeugaufruf und lehnt ab, was nicht sicher nur liest.": "Permissions are enforced: the app checks every tool call and refuses what is not certain to only read.",
+"Rechte werden über Rückfragen erzwungen: Codex liest in seiner Sandbox. Befehle ins Netz und Änderungen musst du freigeben, auch reines Nachsehen auf anderen Rechnern.": "Permissions are enforced by asking: Codex reads in its sandbox. You have to approve commands that use the network and changes, even just looking something up on other machines.",
+"Rechte werden über Rückfragen erzwungen: Er liest nur Dateien im Projekt, jeden Befehl musst du freigeben.": "Permissions are enforced by asking: it only reads files in the project, you have to approve every command.",
+"Rechte lassen sich nicht erzwingen: Die Grenzen stehen nur in seiner Anweisung.": "Permissions cannot be enforced: the limits are only in its instruction.",
+"Agent, Modell und Effort aus den Einstellungen, zurzeit {agent}": "Agent, model and effort from the settings, currently {agent}",
+"Das steht nur in seiner Anweisung, die App kann es nicht durchsetzen.": "This is only in its instruction, the app cannot enforce it.",
+"Er darf Neustarts vorschlagen und ausführen, jeder braucht deine Freigabe. Alles andere fragt dich auch.": "It may suggest and run restarts, each needs your approval. Everything else asks you too.",
+"Er soll nur nachsehen und eine Lösung vorschlagen. Was mehr als Lesen ist, fragt dich vorher.": "It should only look and suggest a solution. Anything beyond reading asks you first."
 };

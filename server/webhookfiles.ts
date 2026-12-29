@@ -7,9 +7,34 @@ import { join } from "path";
 import { writeAtomic } from "./atomic.ts";
 import type { Run } from "./webhooks.ts";
 
+// Profil für opencode: Dateien im Projekt lesen, alles andere fragt. Es steht in opencodes Konfiguration, weil opencode Rechte beim
+// Start nur über den Namen eines Profils annimmt. Die Regeln eines Profils gelten nach den allgemeinen, sie gewinnen also.
+export const OC_PROFILE = "alfred-webhook";
+const OC_TEXT = `---
+description: Agents aus Webhooks der herdr-App, fragt vor jedem Befehl. Wird von der App geschrieben.
+mode: primary
+permission:
+  "*": ask
+  read:
+    "*": allow
+    "*.env": ask
+    "*.env.*": ask
+    "*.pem": ask
+    "*.key": ask
+  glob: allow
+  grep: allow
+  list: allow
+  todowrite: allow
+  external_directory: ask
+  edit: ask
+  bash: ask
+  task: deny
+---
+`;
+
 export class GuardFiles {
   // launcher: fester Pfad des Hooks, damit er Updates der App übersteht; base: Einstellungen, die Claude sonst per --settings bekommt
-  constructor(private dir: string, private launcher: () => string, private base: () => Record<string, unknown>) {}
+  constructor(private dir: string, private launcher: () => string, private base: () => Record<string, unknown>, private ocDir = "") {}
   private file(id: string, ext: string) { if (!/^[a-f0-9]+$/.test(id)) throw new Error("Vorfall ungültig"); return join(this.dir, id + ext); }
   write(r: Run) {
     if (r.protection !== "hook") return;
@@ -25,6 +50,12 @@ export class GuardFiles {
   // Startargumente mit Wächter. Wirft, wenn er sich nicht einrichten lässt: dann startet der Agent nicht
   args(r: Run, kind: string, args: string[]): string[] {
     if (r.protection === "sandbox" && kind === "codex") return ["--sandbox", "read-only", "--ask-for-approval", "on-request", ...without(args, ["--sandbox", "-s", "--ask-for-approval", "-a"])];
+    if (r.protection === "ask" && kind === "opencode") {
+      if (!this.ocDir) throw new Error("Ordner von opencode unbekannt");
+      mkdirSync(join(this.ocDir, "agent"), { recursive: true });
+      writeAtomic(join(this.ocDir, "agent", OC_PROFILE + ".md"), OC_TEXT, 0o600, true);
+      return ["--agent", OC_PROFILE, ...without(args, ["--agent"]).filter(x => x !== "--auto")];
+    }
     if (r.protection !== "hook" || kind !== "claude") return args;
     this.write(r);
     const f = this.file(r.id, ".settings.json");

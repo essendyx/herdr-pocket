@@ -136,7 +136,7 @@
     const btn = (k, v, on, inner) => '<button type="button" data-pick="' + ctx + '" data-eng="' + esc(e) + '" data-k="' + k + '" data-val="' + esc(v) + '" aria-pressed="' + on + '">' + inner + '</button>';
     const gid = "pk-" + ctx;
     return '<div class="field" role="group" aria-labelledby="' + gid + 'm"><label id="' + gid + 'm">Modell</label><div class="radios">' + ((ctx === "job" || ctx === "new") ? btn("model", "", !sel?.model, '<span class="r"></span><span><b>Standardmodell</b></span>') : "") + c.models.map(x => btn("model", x.id, !!sel?.model && x.id === p.model || ctx === "cfg" && x.id === p.model, '<span class="r"></span><span><b data-noi18n>' + esc(x.name) + '</b>' + (x.id === c.model && c.models.length > 1 ? ' <small class="muted">Vorgabe</small>' : "") + (x.desc ? '<small' + (e === "claude" ? "" : " data-noi18n") + '>' + esc(x.desc) + '</small>' : "") + '</span>')).join("") + '</div></div>' +
-      (ctx === "new" && e === "opencode" ? modeField(engModes(e), sel && sel.mode, x => btn("mode", x.v, x.v === ((sel && sel.mode) || engModes(e)[0].v), esc(x.s)), gid) : "") +
+      (ctx === "new" && e === "opencode" && !(sel && sel.noMode) ? modeField(engModes(e), sel && sel.mode, x => btn("mode", x.v, x.v === ((sel && sel.mode) || engModes(e)[0].v), esc(x.s)), gid) : "") +
       (m.efforts.length ? '<div class="field" role="group" aria-labelledby="' + gid + 'e"><label id="' + gid + 'e">Effort</label><div class="segw">' + m.efforts.map(x => btn("effort", x, x === p.effort, esc(EFF[x] || x))).join("") + '</div><div class="hint">Mehr Effort heißt gründlicher, aber langsamer und teurer.</div></div>' : "");
   }
   // Feld Modus (Knöpfe nebeneinander) mit der Beschreibung des gewählten

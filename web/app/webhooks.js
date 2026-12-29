@@ -3,7 +3,7 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, API, esc, state, T, PL, toast } = H;
+  const { $, API, EFF, esc, state, T, PL, toast } = H;
   const BASE = "/api/webhooks";
   let v = null, ed = null, all = false;
 
@@ -12,17 +12,18 @@
   const small = (t, cls) => (t ? "<small" + (cls ? ' class="' + cls + '"' : "") + ">" + esc(t) + "</small>" : "");
   const btn = (attr, val, label, cls) => '<button type="button" class="btn small' + (cls ? " " + cls : "") + '" ' + attr + '="' + esc(val) + '">' + esc(label) + "</button>";
   const RIGHTS = () => ({ report: T("Nur untersuchen und melden"), fix: T("Auch neu starten") });
-  const protOf = e => ((v.engines.find(x => x.id === e) || {}).protection) || "none";
+  // Leer: der Standard-Agent der App
+  const engOf = e => e || v.standard, protOf = e => ((v.engines.find(x => x.id === engOf(e)) || {}).protection) || "none";
   const kindName = e => H.KIND_NAME[e] || e;
 
   // ---------- Liste und Verlauf ----------
   const EV = {
     event: e => T("Meldung: {dienst}", e), down: e => T("Ausfall: {dienst}", e), up: e => T("Wieder da: {dienst}", e), flap: e => T("{dienst} war gleich wieder da, kein Agent", e),
     info: e => (e.dienst ? T("Hinweis zu {dienst}, kein Agent", e) : T("Testnachricht angekommen")), test: () => T("Test ausgelöst"), paused: e => T("Pausiert, nicht beachtet: {dienst}", e),
-    agent: e => T("Agent gestartet: {dienst}", e), "agent-failed": e => T("Agent ließ sich nicht starten: {dienst}", e), told: e => T("Nachricht an den Agent: {dienst}", e),
+    agent: e => T("Agent gestartet: {dienst}", e), fallback: () => T("Auf den Standard ausgewichen"), "agent-failed": e => T("Agent ließ sich nicht starten: {dienst}", e), told: e => T("Nachricht an den Agent: {dienst}", e),
     wait: e => T("Kein Agent frei, wartet: {dienst}", e), limit: e => T("Kein weiterer Agent: {dienst}", e), lift: () => T("Rückfragen erlaubt"),
   };
-  const BAD = /^(down|agent-failed|limit)$/;
+  const BAD = /^(down|agent-failed|fallback|limit)$/;
   function logRow(e) {
     const text = (EV[e.kind] || (() => e.kind))({ dienst: e.service || "" }) + (e.n > 1 ? " · " + T("{n}-mal", { n: e.n }) : ""), h = v.hooks.find(x => x.id === e.hook);
     const chat = e.run && e.dir && e.kind === "agent", lift = e.kind === "agent" && e.level === "report" && e.protection === "hook" && e.live !== "gone";
@@ -30,8 +31,9 @@
       (chat ? '<div class="whbtns">' + btn("data-wh-chat", e.run, T("Zum Chat")) + (lift ? btn("data-wh-lift", e.run, T("Rückfragen erlauben")) : "") + "</div>" : "") + "</div></div>";
   }
   function hookRow(h) {
-    const sub = [h.project, kindName(h.engine), RIGHTS()[h.rights], h.on ? "" : T("pausiert")].filter(Boolean).join(" · "), open = v.open.filter(i => i.hook === h.id).length;
-    return '<div class="row col whhook"><div class="whtop"><div class="lbl">' + esc(h.name) + small(sub) + (h.protection === "none" ? small(T("Rechte lassen sich bei diesem Agent nicht erzwingen"), "derr") : "") + (open ? small(PL(open, "{n} Ausfall offen", "{n} Ausfälle offen"), "derr") : "") + "</div>" +
+    const n = h.now || {}, eng = n.engine ? kindName(n.engine) + (h.engine ? "" : " (" + T("Standard") + ")") : T("kein Agent");
+    const sub = [h.project, eng, n.model ? H.engModelName(n.engine, n.model) : "", n.effort ? T("Effort {stufe}", { stufe: EFF[n.effort] || n.effort }) : "", RIGHTS()[h.rights], h.on ? "" : T("pausiert")].filter(Boolean).join(" · "), open = v.open.filter(i => i.hook === h.id).length;
+    return '<div class="row col whhook"><div class="whtop"><div class="lbl">' + esc(h.name) + small(sub) + (!h.now ? small(T("Kein Agent eingerichtet, den dieser Webhook nutzen darf. Meldungen warten."), "derr") : (h.gone ? small(h.gone, "derr") : "") + (h.protection === "none" ? small(T("Rechte lassen sich bei diesem Agent nicht erzwingen"), "derr") : "")) + (open ? small(PL(open, "{n} Ausfall offen", "{n} Ausfälle offen"), "derr") : "") + "</div>" +
       '<button type="button" class="switch" role="switch" data-wh-on="' + esc(h.id) + '" aria-checked="' + h.on + '" aria-label="' + esc(T("Webhook {name} aktiv", { name: h.name })) + '"></button></div>' +
       '<div class="whbtns">' + btn("data-wh-edit", h.id, T("Bearbeiten")) + btn("data-wh-test", h.id, T("Testen")) + btn("data-wh-token", h.id, T("Neue Adresse")) + btn("data-wh-del", h.id, T("Löschen"), "danger") + "</div></div>";
   }
@@ -57,9 +59,10 @@
   async function open(id) {
     const h = id && v.hooks.find(x => x.id === id);
     await H.loadModels(true);
-    const e = v.engines.find(x => x.protection === "hook") || v.engines[0];
-    ed = h ? { ...h, tools: h.tools.join(", "), costLimit: h.costLimit === null ? "" : String(h.costLimit) }
-      : { id: null, name: "", kind: "kuma", project: v.projects[0], engine: e.id, model: "", effort: "", mode: "", costLimit: "", instruction: v.templates.kuma, rights: "report", tools: "", unguarded: false, delay: 60, maxAgents: 1 };
+    // Nicht mehr Verfügbares gleich durch den Standard ersetzen, so wie es auch beim Start läuft
+    const now = h && h.now, gone = !h ? {} : !now || h.engine && now.engine !== h.engine ? { engine: "", model: "", effort: "", mode: "", unguarded: false } : { model: now.model, effort: now.effort, mode: h.engine ? now.mode : "" };
+    ed = h ? { ...h, ...gone, tools: h.tools.join(", "), costLimit: h.costLimit === null ? "" : String(h.costLimit) }
+      : { id: null, name: "", kind: "kuma", project: v.projects[0], engine: "", model: "", effort: "", mode: "", costLimit: "", instruction: v.templates.kuma, rights: "report", tools: "", unguarded: false, delay: 60, maxAgents: 1 };
     ed.sample = JSON.stringify(v.sample, null, 2);
     sheet();
   }
@@ -107,23 +110,29 @@
     f.focus(); f.setSelectionRange(a + x.length, a + x.length);
   }
   const PROT = () => ({
-    hook: T("Die App prüft jeden Werkzeugaufruf und lehnt ab, was nicht sicher nur liest."),
-    sandbox: T("Codex läuft in seiner Sandbox nur mit Lesezugriff. Befehle ins Netz und Änderungen musst du freigeben, auch reines Nachsehen auf anderen Rechnern."),
-    none: T("Bei diesem Agent kann die App nichts erzwingen. Die Grenzen stehen nur in seiner Anweisung."),
+    hook: T("Rechte werden erzwungen: Die App prüft jeden Werkzeugaufruf und lehnt ab, was nicht sicher nur liest."),
+    sandbox: T("Rechte werden über Rückfragen erzwungen: Codex liest in seiner Sandbox. Befehle ins Netz und Änderungen musst du freigeben, auch reines Nachsehen auf anderen Rechnern."),
+    ask: T("Rechte werden über Rückfragen erzwungen: Er liest nur Dateien im Projekt, jeden Befehl musst du freigeben."),
+    none: T("Rechte lassen sich nicht erzwingen: Die Grenzen stehen nur in seiner Anweisung."),
   });
+  // Agent-Arten mit dem, was sich bei ihnen durchsetzen lässt, schon vor der Wahl sichtbar
+  function engineHTML() {
+    const row = (id, name, sub) => { const p = protOf(id); return '<button type="button" data-wh-set="engine" data-val="' + esc(id) + '" aria-pressed="' + (ed.engine === id) + '"><span class="r"></span><span><b>' + esc(name) + "</b>" + (sub ? small(sub) : "") + small(PROT()[p], p === "none" ? "derr" : "") + "</span></button>"; };
+    return '<div class="radios">' + row("", T("Standard"), T("Agent, Modell und Effort aus den Einstellungen, zurzeit {agent}", { agent: kindName(v.standard) })) + v.engines.map(x => row(x.id, kindName(x.id))).join("") + "</div>";
+  }
   function sheetHTML() {
-    const e = ed, p = protOf(e.engine), modes = e.engine === "claude" ? H.MODES : [], mode = modes.find(m => m.v === e.mode) || modes.find(m => m.v === "auto");
+    const e = ed, p = protOf(e.engine), claude = engOf(e.engine) === "claude", modes = e.engine === "claude" ? H.MODES : [], mode = modes.find(m => m.v === e.mode) || modes.find(m => m.v === "auto");
     return '<div class="grab"></div><h2>' + esc(e.id ? T("Webhook bearbeiten") : T("Neuer Webhook")) + "</h2>" +
       field(T("Name"), input("whName", e.name, T("z. B. Uptime Kuma")), "whName") +
       field(T("Vorlage"), chips("kind", [["kuma", "Uptime Kuma"], ["json", T("Allgemein (JSON)")]], e.kind) + hint(e.kind === "json" ? T("Für alles, was JSON schicken kann.") : T("Versteht Ausfall und Wiederkehr aus Uptime Kuma."))) +
       promptHTML() +
       field(T("Projekt"), '<select id="whProj">' + [...new Set([e.project, ...v.projects])].map(x => '<option value="' + esc(x) + '"' + (x === e.project ? " selected" : "") + ">" + esc(x) + "</option>").join("") + "</select>" + hint(T("Hier startet der Agent.")), "whProj") +
-      field(T("Agent"), chips("engine", v.engines.map(x => [x.id, kindName(x.id)]), e.engine) + hint(PROT()[p], p === "none" ? "derr" : "")) +
+      field(T("Agent"), engineHTML() + (e.gone ? hint(e.gone, "derr") : "")) +
       (p === "none" ? '<div class="row jrow"><div class="lbl">' + esc(T("Trotzdem verwenden")) + small(T("Eine untergeschobene Meldung könnte diesen Agent zu Änderungen verleiten.")) + '</div><button type="button" class="switch" role="switch" data-wh-ung aria-checked="' + !!e.unguarded + '" aria-label="' + esc(T("Trotzdem verwenden")) + '"></button></div>' : "") +
-      field(T("Was der Agent darf"), chips("rights", Object.entries(RIGHTS()), e.rights) + hint(e.rights === "fix" ? T("Zusätzlich darf er einzelne Dienste und Container neu starten, höchstens zwei. Löschen, Updates und Konfiguration fragen dich immer.") : T("Er liest Logs und Zustände und schlägt eine Lösung vor. Ändern kann er nichts."))) +
-      H.pickFields("new", e.engine, e) +
+      field(T("Was der Agent darf"), chips("rights", Object.entries(RIGHTS()), e.rights) + hint(p === "none" ? T("Das steht nur in seiner Anweisung, die App kann es nicht durchsetzen.") : p !== "hook" ? (e.rights === "fix" ? T("Er darf Neustarts vorschlagen und ausführen, jeder braucht deine Freigabe. Alles andere fragt dich auch.") : T("Er soll nur nachsehen und eine Lösung vorschlagen. Was mehr als Lesen ist, fragt dich vorher.")) : e.rights === "fix" ? T("Zusätzlich darf er einzelne Dienste und Container neu starten, höchstens zwei. Löschen, Updates und Konfiguration fragen dich immer.") : T("Er liest Logs und Zustände und schlägt eine Lösung vor. Ändern kann er nichts."))) +
+      (e.engine ? H.pickFields("new", e.engine, { ...e, noMode: true }) : "") +
       (modes.length ? field(T("Modus"), chips("mode", modes.map(m => [m.v, T(m.s)]), mode && mode.v)) : "") +
-      (e.engine === "claude" ? field(T("Kostenlimit in Dollar"), input("whCost", e.costLimit, T("leer: wie in den Einstellungen, 0: keins"), ' inputmode="decimal"'), "whCost") : "") +
+      (claude ? field(T("Kostenlimit in Dollar"), input("whCost", e.costLimit, T("leer: wie in den Einstellungen, 0: keins"), ' inputmode="decimal"'), "whCost") : "") +
       field(T("Wartezeit vor dem Start"), '<select id="whDelay">' + v.delays.map(s => '<option value="' + s + '"' + (s === e.delay ? " selected" : "") + ">" + esc(delayName(s)) + "</option>").join("") + "</select>" + hint(T("Weitere Meldungen in dieser Zeit kommen zum selben Agent. Ist ein Dienst vorher wieder da, startet keiner.")), "whDelay") +
       field(T("Agents gleichzeitig"), chips("maxAgents", v.maxAgents.map(n => [n, String(n)]), e.maxAgents)) +
       (p === "hook" ? field(T("Zusätzliche Werkzeuge (optional)"), input("whTools", e.tools, "mcp__wiki__read, mcp__wiki__search*") + hint(T("MCP-Werkzeuge, die der Agent ohne Rückfrage nutzen darf. Trag nur lesende ein, die App prüft das nicht.")), "whTools") : "") +
@@ -140,7 +149,7 @@
     if (!ed || ed.saving) return;
     const e = ed, p = H.pickOf(e.engine, e) || {}, num = String(e.costLimit).trim().replace(",", ".");
     const body = { name: e.name, kind: e.kind, project: e.project, engine: e.engine, model: e.model ? p.model || "" : "", effort: e.model ? p.effort || "" : e.effort || "", rights: e.rights, tools: e.tools, unguarded: !!e.unguarded, delay: e.delay, maxAgents: e.maxAgents, instruction: e.instruction,
-      ...(e.mode ? { mode: e.mode } : {}), ...(e.engine === "claude" ? { costLimit: num === "" ? null : num } : {}) };
+      ...(e.mode ? { mode: e.mode } : {}), ...(engOf(e.engine) === "claude" ? { costLimit: num === "" ? null : num } : {}) };
     e.saving = true; sheet();
     act(e.id ? API.put(url(e.id), body) : API.post(BASE, body)).then(x => {
       if (ed === e) { ed = null; $("#sheetHost").innerHTML = ""; }
@@ -185,7 +194,7 @@
     }
     if (d.whSet && ed) {
       read();
-      if (d.whSet === "engine" && d.val !== ed.engine) Object.assign(ed, { model: "", effort: "", mode: "", unguarded: false });
+      if (d.whSet === "engine") { ed.gone = ""; if (d.val !== ed.engine) Object.assign(ed, { model: "", effort: "", mode: "", unguarded: false }); }
       // Andere Vorlage: ihr Prompt ersetzt den alten nur, wenn du ihn nicht geändert hast
       if (d.whSet === "kind" && d.val !== ed.kind) { if (!ed.instruction.trim() || ed.instruction.trim() === v.templates[ed.kind]) ed.instruction = v.templates[d.val]; ed.preview = null; }
       ed[d.whSet] = d.whSet === "maxAgents" ? Number(d.val) : d.val; sheet(); return true;

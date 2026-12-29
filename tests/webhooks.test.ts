@@ -1,23 +1,24 @@
 // Eingehende Webhooks: Meldungen lesen, Vorfälle, Bündeln und Grenzen, mit Attrappen statt herdr
 import { test, expect } from "bun:test";
 import { fillInstruction, startPrompt, TEMPLATES } from "../server/webhooktext.ts";
-import { LIMITS, SAMPLES, Webhooks, cleanState, cleanWebhooks, mergeWebhook, newToken, parseGeneric, parseKuma, previewHook, protectionOf, shrink, tokenHash, tokenOk, type HookChecks, type Live, type Run, type Webhook } from "../server/webhooks.ts";
+import { LIMITS, SAMPLES, Webhooks, cleanState, cleanWebhooks, mergeWebhook, newToken, parseGeneric, parseKuma, goneText, previewHook, protectionOf, resolveAgent, shrink, tokenHash, tokenOk, type HookChecks, type Live, type Run, type Webhook } from "../server/webhooks.ts";
 import { GuardFiles } from "../server/webhookfiles.ts";
 import { mkdtempSync, readFileSync, readdirSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
-const checks: HookChecks = { projects: () => ["infra"], engines: () => ["claude", "codex", "opencode"], protection: e => protectionOf(e, false), model: (_e, model, effort) => (model === "falsch" ? "Unbekanntes Modell" : { model, effort }), modes: e => (e === "claude" ? ["auto", "default"] : []) };
+const checks: HookChecks = { projects: () => ["infra"], engines: () => ["claude", "codex", "opencode", "agy"], standard: () => "claude", protection: e => protectionOf(e, false), model: (_e, model, effort) => (model === "falsch" ? "Unbekanntes Modell" : { model, effort }), modes: e => (e === "claude" ? ["auto", "default"] : []) };
+const avail = { ...checks };   // was es gerade gibt, Tests ändern es
 const make = (b: any = {}): Webhook => mergeWebhook({ name: "Kuma", project: "infra", ...b }, undefined, checks, "de", 1);
 export const kuma = (id: number, status: number, name = "Dienst " + id, more: any = {}) => ({ heartbeat: { monitorID: id, status, msg: status ? "200 OK" : "connect ECONNREFUSED", time: "2026-12-29 12:00:00", ...more.heartbeat }, monitor: { id, name, type: "http", url: "http://10.0.0.5:8080/health", basic_auth_pass: "GEHEIM", ...more.monitor }, msg: "[" + name + "]" });
 
 function rig(b: any = {}, hooks = [make(b)]) {
-  const x = { now: 1_000_000_000, hooks, started: [] as { run: Run; text: string; title: string }[], sent: [] as { run: string; text: string }[], pushes: [] as string[], live: new Map<string, Live>(), restarts: new Map<string, number[]>(), full: false, ready: true, fail: "", guards: [] as string[], hold: null as Promise<void> | null };
+  const x = { avail: { ...avail }, uses: [] as Webhook[], now: 1_000_000_000, hooks, started: [] as { run: Run; text: string; title: string }[], sent: [] as { run: string; text: string }[], pushes: [] as string[], live: new Map<string, Live>(), restarts: new Map<string, number[]>(), full: false, ready: true, fail: "", guards: [] as string[], hold: null as Promise<void> | null };
   const w = new Webhooks({
     hooks: () => x.hooks, state: cleanState({}), save() {},
-    async start(_h, run, prompt, title) { if (x.hold) await x.hold; if (x.fail) throw new Error(x.fail); x.started.push({ run, text: prompt.text, title }); const pane = "p" + x.started.length; x.live.set(pane, "busy"); return { pane, dir: "/src/infra" }; },
+    async start(use, run, prompt, title) { x.uses.push(use); if (x.hold) await x.hold; if (x.fail) throw new Error(x.fail); x.started.push({ run, text: prompt.text, title }); const pane = "p" + x.started.length; x.live.set(pane, "busy"); return { pane, dir: "/src/infra" }; },
     async send(run, t) { if ((x.live.get(run.pane) || "gone") === "gone") return false; x.sent.push({ run: run.id, text: t.text }); return true; },
-    live: r => x.live.get(r.pane) || "gone", guard: r => { x.guards.push(r.level); }, restarts: r => x.restarts.get(r.id) || [], protection: e => protectionOf(e, false),
+    live: r => x.live.get(r.pane) || "gone", guard: r => { x.guards.push(r.level); }, restarts: r => x.restarts.get(r.id) || [], resolve: h => resolveAgent(h, x.avail),
     ready: () => x.ready, full: () => x.full, notify: t => { x.pushes.push(t); }, lang: () => "de", now: () => x.now,
   });
   const go = async (sec: number) => { x.now += sec * 1000; await w.tick(); };
@@ -27,14 +28,45 @@ function rig(b: any = {}, hooks = [make(b)]) {
 
 test("Einstellungen: Vorgaben, Prüfung, strenge Werte bei Unbekanntem", () => {
   const h = make();
-  expect(h).toMatchObject({ kind: "kuma", engine: "claude", mode: "auto", rights: "report", delay: 60, maxAgents: 1, costLimit: null, instruction: TEMPLATES.de.kuma, on: true, tools: [] });
-  for (const b of [{ name: "" }, { project: "../x" }, { engine: "agy" }, { model: "falsch" }, { mode: "bypass" }, { rights: "alles" }, { delay: 7 }, { maxAgents: 99 }, { tools: "Bash" }, { tools: "mcp__x" }, { engine: "opencode" }, { kind: "x" }, { instruction: "x".repeat(LIMITS.prompt + 1) }, { costLimit: "abc" }]) expect(() => make(b)).toThrow();
-  expect(make({ engine: "opencode", unguarded: true }).unguarded).toBe(true);
+  expect(h).toMatchObject({ kind: "kuma", engine: "", model: "", effort: "", mode: "", rights: "report", delay: 60, maxAgents: 1, costLimit: null, instruction: TEMPLATES.de.kuma, on: true, tools: [] });
+  for (const b of [{ name: "" }, { project: "../x" }, { engine: "gibtsnicht" }, { engine: "claude", model: "falsch" }, { engine: "claude", mode: "bypass" }, { rights: "alles" }, { delay: 7 }, { maxAgents: 99 }, { tools: "Bash" }, { tools: "mcp__x" }, { engine: "agy" }, { kind: "x" }, { instruction: "x".repeat(LIMITS.prompt + 1) }, { costLimit: "abc" }]) expect(() => make(b)).toThrow();
+  expect(make({ engine: "agy", unguarded: true }).unguarded).toBe(true);
+  expect(make({ engine: "claude" }).mode).toBe("auto");
   expect(make({ unguarded: true }).unguarded).toBe(false);
   expect(make({ tools: "mcp__wiki__read, mcp__wiki__list*" }).tools).toEqual(["mcp__wiki__read", "mcp__wiki__list*"]);
   const n = mergeWebhook({ on: false }, { ...h, hash: tokenHash("a") }, checks, "de");
   expect(n).toMatchObject({ id: h.id, on: false, hash: tokenHash("a"), name: "Kuma" });
   expect(cleanWebhooks([{ ...n, rights: "???", delay: 5, on: "ja" }, { id: "x" }])).toMatchObject([{ rights: "report", delay: 60, on: false }]);
+});
+
+test("Ausweichen: nur was fehlt, nie auf einen Agent ohne erzwingbare Rechte, Pausieren geht immer", () => {
+  const h = make({ engine: "codex", model: "m1", effort: "high" }), c = { ...checks };
+  expect(resolveAgent(h, c)).toMatchObject({ engine: "codex", model: "m1", effort: "high", protection: "sandbox", gone: [] });
+  // Effort, dann Modell, dann Agent-Art
+  c.model = (_e, m, e) => (e === "high" ? "x" : { model: m, effort: e }); expect(resolveAgent(h, c)).toMatchObject({ model: "m1", effort: "", gone: [{ what: "effort", value: "high" }] });
+  c.model = (_e, m, e) => (m === "m1" ? "x" : { model: m, effort: e }); expect(resolveAgent(h, c)).toMatchObject({ engine: "codex", model: "", effort: "", gone: [{ what: "model", value: "m1" }] });
+  c.engines = () => ["agy", "claude"]; expect(resolveAgent(h, c)).toMatchObject({ engine: "claude", model: "", mode: "auto", gone: [{ what: "engine", value: "codex" }] });
+  // Codex jetzt im Container: Rechte nicht mehr erzwingbar
+  expect(resolveAgent(h, { ...checks, protection: e => protectionOf(e, true) })).toMatchObject({ engine: "claude", gone: [{ what: "rights", value: "codex" }] });
+  c.engines = () => ["agy"]; c.standard = () => "agy"; expect(resolveAgent(h, c)).toBeNull(); expect(resolveAgent({ ...h, unguarded: true }, c)).toBeNull();
+  expect(resolveAgent(make({ engine: "agy", unguarded: true }), c)).toMatchObject({ engine: "agy", unguarded: true, gone: [] });
+  // Standard folgt den Einstellungen, der Kostendeckel gilt nur bei Claude
+  const s = make({ costLimit: 3 }); expect(resolveAgent(s, checks)).toMatchObject({ engine: "claude", costLimit: 3 });
+  expect(resolveAgent(s, { ...checks, standard: () => "opencode" })).toMatchObject({ engine: "opencode", costLimit: null, protection: "ask", gone: [] });
+  expect(mergeWebhook({ on: false }, h, { ...checks, engines: () => [], protection: () => "none", model: () => "x" }, "de")).toMatchObject({ on: false, engine: "codex", model: "m1" });
+  for (const l of ["de", "en"] as const) expect(goneText({ engine: "claude", gone: [{ what: "engine", value: "codex" }, { what: "model", value: "m1" }] }, l)).toContain("m1");
+});
+
+test("Modell weg: die Meldung läuft mit dem Standard, ein Push je Änderung; ohne erlaubten Agent wartet sie", async () => {
+  const t = rig({ kind: "json", engine: "codex", model: "m1", delay: 0 }), ev = async (n: number) => { t.w.receive(t.h, parseGeneric({ n })); await t.go(1); t.x.live.clear(); };
+  await ev(1); expect([t.x.uses[0].model, t.x.pushes]).toEqual(["m1", []]);
+  t.x.avail.model = (_e, m, e) => (m === "m1" ? "weg" : { model: m, effort: e });
+  await ev(2); await ev(3); expect([t.x.uses.map(u => u.engine + ":" + u.model), t.x.pushes]).toEqual([["codex:m1", "codex:", "codex:"], ["Webhook Kuma"]]);
+  t.x.avail.engines = () => ["claude"]; await ev(4); expect([t.x.uses[3].engine, t.x.started[3].run.protection, t.x.pushes.length]).toEqual(["claude", "hook", 2]);
+  t.x.avail.engines = () => []; await ev(5); await t.go(60); expect([t.x.uses.length, t.x.pushes.length, t.w.state.incidents.length]).toEqual([4, 3, 1]);
+  // Wieder da: die wartende Meldung läuft, beim nächsten Ausfall des Modells meldet er sich neu
+  t.x.avail.engines = checks.engines; t.x.avail.model = checks.model; await t.go(5); expect([t.x.uses[4].model, t.w.state.incidents.length, t.w.state.notes]).toEqual(["m1", 0, {}]);
+  expect(t.kinds()).toContain("fallback");
 });
 
 test("Token: nur der Hash zählt", () => {
@@ -100,6 +132,8 @@ test("Vorschau: derselbe Text wie beim Start, auch für ungespeicherte Einstellu
   expect(previewHook({ kind: "json", instruction: "{{a.b}} {{c}}", sample: { a: { b: 1 } } }, prot, "de")).toMatchObject({ event: "event", missing: ["c"] });
   const i: any = { ...parseKuma(SAMPLES.kuma(false)), status: "down", since: 0 };
   expect(previewHook(draft, prot, "de", 0).text).toBe(startPrompt(make(draft), [i], "hook", "de").text);
+  // Vom Wächter ist nur die Rede, wo es ihn gibt
+  for (const e of ["codex", "opencode"]) expect(previewHook({ ...draft, engine: e }, prot, "de").text).not.toContain("Wächter der App lehnt");
   // Die Vorlage nutzt nur Platzhalter, die es gibt
   for (const l of ["de", "en"] as const) for (const kind of ["kuma", "json"]) for (const up of [false, true]) expect(previewHook({ kind, up }, prot, l).missing).toEqual([]);
 });
@@ -251,6 +285,9 @@ test("Wächterdateien und Startargumente", () => {
   expect(f.args(run, "claude", ["--settings", "/alt.json", "--resume", "s"])).toEqual(["--settings", join(dir, "ab12.settings.json"), "--resume", "s"]);
   expect(JSON.parse(readFileSync(join(dir, "ab12.settings.json"), "utf8"))).toEqual({ tui: "default", disableAllHooks: false, hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "/x/guard", args: [dir, "ab12"], timeout: 15, onFailure: "block" }] }] } });
   expect(f.args({ ...run, protection: "sandbox" }, "codex", ["--sandbox", "danger-full-access", "resume", "s"])).toEqual(["--sandbox", "read-only", "--ask-for-approval", "on-request", "resume", "s"]);
+  const oc = mkdtempSync(join(tmpdir(), "oc-")), g = new GuardFiles(oc, () => "/x", () => ({}), oc);
+  expect(g.args({ ...run, protection: "ask" }, "opencode", ["--session", "s", "--agent", "build", "--auto"])).toEqual(["--agent", "alfred-webhook", "--session", "s"]);
+  expect(readFileSync(join(oc, "agent", "alfred-webhook.md"), "utf8")).toContain('"*": ask');
   f.clean(new Set()); expect(readdirSync(dir)).toEqual([]);
   expect(() => new GuardFiles(join(dir, "mit leer"), () => "x", () => ({})).args(run, "claude", [])).toThrow();
 });
