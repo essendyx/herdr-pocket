@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { browserStatus, restartBrowser, toolPath, type Run } from "../server/browserctl.ts";
+import { browserStatus, CHROME_RESTART, restartBrowser, restartChrome, toolPath, type Run } from "../server/browserctl.ts";
 
 // Gefälschte Befehle: Antworten je nach Befehlsanfang, alle Aufrufe werden mitgeschrieben
 function fakeRun(answers: Record<string, { code?: number; out: string }>) {
@@ -59,4 +59,34 @@ test("browserStatus im Docker-Betrieb: kein docker inspect, Zustand aus dem DevT
   expect(s.container.state).toBe("running");
   const down = (async () => { throw new Error("weg"); }) as any;
   expect((await browserStatus(run, down, { docker: true })).container.state).toBe("fehlt");
+});
+
+test("restartChrome: nur der Prozess im laufenden Container, kein docker restart", async () => {
+  const { run, calls } = fakeRun({ "docker exec browser": { out: "" } });
+  await restartChrome(run);
+  expect(calls).toEqual([["docker", "exec", "browser", "sh", "-c", CHROME_RESTART]]);
+});
+
+test("restartChrome: verständliche Meldungen", async () => {
+  const say = (code: number, out = "") => restartChrome(fakeRun({ "docker exec": { code, out } }).run);
+  await expect(say(3)).rejects.toThrow("Browser-Image kann Chrome nicht einzeln");
+  await expect(say(4)).rejects.toThrow("kam nach dem Neustart nicht zurück");
+  await expect(say(1, "Error response from daemon: container 19b1 is not running")).rejects.toThrow("Der Container läuft nicht");
+  await expect(say(1, "Error response from daemon: No such container: browser")).rejects.toThrow("Der Container läuft nicht");
+  await expect(say(126, "kaputt")).rejects.toThrow("Neustart ging nicht: kaputt");
+});
+
+test("restartChrome im Docker-Betrieb: Auftrag an ctl, alter Steuerdienst wird erklärt", async () => {
+  const { run, calls } = fakeRun({});
+  const sent: string[] = [];
+  await restartChrome(run, async cmd => { sent.push(cmd); return { ok: true, msg: "ok" }; });
+  expect(calls).toEqual([]);
+  expect(sent).toEqual(["restart-chrome"]);
+  await expect(restartChrome(run, async () => ({ ok: false, msg: "Ungültiger Auftrag" }))).rejects.toThrow("Steuerdienst ist noch auf altem Stand");
+  await expect(restartChrome(run, async () => ({ ok: false, msg: "ctl antwortet nicht" }))).rejects.toThrow("ctl antwortet nicht");
+});
+
+test("Das Skript für Chrome steht wortgleich in docker/ctl.sh", async () => {
+  const sh = await Bun.file(new URL("../docker/ctl.sh", import.meta.url)).text();
+  expect(sh.split("cat <<'CHROME'\n")[1].split("\nCHROME\n")[0]).toBe(CHROME_RESTART);
 });

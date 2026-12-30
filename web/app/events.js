@@ -150,6 +150,7 @@
     if (t.hasAttribute("data-browser-kbd")) { toggleKbd(); return; }
     if (t.hasAttribute("data-browser-zoom")) { toggleBZoom(); return; }
     if (t.hasAttribute("data-browser-repair")) { H.repairBrowser(); return; }
+    if (t.hasAttribute("data-browser-restart")) { H.restartMenu(t); return; }
     if (t.hasAttribute("data-browser-reload")) { $("#browserFrame").innerHTML = ""; renderBrowser(); return; }
     if (t.dataset.approve) { e.stopPropagation(); answer(t.dataset.approve, 1, t.dataset.hash); return; }
     if (t.dataset.always) { e.stopPropagation(); answer(t.dataset.always, Number(t.dataset.n), t.dataset.hash); return; }

@@ -1239,6 +1239,8 @@ input, textarea, select { font-size: 16px !important; }
 /* Handytastatur im Browser-Tab */
 .bhead .kbdbtn { display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px; flex-shrink: 0; }
 .bhead .kbdbtn svg { width: 18px; height: 18px; }
+/* Handy: nur das Symbol, damit neben den Knöpfen Platz für die Agents bleibt, die den Browser nutzen */
+@media (max-width: 599px) { .bhead { gap: 5px; } .bhead .kbdbtn { padding: 9px; } .bhead .kbdbtn span { display: none; } }
 .bhead .kbdbtn[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg, #fff); border-color: var(--accent); }
 
 /* Einstellungen: Spracheingabe und Browser */
