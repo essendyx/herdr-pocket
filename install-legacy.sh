@@ -675,7 +675,7 @@ services:
       - PGID=$(id -g)
       - TZ=$(timedatectl show -p Timezone --value 2>/dev/null || echo Europe/Berlin)
       - SELKIES_ALLOWED_ORIGINS=$ORIGIN
-      - CHROME_CLI=--remote-debugging-port=9222 --user-data-dir=/config/cdp-profile
+      - CHROME_CLI=--remote-debugging-port=9222 --user-data-dir=/config/cdp-profile --profile-directory=Default
     volumes:
       - $BROWSER_DIR/config:/config
       - $BROWSER_DIR/config/.config/google-chrome:/config/cdp-profile

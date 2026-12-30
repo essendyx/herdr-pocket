@@ -237,7 +237,7 @@ function startServer() {
       if (u.pathname.startsWith("/api/talk/")) return new Response(JSON.stringify({ t: "delta", v: "Hallo! Der Agent baut gerade den Login. " }) + "\n" + JSON.stringify({ t: "done", text: "Hallo! Der Agent baut gerade den Login.", tasks: fake.talkConfirm ? [fake.talkConfirm] : [] }) + "\n" + (fake.talkConfirm ? JSON.stringify({ t: "confirm", v: fake.talkConfirm }) + "\n" : ""), { headers: { "content-type": "application/x-ndjson" } });
       if (u.pathname === "/api/tts") return new Response(new Uint8Array([1, 2, 3]), { headers: { "content-type": "audio/mpeg" } });
       if (u.pathname === "/api/settings/browser") return J(BSTAT);
-      if (u.pathname === "/api/settings/browser/restart") return J({ ok: true });
+      if (u.pathname === "/api/settings/browser/restart" || u.pathname === "/api/settings/browser/restart-chrome") return J({ ok: true });
       if (u.pathname === "/api/settings") {
         const cur: any = { notify: { blocked: true, done: true, working: false }, quiet: true, name: "Werkbank", ...(fake.BRIEF === undefined ? {} : { brief: fake.BRIEF }), ...(fake.MD ? { modelDefaults: fake.MD } : {}), ...(fake.ROWS ? { agentRows: fake.ROWS } : {}), ...(fake.PREFS_UNSYNCED ? {} : { clock: "" }), ...(fake.EFFORTS ? { effortDefaults: fake.EFFORTS } : {}) };
         // Wie der echte Server: nur Genanntes ändert sich

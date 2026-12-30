@@ -5,7 +5,7 @@
   const { $, app, esc, hasJobs, markSeen, renderConn, renderList, renderMain, renderSide, setTab, state, store, T, toast,
     usesBrowser } = H;
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
-  H.share({ openBrowser, renderAll, renderBrowser, repairBrowser, toggleBZoom, toggleKbd });
+  H.share({ openBrowser, renderAll, renderBrowser, repairBrowser, restartMenu, toggleBZoom, toggleKbd });
   // Browser-Ansicht: der Rahmen entsteht beim Öffnen des Tabs und verschwindet beim Verlassen (Stream aus), Kopfzeile bei jedem Zeichnen
   function renderBrowser() {
     const on = state.tab === "browser" && !!H.S.browser;
@@ -18,6 +18,8 @@
     if (!on) { if (fr.firstChild) fr.innerHTML = ""; bhealth = null; paintWarn(); return; }
     if (!fr.querySelector("iframe")) {
       checkBrowser();
+      // Ohne Steuerdienst kann die App im Docker-Betrieb nichts neu starten, dann fehlt der Knopf
+      H.API.get("/api/settings/browser").then(b => { const c = b.canRestart !== false; if (c !== canRestart) { canRestart = c; renderBrowser(); } }).catch(() => {});
       const f = document.createElement("iframe");
       f.src = "/browser/";
       f.title = "Browser";
@@ -33,7 +35,20 @@
     $("#browserHead").innerHTML = '<div class="brand"><b>Browser</b></div><div class="bwhos">' + who + '</div>' +
       (TOUCH() ? '<button type="button" class="iconbtn" data-browser-zoom title="Ganze Seite oder 1:1"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg></button>' : "") +
       '<button type="button" class="btn kbdbtn" data-browser-kbd aria-pressed="' + kbdOpen() + '" title="Handytastatur auf- und zumachen">' + KBD_SVG + '<span>Tastatur</span></button>' +
-      '<button type="button" class="iconbtn" data-browser-reload title="Neu verbinden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>';
+      '<button type="button" class="iconbtn" data-browser-reload title="Neu verbinden"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg></button>' +
+      (canRestart ? '<button type="button" class="iconbtn" data-browser-restart aria-haspopup="menu" title="' + (bbusy ? "Startet neu …" : "Chrome oder Container neu starten") + '"' + (bbusy ? " disabled" : "") + '><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v9"/><path d="M6.4 6.6a8 8 0 1 0 11.2 0"/></svg></button>' : "");
+  }
+  // Neustart auf Wunsch: erst wählen, dann bestätigen, denn er unterbricht jeden Agent, der den Browser gerade nutzt
+  let canRestart = true;
+  const RESTARTS = {
+    chrome: { url: "/api/settings/browser/restart-chrome", l: "Chrome neu starten", q: "Chrome neu starten?", d: "Nur Chrome startet neu, der Container läuft weiter. Tabs und Anmeldungen bleiben, Fenster weiterer Profile gehen zu." },
+    container: { url: "/api/settings/browser/restart", l: "Container neu starten", q: "Container neu starten?", d: "Der ganze Container startet neu, das dauert etwas länger. Offene Tabs gehen verloren, gespeicherte Anmeldungen bleiben." },
+  };
+  function restartMenu(btn) { H.ctxMenu(btn, Object.keys(RESTARTS).map(k => ({ l: RESTARTS[k].l, act: () => askRestart(k) })), "Browser neu starten"); }
+  function askRestart(k) {
+    const r = RESTARTS[k], users = H.S.agents.filter(usesBrowser);
+    const warn = users.length ? T("Gerade in Benutzung, wird unterbrochen: {names}.", { names: [...new Set(users.map(a => a.project))].join(", ") }) + " " : "";
+    H.confirmSheet(T(r.q), warn + T(r.d), [{ l: T(r.l), kind: users.length ? "danger" : "primary", act: () => { repairBrowser(k); } }, { l: T("Abbrechen") }], { raw: true });
   }
   // Zustand der Ansicht. Antwortet der Browser nicht oder nimmt er die Live-Verbindung nicht an, zeigt die eingebettete
   // Oberfläche nur endlos "WebSocket disconnected". Dann steht hier, was los ist, mit einem Knopf zur Abhilfe.
@@ -52,15 +67,15 @@
     if (warnShown !== html) { warnShown = html; el.innerHTML = html; }
     el.hidden = !bad;
   }
-  // Abhilfe aus der App: Chrome neu starten, kurz warten, neu prüfen und die Ansicht neu verbinden. Auch der Systemzustand
+  // Neustart aus der App: Container oder nur Chrome neu starten, kurz warten, neu prüfen und die Ansicht neu verbinden. Auch der Systemzustand
   // in den Einstellungen nutzt das; läuft schon ein Neustart, bekommt ein zweiter Aufruf denselben. Ergebnis { ok, error }.
   let brepair = null;
-  function repairBrowser() { return brepair || (brepair = doRepair().finally(() => { brepair = null; })); }
-  async function doRepair() {
-    bbusy = true; paintWarn();
+  function repairBrowser(what) { return brepair || (brepair = doRepair(RESTARTS[what] || RESTARTS.container).finally(() => { brepair = null; })); }
+  async function doRepair(what) {
+    bbusy = true; paintWarn(); renderBrowser();
     let res;
     try {
-      await H.API.post("/api/settings/browser/restart");
+      await H.API.post(what.url);
       let h = null;
       for (let i = 0; i < 10 && !(h && h.ok); i++) { await new Promise(r => setTimeout(r, REPAIR_WAIT)); h = await checkBrowser(); }
       if (h && h.ok) { toast("Browser läuft wieder"); const fr = $("#browserFrame"); if (fr) fr.innerHTML = ""; res = { ok: true }; }

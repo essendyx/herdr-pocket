@@ -1,7 +1,7 @@
 #!/bin/sh
 # Steuerdienst: der einzige Dienst mit dem Docker-Socket. Er führt nur feste Befehle aus, die die App
 # (oder ein Agent) als Datei $CTL_DIR/request.json ablegt:
-#   {"id":"<hex>","cmd":"restart-app"|"restart-herdr"|"restart-browser"|"browser-on"|"browser-off"|"update-app","tag":"sha-<hex>"|"latest"}
+#   {"id":"<hex>","cmd":"restart-app"|"restart-herdr"|"restart-browser"|"restart-chrome"|"browser-on"|"browser-off"|"update-app","tag":"sha-<hex>"|"latest"}
 # Ergebnis in $CTL_DIR/result.json: {"id":"…","ok":true|false,"msg":"…","at":<ms>}. Lebenszeichen: $CTL_DIR/alive.
 # Fortschritt von browser-on und browser-off: $CTL_DIR/browser.log ("phase pull|start|stop", dazu die Ausgabe von docker pull).
 # update-app merkt sich vorher die Image-ID der laufenden App (Tag <image>:previous), wartet nach dem Start bis zu
@@ -33,7 +33,7 @@ handle() {
   # Eine Zeile, sonst nichts: grep, cut und sed arbeiten zeilenweise und ließen weitere Zeilen durch
   case "$body" in *"$NL"*|*"$CR"*) result "" false "Ungültiger Auftrag"; return 0 ;; esac
   # Genau diese Form, sonst nichts: keine weiteren Felder, keine Sonderzeichen
-  if ! printf '%s' "$body" | grep -Eqx '\{"id":"[0-9a-f-]{8,64}","cmd":"(restart-app|restart-herdr|restart-browser|browser-on|browser-off|update-app)"(,"tag":"[^"]{0,80}")?\}'; then
+  if ! printf '%s' "$body" | grep -Eqx '\{"id":"[0-9a-f-]{8,64}","cmd":"(restart-app|restart-herdr|restart-browser|restart-chrome|browser-on|browser-off|update-app)"(,"tag":"[^"]{0,80}")?\}'; then
     id=$(printf '%s' "$body" | grep -Eo '"id":"[0-9a-f-]{8,64}"' | head -1 | cut -d'"' -f4)
     result "$id" false "Ungültiger Auftrag"; return 0
   fi
@@ -56,6 +56,14 @@ run_cmd() {
       dc restart app >/dev/null 2>&1 || echo "ctl: Neustart der App ging nicht" >&2 ;;
     restart-browser)
       if dc restart browser >/dev/null 2>&1; then result "$id" true "Browser neu gestartet"; else result "$id" false "Neustart des Browsers ging nicht"; fi ;;
+    restart-chrome)
+      dc exec -T browser sh -c "$(chrome_restart)" >/dev/null 2>&1 </dev/null
+      case $? in
+        0) result "$id" true "Chrome neu gestartet" ;;
+        3) result "$id" false "Dieses Browser-Image kann Chrome nicht einzeln neu starten, bitte den Container neu starten" ;;
+        4) result "$id" false "Chrome kam nach dem Neustart nicht zurück, bitte den Container neu starten" ;;
+        *) result "$id" false "Neustart von Chrome ging nicht, bitte den Container neu starten" ;;
+      esac ;;
     browser-on)
       # Chrome gibt es für Linux nur auf x86_64; das Image steht fest in .env (install.sh), nie aus dem Auftrag
       case "$(uname -m)" in x86_64|amd64) ;; *) result "$id" false "Chrome gibt es für Linux nur auf x86_64"; return 0 ;; esac
@@ -112,6 +120,23 @@ run_cmd() {
   esac
 }
 
+chrome_restart() { # läuft im Container browser; wortgleich CHROME_RESTART in server/browserctl.ts, dort steht auch warum so
+  cat <<'CHROME'
+command -v with-contenv >/dev/null && command -v wrapped-chrome >/dev/null || exit 3
+haupt() { for p in $(pgrep -x chrome); do a=$(tr '\0' ' ' < /proc/$p/cmdline) || continue; case "$a" in ""|*" --type="*) ;; *) echo $p ;; esac; done 2>/dev/null; }
+profil=$(python3 -I -c 'import json; a = json.load(open("/config/.config/google-chrome/Local State"))["profile"]["last_active_profiles"]; print("Default" if "Default" in a or not a else a[0])' 2>/dev/null)
+[ -n "$profil" ] || profil=Default
+p=$(haupt)
+if [ -n "$p" ]; then
+  sleep 3; kill -TERM $p; i=0
+  while [ -n "$(haupt)" ] && [ $i -lt 30 ]; do sleep 0.5; i=$((i + 1)); done
+  if [ -n "$(haupt)" ]; then pkill -KILL -x chrome; sleep 1; fi
+fi
+with-contenv sh -c '[ "$RESTART_APP" = true ] && exit; cd "$HOME"; export WAYLAND_DISPLAY=wayland-0 DISPLAY=:0; exec s6-setuidgid abc setsid wrapped-chrome $CHROME_CLI --profile-directory="$1" --restore-last-session' sh "$profil" >/dev/null 2>&1 </dev/null &
+i=0
+until curl -fsS -m 2 http://127.0.0.1:9222/json/version >/dev/null 2>&1; do [ $i -lt 40 ] || exit 4; sleep 0.5; i=$((i + 1)); done
+CHROME
+}
 set_env() { # set_env NAME wert: eine Zeile in .env setzen (Werte ohne / und &, geprüft von den Aufrufern)
   tmp="$ENVF.tmp.$$"
   if grep -q "^$1=" "$ENVF"; then sed "s/^$1=.*/$1=$2/" "$ENVF" > "$tmp"

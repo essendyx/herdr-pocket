@@ -96,6 +96,14 @@ check "Ergebnis ist eine Zeile" test "$(wc -l < "$T/ctl/result.json")" = 1
 reset; req '{"id":"a1b2c3e5","cmd":"restart-browser"}'
 check "restart-browser" logged "restart browser"
 
+# Nur Chrome: Skript im laufenden Container, kein Neustart des Containers
+reset; req '{"id":"a1b2c3e6","cmd":"restart-chrome"}'
+check "restart-chrome läuft im Container" logged "exec -T browser sh -c command -v with-contenv"
+check "restart-chrome lässt den Container laufen" bash -c "! grep -q 'restart browser' '$T/log'"
+check "restart-chrome ok" has '"id":"a1b2c3e6","ok":true'
+reset; FAKE_FAIL="exec -T browser"; req '{"id":"a1b2c3e7","cmd":"restart-chrome"}'
+check "restart-chrome scheitert: Ergebnis false" has '"ok":false,"msg":"Neustart von Chrome ging nicht'
+
 # Browser an- und abschalten aus der App: Image laden, Profil in .env, Container starten bzw. entfernen
 reset; req '{"id":"b1b2c3d4","cmd":"browser-on"}'
 check "browser-on lädt das Image aus .env" logged "pull lscr.io/linuxserver/chrome:158.0-ls141"

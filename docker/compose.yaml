@@ -102,7 +102,7 @@ services:
       PGID: ${POCKET_GID}
       TZ: ${TZ:-UTC}
       SELKIES_ALLOWED_ORIGINS: ${BROWSER_ORIGIN}
-      CHROME_CLI: --remote-debugging-port=9222 --user-data-dir=/config/cdp-profile
+      CHROME_CLI: --remote-debugging-port=9222 --user-data-dir=/config/cdp-profile --profile-directory=Default
     volumes:
       - ${BROWSER_DIR}/config:/config
       - ${BROWSER_DIR}/config/.config/google-chrome:/config/cdp-profile

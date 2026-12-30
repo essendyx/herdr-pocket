@@ -76,7 +76,7 @@ services:
     image: lscr.io/linuxserver/chrome   # pin a version
     environment:
       # Chrome 136+ refuses the DevTools port on its default profile, so point it at the same profile under a second path
-      - CHROME_CLI=--remote-debugging-port=9222 --user-data-dir=/config/cdp-profile
+      - CHROME_CLI=--remote-debugging-port=9222 --user-data-dir=/config/cdp-profile --profile-directory=Default
     volumes:
       - ./config:/config
       - ./config/.config/google-chrome:/config/cdp-profile

@@ -1,6 +1,6 @@
 // Web-Oberfläche: Browser der Agents und Vorschau. Server-Attrappe und Hilfen in helpers/web.ts
 import { test, expect } from "bun:test";
-import { boot, calls, fake, FakeWS, openBrowserTouch, openSettings, srv, STATE, touch, useWebServer, withBrowser } from "./helpers/web.ts";
+import { boot, BSTAT, calls, fake, FakeWS, openBrowserTouch, openSettings, srv, STATE, touch, until, useWebServer, withBrowser } from "./helpers/web.ts";
 
 useWebServer();
 
@@ -343,4 +343,67 @@ test("Browser-Tab: nimmt der Browser keine Live-Verbindung an, steht das da, und
   expect(warn().hidden).toBe(true);
   fake.bhealth = null;
   await w.happyDOM.abort(); w.close();
+});
+
+async function restartVia(d: any, label: string) {
+  d.querySelector("[data-browser-restart]").click();
+  const pick: any = await until(() => [...d.querySelectorAll("#ctxHost [data-cm], #sheetHost [data-act]")].find((b: any) => b.textContent.trim() === label));
+  pick.click();
+  await until(() => d.getElementById("sheetHost").textContent.includes(label + "?"));
+  return { text: d.getElementById("sheetHost").textContent as string, ok: () => d.querySelector('#sheetHost [data-act="0"]').click(), cancel: () => d.querySelector('#sheetHost [data-act="1"]').click() };
+}
+const restarts = () => calls.filter(c => c.m === "POST" && c.p.startsWith("/api/settings/browser/restart")).map(c => c.p);
+
+test("Browser-Tab: Chrome und Container auf Wunsch neu starten, erst nach Bestätigung, danach neu verbunden", async () => {
+  fake.bhealth = null; fake.bhealthAfter = null;
+  const w = await boot(), d = w.document as any;
+  w.HerdrApp.browserTest.wait = 5;
+  FakeWS.last!.push({ type: "state", data: withBrowser(true) });
+  await new Promise(r => setTimeout(r, 20));
+  d.querySelector('.tabbar [data-tab="browser"]').click();
+  await until(() => d.querySelector("#browserFrame iframe") && d.querySelector("[data-browser-restart]"));
+  calls.length = 0;
+  // Ein Agent nutzt den Browser: die Bestätigung nennt ihn, Abbrechen tut nichts
+  const project = w.HerdrApp.S.agents.find((a: any) => a.id === "w1:p2").project;
+  let s = await restartVia(d, "Chrome neu starten");
+  expect(s.text).toContain("wird unterbrochen: " + project);
+  expect(s.text).toContain("der Container läuft weiter");
+  s.cancel();
+  await new Promise(r => setTimeout(r, 20));
+  expect(restarts()).toEqual([]);
+  for (const [label, path] of [["Chrome neu starten", "/api/settings/browser/restart-chrome"], ["Container neu starten", "/api/settings/browser/restart"]]) {
+    calls.length = 0;
+    const frame = d.querySelector("#browserFrame iframe");
+    fake.DELAY = { ["POST " + path]: 60 };
+    s = await restartVia(d, label);
+    s.ok();
+    await until(() => d.querySelector("[data-browser-restart]").disabled);
+    await until(() => !d.querySelector("[data-browser-restart]").disabled);
+    expect(restarts()).toEqual([path]);
+    expect(d.querySelector("[data-browser-restart]").disabled).toBe(false);
+    expect(d.querySelector("#browserFrame iframe")).not.toBeNull();
+    expect(d.querySelector("#browserFrame iframe") === frame).toBe(false);
+    expect(d.getElementById("toast").textContent).toContain("Browser läuft wieder");
+  }
+  // Fehler: Meldung des Servers, der Knopf geht wieder
+  fake.DELAY = undefined;
+  fake.FAIL = { "POST /api/settings/browser/restart-chrome": "Chrome kam nach dem Neustart nicht zurück" };
+  s = await restartVia(d, "Chrome neu starten");
+  s.ok();
+  await until(() => d.getElementById("toast").textContent.includes("kam nach dem Neustart nicht zurück"));
+  await until(() => !d.querySelector("[data-browser-restart]").disabled);
+  fake.FAIL = undefined;
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Browser-Tab: ohne Möglichkeit zum Neustart (Docker ohne Steuerdienst) kein Knopf", async () => {
+  (BSTAT as any).canRestart = false;
+  try {
+    const w = await boot(), d = w.document as any;
+    FakeWS.last!.push({ type: "state", data: withBrowser(true) });
+    await new Promise(r => setTimeout(r, 20));
+    d.querySelector('.tabbar [data-tab="browser"]').click();
+    await until(() => d.querySelector("[data-browser-reload]") && !d.querySelector("[data-browser-restart]"));
+    await w.happyDOM.abort(); w.close();
+  } finally { delete (BSTAT as any).canRestart; }
 });

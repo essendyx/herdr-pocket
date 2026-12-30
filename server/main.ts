@@ -86,7 +86,7 @@ import { loadSmtp, saveSmtp, smtpPass, sendMail, MailError } from "./mail.ts";
 import { loadAi, saveAi, aiKey, pickProvider, PROVIDERS, type Provider, canRunJobs, JOB_ENGINES, complete as aiComplete, talkStarter, runCodexJob, runOpencodeJob, runAgyJob, AiError, type Ctx as AiCtx, type Ask } from "./ai.ts";
 import { transcribe, MAX_AUDIO, TranscribeError } from "./transcribe.ts";
 import { voiceProvider, voiceView, saveVoice, VoiceError } from "./voice.ts";
-import { browserStatus, restartBrowser, toolPath, BrowserCtlError, type Run } from "./browserctl.ts";
+import { browserStatus, restartBrowser, restartChrome, toolPath, BrowserCtlError, type Run } from "./browserctl.ts";
 import { agentKey, setListed, isListed, followSessions, type PaneSessions } from "./agentlist.ts";
 import { markSeen, isSeen } from "./seen.ts";
 import { pickSleepers, addSleeper, dropAwake, RESUME_KINDS, SLEEP_HOURS, DEFAULT_SLEEP_HOURS, type Sleeper } from "./sleep.ts";
@@ -2788,6 +2788,10 @@ async function route(req: Request, url: URL): Promise<Response> {
   }
   if (req.method === "POST" && p === "/api/settings/browser/restart") {
     try { await restartBrowser(run, DOCKER ? cmd => ctlRequest(STATE_DIR, cmd, undefined, 90_000) : undefined); return json({ ok: true }); }
+    catch (e) { if (e instanceof BrowserCtlError) return fail(502, e.message); throw e; }
+  }
+  if (req.method === "POST" && p === "/api/settings/browser/restart-chrome") {
+    try { await restartChrome(run, DOCKER ? cmd => ctlRequest(STATE_DIR, cmd, undefined, 90_000) : undefined); return json({ ok: true }); }
     catch (e) { if (e instanceof BrowserCtlError) return fail(502, e.message); throw e; }
   }
   if (req.method === "GET" && p === "/api/image") {
