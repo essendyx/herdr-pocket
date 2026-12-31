@@ -3692,5 +3692,20 @@ window.I18N_EN = {
 "Es wird gerade eine Nachricht verschickt": "A message is being sent right now",
 "Speicherplatz ist nicht abrufbar": "Disk space is not available",
 "Die Speicherplatz-Warnung geht noch in diese Gruppe, erst dort umstellen": "The disk space warning still goes to this group, change it there first",
-"Die Speicherplatz-Warnung geht noch per Telegram, erst dort ausschalten": "The disk space warning still uses Telegram, turn it off there first"
+"Die Speicherplatz-Warnung geht noch per Telegram, erst dort ausschalten": "The disk space warning still uses Telegram, turn it off there first",
+"Geteilte Ansicht": "Split view",
+"Geteilte Ansicht: zweiten Agent daneben öffnen": "Split view: open a second agent beside this one",
+"Teilung schließen": "Close split",
+"Seiten tauschen": "Swap sides",
+"Daneben öffnen": "Open beside",
+"Links öffnen": "Open on the left",
+"Rechts öffnen": "Open on the right",
+"Dafür braucht das Projekt einen zweiten Agent": "This needs a second agent in the project",
+"Diese Seite groß zeigen": "Maximize this side",
+"Wieder beide Seiten zeigen": "Show both sides again",
+"Diese Seite schließen": "Close this side",
+"Diese Seite schließen, der Agent läuft weiter": "Close this side, the agent keeps running",
+"Ziehen ändert die Breite, Doppelklick stellt halb und halb": "Drag to resize, double-click for half and half",
+"Linke Seite: {agent}": "Left side: {agent}",
+"Rechte Seite: {agent}": "Right side: {agent}"
 };

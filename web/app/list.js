@@ -169,7 +169,7 @@
   // Ebene darüber, die Zeile bleibt gleich groß). Nur beim Agent, dessen Chat gerade zu sehen ist, blinkt nichts, dort sieht man
   // den Text ja.
   const hasDraft = id => !!String((H.drafts || {})[id] || "").trim();
-  const chatSeen = id => isDesk() && id === state.agent && (state.tab === "agents" || state.tab === "projects");
+  const chatSeen = id => (isDesk() && id === state.agent || H.splitShows(id)) && (state.tab === "agents" || state.tab === "projects");
   const DRAFT_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/></svg>';
   const draftHTML = (a, cur) => hasDraft(a.id) ? '<span class="draftmark' + (cur ? " still" : "") + '" title="Im Eingabefeld steht Text, der noch nicht gesendet ist">' + DRAFT_SVG + '<span>Entwurf</span></span>' : "";
   // Nur neu zeichnen, wenn bei einem Agent ein Entwurf dazukommt oder wegfällt, nicht bei jedem Buchstaben
@@ -407,6 +407,7 @@
   }
 
   function renderList() {
+    if (H.up) return;   // Seite der geteilten Ansicht: die Liste führt die App außen
     renderDisk();
     const c = { blocked: 0, working: 0, done: 0, idle: 0 };
     H.S.agents.forEach(a => c[shown(a)]++);

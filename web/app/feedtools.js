@@ -118,7 +118,7 @@
   // Zusammenfassung oben in der Liste: was seit dem letzten "Gelesen" passiert ist, auf Wunsch von Haiku in zwei Sätzen
   let brief = null, briefBusy = false, briefT = 0;
   async function loadBrief() {
-    if (H.settings.brief !== true) return;
+    if (H.settings.brief !== true || H.up) return;
     try { brief = await API.get("/api/brief"); } catch (_) { return; }
     if (isListTab(state.tab)) renderList();
   }
@@ -213,7 +213,7 @@
   const speakTexts = {};
   // Merklisten für Texte am Feed: nur die jüngsten behalten (Objekte behalten die Einfügereihenfolge)
   const cap = (o, max) => { const ks = Object.keys(o); if (ks.length > max) for (const k of ks.slice(0, ks.length - max)) delete o[k]; };
-  const autoRead = store.get("autoRead", {});
+  const autoRead = H.up ? H.up.autoRead : store.get("autoRead", {});
   const readKey = a => a.sessionId || a.id;
   const hashStr = s => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return "t" + (h >>> 0).toString(36); };
   function speechText(s) {
@@ -295,6 +295,8 @@
     if (!SPEAK || document.visibilityState !== "visible") return;
     H.S.agents.forEach(a => {
       if (!autoRead[readKey(a)]) return;
+      // Geteilte Ansicht: jede Seite liest ihren Agent vor, die App außen alle übrigen
+      if (H.up ? a.id !== H.state.agent || !H.up.splitShows(a.id) : H.splitShows(a.id)) return;
       const o = prev.agents.find(x => x.id === a.id);
       if (!o || o.status !== "working" || a.status === "working") return;
       if (a.status === "blocked" && a.dialog) {

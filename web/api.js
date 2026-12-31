@@ -67,5 +67,5 @@ function connect(onMessage, onState) {
   });
   return { close() { stopped = true; clearTimeout(timer); ws && ws.close(); } };
 }
-  window.HerdrApi = { errors, ApiError, get, post, put, patch, del, upload, connect, authLost: () => location.reload() };
+  window.HerdrApi = { errors, ApiError, get, post, put, patch, del, upload, connect, authLost: () => (document.documentElement.classList.contains("embed") ? window.parent : window).location.reload() };
 })();

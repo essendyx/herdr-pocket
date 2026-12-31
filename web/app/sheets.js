@@ -210,7 +210,7 @@
   }
   // Knöpfe eines Sheets; sep: Trennlinie davor (nur im Menü)
   const sheetBtns = btns => btns.map((b, i) => (b.sep && i ? '<div class="ctxsep" role="separator"></div>' : "") + '<button type="button" class="btn ' + (b.kind || "") + '" data-act="' + i + '"' +
-    (b.match != null ? ' data-match="' + esc(String(b.match)) + '"' : "") + '>' + esc(b.l) + '</button>').join("");
+    (b.match != null ? ' data-match="' + esc(String(b.match)) + '"' : "") + (b.raw ? " data-noi18n" : "") + '>' + esc(b.l) + '</button>').join("");
   // Bestätigung mit Knöpfen. Mit o.input zusätzlich ein Eingabefeld (z. B. Passwort oder PR-Nummer zum Abtippen): act bekommt
   // den eingegebenen Wert; ein Knopf mit match greift nur, wenn genau dieser Wert eingetippt ist, sonst steht o.mismatch da.
   // Titel und Text kommen fertig: fester Text (wird hier übersetzt) oder aus T() mit Platzhaltern. Danach geschützt

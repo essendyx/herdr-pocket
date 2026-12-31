@@ -725,6 +725,7 @@
   // Zurück aus dem Hintergrund: offenen Chat nachladen, im Hintergrund kamen evtl. keine Nachrichten an
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && state.agent) { renderAll(); loadFeed(state.agent); } });
   addEventListener("resize", () => {
+    if (H.splitOn && H.splitOn()) H.panesFit(true);
     if (isDesk()) app.dataset.mview = "main";
     else if (isListTab(state.tab)) app.dataset.mview = state.agent || state.shell || H.projOpen() ? "main" : "list";
     renderAll();

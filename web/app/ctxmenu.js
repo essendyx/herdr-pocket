@@ -69,7 +69,7 @@
     if (m.anchor) m.anchor.setAttribute("aria-expanded", "false");
     if (refocus && m.prev && m.prev.isConnected) try { m.prev.focus({ preventScroll: true }); } catch (_) {}
   }
-  // Art des Eintrags: danger (rot), primary (betont), check (Auswahl mit Haken, true = gewählt), head (Zwischenüberschrift)
+  // raw: Text des Nutzers (Titel eines Agents), wird nicht übersetzt. Art des Eintrags: danger (rot), primary (betont), check (Auswahl mit Haken, true = gewählt), head (Zwischenüberschrift)
   const ctxCls = it => { const c = [it.kind === "danger" ? "danger" : it.kind === "primary" ? "primary" : "", it.check != null ? "chk" : "", it.check ? "on" : "", it.ic ? "wic" : "", it.cur ? "cur" : ""].filter(Boolean); return c.length ? ' class="' + c.join(" ") + '"' : ""; };
   const ctxLabel = it => (it.ic ? '<span class="cmic" aria-hidden="true">' + it.ic + '</span><span class="cml">' + esc(it.l) + '</span>' + (it.n ? '<span class="cmn' + (it.bad ? " bad" : "") + '">' + esc(it.n) + '</span>' : "") : esc(it.l));
   // anchor: Knopf, der das Menü öffnet; nochmal darauf tippen schließt es nur
@@ -82,7 +82,7 @@
     h.innerHTML = '<div class="ctxmenu" role="menu" tabindex="-1" aria-label="' + esc(label || "Kontextmenü") + '">' + items.map((it, i) =>
       (it.sep && i ? '<div class="ctxsep" role="separator"></div>' : "") +
       (it.head ? '<div class="ctxhead" role="presentation">' + esc(it.l) + '</div>' :
-      '<button type="button" role="' + (it.check != null ? 'menuitemradio" aria-checked="' + !!it.check : "menuitem") + '" tabindex="-1"' + (it.cur ? ' aria-current="page"' : "") + (it.sub ? ' aria-haspopup="menu"' : "") + ctxCls(it) + ' data-cm="' + i + '">' + ctxLabel(it) + '</button>')).join("") + '</div>';
+      '<button type="button" role="' + (it.check != null ? 'menuitemradio" aria-checked="' + !!it.check : "menuitem") + '" tabindex="-1"' + (it.cur ? ' aria-current="page"' : "") + (it.raw ? " data-noi18n" : "") + (it.sub ? ' aria-haspopup="menu"' : "") + ctxCls(it) + ' data-cm="' + i + '">' + ctxLabel(it) + '</button>')).join("") + '</div>';
     const el = h.firstElementChild;
     menu = { host: h, el, anchor, acts: items.map(it => (it.sub ? () => openAt(it.sub, x, y, it.l) : it.act)), prev: document.activeElement };
     if (anchor) anchor.setAttribute("aria-expanded", "true");
@@ -95,7 +95,7 @@
   // Am Handy: dasselbe als Sheet (Tippen daneben oder Wischen schließt)
   function openSheet(items, title, text) {
     if (!items.length) return false;
-    H.confirmSheet(title || items.title || "Aktionen", text || "", items.map(it => ({ l: it.l, kind: it.kind, sep: it.sep, act: it.sub ? () => openSheet(it.sub, title || items.title, text) : it.act })), { menu: true, raw: !!text });
+    H.confirmSheet(title || items.title || "Aktionen", text || "", items.map(it => ({ l: it.l, raw: it.raw, kind: it.kind, sep: it.sep, act: it.sub ? () => openSheet(it.sub, title || items.title, text) : it.act })), { menu: true, raw: !!text });
     return true;
   }
   // Menü an einem Knopf: am Rechner darunter, am Handy als Sheet mit Überschrift
@@ -299,8 +299,10 @@
     }
     return H.agentItems(byId(el.dataset.card), true);
   } });
+  // Geteilte Ansicht: gleich hinter „Öffnen“
+  const withSplit = (l, s) => [...l.slice(0, 1), ...s, ...(s.length && l[1] ? [{ ...l[1], sep: true }, ...l.slice(2)] : l.slice(1))];
   // Reiter im Chat: wie an der Karte, schlafende lassen sich wecken oder entfernen
-  ctxAdd({ sel: ".agtab", touch: true, title: "Agent", items: el => el.dataset.agent ? H.agentItems(byId(el.dataset.agent), true) : [
+  ctxAdd({ sel: ".agtab", touch: true, title: "Agent", items: el => el.dataset.agent ? withSplit(H.agentItems(byId(el.dataset.agent), true), H.splitItems(el.dataset.agent)) : [
     { l: "Aufwecken", act: () => el.click() }, { l: "Aus der Liste entfernen", kind: "danger", act: () => H.forgetSleeper(el.dataset.wake) }] });
   ctxAdd({ sel: ".dhead", items: () => (state.agent && !state.shell ? H.agentItems(byId(state.agent)) : []) });
   // Shell

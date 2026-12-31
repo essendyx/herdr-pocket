@@ -33,7 +33,9 @@
     if (state.agent || state.shell || !byId(state.lastAgent)) return;
     state.agent = state.lastAgent; loadFeed(state.agent);
   }
+  // Im Rahmen der geteilten Ansicht (H.up) wechselt immer die App außen, der Rahmen zeigt nur seinen Agent
   function setTab(t) {
+    if (H.up) { H.up.setTab(t); return; }
     if (isListTab(t)) {
       // Nochmal auf Projekte: zurück zur Liste. Am Handy beginnt der Bereich immer mit ihr
       if (t === "projects" && (state.tab === t || !isDesk())) state.project = null;
@@ -62,7 +64,7 @@
   // Offene Ansicht in der Adresse, damit Neuladen und Links passen. Nicht in der iPhone-App vom Home-Bildschirm:
   // dort nimmt iOS bei jeder Änderung der Adresse die Mikrofon-Erlaubnis zurück (WebKit-Bug 215884).
   // Dort merkt sich die App die Ansicht nur für ein Neuladen (sessionStorage).
-  function setHash(h) { if (IOS_APP) return; try { history.replaceState(null, "", h); } catch (_) {} }
+  function setHash(h) { if (IOS_APP || H.up) return; try { history.replaceState(null, "", h); } catch (_) {} }
   // Adresse der offenen Ansicht: #settings/agents, #activity/costs, #jobs, #agent-w1-p2 ... Die Agentliste hat keine.
   const TABS = ["settings", "jobs", "activity", "points", "prwatch", "backlog", "assistant", "browser", "projects"];
   const ACT_VIEWS = ["tl", "costs", "prompts"];
@@ -77,7 +79,7 @@
   // Wechsel in einem Zug (Einstellungen öffnen und dort gleich ein Bereich) sind ein Eintrag
   let routing = false, pushedAt = 0;
   function syncHash() {
-    if (routing) return;
+    if (routing || H.up) return;
     const h = viewHash();
     if (IOS_APP) { try { sessionStorage.setItem("herdr-view", h); } catch (_) {} return; }
     if (h === location.hash) return;
@@ -116,8 +118,11 @@
     if (h && h !== "#") openRoute(h);
   }
   window.addEventListener("popstate", () => { if (H.loaded) openRoute(location.hash); });
-  function openAgent(id) {
+  // here: im Rahmen selbst öffnen (split.js), sonst öffnet ihn die App außen
+  function openAgent(id, here) {
+    if (H.up && !here) { H.up.openAgent(id); return; }
     if (!byId(id)) { toast("Agent läuft nicht mehr"); return; }
+    if (!H.up) H.splitShow(id);
     // Am Handy führt Zurück auf die Projektseite, am Rechner steht der Chat an ihrer Stelle
     if (isDesk()) state.project = null;
     state.shell = null; state.agent = id; state.view = hasChat(byId(id)) ? "chat" : "term"; state.planOpen = false; H.feedStick = true; dropOlder(id);
@@ -125,14 +130,17 @@
     markTabs(); app.dataset.mview = "main";
     renderAll(); syncHash(); loadFeed(id);
     // Am Rechner gleich lostippen können; am Handy nicht, dort schöbe die Tastatur den Chat weg
-    if (isDesk()) setTimeout(() => { const ta = $("#msg"); if (ta && state.agent === id && !ta.closest("[inert]")) try { ta.focus({ preventScroll: true }); } catch (_) {} }, 0);
+    if (isDesk() && !H.up) setTimeout(() => { if (H.splitOn()) { if (state.agent === id) H.splitFocusMsg(); return; } const ta = $("#msg"); if (ta && state.agent === id && !ta.closest("[inert]")) try { ta.focus({ preventScroll: true }); } catch (_) {} }, 0);
   }
   function openShell(id) {
+    if (H.up) { H.up.openShell(id); return; }
     state.shell = id; state.agent = null; if (isDesk()) state.project = null;
     if (!isListTab(state.tab)) state.tab = state.list;
     markTabs(); app.dataset.mview = "main"; renderAll(); syncHash(); pollScreen();
   }
   function goBack() {
+    // Im Rahmen: ist sein Agent weg, schließt die App außen die Seite
+    if (H.up) return;
     // Am Handy aus einem Agent der Projektseite zurück auf diese Seite
     state.agent = null; state.shell = null; app.dataset.mview = H.projOpen() ? "main" : "list";
     renderAll(); syncHash();
@@ -183,6 +191,8 @@
     H.feedAnchor = null;
   }
   async function loadFeed(id) {
+    // Geteilte Ansicht: jede Seite lädt ihren Verlauf selbst
+    if (!H.up && H.splitOn()) return;
     let prev = feeds[id], sig;
     try {
       const r = await API.get("/api/agents/" + encodeURIComponent(id) + "/feed");
@@ -217,6 +227,7 @@
     if (state.agent === id && state.view === "changes") renderMain();
   }
   async function loadActivity() {
+    if (H.up) return;
     try { H.activity = (await API.get("/api/activity")).entries; } catch (_) {}
     renderSide(); if (state.tab === "activity") renderMain();
   }
@@ -225,7 +236,7 @@
   async function pollScreen() {
     clearTimeout(screenTimer);
     const gen = ++screenGen;
-    const id = state.shell || (state.view === "term" ? state.agent : null);
+    const id = state.shell || (state.view === "term" && (H.up || !H.splitOn()) ? state.agent : null);
     if (!id || document.visibilityState !== "visible") { screenTimer = setTimeout(pollScreen, 1500); return; }
     try {
       const r = await API.get("/api/panes/" + encodeURIComponent(id) + "/screen?source=" + (state.shell ? "recent" : "visible"));
@@ -249,6 +260,8 @@
   }
   // Geöffneter Chat zählt als gesehen, wie das Fokussieren in herdr: "fertig" wird "bereit"
   function markSeen() {
+    // Ausgeblendete Teilung: was dort fertig wird, hat niemand gesehen
+    if (H.up && !H.up.splitShows(state.agent)) return;
     const a = state.agent && isListTab(state.tab) && document.visibilityState !== "hidden" && byId(state.agent);
     if (a && a.status === "done" && !a.seen && H.seenDone[a.id] !== a.since) { H.seenDone[a.id] = a.since; store.set("seenDone", H.seenDone); postSeen([a.id]); }
   }

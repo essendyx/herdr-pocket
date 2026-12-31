@@ -64,6 +64,8 @@ async function openApp(pane, view) {
   const url = view === "dayreport" || view === "prwatch" || view === "whatsapp" ? "/#" + view : pane ? "/#agent-" + pane.replace(/:/g, "-") : "/";
   const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
   for (const c of all) {
+    // Rahmen der geteilten Ansicht sind keine eigenen Fenster
+    if (c.frameType === "nested") continue;
     if ("focus" in c) { c.postMessage({ type: "open", pane, view: view || "" }); return c.focus(); }
   }
   return self.clients.openWindow(url);
