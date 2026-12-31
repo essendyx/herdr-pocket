@@ -3676,5 +3676,21 @@ window.I18N_EN = {
 "Tagesgrenze erreicht (200 Nachrichten in 24 Stunden)": "Daily limit reached (200 messages in 24 hours)",
 "Derselbe Text ging heute schon an andere Chats. Massennachrichten sendet die App nicht.": "The same text already went to other chats today. The app does not send mass messages.",
 "WhatsApp hat das Senden nicht bestätigt. Bitte am Handy nachsehen, bevor du es noch einmal versuchst.": "WhatsApp did not confirm sending. Please check on your phone before you try again.",
-"Unbekannte Handlung": "Unknown action"
+"Unbekannte Handlung": "Unknown action",
+"Speicherplatz-Warnung": "Disk space warning",
+"Meldet sich einmal, wenn die Festplatte des Servers voller wird als eingestellt. Kommt auch in der Ruhezeit.": "Sends one message when the server's disk gets fuller than set here. Also arrives during quiet hours.",
+"Warnen, wenn mehr belegt ist als": "Warn when more is used than",
+"Gerade {p} % belegt": "{p} % used right now",
+"Letzte Meldung": "Last message",
+"Noch keine": "None yet",
+"Testnachricht senden": "Send test message",
+"Wird gesendet …": "Sending …",
+"Test der Speicherplatz-Warnung": "Disk space warning test",
+"Festplatte fast voll": "Disk almost full",
+"Bitte bald aufräumen, bei voller Platte bleiben Agents und Updates stehen.": "Please clean up soon, agents and updates stop working on a full disk.",
+"Ungültige Schwelle": "Invalid threshold",
+"Es wird gerade eine Nachricht verschickt": "A message is being sent right now",
+"Speicherplatz ist nicht abrufbar": "Disk space is not available",
+"Die Speicherplatz-Warnung geht noch in diese Gruppe, erst dort umstellen": "The disk space warning still goes to this group, change it there first",
+"Die Speicherplatz-Warnung geht noch per Telegram, erst dort ausschalten": "The disk space warning still uses Telegram, turn it off there first"
 };

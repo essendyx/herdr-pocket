@@ -58,6 +58,17 @@ test("PR-Wächter: Gruppe wählen, bleibt gespeichert, Meldung geht dorthin, Gru
   expect((await t.api("GET", PR)).body.tgChat).toBe("");
 }, 60000);
 
+test("Speicherplatz-Warnung: Testnachricht geht in die gewählte Gruppe, Gruppe und Telegram sind geschützt", async () => {
+  const DISK = "/api/settings/disk-alert", n = sent().length;
+  await t.api("PUT", DAY, { channels: ["push"] });
+  expect((await t.api("PUT", DISK, { channels: ["telegram"], tgChat: "-300" })).body).toMatchObject({ on: true, pct: 90, tgChat: "-300" });
+  expect((await t.api("POST", DISK + "/test", {})).body.last).toMatchObject({ test: true, sent: [{ channel: "telegram" }] });
+  expect(sent().slice(n).map(x => x.chat_id)).toEqual(["-300"]);
+  expect((await t.api("DELETE", TG + "/groups/-300")).status).toBe(409);
+  expect((await t.api("PUT", "/api/settings/features", { telegram: false })).status).toBe(409);
+  expect((await t.api("PUT", DISK, { channels: ["push"], tgChat: "" })).status).toBe(200);
+}, 30000);
+
 test("Standardgruppe: rückt nur nach, wenn die neue genannt ist; Bot-Token löschen lässt die Gruppen stehen", async () => {
   await t.api("PUT", DAY, { channels: ["push"] });
   expect((await t.api("DELETE", TG + "/groups/-100")).status).toBe(409);
