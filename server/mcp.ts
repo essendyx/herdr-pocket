@@ -154,6 +154,8 @@ const SCHED_PROPS = {
         effort: S("Reasoning effort of the model, e.g. low, medium, high (agent_options lists them per model); empty means the default effort set for the model in the app, else the built-in default"),
         telegram: { type: "boolean", description: "Also send the result as a Telegram message (needs Telegram set up and switched on in the app)" },
         telegram_group: S("Optional Telegram chat id of one of the groups set up in the app; empty means the default group"),
+        whatsapp: { type: "boolean", description: "Also send the result as a WhatsApp message to a group or chat the user unlocked for app messages" },
+        whatsapp_group: S("Optional id or name of one of the unlocked WhatsApp targets (get_setting whatsapp.groups); empty means the default target"),
         email: S("Optional e-mail addresses for the result, comma separated; empty sends none"),
       };
 
@@ -287,7 +289,7 @@ const READ_TOOLS = [
   {
     name: "list_schedules",
     description: "List the timed schedules of the app (Jobs: an agent runs a task unattended at set times, cron in the server's local time): id, name, project or folder, status (active, paused, running), cron and when in words, "
-      + "next run, kind, model and effort, delivery (Telegram, e-mail), the task (shortened) and the last run with its result (ok, failed, nothing_to_report), duration, cost and the start of its report. "
+      + "next run, kind, model and effort, delivery (Telegram, WhatsApp, e-mail), the task (shortened) and the last run with its result (ok, failed, nothing_to_report), duration, cost and the start of its report. "
       + "With id: that one schedule with the full task and its latest runs (runs, default 5, at most 20) including their reports and errors. Not the actions waiting for a pull request (list_scheduled).",
     inputSchema: { type: "object", properties: { id: S("Optional: only this schedule (id or unique name), with its full task and latest runs"), runs: { type: "integer", description: "With id: number of latest runs, 0 to 20, default 5" } } },
     annotations: { readOnlyHint: true },
@@ -518,7 +520,7 @@ const WRITE_TOOLS = [
   {
     name: "create_schedule",
     description: "Create a timed schedule, like a new job under Jobs in the app: at the times given by cron an agent runs the task unattended (no questions, all permissions) in the given folder, "
-      + "and its final answer is delivered as a push notification, plus Telegram and e-mail if set. Validated exactly like in the app (folder must exist, valid cron, model and effort from the catalog of that kind). "
+      + "and its final answer is delivered as a push notification, plus Telegram, WhatsApp and e-mail if set. Validated exactly like in the app (folder must exist, valid cron, model and effort from the catalog of that kind). "
       + "Returns the new schedule with its id and next run. Before calling, tell the user the name, folder, kind, when it runs (in words and the next run) and the task, and wait for a clear yes.",
     inputSchema: { type: "object", properties: { ...SCHED_PROPS, enabled: { type: "boolean", description: "Active right away (default true); false creates it paused" } }, required: ["name", "project", "prompt", "cron"] },
     annotations: { destructiveHint: false },
@@ -940,7 +942,7 @@ async function scheduleTool(d: McpDeps, name: string, args: any): Promise<string
   // Für das Protokoll der App: Projekt (oder Ordner) des Auftrags
   const who = (s: { cwd: string; name: string }): McpAgent => ({ id: "", project: where(s.cwd, root).project || s.cwd.split("/").pop() || s.name, kind: "", status: "", title: "", waiting: false });
   const noRun = "Schedules need Claude Code, Codex, Antigravity or opencode on the server";
-  const opts = (partial: boolean) => ({ partial, projects: d.projects(), root, engines: j.engines(), telegram: j.telegram() });
+  const opts = (partial: boolean) => ({ partial, projects: d.projects(), root, engines: j.engines(), telegram: j.telegram(), whatsapp: j.whatsapp?.() });
   const has = (k: string) => args[k] !== undefined && args[k] !== null;
   try {
     switch (name) {
@@ -998,7 +1000,7 @@ async function scheduleTool(d: McpDeps, name: string, args: any): Promise<string
         j.run(v0.id);
         d.log("job", who(v0), "„" + v0.name + "“ jetzt ausgeführt");
         return JSON.stringify({ started: v0.id, name: v0.name, kind: out(v0).kind, paused: !v0.enabled || undefined,
-          note: "Runs in the background now (up to 30 minutes). The result is delivered like a scheduled run (push" + (v0.telegram && j.telegram().on !== false ? ", Telegram" : "") + (v0.email ? ", e-mail" : "") + "); list_schedules with id " + v0.id + " shows it as last_run when done." });
+          note: "Runs in the background now (up to 30 minutes). The result is delivered like a scheduled run (push" + (v0.telegram && j.telegram().on !== false ? ", Telegram" : "") + (v0.whatsapp && j.whatsapp?.().on ? ", WhatsApp" : "") + (v0.email ? ", e-mail" : "") + "); list_schedules with id " + v0.id + " shows it as last_run when done." });
       }
     }
   } catch (e) {

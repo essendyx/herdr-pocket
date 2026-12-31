@@ -126,7 +126,7 @@
     if (t.dataset.prwAgentof) { const e = v.log[t.dataset.prwAgentof]; if (e) openAgentOf(e); return true; }
     return false;
   }
-  document.addEventListener("change", e => { if (e.target && e.target.id === "prwTg") save({ tgChat: e.target.value }); });
+  H.chanChange("prw", save);
   Object.assign(H, { prwShort: () => (v ? shortText() : ""), prwLoad: load, prwShow: show, prwRender: render, prwClick: click, openStarted: openAgentOf });
   load();
 })();

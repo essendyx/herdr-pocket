@@ -6,7 +6,7 @@ import { authData, b64u, clientData, sha256, unb64u, verifySig } from "../locala
 import type { WaStore } from "./store.ts";
 import { WaError } from "./errors.ts";
 
-export type Action = { kind: "send"; draft: string; text: string; stamp: string } | { kind: "direct"; chat: string; stamp: string } | { kind: "pk-add" } | { kind: "pk-del"; id: string };
+export type Action = { kind: "send"; draft: string; text: string; stamp: string } | { kind: "direct"; chat: string; stamp: string } | { kind: "notify"; chat: string; stamp: string } | { kind: "pk-add" } | { kind: "pk-del"; id: string };
 export type Assertion = { id: string; clientDataJSON: string; authenticatorData: string; signature: string };
 export type Registration = { id: string; clientDataJSON: string; authenticatorData: string; publicKey: string; alg: number; name?: string };
 type Row = { id: string; key: string; alg: number; name: string; created: number; used: number; count: number };
@@ -89,9 +89,9 @@ export class WaPasskeys {
     // Sonst könnte eine vorher geholte Anfrage gleich noch einen eintragen
     for (const [k, v] of this.open) if (isReg(v.action)) this.open.delete(k);
   }
-  // Ohne Passkey kein Direktversand: die Freischaltungen gehen mit dem letzten
+  // Ohne Passkey weder Direktversand noch App-Meldungen: die Freischaltungen gehen mit dem letzten
   remove(id: string) {
     this.store.db.query("DELETE FROM passkeys WHERE id=?").run(id);
-    if (!this.rows().length) this.store.db.query("UPDATE chats SET direct=0").run();
+    if (!this.rows().length) this.store.db.query("UPDATE chats SET direct=0, notify=0").run();
   }
 }

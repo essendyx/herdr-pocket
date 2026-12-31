@@ -2,6 +2,8 @@
 // Hier und nicht im Prompt steht, was gesendet werden darf:
 //   - Entwurf eines Agents: raus nur mit Passkey-Freigabe des Nutzers für genau diesen Text an genau diesen Chat.
 //   - Direktversand: nur in Einzelchats, die der Nutzer mit Passkey freigeschaltet hat. Kein Schalter für alle Chats.
+//   - App-Meldungen (Aufträge, Tagesrückblick, Warnungen): nur an Gruppen und Chats, die der Nutzer dafür mit Passkey freigeschaltet
+//     hat, und nur von der App selbst (app()). Kein Werkzeug der Agents und kein Aufruf aus dem Browser führt dorthin.
 //   - Immer ein Empfänger, nur bestehende Chats, feste Grenzen. Eingehende Nachrichten lösen nie etwas aus.
 import { createHash } from "crypto";
 import { WaError } from "./errors.ts";
@@ -20,8 +22,10 @@ export interface Wire {
   send(jid: string, text: string, quoted?: { id: string; me: boolean; sender: string; text: string }): Promise<{ id: string; ts: number }>;
 }
 
-type Via = "draft" | "direct";
-export const LIMITS = { perDay: 200, directPerDay: 30, directPerHour: 5, text: 4000, openDrafts: 50, draftDays: 7, keepDays: 180, sameText: 2 };
+type Via = "draft" | "direct" | "app";
+export const LIMITS = { perDay: 200, directPerDay: 30, directPerHour: 5, appPerDay: 100, appPerHour: 20, appParts: 5, text: 4000, openDrafts: 50, draftDays: 7, keepDays: 180, sameText: 2 };
+// Ziele der App-Meldungen für die Einstellungen der App. def: Standardziel, sys: auch allgemeine Meldungen der App dorthin
+export type WaTargets = { list: { id: string; title: string }[]; def: string; sys: boolean };
 const DAY = 86_400_000, HOUR = 3_600_000;
 const clampInt = (v: unknown, d: number, max: number) => Math.max(1, Math.min(max, Math.floor(Number(v)) || d));
 const like = (q: string) => "%" + q.replace(/[\\%_]/g, c => "\\" + c) + "%";
@@ -48,11 +52,15 @@ export class WaCore {
   onLids(l: Lid[]) { for (const m of l) this.store.addLid(m); }
   onContacts(l: InContact[]) { for (const c of l) { const j = this.store.canon(c.jid, c.alt); if (usable(j)) this.store.setContact(j, c); } }
   onChats(l: InChat[]) {
+    let renamed = false;
     for (const c of l) {
       const j = this.store.canon(c.jid, c.alt); if (!usable(j)) continue;
       // Änderungen an unbekannten Chats legen keinen an: sonst stünden leere in der Liste
-      if (c.ts || c.name || this.store.byJid(j)) this.store.ensureChat(j, c);
+      const was = this.store.byJid(j);
+      if (c.ts || c.name || was) this.store.ensureChat(j, c);
+      if (was?.notify && c.name && c.name !== was.name) renamed = true;
     }
+    if (renamed) this.emit({ type: "targets" });
   }
   onMessages(l: InMsg[]) {
     const oldest = this.now() - LIMITS.keepDays * DAY;
@@ -143,18 +151,58 @@ export class WaCore {
     throw new WaError(404, "Nicht gefunden");
   }
 
+  // ---------- Aufrufe der App selbst: Meldungen an freigeschaltete Ziele ----------
+  private targetRows() { return this.store.db.query("SELECT * FROM chats WHERE notify=1 ORDER BY grp DESC, name, id").all() as ChatRow[]; }
+  targets(): WaTargets {
+    const list = this.targetRows().map(c => ({ id: c.id, title: this.store.nameOf(c) })), def = this.store.meta("notify_def");
+    return { list, def: list.some(t => t.id === def) ? def : list[0]?.id || "", sys: this.store.meta("notify_sys") === "1" };
+  }
+  private needTarget(id: unknown): ChatRow {
+    const c = typeof id === "string" ? this.store.chat(id) : null;
+    if (!c?.notify) throw new WaError(409, "Dieses WhatsApp-Ziel ist nicht mehr freigeschaltet, bitte in den Einstellungen neu wählen");
+    return c;
+  }
+  async app(op: string, a: any): Promise<any> {
+    a = a && typeof a === "object" ? a : {};
+    // Leeres chat heißt Standardziel. Lange Meldungen kommen schon geteilt an
+    if (op === "notify") {
+      const id = a.chat || this.targets().def;
+      if (!id) throw new WaError(409, "WhatsApp ist nicht eingerichtet");
+      const c = this.needTarget(id), parts = (Array.isArray(a.parts) ? a.parts : []).map((t: unknown) => this.cleanText(t));
+      if (!parts.length) throw new WaError(400, "Der Text fehlt");
+      if (parts.length > LIMITS.appParts) throw new WaError(400, "Der Text ist zu lang");
+      const hour = (this.store.db.query("SELECT count(*) n FROM sends WHERE chat=? AND via='app' AND ts>?").get(c.id, this.now() - HOUR) as any).n;
+      if (hour + parts.length > LIMITS.appPerHour) throw new WaError(429, "Grenze für App-Meldungen in diesem Chat erreicht (" + LIMITS.appPerHour + " je Stunde)");
+      if (this.sentToday("app") + parts.length > LIMITS.appPerDay) throw new WaError(429, "Tagesgrenze erreicht (" + LIMITS.appPerDay + " Nachrichten in 24 Stunden)");
+      for (const t of parts) await this.deliver(c, t, "", "app");
+      return { sent: true };
+    }
+    if (op === "target-default") this.store.setMeta("notify_def", this.needTarget(a.chat).id);
+    else if (op === "target-remove") {
+      const c = this.needTarget(a.chat);
+      if (a.next) this.store.setMeta("notify_def", this.needTarget(a.next).id);
+      this.store.db.query("UPDATE chats SET notify=0 WHERE id=?").run(c.id);
+    } else if (op === "sys") this.store.setMeta("notify_sys", a.on === true ? "1" : "");
+    else throw new WaError(404, "Nicht gefunden");
+    this.emit({ type: "targets" });
+    return { ok: true };
+  }
+
   // ---------- Aufrufe des Nutzers aus der App ----------
   async user(op: string, a: any): Promise<any> {
     a = a && typeof a === "object" ? a : {};
     if (op === "view") {
       return { state: this.state.state, reason: this.state.reason, qr: this.state.qr, me: this.state.me ? phoneOf(bare(this.state.me)) : "", passkeys: this.passkeys.list(), passkeyPossible: this.passkeys.possible,
         chats: (this.store.db.query("SELECT count(*) n FROM chats").get() as any).n, messages: (this.store.db.query("SELECT count(*) n FROM msgs").get() as any).n,
-        sentToday: this.sentToday("draft"), directToday: this.sentToday("direct"), limits: LIMITS, direct: (this.store.db.query("SELECT * FROM chats WHERE direct=1").all() as ChatRow[]).map(c => this.chatUser(c)),
+        sentToday: this.sentToday("draft"), directToday: this.sentToday("direct"), appToday: this.sentToday("app"), limits: LIMITS, direct: (this.store.db.query("SELECT * FROM chats WHERE direct=1").all() as ChatRow[]).map(c => this.chatUser(c)),
+        targets: this.targetRows().map(c => this.chatUser(c)), targetDef: this.targets().def, sys: this.targets().sys,
         drafts: this.pending().map(d => this.draftOut(d)) };
     }
     if (op === "chats") {
       const q = String(a.query || "").trim().toLowerCase();
-      return { chats: (this.store.db.query("SELECT * FROM chats WHERE grp=0 AND last_ts>0 ORDER BY last_ts DESC").all() as ChatRow[]).map(c => this.chatUser(c)).filter(c => !q || (c.name + " " + c.phone).toLowerCase().includes(q)).slice(0, 30) };
+      // groups: auch Gruppen (für App-Meldungen), selbst wenn dort noch nichts geschrieben wurde. Ohne Namen wären sie nicht zu erkennen
+      const sql = "SELECT * FROM chats WHERE (grp=0 AND last_ts>0)" + (a.groups === true ? " OR (grp=1 AND name<>'')" : "") + " ORDER BY last_ts DESC";
+      return { chats: (this.store.db.query(sql).all() as ChatRow[]).map(c => this.chatUser(c)).filter(c => !q || (c.name + " " + c.phone).toLowerCase().includes(q)).slice(0, 30) };
     }
     if (op === "discard") return this.discard(a.draft);
     // Sperren geht immer, auch ohne Passkey (Gerät verloren): es erlaubt nichts
@@ -185,11 +233,11 @@ export class WaCore {
       if (a.stamp !== this.stamp(c, d)) throw new WaError(409, CHANGED);
       return { kind: "send", draft: d.id, text: this.cleanText(a.text ?? d.text), stamp: a.stamp };
     }
-    if (a.kind === "direct") {
+    if (a.kind === "direct" || a.kind === "notify") {
       const c = this.needChat(a.chat);
-      if (c.grp) throw new WaError(400, "Direktversand gibt es nur in Einzelchats");
+      if (c.grp && a.kind === "direct") throw new WaError(400, "Direktversand gibt es nur in Einzelchats");
       if (a.stamp !== this.stamp(c)) throw new WaError(409, CHANGED);
-      return { kind: "direct", chat: c.id, stamp: a.stamp };
+      return { kind: a.kind, chat: c.id, stamp: a.stamp };
     }
     if (a.kind === "pk-add") return { kind: "pk-add" };
     if (a.kind === "pk-del") return { kind: "pk-del", id: String(a.id || "") };
@@ -197,15 +245,16 @@ export class WaCore {
   }
   private async run(a: Action): Promise<any> {
     if (a.kind === "pk-add") return { register: this.passkeys.registerOptions(true) };
-    if (a.kind === "pk-del") { this.passkeys.remove(a.id); return { ok: true }; }
-    if (a.kind === "direct") {
+    if (a.kind === "pk-del") { this.passkeys.remove(a.id); this.emit({ type: "targets" }); return { ok: true }; }
+    if (a.kind === "direct" || a.kind === "notify") {
       const c = this.needChat(a.chat); if (this.stamp(c) !== a.stamp) throw new WaError(409, CHANGED);
-      this.store.db.query("UPDATE chats SET direct=1 WHERE id=?").run(c.id);
+      this.store.db.query("UPDATE chats SET " + a.kind + "=1 WHERE id=?").run(c.id);
+      if (a.kind === "notify") this.emit({ type: "targets" });
       return { ok: true };
     }
     const d = this.sendable(a.draft), c = this.needChat(d.chat);
     if (this.stamp(c, d) !== a.stamp) throw new WaError(409, CHANGED);
-    this.checkSend(c, a.text);
+    this.checkSend(c, a.text, "draft");
     // Erst sperren, dann senden: ein zweiter Aufruf findet keinen offenen Entwurf mehr
     if (!this.store.db.query("UPDATE drafts SET state='sending', text=?, updated=? WHERE id=? AND state IN ('pending','failed')").run(a.text, this.now(), d.id).changes) throw new WaError(409, "Dieser Entwurf ist nicht mehr offen");
     try { await this.deliver(c, a.text, d.reply_to, "draft"); }
@@ -220,9 +269,11 @@ export class WaCore {
   private hash(text: string) { return createHash("sha256").update(text.toLowerCase().replace(/\s+/g, " ").trim()).digest("hex"); }
   private checkSend(c: ChatRow, text: string, via: Via) {
     if (this.state.state !== "open" || !this.wire) throw new WaError(409, "WhatsApp ist gerade nicht verbunden");
-    const max = via === "direct" ? LIMITS.directPerDay : LIMITS.perDay;
+    const max = { draft: LIMITS.perDay, direct: LIMITS.directPerDay, app: LIMITS.appPerDay }[via];
     if (this.sentToday(via) >= max) throw new WaError(429, "Tagesgrenze erreicht (" + max + " Nachrichten in 24 Stunden)");
-    const same = (this.store.db.query("SELECT count(DISTINCT chat) n FROM sends WHERE hash=? AND chat<>? AND ts>?").get(this.hash(text), c.id, this.now() - DAY) as any).n;
+    // App-Meldungen gehen nur an freigeschaltete Ziele, gleicher Text ist dort normal (Test, zwei Funktionen mit einem Ergebnis)
+    if (via === "app") return;
+    const same = (this.store.db.query("SELECT count(DISTINCT chat) n FROM sends WHERE hash=? AND via<>'app' AND chat<>? AND ts>?").get(this.hash(text), c.id, this.now() - DAY) as any).n;
     if (same >= LIMITS.sameText) throw new WaError(429, "Derselbe Text ging heute schon an andere Chats. Massennachrichten sendet die App nicht.");
   }
   private async deliver(c: ChatRow, text: string, replyTo: string, via: Via) {
@@ -270,7 +321,7 @@ export class WaCore {
   // ---------- Ausgabe ----------
   private chatOut(c: ChatRow) { return { id: c.id, name: this.store.nameOf(c), group: !!c.grp, last_activity: c.last_ts ? iso(c.last_ts) : undefined, ...(c.direct && !c.grp ? { direct_send: true } : {}) }; }
   private chatName(id: string) { const c = this.store.chat(id); return c ? this.store.nameOf(c) : "?"; }
-  private chatUser(c: ChatRow) { return { id: c.id, name: this.store.nameOf(c), phone: phoneOf(c.jid), group: !!c.grp, direct: !!c.direct, stamp: this.stamp(c) }; }
+  private chatUser(c: ChatRow) { return { id: c.id, name: this.store.nameOf(c), phone: phoneOf(c.jid), group: !!c.grp, direct: !!c.direct, notify: !!c.notify, stamp: this.stamp(c) }; }
   private lastOf(c: ChatRow) { const m = this.store.db.query("SELECT * FROM msgs WHERE chat=? ORDER BY ts DESC, id DESC LIMIT 1").get(c.id) as MsgRow | null; if (!m) return undefined; const o = this.msgOut(m); return { ...o, text: o.text && o.text.length > 200 ? o.text.slice(0, 199) + "…" : o.text }; }
   private msgOut(m: MsgRow) {
     return { id: m.id, at: iso(m.ts), from: m.me ? "me" : this.store.personName(m.sender), ...(m.type !== "text" ? { type: m.type } : {}), text: m.deleted ? undefined : m.text || undefined,

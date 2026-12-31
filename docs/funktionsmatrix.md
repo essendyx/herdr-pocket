@@ -119,6 +119,7 @@ Welche Modelle es gibt, hängt am Abo des Google-Kontos (ein AI-Pro-Probeabo bek
 | Sprachnachrichten (Groq) | ✓ | ✓ (eigener Bereich) |
 | Stimme (TTS) | ✗ (nur in der App) | ✓ |
 | Telegram | Schalter, Token nur in der App | ✓ |
+| WhatsApp als Kanal | Standardziel und allgemeine Meldungen; Ziele freischalten nur in der App | ✓ |
 | E-Mail | Schalter, MCP von Hand | ✓ |
 | Antwortknöpfe | ✓ (alle Agents) | ✓ (alle Agents) |
 | Abo-Anzeige | ✓ (nur Claude) | ✓ (nur Claude) |

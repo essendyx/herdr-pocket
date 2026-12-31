@@ -1,10 +1,12 @@
 // WhatsApp in der App: startet und überwacht den eigenen Prozess (server/whatsapp/worker.ts), solange die Funktion an ist, und
-// reicht Aufrufe durch. who trennt die Rechte: "user" nur aus der angemeldeten App, "agent" für die Werkzeuge der Agents.
+// reicht Aufrufe durch. who trennt die Rechte: "user" nur aus der angemeldeten App, "agent" für die Werkzeuge der Agents,
+// "app" für Meldungen der App selbst (kein Weg über HTTP).
 import { mkdirSync } from "fs";
 import { join } from "path";
 import { WaError } from "./whatsapp/errors.ts";
+import type { WaTargets } from "./whatsapp/core.ts";
 
-export type WaEvent = { ev: string; state?: string; reason?: string; linked?: boolean; relink?: boolean };
+export type WaEvent = { ev: string; state?: string; reason?: string; linked?: boolean; relink?: boolean; targets?: WaTargets };
 export type WaHealth = { ok: boolean; status: string; state: string; since?: string };
 type Child = { send(m: unknown): void; kill(signal?: number): void; exited: Promise<unknown> };
 type Spawn = (o: { env: Record<string, string>; onMessage: (m: any) => void }) => Child;
@@ -12,6 +14,7 @@ const spawnWorker: Spawn = o => Bun.spawn([process.execPath, join(import.meta.di
 
 export const AGENT_OPS = ["status", "chats", "read", "search", "unanswered", "draft", "drafts", "discard", "send_direct"];
 export const USER_OPS = ["view", "chats", "discard", "lock", "ask", "confirm", "register-options", "register", "unlink", "pair"];
+const APP_OPS = ["notify", "target-default", "target-remove", "sys"];
 
 export class WhatsApp {
   private child: Child | null = null;
@@ -22,6 +25,8 @@ export class WhatsApp {
   // Für die Überwachung: letzter Zustand, seit wann die Verbindung fehlt (0 = steht), ob gekoppelt (undefined = noch unbekannt)
   private last: { state: string; reason?: string } = { state: "off" };
   private downSince = 0; private linked: boolean | undefined; private relink = false;
+  // Ziele der App-Meldungen, zuletzt gemeldet: damit die Einstellungen sie ohne Nachfrage kennen
+  targets: WaTargets = { list: [], def: "", sys: false };
   private watch: ReturnType<typeof setInterval> | null = null; private misses = 0;
   constructor(private o: { stateDir: string; origin: string; onEvent?: (e: WaEvent) => void; spawn?: Spawn; restartMs?: number; watchMs?: number; graceMs?: number; now?: () => number }) {}
   private now() { return this.o.now ? this.o.now() : Date.now(); }
@@ -79,13 +84,13 @@ export class WhatsApp {
     });
   }
   private message(m: any) {
-    if (typeof m?.ev === "string") { if (typeof m.linked === "boolean") { this.linked = m.linked; this.relink = m.relink === true; } if (m.state) this.note(m.state, m.reason); this.o.onEvent?.(m); return; }
+    if (typeof m?.ev === "string") { if (typeof m.linked === "boolean") { this.linked = m.linked; this.relink = m.relink === true; } if (m.targets) this.targets = m.targets; if (m.state) this.note(m.state, m.reason); this.o.onEvent?.(m); return; }
     const w = this.wait.get(m?.n); if (!w) return;
     this.wait.delete(m.n); clearTimeout(w.t);
     if (m.error) w.no(new WaError(m.status || 500, m.error)); else w.ok(m.ok);
   }
-  call(who: "user" | "agent", op: string, args: unknown): Promise<any> {
-    if (!(who === "user" ? USER_OPS : AGENT_OPS).includes(op)) return Promise.reject(new WaError(404, "Nicht gefunden"));
+  call(who: "user" | "agent" | "app", op: string, args: unknown): Promise<any> {
+    if (!({ user: USER_OPS, agent: AGENT_OPS, app: APP_OPS }[who]).includes(op)) return Promise.reject(new WaError(404, "Nicht gefunden"));
     if (!this.want) return Promise.reject(new WaError(409, "WhatsApp ist in den Einstellungen ausgeschaltet"));
     if (!this.child) return Promise.reject(new WaError(503, "WhatsApp startet gerade neu, bitte gleich noch einmal"));
     const n = ++this.n;

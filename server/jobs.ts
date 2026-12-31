@@ -2,6 +2,7 @@
 // je Auftrag wählbar (engine: claude, codex, agy oder opencode) mit Modell und Effort aus dem Katalog (models.ts).
 // claude läuft hier als "claude -p", die anderen über JobStore.runner (main.ts, ai.ts). Das Ergebnis geht auf Wunsch per Telegram und E-Mail raus (Mail per SMTP aus der App,
 // siehe mail.ts; ohne SMTP schickt der Agent sie mit seinem eigenen Mail-Werkzeug). Je Auftrag bleiben die letzten Läufe mit Ausgabe, Dauer und Kosten erhalten.
+import { WA_CHAT_RE } from "./waid.ts";
 import { langWord, langWordDat } from "./i18n.ts";
 import { CLAUDE_MODELS, CLAUDE_EFFORTS } from "./models.ts";
 import { JOB_ENGINES } from "./ai.ts";
@@ -88,6 +89,7 @@ export const JOB_EFFORTS = [...CLAUDE_EFFORTS];
 export type Job = {
   id: string; name: string; cwd: string; prompt: string; cron: string; engine: string; model: string; effort: string;
   telegram: boolean; email: string; enabled: boolean; created: number;
+  whatsapp?: boolean; waChat?: string; // WhatsApp, waChat leer heißt Standardziel
   tgChat?: string; // eigene Telegram-Gruppe, leer heißt Standardgruppe aus den Einstellungen
 };
 export type Run = { at: number; ms: number; ok: boolean; text: string; cost: number; manual: boolean; delivered: string[]; error?: string; silent?: boolean };
@@ -133,11 +135,13 @@ export function validateJob(b: any, prev?: Job, check: JobCheck = claudeOnly, de
   }
   const tgChat = String(b.tgChat ?? prev?.tgChat ?? "").trim();
   if (tgChat && !/^(-?\d{3,20}|@[\w]{4,40})$/.test(tgChat)) throw new JobError(400, "Telegram-Gruppe ist ungültig");
+  const waChat = String(b.waChat ?? prev?.waChat ?? "").trim();
+  if (waChat && !WA_CHAT_RE.test(waChat)) throw new JobError(400, "WhatsApp-Gruppe ist ungültig");
   const badMail = mails.find(m => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(m));
   if (badMail) throw new JobError(400, "E-Mail-Adresse „" + badMail + "“ ist ungültig");
   return {
     id: prev?.id || crypto.randomUUID().slice(0, 8), name, cwd, prompt, cron, engine, model, effort, email,
-    telegram: !!(b.telegram ?? prev?.telegram ?? false), tgChat, enabled: !!(b.enabled ?? prev?.enabled ?? true), created: prev?.created || Date.now(),
+    telegram: !!(b.telegram ?? prev?.telegram ?? false), tgChat, whatsapp: !!(b.whatsapp ?? prev?.whatsapp ?? false), waChat, enabled: !!(b.enabled ?? prev?.enabled ?? true), created: prev?.created || Date.now(),
   };
 }
 
@@ -156,7 +160,8 @@ export function jobPromptMarked(j: Job, now = new Date(), lastOk: number | null 
   p += " Deine letzte Antwort ist die Zusammenfassung für den Nutzer: kurz, " + langWordDat() + ", das Wichtigste zuerst.";
   p += " Gibt es nichts zu melden und verlangt die Aufgabe für diesen Fall keine Nachricht, beginne deine Antwort mit " + SILENT + " und schreib dahinter in einem Satz, was du geprüft hast (z. B. „" + SILENT + ": 14 Mails seit 07:00 geprüft, keine braucht eine Antwort“). Dann wird nichts zugestellt." +
     " " + SILENT + " nur, wenn du die Aufgabe wirklich vollständig ausführen konntest. Ging ein Werkzeug, ein Zugang (z. B. Gmail, Browser, MCP) oder ein Befehl nicht, oder bist du unsicher, ob du alles gesehen hast, melde das knapp als Problem, niemals als " + SILENT + ".";
-  if (j.telegram) p += " Sie wird als Telegram-Nachricht am Handy gelesen: keine Tabellen, sondern kurze Listenpunkte (ein Punkt pro Fund, z. B. „- [Titel](URL) · Ort · Hinweis“), Links immer als [Titel](URL) statt nackter Adressen, Überschriften knapp.";
+  const chat = [j.telegram ? "Telegram" : "", j.whatsapp ? "WhatsApp" : ""].filter(Boolean).join("- und ");
+  if (chat) p += " Sie wird als " + chat + "-Nachricht am Handy gelesen: keine Tabellen, sondern kurze Listenpunkte (ein Punkt pro Fund, z. B. „- [Titel](URL) · Ort · Hinweis“), Links immer als [Titel](URL) statt nackter Adressen, Überschriften knapp.";
   return mark(head, p);
 }
 
@@ -191,12 +196,12 @@ export function optimizeContext(feed: FeedItem[], budget: number): string {
 // system: eigener Prompt aus den Einstellungen (optprompts.ts), sonst der Standard
 export type AskFn = (a: { system: string; user: string; model?: string; claudeModel?: string; cwd?: string; timeoutMs?: number; vars?: { system?: Span[]; user?: Span[] }; log?: PromptMeta }) => Promise<string>;
 // log: Eintrag im Prompt-Verlauf (promptlog.ts), ask darin ist der Text, den der Nutzer überarbeiten lässt
-export async function optimizePrompt(spawn: Spawn, j: { name?: string; prompt?: string; cwd?: string; email?: string; telegram?: boolean; feed?: FeedItem[] }, model = "opus", kind: "job" | "agent" = "job", ask?: AskFn, system?: string, meta: Partial<PromptMeta> = {}): Promise<string> {
+export async function optimizePrompt(spawn: Spawn, j: { name?: string; prompt?: string; cwd?: string; email?: string; telegram?: boolean; whatsapp?: boolean; feed?: FeedItem[] }, model = "opus", kind: "job" | "agent" = "job", ask?: AskFn, system?: string, meta: Partial<PromptMeta> = {}): Promise<string> {
   if (!ask && !JOB_MODELS.includes(model)) throw new JobError(400, "Unbekanntes Modell");
   const prompt = String(j.prompt || "").trim();
   if (!prompt) throw new JobError(400, "Aufgabe fehlt");
   if (prompt.length > 20000) throw new JobError(400, "Aufgabe ist zu lang");
-  const to = [j.telegram ? "Telegram" : "", j.email ? "E-Mail an " + j.email : ""].filter(Boolean).join(" und ") || "nur Push-Nachricht in der App";
+  const to = [j.telegram ? "Telegram" : "", j.whatsapp ? "WhatsApp" : "", j.email ? "E-Mail an " + j.email : ""].filter(Boolean).join(" und ") || "nur Push-Nachricht in der App";
   const sys = system?.trim() || DEFAULT_OPT_PROMPTS[kind];
   const log: PromptMeta = { src: "optimize", project: j.cwd ? basename(j.cwd) : "", ask: prompt, ...meta };
   // Prompt mit Variablen ({{nachricht}}, {{verlauf}} …, optprompts.ts): Werte einsetzen, das Ganze geht als Nachricht.
@@ -268,6 +273,8 @@ export class JobStore {
   appMail: () => boolean = () => false;
   // Telegram in den Funktionen ausgeschaltet? Dann gilt der Schalter am Auftrag für den Lauf als aus: keine Zustellung, kein Formathinweis
   appTelegram: () => boolean = () => true;
+  // Dasselbe für WhatsApp
+  appWhatsapp: () => boolean = () => true;
   // E-Mail in den Funktionen ausgeschaltet? Dann mailt auch der Agent nicht, die Adresse bleibt am Auftrag gespeichert
   mailOn: () => boolean = () => true;
   // Läufe mit Codex, Antigravity oder opencode (je nach engine des Auftrags); null = claude -p
@@ -318,12 +325,14 @@ export class JobStore {
   get(id: string) { return this.jobs.find(j => j.id === id) || null; }
   // Namen der Aufträge mit Telegram, auch pausierte: solange es welche gibt, lässt sich die Funktion nicht ausschalten
   telegramJobs(): string[] { return this.jobs.filter(j => j.telegram).map(j => j.name); }
+  whatsappJobs(): string[] { return this.jobs.filter(j => j.whatsapp).map(j => j.name); }
   upsert(b: any, id?: string): Job {
     const prev = id ? this.get(id) : undefined;
     if (id && !prev) throw new JobError(404, "Auftrag nicht gefunden");
     const j = validateJob(b, prev || undefined, this.check, this.defaultEngine());
     // Einschalten nur, wenn Telegram in den Funktionen an ist. War es am Auftrag schon an, bleibt er änderbar.
     if (j.telegram && !prev?.telegram && !this.appTelegram()) throw new JobError(409, "Telegram ist in den Funktionen ausgeschaltet, erst dort einschalten");
+    if (j.whatsapp && !prev?.whatsapp && !this.appWhatsapp()) throw new JobError(409, "WhatsApp ist in den Einstellungen ausgeschaltet");
     this.jobs = prev ? this.jobs.map(x => x.id === id ? j : x) : [...this.jobs, j];
     this.save(); this.onChange();
     return j;
@@ -350,7 +359,7 @@ export class JobStore {
     const saved = this.get(id);
     if (!saved) throw new JobError(404, "Auftrag nicht gefunden");
     // Gespeichert bleibt der Schalter des Auftrags, damit Wiedereinschalten in den Funktionen genügt
-    const j = { ...saved, telegram: saved.telegram && this.appTelegram(), email: this.mailOn() ? saved.email : "" };
+    const j = { ...saved, telegram: saved.telegram && this.appTelegram(), whatsapp: !!saved.whatsapp && this.appWhatsapp(), email: this.mailOn() ? saved.email : "" };
     if (this.running.has(id)) throw new JobError(409, "Läuft schon");
     if (this.hold()) throw new JobError(409, "Die App startet gleich neu, danach noch einmal versuchen");
     if (!existsSync(j.cwd)) throw new JobError(400, "Ordner gibt es nicht mehr");
@@ -508,6 +517,21 @@ export async function sendTelegram(token: string, chat: string, text: string, fe
       }
     }
   }
+}
+
+// ---------- WhatsApp ----------
+// Aus demselben Zwischenstand wie bei Telegram (Tabellen als Listen, ein Tag je Zeile), aber mit den Zeichen von WhatsApp.
+// Links kann WhatsApp nicht beschriften: Text und Adresse stehen hintereinander.
+export function mdToWhatsapp(md: string): string {
+  return mdToTelegram(md)
+    .replace(/<a href="([^"]*)">(.*?)<\/a>/g, (_, u, t) => { const url = u.replace(/&quot;/g, '"'), label = t.replace(/<[^>]+>/g, ""); return label === urlLabel(url.replace(/&amp;/g, "&")) || label === url ? url : label + ": " + url; })
+    .replace(/<(\/?)(b|i|s|code)>/g, (_, _end, t) => ({ b: "*", i: "_", s: "~", code: "`" } as Record<string, string>)[t])
+    .replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+}
+// Höchstens so viele Nachrichten, wie die Grenze des WhatsApp-Prozesses erlaubt; der volle Text steht in der App
+export function whatsappParts(md: string, max = 5): string[] {
+  const l = telegramChunks(mdToWhatsapp(md), 3800);
+  return l.length > max ? [...l.slice(0, max - 1), l[max - 1].slice(0, 3700) + "\n\n… (gekürzt, vollständig in der App)"] : l;
 }
 
 export function runMessage(j: Job, r: Run): string {

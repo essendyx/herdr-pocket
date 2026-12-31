@@ -11,7 +11,7 @@ export const OPTIMIZE_SYSTEM = "Du überarbeitest Aufgabenbeschreibungen für ge
   "(claude -p, volle Rechte, ohne Rückfragen) zu festen Zeiten im angegebenen Ordner ausführt. Mach die Aufgabe klar, vollständig und eindeutig: " +
   "Ziel, konkrete Schritte, Kriterien (was zählt, was weglassen), Umgang mit Sonderfällen, gewünschtes Ergebnis und dessen Form. " +
   "Behalte jede Absicht, jede Angabe (Orte, Filter, Links, Namen) und die Sprache der Vorlage bei, erfinde keine neuen Anforderungen. " +
-  "Zustellung (Telegram, E-Mail) und der Hinweis auf Ausführung ohne Rückfragen werden automatisch ergänzt: nicht hineinschreiben. " +
+  "Zustellung (Telegram, WhatsApp, E-Mail) und der Hinweis auf Ausführung ohne Rückfragen werden automatisch ergänzt: nicht hineinschreiben. " +
   "Keine Gedankenstriche, stattdessen Komma, Punkt oder Doppelpunkt. Gib nur die überarbeitete Aufgabe zurück, ohne Einleitung, ohne Kommentar, ohne Codeblock." +
   "\n\nName des Auftrags: {{name}}\nOrdner: {{ordner}}\nErgebnis geht automatisch per: {{zustellung}}\n\nAufgabe, die du überarbeiten sollst:\n{{aufgabe}}";
 
@@ -46,7 +46,7 @@ export const OPT_VARS: Record<OptKind, { name: string; desc: string }[]> = {
     { name: "aufgabe", desc: "Die Aufgabe des Auftrags" },
     { name: "name", desc: "Name des Auftrags" },
     { name: "ordner", desc: "Ordner, in dem der Auftrag läuft" },
-    { name: "zustellung", desc: "Zustellweg des Ergebnisses (Telegram, E-Mail, Push)" },
+    { name: "zustellung", desc: "Zustellweg des Ergebnisses (Telegram, WhatsApp, E-Mail, Push)" },
   ],
 };
 const VAR_RE = /\{\{\s*([a-zäöü]+)\s*\}\}/gi;

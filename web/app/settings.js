@@ -40,7 +40,7 @@
     { id: "notify", t: "Benachrichtigungen", d: "Push, Ton, Ruhezeit und Tagesrückblick", ic: SI('<path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.9 1.9 0 0 0 3.4 0"/>') },
     { id: "models", t: "Modelle", d: "KI und Effort je Zweck, Anbieter", ic: SI('<path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/><circle cx="12" cy="12" r="3.5"/>') },
     { id: "agents", t: "Agents", d: "Anweisungen, Freigaben und Limits", ic: SI('<rect x="4" y="7" width="16" height="12" rx="3"/><path d="M12 7V4M9 12h.01M15 12h.01M9.5 15.5h5"/>') },
-    { id: "conn", t: "Verbindungen", d: "Konten, Telegram, E-Mail und MCP", ic: SI('<path d="M9 15 15 9"/><path d="M11 6.5 13 4.6a4 4 0 0 1 5.7 5.7l-2 1.9M13 17.5l-2 1.9a4 4 0 0 1-5.7-5.7l2-1.9"/>') },
+    { id: "conn", t: "Verbindungen", d: "Konten, Telegram, WhatsApp, E-Mail und MCP", ic: SI('<path d="M9 15 15 9"/><path d="M11 6.5 13 4.6a4 4 0 0 1 5.7 5.7l-2 1.9M13 17.5l-2 1.9a4 4 0 0 1-5.7-5.7l2-1.9"/>') },
     { id: "voice", t: "Spracheingabe und Stimme", d: "Diktieren, Gespräch und Vorlesen", ic: SI('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>') },
     { id: "assistant", t: "Assistent", d: "Name, Geräte, Sprache, Gedächtnis und Werkzeuge", ic: SI('<rect x="3" y="4.5" width="18" height="15" rx="4"/><path d="M8.5 9.5v2M15.5 9.5v2M8.5 15c1 .8 2.2 1.2 3.5 1.2s2.5-.4 3.5-1.2"/>') },
     { id: "features", t: "Funktionen", d: "Agent-Arten, Werkzeuge und Browser", ic: SI('<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>') },
@@ -929,8 +929,9 @@
     API.put("/api/settings/features", patch).then(v => { integ.feat = v; paintInteg("featGroup"); refreshState(); chReload(); toast("Gespeichert"); })
       .catch(e => { toast(e.message || "Ging nicht"); paintInteg("featGroup"); });
   }
-  // PR-Wächter, Tagesrückblick und Speicherplatz-Warnung zeigen Telegram-Gruppen und fehlende Kanäle: nach Änderungen daran neu laden
+  // PR-Wächter, Tagesrückblick und Speicherplatz-Warnung zeigen Gruppen (Telegram, WhatsApp) und fehlende Kanäle: nach Änderungen daran neu laden
   const chReload = () => { if (H.dayLoad) H.dayLoad(); if (H.diskAlertLoad) H.diskAlertLoad(); if (H.prwLoad) H.prwLoad(); };
+  H.chReload = chReload;
   const TTS_VOICES = ["marin", "cedar", "coral", "nova", "sage", "shimmer", "alloy", "ash", "ballad", "echo", "fable", "onyx", "verse"];
   function ttsSetHTML() {
     const v = integ.tts;

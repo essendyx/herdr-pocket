@@ -29,13 +29,17 @@
   const dur = ms => ms < 60_000 ? I18N.t("{n} s", { n: Math.round(ms / 1000) }) : I18N.t("{n} min", { n: Math.round(ms / 60_000) });
   const home = p => String(p || "").replace(/^\/home\/[^/]+/, "~");
 
+  // WhatsApp als Kanal: { on, groups, def } vom Server
+  const wa = () => (data && data.wa) || { on: false, groups: [], def: "" }, waOn = () => wa().on;
+
   function card(j) {
     const esc = U().esc;
     const last = j.last;
     const state = j.running ? '<span class="jstate run" data-noi18n>' + esc(I18N.t("läuft seit {zeit}", { zeit: new Date(j.running).toLocaleTimeString(I18N.dtlocale(), { hour: "2-digit", minute: "2-digit" }) })) + '</span>'
       : last ? '<span class="jstate ' + (last.ok && !last.error ? "ok" : "err") + '" data-noi18n>' + esc((last.ok && !last.error ? "✓" : "⚠") + " " + when(last.at) + " · " + dur(last.ms) + (last.cost ? " · " + U().usd(last.cost) : "") + (last.silent ? " · " + I18N.t("still") : "")) + '</span>' : '<span class="jstate">noch nie gelaufen</span>';
     const tg = j.tgChat && data.tgGroups ? (data.tgGroups.find(g => g.id === j.tgChat) || {}).title || j.tgChat : "";
-    const to = [j.telegram && F().telegram ? "Telegram" + (tg ? " (" + tg + ")" : "") : "", j.email && F().mail ? I18N.t("Mail an {an}", { an: j.email }) : ""].filter(Boolean).join(", ");
+    const wg = j.waChat ? (wa().groups.find(g => g.id === j.waChat) || {}).title || I18N.t("Nicht mehr freigeschaltet") : "";
+    const to = [j.telegram && F().telegram ? "Telegram" + (tg ? " (" + tg + ")" : "") : "", j.whatsapp && waOn() ? "WhatsApp" + (wg ? " (" + wg + ")" : "") : "", j.email && F().mail ? I18N.t("Mail an {an}", { an: j.email }) : ""].filter(Boolean).join(", ");
     return '<div class="jcard' + (j.enabled ? "" : " off") + '">' +
       '<div class="jtop"><div class="jname"><b data-noi18n>' + esc(j.name) + '</b><small>' + esc(I18N.tr(j.when)) + '<span data-noi18n>' + esc(j.enabled && j.next ? " · " + I18N.t("nächster Lauf {wann}", { wann: when(j.next) }) : j.enabled ? "" : " · " + I18N.t("pausiert")) + '</span></small></div>' +
         '<button type="button" class="switch" role="switch" aria-checked="' + !!j.enabled + '" data-job-toggle="' + esc(j.id) + '" title="' + (j.enabled ? "Pausieren" : "Aktivieren") + '"></button></div>' +
@@ -87,8 +91,8 @@
     let pr = { root: "", projects: [] };
     try { pr = await U().API.get("/api/projects"); } catch (_) {}
     await U().loadModels(true);
-    ed = j ? { id: copy ? null : j.id, copy: !!copy, name: copy ? j.name + " (Kopie)" : j.name, cwd: j.cwd, prompt: j.prompt, engine: j.engine || "claude", model: j.model, effort: j.effort, telegram: copy ? j.telegram && F().telegram : j.telegram, tgChat: j.tgChat || "", email: j.email, enabled: j.enabled, ...fromCron(j.cron) }
-      : { id: null, name: "", cwd: "", prompt: "", engine: defEngine(), model: "", effort: "", telegram: !!(data && data.telegram) && F().telegram, tgChat: "", email: "", enabled: true, kind: "daily", time: "07:00", days: [1], minute: 0, cron: "0 7 * * *" };
+    ed = j ? { id: copy ? null : j.id, copy: !!copy, name: copy ? j.name + " (Kopie)" : j.name, cwd: j.cwd, prompt: j.prompt, engine: j.engine || "claude", model: j.model, effort: j.effort, telegram: copy ? j.telegram && F().telegram : j.telegram, tgChat: j.tgChat || "", whatsapp: copy ? !!j.whatsapp && waOn() : !!j.whatsapp, waChat: j.waChat || "", email: j.email, enabled: j.enabled, ...fromCron(j.cron) }
+      : { id: null, name: "", cwd: "", prompt: "", engine: defEngine(), model: "", effort: "", telegram: !!(data && data.telegram) && F().telegram, tgChat: "", whatsapp: false, waChat: "", email: "", enabled: true, kind: "daily", time: "07:00", days: [1], minute: 0, cron: "0 7 * * *" };
     if (ed.model) Object.assign(ed, U().normPick(ed.engine, ed));
     ed.projects = pr.projects; ed.root = pr.root; ed.optBusy = false; ed.promptBefore = null;
     paintEditor();
@@ -96,7 +100,7 @@
   function readForm() {
     const v = id => { const e = $("#" + id); return e ? e.value : undefined; };
     if (!ed) return;
-    for (const [k, id] of [["name", "jName"], ["prompt", "jPrompt"], ["email", "jEmail"], ["time", "jTime"], ["cron", "jCron"], ["tgChat", "jTgChat"]]) { const x = v(id); if (x !== undefined) ed[k] = x; }
+    for (const [k, id] of [["name", "jName"], ["prompt", "jPrompt"], ["email", "jEmail"], ["time", "jTime"], ["cron", "jCron"], ["tgChat", "jTgChat"], ["waChat", "jWaChat"]]) { const x = v(id); if (x !== undefined) ed[k] = x; }
     const p = v("jProj"), c = v("jCwd");
     if (p !== undefined) { ed.other = p === "__other__"; ed.cwd = ed.other ? (c || "").trim() : p; }
     const mi = v("jMin"); if (mi !== undefined) ed.minute = Math.max(0, Math.min(59, Number(mi) || 0));
@@ -107,6 +111,13 @@
     if (!groups.length) return "";
     return '<div class="field jtgchat"><label for="jTgChat">Telegram-Gruppe</label><select id="jTgChat">' + window.HerdrApp.tgOptions(groups, data.tgDefault, e.tgChat) +
       '</select></div>';
+  }
+  // WhatsApp-Zeile wie Telegram: erst sichtbar, wenn WhatsApp an ist (oder am Auftrag noch an, damit man es ausschalten kann)
+  function waFields(e) {
+    const w = wa(); if (!w.on && !e.whatsapp) return "";
+    return '<div class="row jrow"><div class="lbl">WhatsApp<small>' + (!w.on ? "In den Einstellungen ausgeschaltet, es wird nichts geschickt" : w.groups.length ? "Kurzfassung als Nachricht" : "Erst in den Einstellungen eine Gruppe freischalten") +
+      '</small></div><button type="button" class="switch" role="switch" aria-checked="' + !!e.whatsapp + '" aria-label="WhatsApp" data-jwa></button></div>' +
+      (w.on && w.groups.length ? '<div class="field jtgchat"><label for="jWaChat">WhatsApp-Gruppe</label><select id="jWaChat">' + window.HerdrApp.tgOptions(w.groups, w.def, e.waChat) + '</select></div>' : "");
   }
   function paintEditor() {
     const esc = U().esc, e = ed;
@@ -138,8 +149,9 @@
         (F().telegram ? '<div class="row jrow"><div class="lbl">Telegram<small>' + (data && data.telegram ? "Kurzfassung als Nachricht" : "Erst in den Einstellungen einrichten") + '</small></div><button type="button" class="switch" role="switch" aria-checked="' + !!e.telegram + '" aria-label="Telegram" data-jtg></button></div>' +
         tgSelect(e)
         : e.telegram ? '<div class="row jrow"><div class="lbl">Telegram<small>In den Einstellungen unter Funktionen ausgeschaltet, es wird nichts geschickt</small></div><button type="button" class="switch" role="switch" aria-checked="true" aria-label="Telegram" data-jtg></button></div>' : "") +
+        waFields(e) +
         (F().mail ? '<input id="jEmail" type="text" inputmode="email" value="' + esc(e.email) + '" placeholder="E-Mail-Adressen (optional, mehrere mit Komma trennen)" autocapitalize="off" spellcheck="false">' : "") +
-        (!F().telegram && !F().mail ? '<div class="hint">Das Ergebnis kommt als Push-Nachricht.</div>' : "") + '</div>' +
+        (!F().telegram && !F().mail && !waOn() ? '<div class="hint">Das Ergebnis kommt als Push-Nachricht.</div>' : "") + '</div>' +
       '<div class="btnrow"><button type="button" class="btn primary" data-jsave style="flex:1"' + (e.saving ? " disabled" : "") + '>' + (e.saving ? "Speichere …" : "Speichern") + '</button>' + (e.id ? '<button type="button" class="btn danger" data-jdel>Löschen</button>' : "") + '<button type="button" class="btn" data-close-btn>Abbrechen</button></div></div></div>';
     // Offenes Sheet: nur den Inhalt tauschen, Scrollstand und Fokus bleiben (kein Sprung nach oben bei jedem Tipp)
     const old = document.querySelector("#sheetHost .sheet.jedit");
@@ -157,7 +169,7 @@
     if (!e || e.optBusy) return;
     if (!e.prompt.trim()) { U().toast("Erst eine Aufgabe eintragen"); return; }
     e.optBusy = true; paintEditor();
-    U().API.post("/api/jobs/optimize", { name: e.name, prompt: e.prompt, cwd: e.cwd, email: e.email, telegram: e.telegram, optEngine: U().optPick().engine, optModel: U().optPick().model })
+    U().API.post("/api/jobs/optimize", { name: e.name, prompt: e.prompt, cwd: e.cwd, email: e.email, telegram: e.telegram, whatsapp: e.whatsapp, optEngine: U().optPick().engine, optModel: U().optPick().model })
       .then(r => { if (ed !== e) return; readForm(); e.promptBefore = e.prompt; e.prompt = r.prompt; }, err => U().toast(err.message))
       .finally(() => { if (ed !== e) return; e.optBusy = false; paintEditor(); });
   }
@@ -176,7 +188,7 @@
     readForm();
     if (!ed.cwd) { U().toast("Bitte einen Ordner angeben"); return; }
     if (ed.kind === "weekly" && !ed.days.length) { U().toast("Bitte mindestens einen Wochentag wählen"); return; }
-    const e = ed, p = U().pickOf(e.engine, e), body = { name: e.name, cwd: e.cwd, prompt: e.prompt, engine: e.engine, model: p.model || "", effort: p.effort || "", telegram: e.telegram, tgChat: e.tgChat || "", email: e.email, enabled: e.enabled, cron: cronOf(e) };
+    const e = ed, p = U().pickOf(e.engine, e), body = { name: e.name, cwd: e.cwd, prompt: e.prompt, engine: e.engine, model: p.model || "", effort: p.effort || "", telegram: e.telegram, tgChat: e.tgChat || "", whatsapp: !!e.whatsapp, waChat: e.waChat || "", email: e.email, enabled: e.enabled, cron: cronOf(e) };
     const req = e.id ? U().API.put("/api/jobs/" + encodeURIComponent(e.id), body) : U().API.post("/api/jobs", body);
     // Doppeltipp legt keinen zweiten Auftrag an
     e.saving = true; paintEditor();
@@ -214,6 +226,7 @@
     if (d.jengine) { readForm(); if (ed.engine !== d.jengine) Object.assign(ed, { engine: d.jengine, model: "", effort: "" }); paintEditor(); return true; }
     if (d.pick === "job") { readForm(); if (d.k === "model" && !d.val) Object.assign(ed, { model: "", effort: "" }); else if (d.k === "effort" && !ed.model) ed.effort = d.val; else if (d.k === "model") Object.assign(ed, U().switchModel(ed.engine, { model: ed.model, effort: ed.effort }, d.val)); else Object.assign(ed, U().normPick(ed.engine, Object.assign({ model: ed.model, effort: ed.effort }, { [d.k]: d.val }))); paintEditor(); return true; }
     if (t.hasAttribute("data-jtg")) { readForm(); ed.telegram = !ed.telegram; paintEditor(); return true; }
+    if (t.hasAttribute("data-jwa")) { readForm(); ed.whatsapp = !ed.whatsapp; paintEditor(); return true; }
     if (t.hasAttribute("data-jsave")) { save(); return true; }
     if (t.hasAttribute("data-jopt")) { optimize(); return true; }
     if (t.hasAttribute("data-jopt-undo")) { readForm(); ed.prompt = ed.promptBefore; ed.promptBefore = null; paintEditor(); return true; }
