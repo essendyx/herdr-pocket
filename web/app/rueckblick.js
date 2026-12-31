@@ -59,7 +59,7 @@
     if (t.hasAttribute("data-day-show")) { show(); return true; }
     return false;
   }
-  document.addEventListener("change", e => { if (e.target && e.target.id === "dayTg") save({ tgChat: e.target.value }); });
+  H.chanChange("day", save);
   // Browser melden beim Tippen jede Teilangabe: erst speichern, wenn kurz nichts mehr kommt
   let timeT = 0;
   document.addEventListener("change", e => {

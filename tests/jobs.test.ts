@@ -392,7 +392,7 @@ test("JobStore: Telegram in den Funktionen aus heißt keine Zustellung per Teleg
 test("main.ts: der Funktionsschalter Telegram gilt für Lauf, Optimierer und Fernsteuerung", () => {
   const src = readFileSync(join(import.meta.dir, "../server/main.ts"), "utf8");
   expect(src).toMatch(/jobs\.appTelegram = \(\) => FEATURES\.telegram !== false;/);
-  expect(src).toMatch(/optimizePrompt\(jobSpawn, \{ \.\.\.b, telegram: !!b\.telegram && jobs\.appTelegram\(\) \}/);
+  expect(src).toMatch(/optimizePrompt\(jobSpawn, \{ \.\.\.b, telegram: !!b\.telegram && jobs\.appTelegram\(\), whatsapp: !!b\.whatsapp && jobs\.appWhatsapp\(\) \}/);
   expect(src).toMatch(/telegram: \(\) => \{[^}]*on: jobs\.appTelegram\(\)/);
 });
 

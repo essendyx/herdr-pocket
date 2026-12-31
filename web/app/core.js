@@ -170,14 +170,14 @@
     if (show) show();
     return API.put("/api/settings", send || patch).then(() => true, e => { Object.assign(H.settings, old); if (show) show(); H.toast(e.message); return false; });
   };
-  // Auswahl der Telegram-Gruppe (Aufträge, PR-Wächter, Tagesrückblick): Standardgruppe zuerst, leer = Standard.
+  // Auswahl der Gruppe für Telegram und WhatsApp (Aufträge, PR-Wächter, Tagesrückblick): Standardgruppe zuerst, leer = Standard.
   // Eine gespeicherte Gruppe, die es nicht mehr gibt, bleibt sichtbar
   H.tgOptions = (groups, def, cur) => {
     const opt = (v, l) => '<option value="' + H.esc(v) + '"' + ((cur || "") === v ? " selected" : "") + ' data-noi18n>' + H.esc(l) + '</option>';
     const d = groups.find(g => g.id === def), T = H.T;
     return opt("", d ? T("Standard ({name})", { name: d.title || d.id }) : T("Standard")) +
       groups.filter(g => g.id !== def || g.id === cur).map(g => opt(g.id, g.title || g.id)).join("") +
-      (!cur || groups.some(g => g.id === cur) ? "" : opt(cur, T("{name} (nicht mehr in den Einstellungen)", { name: cur })));
+      (!cur || groups.some(g => g.id === cur) ? "" : opt(cur, /^c_/.test(cur) ? T("Nicht mehr freigeschaltet") : T("{name} (nicht mehr in den Einstellungen)", { name: cur })));
   };
   // Zeile dazu in den Einstellungen; tg kommt vom Server ({ on, groups, def })
   // Uhrzeit wählen, im Zeitformat der App (das eingebaute Feld des Browsers richtet sich nach dem Gerät). Der Wert steht als
@@ -199,16 +199,16 @@
   H.fold = (id, title, sum, inner) => '<details class="sfold" data-fold="' + id + '"' + (folds[id] ? " open" : "") + '><summary><span class="ft1">' + title + '</span><small data-foldsum="' + id + '">' + sum + '</small></summary><div class="group" id="' + id + '">' + inner + "</div></details>";
   H.openFold = id => { folds[id] = true; const d = document.querySelector('[data-fold="' + id + '"]'); if (d) d.open = true; };
   document.addEventListener("toggle", e => { const d = e.target; if (d && d.dataset && d.dataset.fold && !d.closest(".searching")) folds[d.dataset.fold] = d.open; }, true);
-  H.tgRow = (id, tg, cur) => (tg && tg.groups.length ? '<div class="row"><div class="field" style="flex:1;margin:0"><label for="' + id + '">' + H.esc(H.T("Telegram-Gruppe")) + '</label><select id="' + id + '">' + H.tgOptions(tg.groups, tg.def, cur) + '</select></div></div>' : "");
+  H.tgRow = (id, tg, cur, label) => (tg && tg.groups.length ? '<div class="row"><div class="field" style="flex:1;margin:0"><label for="' + id + '">' + H.esc(H.T(label || "Telegram-Gruppe")) + '</label><select id="' + id + '">' + H.tgOptions(tg.groups, tg.def, cur) + '</select></div></div>' : "");
   // Hinweis unter „Schicken per“: was fehlt und wo man es einrichtet. where: Text für Fehlendes unter Benachrichtigungen
   H.chHint = (need, tg, where) => {
     const off = !!tg && !tg.on, rest = need.filter(n => !(off && n === "Telegram"));
     return [off ? H.T("Telegram ist unter Funktionen ausgeschaltet") : "", rest.length ? H.T(where, { namen: rest.join(", ") }) : ""].filter(Boolean).join(". ") || H.T("Auch mehrere");
   };
 
-  // „Schicken per“ mit Push, Telegram und E-Mail, für PR-Wächter (p "prw") und Tagesrückblick (p "day"): Auswahl, dazu
-  // Telegram-Gruppe und Empfänger, sobald der Kanal an ist. v kommt vom Server ({ channels, ready, tg, tgChat, email, sender })
-  H.CHANNELS = [["push", "Push"], ["telegram", "Telegram"], ["email", "E-Mail"]];
+  // „Schicken per“ mit Push, Telegram, WhatsApp und E-Mail, für PR-Wächter (p "prw") und Tagesrückblick (p "day"): Auswahl, dazu
+  // Gruppe und Empfänger, sobald der Kanal an ist. v kommt vom Server ({ channels, ready, tg, tgChat, wa, waChat, email, sender })
+  H.CHANNELS = [["push", "Push"], ["telegram", "Telegram"], ["whatsapp", "WhatsApp"], ["email", "E-Mail"]];
   H.setRow = (label, sub, inner, col) => '<div class="row' + (col ? " col" : "") + '"><div class="lbl">' + H.esc(label) + (sub ? "<small>" + H.esc(sub) + "</small>" : "") + "</div>" + inner + "</div>";
   H.setField = (id, label, val, ph, attr) => '<div class="row"><div class="field" style="flex:1;margin:0"><label for="' + id + '">' + H.esc(label) + '</label><input id="' + id + '" type="text"' + (/Mail$/.test(id) ? ' inputmode="email"' : "") + ' autocomplete="off" autocapitalize="off" spellcheck="false" value="' + H.esc(val) + '" placeholder="' + H.esc(ph) + '"></div><button type="button" class="btn" ' + attr + ">" + H.esc(H.T("Speichern")) + "</button></div>";
   H.chanHTML = (p, v, where) => {
@@ -216,8 +216,15 @@
     return H.setRow(H.T("Schicken per"), H.chHint(H.CHANNELS.filter(c => locked(c[0])).map(c => c[1]), v.tg, where),
         '<div class="chips">' + H.CHANNELS.map(([k, l]) => '<button type="button" data-' + p + '-ch="' + k + '" aria-pressed="' + on(k) + '"' + (!on(k) && locked(k) ? " disabled" : "") + ">" + H.esc(l) + "</button>").join("") + "</div>", true) +
       (on("telegram") ? H.tgRow(p + "Tg", v.tg, v.tgChat) : "") +
+      (on("whatsapp") ? H.tgRow(p + "Wa", v.wa, v.waChat, "WhatsApp-Gruppe") : "") +
       (on("email") ? H.setField(p + "Mail", H.T("E-Mail-Empfänger"), v.email, v.sender || "ich@example.com", "data-" + p + "-mail") : "");
   };
+  // Gruppe gewechselt (dayTg, dayWa …): speichert über save
+  H.chanChange = (p, save) => document.addEventListener("change", e => {
+    const id = e.target && e.target.id;
+    if (id === p + "Tg") save({ tgChat: e.target.value });
+    if (id === p + "Wa") save({ waChat: e.target.value });
+  });
   // Klick darauf: speichert über save, true, wenn erledigt
   H.chanClick = (p, t, v, save) => {
     const k = t.getAttribute("data-" + p + "-ch");

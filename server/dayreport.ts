@@ -1,5 +1,5 @@
 // Tagesrückblick: am Tagesende (Uhrzeit wählbar) eine Zusammenfassung, was jeder Agent an dem Tag gemacht hat: Projekt,
-// Aufgabe, Ergebnis, Offenes, Kosten. Kommt als Push, per Telegram oder E-Mail (auch mehrere), standardmäßig aus.
+// Aufgabe, Ergebnis, Offenes, Kosten. Kommt als Push, per Telegram, WhatsApp oder E-Mail (auch mehrere), standardmäßig aus.
 // Reines Modul: Agents, Kosten, KI und Versand kommen von außen (main.ts). Der letzte Rückblick bleibt in der App lesbar.
 import type { Lang } from "./i18n.ts";
 import { addDays, dayKey, startOfDay } from "./costs.ts";
@@ -7,14 +7,17 @@ import { mapLimit } from "./brief.ts";
 import { cut, noDashes, oneLine, prLink, sentences, summaryContext, type SumMsg, type SummaryInput } from "./mcpsummary.ts";
 import { joinMarked, type Marked, type Span } from "./spans.ts";
 import { TG_CHAT_RE } from "./integ.ts";
+import { WA_CHAT_RE } from "./waid.ts";
 
 // ---------- Einstellungen (day-report.json) ----------
-export type Channel = "push" | "telegram" | "email";
-export const CHANNELS: readonly Channel[] = ["push", "telegram", "email"];
+export type Channel = "push" | "telegram" | "whatsapp" | "email";
+export const CHANNELS: readonly Channel[] = ["push", "telegram", "whatsapp", "email"];
+// Fehler beim Einschalten eines Kanals, der noch nicht eingerichtet ist
+export const NOT_READY: Record<Channel, string> = { push: "Kein Gerät für Push angemeldet", telegram: "Telegram ist nicht eingerichtet", whatsapp: "WhatsApp ist nicht eingerichtet", email: "Kein Mailserver eingerichtet" };
 // email: Empfänger, mit Komma getrennt; leer = Absenderadresse des Mailservers (Mail an sich selbst)
-// tgChat: Telegram-Gruppe, leer = Standardgruppe (wie bei Aufträgen)
-export type DayReportSettings = { on: boolean; time: string; channels: Channel[]; email: string; tgChat: string };
-export const DEFAULT_DAY_REPORT: DayReportSettings = { on: false, time: "21:00", channels: ["push"], email: "", tgChat: "" };
+// tgChat: Telegram-Gruppe, leer = Standardgruppe (wie bei Aufträgen). waChat: ebenso für WhatsApp, Kennung des Chats aus server/whatsapp
+export type DayReportSettings = { on: boolean; time: string; channels: Channel[]; email: string; tgChat: string; waChat: string };
+export const DEFAULT_DAY_REPORT: DayReportSettings = { on: false, time: "21:00", channels: ["push"], email: "", tgChat: "", waChat: "" };
 export class DayReportError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -28,6 +31,12 @@ export const cleanTgChat = (v: unknown): string => (typeof v === "string" && TG_
 export function mergeTgChat(v: unknown): string {
   const s = String(v ?? "").trim();
   if (s && !TG_CHAT_RE.test(s)) throw new DayReportError(400, "Telegram-Gruppe ist ungültig");
+  return s;
+}
+export const cleanWaChat = (v: unknown): string => (typeof v === "string" && WA_CHAT_RE.test(v) ? v : "");
+export function mergeWaChat(v: unknown): string {
+  const s = String(v ?? "").trim();
+  if (s && !WA_CHAT_RE.test(s)) throw new DayReportError(400, "WhatsApp-Gruppe ist ungültig");
   return s;
 }
 export function mergeChannels(v: unknown): Channel[] {
@@ -47,7 +56,7 @@ export function cleanDayReport(raw: any): DayReportSettings {
     on: raw?.on === true,
     time: typeof raw?.time === "string" && TIME.test(raw.time) ? raw.time : d.time,
     channels: cleanChannels(raw?.channels),
-    email: cleanEmail(raw?.email), tgChat: cleanTgChat(raw?.tgChat),
+    email: cleanEmail(raw?.email), tgChat: cleanTgChat(raw?.tgChat), waChat: cleanWaChat(raw?.waChat),
   };
 }
 // Anfrage der App: nur genannte Felder ändern, Ungültiges ablehnen
@@ -61,6 +70,7 @@ export function mergeDayReport(prev: DayReportSettings, b: any): DayReportSettin
   if (b?.channels !== undefined) next.channels = mergeChannels(b.channels);
   if (b?.email !== undefined) next.email = mergeEmail(b.email);
   if (b?.tgChat !== undefined) next.tgChat = mergeTgChat(b.tgChat);
+  if (b?.waChat !== undefined) next.waChat = mergeWaChat(b.waChat);
   if (next.on && !next.channels.length) throw new DayReportError(400, "Mindestens einen Kanal wählen");
   return next;
 }

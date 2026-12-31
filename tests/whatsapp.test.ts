@@ -304,3 +304,30 @@ test("Wächter prüft von selbst im Takt: ein stummer Prozess wird ersetzt, ein 
     expect(asked).toBeGreaterThanOrEqual(6); expect(starts).toBe(2);
   } finally { wa.set(false); rmSync(dir, { recursive: true, force: true }); }
 }, 20_000);
+
+test("App-Meldungen: nur per Passkey freigeschaltete Ziele, nur für die App, Gruppen möglich, eigene Grenzen", async () => {
+  const s = setup(), g = s.id(G), a = s.id(A); await s.enroll();
+  const send = (chat = "", parts: unknown = ["Hallo"]) => s.core.app("notify", { chat, parts });
+  expect(await status(send())).toBe(409); expect(await status(send(g))).toBe(409);
+  // Weder Agents noch der Browser erreichen den Versand oder die Verwaltung der Ziele
+  for (const op of ["notify", "target-default", "target-remove", "sys"]) { expect(await status(s.core.agent(op, { chat: g, parts: ["x"] }))).toBe(404); expect(await status(s.core.user(op, { chat: g, parts: ["x"] }))).toBe(404); }
+  expect((await s.core.user("chats", {})).chats.some((c: any) => c.group)).toBe(false);
+  const stamp = (await s.core.user("chats", { groups: true, query: "testgr" })).chats[0].stamp;
+  await s.act({ kind: "notify", chat: g, stamp }); expect(s.events).toContain("targets");
+  expect(s.core.targets()).toEqual({ list: [{ id: g, title: "Testgruppe" }], def: g, sys: false });
+  await send("", ["Teil 1", "Teil 2"]); expect(s.sent.map(x => [x.jid, x.text])).toEqual([[G, "Teil 1"], [G, "Teil 2"]]);
+  // Die Freischaltung gilt nicht für Agents
+  expect(await status(s.core.agent("send_direct", { chat: g, text: "x" }))).toBe(403);
+  await s.act({ kind: "notify", chat: a }); expect(await status(s.core.agent("send_direct", { chat: a, text: "x" }))).toBe(403);
+  await s.core.app("target-default", { chat: a }); await send(); expect(s.sent.at(-1).jid).toBe(A);
+  expect(await status(s.core.app("target-default", { chat: s.id(B) }))).toBe(409);
+  // Umbenannte Gruppe meldet sich
+  s.events.length = 0; s.core.onChats([{ jid: G, name: "Neuer Name" }]); expect(s.events).toEqual(["targets"]);
+  // Grenze je Stunde zählt vorab: keine halben Meldungen
+  while (s.sent.filter(x => x.jid === G).length < LIMITS.appPerHour - 1) await send(g);
+  const n = s.sent.length; expect(await status(send(g, ["a", "b"]))).toBe(429); expect(s.sent.length).toBe(n);
+  expect(await status(send(a, Array(LIMITS.appParts + 1).fill("x")))).toBe(400);
+  await s.core.app("target-remove", { chat: a, next: g }); expect(s.core.targets().def).toBe(g); expect(await status(send(a))).toBe(409);
+  // Letzter Passkey weg: nichts ist mehr freigeschaltet
+  await s.act({ kind: "pk-del", id: s.dev.id }); expect(s.core.targets().list).toEqual([]);
+});

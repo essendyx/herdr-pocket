@@ -5,7 +5,7 @@ import { chmodSync, existsSync, mkdirSync } from "fs";
 import { randomBytes } from "crypto";
 import { join } from "path";
 
-export type ChatRow = { id: string; jid: string; grp: number; name: string; last_ts: number; archived: number; direct: number };
+export type ChatRow = { id: string; jid: string; grp: number; name: string; last_ts: number; archived: number; direct: number; notify: number };
 export type MsgRow = { chat: string; id: string; ts: number; me: number; sender: string; type: string; text: string; quoted: string; deleted: number; edited: number };
 export type DraftState = "pending" | "sending" | "sent" | "failed" | "discarded" | "expired";
 export type DraftRow = { id: string; chat: string; text: string; reply_to: string; state: DraftState; created: number; updated: number; error: string };
@@ -36,7 +36,7 @@ export class WaStore {
     if (file !== ":memory:") for (const s of ["", "-wal", "-shm"]) if (existsSync(file + s)) chmodSync(file + s, 0o600);
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS auth(type TEXT, id TEXT, v TEXT, PRIMARY KEY(type,id));
-      CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY, jid TEXT UNIQUE, grp INT, name TEXT DEFAULT '', last_ts INT DEFAULT 0, archived INT DEFAULT 0, direct INT DEFAULT 0);
+      CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY, jid TEXT UNIQUE, grp INT, name TEXT DEFAULT '', last_ts INT DEFAULT 0, archived INT DEFAULT 0, direct INT DEFAULT 0, notify INT DEFAULT 0);
       CREATE TABLE IF NOT EXISTS contacts(jid TEXT PRIMARY KEY, name TEXT DEFAULT '', notify TEXT DEFAULT '');
       CREATE TABLE IF NOT EXISTS lids(lid TEXT PRIMARY KEY, pn TEXT);
       CREATE TABLE IF NOT EXISTS msgs(chat TEXT, id TEXT, ts INT, me INT, sender TEXT, type TEXT, text TEXT, quoted TEXT DEFAULT '', deleted INT DEFAULT 0, edited INT DEFAULT 0, PRIMARY KEY(chat,id));
@@ -46,6 +46,8 @@ export class WaStore {
       CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
       CREATE TABLE IF NOT EXISTS passkeys(id TEXT PRIMARY KEY, key TEXT, alg INT, name TEXT, created INT, used INT, count INT);
     `);
+    // Seit es Ziele für App-Meldungen gibt; ältere Versionen stört die Spalte nicht
+    if (!(this.db.query("PRAGMA table_info(chats)").all() as any[]).some(c => c.name === "notify")) this.db.exec("ALTER TABLE chats ADD COLUMN notify INT DEFAULT 0");
   }
   close() { this.db.close(); }
 
@@ -53,6 +55,9 @@ export class WaStore {
   get linked(): boolean { const r = this.db.query("SELECT v FROM auth WHERE type='creds'").get() as any; try { return !!JSON.parse(r.v).me?.id; } catch { return false; } }
   get relink(): boolean { return !!this.db.query("SELECT 1 FROM meta WHERE k='relink'").get(); }
   set relink(on: boolean) { this.db.query(on ? "INSERT OR REPLACE INTO meta(k,v) VALUES('relink','1')" : "DELETE FROM meta WHERE k='relink'").run(); }
+
+  meta(k: string): string { return (this.db.query("SELECT v FROM meta WHERE k=?").get(k) as any)?.v || ""; }
+  setMeta(k: string, v: string) { this.db.query("INSERT OR REPLACE INTO meta(k,v) VALUES(?,?)").run(k, v); }
 
   // ---------- Adressen: LID (anonyme Kennung) und Telefonnummer meinen denselben Chat ----------
   canon(jid: string, alt = ""): string {
@@ -70,8 +75,8 @@ export class WaStore {
   private mergeChat(lid: string, pn: string) {
     const from = this.byJid(lid); if (!from) return;
     const to = this.byJid(pn);
-    // Freischaltung zum Direktversand wandert nie mit: sie galt für die Adresse, die der Nutzer gesehen hat
-    if (!to) { this.db.query("UPDATE chats SET jid=?, direct=0 WHERE id=?").run(pn, from.id); return; }
+    // Freischaltungen (Direktversand, App-Meldungen) wandern nie mit: sie galten für die Adresse, die der Nutzer gesehen hat
+    if (!to) { this.db.query("UPDATE chats SET jid=?, direct=0, notify=0 WHERE id=?").run(pn, from.id); return; }
     this.db.transaction(() => {
       this.db.query("UPDATE OR IGNORE msgs SET chat=? WHERE chat=?").run(to.id, from.id);
       this.db.query("DELETE FROM msgs WHERE chat=?").run(from.id);

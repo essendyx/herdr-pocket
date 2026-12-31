@@ -19,7 +19,7 @@ function setup(o: Partial<DiskAlertSettings> = {}, saved: any = {}) {
 
 test("Einstellungen: Vorgabe an, 90 %, Push; Kaputtes fällt zurück, Ungültiges wird abgelehnt", () => {
   const d = cleanDiskAlert({});
-  expect(d).toEqual({ on: true, pct: 90, channels: ["push"], email: "", tgChat: "" });
+  expect(d).toEqual({ on: true, pct: 90, channels: ["push"], email: "", tgChat: "", waChat: "" });
   expect(cleanDiskAlert({ on: false, pct: 900, channels: "x", email: "kaputt", tgChat: "x y" })).toEqual({ ...d, on: false });
   expect(mergeDiskAlert(d, { pct: 85, channels: ["email", "telegram"], email: "a@example.com b@example.com" })).toEqual({ ...d, pct: 85, channels: ["telegram", "email"], email: "a@example.com, b@example.com" });
   for (const b of [{ pct: 49 }, { pct: 100 }, { pct: 90.5 }, { pct: "90" }, { on: 1 }, { channels: ["sms"] }, { channels: [] }, { email: "kaputt" }, { tgChat: "x y" }]) expect(() => mergeDiskAlert(d, b)).toThrow();
@@ -82,7 +82,7 @@ test("Texte auf Englisch", () => {
 
 test("Schnittstelle: lesen, ändern, nicht eingerichteten Kanal ablehnen, Test warnt nicht vor", async () => {
   const { x, alarm, at, disk } = setup();
-  const h = diskAlertRoutes({ alarm, settings: () => x.s, save: s => { x.s = s; }, disk, ready: c => c !== "email", devices: () => 1, sender: () => "me@example.com", tg: () => ({ on: true, groups: [], def: "" }) });
+  const h = diskAlertRoutes({ alarm, settings: () => x.s, save: s => { x.s = s; }, disk, ready: c => c !== "email", devices: () => 1, sender: () => "me@example.com", tg: () => ({ on: true, groups: [], def: "" }), wa: () => ({ on: false, groups: [], def: "" }) });
   const call = async (method: string, path = "", body?: unknown) => {
     const u = new URL("http://x/api/settings/disk-alert" + path), r = await h(new Request(u, { method, ...(body ? { body: JSON.stringify(body) } : {}) }), u);
     return { status: r!.status, body: await r!.json() as any };

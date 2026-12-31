@@ -43,7 +43,7 @@
     if (t.hasAttribute("data-da-test")) { test(); return true; }
     return H.chanClick("da", t, v, save);
   }
-  document.addEventListener("change", e => { if (e.target && e.target.id === "daTg") save({ tgChat: e.target.value }); });
+  H.chanChange("da", save);
 
   Object.assign(H, { diskAlertHTML: setHTML, diskAlertLoad: load, diskAlertClick: click });
 })();

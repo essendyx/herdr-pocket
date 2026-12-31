@@ -1,19 +1,19 @@
 // Speicherplatz-Warnung: steigt die Belegung der Root-Partition über die eingestellte Schwelle, kommt eine Meldung als Push,
-// per Telegram oder E-Mail (auch mehrere). Einmal je Anstieg: scharf ist sie erst wieder, wenn die Belegung REARM Punkte
+// per Telegram, WhatsApp oder E-Mail (auch mehrere). Einmal je Anstieg: scharf ist sie erst wieder, wenn die Belegung REARM Punkte
 // unter der Schwelle liegt, sonst käme bei jedem Schwanken eine neue. Gilt auch in der Ruhezeit.
 // Schlägt ein Kanal fehl, wird nur dieser noch zweimal versucht. Reines Modul: Platte, Zeit und Versand kommen von main.ts.
-import { cleanChannels, cleanEmail, cleanTgChat, mergeChannels, mergeEmail, mergeTgChat, DayReportError, type Channel, type Sent } from "./dayreport.ts";
+import { cleanChannels, cleanEmail, cleanTgChat, mergeChannels, mergeEmail, mergeTgChat, cleanWaChat, mergeWaChat, DayReportError, type Channel, type Sent } from "./dayreport.ts";
 import type { RootDisk } from "./disk.ts";
 import { tr, type Lang } from "./i18n.ts";
 
 // ---------- Einstellungen (disk-alert.json) ----------
-export type DiskAlertSettings = { on: boolean; pct: number; channels: Channel[]; email: string; tgChat: string };
+export type DiskAlertSettings = { on: boolean; pct: number; channels: Channel[]; email: string; tgChat: string; waChat: string };
 export const PCT_DEFAULT = 90, PCT_MIN = 50, PCT_MAX = 99;
 export class DiskAlertError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 const okPct = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= PCT_MIN && (n as number) <= PCT_MAX;
 
 export function cleanDiskAlert(raw: any): DiskAlertSettings {
-  return { on: raw?.on !== false, pct: okPct(raw?.pct) ? raw.pct : PCT_DEFAULT, channels: cleanChannels(raw?.channels), email: cleanEmail(raw?.email), tgChat: cleanTgChat(raw?.tgChat) };
+  return { on: raw?.on !== false, pct: okPct(raw?.pct) ? raw.pct : PCT_DEFAULT, channels: cleanChannels(raw?.channels), email: cleanEmail(raw?.email), tgChat: cleanTgChat(raw?.tgChat), waChat: cleanWaChat(raw?.waChat) };
 }
 // Anfrage der App: nur genannte Felder ändern, Ungültiges ablehnen
 export function mergeDiskAlert(prev: DiskAlertSettings, b: any): DiskAlertSettings {
@@ -24,6 +24,7 @@ export function mergeDiskAlert(prev: DiskAlertSettings, b: any): DiskAlertSettin
     if (b?.channels !== undefined) next.channels = mergeChannels(b.channels);
     if (b?.email !== undefined) next.email = mergeEmail(b.email);
     if (b?.tgChat !== undefined) next.tgChat = mergeTgChat(b.tgChat);
+    if (b?.waChat !== undefined) next.waChat = mergeWaChat(b.waChat);
   } catch (e) { if (e instanceof DayReportError) throw new DiskAlertError(e.status, e.message); throw e; }
   if (next.on && !next.channels.length) throw new DiskAlertError(400, "Mindestens einen Kanal wählen");
   return next;

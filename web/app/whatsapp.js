@@ -1,12 +1,12 @@
 // herdr App, Teil whatsapp.js. WhatsApp (server/whatsapp.ts): Einstellungen unter Verbindungen (an/aus, QR-Code, Status, Trennen,
-// Passkeys, Direktversand je Chat) und die Freigabe der Entwürfe als Sheet, das auch die Push-Nachricht öffnet (#whatsapp).
+// Passkeys, Ziele für App-Meldungen, Direktversand je Chat) und die Freigabe der Entwürfe als Sheet, das auch die Push-Nachricht öffnet (#whatsapp).
 // Jede Freigabe unterschreibt ein Passkey, geprüft im WhatsApp-Prozess: ein Klick allein, etwa von einem Agent im Browser, reicht nicht.
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
   const { $, API, esc, PL, setRow: row, T, toast } = H;
   const URL_WA = "/api/whatsapp";
-  let v = null, mcp = null, hits = null, busy = false, known = null, qT = 0, poll = 0;
+  let v = null, mcp = null, hits = null, thits = null, busy = false, known = null, qT = 0, poll = 0;
 
   const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   const unb64u = s => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), c => c.charCodeAt(0));
@@ -60,6 +60,26 @@
       v.direct.map(c => '<div class="pkrow">' + who(c) + btn('data-wa-lock="' + esc(c.id) + '"', "Sperren") + "</div>").join("") +
       '<div class="field"><label for="waQ">' + esc(T("Chat suchen und freischalten")) + '</label><input id="waQ" type="search" autocomplete="off"></div><div id="waHits">' + hitsHTML() + "</div></div>";
   }
+  // Ziele für App-Meldungen: Gruppen und Chats, die als Kanal WhatsApp zur Wahl stehen (wie die Gruppen bei Telegram)
+  const SET = "/api/settings/whatsapp";
+  function thitsHTML() {
+    if (!thits) return "";
+    const l = thits.filter(c => !c.notify);
+    return l.length ? l.map(c => '<div class="pkrow">' + who(c) + (c.group ? "<small>" + esc(T("Gruppe")) + "</small>" : "") + btn('data-wa-notify="' + esc(c.id) + '" data-stamp="' + esc(c.stamp) + '"', "Hinzufügen") + "</div>").join("") : '<div class="hint">' + esc(T("Kein passender Chat")) + "</div>";
+  }
+  function targetsHTML() {
+    const key = v.passkeys.length > 0;
+    return '<div class="row col"><div class="lbl">' + esc(T("App-Meldungen")) + "<small>" + esc(T("Gruppen und Chats, in die die App selbst schreiben darf: Ergebnisse von Aufträgen, Tagesrückblick, PR-Wächter und Speicherplatz-Warnung. Alle Mitglieder lesen mit. Heute {x} von {max} Nachrichten.", { x: v.appToday, max: v.limits.appPerDay })) + "</small></div></div>" +
+      v.targets.map(c => {
+        const def = c.id === v.targetDef;
+        return '<div class="row tgrow"><div class="lbl"><span data-noi18n>' + esc(c.name) + "</span>" + (def ? ' <span class="tgdef">Standard</span>' : "") + "<small>" + esc(c.group ? T("Gruppe") : c.phone) + (def ? " · " + esc(T("alles, wofür keine andere Gruppe gewählt ist")) : "") + "</small></div>" +
+          '<details class="rmore"><summary class="btn small" aria-label="Aktionen" title="Aktionen">…</summary><div class="btnrow">' + (def ? "" : btn('data-wa-tdef="' + esc(c.id) + '"', "Als Standard")) +
+          btn('data-wa-ttest="' + esc(c.id) + '"', "Test") + btn('data-wa-tdel="' + esc(c.id) + '"', "Entfernen", "danger") + "</div></details></div>";
+      }).join("") +
+      (v.targets.length ? row(T("Allgemeine Meldungen"), T("Auch Selbsttest von Codex, unbekannte Codex-Ansichten (mit Bildschirminhalt) und Rückfall auf Production an das Standardziel schicken."), '<button type="button" class="switch" role="switch" data-wa-sys aria-checked="' + !!v.sys + '" aria-label="' + esc(T("Allgemeine Meldungen")) + '"></button>') : "") +
+      '<div class="row col">' + (key ? '<div class="field"><label for="waTq">' + esc(T("Gruppe oder Chat suchen und hinzufügen")) + '</label><input id="waTq" type="search" autocomplete="off"></div><div id="waThits">' + thitsHTML() + "</div>"
+        : '<div class="hint">' + esc(T("Zum Hinzufügen erst einen Passkey einrichten.")) + "</div>") + "</div>";
+  }
   function setHTML() {
     if (!v) return '<div class="row"><div class="lbl">Lade …</div></div>';
     let h = row(T("WhatsApp"), T("Agents lesen deine Chats, finden Unbeantwortetes und schreiben Entwürfe. Inoffizielle Anbindung: WhatsApp kann Nummern dafür im schlimmsten Fall sperren. Gelesene Chats gehen an den Anbieter des jeweiligen Agents."),
@@ -68,15 +88,15 @@
     h += linkHTML() + mcpHTML();
     if (!v.limits) return h;
     if (drafts().length) h += '<div class="row col"><div class="lbl">' + esc(T("Entwürfe zur Freigabe")) + "</div>" + drafts().map(d => '<div class="pkrow">' + who(d.chat) + btn('data-wa-draft="' + esc(d.id) + '"', "Ansehen", "primary") + "</div>").join("") + "</div>";
-    return h + passkeyHTML() + (v.chats ? directHTML() : "");
+    return h + passkeyHTML() + (v.chats ? targetsHTML() + directHTML() : "");
   }
   function paint() {
     const s = document.querySelector('[data-foldsum="waGroup"]'); if (s) s.textContent = sum();
     card();
     const g = $("#waGroup"); if (!g) return;
     // Beim Suchen bleibt das Feld stehen, sonst ginge der Fokus verloren
-    const q = $("#waQ"); if (q && document.activeElement === q) return;
-    const text = q ? q.value : ""; g.innerHTML = setHTML(); const n = $("#waQ"); if (n) n.value = text;
+    const ids = ["waQ", "waTq"], q = ids.map(i => $("#" + i)); if (q.some(x => x && document.activeElement === x)) return;
+    const text = q.map(x => (x ? x.value : "")); g.innerHTML = setHTML(); ids.forEach((i, k) => { const n = $("#" + i); if (n) n.value = text[k]; });
   }
   // Karte über der Agent-Liste, solange Entwürfe warten
   function card() {
@@ -87,7 +107,10 @@
     c.textContent = "WhatsApp: " + sum();
   }
   function got(x) {
-    v = x; const ids = drafts().filter(d => d.state === "pending").map(d => d.id);
+    // Ziele oder Schalter anders: die Kanal-Auswahl der anderen Einstellungen nachziehen
+    const chan = y => JSON.stringify(y && [y.on, y.targetDef, (y.targets || []).map(c => [c.id, c.name])]), moved = v && x.state !== "starting" && chan(v) !== chan(x);
+    v = x; if (moved && H.chReload) H.chReload();
+    const ids = drafts().filter(d => d.state === "pending").map(d => d.id);
     if (known && ids.some(i => !known.includes(i)) && document.visibilityState === "visible") toast(T("WhatsApp: ein Entwurf wartet auf deine Freigabe"));
     known = ids; paint();
     // Der Prozess meldet Änderungen selbst; nur der Start braucht Nachfragen
@@ -145,7 +168,7 @@
     if (has("settings")) { H.openSec("conn"); H.openFold("waGroup"); const f = document.querySelector('[data-fold="waGroup"]'); if (f && f.scrollIntoView) f.scrollIntoView({ block: "start" }); return true; }
     if (has("mcp")) { t.disabled = true; API.post("/api/mcp-servers/self/repair").then(r => { mcp = r.agents; paint(); toast(T(Object.values(mcp).every(s => s === "ok") ? "Zugang eingerichtet" : "Nicht bei allen Agents möglich")); }).catch(e => { t.disabled = false; fail(e); }); return true; }
     if (has("unlink")) {
-      H.confirmSheet("WhatsApp trennen?", "Die App wird am Handy abgemeldet. Der gelesene Verlauf, Entwürfe und Freischaltungen werden hier gelöscht, auf dem Handy bleibt alles.",
+      H.confirmSheet("WhatsApp trennen?", "Die App wird am Handy abgemeldet. Der gelesene Verlauf, Entwürfe und Freischaltungen werden hier gelöscht, auf dem Handy bleibt alles. App-Meldungen kommen dann nicht mehr per WhatsApp.",
         [{ l: "Trennen", kind: "danger", act: () => once(async () => { const r = await post("unlink"); hits = null; toast(T(r.phone ? "WhatsApp getrennt" : "Hier getrennt. Entferne das Gerät noch am Handy unter Verknüpfte Geräte.")); }) }, { l: "Abbrechen" }]);
       return true;
     }
@@ -160,15 +183,31 @@
     if (has("pk-add")) { once(addPasskey); return true; }
     if (has("pk-del")) { once(async () => { await sign({ kind: "pk-del", id: t.dataset.waPkDel }); toast(T("Passkey entfernt")); }); return true; }
     if (has("direct")) { once(async () => { await sign({ kind: "direct", chat: t.dataset.waDirect, stamp: t.dataset.stamp }); hits = null; const q = $("#waQ"); if (q) q.value = ""; toast(T("Direktversand an")); }); return true; }
+    if (has("notify")) { once(async () => { await sign({ kind: "notify", chat: t.dataset.waNotify, stamp: t.dataset.stamp }); thits = null; const q = $("#waTq"); if (q) q.value = ""; toast(T("Hinzugefügt")); }); return true; }
+    if (has("tdef")) { once(async () => { await API.put(SET, { chat: t.dataset.waTdef }); toast(T("Standardgruppe geändert")); }); return true; }
+    if (has("sys")) { once(async () => { await API.put(SET, { sys: !v.sys }); toast(T("Gespeichert")); }); return true; }
+    if (has("ttest")) { once(async () => { t.disabled = true; await API.post(SET + "/test", { chat: t.dataset.waTtest }); toast(T("Testnachricht gesendet")); }); return true; }
+    if (has("tdel")) {
+      const id = t.dataset.waTdel, c = v.targets.find(x => x.id === id) || {}, rest = v.targets.filter(x => x.id !== id), def = id === v.targetDef;
+      const del = next => once(async () => { await API.del(SET + "/groups/" + encodeURIComponent(id), next ? { next } : undefined); toast(T("Entfernt")); });
+      // Standard: fragen, wer nachrückt, wie bei Telegram
+      H.confirmSheet(T("„{name}“ entfernen?", { name: c.name }), def && rest.length ? "Alles, wofür keine andere Gruppe gewählt ist, geht danach in die neue Standardgruppe. Welche soll das sein?"
+        : rest.length ? "Die App schreibt dort dann nicht mehr hinein." : "Es ist die letzte Gruppe. Danach kommt nichts mehr per WhatsApp, bis du wieder eine hinzufügst.",
+        [...(def && rest.length ? rest.map(g => ({ l: T("Entfernen, neuer Standard: {name}", { name: g.name }), act: () => del(g.id) })) : [{ l: "Entfernen", kind: "danger", act: () => del() }]), { l: "Abbrechen" }]);
+      return true;
+    }
     if (has("lock")) { once(async () => { await post("lock", { chat: t.dataset.waLock }); toast(T("Direktversand aus")); }); return true; }
     return false;
   }
   document.addEventListener("input", e => {
-    if (!e.target || e.target.id !== "waQ") return;
+    const forTargets = !!e.target && e.target.id === "waTq"; if (!forTargets && (!e.target || e.target.id !== "waQ")) return;
     clearTimeout(qT); const query = e.target.value.trim();
     qT = setTimeout(async () => {
-      try { hits = query ? (await post("chats", { query })).chats : null; } catch (x) { fail(x); return; }
-      const b = $("#waHits"); if (b) b.innerHTML = hitsHTML();
+      try {
+        const l = query ? (await post("chats", forTargets ? { query, groups: true } : { query })).chats : null;
+        if (forTargets) thits = l; else hits = l;
+      } catch (x) { fail(x); return; }
+      const b = $(forTargets ? "#waThits" : "#waHits"); if (b) b.innerHTML = forTargets ? thitsHTML() : hitsHTML();
     }, 250);
   });
   // Direkt-Link aus der Push-Nachricht, beim Start und in der offenen App

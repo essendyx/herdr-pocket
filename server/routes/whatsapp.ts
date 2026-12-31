@@ -6,7 +6,7 @@ import { qrSvg } from "../qr.ts";
 import { WaError } from "../whatsapp/errors.ts";
 import { AGENT_OPS, USER_OPS, type WhatsApp } from "../whatsapp.ts";
 
-type Deps = { wa: WhatsApp; on: () => boolean; setOn: (on: boolean) => void };
+type Deps = { wa: WhatsApp; on: () => boolean; setOn: (on: boolean) => void; block?: () => string | null };
 const err = (e: unknown) => { if (e instanceof WaError) return fail(e.status, e.message); throw e; };
 const bodyOf = async (req: Request) => { const b = await req.json().catch(() => ({})); return b && typeof b === "object" ? b : {}; };
 
@@ -14,13 +14,17 @@ export function whatsappRoutes(d: Deps): Route {
   return async (req, url) => {
     const p = url.pathname;
     if (!p.startsWith("/api/whatsapp")) return null;
-    if (req.method === "PUT" && p === "/api/whatsapp") { d.setOn((await bodyOf(req)).on === true); return json({ on: d.on() }); }
+    if (req.method === "PUT" && p === "/api/whatsapp") {
+      const on = (await bodyOf(req)).on === true, why = !on && d.on() ? d.block?.() : null;
+      if (why) return fail(409, why);
+      d.setOn(on); return json({ on: d.on() });
+    }
     if (req.method === "GET" && p === "/api/whatsapp") {
       if (!d.on()) return json({ on: false });
       try {
         const { qr, ...v } = await d.wa.call("user", "view", {});
         return json({ on: true, ...v, ...(qr ? { svg: qrSvg(qr) } : {}) });
-      } catch (e) { if (e instanceof WaError && e.status >= 500) return json({ on: true, state: "starting", passkeys: [], drafts: [], direct: [] }); return err(e); }
+      } catch (e) { if (e instanceof WaError && e.status >= 500) return json({ on: true, state: "starting", passkeys: [], drafts: [], direct: [], targets: [] }); return err(e); }
     }
     const op = p.slice("/api/whatsapp/".length);
     if (req.method === "POST" && op !== "view" && USER_OPS.includes(op)) {

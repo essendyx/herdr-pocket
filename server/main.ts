@@ -47,7 +47,7 @@ import { rootDisk } from "./disk.ts";
 import { cleanDiskAlert, cleanDiskState, DiskAlarm } from "./diskalert.ts";
 import { diskAlertRoutes } from "./routes/diskalert.ts";
 import { cleanCaches, cleaning, diskUsage, listCaches, type Deps as CacheDeps } from "./caches.ts";
-import { deliverAll, JobStore, JobError, sendTelegram, runMessage, optimizePrompt, askText, type Spawn } from "./jobs.ts";
+import { deliverAll, JobStore, JobError, sendTelegram, whatsappParts, runMessage, optimizePrompt, askText, type Spawn } from "./jobs.ts";
 import { buildBundle, ChatReportError, dateiListe, einreichen, nochmalEinreichen, OPTIMIZE_REPORT_SYSTEM, optimizeInputMarked, parseOptimized, Pending, readErrors, readShots, cleanView, saveLocal, severityOf, type AgentMeta, type Bundle, type EinreichenDeps } from "./chatreport.ts";
 import { matchRoute } from "./route.ts";
 import { json, fail } from "./http.ts";
@@ -134,7 +134,8 @@ import { cleanAuto, isAuto, setAuto, pruneAuto, type AutoAgent } from "./autonom
 import { cleanAfter, dueAfter, prStateOf, prTag, type AfterItem, type PrRef, type PrState } from "./mcpafter.ts";
 import { cleanWatches, addWatch, watchOf, watchFires, afterFire, pruneWatches, fazit, type Watch } from "./mcpwatch.ts";
 import { cleanStarts, syncStarts, startOf } from "./mcpday.ts";
-import { DayReporter, DayReportError, addresses, buildDayReport, cleanDayReport, dayPush, dayText, dayTitle, mergeDayReport, type Channel, type DaySource, type DayState } from "./dayreport.ts";
+import { WaError } from "./whatsapp/errors.ts";
+import { DayReporter, DayReportError, addresses, buildDayReport, cleanDayReport, dayPush, dayText, dayTitle, mergeDayReport, NOT_READY, type Channel, type DaySource, type DayState } from "./dayreport.ts";
 import { inboxOrigin, instVersion, schluessel } from "./inbox.ts";
 import { PreviewGate, previewOrigin, previewHostRoute } from "./previewhost.ts";
 import { parseSs, matchPreviews, procCwd, parsePath as previewPath, cookiePort, proxyPreview, previewBlocked, upstreamOf, type Preview } from "./preview.ts";
@@ -759,6 +760,7 @@ const jobs = new JobStore(STATE_DIR, jobSpawn, async (j, r) => {
     if (!token || !chat) throw new Error("Telegram ist nicht eingerichtet");
     await sendTelegram(token, chat, runMessage(j, r));
   }],
+  ["whatsapp", !j.whatsapp ? null : () => sendWhatsapp(j.waChat || "", runMessage(j, r))],
   // E-Mail verschickt die App selbst (SMTP), egal welche KI den Auftrag ausgeführt hat
   ["mail", !(j.email && FEATURES.mail && smtpReady()) ? null : async () => {
       const smtp = loadSmtp(STATE_DIR)!, en = L() === "en";
@@ -773,6 +775,7 @@ const smtpReady = () => { const s = loadSmtp(STATE_DIR); return !!s && (!s.user 
 jobs.appMail = () => !!FEATURES.mail && smtpReady();
 // Funktionsschalter Telegram aus: Aufträge schicken nichts per Telegram, auch wenn ihr eigener Schalter an ist
 jobs.appTelegram = () => FEATURES.telegram !== false;
+jobs.appWhatsapp = () => FEATURES.whatsapp;
 // Funktionsschalter E-Mail aus: weder die App noch der Agent schickt eine Mail
 jobs.mailOn = () => !!FEATURES.mail;
 // Steht ein Neustart der App bevor (Update, Versionswechsel, PR-Test, Import), startet kein neuer Lauf mehr
@@ -1159,8 +1162,7 @@ const unknownScreens = new UnknownScreens(join(STATE_DIR, "unknown-screens"), u 
   const msg = "Codex " + (u.version || "") + " zeigt in " + u.project + " eine Ansicht, die die App nicht kennt. Im Chat gibt es dafür vorerst nur die Tasten-Karte. Bildschirm gespeichert: " + u.file;
   console.log("Unbekannte Codex-Ansicht:", u.pane, u.file);
   activity.add({ s: "notify", pane: u.pane, project: u.project, w: "Unbekannte Codex-Ansicht", d: msg + "\n\n" + u.text.slice(0, 1500) });
-  const token = telegramToken(STATE_DIR), chat = telegramOf(STATE_DIR)?.chat;
-  if (token && chat) void sendTelegram(token, chat, msg + "\n\n" + u.text.slice(0, 1500)).catch(e => console.error("Telegram:", e));
+  sysMessage(msg + "\n\n" + u.text.slice(0, 1500));
 });
 // Selbsttest nach einem Codex-Update: läuft einmal je neuer Version (zwei Minuten nach dem Start, dann alle sechs Stunden geprüft)
 let selftestRunning = false;
@@ -1175,8 +1177,7 @@ async function codexSelftest(why: string) {
     const msg = selftestMessage(r);
     console.log("Codex-Selbsttest (" + why + "):", msg);
     activity.add({ s: "notify", pane: "", project: "herdr-pocket", w: r.ok ? "Codex-Selbsttest bestanden" : "Codex-Selbsttest mit Problemen", d: msg });
-    const token = telegramToken(STATE_DIR), chat = telegramOf(STATE_DIR)?.chat;
-    if (token && chat) void sendTelegram(token, chat, msg).catch(e => console.error("Telegram:", e));
+    sysMessage(msg);
     if (!r.ok) void pushHub.notifyAll({ title: tr("Codex-Selbsttest mit Problemen", L()), body: msg.slice(0, 180), pane: "" }).catch(() => {});
   } catch (e) { console.error("Codex-Selbsttest:", e); }
   finally { selftestRunning = false; }
@@ -1614,7 +1615,24 @@ const wa = new WhatsApp({ stateDir: STATE_DIR, origin: ORIGIN, onEvent: e => {
   if (e.ev === "passkey") waPush("Ein Passkey für Freigaben wurde eingerichtet");
   if (e.ev === "state" && (e.reason === "loggedOut" || e.reason === "replaced" || e.reason === "forbidden")) waPush("Verbindung getrennt, bitte in den Einstellungen nachsehen");
 } });
-const waDeps = { wa, on: () => FEATURES.whatsapp, setOn: (on: boolean) => { saveFeatures(STATE_DIR, { whatsapp: on }); FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool); wa.set(on); waChanged(); scheduleState();
+// Meldung der App an ein freigeschaltetes Ziel (leer = Standardziel), Text als Markdown
+async function sendWhatsapp(chat: string, md: string) {
+  if (!FEATURES.whatsapp) throw new Error("WhatsApp ist nicht eingerichtet");
+  await wa.call("app", "notify", { chat, parts: whatsappParts(md) });
+}
+// Allgemeine Meldung der App: an die Standardgruppe von Telegram und, wenn dort eingeschaltet, an das Standardziel von WhatsApp.
+// Direkt nach dem Start verbindet sich WhatsApp erst noch: dann ein paar Minuten lang noch einmal versuchen
+function sysMessage(md: string) {
+  const token = telegramToken(STATE_DIR), chat = telegramOf(STATE_DIR)?.chat;
+  if (token && chat) void sendTelegram(token, chat, md).catch(e => console.error("Telegram:", e));
+  const viaWa = (left: number) => {
+    if (!FEATURES.whatsapp) return;
+    if (wa.health().state !== "open") { if (left > 0) setTimeout(() => viaWa(left - 1), 60_000); return; }
+    if (wa.targets.sys && wa.targets.def) void sendWhatsapp("", md).catch(e => console.error("WhatsApp:", e?.message || e));
+  };
+  viaWa(5);
+}
+const waDeps = { wa, on: () => FEATURES.whatsapp, block: () => waBlock(), setOn: (on: boolean) => { saveFeatures(STATE_DIR, { whatsapp: on }); FEATURES = loadFeatures(STATE_DIR, homedir(), whichTool); wa.set(on); waChanged(); scheduleState();
   // Ohne den eigenen MCP-Server sähe kein Agent die Werkzeuge
   if (on) void mcpServersApi.ensureSelf().catch(e => console.error("MCP-Server herdr:", e)).then(waChanged); } };
 const waApi = whatsappRoutes(waDeps);
@@ -2230,8 +2248,8 @@ async function route(req: Request, url: URL): Promise<Response> {
     const id = decodeURIComponent(r[1]);
     const used = jobs.jobs.filter(j => j.tgChat === id).map(j => j.name);
     if (used.length) return fail(409, "Wird noch von Aufträgen genutzt: " + used.join(", "));
-    const by = tgUser(s => s.tgChat === id);
-    if (by) return fail(409, by === "prwatch" ? "Der PR-Wächter schickt noch in diese Gruppe, erst dort umstellen" : by === "disk" ? "Die Speicherplatz-Warnung geht noch in diese Gruppe, erst dort umstellen" : "Der Tagesrückblick schickt noch in diese Gruppe, erst dort umstellen");
+    const by = chUser("telegram", s => s.tgChat === id);
+    if (by) return fail(409, CH_GROUP[by]);
     // Standardgruppe: die nächste rückt nicht still nach, die App fragt, welche es sein soll
     const next = String((await body())?.next || ""), rest = telegramGroups(STATE_DIR).filter(g => g.id !== id);
     if (next && !rest.some(g => g.id === next)) return fail(400, "Diese Gruppe gibt es nicht mehr");
@@ -2249,8 +2267,38 @@ async function route(req: Request, url: URL): Promise<Response> {
     try { await sendTelegram(token, chat, "herdr: Testnachricht, Telegram funktioniert."); return json({ ok: true }); }
     catch (e: any) { return fail(502, e?.message || String(e)); }
   }
+  // ---------- WhatsApp als Kanal für App-Meldungen: Ziele (Freischalten nur per Passkey, /api/whatsapp/ask) ----------
+  if (req.method === "GET" && p === "/api/settings/whatsapp") return json(waSettings());
+  if (p === "/api/settings/whatsapp" || p.startsWith("/api/settings/whatsapp/")) try {
+    if (req.method === "PUT" && p === "/api/settings/whatsapp") {
+      const b = await body();
+      if (b.chat) await wa.call("app", "target-default", { chat: b.chat });
+      if (typeof b.sys === "boolean") await wa.call("app", "sys", { on: b.sys });
+      return json(waSettings());
+    }
+    if (req.method === "DELETE" && (r = m(/^\/api\/settings\/whatsapp\/groups\/([^/]+)$/))) {
+      const id = decodeURIComponent(r[1]), used = jobs.jobs.filter(j => j.waChat === id).map(j => j.name);
+      if (used.length) return fail(409, "Wird noch von Aufträgen genutzt: " + used.join(", "));
+      const by = chUser("whatsapp", s => s.waChat === id);
+      if (by) return fail(409, CH_GROUP[by]);
+      const next = String((await body())?.next || ""), rest = wa.targets.list.filter(g => g.id !== id);
+      if (next && !rest.some(g => g.id === next)) return fail(400, "Diese Gruppe gibt es nicht mehr");
+      if (!next && rest.length && wa.targets.def === id) return fail(409, "Das ist die Standardgruppe, erst eine andere als Standard wählen");
+      await wa.call("app", "target-remove", { chat: id, next });
+      // Gemerkt, aber WhatsApp dort aus: wie bei Telegram zurück auf den Standard
+      if (prWatchSettings.waChat === id) { prWatchSettings = { ...prWatchSettings, waChat: "" }; writeJson("pr-watch.json", prWatchSettings); }
+      if (daySettings.waChat === id) { daySettings = { ...daySettings, waChat: "" }; writeJson("day-report.json", daySettings); }
+      if (diskAlert.waChat === id) { diskAlert = { ...diskAlert, waChat: "" }; writeJson("disk-alert.json", diskAlert); }
+      return json(waSettings());
+    }
+    if (req.method === "POST" && p === "/api/settings/whatsapp/test") {
+      await sendWhatsapp(String((await body()).chat || ""), appName() + ": " + tr("Testnachricht, WhatsApp funktioniert.", L()));
+      return json({ ok: true });
+    }
+    return fail(404, "Nicht gefunden");
+  } catch (e) { if (e instanceof WaError) return fail(e.status, e.message); throw e; }
   // ---------- Aufträge ----------
-  if (req.method === "GET" && p === "/api/jobs") return json({ jobs: jobs.view(), telegram: !!telegramToken(STATE_DIR) && telegramGroups(STATE_DIR).length > 0, tgGroups: telegramGroups(STATE_DIR), tgDefault: telegramOf(STATE_DIR)?.chat || "" });
+  if (req.method === "GET" && p === "/api/jobs") return json({ jobs: jobs.view(), telegram: !!telegramToken(STATE_DIR) && telegramGroups(STATE_DIR).length > 0, tgGroups: telegramGroups(STATE_DIR), tgDefault: telegramOf(STATE_DIR)?.chat || "", wa: waView() });
   if (req.method === "POST" && p === "/api/jobs") {
     try { return json(jobs.upsert(await body())); } catch (e) { if (e instanceof JobError) return fail(e.status, e.message); throw e; }
   }
@@ -2330,7 +2378,7 @@ async function route(req: Request, url: URL): Promise<Response> {
   if (req.method === "POST" && p === "/api/jobs/optimize") {
     try { const b = await body(); const e = aiEngine(b.optEngine); if (!PROVIDERS.includes(e as Provider)) return fail(400, e);
       const mo = aiModel(b.optModel, true, e); if (typeof mo === "string") return fail(400, mo);
-      return json({ prompt: await optimizePrompt(jobSpawn, { ...b, telegram: !!b.telegram && jobs.appTelegram() }, mo.model || "opus", "job", aiAsk(e as Provider), loadOptPrompts(STATE_DIR).job, { title: String(b.name || "") }) }); }
+      return json({ prompt: await optimizePrompt(jobSpawn, { ...b, telegram: !!b.telegram && jobs.appTelegram(), whatsapp: !!b.whatsapp && jobs.appWhatsapp() }, mo.model || "opus", "job", aiAsk(e as Provider), loadOptPrompts(STATE_DIR).job, { title: String(b.name || "") }) }); }
     catch (e: any) { if (e instanceof JobError) return fail(e.status, e.message); return fail(502, e?.message || String(e)); }
   }
   if ((r = m(/^\/api\/jobs\/([\w-]+)(\/run|\/runs)?$/))) {
@@ -2589,7 +2637,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     try {
       const next = mergeDayReport(daySettings, await body());
       const missing = next.channels.find(c => !daySettings.channels.includes(c) && !dayReady(c));
-      if (missing) return fail(409, missing === "telegram" ? "Telegram ist nicht eingerichtet" : "Kein Mailserver eingerichtet");
+      if (missing) return fail(409, NOT_READY[missing]);
       const rearm = next.on && (!daySettings.on || next.time !== daySettings.time);
       daySettings = next; writeJson("day-report.json", daySettings);
       if (rearm) dayReporter.rearm();
@@ -2662,8 +2710,10 @@ async function route(req: Request, url: URL): Promise<Response> {
     // Erst die Aufträge, dann die Funktion: sonst bliebe Telegram an Aufträgen an, die nichts mehr schicken
     if (b.telegram === false && jobs.appTelegram() && jobs.telegramJobs().length) return fail(409, "Telegram ist noch in Aufträgen an, erst dort ausschalten");
     // Ebenso PR-Wächter und Tagesrückblick: ihre Meldungen kämen sonst still nicht mehr an
-    const by = b.telegram === false && jobs.appTelegram() ? tgUser(s => s.on) : null;
+    const by = b.telegram === false && jobs.appTelegram() ? chUser("telegram", s => s.on) : null;
     if (by) return fail(409, by === "prwatch" ? "Der PR-Wächter schickt noch per Telegram, erst dort ausschalten" : by === "disk" ? "Die Speicherplatz-Warnung geht noch per Telegram, erst dort ausschalten" : "Der Tagesrückblick schickt noch per Telegram, erst dort ausschalten");
+    const waWhy = b.whatsapp === false && FEATURES.whatsapp ? waBlock() : null;
+    if (waWhy) return fail(409, waWhy);
     try {
       const was = answersState(homedir(), FEATURES.kinds).state !== "aus";
       saveFeatures(STATE_DIR, b);
@@ -3746,6 +3796,7 @@ const mcpDeps: McpDeps = {
     engines: jobEngines,
     root: () => PROJECTS_ROOT,
     telegram: () => { const g = telegramGroups(STATE_DIR); return { on: jobs.appTelegram(), ready: !!telegramToken(STATE_DIR) && g.length > 0, groups: g.map(x => x.id) }; },
+    whatsapp: () => ({ on: FEATURES.whatsapp, ready: wa.targets.list.length > 0, groups: wa.targets.list }),
   },
   unschedule(id) {
     const it = mcpAfter.find(x => x.id === id);
@@ -4021,8 +4072,7 @@ if (!DOCKER) {
     updateFailed = msg;
     activity.add({ s: "update", pane: "", project: "herdr-pocket", w: "Rückfall auf Production", d: msg + (rb.log ? "\n\n" + rb.log.slice(-3000) : "") });
     void pushHub.notifyAll({ title: tr("Rückfall auf Production", L()), body: tr(msg, L()).slice(0, 180), pane: "" }).catch(() => {});
-    const token = telegramToken(STATE_DIR), chat = telegramOf(STATE_DIR)?.chat;
-    if (token && chat) void sendTelegram(token, chat, tr(msg, L())).catch(e => console.error("Telegram:", e));
+    sysMessage(tr(msg, L()));
   }
   // Zustand des App-Ordners sofort prüfen, nicht erst mit der Update-Prüfung nach 20 s: sonst fehlt der Seite direkt
   // nach einem Wechsel das Banner samt Zurück
@@ -4367,9 +4417,12 @@ extraRoutes.push(budgetRoutes({ agentOf, waechter, cost: claudeCost }));
 // Tagesrückblick (dayreport.ts): laufende und beendete Agents des Tages, je Agent ein kurzer Aufruf der Hintergrund-KI.
 // Der Schalter "E-Mail für Aufträge" gilt hier nicht, der eigene Kanal reicht; Telegram aus heißt auch hier aus.
 let daySettings = cleanDayReport(readJson("day-report.json", {}));
-const dayReady = (c: Channel) => c === "push" || (c === "telegram" ? jobs.appTelegram() && !!telegramToken(STATE_DIR) && !!telegramOf(STATE_DIR)?.chat : smtpReady());
+const dayReady = (c: Channel) => c === "push" || (c === "telegram" ? jobs.appTelegram() && !!telegramToken(STATE_DIR) && !!telegramOf(STATE_DIR)?.chat : c === "whatsapp" ? FEATURES.whatsapp && !!wa.targets.def : smtpReady());
 // Gruppen zur Auswahl in den Einstellungen; on: Schalter Telegram unter Funktionen
 const tgView = () => ({ on: jobs.appTelegram(), groups: telegramGroups(STATE_DIR), def: telegramOf(STATE_DIR)?.chat || "" });
+// Dasselbe für WhatsApp; groups sind die freigeschalteten Ziele, auch einzelne Chats
+const waView = () => ({ on: FEATURES.whatsapp, groups: FEATURES.whatsapp ? wa.targets.list : [], def: wa.targets.def });
+const waSettings = () => { const { groups, def, on } = waView(); return { on, groups, chat: def, sys: wa.targets.sys }; };
 const daySender = () => loadSmtp(STATE_DIR)?.from || "";
 // Verlauf ohne den Zwischenspeicher der laufenden Agents: beendete haben kein Fenster mehr
 async function dayChat(a: Agent): Promise<SumMsg[]> {
@@ -4409,6 +4462,7 @@ const dayReporter = new DayReporter({
       if (!dayReady("telegram") || !token || !chat) throw new Error("Telegram ist nicht eingerichtet");
       await sendTelegram(token, chat, dayText(r, L(), true));
     },
+    whatsapp: r => sendWhatsapp(daySettings.waChat, dayText(r, L(), true)),
     async email(r) {
       const smtp = loadSmtp(STATE_DIR);
       if (!smtp || !dayReady("email")) throw new Error("Kein Mailserver eingerichtet");
@@ -4419,7 +4473,7 @@ const dayReporter = new DayReporter({
 function dayView() {
   const { report, sent, error } = dayReporter.state;
   return {
-    ...daySettings, ready: { push: pushHub.count() > 0, telegram: dayReady("telegram"), email: dayReady("email") }, sender: daySender(), tg: tgView(), running: dayReporter.running,
+    ...daySettings, ready: { push: pushHub.count() > 0, telegram: dayReady("telegram"), whatsapp: dayReady("whatsapp"), email: dayReady("email") }, sender: daySender(), tg: tgView(), wa: waView(), running: dayReporter.running,
     last: report || error ? { at: report?.at ?? null, day: report?.day ?? null, agents: report?.agents.length ?? 0, text: report?.agents.length ? dayText(report, L(), true) : "", sent: sent || [], error: error || "" } : null,
   };
 }
@@ -4440,6 +4494,7 @@ const diskAlarm = new DiskAlarm({
       if (!dayReady("telegram") || !token || !chat) throw new Error("Telegram ist nicht eingerichtet");
       await sendTelegram(token, chat, m.title + "\n" + m.body);
     },
+    whatsapp: m => sendWhatsapp(diskAlert.waChat, m.title + "\n" + m.body),
     async email(m) {
       const smtp = loadSmtp(STATE_DIR);
       if (!smtp || !dayReady("email")) throw new Error("Kein Mailserver eingerichtet");
@@ -4449,17 +4504,26 @@ const diskAlarm = new DiskAlarm({
 });
 const diskAlertApi = diskAlertRoutes({
   alarm: diskAlarm, settings: () => diskAlert, save: s => { writeJson("disk-alert.json", s); diskAlert = s; }, disk: rootDisk,
-  ready: dayReady, devices: () => pushHub.count(), sender: daySender, tg: tgView,
+  ready: dayReady, devices: () => pushHub.count(), sender: daySender, tg: tgView, wa: waView,
 });
 setInterval(() => { void diskAlarm.tick().catch(e => console.error("Speicherplatz-Warnung:", e?.message || e)); }, 15_000);
 
 // PR-Wächter (prwatch.ts): hängende eigene Pull Requests und rote Hauptbranches in allen Repos des GitHub-Kontos.
 // Kanäle wie beim Tagesrückblick.
 let prWatchSettings = cleanPrWatch(readJson("pr-watch.json", {}));
-// Wer davon Telegram als Kanal hat und die Bedingung erfüllt
-function tgUser(ok: (s: { on: boolean; tgChat: string }) => boolean): "prwatch" | "dayreport" | "disk" | null {
-  const uses = (s: { on: boolean; tgChat: string; channels: Channel[] }) => s.channels.includes("telegram") && ok(s);
+// Wer davon diesen Kanal hat und die Bedingung erfüllt
+type ChSettings = { on: boolean; channels: Channel[]; tgChat: string; waChat: string };
+type ChUser = "prwatch" | "dayreport" | "disk";
+function chUser(ch: Channel, ok: (s: ChSettings) => boolean): ChUser | null {
+  const uses = (s: ChSettings) => s.channels.includes(ch) && ok(s);
   return uses(prWatchSettings) ? "prwatch" : uses(daySettings) ? "dayreport" : uses(diskAlert) ? "disk" : null;
+}
+const CH_GROUP: Record<ChUser, string> = { prwatch: "Der PR-Wächter schickt noch in diese Gruppe, erst dort umstellen", dayreport: "Der Tagesrückblick schickt noch in diese Gruppe, erst dort umstellen", disk: "Die Speicherplatz-Warnung geht noch in diese Gruppe, erst dort umstellen" };
+// WhatsApp geht wie Telegram erst aus, wenn nichts mehr darüber schickt
+function waBlock(): string | null {
+  if (jobs.whatsappJobs().length) return "WhatsApp ist noch in Aufträgen an, erst dort ausschalten";
+  const by = chUser("whatsapp", s => s.on);
+  return by && { prwatch: "Der PR-Wächter schickt noch per WhatsApp, erst dort ausschalten", dayreport: "Der Tagesrückblick schickt noch per WhatsApp, erst dort ausschalten", disk: "Die Speicherplatz-Warnung geht noch per WhatsApp, erst dort ausschalten" }[by];
 }
 const prWatcher = new PrWatcher({
   settings: () => prWatchSettings, state: readJson<PrWatchState>("pr-watch-state.json", { seen: {} }), save: s => writeJson("pr-watch-state.json", s),
@@ -4491,6 +4555,7 @@ const prWatcher = new PrWatcher({
       if (!dayReady("telegram") || !token || !chat) throw new Error("Telegram ist nicht eingerichtet");
       await sendTelegram(token, chat, watchText(l, L(), true));
     },
+    whatsapp: l => sendWhatsapp(prWatchSettings.waChat, watchText(l, L(), true)),
     async email(l) {
       const smtp = loadSmtp(STATE_DIR);
       if (!smtp || !dayReady("email")) throw new Error("Kein Mailserver eingerichtet");
@@ -4500,7 +4565,7 @@ const prWatcher = new PrWatcher({
 });
 const prWatchApi = prWatchRoutes({
   watcher: prWatcher, settings: () => prWatchSettings, save: s => { prWatchSettings = s; writeJson("pr-watch.json", s); },
-  gh: () => !!FEATURES.gh, ready: dayReady, devices: () => pushHub.count(), sender: daySender, lang: L, quiet: () => inQuiet(settings, new Date()), tg: tgView,
+  gh: () => !!FEATURES.gh, ready: dayReady, devices: () => pushHub.count(), sender: daySender, lang: L, quiet: () => inQuiet(settings, new Date()), tg: tgView, wa: waView,
 });
 setInterval(() => { void prWatcher.tick().catch(e => console.error("PR-Wächter:", e?.message || e)); }, 30_000);
 

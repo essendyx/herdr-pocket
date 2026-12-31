@@ -1,6 +1,6 @@
 // PR-Wächter für alle eigenen GitHub-Projekte: findet offene Pull Requests, bei denen nichts mehr von selbst passiert (Konflikt,
 // rote, fehlende oder endlose CI, Auto-Merge aus, Branch veraltet, alles grün und trotzdem offen) und meldet jeden Grund einmal
-// per Push, Telegram oder E-Mail. Standardmäßig aus. Was sich ohne Eingriff in den Code beheben lässt, repariert er vorher selbst
+// per Push, Telegram, WhatsApp oder E-Mail. Standardmäßig aus. Was sich ohne Eingriff in den Code beheben lässt, repariert er vorher selbst
 // (repairPr: rote CI neu starten, Branch aktualisieren, hängendes Auto-Merge neu setzen), je Commit und Grund einmal.
 // Auf Wunsch (agent) startet er für Konflikte und CI, die danach noch rot ist, einen Agent (prfix.ts), je Commit einen.
 // Dasselbe für rote CI auf dem Hauptbranch eigener Repos (main): je Workflow einmal neu starten, dann ein Agent mit eigenem PR.
@@ -10,12 +10,12 @@
 // Reines Modul: GitHub, Versand und Uhr kommen von außen (main.ts).
 import type { Lang } from "./i18n.ts";
 import type { Exec } from "./git.ts";
-import { cleanChannels, cleanEmail, mergeChannels, mergeEmail, cleanTgChat, mergeTgChat, DayReportError, type Channel, type Sent } from "./dayreport.ts";
+import { cleanChannels, cleanEmail, mergeChannels, mergeEmail, cleanTgChat, mergeTgChat, cleanWaChat, mergeWaChat, DayReportError, type Channel, type Sent } from "./dayreport.ts";
 
 // ---------- Einstellungen (pr-watch.json) ----------
 // skip: Repos (owner/name), die er auslässt; Vorgabe: keine. repair: selbst reparieren (fehlt = an).
 // agent: Agents starten (fehlt = aus, das kostet Kontingent). main: auch die CI der Hauptbranches prüfen (fehlt = an)
-export type PrWatchSettings = { on: boolean; repair: boolean; agent: boolean; main: boolean; channels: Channel[]; email: string; tgChat: string; skip: string[] };
+export type PrWatchSettings = { on: boolean; repair: boolean; agent: boolean; main: boolean; channels: Channel[]; email: string; tgChat: string; waChat: string; skip: string[] };
 export class PrWatchError extends Error { constructor(public status: number, msg: string) { super(msg); } }
 export const MAX_SKIP = 50;
 const REPO = /^[\w.-]{1,100}\/[\w.-]{1,100}$/;
@@ -23,7 +23,7 @@ const uniq = (l: string[]) => l.filter((x, i) => l.findIndex(y => y.toLowerCase(
 
 export function cleanPrWatch(raw: any): PrWatchSettings {
   return {
-    on: raw?.on === true, repair: raw?.repair !== false, agent: raw?.agent === true, main: raw?.main !== false, channels: cleanChannels(raw?.channels), email: cleanEmail(raw?.email), tgChat: cleanTgChat(raw?.tgChat),
+    on: raw?.on === true, repair: raw?.repair !== false, agent: raw?.agent === true, main: raw?.main !== false, channels: cleanChannels(raw?.channels), email: cleanEmail(raw?.email), tgChat: cleanTgChat(raw?.tgChat), waChat: cleanWaChat(raw?.waChat),
     skip: Array.isArray(raw?.skip) ? uniq(raw.skip.filter((x: unknown) => typeof x === "string" && REPO.test(x))).slice(0, MAX_SKIP) : [],
   };
 }
@@ -38,6 +38,7 @@ export function mergePrWatch(prev: PrWatchSettings, b: any): PrWatchSettings {
     if (b?.channels !== undefined) next.channels = mergeChannels(b.channels);
     if (b?.email !== undefined) next.email = mergeEmail(b.email);
     if (b?.tgChat !== undefined) next.tgChat = mergeTgChat(b.tgChat);
+    if (b?.waChat !== undefined) next.waChat = mergeWaChat(b.waChat);
   } catch (e) { if (e instanceof DayReportError) throw new PrWatchError(e.status, e.message); throw e; }
   if (b?.skip !== undefined) {
     const l = (Array.isArray(b.skip) ? b.skip.map(String) : String(b.skip ?? "").split(/[\s,;]+/)).map((x: string) => x.trim()).filter(Boolean);
@@ -274,7 +275,7 @@ const EVENT: Record<EventKind, [de: string, en: string]> = {
   "green": ["Wieder grün", "Green again"], "solved": ["Hängt nicht mehr", "No longer stuck"], "closed": ["Gemergt oder geschlossen", "Merged or closed"],
   "error": ["Prüfung gescheitert", "Check failed"], "main-error": ["Hauptbranches nicht vollständig geprüft", "Default branches not fully checked"],
 };
-const CHANNEL: Record<Channel, [de: string, en: string]> = { push: ["Push", "Push"], telegram: ["Telegram", "Telegram"], email: ["E-Mail", "Email"] };
+const CHANNEL: Record<Channel, [de: string, en: string]> = { push: ["Push", "Push"], telegram: ["Telegram", "Telegram"], whatsapp: ["WhatsApp", "WhatsApp"], email: ["E-Mail", "Email"] };
 export function eventText(e: WatchEvent, l: Lang): string {
   const i = l === "en" ? 1 : 0, ch = e.channels?.length ? e.channels.map(c => CHANNEL[c][i]).join(", ") : "";
   if (e.kind === "found" && e.reason) return EVENT.found[i] + ": " + TEXT[e.reason][i];
