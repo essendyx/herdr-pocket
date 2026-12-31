@@ -76,8 +76,8 @@ test("volle Platte: Stand lässt sich nicht speichern, die Meldung geht trotzdem
 });
 
 test("Texte auf Englisch", () => {
-  expect(diskMsg({ pct: 91, free: 8.9, total: 154 }, false, "en")).toEqual({ title: "Disk almost full: 91 %", body: "8.9 GB free left. Please clean up soon, agents and updates stop working on a full disk." });
-  expect(diskMsg({ pct: 75, free: 40, total: 154 }, true, "en")).toEqual({ title: "Disk space warning test", body: "Disk: 75 %. 40 GB free left." });
+  expect(diskMsg({ pct: 91, used: 145, free: 8.9, total: 154 }, false, "en")).toEqual({ title: "Disk almost full: 91 %", body: "8.9 GB free left. Please clean up soon, agents and updates stop working on a full disk." });
+  expect(diskMsg({ pct: 75, used: 115, free: 40, total: 154 }, true, "en")).toEqual({ title: "Disk space warning test", body: "Disk: 75 %. 40 GB free left." });
 });
 
 test("Schnittstelle: lesen, ändern, nicht eingerichteten Kanal ablehnen, Test warnt nicht vor", async () => {
