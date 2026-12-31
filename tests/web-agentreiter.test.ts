@@ -220,3 +220,58 @@ test("Reiter: das Mausrad schiebt sie seitlich, wenn sie nicht hineinpassen", as
   expect(el.scrollLeft).toBe(90);
   await t.end();
 });
+
+// happy-dom kennt keine Maße: jeder Reiter ist hier 100 breit, nach seiner Stelle in der Leiste
+function dragger(t: any) {
+  const el = () => t.d.querySelector(".agscroll"), rect = (l: number, w: number) => ({ left: l, right: l + w, width: w, top: 0, bottom: 35, height: 35 });
+  const lay = () => { el().getBoundingClientRect = () => rect(0, 1000); t.tabs().forEach((x: any) => { x.getBoundingClientRect = () => rect(t.tabs().indexOf(x) * 100, 100); }); };
+  const fire = (n: string, target: any, x: number, o: any = {}) => target.dispatchEvent(new t.w.PointerEvent(n, { bubbles: true, cancelable: true, pointerType: "mouse", pointerId: 1, button: 0, buttons: n === "pointerup" ? 0 : 1, clientX: x, ...o }));
+  return {
+    fire, lay, ids: () => t.tabs().map((x: any) => x.dataset.key),
+    drag: (from: number, to: number, o: any = {}) => { lay(); const b = t.tabs()[from]; fire("pointerdown", b, from * 100 + 50, o); fire("pointermove", el(), (from + to) * 50 + 50, o); fire("pointermove", el(), to * 100 + 50 + (to > from ? 5 : -5), o); fire("pointerup", el(), to * 100 + 50, o); b.click(); },
+  };
+}
+
+test("Reiter ziehen: zwei tauschen in beide Richtungen, die Reihenfolge bleibt bei Aktualisierung und Neuladen, ein Klick wechselt weiter", async () => {
+  const two = FOUR.slice(2, 4), t = await start(two, {}, desk), g = dragger(t);
+  t.H.openAgent("w1:p3"); await tick();
+  expect(g.ids()).toEqual(["w1:p3", "w1:p4"]);
+  g.drag(0, 1);
+  expect(g.ids()).toEqual(["w1:p4", "w1:p3"]);
+  await t.push(two.map(a => ({ ...a, title: a.title + " 2" })));
+  expect(g.ids()).toEqual(["w1:p4", "w1:p3"]);
+  expect(t.d.querySelector(".agtab.dragging")).toBeNull();
+  g.drag(0, 1);
+  expect(g.ids()).toEqual(["w1:p3", "w1:p4"]);
+  g.drag(1, 0);
+  expect(g.ids()).toEqual(["w1:p4", "w1:p3"]);
+  // Das Loslassen hat nichts geöffnet, ein Klick (auch mit leichtem Wackeln) schon
+  expect(t.H.state.agent).toBe("w1:p3");
+  await tick();
+  const b = t.tabs()[0];
+  g.lay(); g.fire("pointerdown", b, 50); g.fire("pointermove", b, 53); g.fire("pointerup", b, 53); b.click(); await tick();
+  expect(t.H.state.agent).toBe("w1:p4");
+  expect(g.ids()).toEqual(["w1:p4", "w1:p3"]);
+  const saved = t.w.localStorage.getItem("herdr:tabOrder");
+  await t.end();
+  // Neu geladen: der eine schläft inzwischen, der andere hat eine neue Sitzung, ein neuer steht hinten
+  const u = await start([{ ...two[0], sessionId: "neu" }, { ...FOUR[0], status: "idle" }], { sleeping: [{ ...SLEEPER, sessionId: "a4", cwd: DIR, project: "spiel" }] }, (w: any) => { desk(w); w.localStorage.setItem("herdr:tabOrder", saved); });
+  u.H.openAgent("w1:p3"); await tick();
+  expect(u.tabs().map((x: any) => x.dataset.wake || x.dataset.agent)).toEqual(["a4", "w1:p3", "w1:p1"]);
+  await u.end();
+});
+
+test("Reiter ziehen: Aktualisierung mittendrin setzt nichts zurück, Abbruch schon; der Finger wischt nur", async () => {
+  const t = await start(FOUR, {}, desk), g = dragger(t), all = ["w1:p1", "w1:p2", "w1:p3", "w1:p4"];
+  t.H.openAgent("w1:p1"); await tick();
+  g.drag(0, 2, { pointerType: "touch" }); await tick();
+  expect(g.ids()).toEqual(all);
+  g.lay(); g.fire("pointerdown", t.tabs()[0], 50); g.fire("pointermove", t.d.body, 255);
+  expect(g.ids()).toEqual(["w1:p2", "w1:p3", "w1:p1", "w1:p4"]);
+  await t.push(FOUR.map(a => a.id === "w1:p1" ? { ...a, title: "Neu" } : a));
+  expect(g.ids()).toEqual(["w1:p2", "w1:p3", "w1:p1", "w1:p4"]);
+  expect(t.d.querySelector(".agtab.dragging").dataset.key).toBe("w1:p1");
+  g.fire("pointercancel", t.d.body, 255);
+  expect(g.ids()).toEqual(all);
+  await t.end();
+});

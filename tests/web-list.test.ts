@@ -4,12 +4,12 @@ import { eventually, boot, calls, fake, FakeWS, SLEEPER, STATE, tick, useWebServ
 
 useWebServer();
 
-test("Liste zeigt die Agents aus dem Zustand, wartender oben mit Erlauben", async () => {
+test("Liste zeigt die Agents aus dem Zustand, arbeitender oben, wartender mit Erlauben", async () => {
   const w = await boot();
   const d = w.document;
   const cards = [...d.querySelectorAll("#listBody .card")];
   expect(cards.length).toBe(2);
-  expect(cards[0].textContent).toContain("Firmware-Update");
+  expect(cards[1].textContent).toContain("Firmware-Update");
   expect(d.querySelector("#listBody [data-approve]")).not.toBeNull();
   expect(d.querySelector("#tabBadge")!.textContent).toBe("1");
   await w.happyDOM.abort(); w.close();
@@ -51,22 +51,22 @@ test("Zeile zeigt den Projektnamen vorn", async () => {
   const w = await boot();
   const d = w.document;
   const proj = [...d.querySelectorAll("#listBody .card .proj")].map(e => e.textContent);
-  expect(proj).toEqual(["smarthome", "idlegame"]);
+  expect(proj).toEqual(["idlegame", "smarthome"]);
   await w.happyDOM.abort(); w.close();
 });
 
-test("Eine Liste statt Gruppen: oben, was dich braucht, darunter alles nach Zeit; kein Umschalter, kein festes Feld", async () => {
+test("Eine Liste statt Gruppen: arbeitende zuerst, dann, was dich braucht, darunter alles nach Zeit; kein Umschalter, kein festes Feld", async () => {
   const w = await boot();
   const d = w.document;
   const ids = (k: string) => [...d.querySelectorAll('#listBody [data-k="' + k + '"] .card')].map(c => c.getAttribute("data-card"));
   expect(d.querySelector("[data-group]")).toBeNull();
   expect(d.getElementById("liveBar")).toBeNull();
-  // Der wartende Agent steht oben mit Zahl und Freigabe, der arbeitende darunter
+  // Der arbeitende Agent steht ganz oben, darunter der wartende mit Zahl und Freigabe
+  expect([...d.querySelectorAll("#listBody .card")].map(c => c.getAttribute("data-card"))).toEqual(["w1:p2", "w1:p1"]);
+  expect(ids("l-work")).toEqual(["w1:p2"]);
   expect(d.querySelector('#listBody [data-k="h-need"]')!.textContent).toBe("Braucht dich1");
   expect(ids("l-need")).toEqual(["w1:p1"]);
   expect(d.querySelector('#listBody [data-k="l-need"] [data-approve]')).not.toBeNull();
-  expect(d.querySelector('#listBody [data-k="h-recent"]')!.textContent).toBe("Zuletzt");
-  expect(ids("l-recent")).toEqual(["w1:p2"]);
   // Fertig und noch nicht angesehen steht unter eigener Überschrift und zählt nicht bei "Braucht dich" (wie die Zahl am
   // Tab); ansehen lässt es nach unten rutschen
   FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map((a: any) => a.id === "w1:p2" ? { ...a, status: "done" } : a) } });
@@ -79,6 +79,7 @@ test("Eine Liste statt Gruppen: oben, was dich braucht, darunter alles nach Zeit
   await tick();
   await eventually(() => {
     expect(ids("l-need")).toEqual(["w1:p1"]);
+    expect(d.querySelector('#listBody [data-k="h-recent"]')!.textContent).toBe("Zuletzt");
     expect(ids("l-recent")).toEqual(["w1:p2"]);
   });
   // Braucht dich niemand, entfallen beide Überschriften
@@ -113,13 +114,31 @@ test("Arbeitende tauschen die Plätze nicht, wenn nur ihre letzte Ausgabe wechse
   const t0 = Date.now() - 600_000;
   const push = (l1: number, l2: number) => FakeWS.last!.push({ type: "state", data: { ...STATE, agents: STATE.agents.map((a: any) =>
     a.id === "w1:p1" ? { ...a, status: "working", dialog: null, since: t0, lastActive: l1 } : { ...a, status: "working", since: t0 + 60_000, lastActive: l2 }) } });
-  const order = () => [...d.querySelectorAll('#listBody [data-k="l-recent"] .card')].map(c => c.getAttribute("data-card"));
+  const order = () => [...d.querySelectorAll('#listBody [data-k="l-work"] .card')].map(c => c.getAttribute("data-card"));
   push(Date.now(), Date.now() - 60_000);
   await tick();
   await eventually(() => expect(order()).toEqual(["w1:p2", "w1:p1"]));
   push(Date.now() - 60_000, Date.now());
   await tick();
   await eventually(() => expect(order()).toEqual(["w1:p2", "w1:p1"]));
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Gemischte Status: arbeitende stehen oben, gleich welcher Art, und wechseln mit dem Status den Platz", async () => {
+  const w = await boot(), d = w.document, now = Date.now(), base = { ...STATE.agents[1], dialog: null } as any;
+  const mk = (n: number, kind: string, status: string, min: number) => ({ ...base, id: "w1:p" + n, sessionId: "m" + n, kind, status, cwd: "/home/alex/src/m" + n, project: "m" + n, since: now - min * 60_000, lastActive: now - min * 60_000 });
+  const l = [mk(1, "claude", "idle", 1), mk(2, "claude", "working", 30), mk(3, "codex", "working", 20), mk(4, "opencode", "working", 10), mk(5, "codex", "idle", 5), mk(6, "claude", "done", 2), mk(7, "opencode", "blocked", 3)];
+  const order = () => [...d.querySelectorAll("#listBody .card")].map(c => c.getAttribute("data-card")!.slice(4)).join("");
+  const push = async (agents: any[], want: string) => { FakeWS.last!.push({ type: "state", data: { ...STATE, agents } }); await eventually(() => expect(order()).toBe(want)); };
+  await push(l, "4327615");
+  // Nur bereit und arbeitend: eine Liste ohne Überschriften
+  await push(l.slice(0, 5), "43215");
+  expect(d.querySelectorAll("#listBody .section-h").length).toBe(0);
+  // Codex wird fertig und gesehen, der erste fängt an
+  await push(l.slice(0, 5).map(a => a.id === "w1:p3" ? { ...a, status: "idle" } : a.id === "w1:p1" ? { ...a, status: "working" } : a), "14253");
+  // Projekt mit mehreren Agents: arbeitet einer, steht die Karte oben, auch wenn sie einen anderen zeigt
+  const two = [l[0], { ...l[5], cwd: "/home/alex/src/x" }, { ...l[1], cwd: "/home/alex/src/x" }, l[6]];
+  await push(two, "671");
   await w.happyDOM.abort(); w.close();
 });
 

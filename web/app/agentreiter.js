@@ -4,18 +4,32 @@
 (function () {
   const H = window.HerdrApp;
   const { $, API, byId, esc, feat, home, isClaude, isDesk, KIND_NAME, loadModels, MODE, modelKey, morph, pickOf, projDir, projName, shown,
-    sleepers, SHORT, state, T, toast } = H;
+    sleepers, SHORT, state, store, T, toast } = H;
 
-  // Reiter in der Reihenfolge des Servers, nicht nach Status: sonst wechselten sie beim Arbeiten die Plätze. Schlafende hinten
-  const mates = a => { const d = projDir(a); return H.S.agents.filter(x => projDir(x) === d).concat(sleepers().filter(x => projDir(x) === d)); };
+  // Von Hand gezogene Reihenfolge je Projekt, als Paare aus Fenster und Sitzung: die Sitzung übersteht Schlafen und
+  // Aufwecken, das Fenster eine neue Sitzung (/clear). Gilt auf diesem Gerät.
+  let order = store.get("tabOrder", null);
+  if (!order || typeof order !== "object" || Array.isArray(order)) order = {};
+  // Sonst in der Reihenfolge des Servers, nicht nach Status: sonst wechselten sie beim Arbeiten die Plätze. Schlafende und
+  // Neue hinten
+  const mates = a => {
+    const d = projDir(a), l = H.S.agents.filter(x => projDir(x) === d).concat(sleepers().filter(x => projDir(x) === d)), o = order[d];
+    if (!Array.isArray(o)) return l;
+    const pos = x => {
+      let i = x.sessionId ? o.findIndex(p => p[1] === x.sessionId) : -1;
+      if (i < 0) i = o.findIndex(p => p[0] === x.id);
+      return i < 0 ? o.length : i;
+    };
+    return l.map(x => [pos(x), x]).sort((x, y) => x[0] - y[0]).map(p => p[1]);
+  };
   const KIND_SHORT = { claude: "Cl", codex: "Cx", agy: "Ag", opencode: "Oc" };
   const PLUS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
-  let starting = false;
+  let starting = false, drag = null;
 
   function tabHTML(x, cur) {
     const st = x.sleeping ? "sleep" : shown(x), kind = x.kind || "claude", name = x.title || x.project, draft = !cur && H.hasDraft(x.id);
     const label = name + " (" + T(KIND_NAME[kind] || kind) + ", " + T(x.sleeping ? "schläft" : SHORT[st] || st) + (draft ? ", " + T("Entwurf") : "") + ")";
-    return '<button type="button" role="tab" class="agtab' + (st === "blocked" ? " blocked" : "") + (x.sleeping ? " sleeping" : "") + (draft ? " hasdraft" : "") + '" ' +
+    return '<button type="button" role="tab" class="agtab' + (st === "blocked" ? " blocked" : "") + (x.sleeping ? " sleeping" : "") + (draft ? " hasdraft" : "") + (drag && drag.on && drag.key === x.id ? " dragging" : "") + '" ' +
       (x.sleeping ? 'data-wake="' + esc(x.sessionId) + '"' : 'data-agent="' + esc(x.id) + '"') + ' data-key="' + esc(x.id) + '" aria-selected="' + cur + '" title="' + esc(label) + '" aria-label="' + esc(label) + '" data-noi18n>' +
       '<span class="agk kind-' + esc(kind) + '" aria-hidden="true">' + esc(KIND_SHORT[kind] || kind.slice(0, 2)) + '<i class="dot ' + esc(st) + '"></i></span><span class="agt">' + esc(name) + '</span></button>';
   }
@@ -60,6 +74,50 @@
     if (!el || e.ctrlKey || el.scrollWidth <= el.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
     e.preventDefault(); el.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 30 : e.deltaMode === 2 ? el.clientWidth : 1);
   }, { passive: false });
+  // Reiter mit der Maus ziehen: er tauscht den Platz, sobald der Zeiger die Mitte des Nachbarn überquert. Erst ab ein paar
+  // Pixeln, ein Klick bleibt ein Klick. Mit dem Finger wischt man die Leiste, langes Drücken öffnet das Menü.
+  // Die Reihenfolge steht schon beim Ziehen in order, eine Aktualisierung dazwischen setzt also nichts zurück.
+  let dropped = false;
+  document.addEventListener("pointerdown", e => {
+    dropped = false;
+    const t = e.target.closest && e.target.closest(".agtab"), a = byId(state.agent);
+    if (!t || !a || e.pointerType !== "mouse" || e.button || e.ctrlKey) return;
+    const dir = projDir(a);
+    drag = { key: t.dataset.key, x: e.clientX, on: false, dir, was: order[dir] };
+  });
+  document.addEventListener("pointermove", e => {
+    if (!drag) return;
+    const a = byId(state.agent), el = $("#agTabs .agscroll");
+    // Losgelassen außerhalb des Fensters, oder der Chat zeigt inzwischen ein anderes Projekt
+    if (!e.buttons || !a || !el || projDir(a) !== drag.dir) { endDrag(); return; }
+    if (!drag.on) {
+      if (Math.abs(e.clientX - drag.x) < 6) return;
+      drag.on = true;
+      try { el.setPointerCapture(e.pointerId); } catch (_) {}
+      agSync();
+    }
+    const box = el.getBoundingClientRect();
+    if (e.clientX > box.right - 24) el.scrollLeft += 12; else if (e.clientX < box.left + 24) el.scrollLeft -= 12;
+    const l = mates(a), from = l.findIndex(x => x.id === drag.key); if (from < 0) return;
+    const [me] = l.splice(from, 1), tabs = [...el.children];
+    let to = l.findIndex(x => { const t = tabs.find(c => c.dataset.key === x.id), r = t && t.getBoundingClientRect(); return r && e.clientX < r.left + r.width / 2; });
+    if (to < 0) to = l.length;
+    if (to === from) return;
+    l.splice(to, 0, me);
+    order[drag.dir] = l.map(x => [x.id, x.sessionId || null]);
+    agSync();
+  });
+  function endDrag(cancel) {
+    if (!drag) return;
+    const d = drag; drag = null;
+    if (!d.on) return;
+    if (cancel) { if (d.was) order[d.dir] = d.was; else delete order[d.dir]; }
+    else if (order[d.dir] !== d.was) store.set("tabOrder", order);
+    agSync();
+  }
+  // Das Loslassen nach dem Ziehen öffnet keinen Reiter
+  document.addEventListener("pointerup", () => { if (drag && drag.on) { dropped = true; setTimeout(() => { dropped = false; }, 0); } endDrag(); });
+  document.addEventListener("pointercancel", () => endDrag(true));
   // Pfeiltasten wechseln den Fokus zwischen den Reitern, geöffnet wird mit Enter oder Leertaste
   document.addEventListener("keydown", e => {
     const t = e.target.closest && e.target.closest(".agtab");
@@ -116,6 +174,7 @@
   document.addEventListener("focusout", e => { if (pathOf(e)) hide(); });
   document.addEventListener("keydown", e => { if (e.key === "Escape") hide(); });
   document.addEventListener("click", e => {
+    if (dropped) { dropped = false; e.preventDefault(); e.stopPropagation(); return; }
     if (held) { held = false; e.preventDefault(); e.stopPropagation(); return; }
     const b = pathOf(e);
     if (b) { if (tip && !isDesk()) hide(); else show(b); return; }
