@@ -7,12 +7,12 @@ const fs = (blocks: number, bfree: number, bavail: number) => () => ({ blocks: b
 
 test("rootDisk: rechnet wie df, reservierter Platz zählt nicht als frei, beides aufgerundet", () => {
   // 100 GiB, 30 frei, davon 5 für root: 70 / 95 = 73,7 %
-  expect(rootDisk(fs(100, 30, 25))).toEqual({ pct: 74, free: 25 });
+  expect(rootDisk(fs(100, 30, 25))).toEqual({ pct: 74, free: 25, total: 100 });
   expect(rootDisk(fs(100, 30, 24.2))!.free).toBe(25);
-  expect(rootDisk(fs(154, 8.93, 8.93))).toEqual({ pct: 95, free: 9 });
+  expect(rootDisk(fs(154, 8.93, 8.93))).toEqual({ pct: 95, free: 9, total: 154 });
   expect(rootDisk(fs(154, 8.81, 8.81))!.free).toBe(8.9);
   expect(rootDisk(fs(154, 9.97, 9.97))!.free).toBe(10);
-  expect(rootDisk(fs(100, 5, 0))).toEqual({ pct: 100, free: 0 });
+  expect(rootDisk(fs(100, 5, 0))).toEqual({ pct: 100, free: 0, total: 100 });
 });
 
 test("rootDisk: Fehler und unbrauchbare Werte ergeben null", () => {
@@ -27,4 +27,5 @@ test("rootDisk: echte Werte passen zu df /", async () => {
   const c = r.out.trim().split("\n").pop()!.trim().split(/\s+/), d = rootDisk()!;
   if (process.platform === "linux") expect(Math.abs(d.pct - parseInt(c[4]))).toBeLessThanOrEqual(1);
   expect(Math.abs(d.free - Number(c[3]) / 2 ** 20)).toBeLessThanOrEqual(1.5);
+  expect(Math.abs(d.total - Number(c[1]) / 2 ** 20)).toBeLessThanOrEqual(1);
 });
