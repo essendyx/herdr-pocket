@@ -78,6 +78,7 @@
     if (H.statusClick && H.statusClick(t)) return;
     if (H.watchClick && H.watchClick(t)) return;
     if (H.dayClick && H.dayClick(t)) return;
+    if (H.diskAlertClick && H.diskAlertClick(t)) return;
     if (H.prwClick && H.prwClick(t)) return;
     if (H.whClick && H.whClick(t)) return;
     if (H.waClick && H.waClick(t)) return;

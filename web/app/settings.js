@@ -147,6 +147,7 @@
         sblock("Stumme Projekte", sgroup("muteProjGroup", mutedProjectsHTML())) +
         (H.hangSetHTML ? sblock("Hänger-Wächter", sgroup("hangGroup", H.hangSetHTML())) : "") +
         (H.weekSetHTML ? sblock("Wochenlimit je Agent", sgroup("weekGroup", H.weekSetHTML())) : "") +
+        (H.diskAlertHTML ? sblock("Speicherplatz-Warnung", sgroup("diskAlertGroup", H.diskAlertHTML())) : "") +
         (H.daySetHTML ? sblock("Tagesrückblick", sgroup("dayGroup", H.daySetHTML())) : ""),
       models:
         sblock("Modelle je Zweck", sgroup("modelDefaultsGroup", modelDefaultsHTML()) + '<div class="sfolds mfold">' + H.fold("effortDefaultsGroup", "Effort je Modell", H.effortSum(), H.effortDefaultsHTML()) + '</div>') +
@@ -928,8 +929,8 @@
     API.put("/api/settings/features", patch).then(v => { integ.feat = v; paintInteg("featGroup"); refreshState(); chReload(); toast("Gespeichert"); })
       .catch(e => { toast(e.message || "Ging nicht"); paintInteg("featGroup"); });
   }
-  // PR-Wächter und Tagesrückblick zeigen Telegram-Gruppen und fehlende Kanäle: nach Änderungen daran neu laden
-  const chReload = () => { if (H.dayLoad) H.dayLoad(); if (H.prwLoad) H.prwLoad(); };
+  // PR-Wächter, Tagesrückblick und Speicherplatz-Warnung zeigen Telegram-Gruppen und fehlende Kanäle: nach Änderungen daran neu laden
+  const chReload = () => { if (H.dayLoad) H.dayLoad(); if (H.diskAlertLoad) H.diskAlertLoad(); if (H.prwLoad) H.prwLoad(); };
   const TTS_VOICES = ["marin", "cedar", "coral", "nova", "sage", "shimmer", "alloy", "ash", "ballad", "echo", "fable", "onyx", "verse"];
   function ttsSetHTML() {
     const v = integ.tts;
@@ -1737,6 +1738,7 @@
     loadDoctor();
     loadAcct();
     if (H.dayLoad) H.dayLoad();
+    if (H.diskAlertLoad) H.diskAlertLoad();
     if (H.prwLoad) H.prwLoad();
     if (H.waLoad) H.waLoad();
     API.get("/api/settings/voice").then(v => { integ.voice = v; paintInteg(); }).catch(e => toast(e.message));

@@ -44,6 +44,8 @@ import { imagePath, imageName } from "./images.ts";
 import { MAX_UPLOAD, saveUpload, uploadPath } from "./uploads.ts";
 import { cleanOld, usage as storageUsage } from "./cleanup.ts";
 import { rootDisk } from "./disk.ts";
+import { cleanDiskAlert, cleanDiskState, DiskAlarm } from "./diskalert.ts";
+import { diskAlertRoutes } from "./routes/diskalert.ts";
 import { cleanCaches, cleaning, diskUsage, listCaches, type Deps as CacheDeps } from "./caches.ts";
 import { deliverAll, JobStore, JobError, sendTelegram, runMessage, optimizePrompt, askText, type Spawn } from "./jobs.ts";
 import { buildBundle, ChatReportError, dateiListe, einreichen, nochmalEinreichen, OPTIMIZE_REPORT_SYSTEM, optimizeInputMarked, parseOptimized, Pending, readErrors, readShots, cleanView, saveLocal, severityOf, type AgentMeta, type Bundle, type EinreichenDeps } from "./chatreport.ts";
@@ -2229,7 +2231,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     const used = jobs.jobs.filter(j => j.tgChat === id).map(j => j.name);
     if (used.length) return fail(409, "Wird noch von Aufträgen genutzt: " + used.join(", "));
     const by = tgUser(s => s.tgChat === id);
-    if (by) return fail(409, by === "prwatch" ? "Der PR-Wächter schickt noch in diese Gruppe, erst dort umstellen" : "Der Tagesrückblick schickt noch in diese Gruppe, erst dort umstellen");
+    if (by) return fail(409, by === "prwatch" ? "Der PR-Wächter schickt noch in diese Gruppe, erst dort umstellen" : by === "disk" ? "Die Speicherplatz-Warnung geht noch in diese Gruppe, erst dort umstellen" : "Der Tagesrückblick schickt noch in diese Gruppe, erst dort umstellen");
     // Standardgruppe: die nächste rückt nicht still nach, die App fragt, welche es sein soll
     const next = String((await body())?.next || ""), rest = telegramGroups(STATE_DIR).filter(g => g.id !== id);
     if (next && !rest.some(g => g.id === next)) return fail(400, "Diese Gruppe gibt es nicht mehr");
@@ -2237,6 +2239,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     // Gemerkt, aber Telegram dort aus: die Wahl ist nicht zu sehen und darf nicht im Weg stehen
     if (prWatchSettings.tgChat === id) { prWatchSettings = { ...prWatchSettings, tgChat: "" }; writeJson("pr-watch.json", prWatchSettings); }
     if (daySettings.tgChat === id) { daySettings = { ...daySettings, tgChat: "" }; writeJson("day-report.json", daySettings); }
+    if (diskAlert.tgChat === id) { diskAlert = { ...diskAlert, tgChat: "" }; writeJson("disk-alert.json", diskAlert); }
     removeTelegramGroup(STATE_DIR, id, next);
     return json(telegramView(STATE_DIR));
   }
@@ -2660,7 +2663,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     if (b.telegram === false && jobs.appTelegram() && jobs.telegramJobs().length) return fail(409, "Telegram ist noch in Aufträgen an, erst dort ausschalten");
     // Ebenso PR-Wächter und Tagesrückblick: ihre Meldungen kämen sonst still nicht mehr an
     const by = b.telegram === false && jobs.appTelegram() ? tgUser(s => s.on) : null;
-    if (by) return fail(409, by === "prwatch" ? "Der PR-Wächter schickt noch per Telegram, erst dort ausschalten" : "Der Tagesrückblick schickt noch per Telegram, erst dort ausschalten");
+    if (by) return fail(409, by === "prwatch" ? "Der PR-Wächter schickt noch per Telegram, erst dort ausschalten" : by === "disk" ? "Die Speicherplatz-Warnung geht noch per Telegram, erst dort ausschalten" : "Der Tagesrückblick schickt noch per Telegram, erst dort ausschalten");
     try {
       const was = answersState(homedir(), FEATURES.kinds).state !== "aus";
       saveFeatures(STATE_DIR, b);
@@ -2737,6 +2740,10 @@ async function route(req: Request, url: URL): Promise<Response> {
   // Nächtliches Aufräumen von Worktrees und Branches (routes/nightclean.ts), Probelauf unter /run
   if ((req.method === "GET" && p === "/api/settings/worktree-cleanup") || (req.method === "PUT" && p === "/api/settings/worktree-cleanup") || p === "/api/settings/worktree-cleanup/run") {
     const res = await nightApi(req, url); if (res) return res;
+  }
+  // Speicherplatz-Warnung (routes/diskalert.ts), Testnachricht unter /test
+  if ((req.method === "GET" && p === "/api/settings/disk-alert") || (req.method === "PUT" && p === "/api/settings/disk-alert") || p === "/api/settings/disk-alert/test") {
+    const res = await diskAlertApi(req, url); if (res) return res;
   }
   // PR-Wächter (routes/prwatch.ts), sofort prüfen unter /run
   if ((req.method === "GET" && p === "/api/settings/pr-watch") || (req.method === "PUT" && p === "/api/settings/pr-watch") || p === "/api/settings/pr-watch/run") {
@@ -4418,13 +4425,41 @@ function dayView() {
 }
 setInterval(() => { void dayReporter.tick().catch(e => console.error("Tagesrückblick:", e)); }, 30_000);
 
+// Speicherplatz-Warnung (diskalert.ts), Kanäle wie beim Tagesrückblick
+let diskAlert = cleanDiskAlert(readJson("disk-alert.json", {}));
+const diskAlarm = new DiskAlarm({
+  settings: () => diskAlert, state: cleanDiskState(readJson("disk-alert-state.json", {})), save: s => writeJson("disk-alert-state.json", s), disk: rootDisk, now: () => Date.now(), lang: L,
+  log: m => { broadcast({ type: "activity", entry: activity.add({ s: "notify", pane: "", project: "", w: m.title, d: m.body }) }); },
+  send: {
+    async push(m) {
+      if (!pushHub.count()) throw new Error("Kein Gerät für Push angemeldet");
+      await pushHub.notifyAll({ ...m, pane: "", tag: "disk" });
+    },
+    async telegram(m) {
+      const token = telegramToken(STATE_DIR), chat = diskAlert.tgChat || telegramOf(STATE_DIR)?.chat;
+      if (!dayReady("telegram") || !token || !chat) throw new Error("Telegram ist nicht eingerichtet");
+      await sendTelegram(token, chat, m.title + "\n" + m.body);
+    },
+    async email(m) {
+      const smtp = loadSmtp(STATE_DIR);
+      if (!smtp || !dayReady("email")) throw new Error("Kein Mailserver eingerichtet");
+      await sendMail(smtp, smtpPass(STATE_DIR), addresses(diskAlert.email || smtp.from), appName() + ": " + m.title, m.body, undefined, appName());
+    },
+  },
+});
+const diskAlertApi = diskAlertRoutes({
+  alarm: diskAlarm, settings: () => diskAlert, save: s => { writeJson("disk-alert.json", s); diskAlert = s; }, disk: rootDisk,
+  ready: dayReady, devices: () => pushHub.count(), sender: daySender, tg: tgView,
+});
+setInterval(() => { void diskAlarm.tick().catch(e => console.error("Speicherplatz-Warnung:", e?.message || e)); }, 15_000);
+
 // PR-Wächter (prwatch.ts): hängende eigene Pull Requests und rote Hauptbranches in allen Repos des GitHub-Kontos.
 // Kanäle wie beim Tagesrückblick.
 let prWatchSettings = cleanPrWatch(readJson("pr-watch.json", {}));
-// Wer von beiden Telegram als Kanal hat und die Bedingung erfüllt
-function tgUser(ok: (s: { on: boolean; tgChat: string }) => boolean): "prwatch" | "dayreport" | null {
+// Wer davon Telegram als Kanal hat und die Bedingung erfüllt
+function tgUser(ok: (s: { on: boolean; tgChat: string }) => boolean): "prwatch" | "dayreport" | "disk" | null {
   const uses = (s: { on: boolean; tgChat: string; channels: Channel[] }) => s.channels.includes("telegram") && ok(s);
-  return uses(prWatchSettings) ? "prwatch" : uses(daySettings) ? "dayreport" : null;
+  return uses(prWatchSettings) ? "prwatch" : uses(daySettings) ? "dayreport" : uses(diskAlert) ? "disk" : null;
 }
 const prWatcher = new PrWatcher({
   settings: () => prWatchSettings, state: readJson<PrWatchState>("pr-watch-state.json", { seen: {} }), save: s => writeJson("pr-watch-state.json", s),

@@ -18,6 +18,7 @@ import { TTS_DEFAULT } from "./integ.ts";
 import { DEFAULT_TABS, MIN_MINUTES, MAX_MINUTES, MAX_KEEP } from "./browsertabs.ts";
 import { MAX_OPT_PROMPT } from "./optprompts.ts";
 import { CHANNELS, DEFAULT_DAY_REPORT } from "./dayreport.ts";
+import { PCT_DEFAULT, PCT_MAX, PCT_MIN } from "./diskalert.ts";
 import { MAX_SKIP } from "./prwatch.ts";
 import { CLEAN_DEFAULT, MAX_DAYS } from "./nightclean.ts";
 import { ROW_PARTS, ROWS_DEFAULT, rowsOf } from "./agentrows.ts";
@@ -44,7 +45,7 @@ export type McpSettingsApi = {
   server(): ServerInfo;
 };
 
-type Src = "app" | "features" | "ai" | "mail" | "voice" | "tts" | "telegram" | "remote" | "storage" | "nightclean" | "browser" | "status" | "opt" | "models" | "dayreport" | "prwatch" | "server";
+type Src = "app" | "features" | "ai" | "mail" | "voice" | "tts" | "telegram" | "remote" | "storage" | "nightclean" | "browser" | "status" | "opt" | "models" | "dayreport" | "diskalert" | "prwatch" | "server";
 // Wege je Quelle; base: was PUT braucht, aus dem aktuellen Stand (manche Wege wollen alle Felder, sonst fiele etwas zurück)
 export const SOURCES: Partial<Record<Src, { get: string; put?: string; base?: (v: any) => any }>> = {
   app: { get: "/api/settings", put: "/api/settings", base: v => { const b = JSON.parse(JSON.stringify(v || {})); delete b.modelDefaults; delete b.effortDefaults; delete b.optFavs; return b; } },
@@ -61,6 +62,7 @@ export const SOURCES: Partial<Record<Src, { get: string; put?: string; base?: (v
   status: { get: "/api/settings/status-prompt", put: "/api/settings/status-prompt", base: () => ({}) },
   opt: { get: "/api/settings/optimize-prompts", put: "/api/settings/optimize-prompts", base: () => ({}) },
   dayreport: { get: "/api/settings/day-report", put: "/api/settings/day-report", base: () => ({}) },
+  diskalert: { get: "/api/settings/disk-alert", put: "/api/settings/disk-alert", base: () => ({}) },
   prwatch: { get: "/api/settings/pr-watch", put: "/api/settings/pr-watch", base: () => ({}) },
   models: { get: "/api/models" },
 };
@@ -154,6 +156,16 @@ function defs(): Def[] {
     { key: "notifications.day_report_email", src: "dayreport", type: "string", maxLength: 600, default: "", description: "E-mail recipients of the daily review, separated by commas; empty sends it to the sender address of the mail server",
       get: v => v.email || "", put: (b, x) => { b.email = x; } },
     { key: "notifications.day_report_telegram_group", src: "dayreport", type: "string", maxLength: 41, default: "", description: "Telegram chat id of the group the daily review goes to, one of the groups set up in the app; empty means the default group",
+      get: v => v.tgChat || "", put: (b, x) => { b.tgChat = x; } },
+    { key: "notifications.disk_alert", src: "diskalert", type: "boolean", default: true, description: "Disk space warning: one message when the server's root partition gets fuller than disk_alert_percent, also during quiet hours",
+      get: v => v.on !== false, put: (b, x) => { b.on = x; } },
+    { key: "notifications.disk_alert_percent", src: "diskalert", type: "integer", min: PCT_MIN, max: PCT_MAX, default: PCT_DEFAULT, description: "Used disk space in percent above which the disk space warning is sent",
+      get: v => v.pct ?? PCT_DEFAULT, put: (b, x) => { b.pct = x; } },
+    { key: "notifications.disk_alert_channels", src: "diskalert", type: "list", maxItems: 3, default: DEFAULT_DAY_REPORT.channels, values: CHANNELS, description: "Where the disk space warning goes, one or more; telegram and email must be set up in the app",
+      get: v => v.channels || DEFAULT_DAY_REPORT.channels, put: (b, x) => { b.channels = x; } },
+    { key: "notifications.disk_alert_email", src: "diskalert", type: "string", maxLength: 600, default: "", description: "E-mail recipients of the disk space warning, separated by commas; empty sends it to the sender address of the mail server",
+      get: v => v.email || "", put: (b, x) => { b.email = x; } },
+    { key: "notifications.disk_alert_telegram_group", src: "diskalert", type: "string", maxLength: 41, default: "", description: "Telegram chat id of the group the disk space warning goes to, one of the groups set up in the app; empty means the default group",
       get: v => v.tgChat || "", put: (b, x) => { b.tgChat = x; } },
     // ---------- Allgemein und Anzeige ----------
     app("general.name", { type: "string", maxLength: 30, default: "herdr", description: "Name of the app (top left, tab title, push), the same on all devices; empty means herdr", get: v => v.name || "herdr", put: (b, x) => { b.name = x; } }),

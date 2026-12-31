@@ -531,7 +531,7 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; }
 .chips button { border: 1px solid var(--line); background: var(--surface); padding: 6px 12px; border-radius: 8px; font-size: 13.5px; }
 .chips button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--fg); font-weight: 600; }
-#dayGroup .field + .btn, #prwGroup .field + .btn { align-self: flex-end; }
+#dayGroup .field + .btn, #diskAlertGroup .field + .btn, #prwGroup .field + .btn { align-self: flex-end; }
 .prwlist a { color: var(--accent); }
 /* Seite Offene Punkte (app/punkte.js) */
 .ptwrap { display: contents; }
@@ -607,7 +607,7 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .prwpage .hint { margin: 0; }
 .prwlog .lbl .btn { display: block; margin-top: 8px; }
 @media (max-width: 599px) { .prwlog time { width: 72px; } }
-#dayGroup .chips button[disabled], #prwGroup .chips button[disabled] { opacity: 0.5; cursor: default; }
+#dayGroup .chips button[disabled], #diskAlertGroup .chips button[disabled], #prwGroup .chips button[disabled] { opacity: 0.5; cursor: default; }
 
 /* Eingehende Webhooks in den Einstellungen (app/webhooks.js) */
 .whbox .lbl { overflow-wrap: anywhere; }
