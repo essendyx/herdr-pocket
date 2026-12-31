@@ -398,10 +398,10 @@
 
   // Speicherplatz des Servers über den Statuszahlen (Werte wie df -h /). Fehlen sie, ist die Leiste ausgeblendet.
   function renderDisk() {
-    const el = $("#disk"), d = H.S.disk, ok = !!d && Number.isFinite(d.pct) && Number.isFinite(d.free) && Number.isFinite(d.total);
+    const el = $("#disk"), d = H.S.disk, ok = !!d && Number.isFinite(d.pct) && Number.isFinite(d.used) && Number.isFinite(d.total);
     if (!el) return;
     const html = ok ? '<span class="q" data-noi18n>' + esc(T("Festplatte")) + ' <span class="mini ' + (d.pct >= 90 ? "over" : d.pct >= 80 ? "tight" : "ok") + '" aria-hidden="true"><i style="width:' + Math.min(100, d.pct) + '%"></i></span>' +
-      d.pct + ' % · ' + esc(T("{n} GB / {g} GB frei", { n: d.free.toLocaleString(I18N.dtlocale()), g: d.total.toLocaleString(I18N.dtlocale()) })) + '</span>' : "";
+      d.pct + ' % · ' + esc(T("{n} GB / {g} GB belegt", { n: d.used.toLocaleString(I18N.dtlocale()), g: d.total.toLocaleString(I18N.dtlocale()) })) + '</span>' : "";
     if (el.innerHTML !== html) el.innerHTML = html;
     el.hidden = !ok;
   }
