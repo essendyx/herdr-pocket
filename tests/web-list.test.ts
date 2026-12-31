@@ -20,12 +20,12 @@ test("Speicherplatz steht über den Statuszahlen, folgt dem Zustand und verschwi
   const push = (disk: unknown) => FakeWS.last!.push({ type: "state", data: { ...STATE, disk } });
   expect(el.hidden).toBe(true);
   expect(el.nextElementSibling.id).toBe("counts");
-  push({ pct: 75, free: 40 });
+  push({ pct: 75, free: 40, total: 154 });
   expect(el.hidden).toBe(false);
-  expect(el.textContent).toContain("75 % · 40 GB frei");
+  expect(el.textContent).toContain("75 % · 40 GB / 154 GB frei");
   expect(el.querySelector(".mini").classList.contains("ok")).toBe(true);
-  push({ pct: 95, free: 8.9 });
-  expect(el.textContent).toContain("95 % · 8,9 GB frei");
+  push({ pct: 95, free: 8.9, total: 154 });
+  expect(el.textContent).toContain("95 % · 8,9 GB / 154 GB frei");
   expect(el.querySelector(".mini").classList.contains("over")).toBe(true);
   for (const bad of [null, undefined, {}]) {
     push(bad);
