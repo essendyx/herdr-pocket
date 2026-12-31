@@ -2296,6 +2296,7 @@ window.I18N_EN = {
 "{n} Dateien": "{n} files",
 "{n} Dateien geändert": "{n} files changed",
 "{n} Fehler": "{n} errors",
+"Festplatte": "Disk",
 "{n} GB frei": "{n} GB free",
 "{n} Kommentar verwerfen?": "Discard {n} comment?",
 "{n} Kommentar zu Zeilen": "{n} line comment",

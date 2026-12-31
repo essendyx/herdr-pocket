@@ -833,6 +833,7 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
 .changes .sum b { font-size: 16px; }
 .changes .diff .h button { margin-left: 4px; color: var(--accent); font-weight: 600; font-size: 13px; flex: none; }
 .quota { display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: var(--muted); padding-top: 10px; }
+#disk .q { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .quota .q { display: flex; align-items: center; gap: 6px; }
 .quota .mini { position: relative; width: 46px; height: 5px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
 .quota .mini i { display: block; height: 100%; background: var(--accent); }

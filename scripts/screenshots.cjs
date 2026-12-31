@@ -49,7 +49,7 @@ const missions = [
     { id: "t3", project: "recipes", kind: "codex", task: "Datenbank der Rezepte in die Sicherung aufnehmen", state: "dropped" },
   ] },
 ];
-const STATE = { ok: true, spaces: [{ id: "w1", label: "Arbeit", number: 1 }, { id: "w2", label: "Privat", number: 2 }], shells: [{ id: "w2:p9", ws: "w2", cwd: "/home/alex/src/homelab", title: "" }], agents, missions,
+const STATE = { ok: true, spaces: [{ id: "w1", label: "Arbeit", number: 1 }, { id: "w2", label: "Privat", number: 2 }], shells: [{ id: "w2:p9", ws: "w2", cwd: "/home/alex/src/homelab", title: "" }], agents, missions, disk: { pct: 62, free: 58 },
   usage: { at: now, five: { pct: 34, resetsAt: now + 2 * H + 20 * min }, week: { pct: 58, resetsAt: now + 3 * 24 * H } } };
 
 const FEEDS = {

@@ -43,6 +43,7 @@ import { sendUrgent } from "./urgent.ts";
 import { imagePath, imageName } from "./images.ts";
 import { MAX_UPLOAD, saveUpload, uploadPath } from "./uploads.ts";
 import { cleanOld, usage as storageUsage } from "./cleanup.ts";
+import { rootDisk } from "./disk.ts";
 import { cleanCaches, cleaning, diskUsage, listCaches, type Deps as CacheDeps } from "./caches.ts";
 import { deliverAll, JobStore, JobError, sendTelegram, runMessage, optimizePrompt, askText, type Spawn } from "./jobs.ts";
 import { buildBundle, ChatReportError, dateiListe, einreichen, nochmalEinreichen, OPTIMIZE_REPORT_SYSTEM, optimizeInputMarked, parseOptimized, Pending, readErrors, readShots, cleanView, saveLocal, severityOf, type AgentMeta, type Bundle, type EinreichenDeps } from "./chatreport.ts";
@@ -1123,7 +1124,7 @@ async function stateJson() {
   // Lieblingsprojekte als volle Pfade wie projDir in der App, nur vorhandene Ordner
   const favs = favorites.map(n => join(PROJECTS_ROOT, n)).filter(d => { try { return statSync(d).isDirectory(); } catch { return false; } });
   const archivedDirs = archived.map(n => join(PROJECTS_ROOT, n)).filter(d => { try { return statSync(d).isDirectory(); } catch { return false; } });
-  return { ...s, agents, claudeNames: claudeNamesKey, sleeping: sleepers, ended: { n: shownEnded().length, rev: endedRev }, worktrees, missions: openMissions(), favorites: favs, archived: archivedDirs, mutedProjects: projectMutes, projectsRoot: PROJECTS_ROOT, browser: !!BROWSER && FEATURES.browser, assistant: ASSISTANT && FEATURES.assistant ? { url: ASSISTANT.url } : null, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: claudeUsage(), usageCodex: codexUsageNow(),
+  return { ...s, agents, disk: rootDisk(), claudeNames: claudeNamesKey, sleeping: sleepers, ended: { n: shownEnded().length, rev: endedRev }, worktrees, missions: openMissions(), favorites: favs, archived: archivedDirs, mutedProjects: projectMutes, projectsRoot: PROJECTS_ROOT, browser: !!BROWSER && FEATURES.browser, assistant: ASSISTANT && FEATURES.assistant ? { url: ASSISTANT.url } : null, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: claudeUsage(), usageCodex: codexUsageNow(),
     staleAccounts: staleNow().map(a => ({ id: a.id, kind: a.kind, project: a.project, title: plainTitle(a.title) || a.project, status: a.status, pending: accountRestarts.has(a.id) || accountRunning.has(a.id) })) };
 }
 
@@ -1136,6 +1137,9 @@ function broadcast(msg: unknown) {
 // Nie zwei stateJson gleichzeitig: sonst kann ein älterer Stand als letzter an die Apps gehen
 const scheduleState = coalesce(async () => { broadcast({ type: "state", data: await stateJson() }); }, 50, e => console.error("Zustand:", e));
 poller.addEventListener("snapshot", scheduleState);
+// Speicherplatz (Leiste über den Statuszahlen): auch ohne Agent-Ereignisse aktuell halten, gesendet wird nur bei Änderung
+let diskKey = JSON.stringify(rootDisk());
+setInterval(() => { const k = JSON.stringify(rootDisk()); if (k !== diskKey) { diskKey = k; if (clients.size) scheduleState(); } }, 15_000);
 // Wartende Agents: ändert sich die Frage ohne Statuswechsel (Teilfragen), sofort neu verteilen
 const dialogWatch = new DialogWatch();
 // Agents, bei denen herdr nicht "wartet" meldet, aber ein Werkzeug offen ist (siehe stateJson)
