@@ -15,6 +15,26 @@ test("Liste zeigt die Agents aus dem Zustand, wartender oben mit Erlauben", asyn
   await w.happyDOM.abort(); w.close();
 });
 
+test("Speicherplatz steht über den Statuszahlen, folgt dem Zustand und verschwindet ohne Werte", async () => {
+  const w = await boot(), d = w.document, el = d.getElementById("disk") as any;
+  const push = (disk: unknown) => FakeWS.last!.push({ type: "state", data: { ...STATE, disk } });
+  expect(el.hidden).toBe(true);
+  expect(el.nextElementSibling.id).toBe("counts");
+  push({ pct: 75, free: 40 });
+  expect(el.hidden).toBe(false);
+  expect(el.textContent).toContain("75 % · 40 GB frei");
+  expect(el.querySelector(".mini").classList.contains("ok")).toBe(true);
+  push({ pct: 95, free: 8.9 });
+  expect(el.textContent).toContain("95 % · 8,9 GB frei");
+  expect(el.querySelector(".mini").classList.contains("over")).toBe(true);
+  for (const bad of [null, undefined, {}]) {
+    push(bad);
+    expect(el.hidden).toBe(true);
+    expect(d.querySelectorAll("#listBody .card").length).toBe(2);
+  }
+  await w.happyDOM.abort(); w.close();
+});
+
 test("Verbindungsabbruch zeigt Hinweis, neue Verbindung räumt ihn weg", async () => {
   const w = await boot();
   const d = w.document;

@@ -23,3 +23,10 @@ test("geweckte Sitzung mit altem Stand: Anzeige bleibt, auch in der Datei für d
   expect(await say("geweckt", 81)).toBe(81);
   expect(JSON.parse(readFileSync(join(home1, "state", "usage-good.json"), "utf8")).good.week.pct).toBe(81);
 }, 20000);
+
+test("Zustand nennt den Speicherplatz der Root-Partition", async () => {
+  const { disk } = (await t.api("GET", "/api/state")).body;
+  expect(disk.pct).toBeGreaterThan(0);
+  expect(disk.pct).toBeLessThanOrEqual(100);
+  expect(disk.free).toBeGreaterThanOrEqual(0);
+}, 20000);

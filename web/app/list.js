@@ -396,7 +396,18 @@
     bar.hidden = !msg;
   }
 
+  // Speicherplatz des Servers über den Statuszahlen (Werte wie df -h /). Fehlen sie, ist die Leiste ausgeblendet.
+  function renderDisk() {
+    const el = $("#disk"), d = H.S.disk, ok = !!d && Number.isFinite(d.pct) && Number.isFinite(d.free);
+    if (!el) return;
+    const html = ok ? '<span class="q" data-noi18n>' + esc(T("Festplatte")) + ' <span class="mini ' + (d.pct >= 90 ? "over" : d.pct >= 80 ? "tight" : "ok") + '" aria-hidden="true"><i style="width:' + Math.min(100, d.pct) + '%"></i></span>' +
+      d.pct + ' % · ' + esc(T("{n} GB frei", { n: d.free.toLocaleString(I18N.dtlocale()) })) + '</span>' : "";
+    if (el.innerHTML !== html) el.innerHTML = html;
+    el.hidden = !ok;
+  }
+
   function renderList() {
+    renderDisk();
     const c = { blocked: 0, working: 0, done: 0, idle: 0 };
     H.S.agents.forEach(a => c[shown(a)]++);
     // Punkt im Browser-Tab: wartet einer (orange) geht vor fertig und ungelesen (grün); schlafende zählen nicht
