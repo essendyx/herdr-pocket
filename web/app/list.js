@@ -447,9 +447,9 @@
     else if (state.list === "projects") {
       h = H.projListHTML();
     } else {
-      // Oben, was dich braucht (wartet auf dich, so viele nennt auch die Zahl am Tab), dann die fertigen, noch nicht
-      // angesehenen, darunter alles nach Zeit, Neuestes oben. Ein Statusfilter zeigt nur laufende Agents, sonst stehen
-      // die schlafenden mit in der Liste.
+      // Ganz oben, wer gerade arbeitet: von dort kommt sicher noch eine Nachricht. Dann, was dich braucht (wartet auf
+      // dich), dann die fertigen, noch nicht angesehenen, darunter alles nach Zeit, Neuestes oben. Ein Statusfilter zeigt
+      // nur laufende Agents, sonst stehen die schlafenden mit in der Liste.
       const every = H.S.agents.filter(a => textMatch(a) && (!state.filter || shown(a) === state.filter)).concat(state.filter ? [] : sleepers().filter(textMatch));
       // Je Projekt eine Karte. Mit Statusfilter oder Suche steht jeder Agent einzeln da, so findet man einen bestimmten
       const groups = new Map(), byProj = !state.filter && !q.trim();
@@ -468,11 +468,17 @@
       const stamp1 = a => shown(a) === "working" ? a.since || recency(a) : recency(a);
       const stamp = a => Math.max(...(lead.get(a) || [a]).map(stamp1));
       const rest = all.filter(a => !is(a, "blocked") && !is(a, "done")).sort((x, y) => stamp(y) - stamp(x) || byId2(x, y));
+      // Eine Projektkarte arbeitet, sobald einer ihrer Agents arbeitet. In beiden Hälften bleibt die Reihenfolge von oben
+      const busy = a => (lead.get(a) || [a]).some(x => is(x, "working")), idle = l => l.filter(a => !busy(a));
+      const work = [...need, ...fin, ...rest].filter(busy), need2 = idle(need), fin2 = idle(fin), rest2 = idle(rest);
+      const rows = (k, l) => '<div class="list rows" data-k="' + k + '">' + l.map(card).join("") + '</div>';
       h += briefHTML();
-      if (need.length) h += '<div class="section-h" data-k="h-need"><span class="sec-t"><span>Braucht dich</span><b>' + need.length + '</b></span></div><div class="list rows" data-k="l-need">' + need.map(card).join("") + '</div>';
-      if (fin.length) h += '<div class="section-h" data-k="h-done"><span class="sec-t"><span>Fertig</span><b>' + fin.length + '</b></span>' +
-        '<button type="button" data-clear>Als gesehen markieren</button></div><div class="list rows" data-k="l-done">' + fin.map(card).join("") + '</div>';
-      if (rest.length) h += (need.length || fin.length ? '<div class="section-h" data-k="h-recent"><span>Zuletzt</span></div>' : "") + '<div class="list rows" data-k="l-recent">' + rest.map(card).join("") + '</div>';
+      // Immer eine eigene Liste, auch ohne Abschnitte darunter: so bleiben die Karten beim Statuswechsel anderer stehen
+      if (work.length) h += rows("l-work", work);
+      if (need2.length) h += '<div class="section-h" data-k="h-need"><span class="sec-t"><span>Braucht dich</span><b>' + need2.length + '</b></span></div>' + rows("l-need", need2);
+      if (fin2.length) h += '<div class="section-h" data-k="h-done"><span class="sec-t"><span>Fertig</span><b>' + fin2.length + '</b></span>' +
+        '<button type="button" data-clear>Als gesehen markieren</button></div>' + rows("l-done", fin2);
+      if (rest2.length) h += (need2.length || fin2.length ? '<div class="section-h" data-k="h-recent"><span>Zuletzt</span></div>' : "") + rows("l-recent", rest2);
       if (!all.length) h += '<div class="empty">' + (q || state.filter ? 'Kein Agent passt.' : "Gerade läuft kein Agent. Starte einen mit dem Plus.") + '</div>';
       if (!state.filter) h += endedHTML(textMatch);
       h += tsearchHTML();
