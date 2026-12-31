@@ -2,6 +2,8 @@
 // an <html> mit, localStorage ist nur der Zwischenspeicher für ältere Server. Läuft synchron im <head>, damit beim Laden
 // nichts in der falschen Farbe aufblitzt; app.css wertet data-theme an <html> aus.
 (function () {
+  // Eine Seite der geteilten Ansicht (app/split.js): nur der Chat, ohne Leisten und Liste
+  if (/[?&]split=/.test(location.search) && window.parent !== window) document.documentElement.classList.add("embed");
   const KEY = "herdr-theme";
   const apply = v => {
     if (v === "light" || v === "dark") document.documentElement.dataset.theme = v;

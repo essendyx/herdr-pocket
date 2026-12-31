@@ -180,9 +180,15 @@ svg { display: block; }
 .agk .dot { position: absolute; right: -4px; bottom: -4px; width: 10px; height: 10px; margin: 0; box-shadow: 0 0 0 2px var(--tb); }
 .agk .dot.sleep { background: var(--tb); opacity: 1; }
 .agtab.sleeping .agt { opacity: 0.75; }
+/* Geteilte Ansicht: Reiter der anderen, nicht aktiven Seite */
+.agtab.beside { --tb: color-mix(in srgb, var(--bg) 55%, var(--surface)); color: var(--fg); box-shadow: inset 0 2px 0 var(--line); }
 /* Wird gerade gezogen: hebt sich ab, ohne seine Größe zu ändern */
 .agtab.dragging { z-index: 1; color: var(--fg); outline: 2px solid var(--accent); outline-offset: -2px; cursor: grabbing; }
 .agplus { flex: none; width: 36px; height: 34px; }
+.agsplit { flex: none; width: 36px; height: 34px; }
+.agtabs .agplus { margin-right: auto; }
+.agsplit[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.agsplit.off, .agsplit.off:hover { opacity: 0.4; background: none; color: var(--muted); }
 .agplus.busy { opacity: 0.45; pointer-events: none; }
 /* Handy: nur der offene Agent mit Titel, die anderen als Symbol mit Statuspunkt */
 @media (max-width: 959px) {
@@ -921,6 +927,42 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
   .app[data-act="none"] .panes { grid-template-columns: 56px var(--lw) 1fr; }
   .app[data-list="closed"][data-act="none"] .panes { grid-template-columns: 56px 1fr; }
 }
+/* Geteilte Ansicht (app/split.js): zwei Seiten statt des Hauptbereichs, jede ein eigener Rahmen. Ausgeblendet behalten sie
+   ihre Größe, damit der Scrollstand bleibt */
+.app #p-split { position: absolute; top: 0; left: 0; visibility: hidden; pointer-events: none; z-index: -1; }
+.app[data-split="on"][data-mview] #p-main { display: none; }
+.app[data-split="on"] #p-split { position: static; visibility: visible; pointer-events: auto; z-index: auto; }
+.splitbox { --w: 0.5; flex: 1; min-height: 0; position: relative; display: grid; grid-template-columns: minmax(0, calc((100% - 9px) * var(--w))) 9px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.sside { grid-row: 1; position: relative; min-width: 0; background: var(--bg); }
+.sside.left { grid-column: 1; }
+.sside.right { grid-column: 3; }
+.sside iframe { display: block; width: 100%; height: 100%; border: 0; opacity: 0.72; }
+.sside.active iframe { opacity: 1; }
+/* Aktive Seite: Linie in Akzentfarbe, liegt über dem Rahmen und nimmt keinen Platz */
+.sside::after { content: ""; position: absolute; inset: 0 0 auto; height: 2px; background: transparent; pointer-events: none; }
+.sside.active::after { background: var(--accent); }
+.sdiv { grid-row: 1; grid-column: 2; position: relative; cursor: col-resize; touch-action: none; }
+.sdiv::before { content: ""; position: absolute; inset: 0 4px; background: var(--line); }
+.sdiv:hover::before, .sdiv:focus-visible::before, .noframe .sdiv:active::before { background: var(--accent); }
+.sdiv:focus-visible { outline: none; }
+.splitbox.zoom .sside:not(.active), .splitbox.zoom .sdiv { visibility: hidden; }
+.splitbox.zoom .sside.active { position: absolute; inset: 0; z-index: 2; }
+/* Beim Ziehen gehen Zeigerereignisse nicht im Rahmen verloren */
+.noframe iframe { pointer-events: none; }
+.noframe { user-select: none; -webkit-user-select: none; }
+/* Hälfte, auf der ein gezogener Reiter landet */
+.splitdrop { position: fixed; z-index: 60; display: grid; place-items: center; pointer-events: none; border: 2px solid var(--accent); border-radius: 10px; background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.splitdrop span { padding: 7px 14px; border-radius: 8px; background: var(--accent); color: var(--accent-fg); font-weight: 600; font-size: 13.5px; }
+/* Im Rahmen: nur der Chat */
+.embed .panes, .embed .app .panes { grid-template-columns: minmax(0, 1fr) !important; }
+.embed .rail, .embed .tabbar, .embed .fab, .embed .connbar, .embed .prbanner, .embed .banner, .embed .app #p-list, .embed .app #p-side, .embed .app #p-split, .embed .app #p-browser { display: none !important; }
+.embed .app { grid-template-rows: minmax(0, 1fr); }
+.embed .app #p-main { display: flex; }
+.embed .toast, .embed .undo { bottom: 24px; }
+.splitwho { display: flex; align-items: center; gap: 9px; }
+.splitwho .agk { --tb: var(--surface); }
+.splitwho .agproj { min-width: 0; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

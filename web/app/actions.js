@@ -57,6 +57,7 @@
   function writeDraft(key, v) {
     const ta = $("#msg");
     if (ta && keyNow() === key) { ta.value = v; autoGrow(ta); }
+    if (!H.up) H.splitField(key, v);
     if (v) H.drafts[key] = v; else delete H.drafts[key];
     store.set("drafts", H.drafts);
   }
@@ -72,6 +73,7 @@
   // folgt darum der Sitzung, schlafend unter "zz:<Sitzung>" (wie die Karte in list.js). draftSids merkt sich je Fenster die
   // Sitzung, auch über ein Schließen der App hinweg. Bei jedem neuen Stand vor dem Zeichnen (start.js).
   function followDrafts() {
+    if (H.up) return;   // die Entwürfe führt die App außen
     const was = store.get("draftSids", {}), asleep = new Set((H.S.sleeping || []).map(x => x.sessionId)), sids = {};
     for (const k of Object.keys(H.drafts)) {
       const sid = was[k], a = byId(k);

@@ -27,7 +27,7 @@
     // Ohne Verbindung zu herdr fehlen alle Agents, das heißt nichts
     if (next.ok) H.followDrafts();
     pruneReviews(next);
-    appBadge();
+    if (!H.up) appBadge();
     if (prev.agents.length) autoSpeak(prev);
     // Claude Code nimmt hinter einem Alias jetzt eine andere Version (Update): Modellliste mit den echten Namen neu laden
     if (H.MC && prev.claudeNames !== undefined && next.claudeNames !== prev.claudeNames) H.loadModels(true);
@@ -36,7 +36,10 @@
     if (state.agent && byId(state.agent) && !prev.agents.some(a => a.id === state.agent)) H.losgelassen(state.agent);
     // Modell oder Effort wird gerade umgestellt (auch aus der Warteschlange): der Agent fehlt gleich kurz, sein Chat bleibt offen
     if (state.agent && ((byId(state.agent) || {}).queue || []).some(q => q.applying)) H.halte(state.agent);
-    if (state.agent && !byId(state.agent) && prev.agents.some(a => a.id === state.agent) && !H.haelt(state.agent)) { state.agent = null; if (!isDesk() && !H.projOpen()) app.dataset.mview = "list"; }
+    if (!H.up) H.splitGone();
+    // Fehlt nur die Verbindung zu herdr, bleibt die geteilte Ansicht stehen
+    const wait = !next.ok && (H.up || H.splitOn());
+    if (state.agent && !wait && !byId(state.agent) && prev.agents.some(a => a.id === state.agent) && !H.haelt(state.agent)) { state.agent = null; if (!isDesk() && !H.projOpen()) app.dataset.mview = "list"; }
     // Tipp im offenen Agent neu aufgetaucht oder verschwunden: Karte nachladen
     if (state.agent) { const o = prev.agents.find(a => a.id === state.agent), n = byId(state.agent); if (n && (o ? o.tip && o.tip.line : null) !== (n.tip ? n.tip.line : null)) loadFeed(state.agent); }
     H.asstSecs(prev, next);
@@ -52,12 +55,15 @@
     if ((state.tab === "agents" || state.tab === "projects") && !(H.projOpen() && $("#p-main .projpage"))) {
       if (!a || keyOf(a) !== keyOf(pa) || (state.shell && !shellById(state.shell))) renderMain();
     }
+    if (H.up) H.splitFollow(); else { const was = H.splitOn(); if (H.splitSync() !== was) renderMain(); }
     H.agSync();
     if (a && pa && a.status !== pa.status) loadFeed(a.id);
     if (H.qmState) H.qmState();
     prAlive();
   }
   function onMessage(m) {
+    // Eine Seite der geteilten Ansicht braucht nur ihren Chat, den Rest zeigt und meldet die App außen
+    if (H.up && m.type !== "state" && m.type !== "feed") return;
     if (m.type === "state") { onState(m.data); if (window.HerdrTalk) window.HerdrTalk.onState(m.data); }
     else if (m.type === "update") setUpd(m.data);
     else if (m.type === "prompts") H.promptsChanged();
@@ -73,7 +79,7 @@
       if (m.entry.s === "done" || m.entry.s === "blocked") { clearTimeout(H.briefT); H.briefT = setTimeout(loadBrief, 3000); }
       // Fertig und lesbar: kurzer Ton (pling.js, je Gerät abschaltbar)
       if (m.entry.s === "done" && window.HerdrPling) window.HerdrPling.onDone(byId(m.entry.pane), H.settings);
-      if ((m.entry.s === "blocked" || m.entry.s === "done") && document.visibilityState === "visible" && (m.entry.pane !== state.agent || !H.isListTab(state.tab))) {
+      if ((m.entry.s === "blocked" || m.entry.s === "done") && document.visibilityState === "visible" && ((m.entry.pane !== state.agent && !H.splitShows(m.entry.pane)) || !H.isListTab(state.tab))) {
         banner(T(m.entry.s === "blocked" ? "{projekt} wartet auf dich" : "{projekt} ist fertig", { projekt: m.entry.project }), m.entry.d, m.entry.pane);
       }
     }
@@ -83,29 +89,29 @@
   API.connect(onMessage, online => {
     H.wsOnline = online; renderConn();
     if (!online) return;
+    if (H.up) { if (state.agent) loadFeed(state.agent); return; }
     loadUpd();
     API.post("/api/update/probe").catch(() => {});   // App geöffnet: gleich nach einem neuen Release sehen
     if (wsSeen) { if (state.agent) loadFeed(state.agent); loadActivity(); H.promptsChanged(); H.prwLoad(); H.waLoad(); H.ptLoad(); if (window.HerdrJobs && hasJobs()) window.HerdrJobs.load(); if (window.HerdrBacklog) window.HerdrBacklog.load(); }
     wsSeen = true;
   });
   API.get("/api/settings").then(s => { H.settings = s; H.store.set("agentRows", s.agentRows || null); if (s.agentRows) renderList(); if (s.mount && H.state.agent) H.renderMain(); showName(s.name); syncAppIcon(); const g = $("#trustGroup"); if (g) g.innerHTML = trustSetHTML();
+    if (H.up) return;
     // Anzeige-Einstellungen noch nie beim Server: die dieses Geräts übertragen, ab dann gelten sie überall
     if (s.clock === undefined) H.savePrefs({});
     // Zusammenfassung über der Liste: ohne Angabe aus, darum erst laden, wenn die Einstellungen da sind
     const bg = $("#briefGroup"); if (bg) bg.innerHTML = briefSetHTML();
     const rg = $("#rowsGroup"); if (rg) rg.innerHTML = H.rowsSetHTML();
     loadBrief(); }).catch(() => {});
-  loadActivity();
-  H.waLoad();
-  loadShare();
+  if (!H.up) { loadActivity(); H.waLoad(); loadShare(); }
   // Für jobs.js und talk.js: was sie von der App brauchen
   // Name und Abo der Hintergrund-KI (Aufträge, Live-Gespräch): Claude, Codex, Antigravity, lokale KI oder eigene API
   const aiName = () => ({ claude: "Claude", codex: "Codex", agy: "Antigravity" })[aiProv()] || "die KI";
   const aiPlan = () => ({ claude: "dein Claude-Abo", codex: "dein ChatGPT-Abo", agy: "dein Google-Konto", opencode: "OpenCode", openai: "deine eigene API" })[aiProv()] || "deine KI";
   window.HerdrUI = { API, esc, modal: openModal, focusSel, voice: () => ("speechSynthesis" in window ? appVoice() : null), features: feat, toast, mdText, usd, aiName, aiPlan, aiProv, loadModels, catOf, areaPick, normPick, switchModel: H.switchModel, pickOf, pickFields, engModelName, optSelect, optPick, KIND_CHIP, rerender: () => { if (state.tab === "jobs") renderMain(); }, agent: id => byId(id), feedOf: id => feeds[id], ago, closeSheet, comment: commentOn, confirm: confirmSheet, copy: copyText, git: id => gits[id], loadGit };
-  setInterval(() => { if (document.visibilityState === "visible") loadBrief(); }, 5 * 60_000);
+  if (!H.up) setInterval(() => { if (document.visibilityState === "visible") loadBrief(); }, 5 * 60_000);
   document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { loadBrief(); API.post("/api/update/probe").catch(() => {}); if (state.tab === "settings" && H.upd && !H.upd.docker) loadPr(); } });
-  if ("serviceWorker" in navigator) {
+  if (!H.up && "serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(() => {});
     navigator.serviceWorker.addEventListener("message", e => { if (e.data && e.data.type === "open") { if (e.data.view === "dayreport") H.dayShow(); else if (e.data.view === "prwatch") H.prwShow(); else if (e.data.view === "whatsapp") H.waShow(); else if (e.data.pane) openAgent(e.data.pane); } });
   }
@@ -189,7 +195,7 @@
     const NO = ".keys, .cfgrow, .agtabs, .tablewrap, .lightbox, .panelcard pre, .term, .diff pre, textarea, input, select, .sheet-wrap";
     let g = null;
     const target = () => {
-      if (isDesk()) return null;
+      if (isDesk() || H.up || H.splitOn()) return null;
       // Einstellungen am Handy: aus einem Bereich zurück zur Übersicht, nicht aus den ganzen Einstellungen
       if (state.tab === "settings" && $(".setwrap.insec:not(.wide)")) return { el: $("#p-main"), back: () => H.openSec(null) };
       if (app.dataset.mview === "main" && (state.agent || state.shell)) return { el: $("#p-main"), back: goBack };

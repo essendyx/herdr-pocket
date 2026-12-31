@@ -35,6 +35,7 @@
   }
   // Die Meldung friert die Ansicht des Chats mit ein: dafür muss er offen sein
   function reportBug(a) {
+    const w = H.splitWin && H.splitWin(a.id); if (w) { w.chatReportOpen(a.id); return; }
     if (state.agent === a.id && H.isListTab(state.tab)) { H.chatReportOpen(a.id); return; }
     H.openAgent(a.id); setTimeout(() => H.chatReportOpen(a.id), 700);
   }

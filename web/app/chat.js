@@ -62,7 +62,7 @@
     return false;
   }
   // Angehängte Bilder und Dateien im Eingabefeld: Platzhalter [Bild N] bzw. [Datei N] (eine Zählung), beim Senden durch den Pfad ersetzt
-  const imgs = store.get("imgs", {});
+  const imgs = H.up ? H.up.imgs : store.get("imgs", {});
   const uploading = {};   // Agent -> laufende Uploads
   function pathsMarked(key, v) {
     const out = []; let pos = 0;

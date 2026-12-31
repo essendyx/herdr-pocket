@@ -3,7 +3,7 @@
 // Ein Teil von mehreren (Reihenfolge in index.html), gemeinsame Namen über window.HerdrApp, siehe core.js.
 (function () {
   const H = window.HerdrApp;
-  const { $, API, byId, esc, feat, home, isClaude, isDesk, KIND_NAME, loadModels, MODE, modelKey, morph, pickOf, projDir, projName, shown,
+  const { $, API, app, BACK, byId, esc, feat, home, isClaude, isDesk, KIND_NAME, loadModels, MODE, modelKey, morph, pickOf, projDir, projName, shown,
     sleepers, SHORT, state, store, T, toast } = H;
 
   // Von Hand gezogene Reihenfolge je Projekt, als Paare aus Fenster und Sitzung: die Sitzung übersteht Schlafen und
@@ -12,8 +12,9 @@
   if (!order || typeof order !== "object" || Array.isArray(order)) order = {};
   // Sonst in der Reihenfolge des Servers, nicht nach Status: sonst wechselten sie beim Arbeiten die Plätze. Schlafende und
   // Neue hinten
-  const mates = a => {
-    const d = projDir(a), l = H.S.agents.filter(x => projDir(x) === d).concat(sleepers().filter(x => projDir(x) === d)), o = order[d];
+  const mates = a => agMates(projDir(a));
+  const agMates = d => {
+    const l = H.S.agents.filter(x => projDir(x) === d).concat(sleepers().filter(x => projDir(x) === d)), o = order[d];
     if (!Array.isArray(o)) return l;
     const pos = x => {
       let i = x.sessionId ? o.findIndex(p => p[1] === x.sessionId) : -1;
@@ -26,15 +27,17 @@
   const PLUS = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
   let starting = false, drag = null;
 
+  const badge = (kind, st) => '<span class="agk kind-' + esc(kind) + '" aria-hidden="true">' + esc(KIND_SHORT[kind] || kind.slice(0, 2)) + '<i class="dot ' + esc(st) + '"></i></span>';
+  const kindBadge = a => badge(a.kind || "claude", shown(a));
   function tabHTML(x, cur) {
-    const st = x.sleeping ? "sleep" : shown(x), kind = x.kind || "claude", name = x.title || x.project, draft = !cur && H.hasDraft(x.id);
+    const st = x.sleeping ? "sleep" : shown(x), kind = x.kind || "claude", name = x.title || x.project, beside = !cur && H.splitShows(x.id), draft = !cur && !beside && H.hasDraft(x.id);
     const label = name + " (" + T(KIND_NAME[kind] || kind) + ", " + T(x.sleeping ? "schläft" : SHORT[st] || st) + (draft ? ", " + T("Entwurf") : "") + ")";
-    return '<button type="button" role="tab" class="agtab' + (st === "blocked" ? " blocked" : "") + (x.sleeping ? " sleeping" : "") + (draft ? " hasdraft" : "") + (drag && drag.on && drag.key === x.id ? " dragging" : "") + '" ' +
+    return '<button type="button" role="tab" class="agtab' + (st === "blocked" ? " blocked" : "") + (x.sleeping ? " sleeping" : "") + (draft ? " hasdraft" : "") + (beside ? " beside" : "") + (drag && drag.on && drag.key === x.id ? " dragging" : "") + '" ' +
       (x.sleeping ? 'data-wake="' + esc(x.sessionId) + '"' : 'data-agent="' + esc(x.id) + '"') + ' data-key="' + esc(x.id) + '" aria-selected="' + cur + '" title="' + esc(label) + '" aria-label="' + esc(label) + '" data-noi18n>' +
-      '<span class="agk kind-' + esc(kind) + '" aria-hidden="true">' + esc(KIND_SHORT[kind] || kind.slice(0, 2)) + '<i class="dot ' + esc(st) + '"></i></span><span class="agt">' + esc(name) + '</span></button>';
+      badge(kind, st) + '<span class="agt">' + esc(name) + '</span></button>';
   }
-  const inner = a => '<div class="agscroll" role="tablist" aria-label="Agents im Projekt">' + mates(a).map(x => tabHTML(x, x.id === a.id)).join("") + '</div>' +
-    '<button type="button" class="iconbtn agplus' + (starting ? " busy" : "") + '" data-agplus title="Weiterer Agent im Projekt, Rechtsklick für alle Optionen" aria-label="Weiterer Agent im Projekt">' + PLUS + '</button>';
+  const inner = a => (H.splitOn() ? BACK : "") + '<div class="agscroll" role="tablist" aria-label="Agents im Projekt">' + mates(a).map(x => tabHTML(x, x.id === a.id)).join("") + '</div>' +
+    '<button type="button" class="iconbtn agplus' + (starting ? " busy" : "") + '" data-agplus title="Weiterer Agent im Projekt, Rechtsklick für alle Optionen" aria-label="Weiterer Agent im Projekt">' + PLUS + '</button>' + H.splitTabBtns(a);
   const agTabs = a => '<div class="agtabs gutter" id="agTabs">' + inner(a) + '</div>';
   const agProj = a => '<div class="t"><button type="button" class="agproj" data-agpath="' + esc(home(a.cwd)) + '" data-noi18n><b>' + esc(a.project) + '</b></button></div>';
 
@@ -94,8 +97,11 @@
       if (Math.abs(e.clientX - drag.x) < 6) return;
       drag.on = true;
       try { el.setPointerCapture(e.pointerId); } catch (_) {}
-      agSync();
+      app.classList.add("noframe"); agSync();
     }
+    // Über dem Chat: der Reiter öffnet sich dort als Seite (split.js), die Reihenfolge bleibt
+    drag.zone = H.splitZone(drag.key, e.clientX, e.clientY);
+    if (drag.zone) { if (order[drag.dir] !== drag.was) { putBack(drag); agSync(); } return; }
     const box = el.getBoundingClientRect();
     if (e.clientX > box.right - 24) el.scrollLeft += 12; else if (e.clientX < box.left + 24) el.scrollLeft -= 12;
     const l = mates(a), from = l.findIndex(x => x.id === drag.key); if (from < 0) return;
@@ -107,13 +113,16 @@
     order[drag.dir] = l.map(x => [x.id, x.sessionId || null]);
     agSync();
   });
+  const putBack = d => { if (d.was) order[d.dir] = d.was; else delete order[d.dir]; };
   function endDrag(cancel) {
     if (!drag) return;
     const d = drag; drag = null;
     if (!d.on) return;
-    if (cancel) { if (d.was) order[d.dir] = d.was; else delete order[d.dir]; }
+    app.classList.remove("noframe"); H.splitZone(null);
+    if (cancel) putBack(d);
     else if (order[d.dir] !== d.was) store.set("tabOrder", order);
     agSync();
+    if (!cancel && d.zone) H.splitOpen(d.key, d.zone);
   }
   // Das Loslassen nach dem Ziehen öffnet keinen Reiter
   document.addEventListener("pointerup", () => { if (drag && drag.on) { dropped = true; setTimeout(() => { dropped = false; }, 0); } endDrag(); });
@@ -182,5 +191,5 @@
     if (e.target.closest && e.target.closest("[data-agplus]")) start();
   }, true);
 
-  H.share({ agTabs, agProj, agSync });
+  H.share({ agMates, agTabs, agProj, agSync, kindBadge });
 })();

@@ -22,6 +22,8 @@
     get undoFn() { return undoFn; }, set undoFn(v) { undoFn = v; },
     get undoT() { return undoT; }, set undoT(v) { undoT = v; },
     get wsOnline() { return wsOnline; }, set wsOnline(v) { wsOnline = v; } });
+  // Im Rahmen einer Seite der geteilten Ansicht (split.js): die App außen herum, sonst null
+  H.up = (() => { try { return document.documentElement.classList.contains("embed") && window.parent.HerdrApp || null; } catch (_) { return null; } })();
   // Kein Zoom am Handy: Safari auf dem iPhone übergeht user-scalable=no im Viewport, die Pinch-Geste kommt als
   // gesturestart/gesturechange und wird hier abgefangen. Der Browser-Tab zoomt mit eigenen Touch-Events, das bleibt.
   for (const ev of ["gesturestart", "gesturechange"]) document.addEventListener(ev, e => e.preventDefault(), { passive: false });
@@ -136,9 +138,9 @@
   // Neustart eines Agents (Modell, Effort, Neu starten): er fehlt kurz in der Liste. Solange bleibt sein Chat offen,
   // statt auf einen anderen Agent zu springen. Endet, sobald er wieder da ist, spätestens nach einer Minute.
   const neustart = {};
-  const halte = id => { neustart[id] = Date.now() + 60000; };
+  const halte = id => { neustart[id] = Date.now() + 60000; if (H.up) H.up.halte(id); };
   const haelt = id => !!id && neustart[id] > Date.now();
-  const losgelassen = id => { delete neustart[id]; };
+  const losgelassen = id => { delete neustart[id]; if (H.up) H.up.losgelassen(id); };
   // iPhone/iPad-App vom Home-Bildschirm: dort liefert die Spracherkennung nichts, also kein Mikrofon-Knopf
   const IOS_APP = /iPhone|iPad|iPod/.test(navigator.userAgent) && (navigator.standalone === true || matchMedia("(display-mode: standalone)").matches);
   const store = {
@@ -146,7 +148,7 @@
     set(k, v) {
       try { localStorage.setItem("herdr:" + k, JSON.stringify(v)); } catch (_) {}
       // Entwurf dazugekommen, geleert oder gesendet: Marke in der Agent-Liste nachführen (list.js)
-      if (k === "drafts" && H.draftMarks) H.draftMarks();
+      if (k === "drafts") { const o = H.up || H; if (o.draftMarks) o.draftMarks(); }
     },
   };
   // Anzeige-Einstellungen, wie diese Seite sie gerade nutzt; der Server merkt sie sich für alle Geräte
@@ -357,8 +359,9 @@
       if (p192 && p512) return API.post("/api/app-icon", { letter: r.letter, png192: p192, png512: p512 });
     }).catch(() => {}).finally(() => { iconBusy = false; });
   }
-  let seenDone = store.get("seenDone", {});
-  let drafts = store.get("drafts", {});
+  // Eine Seite der geteilten Ansicht nutzt dieselben Objekte wie die App außen: sonst überschriebe der eine Stand den anderen
+  let seenDone = H.up ? H.up.seenDone : store.get("seenDone", {});
+  let drafts = H.up ? H.up.drafts : store.get("drafts", {});
   // Nachricht im Eingabefeld von der Hintergrund-KI verbessern lassen: Modell je KI gemerkt, Rückgängig je Agent
   let optBusy = null, optUndo = null;
   let armed = null, armT, toastT, undoT, undoFn = null, pending = [], cfgAgent = null;

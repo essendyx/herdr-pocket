@@ -7,11 +7,28 @@
   const { app, isDesk, state, store, T } = H;
   const WIDE = matchMedia("(min-width: 1320px)");
   let overlay = false;   // Aktivität über dem Inhalt (schmaler Bildschirm), nur bis zum Schließen
-  const listOpen = () => store.get("paneList", "open") !== "closed";
+  // Geteilte Ansicht (split.js): reicht der Platz nicht für zwei Seiten, treten Aktivität und Liste solange zurück. Die
+  // gemerkte Wahl bleibt. own: was man währenddessen selbst wieder aufgeklappt hat
+  let fit = {}, own = {};
+  const listKept = () => store.get("paneList", "open") !== "closed", actKept = () => WIDE.matches && store.get("paneAct", "open") !== "closed";
+  const listOpen = () => !fit.list && listKept();
+  function panesFit(on) {
+    const next = {};
+    if (!on) own = {};
+    else if (isDesk()) {
+      const w = window.innerWidth;
+      let mid = w - 56 - (listKept() ? Math.max(320, Math.min(380, w * 0.3)) : 0) - (actKept() ? 320 : 56);
+      if (mid < SIDES && actKept() && !own.act) { next.act = true; mid += 264; }
+      if (mid < SIDES && listKept() && !own.list) next.list = true;
+    }
+    if (!!next.act === !!fit.act && !!next.list === !!fit.list) return;
+    fit = next; apply();
+  }
+  const SIDES = 768;
   // Seite Aktivität (zeigt dasselbe) und Einstellungen (brauchen die Breite): dort keine Spalte und auch keine schmale
   // Leiste. Die gemerkte Wahl bleibt und gilt beim Verlassen wieder.
   const actNone = () => state.tab === "activity" || state.tab === "settings";
-  const actOpen = () => isDesk() && !actNone() && (WIDE.matches ? store.get("paneAct", "open") !== "closed" : overlay);
+  const actOpen = () => isDesk() && !actNone() && (WIDE.matches ? !fit.act && actKept() : overlay);
   function apply() {
     const l = listOpen(), a = actOpen();
     app.dataset.list = l ? "open" : "closed";
@@ -31,6 +48,8 @@
   }
   function toggle(which) {
     if (which === "act" && actNone()) return;
+    // Für die Teilung eingeklappt: nur für jetzt öffnen und wieder schließen
+    if (fit[which] || own[which]) { own[which] = !!fit[which]; fit = { ...fit, [which]: !own[which] }; apply(); return; }
     if (which === "list") store.set("paneList", listOpen() ? "closed" : "open");
     else if (WIDE.matches) store.set("paneAct", actOpen() ? "closed" : "open");
     else overlay = !overlay;
@@ -58,5 +77,7 @@
   WIDE.addEventListener("change", () => { overlay = false; apply(); });
   matchMedia("(min-width: 960px)").addEventListener("change", apply);
   apply();
-  Object.assign(H, { actOpen, listOpen, panesSync: sync, togglePane: toggle });
+  // Klick in eine Seite der Teilung: gilt wie ein Klick neben die Aktivität über dem Inhalt
+  const actHide = () => { if (overlay && !WIDE.matches) { overlay = false; apply(); } };
+  Object.assign(H, { actHide, panesFit, actOpen, listOpen, panesSync: sync, togglePane: toggle });
 })();
