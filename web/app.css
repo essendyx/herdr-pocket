@@ -82,6 +82,18 @@ svg { display: block; }
 .iconbtn:hover { background: var(--surface-2); color: var(--fg); }
 .iconbtn svg { width: 21px; height: 21px; }
 
+/* Schnellstart (app/schnellstart.js): eine schmale Reihe Lieblingsprojekte, seitlich wischbar */
+.qstart { display: flex; gap: 6px; padding-block: 7px; overflow-x: auto; scrollbar-width: none; flex: none; border-bottom: 1px solid var(--line); }
+.qstart[hidden] { display: none; }
+.qstart::-webkit-scrollbar { display: none; }
+.qstartb { flex: none; display: inline-flex; align-items: center; gap: 5px; max-width: 180px; height: 28px; padding: 0 10px 0 7px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
+.qstartb svg { flex: none; width: 13px; height: 13px; color: var(--accent); }
+.qstartb span { overflow: hidden; text-overflow: ellipsis; }
+.qstartb:hover { background: var(--surface-2); }
+.qstartb:focus-visible { outline-offset: -2px; }
+.qstartb[aria-busy="true"] { opacity: 0.45; pointer-events: none; }
+@media (pointer: coarse) { .qstartb { height: 34px; padding-right: 12px; font-size: 13.5px; } }
+
 /* Zähler-Leiste */
 /* Statuszahlen: eine Reihe, seitlich wischbar, Knöpfe wie die Tastenleiste unter dem Eingabefeld (Vorlagen, Esc) */
 .counts { display: flex; flex-wrap: nowrap; gap: 6px; padding-block: 12px 0; overflow-x: auto; scrollbar-width: none; }
