@@ -17,7 +17,7 @@
   // Aus späteren Teilen, aufgelöst erst beim Aufruf
   const refreshState = (...a) => H.refreshState(...a);
   // Für die anderen Teile: Funktionen und Variablen (let über Getter und Setter, also immer der aktuelle Stand)
-  H.share({ closeSlash, discardFile, forgetSleeper, loadShare, stopTwice, twice });
+  H.share({ closeSlash, discardFile, forgetSleeper, forgetSleepers, loadShare, stopTwice, twice });
   // Stopp-Knopf (Kopf des Chats, Hänger-Hinweis, Karte in der Liste): zweimal tippen. Laufen bei Claude
   // Hintergrund-Agents (a.bg), stoppt das zweite Tippen sie mit, denn Esc allein erreicht sie nicht. Nur den
   // Hauptagent stoppt das Menü (ctxmenu.js, „Stoppen“).
@@ -41,6 +41,14 @@
     if (sure) { go(); return; }
     confirmSheet("Aus der Liste entfernen?", T("„{titel}“ verschwindet aus der Liste. Die Sitzung selbst bleibt erhalten, fortsetzen geht dann nur noch im Terminal mit {befehl}.", { titel: x.title || x.project, befehl: H.resumeCmd(x.kind) }), [
       { l: "Entfernen", kind: "danger", act: go }, { l: "Abbrechen" }]);
+  }
+  // Mehrere schlafende Agents auf einmal (Menü der Sammelkarte), immer mit Rückfrage. Es gehen genau die, die darin stehen
+  function forgetSleepers(sids) {
+    const l = sleepers().filter(x => sids.includes(x.sessionId));
+    if (l.length < 2) { if (l.length) forgetSleeper(l[0].sessionId); return; }
+    const go = () => act(async () => { for (const x of l) await API.del("/api/sleeping/" + enc(x.sessionId)); }).catch(() => {}).then(refreshState).catch(() => {});
+    confirmSheet(T("{n} schlafende Agents entfernen?", { n: l.length }), T("{titel} verschwinden aus der Liste. Die Sitzungen selbst bleiben erhalten, fortsetzen geht dann nur noch im Terminal.", { titel: l.map(x => "„" + (x.title || x.project) + "“").join(", ") }), [
+      { l: "Alle entfernen", kind: "danger", act: go }, { l: "Abbrechen" }]);
   }
   // Zweimal tippen statt Rückfrage: das erste Tippen macht den Knopf scharf (rot, Hinweis), das zweite innerhalb von
   // 2,5 s löst aus (true). k ist der Schlüssel in H.armed; Listen zeichnen damit den scharfen Zustand nach (data-armkey).

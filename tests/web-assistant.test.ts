@@ -116,7 +116,9 @@ test("Fremder Text bleibt Text, eine abgelehnte Eingabe zeigt den Grund", async 
   await close(w);
 });
 
-const NAMES = ["Büro", "Regal", "Jarvis", "Computer", "Claude", "Sonnet", "Eigener", "Anthropic", "app.example", "haus", "https://10.0.0.5:7698", "aa:bb:cc:dd:ee:ff", "ESP32-Display", "Dec", "online", "HTTP 500", "dBm", "LiteLLM", "Ollama", "OpenAI", "Gemini", "OpenRouter"];
+const NAMES = ["Büro", "Regal", "Jarvis", "Computer", "Claude", "Sonnet", "Eigener", "Anthropic", "app.example", "haus", "https://10.0.0.5:7698", "aa:bb:cc:dd:ee:ff", "ESP32-Display", "online", "HTTP 500", "dBm", "LiteLLM", "Ollama", "OpenAI", "Gemini", "OpenRouter",
+  // Monate in Datumsangaben: die Testdaten nutzen das heutige Datum
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 test("Englisch: in Verwaltung und Gespräch fehlt keine Übersetzung", async () => {
   fake.LANG = "en";
   const missing = new Set<string>();

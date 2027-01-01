@@ -277,6 +277,13 @@
   // Terminal und Bildschirmtext
   ctxAdd({ sel: ".term, .screenfeed", items: el => [{ l: "Alles kopieren", act: () => copy(el.textContent.replace(/\s+$/, ""), "Terminal kopiert") }] });
 
+  // Sammelkarte eines Projekts (mit Zähler): das X fehlt dort, weil unklar wäre, welchen Agent es meint. Darum hier alle
+  // schlafenden des Projekts zusammen, auch wenn die Karte gerade einen laufenden zeigt
+  function groupSleepItem(el, a) {
+    if (!a || !el.querySelector(".pcount")) return null;
+    const dir = H.projDir(a), sids = H.sleepers().filter(x => H.projDir(x) === dir).map(x => x.sessionId);
+    return sids.length ? { l: sids.length > 1 ? "Alle schlafenden entfernen" : "Schlafenden Agent entfernen", kind: "danger", act: () => H.forgetSleepers(sids) } : null;
+  }
   // Agent: dieselben Aktionen an der Karte in der Liste, am Kopf des Chats und dort unter „…“ (agentmenu.js)
   ctxAdd({ sel: ".card[data-card]", touch: true, title: el => (byId(el.dataset.card) || {}).project || "Agent", items: el => {
     if (el.classList.contains("sleeping")) {
@@ -285,7 +292,7 @@
         wake ? { l: "Aufwecken", act: () => wake.click() } : null,
         z && z.sessionId ? { l: "Sitzungs-ID kopieren", act: () => copy(z.sessionId) } : null,
         ...H.tempItems(z),
-        rm ? { l: "Aus der Liste entfernen", kind: "danger", act: () => H.forgetSleeper(rm.dataset.forget) } : null,
+        rm ? { l: "Aus der Liste entfernen", kind: "danger", act: () => H.forgetSleeper(rm.dataset.forget) } : groupSleepItem(el, z),
       ];
     }
     if (el.classList.contains("ended")) {
@@ -297,7 +304,8 @@
         rm ? { l: "Aus der Liste entfernen", kind: "danger", act: () => H.forgetEnded(rm.dataset.endedForget) } : null,
       ];
     }
-    return H.agentItems(byId(el.dataset.card), true);
+    const a = byId(el.dataset.card);
+    return [...H.agentItems(a, true), groupSleepItem(el, a)];
   } });
   // Geteilte Ansicht: gleich hinter „Öffnen“
   const withSplit = (l, s) => [...l.slice(0, 1), ...s, ...(s.length && l[1] ? [{ ...l[1], sep: true }, ...l.slice(2)] : l.slice(1))];
