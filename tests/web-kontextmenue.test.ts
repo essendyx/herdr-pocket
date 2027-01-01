@@ -1,6 +1,6 @@
 // Web-Oberfläche: eigenes Kontextmenü (Rechtsklick am Rechner, langer Druck am Handy) und Kopieren-Knopf an Antworten
 import { test, expect } from "bun:test";
-import { eventually, boot, calls, fake, FakeWS, key, STATE, until, useWebServer } from "./helpers/web.ts";
+import { eventually, boot, calls, fake, FakeWS, key, SLEEPER, STATE, until, useWebServer } from "./helpers/web.ts";
 
 useWebServer();
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -289,5 +289,48 @@ test("Karte in der Liste: untätiger Agent bietet im Menü die neue Anfrage, mit
   // Der wartende Agent bietet es nicht
   rightClick(w, d.querySelector('.card[data-card="w1:p1"]'));
   expect(labels(d)).not.toContain("Neue Anfrage (Verlauf leeren)");
+  await w.happyDOM.abort(); w.close();
+});
+
+const Z2 = { ...SLEEPER, sessionId: "s8", title: "Zweite Sitzung" };
+const ANDERE = { ...SLEEPER, sessionId: "s7", cwd: "/home/alex/src/neu", project: "neu", title: "Anderes Projekt" };
+test("Sammelkarte nur mit Schlafenden: alle auf einmal entfernen, mit Rückfrage, andere Projekte bleiben", async () => {
+  const w = await boot(); const d = w.document;
+  FakeWS.last!.push({ type: "state", data: { ...STATE, sleeping: [SLEEPER, Z2, ANDERE] } });
+  const card = await until(() => d.querySelector(".card.sleeping .pcount")?.closest(".card")) as any;
+  calls.length = 0;
+  rightClick(w, card);
+  expect(labels(d)).not.toContain("Aus der Liste entfernen");
+  pick(d, "Alle schlafenden entfernen").click();
+  await until(() => d.querySelector("#sheetHost h2"));
+  expect(d.querySelector("#sheetHost h2")!.textContent).toBe("2 schlafende Agents entfernen?");
+  for (const t of ["Alte Sitzung", "Zweite Sitzung"]) expect(d.querySelector("#sheetHost .hint")!.textContent).toContain(t);
+  expect(calls.some(c => c.m === "DELETE")).toBe(false);
+  ([...d.querySelectorAll("#sheetHost button")] as any[]).find(b => b.textContent === "Alle entfernen").click();
+  await eventually(() => expect(calls.filter(c => c.m === "DELETE").map(c => c.p).sort()).toEqual(["/api/sleeping/s8", "/api/sleeping/s9"]));
+  expect(calls.some(c => c.p.endsWith("/wake"))).toBe(false);
+  // Einzelne Karte: wie bisher, ohne den Eintrag für alle
+  FakeWS.last!.push({ type: "state", data: { ...STATE, sleeping: [ANDERE] } });
+  rightClick(w, await until(() => d.querySelector('.card[data-card="zz:s7"]')));
+  expect(labels(d)).toContain("Aus der Liste entfernen");
+  expect(labels(d)).not.toContain("Alle schlafenden entfernen");
+  await w.happyDOM.abort(); w.close();
+});
+
+test("Sammelkarte mit laufendem Agent: schlafende entfernen steht auch in dessen Menü", async () => {
+  const w = await boot(); const d = w.document;
+  const cwd = "/home/alex/src/idlegame", a = { ...SLEEPER, cwd, project: "idlegame" }, b = { ...Z2, cwd, project: "idlegame" };
+  FakeWS.last!.push({ type: "state", data: { ...STATE, sleeping: [a, b] } });
+  const card = await until(() => d.querySelector('.card[data-card="w1:p2"] .pcount')?.closest(".card")) as any;
+  rightClick(w, card);
+  expect(labels(d)).toContain("Alle schlafenden entfernen");
+  expect(labels(d)).toContain("Agent beenden");
+  // Nur einer schläft: eigener Wortlaut und die gewohnte Rückfrage
+  FakeWS.last!.push({ type: "state", data: { ...STATE, sleeping: [a] } });
+  await until(() => d.querySelector('.card[data-card="w1:p2"] .pcount')?.textContent === "2");
+  rightClick(w, d.querySelector('.card[data-card="w1:p2"]'));
+  pick(d, "Schlafenden Agent entfernen").click();
+  await until(() => d.querySelector("#sheetHost h2"));
+  expect(d.querySelector("#sheetHost .hint")!.textContent).toContain("Alte Sitzung");
   await w.happyDOM.abort(); w.close();
 });
