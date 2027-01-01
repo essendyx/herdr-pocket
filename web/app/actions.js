@@ -324,14 +324,14 @@
     const p = pickOf(kind, draft.eng[kind]);
     return { agent: kind, model: p.model, effort: p.effort, mode: kind === "opencode" ? (draft.eng[kind] || {}).mode : undefined };
   }
-  // Neuer Chat im Projekt, der Text steht nur im Eingabefeld (Offene Punkte). Der Entwurf liegt schon bereit, bevor der Agent
+  // Neuer Chat im Projekt, der Text steht nur im Eingabefeld (Offene Punkte), beim Schnellstart gibt es keinen. Der Entwurf liegt schon bereit, bevor der Agent
   // in der Liste auftaucht: geht man inzwischen woanders hin, ist er trotzdem da und die Liste zeigt ihn an.
   async function startWithDraft(project, text) {
     await loadModels();
     const kind = H.firstKind();
     toast(T("Starte {agent} …", { agent: KIND_NAME[kind] || "Agent" }));
     const r = await API.post("/api/agents", { ...(await lastPick(kind)), project, prompt: "" });
-    writeDraft(r.pane, text);
+    if (text) writeDraft(r.pane, text);
     await openWhenListed(r.pane);
   }
   async function agentHere(id, kind) {

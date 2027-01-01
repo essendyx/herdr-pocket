@@ -52,6 +52,34 @@ test("Agent-Ansicht: Agents eines Lieblingsprojekts tragen den Stern vor dem Pro
   });
 });
 
+test("Schnellstart: je Favorit ein Knopf, ein Klick startet genau einen Agent ohne Dialog, Rechtsklick zeigt die Optionen", async () => {
+  await withFavs(["/home/alex/src/zeitplan", "/home/alex/src/idlegame", "/home/alex/woanders"], async () => {
+    const w = await boot(); const d = w.document;
+    const btns = () => [...d.querySelectorAll("#qstart [data-quickstart]")] as any[];
+    await eventually(() => expect(btns().map(b => b.textContent)).toEqual(["idlegame", "zeitplan"]));
+    expect((d.getElementById("qstart") as any).hidden).toBe(false);
+    btns()[0].dispatchEvent(new (w as any).MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
+    expect([...d.querySelectorAll("#ctxHost [data-cm]")].map((b: any) => b.textContent)).toEqual(["Mit Optionen starten …", "Projekt öffnen", "Favorit entfernen"]);
+    calls.length = 0;
+    btns()[0].click(); btns()[0].click();
+    await eventually(() => expect(btns()[0].getAttribute("aria-busy")).toBe("true"));
+    await tick(150);
+    const posts = calls.filter(c => c.m === "POST" && c.p === "/api/agents");
+    expect(posts.length).toBe(1);
+    expect(posts[0].body).toMatchObject({ project: "idlegame", agent: "claude", prompt: "" });
+    expect(d.querySelector("#sheetHost .sheet")).toBeNull();
+    await w.happyDOM.abort(); w.close();
+  });
+});
+
+test("Schnellstart ohne Favoriten: keine Reihe", async () => {
+  await withFavs([], async () => {
+    const w = await boot();
+    expect((w.document.getElementById("qstart") as any).hidden).toBe(true);
+    await w.happyDOM.abort(); w.close();
+  });
+});
+
 test("Neuer Agent ohne Favoriten: Liste wie bisher, ohne Gruppen", async () => {
   await withFavs([], async () => {
     const w = await boot(); const d = w.document;

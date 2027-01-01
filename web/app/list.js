@@ -39,8 +39,8 @@
   const textMatch = a => { const q = state.q.toLowerCase(); return !q || (a.title + " " + a.project + " " + projDir(a)).toLowerCase().includes(q); };
   // Fertige Agents, die gerade in der Liste stehen (Suche und Statusfilter), für "Als gesehen markieren"
   const doneShown = () => H.S.agents.filter(a => shown(a) === "done" && textMatch(a) && (!state.filter || state.filter === "done"));
-  // Statuszahlen: am Handy seitlich wischen, am PC schiebt das Mausrad die Reihe seitlich (nur wenn sie überläuft)
-  { const c = $("#counts");
+  // Statuszahlen und Schnellstart: am Handy seitlich wischen, am PC schiebt das Mausrad die Reihe seitlich (nur wenn sie überläuft)
+  for (const c of [$("#counts"), $("#qstart")]) {
     if (c) c.addEventListener("wheel", e => {
       if (c.scrollWidth <= c.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
       const max = c.scrollWidth - c.clientWidth, x = c.scrollLeft;
@@ -408,7 +408,7 @@
 
   function renderList() {
     if (H.up) return;   // Seite der geteilten Ansicht: die Liste führt die App außen
-    renderDisk();
+    renderDisk(); if (H.quickSync) H.quickSync();
     const c = { blocked: 0, working: 0, done: 0, idle: 0 };
     H.S.agents.forEach(a => c[shown(a)]++);
     // Punkt im Browser-Tab: wartet einer (orange) geht vor fertig und ungelesen (grün); schlafende zählen nicht
