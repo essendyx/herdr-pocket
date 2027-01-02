@@ -328,6 +328,8 @@ window.I18N_EN = {
 "Favoriten": "Favorites",
 "Weitere Projekte": "Other projects",
 "Schnellstart": "Quick start",
+"Alle Favoriten anzeigen ({n})": "Show all favorites ({n})",
+"Neuer Agent in …": "New agent in …",
 "Neuer Agent in {projekt}": "New agent in {projekt}",
 "Mit Optionen starten …": "Start with options …",
 "Projekt öffnen": "Open project",

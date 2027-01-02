@@ -52,11 +52,11 @@ test("Agent-Ansicht: Agents eines Lieblingsprojekts tragen den Stern vor dem Pro
   });
 });
 
-test("Schnellstart: je Favorit ein Knopf, ein Klick startet genau einen Agent ohne Dialog, Rechtsklick zeigt die Optionen", async () => {
+test("Schnellstart: je Favorit eine Kachel, ein Klick startet genau einen Agent ohne Dialog, Rechtsklick zeigt die Optionen", async () => {
   await withFavs(["/home/alex/src/zeitplan", "/home/alex/src/idlegame", "/home/alex/woanders"], async () => {
     const w = await boot(); const d = w.document;
     const btns = () => [...d.querySelectorAll("#qstart [data-quickstart]")] as any[];
-    await eventually(() => expect(btns().map(b => b.textContent)).toEqual(["idlegame", "zeitplan"]));
+    await eventually(() => expect(btns().map(b => b.getAttribute("aria-label"))).toEqual(["Neuer Agent in idlegame", "Neuer Agent in zeitplan"]));
     expect((d.getElementById("qstart") as any).hidden).toBe(false);
     btns()[0].dispatchEvent(new (w as any).MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 5, clientY: 5 }));
     expect([...d.querySelectorAll("#ctxHost [data-cm]")].map((b: any) => b.textContent)).toEqual(["Mit Optionen starten …", "Projekt öffnen", "Favorit entfernen"]);
@@ -72,10 +72,37 @@ test("Schnellstart: je Favorit ein Knopf, ein Klick startet genau einen Agent oh
   });
 });
 
+test("Schnellstart: so viele Kacheln wie in die Leiste passen, der Rest steht mit Namen unter dem Knopf für alle", async () => {
+  const names = ["a1", "b2", "c3", "d4", "e5", "f6"];
+  await withFavs(names.map(n => "/home/alex/src/" + n), async () => {
+    const w = await boot(); const d = w.document, H = (w as any).HerdrApp, rail = d.getElementById("railfav") as any;
+    // 36 px je Kachel, 7 px Abstand: 6 Kacheln brauchen 251 px
+    expect([H.quickFit(6, 251), H.quickFit(6, 250), H.quickFit(6, 122), H.quickFit(6, 36), H.quickFit(6, 0)]).toEqual([6, 4, 2, 0, 6]);
+    Object.defineProperty(rail, "clientHeight", { value: 165, configurable: true });
+    H.quickSync();
+    expect([...rail.querySelectorAll("[data-quickstart]")].map((b: any) => b.dataset.quickstart.split("/").pop())).toEqual(["a1", "b2", "c3"]);
+    const all = rail.querySelector("[data-quickall]") as any;
+    expect(all.getAttribute("aria-label")).toBe("Alle Favoriten anzeigen (6)");
+    all.click();
+    const rows = () => [...d.querySelectorAll("#ctxHost [data-cm] .cml, #sheetHost [data-act]")] as any[];
+    expect(rows().map(x => x.textContent)).toEqual(names);
+    calls.length = 0;
+    rows()[5].click();
+    await eventually(() => expect(calls.find(c => c.m === "POST" && c.p === "/api/agents")?.body).toMatchObject({ project: "f6", prompt: "" }));
+    // Mehr Platz: alle Kacheln, kein Knopf mehr
+    Object.defineProperty(rail, "clientHeight", { value: 600, configurable: true });
+    H.quickSync();
+    expect(rail.querySelectorAll("[data-quickstart]").length).toBe(6);
+    expect(rail.querySelector("[data-quickall]")).toBeNull();
+    await w.happyDOM.abort(); w.close();
+  });
+});
+
 test("Schnellstart ohne Favoriten: keine Reihe", async () => {
   await withFavs([], async () => {
     const w = await boot();
     expect((w.document.getElementById("qstart") as any).hidden).toBe(true);
+    expect(w.document.querySelectorAll("#railfav *").length).toBe(0);
     await w.happyDOM.abort(); w.close();
   });
 });

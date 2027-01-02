@@ -39,8 +39,8 @@
   const textMatch = a => { const q = state.q.toLowerCase(); return !q || (a.title + " " + a.project + " " + projDir(a)).toLowerCase().includes(q); };
   // Fertige Agents, die gerade in der Liste stehen (Suche und Statusfilter), für "Als gesehen markieren"
   const doneShown = () => H.S.agents.filter(a => shown(a) === "done" && textMatch(a) && (!state.filter || state.filter === "done"));
-  // Statuszahlen und Schnellstart: am Handy seitlich wischen, am PC schiebt das Mausrad die Reihe seitlich (nur wenn sie überläuft)
-  for (const c of [$("#counts"), $("#qstart")]) {
+  // Statuszahlen: am Handy seitlich wischen, am PC schiebt das Mausrad die Reihe seitlich (nur wenn sie überläuft)
+  { const c = $("#counts");
     if (c) c.addEventListener("wheel", e => {
       if (c.scrollWidth <= c.clientWidth || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
       const max = c.scrollWidth - c.clientWidth, x = c.scrollLeft;
