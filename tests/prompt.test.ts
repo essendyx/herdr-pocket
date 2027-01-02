@@ -124,6 +124,17 @@ test("Brief von Claude Code (Jahresgruß): als Brief erkannt, ohne die Zeile zum
   expect(parsePanel(s + "\n" + "─".repeat(40) + "\n❯ \n" + "─".repeat(40), true)).toBeNull();
 });
 
+test("Claude arbeitet, Warnzeile unter dem Eingabefeld: \"esc to interrupt\" ist keine Fußzeile eines Menüs", async () => {
+  const { parsePanel } = await import("../server/prompt.ts");
+  const line = "─".repeat(80);
+  const s = `● Text\n\n✶ Vibing… (5s)\n\n${line}\n❯ \n${line}\n  ⚠ switched to Opus 4.8 after a flagged message · /model\n  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt          ✔ Update installed · /restart to apply`;
+  expect(parsePanel(s, true)).toBeNull();
+  expect(parsePanel(s)).toBeNull();
+  // Steht daneben eine echte Bedienhilfe (Codex-Frage), bleibt es ein Menü
+  const foot = "tab to add notes | enter to submit answer | ←/→ to navigate questions | esc to interrupt";
+  expect(parsePanel(`${line}\nWelche Farbe?\n${foot}`)).toEqual({ text: "Welche Farbe?", footer: foot });
+});
+
 test("Vollbild-Anzeige ohne Fußzeile (z. B. /usage): erkannt, weil das Eingabefeld fehlt", async () => {
   const { parsePanel } = await import("../server/prompt.ts");
   const p = parsePanel(await read("screen-usage.txt"), true)!;

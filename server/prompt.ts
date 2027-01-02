@@ -314,7 +314,8 @@ function letterOf(block: string[]): string[] | null {
   while (body.length && !body[body.length - 1].trim()) body.pop();
   return body.length ? body : null;
 }
-const PANEL_FOOT = /\b(Esc to \w|Enter to \w|to navigate)/i;
+// "esc to interrupt" zählt nicht: das steht in der normalen Statuszeile, solange der Agent arbeitet
+const PANEL_FOOT = /\b(Esc to (?!interrupt\b)\w|Enter to \w|to navigate)/i;
 const SEP = /^\s*[─━▔]{10,}\s*$/;
 // claude: bei Claude Code gilt außerdem jede Anzeige als Menü, die das normale Eingabefeld (❯ zwischen zwei Linien) verdrängt hat,
 // z. B. /usage oder /status ohne Fußzeile. Inhalt ist dann alles unter der obersten ▔-Linie.
