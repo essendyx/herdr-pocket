@@ -107,6 +107,23 @@ test("Offenes Terminal-Menü (z. B. /mcp): Block über der Fußzeile, ohne Rahme
   expect(parsePanel(await read("screen-tip.txt"))).toBeNull();
 });
 
+test("Brief von Claude Code (Jahresgruß): als Brief erkannt, ohne die Zeile zum Umdrehen", async () => {
+  const { parsePanel } = await import("../server/prompt.ts");
+  const s = await read("screen-letter.txt");
+  const p = parsePanel(s, true)!;
+  expect(p.letter).toBe(true);
+  expect(p.footer).toBe("esc to close");
+  expect(p.text.startsWith("Dear Dennis,")).toBe(true);
+  expect(p.text.endsWith("The Claude Code team ✻")).toBe(true);
+  // Steht darüber noch etwas im Terminal, gehört es nicht zum Brief
+  expect(parsePanel("❯ /clear\n\n" + s, true)).toEqual(p);
+  // Nur bei Claude, und andere Menüs mit derselben Fußzeile bleiben Menüs
+  expect(parsePanel(s)!.letter).toBeUndefined();
+  expect(parsePanel("Changelog\n\nesc to close", true)).toEqual({ text: "Changelog", footer: "esc to close" });
+  // Über den Brief spricht nur jemand, das Eingabefeld ist frei
+  expect(parsePanel(s + "\n" + "─".repeat(40) + "\n❯ \n" + "─".repeat(40), true)).toBeNull();
+});
+
 test("Vollbild-Anzeige ohne Fußzeile (z. B. /usage): erkannt, weil das Eingabefeld fehlt", async () => {
   const { parsePanel } = await import("../server/prompt.ts");
   const p = parsePanel(await read("screen-usage.txt"), true)!;

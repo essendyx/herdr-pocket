@@ -1736,6 +1736,26 @@ test("Unbekannte Ansicht (Agent wartet): Karte bietet Melden an, Knopf öffnet d
   } finally { fake.quickFeed = null as any; fake.quickFeedExtra = {}; }
 });
 
+test("Brief von Claude Code: eigene Karte mit Umdrehen und Schließen statt Pfeiltasten", async () => {
+  fake.quickFeed = [{ t: "user", v: "Hallo" }];
+  fake.quickFeedExtra = { panel: { text: "Dear Dennis,\n\nThank you.", footer: "esc to close", letter: true } };
+  try {
+    const w = await boot();
+    const d = w.document;
+    (d.querySelector('[data-agent="w1:p2"]') as any).click();
+    await new Promise(r => setTimeout(r, 100));
+    const card = d.querySelector(".feed .panelcard") as any;
+    expect(card.querySelector(".q").textContent).toContain("Brief von Claude Code");
+    expect(card.querySelector("pre").textContent).toContain("Dear Dennis");
+    expect([...card.querySelectorAll("[data-pkey]")].map((b: any) => b.dataset.pkey + ":" + b.textContent)).toEqual(["enter:Umdrehen", "esc:Schließen"]);
+    calls.length = 0;
+    card.querySelector('[data-pkey="esc"]').click();
+    await new Promise(r => setTimeout(r, 50));
+    expect(calls.find(c => c.p === "/api/panes/w1:p2/keys")!.body).toEqual({ keys: ["esc"] });
+    await w.happyDOM.abort(); w.close();
+  } finally { fake.quickFeed = null as any; fake.quickFeedExtra = {}; }
+});
+
 test("Menü ohne wartenden Agent (z. B. /mcp): Melden geht trotzdem, mit passendem Hinweis", async () => {
   fake.withPanel = true;
   try {

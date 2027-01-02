@@ -302,7 +302,18 @@ export function parseAuth(screen: string): Auth | null {
 // Liefert den Block darüber ohne Rahmen, damit der Chat ihn zeigen und mit Pfeiltasten bedienen kann.
 // codex: Auffangnetz für eine unbekannte Codex-Ansicht (siehe codexWaitPanel)
 // unknown: der Agent wartet, aber kein Erkenner kennt die Ansicht (typisch nach einem Agent-Update); ver: Version des Agents
-export type Panel = { text: string; footer: string; codex?: boolean; unknown?: boolean; ver?: string };
+// letter: Brief von Claude Code (siehe LETTER_FLIP)
+export type Panel = { text: string; footer: string; codex?: boolean; unknown?: boolean; ver?: string; letter?: boolean };
+// Brief von Claude Code (z. B. Jahresgruß): beginnt mit ✉ und endet mit "[ something's attached · enter to flip ]" über "esc to close"
+const LETTER_FLIP = /^\s*\[.*\benter to flip\b.*\]\s*$/i;
+function letterOf(block: string[]): string[] | null {
+  const top = block.findLastIndex(l => l.trim() === "✉");
+  if (top < 0 || !LETTER_FLIP.test(block[block.length - 1])) return null;
+  const body = block.slice(top + 1, -1);
+  while (body.length && !body[0].trim()) body.shift();
+  while (body.length && !body[body.length - 1].trim()) body.pop();
+  return body.length ? body : null;
+}
 const PANEL_FOOT = /\b(Esc to \w|Enter to \w|to navigate)/i;
 const SEP = /^\s*[─━▔]{10,}\s*$/;
 // claude: bei Claude Code gilt außerdem jede Anzeige als Menü, die das normale Eingabefeld (❯ zwischen zwei Linien) verdrängt hat,
@@ -349,8 +360,10 @@ export function parsePanel(screen: string, claude = false): Panel | null {
   while (block.length && !block[0].trim()) block.shift();
   while (block.length && !block[block.length - 1].trim()) block.pop();
   if (!block.length) return null;
+  const letter = claude ? letterOf(block) : null;
+  if (letter) block = letter;
   const ind = Math.min(...block.filter(l => l.trim()).map(l => l.match(/^\s*/)![0].length));
-  return { text: block.map(l => l.slice(ind).replace(/\s+$/, "")).join("\n"), footer };
+  return { text: block.map(l => l.slice(ind).replace(/\s+$/, "")).join("\n"), footer, ...(letter ? { letter: true } : {}) };
 }
 
 // Statuszeile, solange Claude arbeitet, z. B. "* Vibing… (10m 47s · ↓ 11.2k tokens · thinking)".

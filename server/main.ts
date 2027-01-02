@@ -1786,7 +1786,7 @@ async function route(req: Request, url: URL): Promise<Response> {
     let panel = !auth && !tipScreen && !dialog ? parsePanel(visible, a.kind === "claude") ?? (a.kind === "codex" ? codexWaitPanel(visible, a.status === "blocked") : null) : null;
     // Wartet der Agent dabei auf dich, kennt die App die Ansicht nicht: die Karte bietet an, das zu melden
     // Melden geht immer: die Karte erscheint nur, wenn die App die Ansicht nicht besser darstellen kann
-    if (panel) panel = { ...panel, ...(a.status === "blocked" || hidden ? { unknown: true } : {}), ver: await agentVersion(a.kind || "claude").catch(() => "") };
+    if (panel) panel = { ...panel, ...(!panel.letter && (a.status === "blocked" || hidden) ? { unknown: true } : {}), ver: await agentVersion(a.kind || "claude").catch(() => "") };
     const ownTip = (a.kind === "codex" || a.kind === "agy" || a.kind === "opencode") && FEATURES.agentTips && i && a.status !== "working" && a.status !== "blocked" ? nextTip(APP_ROOT, STATE_DIR, a.kind) : null;
     const rw = i ? rewoundFeed(i.feed, rewound.get(a.id), a.sessionId, i.last) : null;
     if (!rw) rewound.delete(a.id);
