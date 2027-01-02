@@ -42,7 +42,8 @@
     if (state.agent && !wait && !byId(state.agent) && prev.agents.some(a => a.id === state.agent) && !H.haelt(state.agent)) { state.agent = null; if (!isDesk() && !H.projOpen()) app.dataset.mview = "list"; }
     // Tipp im offenen Agent neu aufgetaucht oder verschwunden: Karte nachladen
     if (state.agent) { const o = prev.agents.find(a => a.id === state.agent), n = byId(state.agent); if (n && (o ? o.tip && o.tip.line : null) !== (n.tip ? n.tip.line : null)) loadFeed(state.agent); }
-    H.asstSecs(prev, next);
+    H.asstSecs(prev, next); H.bugsSync();
+    if (state.tab === "bugs" && !H.bugsOn()) { setTab(state.list); return; }
     if ((state.tab === "browser" && !H.S.browser) || (state.tab === "assistant" && !H.S.assistant)) { setTab(state.list); return; }
     if (state.tab === "jobs" && !hasJobs()) { setTab("backlog"); return; }
     renderConn(); renderList(); renderBrowser();
@@ -70,6 +71,7 @@
     else if (m.type === "jobs") { if (window.HerdrJobs) window.HerdrJobs.load(); }
     else if (m.type === "backlog") { if (window.HerdrBacklog) window.HerdrBacklog.load(); }
     else if (m.type === "prwatch") H.prwLoad();
+    else if (m.type === "bugs") H.bugsLoad();
     else if (m.type === "webhooks") H.whLoad();
     else if (m.type === "whatsapp") H.waLoad();
     else if (m.type === "handover") H.ptLoad();

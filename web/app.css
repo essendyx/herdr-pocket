@@ -1636,6 +1636,23 @@ input, textarea, select { font-size: 16px !important; }
 .jedit textarea { resize: vertical; min-height: 96px; }
 .jedit .jopt { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
 
+/* Offene Bugs (app/bugs.js) */
+.bugwrap { display: contents; }
+.bugpage { display: grid; gap: 12px; padding-block: 14px 24px; max-width: 860px; }
+.bugpage > * { min-width: 0; }
+.bugpage .hint, .bugpage .jempty { margin: 0; }
+.buglist { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.bugcard { display: grid; gap: 6px; min-width: 0; padding: 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); }
+.bugtop { display: flex; align-items: flex-start; gap: 10px; }
+.bugtop .pill { flex: none; }
+.bugname { flex: 1; min-width: 0; font-size: 15px; overflow-wrap: anywhere; }
+.bugmeta { font-size: 13px; color: var(--muted); }
+.bugbtns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.bugbtns a.btn { text-decoration: none; }
+.bugbtns .btn[disabled], .bugwrap .topbar .btn[disabled] { opacity: 0.5; cursor: default; }
+.bugbody { max-height: 420px; margin: 6px 0 0; padding: 10px 12px; overflow: auto; border-radius: 8px; background: var(--surface-2); font: 12.5px/1.5 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
+.badge[data-bugs-badge] { background: var(--blocked) !important; }
+
 /* Backlog (app/backlog.js) */
 .jobseg .badge { position: static; display: inline-grid; margin-left: 6px; background: var(--accent); color: var(--accent-fg); vertical-align: 1px; }
 .badge[data-prw-badge] { background: var(--blocked) !important; }

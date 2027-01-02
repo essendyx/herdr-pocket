@@ -181,6 +181,8 @@ import { fixable, fixBranch, fixPrompt, mustWait, projectFor } from "./prfix.ts"
 import { serveAssistantAgents } from "./assistagents.ts";
 import { assistantConfig, assistantPath, assistantSocket, proxyAssistant } from "./assistant.ts";
 import { prWatchRoutes } from "./routes/prwatch.ts";
+import { bugRoutes } from "./routes/bugs.ts";
+import { Bugs, BugError, reportsRepo, type BugState } from "./bugs.ts";
 import { PrWatcher, cleanPrWatch, mainRuns, openPrs, repairPr, watchPush, watchText, watchTitle, type PrWatchState } from "./prwatch.ts";
 import { NightClean, runClean, cfgOf as nightCfgOf, stateOf as nightStateOf, cleanRefs, mergeRefs, seenWork, type AgentRef } from "./nightclean.ts";
 import { cleanRows } from "./agentrows.ts";
@@ -1129,9 +1131,12 @@ async function stateJson() {
   // Lieblingsprojekte als volle Pfade wie projDir in der App, nur vorhandene Ordner
   const favs = favorites.map(n => join(PROJECTS_ROOT, n)).filter(d => { try { return statSync(d).isDirectory(); } catch { return false; } });
   const archivedDirs = archived.map(n => join(PROJECTS_ROOT, n)).filter(d => { try { return statSync(d).isDirectory(); } catch { return false; } });
-  return { ...s, agents, disk: rootDisk(), claudeNames: claudeNamesKey, sleeping: sleepers, ended: { n: shownEnded().length, rev: endedRev }, worktrees, missions: openMissions(), favorites: favs, archived: archivedDirs, mutedProjects: projectMutes, projectsRoot: PROJECTS_ROOT, browser: !!BROWSER && FEATURES.browser, assistant: ASSISTANT && FEATURES.assistant ? { url: ASSISTANT.url } : null, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: claudeUsage(), usageCodex: codexUsageNow(),
+  return { ...s, agents, disk: rootDisk(), claudeNames: claudeNamesKey, sleeping: sleepers, ended: { n: shownEnded().length, rev: endedRev }, worktrees, missions: openMissions(), favorites: favs, archived: archivedDirs, mutedProjects: projectMutes, projectsRoot: PROJECTS_ROOT, browser: !!BROWSER && FEATURES.browser, assistant: ASSISTANT && FEATURES.assistant ? { url: ASSISTANT.url } : null, features: FEATURES, ai: { provider: aiProvider(), jobs: canRunJobs(FEATURES.kinds || []) }, previews, previewOrigin: PREVIEW_ORIGIN, inboxOrigin: INBOX_ORIGIN, ...(bugs ? { bugs: bugs.items.length } : {}), voice: !!voiceProvider(STATE_DIR, GROQ_KEY_FILE), usage: claudeUsage(), usageCodex: codexUsageNow(),
     staleAccounts: staleNow().map(a => ({ id: a.id, kind: a.kind, project: a.project, title: plainTitle(a.title) || a.project, status: a.status, pending: accountRestarts.has(a.id) || accountRunning.has(a.id) })) };
 }
+
+// Fehlermeldungen (bugs.ts), null ohne Freischaltung; eingerichtet weiter unten
+let bugs: Bugs | null = null;
 
 // WebSocket-Verteilung
 const clients = new Set<any>();
@@ -4568,6 +4573,28 @@ const prWatchApi = prWatchRoutes({
   gh: () => !!FEATURES.gh, ready: dayReady, devices: () => pushHub.count(), sender: daySender, lang: L, quiet: () => inQuiet(settings, new Date()), tg: tgView, wa: waView,
 });
 setInterval(() => { void prWatcher.tick().catch(e => console.error("PR-Wächter:", e?.message || e)); }, 30_000);
+
+// Offene Fehlermeldungen dieser App (bugs.ts): nur beim Betreiber, der HERDR_POCKET_REPORTS_REPO setzt
+const REPORTS_REPO = reportsRepo(process.env.HERDR_POCKET_REPORTS_REPO);
+if (REPORTS_REPO) {
+  const b = bugs = new Bugs({
+    exec, reports: REPORTS_REPO, code: POCKET_REPO, state: readJson<BugState>("bugs.json", {}), save: s => writeJson("bugs.json", s), lang: L,
+    changed: () => { broadcast({ type: "bugs" }); scheduleState(); },
+    live: w => poller.snapshot.agents.some(a => a.id === w.pane && (a.home || a.cwd) === w.dir),
+    async start(o) {
+      const kinds = FEATURES.kinds || [], kind = areaDefault("agent", { engines: kinds })?.engine || kinds[0];
+      if (!kind) throw new BugError(409, "Kein Agent eingerichtet");
+      const project = await projectFor(exec, PROJECTS_ROOT, listRepos(PROJECTS_ROOT), POCKET_REPO);
+      if (!project) throw new BugError(409, "Kein Projektordner zu diesem Repository gefunden");
+      // Ohne Modus: der Agent fragt wie üblich nach, denn die Meldung kann von Fremden kommen
+      const r = await startNewAgent({ agent: kind, project, prompt: o.prompt, name: o.name, worktree: o.branch }, false, { src: "report" });
+      return { pane: r.pane, dir: r.dir };
+    },
+  });
+  extraRoutes.push(bugRoutes(b));
+  const load = () => { void b.refresh(); };
+  setTimeout(load, 5000); setInterval(load, 5 * 60_000);
+}
 
 // Eingehende Webhooks (webhooks.ts): ein Ausfall startet einen Agent, sein Ergebnis kommt als Push mit Fazit (mcpwatch.ts).
 // Der Wächter über seine Werkzeuge hängt an jedem Start, auch beim Fortsetzen (webhookfiles.ts).
