@@ -91,6 +91,7 @@
     if (H.whClick && H.whClick(t)) return;
     if (H.waClick && H.waClick(t)) return;
     if (H.ptClick && H.ptClick(t)) return;
+    if (H.bugsClick && H.bugsClick(t)) return;
     if (H.permRulesClick && H.permRulesClick(t)) return;
     if (H.mcpAgentsClick && H.mcpAgentsClick(t)) return;
     if (t.hasAttribute("data-pv-close")) { closePreview(); return; }

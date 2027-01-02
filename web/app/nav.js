@@ -51,12 +51,14 @@
       if (t === "assistant" && !H.S.assistant) { if (!routing) H.asstTalk(); return; }
       if (t === "jobs" && !hasJobs()) t = "backlog";
       if (t === "browser" && !H.S.browser) return;
+      if (t === "bugs" && !H.bugsOn()) return;
       state.tab = t; syncList();
       app.dataset.mview = "main";
       if (t === "activity") { loadActivity(); if (state.actView === "costs") loadCosts(); if (state.actView === "prompts") H.loadPrompts(); }
       if (t === "jobs" && window.HerdrJobs) window.HerdrJobs.load();
       if (t === "prwatch") H.prwLoad();
       if (t === "points") H.ptLoad();
+      if (t === "bugs") H.bugsLoad(true);
       if (t === "backlog" && window.HerdrBacklog) window.HerdrBacklog.load();
     }
     markTabs(); renderAll(); syncHash();
@@ -66,7 +68,7 @@
   // Dort merkt sich die App die Ansicht nur für ein Neuladen (sessionStorage).
   function setHash(h) { if (IOS_APP || H.up) return; try { history.replaceState(null, "", h); } catch (_) {} }
   // Adresse der offenen Ansicht: #settings/agents, #activity/costs, #jobs, #agent-w1-p2 ... Die Agentliste hat keine.
-  const TABS = ["settings", "jobs", "activity", "points", "prwatch", "backlog", "assistant", "browser", "projects"];
+  const TABS = ["settings", "jobs", "activity", "points", "prwatch", "bugs", "backlog", "assistant", "browser", "projects"];
   const ACT_VIEWS = ["tl", "costs", "prompts"];
   function viewHash() {
     if (isListTab(state.tab) && state.agent) return "#agent-" + state.agent.replace(/:/g, "-");
