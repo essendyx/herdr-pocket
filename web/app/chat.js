@@ -263,6 +263,9 @@
   }
   // Offenes Menü im Terminal (z. B. /mcp): Inhalt zeigen und mit Tasten bedienen
   function panelHTML(p) {
+    // Brief von Claude Code (z. B. Jahresgruß): nichts auszuwählen, nur umdrehen oder schließen
+    if (p.letter) return '<div class="perm panelcard"><div class="q">Brief von Claude Code<small>Auf der Rückseite ist etwas angehängt</small></div><pre data-noi18n>' + esc(p.text) + '</pre>' +
+      '<div class="btnrow"><button type="button" class="btn primary" data-pkey="enter">Umdrehen</button><button type="button" class="btn" data-pkey="esc">Schließen</button></div></div>';
     const K = [["left", "←"], ["up", "↑"], ["down", "↓"], ["right", "→"], ["enter", "Enter"], ["tab", "Tab"], ["esc", "Esc"]];
     return '<div class="perm panelcard"><div class="q">' + (p.codex ? "Codex wartet auf eine Eingabe" : "Menü im Terminal") + '<small' + (p.footer ? " data-noi18n" : "") + '>' + esc(p.footer || "Mit den Pfeiltasten bedienen, Esc schließt") + '</small></div><pre>' + esc(p.text) + '</pre>' +
       '<div class="panelreport"><span>' + (p.unknown ? "Wird das nicht richtig dargestellt? Die App kennt diese Ansicht noch nicht." : "Sieht das falsch aus oder gehört hier keine Karte hin? Dann melde die Ansicht.") + '</span><button type="button" class="btn" data-panelreport>Melden</button></div>' +
