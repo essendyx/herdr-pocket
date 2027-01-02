@@ -82,17 +82,22 @@ svg { display: block; }
 .iconbtn:hover { background: var(--surface-2); color: var(--fg); }
 .iconbtn svg { width: 21px; height: 21px; }
 
-/* Schnellstart (app/schnellstart.js): eine schmale Reihe Lieblingsprojekte, seitlich wischbar */
-.qstart { display: flex; gap: 6px; padding-block: 7px; overflow-x: auto; scrollbar-width: none; flex: none; border-bottom: 1px solid var(--line); }
+/* Schnellstart (app/schnellstart.js): Kacheln der Lieblingsprojekte, am Handy eine Zeile unter dem Kopf, am Rechner in der Leiste */
+.qstart { display: flex; gap: 7px; padding-block: 8px; overflow: hidden; flex: none; border-bottom: 1px solid var(--line); }
 .qstart[hidden] { display: none; }
-.qstart::-webkit-scrollbar { display: none; }
-.qstartb { flex: none; display: inline-flex; align-items: center; gap: 5px; max-width: 180px; height: 28px; padding: 0 10px 0 7px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-size: 12.5px; font-weight: 600; white-space: nowrap; }
-.qstartb svg { flex: none; width: 13px; height: 13px; color: var(--accent); }
-.qstartb span { overflow: hidden; text-overflow: ellipsis; }
-.qstartb:hover { background: var(--surface-2); }
-.qstartb:focus-visible { outline-offset: -2px; }
-.qstartb[aria-busy="true"] { opacity: 0.45; pointer-events: none; }
-@media (pointer: coarse) { .qstartb { height: 34px; padding-right: 12px; font-size: 13.5px; } }
+.qtile { position: relative; flex: none; width: 36px; height: 36px; padding: 0; border-radius: 10px; }
+.qtile .ptile { width: 36px; height: 36px; border-radius: 10px; }
+.qtile:hover .ptile { filter: brightness(1.1); }
+.qtile:focus-visible { outline-offset: -2px; }
+.qtile[aria-busy="true"] { opacity: 0.45; pointer-events: none; }
+.qplus { position: absolute; right: -3px; bottom: -3px; width: 14px; height: 14px; display: grid; place-items: center; border-radius: 50%; background: var(--accent); color: var(--accent-fg); box-shadow: 0 0 0 2px var(--bg); }
+.qplus svg { width: 9px; height: 9px; }
+.qall { display: grid; justify-items: center; align-content: center; border: 1px solid var(--line); background: var(--surface); color: var(--muted); }
+.qall svg { width: 16px; height: 12px; }
+.qall small { font-size: 9.5px; line-height: 1.1; font-weight: 600; }
+.qall:hover, .qall[aria-expanded="true"] { background: var(--surface-2); color: var(--fg); }
+.qtip { position: fixed; z-index: 80; max-width: calc(100vw - 16px); padding: 5px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); box-shadow: 0 6px 20px rgb(0 0 0 / 0.25); color: var(--fg); font-size: 12.5px; font-weight: 600; overflow-wrap: anywhere; pointer-events: none; }
+.ctxmenu .cmic .ptile { width: 24px; height: 24px; border-radius: 7px; font-size: 10px; }
 
 /* Zähler-Leiste */
 /* Statuszahlen: eine Reihe, seitlich wischbar, Knöpfe wie die Tastenleiste unter dem Eingabefeld (Vorlagen, Esc) */
@@ -915,7 +920,10 @@ button.optbtn.optrun .opt-ic { margin-right: 0; }
   .app[data-list="open"] .rail-new, .app[data-list="open"] #railBadge { display: none; }
   .app[data-list="closed"] .panes { grid-template-columns: 56px 1fr; }
   .app[data-list="closed"][data-mview] #p-list { display: none; }
-  .rail .rail-gap { flex: 1; }
+  /* Schnellstart: eine Spalte im freien Platz unter den Bereichen. Ohne Favoriten nur Abstand */
+  .qstart { display: none; }
+  .railfav { flex: 1 1 0; min-height: 0; width: 100%; display: flex; flex-direction: column; align-items: center; gap: 7px; overflow: hidden; }
+  .railfav.on { min-height: 62px; margin-block: 6px; padding-block: 12px 6px; border-top: 1px solid var(--line); }
   .rail .iconbtn { position: relative; }
   .rail .rail-new { background: var(--accent); color: var(--accent-fg); border-radius: 10px; margin: 4px 0 8px; }
   .rail .rail-new:hover { background: var(--accent); color: var(--accent-fg); filter: brightness(1.08); }

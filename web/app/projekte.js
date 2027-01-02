@@ -229,5 +229,5 @@
     if (t.hasAttribute("data-projects-back")) { projClose(); return true; }
     return false;
   }
-  Object.assign(H, { projClick, projClose, projItems, projListHTML, projOpen, projShow, projSync, projRender, wtItems });
+  Object.assign(H, { projClick, projClose, projItems, projListHTML, projOpen, projShow, projSync, projRender, projTile: tile, wtItems });
 })();
